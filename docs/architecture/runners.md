@@ -219,15 +219,32 @@ removes before it starts anything. The runner reads the turn's folders through a
 with `RUNNER_TURN_USERS=1` (`cloud_runner.TURN_USERS`), and `--setup-runners` installs it only on a box whose
 env says so. A spawn the broker refuses runs the turn as the runner's child.
 
-What a turn user has (`turn_broker.shared_overlay`, `plugin_share`): its own HOME; the box's shared toolchain
-(below) first on PATH, with a command the runner named by a path in its own home swapped for the shared copy;
-Playwright's shared browsers; and the runner's plugins read-only at the paths the runner has them (its plugin
-cache, plugins' built `node-deps`, uv's Pythons; never `plugins/data/<plugin>/` itself). The plugins come
-through a hard-link farm root makes under `/var/lib/canopy-turns/<runner>/share/`, by `cp -al` run as the
-runner: a mount's source is never a path in the runner's home, where it could swap in a link to another home.
-Still leave it off: the agent's worktree (a turn's cwd must be inside its own folder, and the runner's clones
-are in its home), `~/.claude` (the Claude login and sessions), gog and the egress rules belong to the runner's
-user, so every turn falls back.
+A turn user sees a **mirror** of its runner's home (`turn_broker.mirror_binds`): its own writable home mounted at
+the runner's home path, and in it only what is that agent's or that turn's, at the runner's own paths, so a
+worktree's gitdir and a transcript's cwd read the same to both.
+
+- **The agent's folders, adopted** (`turn_broker.adopt`, asked by the runner before the spawn,
+  `cloud_runner.turn_user_adoptions`): its clone, the session worktree the turn runs in, that cwd's Claude
+  transcripts and its gog home are moved to `/var/lib/canopy-turns/<runner>/agents/<slug>/`, a symlink left
+  where each was (the runner goes on using the same paths), with an ACL for the agent's turn user and the
+  runner. Every step opens its folder without following a link, and every mount's source is on root's side,
+  so a runner cannot point root, or a mount, into another home. Only this turn's session is mounted, never
+  another of the agent's. `--release <runner> <slug>` moves them all back.
+- **Read-only:** the box's shared toolchain (below) first on PATH, with a command named by a path in the
+  runner's home swapped for the shared copy; Playwright's shared browsers; the runner's plugins, plugins'
+  `node-deps`, uv's Pythons, `settings.json` and the plugin records, through a hard-link farm root makes under
+  `share/` by `cp -al` run as the runner (never `plugins/data/<plugin>/` itself); and the turn's own files
+  (`CANOPY_AGENT_ENV_FILE`, `CANOPY_CALLER`, `--mcp-config`), copied in as the runner and taken over by root.
+  `/run/canopy` is an empty tmpfs; the runner's token, state and gog secret stay out of sight.
+- **Egress:** on a locked runner (root's `egress.state.json`; no record counts as locked) the turn user may
+  reach only its runner's proxy, in the broker's own chain (`CANOPY-TURN-EGRESS`), set at each spawn and
+  every minute. A rule that will not go in refuses the turn user.
+- **Who:** only an agent's full-profile turns, of the agents in `RUNNER_TURN_USERS_AGENTS` ("" = all). A
+  confined or sensitive-data turn, or one whose Claude login is a folder of the runner's, stays the runner's.
+  Any refusal relays the turn as the runner, exactly as with it off.
+
+Before turning it on for a box, `turn_broker.py --self-check <runner>` there must print no FAIL; the order is
+[`docs/runbooks/turn-users-rollout.md`](../runbooks/turn-users-rollout.md).
 
 ### The shared toolchain (`canopy-shared-env`)
 

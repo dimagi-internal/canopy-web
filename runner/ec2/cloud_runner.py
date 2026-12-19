@@ -3647,6 +3647,10 @@ def runner_env(runner: dict, runners: list[dict], box: dict, *, uid: int, locked
         "CANOPY_TURN_ENV_ROOT": str(TURN_ENV_BASE / str(uid)),
     }
     env["CANOPY_EGRESS_PORT"] = str(egress_port(uid))
+    # Turn users (turn_broker.py): the box's word, and which agents ("" = all).
+    for key in ("RUNNER_TURN_USERS", "RUNNER_TURN_USERS_AGENTS"):
+        if str(box.get(key) or "").strip():
+            env[key] = str(box[key]).strip()
     if shared_env_on(box):
         # The box's root-owned toolchain (`shared_env.py`) goes before ~/.local/bin, for
         # what it holds (`tools/`: Claude Code, the ACP adapter, tsx, uv, gog), so this
@@ -15980,9 +15984,51 @@ def _turn_broker(op: str, body: bytes = b"", **fields) -> dict:
     return reply
 
 
+#: Only these agents' turns run as their own users ("" = every agent): turn users go on for one
+#: agent of a box at a time, and widen from there.
+TURN_USERS_AGENTS = frozenset(s.strip() for s in os.environ.get("RUNNER_TURN_USERS_AGENTS", "").split(",")
+                              if s.strip())
+
+
+def _turn_user_for(slug: str) -> bool:
+    """Does this turn run as its agent's own user? Only an agent's turn, with the flag on, and
+    the agent on the list when there is one."""
+    return bool(TURN_USERS and slug and (not TURN_USERS_AGENTS or slug in TURN_USERS_AGENTS))
+
+
+def turn_user_adoptions(slug: str, cwd, env: dict, *, home: pathlib.Path | None = None,
+                        work_dir: str | None = None) -> list[tuple[str, str]]:
+    """(kind, name) of the agent's folders this turn needs on root's side before it can run as the
+    agent's own user (turn_broker.adopt): its clone, the session worktree it runs in, that cwd's
+    transcripts, and its gog home. Raises OSError for a turn that is not in the agent's folders."""
+    home = home or pathlib.Path.home()
+    cwd_s = os.path.normpath(str(cwd))
+    clone = os.path.normpath(str(home / "agents" / slug))
+    sessions = os.path.normpath(os.path.join(work_dir or WORK_DIR, "sessions"))
+    out = [("agent", "")]
+    if cwd_s == sessions or cwd_s.startswith(sessions + os.sep):
+        sid = cwd_s[len(sessions) + 1:].split(os.sep, 1)[0]
+        if not sid:
+            raise OSError("not in a session's folder")
+        out.append(("session", sid))
+    elif not (cwd_s == clone or cwd_s.startswith(clone + os.sep)):
+        raise OSError(f"{cwd_s} is not one of {slug}'s folders")
+    out.append(("transcripts", _encode_project_dir(pathlib.Path(cwd_s))))
+    if env.get("GOG_HOME") and os.path.normpath(env["GOG_HOME"]) == os.path.normpath(str(home / ".gog" / slug)):
+        out.append(("gog", ""))
+    return out
+
+
 def _turn_user_attempt(turn_id: str, argv: list, cwd, env: dict, stdin: bool) -> pathlib.Path:
-    """Ask the broker to start this attempt's relay as the agent's own user: its folder."""
+    """Ask the broker to start this attempt's relay as the agent's own user, in the agent's own
+    folders (adopted first: the runner goes on reaching them at the same paths)."""
     slug = getattr(_TURN_ENV, "relay_slug", "") or ""
+    # A confined or sensitive-data turn carries a permission layer and read rules of its own
+    # (`_native_settings`, `_sensitive_data_mcp_config`): it stays the runner's, as it is today.
+    if SENSITIVE_DATA_MODE or env.get("CANOPY_PROFILE") or "--settings" in argv:
+        raise OSError("a confined or sensitive-data turn runs as the runner")
+    for kind, name in turn_user_adoptions(slug, cwd, env):
+        _turn_broker("adopt", slug=slug, kind=kind, name=name)
     body = json.dumps({k: str(v) for k, v in env.items()}).encode()
     reply = _turn_broker("spawn", body, turn=turn_id, slug=slug, argv=[str(a) for a in argv],
                          cwd=str(cwd), stdin=bool(stdin), size=len(body))
@@ -16021,12 +16067,17 @@ class RelayProc:
         base = _turn_dir(turn_id)
         if base is None:
             raise OSError(f"no state directory for turn {turn_id!r}")
-        if TURN_USERS:
-            attempt = _turn_user_attempt(turn_id, argv, cwd, env, stdin)
-            info = cls._wait_started(attempt, None)
-            _update_turn_state(turn_id, attempt=attempt.name, attempt_dir=str(attempt),
-                               executor=executor, turn_user=True)
-            return cls(attempt, info, stdin=stdin, turn_user=True)
+        if _turn_user_for(getattr(_TURN_ENV, "relay_slug", "") or ""):
+            try:
+                attempt = _turn_user_attempt(turn_id, argv, cwd, env, stdin)
+            except OSError as exc:
+                # Never a turn lost to turn users: one the broker refuses is relayed as before.
+                _log(f"turn {turn_id[:8]}: not as its agent's own user ({exc}); as the runner")
+            else:
+                info = cls._wait_started(attempt, None)
+                _update_turn_state(turn_id, attempt=attempt.name, attempt_dir=str(attempt),
+                                   executor=executor, turn_user=True)
+                return cls(attempt, info, stdin=stdin, turn_user=True)
         TURN_STATE_ROOT.mkdir(parents=True, exist_ok=True)
         os.chmod(TURN_STATE_ROOT, 0o700)
         base.mkdir(mode=0o700, exist_ok=True)

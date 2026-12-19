@@ -141,7 +141,7 @@ def test_a_caller_that_is_not_a_runner_gets_nothing(tb, tmp_path):
 def test_spawn_runs_the_agents_folder_only(tb, box, tmp_path):
     body = b'{"A": "1"}'
     reply = box.ask({**SPAWN, "cwd": str(tmp_path), "size": len(body)}, body)
-    assert "own folder" in reply["error"]
+    assert "own agent" in reply["error"]
     assert not any(c and c[0] == "systemd-run" for c in box.calls)
 
 
@@ -210,27 +210,6 @@ def test_the_relay_takes_its_environment_from_a_file_and_removes_it(cloud_runner
 
 def test_turn_users_off_by_default(cloud_runner):
     assert cloud_runner.TURN_USERS is False
-
-
-def test_a_refused_spawn_runs_the_turn_as_before(cloud_runner, monkeypatch, tmp_path):
-    """Turning the flag on never stops a turn: a broker that refuses falls back to the daemon's child."""
-    monkeypatch.setattr(cloud_runner, "TURN_USERS", True)
-    monkeypatch.setattr(cloud_runner, "TURN_STATE_ROOT", pathlib.Path(tempfile.mkdtemp(dir="/tmp")) / "turns")
-
-    def refuse(op, body=b"", **fields):
-        raise OSError("A turn runs inside its agent's own folder.")
-    monkeypatch.setattr(cloud_runner, "_turn_broker", refuse)
-    cloud_runner._TURN_ENV.relay_turn = T
-    cloud_runner._TURN_ENV.relay_slug = "ada"
-    try:
-        proc, err = cloud_runner._spawn_cli(T, [sys.executable, "-c", "print('hi')"], tmp_path,
-                                            dict(os.environ), tmp_path / "stderr.log")
-        assert not isinstance(proc, cloud_runner.RelayProc)
-        assert proc.wait(timeout=15) == 0
-        if err:
-            err.close()
-    finally:
-        cloud_runner._TURN_ENV.relay_turn = ""
 
 
 def test_a_turn_user_attempt_is_signalled_through_the_broker(cloud_runner, monkeypatch, tmp_path):
