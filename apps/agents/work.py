@@ -15,6 +15,9 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q, prefetch_related_objects
 from django.utils import timezone
 
+from apps.events import activity
+from apps.events.models import Activity
+
 from .models import (
     AgentProject,
     AgentTask,
@@ -266,13 +269,35 @@ def record_created(task: AgentTask, *, by_user=None, by_agent=None) -> None:
 
 
 def record_changes(task: AgentTask, before: dict[str, str], *, by_user=None, by_agent=None) -> int:
-    """One `field` event per tracked field that changed since `before`."""
+    """One `field` event per tracked field that changed since `before`; a status that became done is
+    also the analytics fact `task.done` (`_emit_done`)."""
     after = snapshot(task)
     rows = [TaskEvent(task=task, kind=TaskEvent.FIELD, field=f, old=before.get(f, ""), new=after[f],
                       **_by(by_user, by_agent))
             for f in TRACKED_FIELDS if before.get(f, "") != after[f]]
     TaskEvent.objects.bulk_create(rows)
+    for row in rows:
+        if row.field == "status" and row.new == AgentTask.DONE:
+            _emit_done(task, row)
     return len(rows)
+
+
+def done_fact(task: AgentTask, event: TaskEvent) -> dict:
+    """The `task.done` fact of one history row — the live writer's and the backfill's, so both name it alike."""
+    user = event.by_user if event.by_user_id else None
+    return {"workspace": task.workspace_id, "actor": user,
+            "actor_kind": Activity.AGENT if user is None and event.by_agent_id else "",
+            "agent": task.agent if task.agent_id else None, "at": event.created_at,
+            # The history row names the fact; a backend that returns no ids from bulk_create gets its moment.
+            "ref": f"task-event:{event.pk}" if event.pk else f"task:{task.pk}:{event.created_at:%Y%m%dT%H%M%S%f}",
+            "meta": {"task": task.pk, **({"project": task.project_id} if task.project_id else {}),
+                     **({"by_agent": event.by_agent.slug} if event.by_agent_id else {})}}
+
+
+def _emit_done(task: AgentTask, event: TaskEvent) -> None:
+    if task.recurrence is not None:
+        return  # a template never completes; its instances do (`AgentTask.template`)
+    activity.emit(activity.TASK_DONE, **done_fact(task, event))
 
 
 def record_action(task: AgentTask, action_row, *, by_user=None, by_agent=None) -> None:

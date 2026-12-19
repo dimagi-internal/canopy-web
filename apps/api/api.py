@@ -490,6 +490,8 @@ from apps.slack.ingest_api import router as slack_ingests_router  # noqa: E402
 from apps.slack.session_api import router as slack_session_router  # noqa: E402
 from apps.storyboards.api import router as storyboards_router  # noqa: E402
 from apps.system.api import router as system_router  # noqa: E402
+from apps.pulse.api import system_router as pulse_system_router  # noqa: E402
+from apps.pulse.api import workspace_router as pulse_workspace_router  # noqa: E402
 from apps.threads.api import router as threads_router  # noqa: E402
 from apps.timeline.api import router as timeline_router  # noqa: E402
 from apps.tokens.api import router as tokens_router  # noqa: E402
@@ -629,6 +631,7 @@ api.add_router("/workspaces", workspace_health_router)  # /{slug}/health…, /ag
 api.add_router("/workspaces", host_sites_router)
 api.add_router("/workspaces", connection_apps_router)  # a workspace's OAuth clients for connections
 api.add_router("/workspaces", site_needs_router)
+api.add_router("/workspaces", pulse_workspace_router)  # /{slug}/pulse: the workspace week by week
 api.add_router("/workspaces", member_profile_router)  # one member's page, by the caller's role
 api.add_router("/sites", sites_router)
 api.add_router("/sites/sign-offs", site_sign_offs_router)
@@ -639,6 +642,7 @@ api.add_router("/sign-offs", sign_offs_router)
 api.add_router("/embed/sign-offs", embed_sign_offs_router)  # the same, decided in the site's frame
 api.add_router("/timeline", timeline_router)
 api.add_router("/system", system_router)
+api.add_router("/system", pulse_system_router)  # /pulse: every organisation, superusers only
 api.add_router("/crypto", rotation_campaigns_router)  # rotation campaigns, the downgrade guard's condition
 api.add_router("/share", session_share_router)
 # Pairing invitations (a new cloud box pairs by its instance role, no PAT).

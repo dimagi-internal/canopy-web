@@ -16,7 +16,7 @@ from apps.harness.models import Turn
 from apps.tokens import kinds
 
 from . import emit as emit_mod
-from . import health, judgment, learning_reads, lineage, reading
+from . import findings, health, judgment, learning_reads, lineage, reading
 from .models import BRAIN_RUN_KEY, BrainRun
 from .schemas import (
     BrainEmitIn,
@@ -97,7 +97,7 @@ def brain_emit(request: HttpRequest, payload: BrainEmitIn) -> dict:
     subject (or one dismissed lately, which stays dismissed), or that names one by `same_as`, folds into it
     (`folded`). Past the run's budget of outputs a new one is refused (422). A `finding` needs its `judgment` (422)."""
     run, turn = _run_of(request)
-    if payload.kind == "finding" and payload.judgment is None:
+    if payload.kind == findings.FINDING and payload.judgment is None:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=(
             "a finding carries a judgment: {confidence 0-1, basis, stakes low|high, route act|digest|hold|owner, "
             "prediction {claim, check_by}}; nothing was written, add it and emit again"))

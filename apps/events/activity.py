@@ -62,11 +62,21 @@ RUNNER_FLEET_CHARTER_WITHDRAWN = "runner.fleet.charter_withdrawn"
 COACHING_NOTE_SENT = "coaching.note_sent"
 COACHING_REPLY = "coaching.reply"
 COACHING_FINDING_ROUTED = "coaching.finding_routed"
+#: A board task's status became done (`agents.work.record_changes`, the one place a task's history is
+#: written): `agent` is its assignee agent, `actor` who closed it. `ref` is the history row, so a task
+#: done, reopened and done again counts twice — two pieces of finished work.
+TASK_DONE = "task.done"
+#: A Brain learner raised a new finding (`brain.emit`; a repeat that folds into an open one is not new),
+#: and a person or admin agent first decided one: open -> accepted, dismissed or done (`brain.findings.set_status`).
+#: `meta` holds the learner, its purpose class and the finding's type word, never its words.
+BRAIN_FINDING_RAISED = "brain.finding.raised"
+BRAIN_FINDING_DECIDED = "brain.finding.decided"
 KINDS = (TURN_ENQUEUED, TURN_FINISHED, CHAT_SESSION_CREATED, CHAT_MESSAGE, SETTING_CHANGED, MCP_CALL,
          RUNNER_INVITED, RUNNER_INVITATION_APPROVED, RUNNER_PAIRED, RUNNER_PAIRING_APPROVED, RUNNER_REKEYED,
          RUNNER_FLEET_SCALED, RUNNER_FLEET_REPLACED, RUNNER_FLEET_TREE_RETIRED, RUNNER_FLEET_CHARTERED,
          RUNNER_FLEET_CHARTER_WITHDRAWN,
-         COACHING_NOTE_SENT, COACHING_REPLY, COACHING_FINDING_ROUTED)
+         COACHING_NOTE_SENT, COACHING_REPLY, COACHING_FINDING_ROUTED,
+         TASK_DONE, BRAIN_FINDING_RAISED, BRAIN_FINDING_DECIDED)
 
 
 def _actor_kind(actor, agent=None) -> str:

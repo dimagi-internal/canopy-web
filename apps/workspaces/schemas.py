@@ -772,6 +772,8 @@ class AnalyticsRowOut(StrictModel):
     messages: int
     settings: int
     mcp_calls: int
+    # Board tasks whose status became done (`activity.TASK_DONE`): by the agent assigned, or the person who closed it.
+    tasks_done: int = 0
     people: int
     active_days: int
     input_tokens: int

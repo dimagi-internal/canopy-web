@@ -25,7 +25,7 @@ from apps.workspaces import permissions as perms
 from . import access_requests, guests, invites, login_gate, notifications, services, testpeople
 from .gates import membership_or_404 as _membership_or_404
 from .gates import require as _require
-from .gates import tree_reader as _tree_reader
+from .gates import tree_slugs
 from .models import (
     Workspace,
     WorkspaceAccessRequest,
@@ -843,8 +843,7 @@ def workspace_analytics(request: HttpRequest, slug: str, days: int = 30,
     subscription. Admin and above."""
     from apps.events import analytics
 
-    root, visible = _tree_reader(request, slug)
-    slugs = [ws.slug for ws, _ in services.subtree(root, visible)] if tree else [root.slug]
+    _, slugs = tree_slugs(request, slug, tree=tree)
     return WorkspaceAnalyticsOut(**analytics.build(slugs, days=days))
 
 
@@ -861,6 +860,5 @@ def workspace_network(request: HttpRequest, slug: str, days: int = 30,
     fact log, which retention does not purge. Admin and above."""
     from apps.events import analytics
 
-    root, visible = _tree_reader(request, slug)
-    slugs = [ws.slug for ws, _ in services.subtree(root, visible)] if tree else [root.slug]
+    _, slugs = tree_slugs(request, slug, tree=tree)
     return WorkspaceNetworkOut(**analytics.network(slugs, viewer=request.user, days=days))

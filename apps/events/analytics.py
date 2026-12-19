@@ -25,7 +25,7 @@ from .models import Activity, SessionUsage
 
 _TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 _EMPTY = {"turns": 0, "failed": 0, "sessions": 0, "messages": 0, "settings": 0, "mcp_calls": 0,
-          "people": 0, "last_at": None, "active_days": 0}
+          "tasks_done": 0, "people": 0, "last_at": None, "active_days": 0}
 
 
 def window(days: int, now=None) -> tuple[int, dt.date, dt.datetime]:
@@ -78,8 +78,8 @@ def _tokens(qs, group: str | None = None) -> dict:
 
 def _breakdown(facts, usage, field: str, usage_field: str | None = None) -> dict:
     """{value of `field` (agent_slug, project, actor_id): turns, failed or lost,
-    chats, messages, settings changed, MCP calls, people, active days, last
-    activity, and its tokens}. The ONE aggregation behind every table."""
+    chats, messages, settings changed, MCP calls, tasks done, people, active days,
+    last activity, and its tokens}. The ONE aggregation behind every table."""
     rows: dict = {}
     for row in facts.values(field).annotate(
             turns=Count("id", filter=Q(kind=activity.TURN_ENQUEUED)),
@@ -88,6 +88,7 @@ def _breakdown(facts, usage, field: str, usage_field: str | None = None) -> dict
             messages=Count("id", filter=Q(kind=activity.CHAT_MESSAGE)),
             settings=Count("id", filter=Q(kind=activity.SETTING_CHANGED)),
             mcp_calls=Count("id", filter=Q(kind=activity.MCP_CALL)),
+            tasks_done=Count("id", filter=Q(kind=activity.TASK_DONE)),
             people=Count("actor", filter=Q(actor_kind=Activity.USER), distinct=True),
             last_at=Max("at")):
         key = row.pop(field)
@@ -151,25 +152,7 @@ def build(workspace_slugs: list[str], *, days: int = 30, now=None) -> dict:
             series[day].update(input_tokens=sums["input_tokens"], output_tokens=sums["output_tokens"],
                                cache_read_tokens=sums["cache_read_tokens"])
 
-    # ---- breakdowns ---------------------------------------------------------------
-    agents = sorted(({"agent": k, **v} for k, v in _breakdown(
-        facts.exclude(agent_slug=""), usage.exclude(agent_slug=""), "agent_slug").items()),
-        key=_heaviest_first)
-    repos = sorted(({"repository": k, **v} for k, v in _breakdown(
-        facts.exclude(project=""), usage.exclude(project=""), "project").items()),
-        key=_heaviest_first)
-    emails = dict(people.values_list("actor_id", "actor__email").distinct())
-    # What each person worked WITH most: an agent, else a repository.
-    worked_with = Case(When(~Q(agent_slug=""), then=F("agent_slug")), default=F("project"))
-    top: dict[int, list] = {}
-    for uid, where in (people.annotate(where=worked_with).exclude(where="").values("actor_id", "where")
-                       .annotate(n=Count("id")).order_by("actor_id", "-n").values_list("actor_id", "where")):
-        if len(top.setdefault(uid, [])) < 3:
-            top[uid].append(where)
-    users = sorted(({"user_id": uid, "email": emails[uid], "top": top.get(uid, []), **v}
-                    for uid, v in _breakdown(people, usage.filter(user__isnull=False), "actor_id",
-                                             usage_field="user_id").items() if uid in emails),
-                   key=_heaviest_first)
+    breakdowns = _tables(facts, usage)
 
     # Agents built here: every agent these workspaces own (`Agent.workspace`), and
     # how many of them were created in the range. Read through the reverse relation,
@@ -197,10 +180,41 @@ def build(workspace_slugs: list[str], *, days: int = 30, now=None) -> dict:
         },
         "series": [{"day": d, **v} for d, v in series.items()],
         "surfaces": surfaces,
-        "agents": agents,
-        "repositories": repos,
-        "users": users,
+        **breakdowns,
     }
+
+
+def tables(workspace_slugs: list[str], *, since: dt.datetime, until: dt.datetime) -> dict:
+    """The per-agent, per-repository and per-person tables (`_breakdown`) over [since, until) —
+    for a screen whose range is not "the last N days" (a Pulse week)."""
+    facts = Activity.objects.filter(workspace_id__in=workspace_slugs, at__gte=since, at__lt=until).order_by()
+    usage = SessionUsage.objects.filter(workspace_id__in=workspace_slugs, day__gte=since.date(),
+                                        day__lt=until.date()).order_by()
+    return _tables(facts, usage)
+
+
+def _tables(facts, usage) -> dict:
+    """{agents, repositories, users}: `_breakdown` by each dimension, heaviest first."""
+    people = facts.filter(actor_kind=Activity.USER, actor__isnull=False)
+    agents = sorted(({"agent": k, **v} for k, v in _breakdown(
+        facts.exclude(agent_slug=""), usage.exclude(agent_slug=""), "agent_slug").items()),
+        key=_heaviest_first)
+    repos = sorted(({"repository": k, **v} for k, v in _breakdown(
+        facts.exclude(project=""), usage.exclude(project=""), "project").items()),
+        key=_heaviest_first)
+    emails = dict(people.values_list("actor_id", "actor__email").distinct())
+    # What each person worked WITH most: an agent, else a repository.
+    worked_with = Case(When(~Q(agent_slug=""), then=F("agent_slug")), default=F("project"))
+    top: dict[int, list] = {}
+    for uid, where in (people.annotate(where=worked_with).exclude(where="").values("actor_id", "where")
+                       .annotate(n=Count("id")).order_by("actor_id", "-n").values_list("actor_id", "where")):
+        if len(top.setdefault(uid, [])) < 3:
+            top[uid].append(where)
+    users = sorted(({"user_id": uid, "email": emails[uid], "top": top.get(uid, []), **v}
+                    for uid, v in _breakdown(people, usage.filter(user__isnull=False), "actor_id",
+                                             usage_field="user_id").items() if uid in emails),
+                   key=_heaviest_first)
+    return {"agents": agents, "repositories": repos, "users": users}
 
 
 # ---- the network: who talks to whom, through which threads ------------------------

@@ -129,6 +129,8 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
             fingerprint=fingerprint, key=clean_key, judgment=judged or {}, last_seen_at=now, sightings=findings.sighted([], run, now),
             recurs_of=findings.came_back_of(run, kind=kind, key=clean_key, workspace=workspace))
         write_lineage(run, out, cited=ids)
+        if kind == findings.FINDING:
+            findings.emit_raised(out)
     out.folded = False
     return out
 

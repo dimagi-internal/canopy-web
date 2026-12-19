@@ -1,6 +1,6 @@
 # Pages: workspace settings, sessions, health and the rest
 
-The tenant-scoped pages for workspace settings, sessions, huddles, threads, schedules, activity, runner invitations, members, sign-offs, health, analytics and network, shareouts, walkthroughs, storyboards and DDD. Part of the [pages](pages.md) topic; the index there lists every part. What each page shows is stated by its component: find it by path in `frontend/src/router.tsx` and by purpose in `frontend/src/guide/surfaces.ts`.
+The tenant-scoped pages for workspace settings, sessions, huddles, threads, schedules, activity, runner invitations, members, sign-offs, pulse, health, analytics and network, shareouts, walkthroughs, storyboards and DDD. Part of the [pages](pages.md) topic; the index there lists every part. What each page shows is stated by its component: find it by path in `frontend/src/router.tsx` and by purpose in `frontend/src/guide/surfaces.ts`.
 
 ## Workspace settings (`/w/:ws/settings/<section>`)
 
@@ -27,6 +27,7 @@ The tenant-scoped pages for workspace settings, sessions, huddles, threads, sche
 - **`/sign-offs/:signOffId`:** only the person it is for, or the agent's owner and admins, can open it (404 otherwise); a token cannot approve (`apps/host_grants/sign_offs_api.py`).
 - **`/brain` is canopy learning for this workspace and the ones below it** (`frontend/src/pages/BrainPage.tsx`), among the health dashboard's views: its owners and admins (or an ancestor's) see the subtree's counts, links, runs and `system` findings, turn "Learning reads" on or off, configure the learners operated there, aim them at targets (each on its own canopy schedule) and run a target now; a member sees their own → [brain.md](brain.md) § The brain page.
 - **`/network` opens on the relations graph, any member's, showing only what the viewer already sees** ([analytics.md](analytics.md) § Relations); its threads view is the admin one below.
+- **`/pulse` is any member's, and the server decides what it shows** (`apps/pulse/service.py`): adoption and the viewer's own numbers for everyone, the platform lens and its tables only with `logs.read` on the workspace. The page draws the lenses it is sent and names no measure itself ([pulse.md](pulse.md)). Every organisation's totals are the flat `/pulse`, superusers only.
 - **`/health`, `/analytics` and `/network`'s threads view are admin and above (`logs.read`), per descendant workspace** (`apps/agents/api_workspace_health.py`). Health renders and never decides: it reuses the agent's own setup checklist, and its runner table is the one shared with Topology → Runners (`components/runners/RunnersTable.tsx`). Its figures come from `apps/agents/health.py`, `apps/events/analytics.py` and [`analytics.md`](analytics.md). A network thread opens only if the viewer may open that chat.
 - **`/threads/:id`:** a message is refused at enqueue when it falls outside its thread's limits (`apps/threads/guard.py`, which states them).
 - **`/huddles`** is derived, nothing stored (`apps/huddles`); a round turn's content is gated by `turn_access`.
