@@ -22,6 +22,8 @@ from __future__ import annotations
 import logging
 import re
 import time
+from dataclasses import dataclass
+from datetime import datetime
 
 import requests
 from django.core.cache import cache
@@ -120,6 +122,66 @@ def reads_connections_v3(health: dict | None) -> bool:
     not assumed to: a v3 connection it cannot open is one it cannot use or refresh."""
     have = parse(reported(health))
     return bool(have) and have >= parse(CONNECTIONS_V3_MIN_CLI)
+
+
+#: The first canopy CLI that writes RSA-4096 (keepers, `canopy vault`). With
+#: `CRYPTO_REFUSE_DOWNGRADE` on, a keeper older than this has every P-256 copy it makes for an
+#: RSA holder refused: the copy waits, nothing breaks, but nothing is granted either.
+RSA_WRITER_MIN_CLI = "0.2.989"
+#: A health report older than this is a stale snapshot (laptops re-report on every beat).
+STALE_REPORT_DAYS = 2
+
+
+@dataclass(frozen=True)
+class RsaWriter:
+    """Can this box write the vault's RSA-4096 copies, from its health report.
+
+    `state`: `current`; `behind` (its CLI is older than RSA_WRITER_MIN_CLI, or its runner is
+    too old to report a version at all); `unknown` (the report is days old, so the version is
+    a snapshot); `no_cli` (a fresh report from a runner that says which plugin it has but no
+    canopy CLI answered `canopy --version`: a box from the downloadable installer has none by
+    design). Both keepers, laptop and cloud, pass keys on only through `canopy vault zk keep`,
+    so a box with no CLI makes no copies and the guard never refuses it."""
+
+    state: str
+    canopy_version: str = ""
+    reported_at: str = ""
+    note: str = ""
+
+    @property
+    def blocks(self) -> bool:
+        """Counts against the guard: its copies would be refused, or might be."""
+        return self.state in ("behind", "unknown")
+
+
+def rsa_writer(health: dict | None, now: datetime) -> RsaWriter:
+    """The one rule for "does this box write RSA", read by the downgrade guard's readiness
+    and by the runner row its owner sees."""
+    health = health or {}
+    have = reported(health)
+    reported_at = str(health.get("received_at") or "")
+    if have and parse(have) >= parse(RSA_WRITER_MIN_CLI):
+        return RsaWriter("current", have, reported_at)
+    try:
+        age = (now - datetime.fromisoformat(reported_at)).days if reported_at else None
+    except (TypeError, ValueError):
+        age = None
+    if age is not None and age >= STALE_REPORT_DAYS:
+        return RsaWriter("unknown", have, reported_at, (
+            f"version unknown: its health report is {age} days old (last said {have or 'nothing'}). "
+            "The box still checks in, but has not re-reported its canopy version since, so it may "
+            "already be current. Run `canopy update` on it to refresh the report."))
+    if not have:
+        plugin = str(health.get("canopy_plugin_version") or "").strip()
+        if parse(plugin):
+            return RsaWriter("no_cli", "", reported_at, (
+                f"no canopy CLI: its runner reports canopy plugin {plugin}, but no `canopy` command "
+                "answered on it (a box from the downloadable installer has none). It passes on no "
+                "vault keys, so the guard never refuses it; `canopy update` would not change that."))
+        return RsaWriter("behind", "", reported_at,
+                         "reports no canopy version (its runner is too old to say): run `canopy update` on it")
+    return RsaWriter("behind", have, reported_at,
+                     f"runs canopy {have}, needs {RSA_WRITER_MIN_CLI}: run `canopy update` on it")
 
 
 def behind(have: str, want: str) -> bool:

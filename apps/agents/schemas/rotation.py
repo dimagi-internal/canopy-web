@@ -113,17 +113,24 @@ class DowngradeReadinessRunnerOut(StrictModel):
     name: str
     status: str
     canopy_version: str = ""
-    # When the box last reported its version (ISO), and why it counts as behind, in words —
-    # a weeks-old report reads "version unknown", not "behind".
+    # When the box last reported its version (ISO), and why it is listed, in words — a
+    # weeks-old report reads "version unknown", not "behind" (`canopy_release.rsa_writer`).
     reported_at: str = ""
     note: str = ""
+    state: Literal["behind", "unknown", "no_cli"] = "behind"
+    # The box's owner: the person who can run `canopy update` on it.
+    owner_name: str = ""
+    owner_email: str = ""
 
 
 class DowngradeReadinessOut(StrictModel):
-    """Whether `CRYPTO_REFUSE_DOWNGRADE` is safe to turn on: every active runner reports a canopy
-    CLI that writes RSA (`min_cli`)."""
+    """The downgrade guard's health: whether every active runner reports a canopy CLI that
+    writes RSA (`min_cli`). `on` is whether the guard is enforcing; `behind` are the boxes
+    whose copies it refuses (or may); `no_cli` keep no vault keys and are not counted."""
     min_cli: str
     on: bool
     runners: int
+    current: int = 0
     behind: list[DowngradeReadinessRunnerOut]
+    no_cli: list[DowngradeReadinessRunnerOut] = []
     ready: bool

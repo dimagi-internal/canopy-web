@@ -431,7 +431,21 @@ def test_coverage_reports_campaigns_and_the_downgrade_guards_condition(v):
     assert row["reported_at"] == old and row["note"].startswith("version unknown: its health report is 15 days old")
     Runner.objects.filter(pk=v.runner.pk).update(
         health={"canopy_version": "0.2.931", "received_at": timezone.now().isoformat()})
-    assert rc.downgrade_readiness()["behind"][0]["note"].startswith("runs canopy 0.2.931, needs")
+    row = rc.downgrade_readiness()["behind"][0]
+    assert row["note"].startswith("runs canopy 0.2.931, needs") and row["state"] == "behind"
+    # Each row names the box's owner: the one who can run `canopy update` on it.
+    owner = Runner.objects.select_related("owner").get(pk=v.runner.pk).owner
+    assert (row["owner_email"], row["owner_name"]) == (owner.email, owner.get_full_name().strip())
+    # A runner that says which plugin it has but no CLI answered keeps no vault keys: listed
+    # apart, not behind, and not told that `canopy update` fixes it.
+    Runner.objects.filter(pk=v.runner.pk).update(
+        health={"canopy_plugin_version": "0.2.1021", "received_at": timezone.now().isoformat()})
+    out = rc.downgrade_readiness()
+    assert out["ready"] is True and out["behind"] == [] and out["current"] == out["runners"] - 1
+    assert out["no_cli"][0]["state"] == "no_cli" and "no canopy CLI" in out["no_cli"][0]["note"]
+    # One too old to report even its plugin is still behind.
+    Runner.objects.filter(pk=v.runner.pk).update(health={"received_at": timezone.now().isoformat()})
+    assert rc.downgrade_readiness()["behind"][0]["note"].startswith("reports no canopy version")
     # A runner gone for weeks is not an active one.
     Runner.objects.filter(pk=v.runner.pk).update(health={}, last_heartbeat_at=timezone.now() - dt.timedelta(days=30))
     assert rc.downgrade_readiness() == {**rc.downgrade_readiness(), "runners": 0, "ready": True}

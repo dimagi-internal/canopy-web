@@ -39,8 +39,9 @@ name none, the one their format fixes):
             writer authentication by kind (v1's static-static ECDH MAC, v3's signature alg).
             Their entries are also in `sealed_elsewhere.connections`, which the totals count.
   campaigns  active rotation campaigns and their progress (`rotation_campaigns.coverage`)
-  downgrade_guard  whether every active runner's canopy CLI writes RSA, the condition for
-            turning `CRYPTO_REFUSE_DOWNGRADE` on (`rotation_campaigns.downgrade_readiness`)
+  downgrade_guard  whether every active runner's canopy CLI writes RSA, which
+            `CRYPTO_REFUSE_DOWNGRADE` requires of every keeper while it is on
+            (`rotation_campaigns.downgrade_readiness`)
 """
 from __future__ import annotations
 

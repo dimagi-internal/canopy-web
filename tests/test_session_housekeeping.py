@@ -446,6 +446,25 @@ def test_the_runner_row_serves_its_canopy_version(w, monkeypatch):
     assert (row["canopy_version"], row["canopy_behind"]) == (None, None)
 
 
+def test_the_runner_row_says_when_it_cannot_write_the_vaults_rsa_copies(w, settings):
+    """The owner sees it on the box's own row (`canopy_release.rsa_writer`), not only a superuser."""
+    settings.CRYPTO_REFUSE_DOWNGRADE = True
+    box = w["box"]
+    now = timezone.now().isoformat()
+
+    def row(health):
+        box.health = {"checks": [], "received_at": now, **health}
+        box.save(update_fields=["health"])
+        return _as(w["jj"]).get(f"/api/harness/runners/{box.pk}/").json()["crypto_behind"]
+
+    assert row({"canopy_version": "0.2.989"}) is None
+    old = row({"canopy_version": "0.2.950"})
+    assert (old["state"], old["blocks"], old["guard_on"], old["min_cli"]) == ("behind", True, True, "0.2.989")
+    assert "canopy update" in old["note"]
+    none = row({"canopy_plugin_version": "0.2.1021"})
+    assert (none["state"], none["blocks"]) == ("no_cli", False)
+
+
 # --- what counts as asking a person ----------------------------------------------------
 
 @pytest.mark.parametrize("reply", [
