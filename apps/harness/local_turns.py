@@ -123,8 +123,9 @@ def retire_computer_runner(runner) -> None:
     serve no agent (`device_keys.runner_serves_agent`). A runner app is left alone."""
     if runner is None or runner.kind != Runner.COMPUTER or runner.status == Runner.RETIRED:
         return
-    runner.status = Runner.RETIRED
-    runner.save(update_fields=["status"])
+    from .retirement import retire  # noqa: PLC0415 — the one retirement every path uses
+
+    retire(runner)
 
 
 def private_runner_for_runner(runner) -> PrivateRunner:

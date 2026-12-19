@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 
-from django.db import transaction
 from django.http import HttpRequest
 from django.utils import timezone
 from ninja.errors import HttpError
@@ -16,6 +15,7 @@ from apps.workspaces import teams
 from . import (
     fleet_retire,
     fleets,
+    retirement,
     services,
 )
 from .api import (  # noqa: E402
@@ -51,7 +51,9 @@ def retire_runner(request: HttpRequest, runner_id: uuid.UUID):
     (_runner_or_404 excludes retired runners), not a no-op. Reversible via
     /unretire — but see the caveat below.
 
-    Deletes the runner's RunnerAssignment rows in the same transaction. A
+    Retires it through `retirement.retire`, the one retirement every path uses: its
+    assignments and workspace orders, vault copies and attachments, tokens and pinned
+    turns go (its identity stays, for /unretire). A
     retired runner is invisible to _runner_visibility_q, but its stale
     assignment rows were NOT — GET /agents/{slug}/runners kept listing them,
     and PUT /agents/{slug}/runners round-trips that same list to save any
@@ -66,22 +68,13 @@ def retire_runner(request: HttpRequest, runner_id: uuid.UUID):
     its bindings/credentials; its routing membership is intentionally not
     resurrected, since the fleet may have moved on while it was retired."""
     runner = runner_or_404(request, runner_id)
-    with transaction.atomic():
-        runner.status = Runner.RETIRED
-        runner.save(update_fields=["status"])
-        rows = list(RunnerAssignment.objects.filter(runner=runner).select_related("agent__workspace")
-                    .order_by("agent__slug", "source", "actor"))
-        RunnerAssignment.objects.filter(runner=runner).delete()
-        # And out of every workspace's default order. Left in, it reads as a
-        # listed runner the order's next save then 422s on, and every agent following that order would
-        # silently lose the box.
-        orders = [row.workspace for row in WorkspaceRunnerOrder.objects.filter(runner=runner)
-                  .select_related("workspace")]
-        WorkspaceRunnerOrder.objects.filter(runner=runner).delete()
-    # Turns pinned to it would wait for it forever: nothing else may take a pin.
-    for turn in Turn.objects.filter(status=Turn.QUEUED, pinned_runner=runner):
-        services.finish_turn(turn, status=Turn.CANCELLED, allow_queued=True,
-                             result_note=f"cancelled: {runner.name}, the runner it was pinned to, was retired")
+    # What it is dropped from, read first to say so below; then the one retirement
+    # (`retirement.retire`): its routing, vault copies and attachments, tokens and pinned turns.
+    rows = list(RunnerAssignment.objects.filter(runner=runner).select_related("agent__workspace")
+                .order_by("agent__slug", "source", "actor"))
+    orders = [row.workspace for row in WorkspaceRunnerOrder.objects.filter(runner=runner)
+              .select_related("workspace")]
+    retirement.retire(runner)
     hidden = teams.hidden_from(request.user)
     dropped = [{"agent": r.agent.slug, "source": r.source, "actor": r.actor} for r in rows
                if r.agent.workspace_id not in hidden]
@@ -127,7 +120,9 @@ def unretire_runner(request: HttpRequest, runner_id: uuid.UUID):
 
     Restores DISCONNECTED, not ONLINE: liveness is observed, never asserted — the
     next heartbeat is what makes it online (Runner.live_status). Idempotent for an
-    already-live runner.
+    already-live runner. What retiring removed (`retirement.RULES`: its routing, vault
+    attachments and copies, tokens) does not come back: attach its vault again
+    (`POST …/vault`) and route it again.
     """
     runner = runner_or_404(request, runner_id, include_retired=True)
     if runner.status == Runner.RETIRED:

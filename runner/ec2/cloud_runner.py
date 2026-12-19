@@ -11426,12 +11426,16 @@ def _vault_values(runner_id: str, stamp: tuple, now: float | None = None) -> dic
         _log(f"warn: could not open this runner's vault ({exc})")
         return _VAULT_VALUES["values"]
     values = {str(k): str(v) for k, v in doc["values"].items()}
-    shut = [str(layer.get("vault")) for layer in doc.get("vault_layers") or []
+    shut = [layer for layer in doc.get("vault_layers") or []
             if isinstance(layer, dict) and not layer.get("opened")]
     _VAULT_VALUES.update(stamp=stamp, at=now, values=values, shut=bool(shut))
     if shut:
-        _set_check("claude.vault", "warn", f"{len(values)} credential(s) opened from the vault; this box "
-                   f"holds no copy of the key to {', '.join(shut)} — grant it on the vault's page")
+        # The CLI says WHY each did not open (no copy for the key this box signs in with, a
+        # copy it could not decrypt, canopy-web's own diagnosis); "no copy, grant it" is only
+        # one of those, and the runner's Vault diagnosis (`…/vault-diagnosis`) says which.
+        why = "; ".join(f"{layer.get('vault')}: {str(layer.get('why') or 'not opened')[:200]}" for layer in shut)
+        _set_check("claude.vault", "warn", f"{len(values)} credential(s) opened from the vault; could not open "
+                   f"{why} — see the runner's vault diagnosis")
     else:
         _set_check("claude.vault", "ok", f"{len(values)} credential(s) opened from the vault")
     return values

@@ -67,7 +67,16 @@ def test_a_vault_that_cannot_be_read_says_why_and_the_box_moves_on(cr, monkeypat
 def test_a_vault_the_box_holds_no_key_to_is_named(cr, monkeypatch):
     _cli(cr, monkeypatch, {}, shut=("box vault",))
     cr._with_vault_values("rid", _bundle(VAULTED))
-    assert "grant it on the vault's page" in cr._HEALTH["claude.vault"]["detail"]
+    detail = cr._HEALTH["claude.vault"]["detail"]
+    assert "could not open box vault" in detail and "vault diagnosis" in detail
+
+
+def test_the_check_says_why_a_vault_did_not_open(cr, monkeypatch):
+    """Not "grant it" whatever happened: a copy the box could not decrypt is not a missing one."""
+    monkeypatch.setattr(cr, "_run_vault_cli", lambda rid: {"values": {}, "vault_layers": [
+        {"vault": "fleet vault", "opened": False, "why": "unwrap failed: wrong RSA key"}]})
+    cr._with_vault_values("rid", _bundle(VAULTED))
+    assert "fleet vault: unwrap failed: wrong RSA key" in cr._HEALTH["claude.vault"]["detail"]
 
 
 def test_the_five_minute_reread_is_not_a_vault_read(cr, monkeypatch):
