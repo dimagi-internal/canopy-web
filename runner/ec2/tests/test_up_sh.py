@@ -217,7 +217,10 @@ def test_a_named_standby_box_creates_its_own_stack(tmp_path, canopy):
 
 
 def test_the_seed_is_parts_then_manifest_and_stale_parts_go(tmp_path, canopy):
-    state = _fake(tmp_path, old_parts=6)
+    # More stale parts than any seed has: cloud_runner.py grows, and the parts with
+    # it, so a count near today's seed turns this test red on an unrelated change.
+    old_parts = 20
+    state = _fake(tmp_path, old_parts=old_parts)
     res = _up(tmp_path, canopy, "--name", "cloud-ec2-test", "--workspace", "dimagi")
     assert res.returncode == 0, res.stdout + res.stderr
     writes = [c for c in _calls(state) if "create-secret" in c or "put-secret-value" in c]
@@ -227,7 +230,7 @@ def test_the_seed_is_parts_then_manifest_and_stale_parts_go(tmp_path, canopy):
     parts = [i for i in ids if "-part-" in i]
     assert parts and parts == [f"canopy/cloud-runner/runner-seed-part-{n}" for n in range(len(parts))]
     deleted = [c for c in _calls(state) if "delete-secret" in c]
-    assert len(deleted) == 6 - len(parts), deleted
+    assert len(deleted) == old_parts - len(parts), deleted
     assert not any("runner-code" in c for c in writes), "the legacy secret must not be touched"
 
 
