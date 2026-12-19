@@ -136,7 +136,31 @@ def plan(agent: Agent, values: dict[str, str], deletes: list[str], show: list[st
     # only ciphertext canopy-web cannot open.
     agent = Agent.objects.get(pk=agent.pk)
     sealed = {name: zk_seal.seal_for_agent(agent, name, value.strip()) for name, value in values.items()}
+    _refuse_too_long_to_store(agent, values, sealed)
     return changes, sealed, agent.zk_kv
+
+
+def _refuse_too_long_to_store(agent: Agent, values: dict[str, str], sealed: dict[str, str]) -> None:
+    """Refuse, when filing, a value whose sealed form `zk.set_values` would refuse when approved.
+
+    A sealed value carries one copy of the ciphertext per reader, so a value well under
+    MAX_VALUE_LEN can still be too long to store for an agent many people may read. Checked
+    here, the agent hears it at once; checked only at apply, an approver spent a passkey on a
+    request that could never be done (APR-93: a 4594-character value, ~36 readers)."""
+    too_long, first = [], None
+    for name in sorted(sealed):
+        value, limit = sealed[name], zk_seal.max_len(sealed[name])
+        if len(value) <= limit:
+            continue
+        first = first or value
+        n = len(values[name].strip())
+        fits = max(int(n * limit / len(value) * 0.9), 1)
+        too_long.append(f"{name} ({n} characters, {len(value) // 1024} KB sealed; about {fits} characters fit)")
+    if too_long:
+        raise ChangeError(
+            f"too long to store in {agent.slug}'s vault: a stored value is copied once for each of its "
+            f"{len(zk_seal.sealed_targets(first))} readers and may be at most {zk_seal.max_len(first) // 1024} KB "
+            f"sealed: {'; '.join(too_long)}. Split it into smaller values.")
 
 
 def pending_same(agent: Agent, changes: list[dict]) -> AgentCredentialChange | None:
