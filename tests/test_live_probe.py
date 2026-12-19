@@ -408,7 +408,8 @@ def test_traffic_health_reads_what_canopy_already_records(site, ws, owner):
                    {"source": "tokens.host_grants", "kind": "host_grant.refused", "key": f"{site.pk}:x",
                     "payload": {"site": site.name}},
                    # another site's refusal is not this one's
-                   {"source": "tokens.host_grants", "kind": "host_grant.refused", "key": "9:x",
+                   # (its key never equals this site's: same-key events coalesce into one row)
+                   {"source": "tokens.host_grants", "kind": "host_grant.refused", "key": f"{site.pk + 1000}:x",
                     "payload": {"site": "other"}}], workspace=ws)
     MCPAuditLog.objects.create(user=owner, tool="site_call", ok=True,
                                args_summary=f"turn=t site={site.name} app={site.pk} tool=x is_error=False")
