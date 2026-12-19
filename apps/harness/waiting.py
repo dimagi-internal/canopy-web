@@ -69,7 +69,20 @@ def _runner_phrase(runner, turn: Turn, now: datetime) -> str:
     if runner.setting_up:
         # Before the poll's age: a box mid-restart has not asked for work lately, and
         # that says nothing about whether it is stuck.
+        if not runner.ready and runner.ready_note:
+            # A box that cannot finish setting up on its own (no Claude login, say)
+            # is not "about to take" anything. On 19 Dec 2026 a fleet box sat
+            # "setting up for the first time" for 15h with no Claude login, and every
+            # queued turn's notice promised it would take the work "as soon as that
+            # finishes" while the real blocker (every working box paused) went unsaid.
+            return (f"{runner.name} is {runner.setting_up} ({seen}) but cannot finish on its own: "
+                    f"{runner.ready_note}.")
         return f"{runner.name} is {runner.setting_up} ({seen}) and takes new turns as soon as that finishes."
+    if runner.fleet_id is not None and runner.power != runner.POWER_ON:
+        # A switched-off spare (`Runner.wakeable`): its last heartbeat is from before
+        # it was stopped, so "has not asked for work for 12h" reads as a broken box.
+        return (f"{runner.name} is a switched-off spare; the fleet starts it for work, "
+                f"and it has not started yet.")
     if polled is None:
         return (f"{runner.name} is online ({seen}) but canopy has no record of it ever asking for work — "
                 f"a heartbeat alone does not take turns, so the app that does may be asleep, stuck or closed.")
@@ -89,6 +102,30 @@ def _runner_phrase(runner, turn: Turn, now: datetime) -> str:
         return f"{runner.name} is asking for work and is passing this turn over: {mine[0]}."
     return (f"{runner.name} asked for work {_ago(quiet)} ago and did not take this turn, and no rule recorded "
             f"why — that would be a bug in the claim, not a setting.")
+
+
+def _pause_reason(runner) -> str:
+    """A paused box's own reason, without the `[box] ` marker a self-pause carries."""
+    note = str(getattr(runner, "paused_note", "") or "").strip()
+    return note.removeprefix("[box] ").strip()
+
+
+def _parked_phrase(reach, names: str) -> str:
+    """Every runner that could take it is paused: say WHY (the pause's own note, e.g.
+    every Claude login at its usage cap) and WHEN it resumes on its own, so the person
+    knows whether to wait an hour or until Monday."""
+    reasons = []
+    for r in reach.runners:
+        why = _pause_reason(r)
+        if why and why not in reasons:
+            reasons.append(why)
+    said = f"Every runner that could take it is paused (candidates: {names})"
+    said += f": {'; '.join(reasons)}." if reasons else "."
+    if reach.held_until is not None:
+        said += f" The first resumes on its own at {reach.held_until:%a %d %b %H:%M} UTC."
+    else:
+        said += " None resumes on its own; a person has to unpause one."
+    return said
 
 
 def explain(turn: Turn, now: datetime | None = None) -> str:
@@ -111,7 +148,7 @@ def explain(turn: Turn, now: datetime | None = None) -> str:
     if reach.kind == claim.OFFLINE:
         return f"No runner that could take it is online (candidates: {names})."
     if reach.kind == claim.PARKED:
-        return f"Every runner that could take it is paused (candidates: {names})."
+        return _parked_phrase(reach, names)
     if reach.kind == claim.SIGNED_OUT:
         return f"Runners are online but {reach.cli or 'the agent CLI'} is signed out on all of them ({names})."
     return reach.reason or "No runner is set up that could ever take it; the agent's routing needs fixing."
