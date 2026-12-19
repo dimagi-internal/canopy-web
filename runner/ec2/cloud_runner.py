@@ -12576,10 +12576,22 @@ def fetch_and_stage_credential(runner_id: str, *, probe: bool = True) -> bool:
 _OSC = re.compile(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _CSI = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
-#: `claude.com/cai/oauth/authorize`, NOT `claude.ai/oauth/...`. Worth stating:
-#: the binary contains `https://claude.ai/oauth/...` strings too, and matching
-#: those finds nothing at runtime.
+#: The long form, `claude.com/cai/oauth/authorize?<every PKCE parameter>`, printed
+#: by `claude` up to at least 2.1.309. Accepted only with every parameter present
+#: (see `_REQUIRED_AUTHORIZE_PARAMS`): its visible copy wraps, and a wrapped line
+#: parses as a URL.
 _AUTHORIZE = re.compile(r"https://claude\.com/cai/oauth/authorize\?[^\s\x00-\x1f\"'<>]+")
+
+#: The short form `claude` 2.1.353 prints instead: `claude.ai/oauth/authorize?<one
+#: opaque request id>`, with no PKCE parameters in it at all. The long-form check
+#: can never pass it, so every mint on a box with the newer CLI waited out its 60s
+#: and failed "setup-token never printed an authorize URL". With nothing in it to
+#: check, it is trusted only as an OSC-8 hyperlink TARGET: the escape arrives whole
+#: or not at all (`_OSC8_TARGET` needs its terminator), so what it carries cannot be
+#: a wrapped prefix. Anchored on `/oauth/authorize?` plus a non-empty query, so the
+#: other `claude.ai/oauth/...` strings the binary carries are still not matches.
+_AUTHORIZE_SHORT = re.compile(r"https://claude\.ai/oauth/authorize\?[^\s\x00-\x1f\"'<>]+")
+_OSC8_TARGET = re.compile(rb"\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]+)(?:\x07|\x1b\\)")
 
 #: The minted credential. The PREFIX IS NOT OURS TO PIN: the token is chosen by
 #: Anthropic's token endpoint and merely displayed by the CLI (`children: S.token`
@@ -12659,6 +12671,11 @@ def extract_authorize_url(raw: bytes) -> str | None:
     for url in sorted(_AUTHORIZE.findall(strip_terminal(raw)), key=len, reverse=True):
         if all(p in url for p in _REQUIRED_AUTHORIZE_PARAMS):
             return url
+    # The short form (2.1.353+), from a hyperlink target only — see `_AUTHORIZE_SHORT`.
+    for target in _OSC8_TARGET.findall(raw):
+        m = _AUTHORIZE_SHORT.fullmatch(target.decode("utf-8", "replace"))
+        if m:
+            return m.group(0)
     return None
 
 
