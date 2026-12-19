@@ -33,7 +33,9 @@ import { dueLabel, isOverdue, rhythmLabel } from './recurring'
 
 export type GroupBy = '' | 'status' | 'project' | 'assignee' | 'priority'
 
-export type Column = 'project' | 'assignee' | 'labels' | 'due' | 'updated'
+/** `opened` is when the task was filed (its `created_at`): how long it has been
+ *  waiting, which `updated` (any touch, often an agent's) does not say. Opt-in. */
+export type Column = 'project' | 'assignee' | 'labels' | 'due' | 'opened' | 'updated'
 
 export const ALL_COLUMNS: Column[] = ['project', 'labels', 'assignee', 'due', 'updated']
 
@@ -176,6 +178,7 @@ export function TaskTable({
           {show.has('project') && <col className="hidden w-40 lg:table-column" />}
           {show.has('assignee') && <col className="hidden w-32 sm:table-column" />}
           {show.has('due') && <col className="hidden w-[8rem] sm:table-column" />}
+          {show.has('opened') && <col className="hidden w-20 sm:table-column" />}
           {show.has('updated') && <col className="hidden w-14 md:table-column" />}
         </colgroup>
         {/* What each column is. A phone row is one cell (status, title, a line under it),
@@ -193,6 +196,7 @@ export function TaskTable({
             {show.has('project') && <Th density="tight" align="left" label hideBelow="lg">Project</Th>}
             {show.has('assignee') && <Th density="tight" align="left" label hideBelow="sm">Assignee</Th>}
             {show.has('due') && <Th density="tight" align="left" label hideBelow="sm">Due</Th>}
+            {show.has('opened') && <Th density="tight" align="right" label hideBelow="sm" title="When the task was filed">Opened</Th>}
             {show.has('updated') && <Th density="tight" align="right" label hideBelow="md" className="pr-3">Updated</Th>}
           </tr>
         </thead>
@@ -353,7 +357,7 @@ function TaskRow({
             </span>
           )}
         </div>
-        <PhoneLine task={task} done={done} agents={directory.agents} />
+        <PhoneLine task={task} done={done} agents={directory.agents} opened={show.has('opened')} />
       </Td>
       {show.has('labels') && (
         <Td density="cozy-gutter" hideBelow="md">
@@ -390,6 +394,11 @@ function TaskRow({
           <DueInput value={task.due} disabled={!editable} onChange={(due) => onPatch(task.key, { due }, { due })} />
         </Td>
       )}
+      {show.has('opened') && (
+        <Td density="cozy-gap" tone="muted" nowrap align="right" hideBelow="sm" className="text-[11.5px]" title={openedTitle(task.created_at)} data-testid={`opened-${task.key}`}>
+          {relativeAge(task.created_at, new Date(), { seconds: false, dateAfterDays: 30 })}
+        </Td>
+      )}
       {show.has('updated') && (
         <Td density="cozy-gap" tone="muted" nowrap align="right" hideBelow="md" className="text-[11.5px]" title={task.updated_at}>
           {relativeAge(task.updated_at, new Date(), { seconds: false })}
@@ -397,6 +406,12 @@ function TaskRow({
       )}
     </Tr>
   )
+}
+
+/** The hover on an Opened age: the exact date it was filed. */
+function openedTitle(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : `Opened ${d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
 }
 
 /** A template's rhythm ("Every Wed") and an instance's template ("copy of MAR-10"). */
@@ -427,7 +442,7 @@ export function RecurringChips({ task, className }: { task: Task; className?: st
 
 /** A phone row's second line: when it is due, how it repeats, who has it (only when someone
  *  does), and — de-emphasized — its key. Hidden from sm up, where the columns say it. */
-function PhoneLine({ task, done, agents }: { task: Task; done: boolean; agents: Directory['agents'] }): JSX.Element {
+function PhoneLine({ task, done, agents, opened = false }: { task: Task; done: boolean; agents: Directory['agents']; opened?: boolean }): JSX.Element {
   const late = !done && task.due && isOverdue(task.due)
   const who = task.agent_slug ? agentName(task.agent_slug, agents) : task.assignee_email ? displayPerson(task.assignee_email) : ''
   return (
@@ -438,6 +453,7 @@ function PhoneLine({ task, done, agents }: { task: Task; done: boolean; agents: 
         <span>last done {relativeAge(task.last_done, new Date(), { seconds: false, words: true })}</span>
       )}
       {who && <span>{who}</span>}
+      {opened && <span title={openedTitle(task.created_at)}>opened {relativeAge(task.created_at, new Date(), { seconds: false, dateAfterDays: 30 })}</span>}
       <span className="font-mono text-[10.5px] text-foreground-subtle">{task.key}</span>
     </PhoneRow>
   )
