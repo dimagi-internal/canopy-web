@@ -36,6 +36,7 @@ from .gates import (
     may_edit_project,
     project_in_reach,
     project_or_404,
+    reads_only_through_a_team,
     require_project_edit,
     require_task_edit,
     visible_agent_workspaces,
@@ -440,6 +441,11 @@ def act_on_task(request: HttpRequest, slug: str, ref: str, payload: AgentTaskAct
 
 def act_and_record(request: HttpRequest, task, payload: AgentTaskActionIn) -> ActOut:
     """One action on one task, from either address."""
+    if (task.project_id is not None and getattr(request.user, "agent_identity", None) is not None
+            and task.workspace_id not in visible_agent_workspaces(request)
+            and reads_only_through_a_team(request, task.project)):
+        # A team's agent reads a project shared with its team; its name is never written there.
+        raise HttpError(403, "a team's agent reads a project shared with its team and does not act in it")
     if payload.action in _EDITOR_ACTIONS:
         # The person whose idea it is may call it shipped, as its owner may
         # (hal T82); a task's own assignee may finish it.

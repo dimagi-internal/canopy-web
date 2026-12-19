@@ -16,6 +16,7 @@ from django.db import transaction
 
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
+from apps.workspaces.tree import current as current_tree
 
 from .member_roles import ASSIGNABLE, Membership, MembershipError, add, is_admin, not_a_person, role_named
 from .member_roles import OWNER as LEAD
@@ -23,9 +24,13 @@ from .models import AgentProject, ProjectMember
 
 
 def _readers(project: AgentProject) -> set[str]:
+    """Where its people may come from: every workspace that reads it but a team it is shared with. A team's
+    people read the project and are not made its people, who would hold its vaults; and saying who may be
+    added would tell the project's admins who is in the team."""
     from .services import project_reader_slugs  # noqa: PLC0415 — services imports credentials
 
-    return project_reader_slugs(project)
+    tree = current_tree()
+    return {s for s in project_reader_slugs(project) if s == project.workspace_id or not tree.is_team(s)}
 
 
 def members(project: AgentProject) -> dict[int, Membership]:

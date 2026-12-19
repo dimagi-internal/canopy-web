@@ -96,13 +96,16 @@ def world() -> dict:
                                message_id="<guard@x>", from_addr="lead@dimagi.com", subject=S("mail.subject"),
                                text=S("mail.text"))
     contact = Contact.objects.create(workspace=team, email=f"{MARK}@else.test", display_name=S("contact.name"))
+    # A project of the organisation shared with the team: read by everyone above, it says nothing of the team.
+    orgproj = AgentProject.objects.create(workspace=org, handle="orgproj", name="Org project", owner_user=people["owner"])
+    ProjectShare.objects.create(project=orgproj, workspace=team, added_by=captain)
     return {**w, "team": team, "org": org, "captain": captain, "people": people, "chat": chat, "found": found, "box": box,
-            "inv": inv, "domain": domain, "route": route, "thread": thread, "contact": contact}
+            "inv": inv, "domain": domain, "route": route, "thread": thread, "contact": contact, "orgproj": orgproj}
 
 
 def _values(w: dict) -> dict:
     v = path_values(w)
-    return {**v, "slug": [*v["slug"], "guardws", "guardorg"], "workspace": ["guardws", "guardorg"], "ws": ["guardws", "guardorg"],
+    return {**v, "slug": [*v["slug"], "guardws", "guardorg"], "handle": [*v["handle"], "orgproj"], "workspace": ["guardws", "guardorg"], "ws": ["guardws", "guardorg"],
             "session_id": [str(w["chat"].pk), str(w["found"].pk)], "runner_id": [str(w["box"].pk)],
             "domain_id": [str(w["domain"].pk)], "thread_id": [str(w["thread"].uuid)], "uuid": [str(w["thread"].uuid)], "contact_id": [str(w["contact"].pk)],
             "investigation_id": [str(w["inv"].pk)], "user_id": [str(w["editor"].pk)]}
@@ -158,6 +161,7 @@ def test_the_teams_own_member_reads_it(world):
     assert len(reached) > 60, f"only {len(reached)} routes show a member anything: the walk above proves little"
     assert [t["slug"] for t in c.get("/api/workspaces/guardorg/teams").json()] == ["guardws"]
     assert [w["kind"] for w in c.get("/api/workspaces/").json() if w["slug"] == "guardws"] == ["team"]
+    assert [s["workspace"] for s in c.get("/api/workspace-projects/guardorg/orgproj/shares/").json()] == ["guardws"]
 
 
 @pytest.mark.parametrize("who", OUTSIDERS)

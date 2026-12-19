@@ -355,14 +355,19 @@ export async function addProjectShare(workspace: string, handle: string, shareWo
   return typed(unwrap(res, 'addProjectShare'))
 }
 
-/** Stops sharing; the agents that joined only through it are removed and returned. */
+/** Stops sharing; the agents that joined only through it are removed and returned. A team the caller is not
+ *  in is listed as `elsewhere`: stop that one by the share's `id` (`shareId`). */
 export async function removeProjectShare(
   workspace: string,
   handle: string,
   shareWorkspace: string,
+  shareId?: number,
 ): Promise<ProjectShareRemoved> {
   const res = await apiV2.DELETE('/api/workspace-projects/{workspace}/{handle}/shares/{share_workspace}/', {
-    params: { path: { workspace, handle, share_workspace: shareWorkspace } },
+    params: {
+      path: { workspace, handle, share_workspace: shareWorkspace },
+      ...(shareId !== undefined ? { query: { share_id: shareId } } : {}),
+    },
   })
   return typed(unwrap(res, 'removeProjectShare'))
 }
