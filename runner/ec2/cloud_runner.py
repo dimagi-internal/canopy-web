@@ -12201,6 +12201,13 @@ _PAUSE_SEEN: dict = {"paused": None, "at": 0.0}
 #: credential fixed out of band (a token rotated by hand) is noticed on a box
 #: that, being paused, runs no turns.
 DEAD_REPROBE_SECONDS = int(os.environ.get("DEAD_REPROBE_SECONDS", "600"))
+#: How often a CAPPED credential is asked again before the reset its cap named.
+#: The named reset is not the only way a cap ends: the account's plan or extra
+#: usage changes, or the limit lifts early. Waiting for the named reset parked
+#: dimagi-fleet-1-0c9d… for two days (19 Dec 2026) while the same login answered
+#: prompts on a sibling box that had restarted and asked again. A probe of a
+#: capped login is one tiny prompt; an hour keeps that cost negligible.
+CAPPED_REPROBE_SECONDS = int(os.environ.get("CAPPED_REPROBE_SECONDS", "3600"))
 
 
 def _observe_beat(reply) -> None:
@@ -12278,7 +12285,8 @@ _CRED_TICK_AT = 0.0
 
 def _credential_tick(beat: dict | None = None) -> None:
     """The main loop's credential step, at most once per POLL_SECONDS: ask a
-    capped credential again once its reset has passed, then pause or unpause."""
+    capped credential again once its reset has passed (or every
+    CAPPED_REPROBE_SECONDS before it), then pause or unpause."""
     global _CRED_TICK_AT
     now = time.monotonic()
     if _CRED_TICK_AT and now - _CRED_TICK_AT < POLL_SECONDS:
@@ -12287,8 +12295,9 @@ def _credential_tick(beat: dict | None = None) -> None:
     wall = time.time()
     with _PROBES_LOCK:
         due = [lb for lb, p in _PROBES.items()
-               if (p["status"] == "capped" and _probe_reset(p) <= wall
-                   and p.get("at", 0.0) < _probe_reset(p))
+               if (p["status"] == "capped"
+                   and ((_probe_reset(p) <= wall and p.get("at", 0.0) < _probe_reset(p))
+                        or wall - p.get("at", 0.0) >= CAPPED_REPROBE_SECONDS))
                or (p["status"] in ("dead", "no_credit")
                    and wall - p.get("at", 0.0) >= DEAD_REPROBE_SECONDS)]
     if due:
