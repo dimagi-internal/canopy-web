@@ -3627,6 +3627,8 @@ def runner_env(runner: dict, runners: list[dict], box: dict, *, uid: int, locked
         "RUNNER_AGENTS": agents, "AGENT_SLUGS": slugs, "RUNNER_PROJECTS": projects,
         "RUNNER_SESSIONS": box.get("RUNNER_SESSIONS", "1"),
         "RUNNER_EXECUTOR": box.get("RUNNER_EXECUTOR", "acp"),
+        # The agents whose turns get Claude artifacts (`_artifact_env`).
+        "RUNNER_CLAUDE_ARTIFACTS": box.get("RUNNER_CLAUDE_ARTIFACTS", ""),
         # A box in sensitive-data mode runs every runner on it (one key, the locked profile).
         "RUNNER_DATA_MODE": box.get("RUNNER_DATA_MODE", ""),
         "RUNNER_EGRESS": "locked" if locked else "",
@@ -4788,7 +4790,8 @@ def enable_sysstat(*, run=subprocess.run) -> bool:
 #: runner.env names them — what an in-place move carries over into box.env.
 BOX_ENV_KEYS = ("CANOPY_BASE_URL", "RUNNER_PROJECTS", "RUNNER_AGENTS", "RUNNER_SESSIONS",
                 "RUNNER_EXECUTOR", "RUNNER_WORKSPACE", "RUNNER_NAME", "AGENT_SLUGS", "RUNNERS",
-                "RUNNER_DATA_MODE", "RUNNER_EGRESS", "RUNNER_EGRESS_ALLOW")
+                "RUNNER_DATA_MODE", "RUNNER_EGRESS", "RUNNER_EGRESS_ALLOW",
+                "RUNNER_CLAUDE_ARTIFACTS")
 _IN_PLACE_FETCH_ENV = """#!/bin/sh
 # Replaced by `cloud_runner.py --install-runners` when this box moved to several
 # runners in place: the old script re-wrote /opt/canopy-runner/runner.env (a PAT, the
@@ -15234,6 +15237,70 @@ def _isolation_env(turn: dict) -> dict:
     return dict(ISOLATED_TURN_ENV) if turn.get("isolated") else {}
 
 
+# ── Claude artifacts (Slides, Design System, Docs…) in a turn ───────────────
+#: The agents whose turns get Claude Code's `claude-artifacts` MCP server: box.env
+#: `RUNNER_CLAUDE_ARTIFACTS`, a comma list of slugs or `*`. Off by default.
+#:
+#: Claude Code leaves that server out of every Agent SDK / `-p` session
+#: ("Artifacts MCP server not added: artifact_tool_off (sdk_default_off)" in its
+#: debug log), and `enableArtifact: true` in settings does not lift that default;
+#: `CLAUDE_CODE_ARTIFACT=1` does. The runner's setup-token is enough: it is
+#: inference-only, yet `/api/artifacts/mcp` answers it, and `create_from_type` makes
+#: the artifact in the claude.ai account that minted the token, private to it. So
+#: every opted-in agent on a box shares that one account's artifacts (it lists them
+#: all as `mine`), which is why this names agents and never reaches a caller's turn.
+#:
+#: The server also refuses an old client: the CLI the ACP adapter bundles (2.1.330
+#: in adapter 0.109.1) gets a 404 from it, while 2.1.353 connects. So the turn is
+#: pointed at the box's own `claude` (`CLAUDE_CODE_EXECUTABLE`, which the adapter
+#: honours) when that one is new enough, and gets no artifacts at all otherwise: a
+#: server that is added and then fails is noise in every turn, not a feature.
+CLAUDE_ARTIFACT_AGENTS = os.environ.get("RUNNER_CLAUDE_ARTIFACTS", "")
+#: The oldest `claude` seen to connect to the artifacts server.
+CLAUDE_ARTIFACT_MIN_VERSION = (2, 1, 353)
+_CLAUDE_VERSIONS: dict[tuple[str, float], tuple[int, ...] | None] = {}
+
+
+def _claude_version(path: str) -> tuple[int, ...] | None:
+    """`claude --version` as a tuple, per binary (path + mtime: an update replaces it)."""
+    try:
+        key = (path, os.stat(path).st_mtime)
+    except OSError:
+        return None
+    if key not in _CLAUDE_VERSIONS:
+        try:
+            out = subprocess.run([path, "--version"], capture_output=True, text=True,
+                                 timeout=20).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", out or "")
+        _CLAUDE_VERSIONS[key] = tuple(int(x) for x in m.groups()) if m else None
+    return _CLAUDE_VERSIONS[key]
+
+
+def _artifact_agent(slug: str | None, agents: str | None = None) -> bool:
+    names = {s.strip() for s in (CLAUDE_ARTIFACT_AGENTS if agents is None else agents).split(",")}
+    names.discard("")
+    return bool(slug) and ("*" in names or slug in names)
+
+
+def _artifact_env(turn: dict) -> dict:
+    """The env that gives this turn the `claude-artifacts` tools, or {} (see above).
+    Only for an opted-in agent's own turn; never for a confined (caller's) turn."""
+    slug = _turn_agent_slug(turn)
+    if not _artifact_agent(slug):
+        return {}
+    claude = shutil.which("claude")
+    version = _claude_version(claude) if claude else None
+    if version is None or version < CLAUDE_ARTIFACT_MIN_VERSION:
+        want = ".".join(map(str, CLAUDE_ARTIFACT_MIN_VERSION))
+        _log(f"warn: {slug}: no Claude artifacts this turn: the box's claude is "
+             f"{'.'.join(map(str, version)) if version else 'missing'}, and the artifacts "
+             f"server needs {want} or newer")
+        return {}
+    return {"CLAUDE_CODE_ARTIFACT": "1", "CLAUDE_CODE_EXECUTABLE": claude}
+
+
 def _isolated_forget_turn(turn: dict, cwd: pathlib.Path | None, session_ids) -> None:
     """After an isolated turn, however it ended and after its rows shipped: delete every Claude session it opened or
     resumed (`_session_paths`: transcript, sidecar with its whole tool results, todos, file history, session env) and
@@ -16881,7 +16948,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
             per_turn = {**_github_turn_env(runner_id, turn), **_write_envelope(turn),
                         **_chat_key_env(turn), **_lineage_env(turn), **scoped_env,
                         **_agent_token_env(runner_id, turn), **ONE_SHOT_TURN_ENV,
-                        **_page_site_env(turn), **_isolation_env(turn),
+                        **_page_site_env(turn), **_isolation_env(turn), **_artifact_env(turn),
                         **(SENSITIVE_DATA_ENV if SENSITIVE_DATA_MODE else {})}
         _clear_canopy_needs_auth()
         _TURN_ENV.extra = dict(per_turn)

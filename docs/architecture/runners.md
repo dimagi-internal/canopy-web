@@ -247,6 +247,20 @@ on PATH, `bootstrap_agents.sh` stops updating a Claude Code of its own, and the 
 `/opt/canopy-web` instead of keeping and fetching an updater clone of its own. The copies already in runners'
 homes are left where they are: removing them is the step after a box has run on the shared toolchain.
 
+### Claude artifacts in a turn (`RUNNER_CLAUDE_ARTIFACTS`)
+
+Claude Code leaves its `claude-artifacts` MCP server (Slides, Design System, Docs and the other artifact
+types: `list_types`, `create_from_type`, `publish_files`…) out of every Agent SDK session. box.env
+`RUNNER_CLAUDE_ARTIFACTS=<slug>,<slug>` (or `*`) turns it on for those agents' turns
+(`cloud_runner._artifact_env`): the turn gets `CLAUDE_CODE_ARTIFACT=1`, and `CLAUDE_CODE_EXECUTABLE` set to
+the box's own `claude`, because the artifacts server refuses the older CLI the ACP adapter bundles. A box
+whose `claude` is older than `CLAUDE_ARTIFACT_MIN_VERSION` gives no artifacts and logs why. Never for a
+confined (caller's) turn.
+
+The runner's setup-token is enough, but what it makes belongs to the claude.ai account that minted that
+token: private to it, and shared by every opted-in agent on the box. To make one in a person's own account,
+or to see a Design System shared with them, the turn has to run on that person's claude.ai login.
+
 ## Opted-in projects (`ProjectOptIn`)
 
 Canopy is opt-in per repo, and the choice is part of the person's account
