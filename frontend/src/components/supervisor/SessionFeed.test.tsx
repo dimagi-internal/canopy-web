@@ -5,6 +5,7 @@ import { renderWithRouter } from '@/testing/render'
 import type { ChatSession } from '@/api/chat'
 import { CLOSE_POLL_MS } from '@/components/chat/closeAction'
 import { passTime } from '@/testing/timers'
+import { openMenu } from '@/testing/interact'
 import { makeAgent, makeSession } from '@/testing/factories'
 
 const listSessions = vi.fn()
@@ -166,28 +167,54 @@ describe('SessionFeed', () => {
     expect(screen.getByRole('link', { name: /Answer it in the chat/ }).getAttribute('href')).toBe('/w/dimagi/sessions/q')
   })
 
-  it('a short single-workspace feed shows no chips and no workspace names', async () => {
+  it('a single-workspace feed names no workspace, and lists agents in the filter only when there are several', async () => {
     listSessions.mockResolvedValue([s('a'), s('b')])
     renderFeed()
     await screen.findByTestId('feed-card-a')
-    expect(screen.queryByTestId('feed-chips')).toBeNull()
     expect(screen.queryByText(/· dimagi/)).toBeNull()
+    await openMenu(screen.getByTestId('feed-filters'))
+    expect(screen.queryByText('Agents & repos')).toBeNull()
   })
 
-  it('a dense cross-workspace feed gets agent chips and names each workspace', async () => {
+  it('filters by agent with the same menu as /ide, and names each workspace when the feed spans several', async () => {
     listSessions.mockResolvedValue([
       s('h1'), s('h2'),
       s('a1', { agent_slug: 'ace', workspace: 'connect' }),
       s('p1', { agent_slug: null, project: 'canopy-web' }),
     ])
     renderFeed()
-    const chips = await screen.findByTestId('feed-chips')
-    expect(chips.textContent).toContain('All 4')
-    expect(chips.textContent).toContain('Hal 2')
+    await screen.findByTestId('feed-card-a1')
     expect(screen.getAllByText(/^connect(?: ·|$)/).length).toBe(1)
-    fireEvent.click(screen.getByRole('button', { name: /^Hal/ }))
-    expect(screen.queryByTestId('feed-card-a1')).toBeNull()
+    await openMenu(screen.getByTestId('feed-filters'))
+    expect(screen.getByTestId('feed-source-agent:hal').textContent).toContain('Hal')
+    // "only" is the touch twin of Alt-click: one tap shows just that agent.
+    fireEvent.click(screen.getByTestId('feed-source-agent:hal-only'))
+    await waitFor(() => expect(screen.queryByTestId('feed-card-a1')).toBeNull())
+    expect(screen.queryByTestId('feed-card-p1')).toBeNull()
     expect(screen.getByTestId('feed-card-h1')).toBeTruthy()
+    expect(screen.getByTestId('feed-filters').textContent).toContain('2 off')
+    // Remembered for this viewer, apart from /ide's filters.
+    expect(JSON.parse(store.get('canopy.supervisor.feed.filters.v1') ?? '{}').hiddenSources).toEqual(
+      ['agent:ace', 'project:canopy-web'])
+  })
+
+  it('narrows by the search box', async () => {
+    listSessions.mockResolvedValue([s('a', { title: 'deploy fix' }), s('b', { title: 'weekly review' })])
+    renderFeed()
+    await screen.findByTestId('feed-card-a')
+    fireEvent.change(screen.getByTestId('feed-search'), { target: { value: 'weekly' } })
+    expect(screen.queryByTestId('feed-card-a')).toBeNull()
+    expect(screen.getByTestId('feed-card-b')).toBeTruthy()
+  })
+
+  it('folded away, the filters still apply and a line says so', async () => {
+    store.set('canopy.supervisor.feed.filters.v1', JSON.stringify({ hiddenSources: ['agent:ace'] }))
+    listSessions.mockResolvedValue([s('h1'), s('a1', { agent_slug: 'ace' })])
+    renderWithRouter(<SessionFeed agents={[makeAgent()]} toolbar={false} />)
+    await screen.findByTestId('feed-card-h1')
+    expect(screen.queryByTestId('feed-card-a1')).toBeNull()
+    expect(screen.queryByTestId('feed-filter-bar')).toBeNull()
+    expect(screen.getByTestId('feed-filtered-note').textContent).toBe('1 session hidden by your filters.')
   })
 
   it('names the runner holding sessions back, why, and links to it', async () => {
@@ -254,10 +281,11 @@ describe('SessionFeed', () => {
     expect(await screen.findByTestId('feed-card-chat')).toBeTruthy()
     expect(screen.getByTestId('feed-card-mail')).toBeTruthy()
     expect(screen.queryByTestId('feed-card-cron')).toBeNull()
+    await openMenu(screen.getByTestId('feed-filters'))
     expect(screen.getByText('Show auto sessions (1)')).toBeTruthy()
 
     fireEvent.click(screen.getByTestId('feed-show-auto'))
-    expect(screen.getByTestId('feed-card-cron')).toBeTruthy()
+    await waitFor(() => expect(screen.getByTestId('feed-card-cron')).toBeTruthy())
     // Remembered for this viewer.
     expect(store.get('canopy.supervisor.feed.showAuto')).toBe('1')
   })

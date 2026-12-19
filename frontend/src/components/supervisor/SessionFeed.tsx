@@ -12,8 +12,14 @@ import { sessionDisplayTitle } from '@/components/chat/sessionDisplayTitle'
 import { ListTitle } from '@/components/chat/privateConversation'
 import { NewChatMenu } from '@/components/chat/NewChatMenu'
 import { TurnModeBadge } from '@/components/chat/TurnModeBadge'
+import { DropdownMenuCheckboxItem, DropdownMenuSeparator } from 'canopy-ui/ui'
+import { useAuth } from '@/auth/AuthProvider'
+import { SessionFilterBar, sourceChips } from '@/components/sessions/SessionFilterBar'
+import { useStoredFilters } from '@/components/sessions/useStoredFilters'
+import { matches } from '@/pages/ide/ideTree'
+import { runnerChips } from '@/pages/ide/runnerChips'
 import {
-  CHIPS_AT, COMPACT_ABOVE, feedSessions, feedSources, parkedByRunner, sourceKey,
+  COMPACT_ABOVE, feedSessions, parkedByRunner,
   type ParkedGroup, type ParkedRunnerInfo,
 } from './feedRules'
 import { runnerHref, scopedPath } from '../../lib/scopedLinks'
@@ -21,6 +27,8 @@ import { runnerHref, scopedPath } from '../../lib/scopedLinks'
 const POLL_MS = 20_000
 // Per-viewer and best-effort: storage can be missing or throw (private window).
 const SHOW_AUTO_KEY = 'canopy.supervisor.feed.showAuto'
+// The feed's filters: the same model and menu as /ide's, kept apart from them.
+const FILTERS_KEY = 'canopy.supervisor.feed.filters.v1'
 
 function readShowAuto(): boolean {
   try {
@@ -40,10 +48,14 @@ function readShowAuto(): boolean {
 export function SessionFeed({
   agents,
   runners = null,
+  toolbar = true,
 }: {
   agents: AgentOut[] | null
   /** The viewer's fleet, so a runner holding sessions back can be named and linked. */
   runners?: readonly ParkedRunnerInfo[] | null
+  /** Show the filter row. Folded away (Supervisor's collapsed header) the filters
+   *  still apply, and a line says so while any narrows the feed. */
+  toolbar?: boolean
 }): JSX.Element {
   const [sessions, setSessions] = useState<ChatSession[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -53,8 +65,9 @@ export function SessionFeed({
   // session can claim your reply, run, and finish its NEXT turn between two
   // polls, and that new reply must not stay hidden behind the old dismissal.
   const [handled, setHandled] = useState<Map<string, string>>(() => new Map())
-  // The agent/project chip filter (null = All).
-  const [source, setSource] = useState<string | null>(null)
+  // Agents & repos, runners, approval mode, mine — the shared session filters.
+  const [filters, setFilters] = useStoredFilters(FILTERS_KEY)
+  const me = useAuth().user?.email ?? null
   // Closes relayed to a runner and not yet confirmed (id -> when), and the ones
   // the runner never confirmed. Same contract as the Sessions list's ×: the card
   // stays, marked "Closing…", until the runner has deleted the emdash task and
@@ -145,74 +158,68 @@ export function SessionFeed({
     )
   }
 
+  const sourceLabel = (s: ChatSession) => agentName(s.agent_slug) ?? (s.project || 'no agent')
   const unhandled = sessions.filter((s) => handled.get(s.id) !== s.last_activity_at)
   const { feed: pending, auto: autoCount } = feedSessions(unhandled, { showAuto })
   const parkedGroups = parkedByRunner(unhandled, runners)
-  const sources = feedSources(pending)
-  const showChips = pending.length >= CHIPS_AT && sources.length > 1
-  // A filter whose source has emptied out falls back to All rather than
-  // stranding you on a blank feed.
-  const activeSource = showChips && sources.some((x) => x.key === source) ? source : null
-  const visible = activeSource ? pending.filter((s) => sourceKey(s) === activeSource) : pending
+  // The facets list what is on the feed now, counted before filtering, so a
+  // row switched off stays in the menu to switch back on.
+  const sources = sourceChips(pending, (s) => sourceLabel(s))
+  const runnerRows = runnerChips([], pending, false)
+  const visible = pending.filter((s) => matches(s, filters, me))
+  const filteredOut = pending.length - visible.length
   const compact = visible.length > COMPACT_ABOVE
   // Name the workspace only when the feed spans several — one person's feed
   // crosses every workspace they are in, and then "which one" matters.
   const multiWorkspace = new Set(pending.map((s) => s.workspace)).size > 1
   const now = new Date()
-  const sourceLabel = (s: ChatSession) => agentName(s.agent_slug) ?? (s.project || 'no agent')
 
   return (
     <div className="flex flex-col gap-3" data-testid="session-feed">
-      <div className="flex items-center justify-between gap-2">
-        {autoCount > 0 || showAuto ? (
-          <label
-            className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 text-[12px] sm:min-h-0 ${
-              showAuto ? 'text-foreground' : 'text-muted-foreground hover:text-foreground-secondary'
-            }`}
-            title="Sessions an agent ran on its own, acting without asking first — from a schedule, an email, Slack or a dispatch"
-          >
-            <input
-              type="checkbox"
-              checked={showAuto}
-              onChange={toggleAuto}
-              data-testid="feed-show-auto"
-              className="h-3.5 w-3.5 accent-primary"
-            />
-            Show auto sessions{autoCount > 0 ? ` (${autoCount})` : ''}
-          </label>
-        ) : (
-          <span />
-        )}
-        <NewChatMenu agents={agents ?? []} onError={setNewChatError} />
-      </div>
+      {toolbar ? (
+        <SessionFilterBar
+          filters={filters}
+          setFilters={setFilters}
+          runners={runnerRows}
+          sources={sources}
+          placeholder="Filter by title, agent or runner"
+          testIdPrefix="feed"
+          extraActive={showAuto}
+          extra={
+            autoCount > 0 || showAuto ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem
+                  checked={showAuto}
+                  onClick={toggleAuto}
+                  data-testid="feed-show-auto"
+                  title="Sessions an agent ran on its own, acting without asking first — from a schedule, an email, Slack or a dispatch"
+                  className="min-h-9 text-[13px] md:min-h-0 md:text-[12px]"
+                >
+                  Show auto sessions{autoCount > 0 ? ` (${autoCount})` : ''}
+                </DropdownMenuCheckboxItem>
+              </>
+            ) : null
+          }
+        >
+          <NewChatMenu agents={agents ?? []} onError={setNewChatError} className="h-8 md:h-6" />
+        </SessionFilterBar>
+      ) : (
+        filteredOut > 0 && (
+          <p className="text-[12px] text-muted-foreground" data-testid="feed-filtered-note">
+            {filteredOut} session{filteredOut === 1 ? '' : 's'} hidden by your filters.
+          </p>
+        )
+      )}
       {newChatError && <p className="text-[12px] text-destructive">{newChatError}</p>}
       {parkedGroups.length > 0 && <ParkedBanner groups={parkedGroups} />}
-      {showChips && (
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by agent" data-testid="feed-chips">
-          {[{ key: null, label: 'All', count: pending.length }, ...sources.map((x) => ({
-            key: x.key, label: sourceLabel(x.sample), count: x.count,
-          }))].map((c) => (
-            <button
-              key={c.key ?? 'all'}
-              type="button"
-              aria-pressed={activeSource === c.key}
-              onClick={() => setSource(c.key)}
-              className={`min-h-9 rounded-full border px-3 text-[12px] sm:min-h-0 sm:py-1 ${
-                activeSource === c.key
-                  ? 'border-primary/40 bg-primary/10 font-medium text-primary'
-                  : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              {c.label} <span className="opacity-70">{c.count}</span>
-            </button>
-          ))}
-        </div>
-      )}
       {visible.length === 0 ? (
         <div className="rounded-lg border border-border bg-card p-4 text-center" data-testid="feed-empty">
           <p className="text-sm font-medium text-foreground">You're all caught up</p>
           <p className="mt-1 text-[12px] text-muted-foreground">
             When a session finishes a turn and needs your next prompt, it shows up here.
+            {filteredOut > 0 &&
+              ` ${filteredOut} session${filteredOut === 1 ? ' is' : 's are'} hidden by your filters.`}
             {!showAuto && autoCount > 0 &&
               ` ${autoCount} session${autoCount === 1 ? '' : 's'} an agent ran on its own ${autoCount === 1 ? 'is' : 'are'} hidden.`}
           </p>

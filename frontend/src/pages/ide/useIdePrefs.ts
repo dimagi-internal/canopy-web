@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { DEFAULT_FILTERS, type IdeFilters } from './ideTree'
+import { mergeFilters } from '@/components/sessions/useStoredFilters'
 
 export const PREFS_KEY = 'canopy.ide.v1'
 // Rail width, dragged by its right edge; double-click the edge to reset.
@@ -33,12 +34,7 @@ export function loadPrefs(): IdePrefs {
     if (!raw) return fallback
     const p = JSON.parse(raw) as Partial<IdePrefs>
     return {
-      filters: {
-        ...DEFAULT_FILTERS,
-        ...p.filters,
-        states: { ...DEFAULT_FILTERS.states, ...p.filters?.states },
-        modes: { ...DEFAULT_FILTERS.modes, ...p.filters?.modes },
-      },
+      filters: mergeFilters(p.filters),
       collapsed: Array.isArray(p.collapsed) ? p.collapsed : [],
       collapsedLinks: Array.isArray(p.collapsedLinks) ? p.collapsedLinks : [],
       railWidth: typeof p.railWidth === 'number' ? clampRail(p.railWidth) : RAIL_DEFAULT,
@@ -69,9 +65,9 @@ export function useIdePrefs() {
   const [railHidden, setRailHidden] = useState(initial.railHidden)
 
   useEffect(() => {
-    const { hiddenRunners, states, modes, archived, mineOnly } = filters
+    const { hiddenRunners, hiddenSources, states, modes, archived, mineOnly } = filters
     savePrefs({
-      filters: { hiddenRunners, states, modes, archived, mineOnly },
+      filters: { hiddenRunners, hiddenSources, states, modes, archived, mineOnly },
       collapsed: [...collapsed],
       collapsedLinks: [...collapsedLinks],
       railWidth,

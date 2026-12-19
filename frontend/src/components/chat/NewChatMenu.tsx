@@ -261,7 +261,7 @@ export function NewChatMenu({
         {label ? <CreatePlus /> : <Plus className="h-3.5 w-3.5" />}
         {label}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
+      <DropdownMenuContent align="end" className="max-h-80 w-72 max-w-[calc(100vw-1rem)] overflow-y-auto">
         {!pending ? (
           <>
             <DropdownMenuLabel>Which agent?</DropdownMenuLabel>
@@ -305,6 +305,9 @@ export function NewChatMenu({
                 value={selectedRunnerId}
                 onChange={(e) => setSelectedRunnerId(e.target.value)}
                 disabled={runnersLoading}
+                // What Auto does is a hover hint, not a line of text: a long runner-order
+                // explanation stretched the whole menu across the screen.
+                title={pending.kind === 'agent' && selectedRunnerId === '' && autoSummary ? `Auto: ${autoSummary}` : undefined}
                 className="rounded-md border border-input bg-input px-1.5 py-1 text-[12px] text-foreground"
                 data-testid="run-on-select"
               >
@@ -331,11 +334,6 @@ export function NewChatMenu({
               >
                 {showMachines ? 'Hide machines' : 'Pick a machine…'}
               </button>
-            )}
-            {showRunOn && pending.kind === 'agent' && selectedRunnerId === '' && autoSummary && (
-              <div className="text-[11px] text-muted-foreground" data-testid="run-on-auto">
-                Auto: {autoSummary}
-              </div>
             )}
             {pending.kind === 'agent' && (pending.agent.clis ?? []).length > 1 && (
               <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">

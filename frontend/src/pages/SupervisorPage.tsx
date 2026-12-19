@@ -9,7 +9,7 @@ import {
   type RunnerOut,
   type UnclaimableTurn,
 } from '@/api/harness'
-import { Menu } from 'lucide-react'
+import { ChevronDown, ChevronUp, Menu } from 'lucide-react'
 import {
   Button,
   DropdownMenu,
@@ -48,6 +48,17 @@ function BandError({ message }: { message: string }): JSX.Element {
       {message}
     </p>
   )
+}
+
+// The feed's header folded down to one thin row, to give the cards the screen —
+// per viewer, best-effort (storage can be missing or throw, as in a private window).
+const HEADER_FOLDED_KEY = 'canopy.supervisor.headerFolded'
+function readFolded(): boolean {
+  try {
+    return window.localStorage.getItem(HEADER_FOLDED_KEY) === '1'
+  } catch {
+    return false
+  }
 }
 
 // The supervisor's screens. The feed is home; the rest live behind the menu.
@@ -210,6 +221,19 @@ export default function SupervisorPage(): JSX.Element {
   const canEditTask = (t: TaskOut): boolean =>
     roleAllows(workspaces.find((w) => w.slug === t.workspace)?.role, 'agent.work')
 
+  // Folding applies to the feed, the screen you sit on: the subtitle, the filter
+  // row and the "tasks waiting" line go, leaving title, badge and menu on one row.
+  // Problems and sign-in asks still show — they must never be folded away.
+  const [folded, setFolded] = useState(readFolded)
+  const toggleFolded = () =>
+    setFolded((v) => {
+      try {
+        window.localStorage.setItem(HEADER_FOLDED_KEY, v ? '0' : '1')
+      } catch { /* folds for this visit only */ }
+      return !v
+    })
+  const feedFolded = tab === 'feed' && folded
+
   const screen = SCREENS.find((s) => s.id === tab)
   const badgeFor = (id: Screen): number => (id === 'waiting' ? totalWaiting : id === 'runners' ? alertCount : 0)
   const menuBadge = totalWaiting + alertCount
@@ -220,15 +244,19 @@ export default function SupervisorPage(): JSX.Element {
     // `lg` up — on a 1440 laptop (one of this surface's three consumers, beside
     // the phone PWA and the menubar) a 672px table leaves half the window empty.
     <div
-      className={`mx-auto flex w-full flex-col gap-4 p-4 ${tab === 'feed' || tab === 'waiting' ? 'max-w-2xl' : 'max-w-2xl lg:max-w-5xl'}`}
+      className={`mx-auto flex w-full flex-col ${feedFolded ? 'gap-2 px-2 py-1.5 sm:p-4' : 'gap-3 p-3 sm:gap-4 sm:p-4'} ${tab === 'feed' || tab === 'waiting' ? 'max-w-2xl' : 'max-w-2xl lg:max-w-5xl'}`}
       data-testid="supervisor-page"
     >
-      <header className="flex items-center justify-between gap-3">
+      <header className="flex items-center justify-between gap-2" data-testid="supervisor-header">
         <div className="min-w-0">
           {tab === 'feed' ? (
             <>
-              <h1 className="text-lg font-semibold text-foreground">Supervisor</h1>
-              <p className="mt-0.5 text-[12px] text-muted-foreground">Sessions waiting for your next prompt.</p>
+              <h1 className={feedFolded ? 'text-sm font-semibold text-foreground' : 'text-lg font-semibold text-foreground'}>
+                Supervisor
+              </h1>
+              {!feedFolded && (
+                <p className="mt-0.5 text-[12px] text-muted-foreground">Sessions waiting for your next prompt.</p>
+              )}
             </>
           ) : (
             <>
@@ -244,6 +272,20 @@ export default function SupervisorPage(): JSX.Element {
             </>
           )}
         </div>
+        <div className="flex shrink-0 items-center gap-1">
+        {tab === 'feed' && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={toggleFolded}
+            aria-expanded={!folded}
+            aria-label={folded ? 'Show the header and filters' : 'Fold the header and filters away'}
+            title={folded ? 'Show the header and filters' : 'Fold the header and filters away for more room'}
+            data-testid="supervisor-fold"
+          >
+            {folded ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+          </Button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger
             render={<Button variant="outline" size="sm" aria-label="Supervisor menu" data-testid="supervisor-menu" />}
@@ -270,6 +312,7 @@ export default function SupervisorPage(): JSX.Element {
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+        </div>
       </header>
 
       {/* Feed — finished sessions waiting for the next prompt. Open alerts
@@ -294,7 +337,7 @@ export default function SupervisorPage(): JSX.Element {
                 : `⚠ ${alertCount} fleet alert${alertCount === 1 ? '' : 's'} to fix. View runners →`}
             </button>
           )}
-          {totalWaiting > 0 && (
+          {totalWaiting > 0 && !feedFolded && (
             <button
               type="button"
               onClick={() => go('waiting')}
@@ -304,7 +347,7 @@ export default function SupervisorPage(): JSX.Element {
               {totalWaiting} task{totalWaiting === 1 ? '' : 's'} waiting on you — reviews and questions →
             </button>
           )}
-          <SessionFeed agents={agents} runners={renderRunners} />
+          <SessionFeed agents={agents} runners={renderRunners} toolbar={!feedFolded} />
         </>
       )}
 
