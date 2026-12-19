@@ -21,6 +21,7 @@ from django.core import signing
 from django.core.mail import EmailMessage
 from django.db import transaction
 from django.db.models import Q
+from django.db.models.fields.json import KeyTransform
 from django.utils import timezone
 
 from apps.canopy_sessions import attachment_storage
@@ -253,6 +254,7 @@ def install(*, workspace_id: str, user, template: str = "", manifest: dict | Non
     who = user if getattr(user, "is_authenticated", False) else None
     if manifest:
         m = mf.validate(bundles.attach(manifest, files))
+        mf.refuse_new_dunder_fields(m)
         tkey = f"{workspace_id}/{m['key']}"
         if AppTemplate.objects.filter(key=tkey).exists():
             raise ValueError(f"'{m['key']}' already exists in this workspace's templates")
@@ -365,7 +367,11 @@ def add_op(v: AppVersion, raw: dict, *, by: str) -> dict:
     _require_draft(v)
     v = AppVersion.objects.select_for_update().get(pk=v.pk)
     op = ov.new_op(raw, by=by)
-    ov.check(v.template_version.manifest, v.overlay, op)
+    after = ov.check(v.template_version.manifest, v.overlay, op)
+    try:
+        mf.refuse_new_dunder_fields(after, ov.compose(v.template_version.manifest, v.overlay)[0])
+    except ValueError as exc:
+        raise ov.OpError(str(exc)) from exc
     v.overlay = [*v.overlay, op]
     v.checks = {}
     v.save(update_fields=["overlay", "checks"])
@@ -587,6 +593,7 @@ def release(inst: AppInstallation, *, manifest: dict, user, may_widen: bool, aut
     if m["key"] != inst.key:
         raise ValueError(f"key: this is the '{inst.key}' app; the manifest says '{m['key']}'")
     tmpl = AppTemplate.objects.select_for_update().get(pk=inst.template_id)
+    mf.refuse_new_dunder_fields(m, *tmpl.versions.values_list("manifest", flat=True))
     taken = set(tmpl.versions.values_list("version", flat=True))
     if m["version"] in taken:
         raise Refused(f"version '{m['version']}' of this app already exists — give the manifest a new `version`",
@@ -692,6 +699,14 @@ def scope_for(inst: AppInstallation, m: dict, space: str, user, roles: set[str])
     return Scope(inst, m, space, user, roles) if getattr(user, "is_authenticated", False) else None
 
 
+def _data_keys(qs, *keys: str):
+    """`qs` with each record field in `keys` aliased as ONE key of `data`, and a function giving
+    the name to filter or order on. A field name is never spliced into a lookup string
+    (`data__<name>`): one holding `__` would be read as a key path or a lookup operator."""
+    names = {k: "_key_" + hashlib.sha1(k.encode()).hexdigest()[:12] for k in keys}
+    return qs.alias(**{n: KeyTransform(k, "data") for k, n in names.items()}), names.__getitem__
+
+
 def _own(qs, spec: dict, user):
     """A personal collection's records, narrowed to the caller's own (`manifest._validate_personal`):
     `user` None is the app itself (scenarios, retention), which is not narrowed; anyone else sees only
@@ -755,6 +770,7 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
         projection = readable(spec, roles)
     fields = spec["fields"]
     qs = _own(AppRecord.objects.filter(installation=inst, space=space, collection=collection), spec, user)
+    qs, key = _data_keys(qs, *(k for k in [*where, order.lstrip("-")] if k in fields))
     sc = None if public else scope_for(inst, m, space, user, roles)
     ids = sc.allowed(collection) if sc else None
     if ids is not None:
@@ -772,16 +788,16 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
         if isinstance(v, list):
             q = Q()
             for one in v[:50]:
-                q |= Q(**{f"data__{k}": one})
+                q |= Q(**{key(k): one})
             qs = qs.filter(q)
         else:
-            qs = qs.filter(**{f"data__{k}": v})
+            qs = qs.filter(**{key(k): v})
     desc = order.startswith("-")
     name = order.lstrip("-")
     if name in ("created_at", "updated_at"):
         qs = qs.order_by(order, "-id")
     elif name in fields and name in projection and fields[name]["type"] != "json":
-        qs = qs.order_by((f"-data__{name}" if desc else f"data__{name}"), "-id")
+        qs = qs.order_by((f"-{key(name)}" if desc else key(name)), "-id")
     else:
         raise ValueError(f"cannot order by '{order}'")
     limit = max(1, min(int(limit or 100), MAX_QUERY_LIMIT))
@@ -1073,9 +1089,10 @@ def _then(inst: AppInstallation, m: dict, action: str, spec: dict, rec: AppRecor
 
         unless = step.get("unless")
         if unless:
-            uq = AppRecord.objects.filter(installation=inst, space=space, collection=unless["collection"])
+            uq, key = _data_keys(AppRecord.objects.filter(installation=inst, space=space,
+                                                          collection=unless["collection"]), *unless["where"])
             for k, v in unless["where"].items():
-                uq = uq.filter(**{f"data__{k}": val(v)})
+                uq = uq.filter(**{key(k): val(v)})
             if uq.exists():
                 continue
         tfields = m["collections"][step["collection"]]["fields"]
@@ -1176,10 +1193,9 @@ def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int |
     op = spec["op"]
     if op == "create" and coll_spec.get("key") and authed and values.get(coll_spec["key"]):
         # One record per (person, key): a create of a key they already have updates it instead.
-        mine = list(AppRecord.objects.select_for_update()
-                    .filter(installation=inst, space=space, collection=spec["collection"], created_by=user,
-                            **{f"data__{coll_spec['key']}": values[coll_spec["key"]]})
-                    .order_by("-updated_at", "-id"))
+        mine, key = _data_keys(AppRecord.objects.select_for_update().filter(
+            installation=inst, space=space, collection=spec["collection"], created_by=user), coll_spec["key"])
+        mine = list(mine.filter(**{key(coll_spec["key"]): values[coll_spec["key"]]}).order_by("-updated_at", "-id"))
         if mine:
             op, record_id = "update", mine[0].pk
             for extra in mine[1:]:  # two tabs created it at once: the newest stays
@@ -1425,17 +1441,18 @@ def _due(inst: AppInstallation, m: dict, rule: dict, now) -> list[AppRecord]:
     if not days or days < 1:
         return []  # a rule switched off (0 days) keeps everything
     cutoff = now - timedelta(days=days)
-    qs = AppRecord.objects.filter(installation=inst, space=LIVE, collection=rule["collection"])
+    qs, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=rule["collection"]),
+                         *rule["where"], *([rule["hold_field"]] if rule.get("hold_field") else []))
     for k, v in rule["where"].items():
         if isinstance(v, list):
             q = Q()
             for one in v:
-                q |= Q(**{f"data__{k}": one})
+                q |= Q(**{key(k): one})
             qs = qs.filter(q)
         else:
-            qs = qs.filter(**{f"data__{k}": v})
+            qs = qs.filter(**{key(k): v})
     if rule.get("hold_field"):
-        qs = qs.exclude(**{f"data__{rule['hold_field']}": True})
+        qs = qs.exclude(**{key(rule["hold_field"]): True})
     df = rule["date_field"]
     if df in ("created_at", "updated_at"):
         qs = qs.filter(**{f"{df}__lt": cutoff})
@@ -1475,8 +1492,8 @@ def retention_apply(inst: AppInstallation, now=None) -> dict:
         for rec in _due(inst, m, rule, now):
             for c in rule.get("cascade") or []:
                 cc, _, cf = c.partition(".")
-                kids = AppRecord.objects.filter(installation=inst, space=LIVE, collection=cc,
-                                                **{f"data__{cf}": rec.pk})
+                kids, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=cc), cf)
+                kids = kids.filter(**{key(cf): rec.pk})
                 AppRecordEvent.objects.filter(record__in=kids).update(changes={})
                 kids.delete()
             if rule.get("delete"):
@@ -1563,14 +1580,15 @@ def subject_export(inst: AppInstallation, *, email: str) -> dict:
     ids = set()
     for cname, spec in m["collections"].items():
         efields = [k for k, f in spec["fields"].items() if f["type"] == "email"]
+        recs, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=cname), *efields)
         q = Q()
         for k in efields:
-            q |= Q(**{f"data__{k}": email})
+            q |= Q(**{key(k): email})
         if spec.get("personal"):  # a person's own store is theirs by who wrote it
             q |= Q(created_by__email__iexact=email)
         elif not efields:
             continue
-        for rec in AppRecord.objects.filter(installation=inst, space=LIVE, collection=cname).filter(q):
+        for rec in recs.filter(q):
             ids.add(rec.pk)
             found.setdefault(cname, []).append(rec)
     # One hop: records that point at theirs (notes, interviews, scorecards, offers).
@@ -1578,10 +1596,11 @@ def subject_export(inst: AppInstallation, *, email: str) -> dict:
         rfields = [k for k, f in spec["fields"].items() if f["type"] == "ref"]
         if not rfields or not ids:
             continue
+        recs, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=cname), *rfields)
         q = Q()
         for k in rfields:
-            q |= Q(**{f"data__{k}__in": list(ids)})
-        for rec in AppRecord.objects.filter(installation=inst, space=LIVE, collection=cname).filter(q):
+            q |= Q(**{f"{key(k)}__in": list(ids)})
+        for rec in recs.filter(q):
             if rec not in found.get(cname, []):
                 found.setdefault(cname, []).append(rec)
     out = {"email": email, "app": inst.key, "exported_at": timezone.now().isoformat(), "records": {}}
@@ -1642,8 +1661,8 @@ def readable_file(inst: AppInstallation, *, roles: set[str], file_id: int, space
         for fname, fs in c["fields"].items():
             if fs["type"] != "file":
                 continue
-            qs = _own(AppRecord.objects.filter(installation=inst, space=space, collection=cname,
-                                               **{f"data__{fname}": file_id}), c, user)
+            qs, key = _data_keys(AppRecord.objects.filter(installation=inst, space=space, collection=cname), fname)
+            qs = _own(qs.filter(**{key(fname): file_id}), c, user)
             if ids is not None:
                 qs = qs.filter(pk__in=ids)
             if qs.exists():

@@ -1292,6 +1292,21 @@ def _validate_personal(collections: dict, actions: dict, links: dict) -> None:
             _fail(where, "an action on a personal collection sends no email and has no then steps")
 
 
+def _field_names(m: dict) -> set[tuple[str, str]]:
+    return {(c, f) for c, spec in (m.get("collections") or {}).items() for f in (spec.get("fields") or {})}
+
+
+def refuse_new_dunder_fields(m: dict, *earlier: dict) -> None:
+    """ValueError if `m` declares a field whose name holds `__` that none of `earlier` (this app's
+    earlier versions) already declared on that collection. Asked where a manifest or change is
+    WRITTEN, never in `validate`: stored versions are re-validated on every compose, and a field
+    an app already has keeps working (`services._data_keys` reads any name as one key)."""
+    known = set().union(*(_field_names(e) for e in earlier))
+    for c, f in sorted(_field_names(m) - known):
+        if "__" in f:
+            _fail(f"collections.{c}.fields.{f}", "a field's name may not hold '__' (two underscores in a row)")
+
+
 def validate(raw) -> dict:
     """A normalised copy of `raw`, or ValueError naming what is wrong."""
     if not isinstance(raw, dict):

@@ -78,7 +78,10 @@ permission** via `permissions.can`, or grant-only; no workspace role is named, p
 writes), `pages`, `settings`, `fixtures`, `scenarios`, `links`, `retention`, and the
 guards on actions (`when` is a 409 on a record in the wrong state, `actor_field`,
 `params`, `then`, `bulk`) and on fields (`read`: absent from queries, history, emails and
-links). Record-level access is `scope.py`. An optional top-level `connections` declaration
+links). A field's name is one key of the record's data, never a lookup path: queries alias
+it (`services._data_keys`), and a NEW field may not hold `__` (`manifest.refuse_new_dunder_fields`,
+asked at install, release and draft changes, never on re-validation, so a field an app
+already has keeps working). Record-level access is `scope.py`. An optional top-level `connections` declaration
 (same shape as a dynamic view's, composed through overlays unchanged) lets member-only
 pages call Salesforce through canopy-web; public pages never do. A shared agent connection
 is approved per app on the agent's Accounts tab ([`vault-connections.md`](vault-connections.md) § Calls from screens).
