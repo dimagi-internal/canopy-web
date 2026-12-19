@@ -275,8 +275,8 @@ export default function SupervisorPage(): JSX.Element {
         <div className="flex shrink-0 items-center gap-1">
         {tab === 'feed' && (
           <Button
-            variant="ghost"
-            size="sm"
+            variant="outline"
+            size="icon-sm"
             onClick={toggleFolded}
             aria-expanded={!folded}
             aria-label={folded ? 'Show the header and filters' : 'Fold the header and filters away'}
@@ -330,7 +330,7 @@ export default function SupervisorPage(): JSX.Element {
               role="alert"
               onClick={() => go('runners')}
               data-testid="feed-fleet-alert"
-              className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-left text-[12px] font-medium text-warning hover:bg-warning/15"
+              className="flex min-h-11 items-center rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-left text-[13px] font-medium text-warning hover:bg-warning/15 sm:min-h-0"
             >
               {fleetHeld
                 ? '⏸ Fleet on hold — no runner starts anything. View runners →'
@@ -342,7 +342,7 @@ export default function SupervisorPage(): JSX.Element {
               type="button"
               onClick={() => go('waiting')}
               data-testid="feed-waiting-link"
-              className="rounded-lg border border-border bg-card px-3 py-2 text-left text-[12px] text-foreground-secondary hover:bg-muted"
+              className="flex min-h-11 items-center rounded-lg border border-border bg-card px-3 py-2 text-left text-[13px] font-medium text-foreground-secondary hover:bg-muted sm:min-h-0"
             >
               {totalWaiting} task{totalWaiting === 1 ? '' : 's'} waiting on you — reviews and questions →
             </button>
