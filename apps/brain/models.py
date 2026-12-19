@@ -15,14 +15,27 @@ from django.utils import timezone
 #: What a person can agree canopy learns from their sessions for. The class names are
 #: the contract: a capability declares one, a consent lists some.
 INDIVIDUAL, MEMORY, PROJECT, SYSTEM = "individual", "memory", "project", "system"
-CLASSES = (INDIVIDUAL, MEMORY, PROJECT, SYSTEM)
+#: `aggregate`: a person's sessions only ever count toward patterns seen across many people (`apps/brain/aggregate.py`),
+#: never quoted, never cited, never shown as theirs. Agreeing to `system` (which may quote) agrees to this too.
+AGGREGATE = "aggregate"
+CLASSES = (INDIVIDUAL, MEMORY, PROJECT, SYSTEM, AGGREGATE)
+#: A class a consent grants without naming it, because a class it does name allows strictly more.
+IMPLIED_BY = {AGGREGATE: (SYSTEM,)}
 #: Where a brain run's conversation records its run (`canopy_sessions.models.BRAIN_RUN_METADATA_KEY`).
 BRAIN_RUN_KEY = "brain_run"
 #: Classes that learn about ONE PERSON from their own words (only that person's consent
 #: counts) versus the ones that learn about a project or canopy from everyone's (every
 #: human participant must agree).
 ABOUT_A_PERSON = frozenset({INDIVIDUAL, MEMORY})
-SHARED = frozenset({PROJECT, SYSTEM})
+SHARED = frozenset({PROJECT, SYSTEM, AGGREGATE})
+#: Classes that learn about canopy itself, run and decided by the admins of the workspace they read.
+CANOPY_WIDE = frozenset({SYSTEM, AGGREGATE})
+
+
+def agrees(classes, cls: str) -> bool:
+    """Does a consent naming `classes` allow `cls`: named, or implied by one it names (`IMPLIED_BY`)."""
+    named = set(classes or ())
+    return cls in named or any(c in named for c in IMPLIED_BY.get(cls, ()))
 
 
 def person_id(subject_type: str, subject: str) -> int | None:

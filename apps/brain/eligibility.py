@@ -36,6 +36,7 @@ from .models import (
     LearningConsent,
     SourceExclusion,
     SourceParticipant,
+    agrees,
 )
 
 
@@ -97,7 +98,7 @@ def _consent_denial(user_id, consent, workspace, cls, *, capability="", purpose=
     """Why this person's consent does not allow the use, or ""."""
     if consent is None:
         return f"no_consent:{user_id}"
-    if cls not in (consent.classes or []):
+    if not agrees(consent.classes, cls):
         return f"class_not_consented:{user_id}"
     if not covers(consent, workspace):
         return f"outside_workspaces:{user_id}"
@@ -258,7 +259,7 @@ def _sources(cls: str, *, slug: str, purpose: str, kinds, subject=None):
           .exclude(session__metadata__has_key=rr.METADATA_KEY)
           .exclude(session__metadata__has_key=BRAIN_RUN_KEY))                # `participants.sealed_reason`
     consents = [c for c in LearningConsent.objects.filter(revoked_at__isnull=True)
-                if cls in (c.classes or [])]
+                if agrees(c.classes, cls)]
     if cls in ABOUT_A_PERSON:
         who = getattr(subject, "pk", subject)
         consents = [c for c in consents if c.user_id == who]

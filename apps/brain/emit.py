@@ -26,9 +26,9 @@ from django.utils import timezone
 from apps.agents.models import AgentProject
 from apps.common import redact
 
-from . import associate, budget, facts, findings, grounding, judgment, learning_reads, reading
+from . import aggregate, associate, budget, facts, findings, grounding, judgment, learning_reads, reading
 from .eligibility import eligible
-from .models import BrainOutput, BrainRun, BrainRunRead, BrainSource, OutputLineage, SourceLink
+from .models import AGGREGATE, BrainOutput, BrainRun, BrainRunRead, BrainSource, OutputLineage, SourceLink
 
 MAX_BODY_CHARS, MAX_SOURCES = 20_000, 50
 
@@ -60,6 +60,9 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
     if not isinstance(body, dict) or len(json.dumps(body, default=str)) > MAX_BODY_CHARS:
         raise EmitRefusedError(f"body must be an object of at most {MAX_BODY_CHARS} characters")
     ids = {int(i) for i in source_ids}
+    aggregate_class = cap.purpose_class == AGGREGATE
+    if aggregate_class and "evidence" in body:
+        raise EmitRefusedError("an aggregate pattern carries no evidence: nothing from a session is quoted or cited")
     if "evidence" in body:
         try:
             evidence, named = grounding.check(run, body["evidence"])
@@ -86,6 +89,11 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         workspaces = {run.scope}
     elif len(workspaces) != 1:
         raise EmitRefusedError("an output cites sources of one workspace; emit one per workspace")
+    if aggregate_class:
+        try:
+            aggregate.check(run, body, sources, title=title or "")
+        except aggregate.AggregateRefusedError as e:
+            raise EmitRefusedError(f"{e}. Nothing was written") from e
     scrubbed = _scrub(body)
     clean_title = redact.redact_text(title or "")[0][:300]
     clean_key = redact.redact_text((key or "").strip())[0][:200]

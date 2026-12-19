@@ -48,7 +48,7 @@ import { HealthViews } from './health/HealthViews'
 // and how the shadow auto-decider is doing, `BrainReview.tsx`), Findings (`?tab=findings`: everything learning found,
 // `BrainFindings.tsx`) and "Setup and audit" (`?tab=setup`: everything that makes learning run and what it read).
 
-const CLASSES = ['individual', 'memory', 'project', 'system'] as const
+const CLASSES = ['individual', 'memory', 'project', 'system', 'aggregate'] as const
 
 /** Where one session's page is. */
 const sessionHref = (workspace: string, id: string) => scopedPath(workspace, `/sessions/${id}`)

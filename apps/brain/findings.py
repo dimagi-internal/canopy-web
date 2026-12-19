@@ -50,7 +50,7 @@ from apps.workspaces import services as wsvc
 
 from . import actor as actor_mod
 from . import budget, facts, groups, judgment, outputs
-from .models import ABOUT_A_PERSON, PROJECT, SYSTEM, BrainOutput, BrainRun, BrainTarget, OutputLineage
+from .models import ABOUT_A_PERSON, CANOPY_WIDE, PROJECT, SYSTEM, BrainOutput, BrainRun, BrainTarget, OutputLineage
 
 logger = logging.getLogger(__name__)
 
@@ -293,7 +293,7 @@ def actor_may_set(actor, out: BrainOutput) -> bool:
     if out.state != BrainOutput.ACTIVE:
         return False
     cls = out.capability.purpose_class
-    if cls == SYSTEM:
+    if cls in CANOPY_WIDE:
         return actor.may_manage(out.workspace_id)
     if cls == PROJECT:
         from .api_manage import may_manage_target  # noqa: PLC0415 — cycle: api_manage -> api_admin -> findings
@@ -316,7 +316,7 @@ def acts_for(user, out: BrainOutput, memo: dict | None = None) -> bool:
     for its audience. `memo` keeps the per-workspace and per-project answers across a page."""
     memo = {} if memo is None else memo
     cls = out.capability.purpose_class
-    if cls == SYSTEM:
+    if cls in CANOPY_WIDE:
         key = ("manage", out.workspace_id)
         if key not in memo:
             memo[key] = actor_mod.may_manage(user, out.workspace_id)

@@ -27,7 +27,7 @@ from apps.harness import invocations
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from .models import INDIVIDUAL, MEMORY, PROJECT, SYSTEM, BrainCapability, BrainSource
+from .models import AGGREGATE, INDIVIDUAL, MEMORY, PROJECT, SYSTEM, BrainCapability, BrainSource
 
 #: Who may see what a class's features produce: the widest a feature of that class may be.
 CLASS_AUDIENCE = {
@@ -35,9 +35,11 @@ CLASS_AUDIENCE = {
     MEMORY: ("serving_agents",),
     PROJECT: ("project_readers",),
     SYSTEM: ("canopy_admins", "agent_admins"),
+    AGGREGATE: ("canopy_admins", "agent_admins"),
 }
 #: What each class learns ABOUT.
-CLASS_SUBJECT = {INDIVIDUAL: "person", MEMORY: "person", PROJECT: "project", SYSTEM: "system"}
+CLASS_SUBJECT = {INDIVIDUAL: "person", MEMORY: "person", PROJECT: "project", SYSTEM: "system",
+                 AGGREGATE: "system"}
 
 
 logger = logging.getLogger(__name__)
@@ -285,6 +287,9 @@ LEARNERS = [
      "description": "Your sessions on a project help it move forward; its team can read them."},
     {"slug": "system-learning", "name": "System learning", "purpose_class": SYSTEM, "purposes": ["improve"],
      "output_kinds": ["finding"], "description": "Canopy learns where its agents and tools fail, to fix them."},
+    {"slug": "system-patterns", "name": "System patterns", "purpose_class": AGGREGATE, "purposes": ["improve"],
+     "output_kinds": ["pattern"],
+     "description": "Canopy learns what goes wrong for many people at once, never quoting or naming anyone."},
 ]
 
 

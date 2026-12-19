@@ -32,6 +32,8 @@ later taken out of the session; it stays theirs to see and undo (`/api/me/learni
 `/api/me/learning/removed/`). What was learned about the others from their own words stays
 (`consent.exclude`).
 
+`aggregate` is a fifth, shared class: a person's sessions only ever count toward patterns seen across many people, never quoted or traceable to them; agreeing to `system` agrees to it too. Its guarantees and the design for sharing what was learned across workspaces and organisations: [brain-aggregate.md](brain-aggregate.md).
+
 ## `eligible` (`apps/brain/eligibility.py::eligible`)
 
 The one question, asked on every request and cached nowhere: may this capability learn from this

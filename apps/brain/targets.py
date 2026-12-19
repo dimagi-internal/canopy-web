@@ -33,7 +33,7 @@ from apps.harness.models import AgentSchedule
 from apps.workspaces.models import Workspace
 
 from . import budget, groups, readers, reading, registry, runs
-from .models import PROJECT, SYSTEM, BrainCapability, BrainRun, BrainTarget, LearningGroup
+from .models import CANOPY_WIDE, PROJECT, BrainCapability, BrainRun, BrainTarget, LearningGroup
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ def kind_refusal(cap: BrainCapability, subject: AgentProject | LearningGroup | N
         if cap.purpose_class != PROJECT or (cap.purposes or [""])[0] == reading.JUDGE:
             return f"{cap.slug} takes no learning group: only a learner that learns for a project's readers does"
         return ""
-    if cap.purpose_class == SYSTEM:
+    if cap.purpose_class in CANOPY_WIDE:
         return ""
     if cap.purpose_class == PROJECT:
         return "" if subject is not None else f"{cap.slug} learns for a project's readers: aim it at a project"

@@ -55,6 +55,12 @@ CLASS_COPY = {
     "system": {"learns_about": "canopy and the fleet",
                "summary": "Canopy learns where its agents and tools fail, to fix them",
                "seen_by": "canopy's learning systems and the admins who run them"},
+    "aggregate": {"learns_about": "canopy and the fleet, only from patterns across many people",
+                  "summary": "Your sessions count only toward patterns seen in the sessions of at least five "
+                             "people. Nothing you said is quoted, and nobody can see that a pattern came from you. "
+                             "Agreeing to system learning includes this",
+                  "seen_by": "the admins who run canopy's learning, as counts and patterns only, never your "
+                             "sessions or your words"},
 }
 
 

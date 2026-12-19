@@ -48,6 +48,7 @@ from .models import (
     RevocationNotice,
     SourceExclusion,
     SourceLink,
+    agrees,
 )
 
 #: How far back "recent" removals reach.
@@ -95,7 +96,7 @@ def consent_counts(user, slugs, admin: set[str]) -> dict:
         mine = [c for c in consents if c.user_id in members[ws.slug] and covers(c, ws.slug)]
         rows.append({"workspace": ws.slug, "name": ws.display_name, "members": len(members[ws.slug]), "small": SMALL,
                      "agreed_any": _hide_small(len({c.user_id for c in mine if c.classes})),
-                     "agreed": {cls: _hide_small(sum(1 for c in mine if cls in (c.classes or []))) for cls in CLASSES}})
+                     "agreed": {cls: _hide_small(sum(1 for c in mine if agrees(c.classes, cls))) for cls in CLASSES}})
     own = next((c for c in consents if c.user_id == user.pk), None) or LearningConsent.objects.filter(
         user=user, revoked_at__isnull=True).first()
     return {"mine": list(own.classes) if own else [], "workspaces": rows}
