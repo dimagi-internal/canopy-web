@@ -32,8 +32,11 @@ def _same(path) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _fresh_cache():
+def _fresh_cache(monkeypatch):
     client._CLAUDE_VERSIONS.clear()
+    # A turn on a runner already carries these (this suite may run inside one).
+    for name in ("CLAUDE_CODE_EXECUTABLE", "CLAUDE_CODE_ARTIFACT", "CLAUDE_CODE_DISABLE_ARTIFACT"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_the_minimum_is_pinned_in_one_place():
@@ -81,3 +84,23 @@ def test_a_bare_path_still_finds_claude_where_it_installs_itself(tmp_path, monke
     monkeypatch.setattr(client, "CLAUDE_INSTALL_PATHS", (tmp_path / "nope" / "claude", claude))
     status = claude_cli_status({"PATH": str(tmp_path / "empty")})
     assert status["status"] == "ok" and _same(status["path"]) == _same(claude)
+
+
+def test_every_turn_on_a_current_claude_gets_artifacts(tmp_path):
+    claude = _claude(tmp_path, CLAUDE_MIN_VERSION)
+    agent = AcpAgent(cwd=tmp_path, argv=["true"], env={"PATH": str(claude.parent)})
+    assert agent._env["CLAUDE_CODE_ARTIFACT"] == "1"
+
+
+def test_a_callers_turn_keeps_claude_codes_off_switch_and_never_gets_artifacts(tmp_path):
+    claude = _claude(tmp_path, CLAUDE_MIN_VERSION)
+    agent = AcpAgent(cwd=tmp_path, argv=["true"],
+                     env={"PATH": str(claude.parent), "CLAUDE_CODE_DISABLE_ARTIFACT": "1"})
+    assert agent._env["CLAUDE_CODE_DISABLE_ARTIFACT"] == "1" and "CLAUDE_CODE_ARTIFACT" not in agent._env
+
+
+def test_an_old_claude_gets_no_artifacts(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_ARTIFACT", raising=False)
+    claude = _claude(tmp_path, "2.1.330")
+    agent = AcpAgent(cwd=tmp_path, argv=["true"], env={"PATH": str(claude.parent), "CLAUDE_CODE_EXECUTABLE": ""})
+    assert "CLAUDE_CODE_ARTIFACT" not in agent._env

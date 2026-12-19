@@ -292,18 +292,23 @@ CLI and the runner's `claude_cli` health check fails with the reason. A cloud bo
 every runner start (bootstrap's `ensure_claude_current`, or `shared_env.py` on a shared toolchain); a laptop's
 updates itself. Versions, bumps and rollback: `docs/runbooks/upgrading-the-runner-stack.md`.
 
-### Claude artifacts in a turn (`Agent.cli_features`)
+### Claude artifacts in every turn
 
 Claude Code leaves its `claude-artifacts` MCP server (Slides, Design System, Docs and the other artifact
-types, made with its create_from_type tool) out of every Agent SDK session. An agent turns it on in canopy-web:
-`PATCH /api/w/<ws>/agents/<slug>/clis` with `"cli_features": {"claude-code": ["artifacts"]}` (its owner or an
-admin). Each claimed turn carries the list (`ClaimedTurnOut.cli_features`; empty for a confined turn), and the
-runner gives such a turn `CLAUDE_CODE_ARTIFACT=1` (`cloud_runner._artifact_env`) when its `claude` meets the
-minimum.
+types, made with its create_from_type tool) out of every Agent SDK session. Canopy always turns it on: every
+full turn, on a cloud box or a laptop runner, gets `CLAUDE_CODE_ARTIFACT=1` with `CLAUDE_CODE_EXECUTABLE`
+set to the machine's own `claude` (`canopy_acp.AcpAgent`, and `cloud_runner._artifact_env` for a cloud box),
+when that `claude` meets the minimum. There is no per-agent or per-box switch.
+
+A confined (caller's) turn gets Claude Code's own off switch, `CLAUDE_CODE_DISABLE_ARTIFACT=1`
+(`cloud_runner.CONFINED_ARTIFACT_ENV`): the artifacts tools act as the claude.ai account behind the runner's
+Claude credential, which every agent on the runner shares, so a caller could list and read that account's
+private artifacts, and whatever their turn made would be private to it, a link they could not open.
 
 The runner's setup-token is enough, but what it makes belongs to the claude.ai account that minted that
-token: private to it, and shared by every agent that turns this on. To make one in a person's own account,
-or to see a Design System shared with them, the turn has to run on that person's claude.ai login.
+token: private to it. A runner with several tokens in its cascade switches account as it moves down the
+list. To make one in a person's own account, or to see a Design System shared with them, the turn has to
+run on that person's claude.ai login.
 
 ## Opted-in projects (`ProjectOptIn`)
 

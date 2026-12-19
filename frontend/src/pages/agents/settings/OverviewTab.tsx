@@ -112,8 +112,7 @@ export function OverviewTab({ agent, isAdmin, canRoute, admins, hold, setHold, c
           <Setting title="Agent CLIs" who={admins} canEdit={isAdmin}
                    description="The agent CLIs it is set up for — Claude Code, Codex — its default first, and the model each starts on. A new session or schedule can pick any of them. A CLI can be added once a runner here has it.">
             <AgentClisControl slug={agent.slug} initialClis={agent.clis ?? ['claude-code']}
-                              initialModels={agent.cli_models ?? {}}
-                              initialFeatures={agent.cli_features ?? {}} canEdit={isAdmin} />
+                              initialModels={agent.cli_models ?? {}} canEdit={isAdmin} />
           </Setting>
         </div>
       </div>

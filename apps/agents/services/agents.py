@@ -19,7 +19,7 @@ from .agent_credentials import set_agent_credentials
 #: What an agent IS on its boxes: the code they clone and what they install with
 #: it. Changing one on an existing agent is its admins' (agents/api.py upsert).
 DEFINITION_FIELDS = ("repo_url", "repo_ref", "runtime_secrets",
-                     "runtime_sources", "clis", "cli_models", "cli_features")
+                     "runtime_sources", "clis", "cli_models")
 
 
 def _without_op_refs(sources: dict) -> dict:
@@ -55,7 +55,7 @@ def upsert_agent(data, *, workspace, owner=None) -> Agent:
     # with these fields absent (None) — a plain default would clobber runtime
     # config back to empty on each heartbeat. Configure once, keep it.
     for field in ("repo_url", "repo_ref", "runtime_secrets",
-                  "runtime_sources", "runner_preference", "clis", "cli_models", "cli_features"):
+                  "runtime_sources", "runner_preference", "clis", "cli_models"):
         value = getattr(data, field, None)
         if value is not None:
             defaults[field] = _without_op_refs(value) if field == "runtime_sources" else value
@@ -293,7 +293,6 @@ def agent_detail(agent: Agent) -> dict:
         "runner_preference": list(agent.runner_preference or []),
         "clis": list(agent.clis or []),
         "cli_models": dict(agent.cli_models or {}),
-        "cli_features": dict(agent.cli_features or {}),
         "turn_mode": agent.turn_mode,
         "slack_enabled": agent.slack_enabled,
         "created_at": agent.created_at,

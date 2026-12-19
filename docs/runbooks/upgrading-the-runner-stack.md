@@ -48,12 +48,13 @@ release, and keeps `claude` current itself: a laptop below the minimum needs `cl
 ## Verifying it
 
 1. **Health**: on canopy-web, the runner's page shows `claude_cli` **ok** with the version and path.
-2. **The artifacts probe** (an agent with artifacts on: `Agent.cli_features`
-   `{"claude-code": ["artifacts"]}`, set with `PATCH /api/w/<ws>/agents/<slug>/clis`): start a turn
-   that asks it to call `list_types` from the claude-artifacts tools and make a one-slide Slides deck
-   with `create_from_type`. Expect the 10 artifact types (Slides and Design System among them) and a
-   `https://claude.ai/artifact/…` link. A 404 from `/api/artifacts/mcp` means the turn ran on a Claude
-   Code that is too old.
+2. **The artifacts probe.** Claude artifacts are on in every full turn (`CLAUDE_CODE_ARTIFACT=1`, set by
+   `canopy_acp.AcpAgent` and `cloud_runner._artifact_env`; there is no switch). Start a turn on the runner
+   (`canopy agent dispatch --slug <agent> --runner <box> --managed --no-task`) that asks it to call
+   `list_types` from the claude-artifacts tools and make a one-slide Slides deck with `create_from_type`.
+   Expect the 10 artifact types (Slides and Design System among them) and a `https://claude.ai/artifact/…`
+   link. A 404 from `/api/artifacts/mcp` means the turn ran on a Claude Code that is too old. A caller's
+   (confined) turn gets none (`CLAUDE_CODE_DISABLE_ARTIFACT`; `canopy_acp.artifacts_env` says why).
 3. A plain turn still finishes (the adapter bump case).
 
 ## Rolling back

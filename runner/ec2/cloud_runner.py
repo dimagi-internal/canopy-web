@@ -15339,18 +15339,15 @@ def _isolation_env(turn: dict) -> dict:
     return dict(ISOLATED_TURN_ENV) if turn.get("isolated") else {}
 
 
-# ── Claude artifacts (Slides, Design System, Docs…) in a turn ───────────────
-# Claude Code leaves its `claude-artifacts` MCP server out of every Agent SDK / `-p`
-# session ("artifact_tool_off (sdk_default_off)" in its debug log); `enableArtifact`
-# in settings does not lift that, `CLAUDE_CODE_ARTIFACT=1` does. The box's setup-token
-# is enough: `create_from_type` makes the artifact in the claude.ai account that minted
-# it, private to it, so every agent that turns this on shares that account's artifacts.
-# Which agents do is canopy-web's (`Agent.cli_features`, sent as the claimed turn's
-# `cli_features`), never a box file; a confined (caller's) turn never carries it.
-# The server refuses an old client, so the turn needs the box's own `claude` at
-# canopy_acp's CLAUDE_MIN_VERSION or newer (`claude_cli_status`), which every ACP turn
-# runs on anyway; below it the turn gets no artifacts (and the health page says why).
-
+# ── Claude artifacts (Slides, Design System, Docs…) in every turn ───────────
+# Always on: Claude Code leaves its `claude-artifacts` MCP server out of every Agent SDK /
+# `-p` session ("artifact_tool_off (sdk_default_off)" in its debug log) unless
+# `CLAUDE_CODE_ARTIFACT=1`. The box's setup-token is enough: `create_from_type` makes the
+# artifact in the claude.ai account that minted it, private to it, so every agent on the box
+# shares that account's artifacts. The one exception is a confined (caller's) turn, which gets
+# Claude Code's own off switch (`canopy_acp.artifacts_env` says why). The server refuses an old
+# client, so the turn also runs on the box's own `claude` at CLAUDE_MIN_VERSION or newer;
+# below it there are no artifacts, and the `claude_cli` health check says why.
 
 #: canopy_acp's CLAUDE_MIN_VERSION, for when the canopy_acp this daemon imported is older than
 #: this file (the clone it imports from is refreshed by the bootstrap AFTER the daemon starts, so
@@ -15402,14 +15399,17 @@ def _claude_cli_check() -> dict:
 
 
 def _artifact_env(turn: dict) -> dict:
-    """The env that gives this turn the `claude-artifacts` tools, or {} (see above)."""
-    if "artifacts" not in (turn.get("cli_features") or []):
-        return {}
+    """Claude artifacts for a full turn (see above); {} when the box's Claude Code cannot have them."""
     cli = _claude_cli_check()
     if cli["status"] != "ok":
         _log(f"warn: turn {str(turn.get('id') or '')[:8]}: no Claude artifacts: {cli['detail']}")
         return {}
     return {"CLAUDE_CODE_ARTIFACT": "1", "CLAUDE_CODE_EXECUTABLE": cli["path"]}
+
+
+#: A confined (caller's) turn: Claude Code's own artifacts off switch, which wins over
+#: CLAUDE_CODE_ARTIFACT (`canopy_acp.artifacts_env` says why a caller's turn gets none).
+CONFINED_ARTIFACT_ENV = {"CLAUDE_CODE_DISABLE_ARTIFACT": "1"}
 
 
 def _isolated_forget_turn(turn: dict, cwd: pathlib.Path | None, session_ids) -> None:
@@ -17090,7 +17090,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
             # No GitHub identity (canopy refuses one for a caller's turn anyway),
             # no chat key, no repo worktrees: only what says who and which turn.
             per_turn = {**_write_envelope(turn), **_lineage_env(turn), **ONE_SHOT_TURN_ENV,
-                        **_page_site_env(turn), **_isolation_env(turn),
+                        **_page_site_env(turn), **_isolation_env(turn), **CONFINED_ARTIFACT_ENV,
                         **(SENSITIVE_DATA_ENV if SENSITIVE_DATA_MODE else {})}
         else:
             # What this turn alone carries: its GitHub identity (first — the cwd's

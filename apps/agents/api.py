@@ -952,17 +952,13 @@ def set_agent_clis(request: HttpRequest, slug: str, payload: AgentClisIn) -> Age
     agent = agent_for_admin(request, slug)
     if (refused := clis.list_refusal(agent, list(payload.clis))) is not None:
         raise HttpError(422, refused)
-    before = {"clis": list(agent.clis or []), "cli_models": dict(agent.cli_models or {}),
-              "cli_features": dict(agent.cli_features or {})}
+    before = {"clis": list(agent.clis or []), "cli_models": dict(agent.cli_models or {})}
     agent.clis = list(payload.clis)
     if payload.cli_models is not None:
         agent.cli_models = dict(payload.cli_models)
-    if payload.cli_features is not None:
-        agent.cli_features = {cli: sorted(set(names)) for cli, names in payload.cli_features.items() if names}
-    agent.save(update_fields=["clis", "cli_models", "cli_features", "updated_at"])
+    agent.save(update_fields=["clis", "cli_models", "updated_at"])
     audit.note_change(scope=f"agent:{agent.slug}/clis", before=before,
-                      after={"clis": agent.clis, "cli_models": agent.cli_models,
-                             "cli_features": agent.cli_features})
+                      after={"clis": agent.clis, "cli_models": agent.cli_models})
     return _detail(request, agent)
 
 
@@ -1047,7 +1043,6 @@ def get_agent_runtime(request: HttpRequest, slug: str) -> AgentRuntimeOut:
         workspace=agent.workspace_id,
         clis=list(agent.clis or []),
         cli_models=dict(agent.cli_models or {}),
-        cli_features=dict(agent.cli_features or {}),
         definition=definition_store.source_of(agent),
     )
 
