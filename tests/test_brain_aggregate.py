@@ -126,3 +126,10 @@ def test_a_pattern_that_names_someone_is_refused(w):
 def test_the_system_learning_class_is_unchanged(w):
     assert registry.CLASS_AUDIENCE[AGGREGATE] == registry.CLASS_AUDIENCE["system"]
     assert {s["slug"] for s in registry.LEARNERS} >= {"system-learning", "system-patterns"}
+
+
+def test_an_admin_may_add_aggregate_and_only_the_person_takes_it_away(w):
+    newcomer = user("newcomer")
+    member(newcomer, w["ws"])
+    consent.admin_opt_in(newcomer, classes=[AGGREGATE], managed={"acme"}, by=w["owner"].email, by_user=w["owner"])
+    assert agrees(LearningConsent.objects.get(user=newcomer, revoked_at__isnull=True).classes, AGGREGATE)
