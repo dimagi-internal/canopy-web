@@ -13,14 +13,14 @@ from dataclasses import dataclass
 
 from canopy_transcript import BLOCK_STRIDE, contract
 from django.db import transaction
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.agents.credentials import secret_requests
 from apps.common import redact
 from apps.harness import runner_requirements, runner_sync, sensitivity
-from apps.harness.models import Turn
+from apps.harness.models import Turn, TurnEvent
 from apps.mcp_apps_host import mcp_apps_views
 
 from . import authorship, staleness, transcript_ingest
@@ -468,6 +468,20 @@ def with_driving_turn(sessions):
     )
 
 
+def with_prompt_blocked(sessions):
+    """`sessions` annotated with `_prompt_blocked`: its newest turn FAILED because the
+    emdash session's prompt held unsent text (the runner posts a `collision` status
+    event, then fails the turn undelivered). The feed then offers "Discard it and
+    send" (`SendIn.clear_prompt`) on that card only — never as a standing button."""
+    newest = staleness.driving_turns().order_by("-created_at")
+    sessions = sessions.annotate(
+        _newest_turn=Subquery(newest.values("pk")[:1]),
+        _newest_turn_status=Subquery(newest.values("status")[:1]),
+    )
+    return sessions.annotate(_prompt_collision=Exists(TurnEvent.objects.filter(
+        turn_id=OuterRef("_newest_turn"), kind="status", payload__status="collision")))
+
+
 def prime_page(rows, *, reply: bool) -> list:
     """A ranked, clamped page of sessions given `with_driving_turn`'s annotations (and,
     for the feed, `with_last_reply`'s) in ONE query over the page: correlated subqueries
@@ -478,13 +492,15 @@ def prime_page(rows, *, reply: bool) -> list:
     names = ["_turn_mode", "_turn_origin", "_turn_by_agent", "_turn_runner_name"]
     qs = with_driving_turn(Session.objects.filter(pk__in=[s.pk for s in rows]))
     if reply:
-        qs = with_last_reply(qs)
-        names += ["_last_speaker", "_last_reply"]
+        qs = with_prompt_blocked(with_last_reply(qs))
+        names += ["_last_speaker", "_last_reply", "_newest_turn_status", "_prompt_collision"]
     got = {r["pk"]: r for r in qs.values("pk", *names)}
     for s in rows:
         row = got.get(s.pk, {})
         for name in names:
             setattr(s, name, row.get(name))
+        if reply:
+            s._prompt_blocked = bool(row.get("_prompt_collision")) and row.get("_newest_turn_status") == Turn.FAILED
     return rows
 
 

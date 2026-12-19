@@ -100,13 +100,26 @@ describe('SessionFeed', () => {
     expect(sendMessage).toHaveBeenCalledWith('a', 'ship it', 'client-1', undefined, false)
   })
 
-  // Away from the runner's box, nobody can answer its "session busy" dialog
-  // about leftover text in the prompt — Clear & send answers it in advance.
-  it('Clear & send asks the runner to clear the prompt first', async () => {
+  // No standing "Clear & send": the card offers to discard leftover prompt text
+  // only once a send was blocked by it (`prompt_blocked`).
+  it('shows no discard-and-send button on an ordinary card', async () => {
     listSessions.mockResolvedValue([s('a')])
+    renderFeed()
+    await screen.findByTestId('feed-card-a')
+    expect(screen.queryByTestId('feed-clear-send-a')).toBeNull()
+    expect(screen.queryByTestId('feed-prompt-blocked-a')).toBeNull()
+  })
+
+  // Away from the runner's box, nobody can answer its "session busy" dialog about
+  // leftover text in the prompt — so once a send hit it, the card offers to clear it.
+  it('after a blocked send, says why and sends with the prompt cleared first', async () => {
+    listSessions.mockResolvedValue([s('a', { prompt_blocked: true })])
     sendMessage.mockResolvedValue({ turn_id: 't1' })
     renderFeed()
-    const box = await screen.findByLabelText('Reply to title a')
+    expect((await screen.findByTestId('feed-prompt-blocked-a')).textContent).toContain(
+      'jj-mbp has unsent text in this session',
+    )
+    const box = screen.getByLabelText('Reply to title a')
     fireEvent.change(box, { target: { value: 'ship it' } })
     fireEvent.click(screen.getByTestId('feed-clear-send-a'))
     await waitFor(() => expect(screen.queryByTestId('feed-card-a')).toBeNull())

@@ -337,9 +337,10 @@ function FeedCard({
     ? reply.length > 240 || reply.split('\n').length > 4
     : reply.length > 700 || reply.split('\n').length > 12
 
-  // `clear`: "Clear & send" — if the session's prompt on the runner's box still
-  // holds unsent text, delete it and send this, rather than the runner putting
-  // up a dialog there that nobody away from that machine can answer.
+  // `clear`: "Discard it and send", offered only once a send was blocked
+  // (`prompt_blocked`) — the session's prompt on the runner's box holds unsent
+  // text: delete it and send this, rather than the runner putting up a dialog
+  // there that nobody away from that machine can answer.
   const send = async (clear = false) => {
     const text = draft.trim()
     if (!text || busy) return
@@ -479,6 +480,30 @@ function FeedCard({
       </div>
 
       <div className="flex flex-col gap-2 p-3">
+        {/* "Clear & send" is not a standing button: it matters only when a send
+            did not land because the emdash session's prompt on that box holds
+            unsent text (`prompt_blocked`, set by the runner's collision report).
+            Then, and only then, the card says so and offers to discard it. */}
+        {s.prompt_blocked && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-warning/10 px-2 py-1.5 text-[12px] text-warning"
+            data-testid={`feed-prompt-blocked-${s.id}`}
+          >
+            <span className="min-w-0 flex-1">
+              Your last message did not reach it: {s.runner_name ?? 'its runner'} has unsent text in this session's prompt.
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void send(true)}
+              disabled={!draft.trim() || busy !== null}
+              title="Delete the unsent text in this session's prompt on that machine, then send what you typed below"
+              data-testid={`feed-clear-send-${s.id}`}
+            >
+              {busy === 'clear' ? 'Discarding…' : 'Discard it and send'}
+            </Button>
+          </div>
+        )}
         <Textarea
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -528,16 +553,6 @@ function FeedCard({
             </Button>
           </div>
           <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void send(true)}
-              disabled={!draft.trim() || busy !== null}
-              title="Delete any unsent text already in this session's prompt, then send — no dialog on the runner's screen"
-              data-testid={`feed-clear-send-${s.id}`}
-            >
-              {busy === 'clear' ? 'Clearing…' : 'Clear & send'}
-            </Button>
             <Button size="sm" onClick={() => void send()} disabled={!draft.trim() || busy !== null}>
               {busy === 'send' ? 'Sending…' : 'Send'}
             </Button>

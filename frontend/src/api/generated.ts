@@ -58634,6 +58634,11 @@ export interface components {
              */
             readonly waiting_on_you: boolean;
             /**
+             * Prompt Blocked
+             * @default false
+             */
+            readonly prompt_blocked: boolean;
+            /**
              * Close Error
              * @default
              */
@@ -60492,6 +60497,11 @@ export interface components {
              * @default false
              */
             readonly waiting_on_you: boolean;
+            /**
+             * Prompt Blocked
+             * @default false
+             */
+            readonly prompt_blocked: boolean;
             /**
              * Close Error
              * @default
