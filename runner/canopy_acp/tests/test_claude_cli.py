@@ -13,11 +13,22 @@ VERSIONS = pathlib.Path(__file__).resolve().parents[2] / "packaging" / "versions
 
 
 def _claude(tmp_path, version):
-    path = tmp_path / version / "claude"
-    path.parent.mkdir(parents=True)
-    path.write_text(f"#!/bin/sh\necho '{version} (Claude Code)'\n")
-    path.chmod(0o755)
+    """A fake `claude` that prints its version: a .cmd on Windows (found through PATHEXT)."""
+    folder = tmp_path / version
+    folder.mkdir(parents=True)
+    if os.name == "nt":
+        path = folder / "claude.cmd"
+        path.write_text(f"@echo {version} (Claude Code)\r\n")
+    else:
+        path = folder / "claude"
+        path.write_text(f"#!/bin/sh\necho '{version} (Claude Code)'\n")
+        path.chmod(0o755)
     return path
+
+
+def _same(path) -> str:
+    """A path as the OS compares it: Windows' `which` may hand back `claude.CMD`."""
+    return os.path.normcase(str(path))
 
 
 @pytest.fixture(autouse=True)
@@ -32,9 +43,9 @@ def test_the_minimum_is_pinned_in_one_place():
 def test_a_current_claude_on_path_is_the_one_turns_run_on(tmp_path):
     claude = _claude(tmp_path, CLAUDE_MIN_VERSION)
     status = claude_cli_status({"PATH": str(claude.parent)})
-    assert (status["status"], status["path"], status["version"]) == ("ok", str(claude), CLAUDE_MIN_VERSION)
+    assert (status["status"], _same(status["path"]), status["version"]) == ("ok", _same(claude), CLAUDE_MIN_VERSION)
     agent = AcpAgent(cwd=tmp_path, argv=["true"], env={"PATH": str(claude.parent)})
-    assert agent._env["CLAUDE_CODE_EXECUTABLE"] == str(claude)
+    assert _same(agent._env["CLAUDE_CODE_EXECUTABLE"]) == _same(claude)
 
 
 def test_an_old_claude_is_not_used_and_says_why(tmp_path):
@@ -60,4 +71,4 @@ def test_versions_compare_as_numbers_not_strings(tmp_path):
 def test_an_explicit_executable_is_checked_like_any_other(tmp_path):
     claude = _claude(tmp_path, "9.0.0")
     status = claude_cli_status({"PATH": os.defpath, "CLAUDE_CODE_EXECUTABLE": str(claude)})
-    assert status["path"] == str(claude)
+    assert _same(status["path"]) == _same(claude)
