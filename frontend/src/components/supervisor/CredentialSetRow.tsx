@@ -7,7 +7,9 @@ import {
   type CredentialStatus,
   type RunnerCredentialSet,
 } from '@/api/harness'
+import { Link } from 'react-router-dom'
 import { smallButton } from '@/components/supervisor/CredentialKeyForms'
+import { vaultHref } from '@/lib/scopedLinks'
 import { revealWorkspaceVaultValue, sealWorkspaceVaultValue, type Unlocked } from '@/vault/operations'
 
 type SetVault = RunnerCredentialSet['vaults'][number]
@@ -85,9 +87,17 @@ export function CredentialSetRow({ runnerId, status, busy, write, unlock }: {
         <span className="text-[11px] text-foreground-secondary" data-testid="cred-set-entries">
           Its list: {entriesLine(cset)}
         </span>
-        <span className="text-[11px] text-foreground-secondary" data-testid="cred-set-others">
-          Read by this runner{others.length ? `, ${others.map((r) => r.name).join(', ')}` : ' only, so far'}
-        </span>
+        {others.length ? (
+          // A fleet's machines make this list long: a count, with the names one click away.
+          <details className="text-[11px] text-foreground-secondary" data-testid="cred-set-others">
+            <summary className="cursor-pointer">
+              Read by this runner and {others.length} {others.length === 1 ? 'other' : 'others'}
+            </summary>
+            <span className="text-foreground-subtle">{others.map((r) => r.name).join(', ')}</span>
+          </details>
+        ) : (
+          <span className="text-[11px] text-foreground-secondary" data-testid="cred-set-others">Read by this runner only, so far</span>
+        )}
         {candidates.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <select value="" disabled={busy} data-testid="cred-set-add"
@@ -104,8 +114,11 @@ export function CredentialSetRow({ runnerId, status, busy, write, unlock }: {
           </div>
         )}
         <span className="text-[11px] text-foreground-subtle">
-          Changes to the list reach every runner on it. Values are kept per workspace tree: this runner reads
-          {here ? ` ${here.name}` : ' its tree’s vault'}.
+          Changes to the list reach every runner on it. Values are kept in one vault per workspace tree: this
+          runner reads{' '}
+          {here
+            ? <Link to={vaultHref(here.workspace, here.vault_id)} className="text-primary hover:underline" data-testid="cred-set-vault">{here.name}</Link>
+            : 'its tree’s vault'}.
         </span>
         {here && here.missing.length > 0 && (
           <span className="text-[11px] text-warning" data-testid="cred-set-missing">
@@ -126,7 +139,9 @@ export function CredentialSetRow({ runnerId, status, busy, write, unlock }: {
         ))}
         {elsewhere.map((v) => (
           <span key={v.vault_id} className="text-[11px] text-foreground-subtle" data-testid={`cred-set-tree-${v.root}`}>
-            {v.root}: {v.kv === 0 ? 'no key yet' : v.missing.length ? `${v.missing.length} missing` : 'every value set'}
+            Runners in {v.root} read{' '}
+            <Link to={vaultHref(v.workspace, v.vault_id)} className="hover:text-foreground hover:underline">{v.name}</Link>:{' '}
+            {v.kv === 0 ? 'no key yet' : v.missing.length ? `${v.missing.length} missing` : 'every value set'}
           </span>
         ))}
       </div>

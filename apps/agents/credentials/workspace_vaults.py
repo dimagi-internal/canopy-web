@@ -35,7 +35,7 @@ from apps.harness.runners import enrolled_roots
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces import services as wsvc
 
-from ..models import Agent, Vault, VaultAttachment, VaultKeyWrap, VaultLink, VaultSecret
+from ..models import Agent, AgentCredentialRead, Vault, VaultAttachment, VaultKeyWrap, VaultLink, VaultSecret
 from . import vault_engine as engine
 from . import vault_members
 from .zk import ZkError, check_value_zk, settle_keeper_rotation
@@ -60,6 +60,30 @@ def create(workspace, name: str, *, by) -> Vault:
                                  role=vault_members.ADMIN, created_by=by)
         VaultLink.objects.create(vault=v, kind=VaultLink.ATTACHED, role=vault_members.MEMBER, created_by=by)
     return v
+
+
+def rename(vault: Vault, name: str) -> Vault:
+    """Give a workspace vault a new name. Its ciphertext and key copies are bound to its id
+    (`binding_id`), never its name, so nothing is re-sealed. The one record keyed by the
+    name is an agent's read (`<vault name>/<secret>`, `vault_log`): those of agents in the
+    vault's tree move with it, so its Log keeps its history."""
+    name = (name or "").strip()
+    if not name:
+        raise ZkError(422, "vault_bad_name", "a vault needs a name")
+    if name == vault.name:
+        return vault
+    if Vault.objects.filter(workspace=vault.workspace_id, kind=Vault.WORKSPACE, name=name).exclude(
+            pk=vault.pk).exists():
+        raise ZkError(409, "vault_exists", f"{vault.workspace_id} already has a vault called {name}")
+    old = f"{vault.name}/"
+    with transaction.atomic():
+        for read in AgentCredentialRead.objects.filter(
+                name__startswith=old, agent__workspace_id__in=vault_members.vault_tree(vault)).only("pk", "name"):
+            read.name = f"{name}/{read.name[len(old):]}"[:120]
+            read.save(update_fields=["name"])
+        vault.name = name
+        vault.save(update_fields=["name"])
+    return vault
 
 
 def attachment(vault: Vault, *, agent: Agent | None = None, workspace=None, runner: Runner | None = None,

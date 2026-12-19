@@ -29,6 +29,9 @@ export interface VaultEntry {
   updatedBy?: string | null
   lastReadAt?: string | null
   readCount?: number | null
+  /** What the secret is, in words, under its name: "ace · token 2 in dimagi credentials".
+   *  Matched by the search too, so a token is found by the name a person gave it. */
+  note?: { text: string; href?: string }
   /** Something to say about this row. A warning or destructive flag sorts it to the top. */
   flag?: { label: string; tone: StatusTone }
   /** Readable by no person (a credential a person delegated to the agent): never
@@ -119,7 +122,7 @@ export function VaultEditor({
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
     return entries
-      .filter((e) => !q || e.name.toLowerCase().includes(q))
+      .filter((e) => !q || e.name.toLowerCase().includes(q) || Boolean(e.note?.text.toLowerCase().includes(q)))
       .sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || a.name.localeCompare(b.name))
   }, [entries, query])
 

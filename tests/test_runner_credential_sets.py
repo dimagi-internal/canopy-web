@@ -372,3 +372,35 @@ def test_sealing_from_a_browser_still_needs_a_passkey_step_up(fleet):
                      content_type="application/json")
     assert res.status_code == 403 and "step_up" in res.content.decode()
     assert not VaultSecret.objects.filter(vault=marsh_vault).exists()
+
+
+# ── naming: the vault says whose each value is, and takes the set's name ──────
+
+def test_a_runners_own_vault_takes_the_sets_name_once_the_set_reads_it(fleet):
+    vault = _with_token(fleet["runner"])
+    assert vault.name == "ec2-box Claude credentials"
+    _share(fleet, fleet["runner"], name="dimagi credentials")
+    vault.refresh_from_db()
+    assert vault.name == "dimagi credentials"
+
+
+def test_a_name_a_person_gave_the_vault_is_kept_when_a_set_adopts_it(fleet):
+    vault = _with_token(fleet["runner"])
+    workspace_vaults.rename(vault, "jj's tokens")
+    _share(fleet, fleet["runner"], name="dimagi credentials")
+    vault.refresh_from_db()
+    assert vault.name == "jj's tokens"
+
+
+def test_a_vault_secret_names_the_entry_it_is_the_value_of(fleet):
+    vault = _with_token(fleet["runner"], key="3374cda1", name="ace")
+    VaultSecret.objects.create(vault=vault, name="by-hand", value_zk="zk1:x", kv=1)
+    _share(fleet, fleet["runner"], name="dimagi credentials")
+    second = _runner(fleet, name="ec2-box-2")
+    assert _choose(fleet, second, credential_sets.RunnerCredentialSet.objects.get()).status_code == 200
+    rows = {r["name"]: r for r in fleet["client"].get(f"/api/vaults/{vault.pk}").json()["secret_rows"]}
+    # One entry, though two runners on the set read it.
+    assert rows["claude-token:3374cda1"]["used_by"] == [{
+        "name": "ace", "kind": "token", "cli": "claude-code", "position": 1, "list_name": "dimagi credentials",
+        "credential_set": True, "runner": str(fleet["runner"].pk), "runner_workspace": fleet["ws"].slug}]
+    assert rows["by-hand"]["used_by"] == []

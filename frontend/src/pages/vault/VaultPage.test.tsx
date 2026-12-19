@@ -8,6 +8,7 @@ import { Route, Routes } from 'react-router-dom'
 import { renderWithRouter } from '@/testing/render'
 
 const api = vi.hoisted(() => ({ getWorkspaceVault: vi.fn(), getWorkspaceVaultZk: vi.fn(), getWorkspaceVaultLog: vi.fn(),
+  renameWorkspaceVault: vi.fn(),
   getMyWorkspaceVaultZk: vi.fn().mockResolvedValue({ kv: 1, pending: [], wraps: [] }) }))
 vi.mock('@/api/vault', () => api)
 vi.mock('@/vault/operations', () => ({}))
@@ -52,6 +53,34 @@ afterEach(() => {
 })
 
 describe('workspace vault page', () => {
+  it('lets whoever manages it rename it in place, and shows the name the server kept', async () => {
+    show()
+    api.renameWorkspaceVault.mockResolvedValue({ ...VAULT, name: 'dimagi credentials' })
+    fireEvent.click(await screen.findByTestId('vault-rename'))
+    const input = screen.getByTestId('vault-rename-input')
+    fireEvent.change(input, { target: { value: '  dimagi credentials ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect((await screen.findByTestId('vault-rename')).textContent).toContain('dimagi credentials')
+    expect(api.renameWorkspaceVault).toHaveBeenCalledWith('v1', 'dimagi credentials')
+  })
+
+  it('says why a rename was refused and keeps the field open', async () => {
+    show()
+    api.renameWorkspaceVault.mockRejectedValue(new Error('dimagi already has a vault called Other'))
+    fireEvent.click(await screen.findByTestId('vault-rename'))
+    const input = screen.getByTestId('vault-rename-input')
+    fireEvent.change(input, { target: { value: 'Other' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect((await screen.findByTestId('vault-rename-error')).textContent).toContain('already has a vault called Other')
+    expect(screen.getByTestId('vault-rename-input')).toBeTruthy()
+  })
+
+  it('shows a member who does not manage it the name, with nothing to rename', async () => {
+    show('/w/dimagi/vaults/v1', { ...VAULT, you: 'member' })
+    expect(await screen.findByText('Shared')).toBeTruthy()
+    expect(screen.queryByTestId('vault-rename')).toBeNull()
+  })
+
   it('says at the top how many machines wait for the key, to whoever can give it', async () => {
     show()
     api.getWorkspaceVaultZk.mockResolvedValue({ pending: [{ kind: 'device', target: 'd1' }, { kind: 'member', target: '2' }] })

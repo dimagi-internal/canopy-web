@@ -335,6 +335,24 @@ describe('vault page', () => {
     expect(row).toMatch(/\d+\s*m/)
   })
 
+  it('names a runner credential by its entry ("ace · token 2 in dimagi credentials"), linked to where it is changed, and finds it by that name', async () => {
+    renderWithRouter(<VaultSecretsTab {...ctx({
+      secrets: ['claude-token:3374cda1', 'gog-oauth-client'],
+      secret_rows: [
+        { name: 'claude-token:3374cda1', used_by: [{ name: 'ace', kind: 'token', cli: 'claude-code', position: 2,
+          list_name: 'dimagi credentials', credential_set: true, runner: 'r1', runner_workspace: 'dimagi' }] },
+        { name: 'gog-oauth-client', used_by: [] },
+      ],
+    })} />)
+    const note = screen.getByTestId('vault-note-claude-token:3374cda1')
+    expect(note.textContent).toBe('ace · token 2 in dimagi credentials')
+    expect(note.querySelector('a')?.getAttribute('href')).toBe('/w/dimagi/runners/r1/credentials')
+    expect(screen.queryByTestId('vault-note-gog-oauth-client')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Search secrets'), { target: { value: 'ace' } })
+    expect(screen.getByTestId('vault-row-claude-token:3374cda1')).toBeTruthy()
+    expect(screen.queryByTestId('vault-row-gog-oauth-client')).toBeNull()
+  })
+
   it('puts a pasted JSON key on one line, and leaves a PEM as it is', async () => {
     const { oneLineIfJson } = await import('@/components/vault/VaultEditor')
     expect(oneLineIfJson('{\n  "a": 1,\n  "b": [1,\n 2]\n}')).toBe('{"a": 1,"b": [1,2]}')

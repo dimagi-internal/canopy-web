@@ -311,6 +311,29 @@ def _forget_vault_secrets(runner, names: list[str]) -> None:
         VaultSecret.objects.filter(vault=v, name__in=[n for n in names if n not in others]).delete()
 
 
+def entries_by_secret(runners) -> dict[str, list[dict]]:
+    """`{vault secret name: [the list entries it is the value of]}` over the lists these
+    runners read, so a vault's page can say "ace · token 2 in dimagi credentials" beside
+    `claude-token:3374cda1`. The entry's name stays the one source: never copied into the vault."""
+    out: dict[str, list[dict]] = {}
+    seen: set = set()
+    for runner in runners:
+        owner = list_owner(runner)
+        if tuple(owner.items()) in seen:
+            continue
+        seen.add(tuple(owner.items()))
+        rows = list(_entries(runner).select_related("credential_set"))
+        for i, e in enumerate(rows, start=1):
+            if e.kind not in VALUE_KINDS or not e.vault_secret_name:
+                continue
+            on_set = e.credential_set_id is not None
+            out.setdefault(e.vault_secret_name, []).append({
+                "name": e.name, "kind": e.kind, "cli": e.cli, "position": i,
+                "list_name": e.credential_set.name if on_set else runner.name,
+                "credential_set": on_set, "runner": str(runner.pk), "runner_workspace": runner.workspace_id})
+    return out
+
+
 def _vault_secret_names(runner) -> set[str]:
     """Every secret name the vaults serving `runner` hold: a list entry whose value is among them is read
     from there by the box, with its own device key."""
