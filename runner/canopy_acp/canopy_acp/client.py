@@ -425,13 +425,27 @@ def claude_version(path: str) -> str | None:
     return _CLAUDE_VERSIONS[key]
 
 
+#: Where Claude Code installs itself, for a runner whose PATH is the bare system one
+#: (launchd on a Mac): the native installer, npm under ~/.local, Homebrew.
+CLAUDE_INSTALL_PATHS = (pathlib.Path.home() / ".local" / "bin" / "claude",
+                        pathlib.Path.home() / ".claude" / "local" / "claude",
+                        pathlib.Path("/opt/homebrew/bin/claude"), pathlib.Path("/usr/local/bin/claude"))
+
+
+def _claude_installed(candidates=None) -> str:
+    for cand in CLAUDE_INSTALL_PATHS if candidates is None else candidates:
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return str(cand)
+    return ""
+
+
 def claude_cli_status(env: dict | None = None) -> dict:
     """The machine's Claude Code as a turn would find it: {"status": "ok" | "old" |
     "missing", "path", "version", "minimum", "detail"}. `path` is set only when a
     turn will run on it."""
     env = os.environ if env is None else env
     explicit = env.get("CLAUDE_CODE_EXECUTABLE") or ""
-    found = explicit or shutil.which("claude", path=env.get("PATH")) or ""
+    found = explicit or shutil.which("claude", path=env.get("PATH")) or _claude_installed()
     out = {"status": "missing", "path": "", "version": "", "minimum": CLAUDE_MIN_VERSION, "detail": ""}
     if not found:
         out["detail"] = ("no `claude` on PATH: turns run on the Claude Code the ACP adapter "
