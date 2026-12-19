@@ -163,6 +163,84 @@ def test_the_learning_lens_counts_the_open_backlog_stale_findings_fixes_that_hel
     assert m["effective_people"].value(last, first) == round(1 / (0.75 ** 2 + 0.25 ** 2), 1)
 
 
+def test_the_learning_lens_counts_fixes_no_one_asked_for_fixes_that_say_what_fixed_them_and_days_to_fix():
+    brain_world()
+    shown = weeks.recent(2, now=NOW)
+    this = shown[-1].start + dt.timedelta(days=1)
+    _fact(activity.BRAIN_FINDING_DONE, this, "brain-output:1:done:a",
+          {"output": 1, "age_days": 2, "refs": 1, "initiative": "unprompted"})
+    _fact(activity.BRAIN_FINDING_DONE, this, "brain-output:2:done:a", {"output": 2, "age_days": 6, "refs": 0,
+                                                                        "initiative": "asked"})
+    _fact(activity.BRAIN_FINDING_DONE, this, "brain-output:3:done:a", {"output": 3, "age_days": 10,
+                                                                        "initiative": "person"})
+    _fact(activity.BRAIN_FINDING_DONE, this, "brain-output:4:done:a", {"output": 4, "age_days": 1, "refs": 0,
+                                                                        "initiative": "unprompted"})
+    # what fixed #2 was found later: it counts for the week #2 was done in
+    _fact(activity.BRAIN_FINDING_EVIDENCED, NOW, "brain-output:2:refs:a", {"output": 2, "refs": 1})
+    c = count(["acme"], shown)
+    first, last = c[shown[0].key], c[shown[-1].key]
+    m = measures.BY_KEY
+    assert m["fixed_unprompted"].value(last, first) == 2
+    assert m["fixed_with_evidence_pct"].value(last, first) == 50.0           # #1 and #2 of four
+    assert m["days_to_fix"].value(last, first) == 4.0                        # median of 1, 2, 6, 10
+    assert m["fixed_with_evidence_pct"].value(first, None) is None and m["days_to_fix"].value(first, None) is None
+
+
+def _strip_initiative():
+    for f in Activity.objects.filter(kind__in=(activity.BRAIN_FINDING_DECIDED, activity.BRAIN_FINDING_DONE)):
+        f.meta.pop("initiative", None)
+        Activity.objects.filter(pk=f.pk).update(meta=f.meta)
+
+
+def test_the_backfill_derives_initiative_from_the_logged_change_and_never_guesses():
+    import uuid
+
+    from django.core.management import call_command
+
+    from apps.agents.models import Agent
+    from apps.harness.models import Turn
+
+    w = brain_world()
+    by_person, by_schedule, unlogged = _finding(w), _finding(w), _finding(w)
+    findings.set_status(by_person, findings.DONE, by=w["owner"])
+    login = type(w["owner"]).objects.create_user(username="ada-login", email="ada@x.org")
+    ada = Agent.objects.create(slug="ada", name="Ada", owner=w["owner"], workspace=w["ws"], user=login)
+    turn = Turn.objects.create(agent=ada, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="p", idempotency_key=uuid.uuid4().hex,
+                               initiator_kind="system", initiator_via="schedule", initiator_assurance="internal",
+                               initiator_user=w["owner"])
+    findings.set_status(by_schedule, findings.DONE, by=login, acting={"by_id": login.pk, "agent": "ada",
+                                                                      "turn": str(turn.pk), "for_id": w["owner"].pk})
+    facts.decided(unlogged, by=None, status=findings.DONE, at=timezone.now())   # a fact with no logged change
+    _strip_initiative()
+    call_command("backfill_activity", only="initiative")
+    got = {(f.ref.split(":")[1], f.kind): f.meta["initiative"]
+           for f in Activity.objects.filter(kind__in=(activity.BRAIN_FINDING_DECIDED, activity.BRAIN_FINDING_DONE))}
+    assert got == {(str(by_person.pk), activity.BRAIN_FINDING_DECIDED): "person",
+                   (str(by_person.pk), activity.BRAIN_FINDING_DONE): "person",
+                   (str(by_schedule.pk), activity.BRAIN_FINDING_DECIDED): "unprompted",
+                   (str(by_schedule.pk), activity.BRAIN_FINDING_DONE): "unprompted",
+                   (str(unlogged.pk), activity.BRAIN_FINDING_DECIDED): "unknown"}
+    call_command("backfill_activity", only="initiative")                     # idempotent: nothing left without one
+    assert Activity.objects.exclude(meta__has_key="initiative").filter(
+        kind=activity.BRAIN_FINDING_DONE).count() == 0
+
+
+def test_the_initiative_migration_does_nothing_on_a_database_with_no_finding_facts(monkeypatch):
+    import importlib
+
+    from django.apps import apps as live
+
+    seeding = importlib.import_module("apps.pulse.migrations.0003_seed_finding_initiative")
+    called = []
+    monkeypatch.setattr(seeding, "call_command", lambda *a, **kw: called.append(kw))
+    seeding.seed(live, None)
+    assert called == []
+    brain_world()
+    _fact(activity.BRAIN_FINDING_DONE, NOW, "brain-output:1:done:a", {"output": 1})
+    seeding.seed(live, None)
+    assert called == [{"only": "initiative", "days": 365}]
+
+
 # ---- the weekly review -----------------------------------------------------------------------------------------
 
 def test_the_review_puts_high_stakes_and_unsure_findings_first_and_caps_the_list():

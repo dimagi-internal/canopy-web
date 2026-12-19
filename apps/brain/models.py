@@ -325,6 +325,9 @@ class BrainOutput(models.Model):
     #: What the shadow auto-decider would decide for it while open (`autodecide`): {would, rule, at}, or {}. It changes
     #: nothing; a person's later decision is compared with it, which is how the auto-decider earns the right to act.
     shadow = models.JSONField(default=dict, blank=True, db_default={})
+    #: What fixed it (`evidence`): [{kind, url}], a pull request, commit, task or other link, given when it is marked
+    #: done (an agent must give one) or added after. [] when nobody said.
+    fix_refs = models.JSONField(default=list, blank=True, db_default=[])
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

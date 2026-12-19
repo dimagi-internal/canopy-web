@@ -57,13 +57,16 @@ the one place its event happens:
 - `brain.finding.raised` (`activity.BRAIN_FINDING_RAISED`): a new finding from `brain.emit` (a repeat that folds
   into an open one is not new); `meta.came_back` when it repeats one already done.
 - `brain.finding.decided` (`activity.BRAIN_FINDING_DECIDED`): a finding's FIRST decision,
-  `brain.findings.set_status` moving it off `open`, with `meta.age_days` since it was raised.
+  `brain.findings.set_status` moving it off `open`, with `meta.age_days` since it was raised and `meta.initiative`
+  (brain-findings.md § A finding's lifecycle).
 
 Brain facts carry the learner, its purpose class and the finding's type word (`brain.budget.finding_type`, a
 closed vocabulary) and never a finding's title or body. `manage.py backfill_activity --only tasks,findings` seeds
 all three from the history that exists, and the deploy runs it once through a data migration
 (`apps/pulse/migrations/0001_seed_task_and_finding_facts.py`). A finding's first decision is not kept apart
-from its latest status, so a backfilled decision is the status the finding has now, at `status_at`.
+from its latest status, so a backfilled decision is the status the finding has now, at `status_at`. A decided or
+done fact recorded before facts carried an initiative gets one from `backfill_activity --only initiative`
+(`apps/pulse/migrations/0003_seed_finding_initiative.py`), `unknown` where the logged change does not say.
 
 ## Is Brain working? (the Learning lens)
 
@@ -77,6 +80,10 @@ fact in one module) through `counts._count_brain`:
   before the window), findings decided and days to decide, from `brain.finding.raised` / `.decided`.
 - **Fixes that held**: of findings done 28-35 days before the week began, the share not raised again (`recurs_of`)
   within 30 days, from `brain.finding.done`.
+- **Fixes of the week**, from `brain.finding.done`: those done with no one asking (`initiative` unprompted: is Brain
+  improving the system on its own?), the share that say what fixed them (`refs`, or a later
+  `brain.finding.evidenced`), and the median days from raised to done. A reference added later counts for the week
+  the finding was done in, so that share is the one number a finished week can still move.
 - **Predictions that held** (`brain.prediction.checked`) and **agreement with the shadow auto-decider** (the
   `shadow`/`agreed` of a decision fact; brain-findings.md § The shadow auto-decider).
 

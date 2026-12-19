@@ -11,6 +11,19 @@ rule, each change an event in its workspace naming who made it). Only someone wh
 (`findings.may_set`; an admin agent only a `system` or `project` one, `findings.actor_may_set`): a `system` finding's workspace owners and admins (or an ancestor's) or a canopy admin, a `project`
 output's members who may read the project, an `individual` or `memory` output's own person.
 
+**What fixed it** (`apps/brain/evidence.py`, `BrainOutput.fix_refs`). A status change to `done` may carry `refs`: pull
+request or commit URLs, other https links, or canopy task keys (a task only one the actor's login is a member of the
+workspace of), stored as `{kind, url}`. **An agent marking a finding done must give at least one** (422 otherwise,
+unless the finding carries one already); a person may omit it. References are added to a finding already done by the
+same people (`POST /api/w/<ws>/brain/outputs/{id}/refs`, `findings.add_refs`): only added, never taken away, each once.
+The Learning page shows them on the finding as links. The fix brief (`fixes.brief`) asks the fixer for them.
+
+**How the change was started** (`facts.initiative_of`), on the decided and done facts: `unprompted` (an agent in a
+turn no person asked for: a schedule, a learning run, its own work), `asked` (an agent in a turn a person asked for:
+their chat, their dispatch, carried through `turn_asker.asking_person`), or `person` (a person acting as themselves).
+The schedule's creator answers for a scheduled turn (`turn_asker.accountable_person`) but did not ask for it, so it is
+`unprompted`.
+
 A run names what an output is with a `key`. An emit whose kind and key match an output of the same learner, subject and
 workspace that is still active and `open` or `accepted` is a repeat and folds into it (`findings.match`, `fold`): `seen`
 counts it, the newer words replace the old, and this run's reads join the lineage, so a removal of any session either
@@ -85,9 +98,12 @@ decide (`findings.acts_for`), as themselves only. It is the Learning page's defa
 ## Brain's record (`apps/brain/facts.py`)
 
 Every analytics fact about learning is written through this one module, where its event happens: a finding raised,
-decided (its first decision, a merge included), done, shadowed; a prediction checked; a run finished with how much it
+decided (its first decision, a merge included), done (with its initiative and how many references it carried),
+evidenced (references added after it was done), shadowed; a prediction checked; a run finished with how much it
 read and whose words were in it. Closed words and ids only. Pulse's Learning lens counts them (pulse.md); the backfill
-writes the same shapes (`backfill_activity --only findings`).
+writes the same shapes (`backfill_activity --only findings`), and `--only initiative` puts an initiative on past
+decided and done facts from the status change their workspace logged (who acted, and for an agent its turn), or
+`unknown` where that log does not say.
 
 ## Random audits (`apps/brain/audits.py`)
 

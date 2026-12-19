@@ -243,6 +243,17 @@ def _principal(turn: Turn):
     return None
 
 
+def asking_person(turn: Turn):
+    """The person who asked for `turn`'s work (`_principal`): its verified human asker, or the person a dispatch
+    carried. None when no person asked: a schedule firing, a learning run, an agent's own work (whoever set a schedule
+    up answers for it, `accountable_person`, but did not ask for this run of it), or an asker canopy cannot vouch
+    for."""
+    try:
+        return _principal(turn)
+    except Refused:
+        return None
+
+
 def accountable_person(turn: Turn):
     """The person `turn` answers to: the person it does the work of (`_principal`), else, for a turn canopy started
     (a schedule firing), the person who set it up (a system turn's `initiator_user`). None when no active person

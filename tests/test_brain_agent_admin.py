@@ -382,7 +382,11 @@ def test_an_agent_working_for_a_projects_lead_sets_a_project_findings_status(pw)
     assert Client().post(path, {"status": "done"}, content_type=J, **bearer_headers(token)).status_code == 403
     pw["project"].member_agents.add(pw["dee"])
     r = Client().post(path, {"status": "done"}, content_type=J, **bearer_headers(token))
+    assert r.status_code == 422 and "reference" in r.json()["detail"]        # an agent says what fixed it
+    pr = "https://github.com/acme/relay/pull/7"
+    r = Client().post(path, {"status": "done", "refs": [pr]}, content_type=J, **bearer_headers(token))
     assert r.status_code == 200, r.content
+    assert r.json()["fix_refs"] == [{"kind": "pr", "url": pr}]
     out.refresh_from_db()
     assert out.status == "done" and out.status_by == pw["dee"].user
     other = _login(pw, agent="dee", by="bob")                          # bob reads the project but leads nothing
@@ -529,3 +533,75 @@ def test_opt_in_refuses_a_non_admin_a_learning_run_a_stranger_and_reach_beyond_w
     r = c.post("/api/w/connect/brain/consent", {"classes": ["memory"], "people": [w["alice"].email]}, content_type=J)
     assert r.json()[0]["refused"].startswith("their consent covers workspaces you do not manage")
     assert "memory" not in LearningConsent.objects.get(user=w["alice"], revoked_at=None).classes
+
+
+# ---- what fixed it, and who started it --------------------------------------------------------------------------
+
+def _facts(kind):
+    from apps.events.models import Activity  # noqa: PLC0415 — only these tests read the fact log
+
+    return list(Activity.objects.filter(kind=kind).order_by("pk").values_list("meta", flat=True))
+
+
+def test_a_finding_done_says_what_fixed_it_and_how_the_change_was_started(w):
+    from apps.events import activity  # noqa: PLC0415
+
+    path = f"/api/w/connect/brain/outputs/{w['finding'].pk}/status"
+    asked = _login(w)                                                     # connect_admin asked cee in a chat
+    assert Client().post(path, {"status": "done", "refs": ["not a link"]}, content_type=J,
+                         **bearer_headers(asked)).status_code == 422
+    assert Client().post(path, {"status": "accepted", "refs": ["https://github.com/a/b/pull/1"]}, content_type=J,
+                         **bearer_headers(asked)).status_code == 422      # references go with done
+    r = Client().post(path, {"status": "done", "refs": ["https://github.com/a/b/commit/abcdef1"]}, content_type=J,
+                      **bearer_headers(asked))
+    assert r.status_code == 200, r.content
+    assert r.json()["fix_refs"] == [{"kind": "commit", "url": "https://github.com/a/b/commit/abcdef1"}]
+    [decided], [done] = _facts(activity.BRAIN_FINDING_DECIDED), _facts(activity.BRAIN_FINDING_DONE)
+    assert decided["initiative"] == done["initiative"] == "asked" and done["refs"] == 1
+
+    # A schedule's turn: nobody asked for this run, whoever set it up answers for it.
+    findings_ = BrainOutput.objects.create(capability=w["system"], kind="finding", workspace=w["connect"],
+                                           subject_type="system", subject="connect", title="another")
+    scheduled = _login(w, kind="system", via="schedule", assurance="internal")
+    r = Client().post(f"/api/w/connect/brain/outputs/{findings_.pk}/status",
+                      {"status": "done", "refs": ["https://github.com/a/b/pull/2"]}, content_type=J,
+                      **bearer_headers(scheduled))
+    assert r.status_code == 200, r.content
+    assert [m["initiative"] for m in _facts(activity.BRAIN_FINDING_DONE)] == ["asked", "unprompted"]
+
+    # A person marking it done may say nothing, and add what fixed it after.
+    third = BrainOutput.objects.create(capability=w["system"], kind="finding", workspace=w["connect"],
+                                       subject_type="system", subject="connect", title="third")
+    c = Client()
+    c.force_login(w["connect_admin"])
+    refs = f"/api/w/connect/brain/outputs/{third.pk}/refs"
+    assert c.post(refs, {"refs": ["https://github.com/a/b/pull/3"]}, content_type=J).status_code == 422  # not done
+    r = c.post(f"/api/w/connect/brain/outputs/{third.pk}/status", {"status": "done"}, content_type=J)
+    assert r.status_code == 200 and r.json()["fix_refs"] == []
+    assert _facts(activity.BRAIN_FINDING_DONE)[-1]["initiative"] == "person"
+    r = c.post(refs, {"refs": ["https://github.com/a/b/pull/3", "https://github.com/a/b/pull/3"]}, content_type=J)
+    assert r.status_code == 200 and r.json()["fix_refs"] == [{"kind": "pr", "url": "https://github.com/a/b/pull/3"}]
+    [evidenced] = _facts(activity.BRAIN_FINDING_EVIDENCED)
+    assert evidenced == {**evidenced, "output": third.pk, "refs": 1, "initiative": "person"}
+    assert c.post(refs, {"refs": ["https://github.com/a/b/pull/3"]}, content_type=J).status_code == 200
+    assert len(_facts(activity.BRAIN_FINDING_EVIDENCED)) == 1               # nothing new, nothing recorded
+    # ... and someone who may not set its status may not add to it either.
+    other = Client()
+    other.force_login(w["connect_editor"])
+    assert other.post(refs, {"refs": ["https://github.com/a/b/pull/4"]}, content_type=J).status_code in (403, 404)
+
+
+def test_a_task_key_is_a_reference_only_to_a_task_you_can_see(w):
+    from apps.agents.models import AgentTask  # noqa: PLC0415
+
+    task = AgentTask.objects.create(agent=w["cee"], ext_id="T1", title="fix it")
+    task.refresh_from_db()
+    assert task.key and task.workspace_id == "connect"
+    c = Client()
+    c.force_login(w["connect_admin"])
+    path = f"/api/w/connect/brain/outputs/{w['finding'].pk}/status"
+    r = c.post(path, {"status": "done", "refs": [task.key.lower()]}, content_type=J)
+    assert r.status_code == 200, r.content
+    assert r.json()["fix_refs"] == [{"kind": "task", "url": f"/w/connect/tasks/{task.key}"}]
+    assert c.post(f"/api/w/connect/brain/outputs/{w['finding'].pk}/refs", {"refs": ["NOPE-999"]},
+                  content_type=J).status_code == 422
