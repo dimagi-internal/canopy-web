@@ -16,3 +16,13 @@ CSRF_TRUSTED_ORIGINS = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
 ]
+
+# One `max_migration.txt` per app (django-linear-migrations, a dev extra): its
+# `makemigrations` keeps the file current, so two branches that each add an app's
+# next migration conflict in git at rebase; `manage.py rebase_migration <app>`
+# renumbers yours → docs/architecture/deploy.md § Writing a migration.
+# Guarded: a dev env synced without `--extra dev` still starts.
+import importlib.util as _importlib_util  # noqa: E402
+
+if _importlib_util.find_spec("django_linear_migrations"):
+    INSTALLED_APPS = [*INSTALLED_APPS, "django_linear_migrations"]  # noqa: F405

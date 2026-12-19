@@ -146,6 +146,11 @@ INSTALLED_APPS = [
     "canopy_sdk.django",
 ]
 
+# The apps that keep a `migrations/max_migration.txt` (django-linear-migrations,
+# installed by the development and test settings only): ours, not the SDK's, whose
+# migrations ship in a published package.
+FIRST_PARTY_APPS = [app for app in INSTALLED_APPS if app.startswith("apps.")]
+
 MIDDLEWARE = [
     # First, so its clock covers every other middleware too.
     "apps.common.request_timing.SlowRequestLogMiddleware",

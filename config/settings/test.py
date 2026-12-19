@@ -22,6 +22,10 @@ DATABASES = {
     }
 }
 
+# Each app's `max_migration.txt` must name its one latest migration (a system
+# check, so `manage.py check` in CI fails a stale or missing one); see development.py.
+INSTALLED_APPS = [*INSTALLED_APPS, "django_linear_migrations"]  # noqa: F405
+
 # Speed up password hashing in tests
 PASSWORD_HASHERS = [
     "django.contrib.auth.hashers.MD5PasswordHasher",
