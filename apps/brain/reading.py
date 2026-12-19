@@ -378,6 +378,8 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
             or run.state != BrainRun.OPEN):
         raise NotReadingError("this run may not read")
     acknowledge(run, after=after, index=index)          # the caller carried the last page's position: it arrived
+    if int(limit) <= 0:
+        return _stopped(run, after, budget.run_left(run), why="caller")  # a run stopping before `done`: ack only
     limit = max(1, min(int(limit), MAX_SOURCES))
     left = budget.run_left(run)
     wanted = source
@@ -467,13 +469,15 @@ def _budget(run: BrainRun, left: dict, stopped: str) -> dict:
             "sources_left": left["sources"], "outputs_left": left["outputs"], "stopped": stopped}
 
 
-def _stopped(run: BrainRun, after: int, left: dict) -> dict:
-    """The run's budget of sessions is spent: nothing more is served, and it is told so (`done`, `budget.stopped`)."""
+def _stopped(run: BrainRun, after: int, left: dict, why: str = "sources") -> dict:
+    """Nothing more is served, and the run is told so (`done`, `budget.stopped`): its budget of sessions is spent
+    (`sources`), or the run asked with `limit` 0 because it stops reading before `done` (`caller`). That ask carries
+    the last page's position, which is what counts that page as read."""
     with transaction.atomic():
         revoked = _deliver_revocations(run)
     return {"run": run.pk, "learner": run.capability.slug, "purpose": run.purpose, "subject_type": run.subject_type,
             "subject": run.subject, "sources": [], "view": view_of(run), "next_after": after, "next_index": None,
-            "done": True, "revoked": revoked, "budget": _budget(run, left, "sources")}
+            "done": True, "revoked": revoked, "budget": _budget(run, left, why)}
 
 
 def _deliver_revocations(run: BrainRun) -> list[int]:
