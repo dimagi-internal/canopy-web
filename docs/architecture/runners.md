@@ -250,7 +250,7 @@ homes are left where they are: removing them is the step after a box has run on 
 ### Claude artifacts in a turn (`RUNNER_CLAUDE_ARTIFACTS`)
 
 Claude Code leaves its `claude-artifacts` MCP server (Slides, Design System, Docs and the other artifact
-types: `list_types`, `create_from_type`, `publish_files`…) out of every Agent SDK session. box.env
+types, made with its create_from_type tool) out of every Agent SDK session. box.env
 `RUNNER_CLAUDE_ARTIFACTS=<slug>,<slug>` (or `*`) turns it on for those agents' turns
 (`cloud_runner._artifact_env`): the turn gets `CLAUDE_CODE_ARTIFACT=1`, and `CLAUDE_CODE_EXECUTABLE` set to
 the box's own `claude`, because the artifacts server refuses the older CLI the ACP adapter bundles. A box
