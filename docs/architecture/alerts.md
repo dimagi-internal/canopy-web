@@ -146,6 +146,13 @@ These are notices on purpose. Each names why:
   itself or is only informational, so it is under the raise bar.
 - **A runner invitation** (`device_key_notify.notify_invitation`): a message to a person.
 
+The rest of the mail canopy-web sends itself is not about problems at all: messages
+between people (an idea, suggested edits, an access request), and mail as the product
+(sign-in mail, the mail app, mail a workspace app is set up to send).
+`tests/test_direct_mail_is_classified.py` lists every module that mails directly, each
+with its reason. A new one fails it until it raises an alert instead or joins the list
+(and, for a notice, this section).
+
 ## Read API
 
 `apps/attention/alerts_api.py` (`list_alerts`, `act_on_alert`, `undismiss_alert`,
