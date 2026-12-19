@@ -52,7 +52,7 @@ async function world(opts: { endorsedBy?: 'me' | 'stranger' | 'nobody'; prf?: bo
       return { cred: 'cred-1', prf: new Uint8Array(32), credential: { id: 'cred-1', challenge: o.challenge } }
     }),
     unlock: vi.fn(async () => { order.push('unlock'); return opts.prf === false ? null : unlocked }),
-    finish: vi.fn(async (_id: number, _cred: Record<string, unknown>, _body?: unknown) => {
+    finish: vi.fn<NonNullable<ApproveDeps['finish']>>(async () => {
       order.push('finish'); return { id: 9, status: 'done' } as never
     }),
     fetcher: fetcher as unknown as typeof fetch,
