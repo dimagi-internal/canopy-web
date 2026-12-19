@@ -460,6 +460,36 @@ def test_the_tick_reprobes_a_cap_once_its_reset_passes(cr, monkeypatch):
     assert started == [["subscription-1"]]
 
 
+def test_the_tick_reprobes_a_cap_hourly_before_its_reset(cr, monkeypatch):
+    """A cap can end before the reset it named (19 Dec 2026: a login capped "until
+    Dec 21" answered on a sibling box that asked again; this box stayed parked).
+    Ask a capped login again every CAPPED_REPROBE_SECONDS, not only at its reset."""
+    import time as _time
+    monkeypatch.setattr(cr, "_RUNNER_ID", "rid")
+    _api_log(cr, monkeypatch)
+    now = _time.time()
+    cr._record_probe(_probe("subscription-1", "capped", reset=now + 2 * 86400,
+                            at=now - cr.CAPPED_REPROBE_SECONDS - 1))
+    cr._record_probe(_probe("api-key", "capped", reset=now + 2 * 86400, at=now - 60))
+    started = []
+    monkeypatch.setattr(cr, "_probe_in_background", lambda labels: started.append(labels))
+    cr._credential_tick({"paused": True, "paused_note": cr.SELF_PAUSE_PREFIX + "x"})
+    assert started == [["subscription-1"]]
+
+
+def test_a_reprobe_that_answers_unparks_a_capped_box(cr, monkeypatch):
+    """The early re-ask is only worth it if a working answer lifts the box's own
+    pause, which it does: the same path as a cap that reached its reset."""
+    import time as _time
+    monkeypatch.setattr(cr, "_RUNNER_ID", "rid")
+    calls = _api_log(cr, monkeypatch)
+    now = _time.time()
+    cr._record_probe(_probe("subscription-1", "ok", at=now))
+    cr._record_probe(_probe("api-key", "capped", reset=now + 2 * 86400, at=now))
+    cr._sync_self_pause({"paused": True, "paused_note": cr.SELF_PAUSE_PREFIX + "no working Claude credential"})
+    assert [c for c in calls if c[1] == "/runners/rid/unpause"]
+
+
 
 
 # ── a re-probe never reads as a pass ───────────────────────────────────────
