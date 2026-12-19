@@ -52,7 +52,7 @@ describe('AgentClisControl', () => {
 
   it('turns Claude artifacts on and saves them', async () => {
     render(<AgentClisControl slug="ace" initialClis={['claude-code']} initialModels={{}} canEdit />)
-    fireEvent.click(screen.getByLabelText("Claude artifacts in this agent's turns"))
+    fireEvent.click(screen.getByLabelText("Claude artifacts in this agent's runs"))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.getByText(/Saved\./)).toBeTruthy())
     expect(setAgentClis).toHaveBeenLastCalledWith('ace', ['claude-code'], {}, { 'claude-code': ['artifacts'] })
@@ -64,6 +64,6 @@ describe('AgentClisControl', () => {
     expect(screen.getByTestId('agent-clis').textContent).toContain('with Claude artifacts')
     cleanup()
     render(<AgentClisControl slug="x" initialClis={['codex']} initialModels={{}} canEdit />)
-    expect((screen.getByLabelText("Claude artifacts in this agent's turns") as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByLabelText("Claude artifacts in this agent's runs") as HTMLInputElement).disabled).toBe(true)
   })
 })

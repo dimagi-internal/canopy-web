@@ -119,12 +119,12 @@ export function AgentClisControl({ slug, initialClis, initialModels, initialFeat
       <label className="mt-2 flex items-start gap-2 text-[13px] text-foreground">
         <input type="checkbox" checked={artifactsOn} disabled={!order.includes('claude-code')}
                onChange={(e) => { touch(); setArtifacts(e.target.checked) }}
-               aria-label="Claude artifacts in this agent's turns" className="mt-0.5" />
+               aria-label="Claude artifacts in this agent's runs" className="mt-0.5" />
         <span>
-          Claude artifacts in this agent&rsquo;s turns (Slides, Design System, Docs, Sheets…).
+          Claude artifacts in this agent&rsquo;s runs (Slides, Design System, Docs, Sheets…).
           <span className="block text-[12px] text-muted-foreground">
             What it makes belongs to the claude.ai account behind the runner&rsquo;s Claude
-            credential, private to that account. Never in a turn that answers a caller.
+            credential, private to that account. Never in a run that answers a caller.
           </span>
         </span>
       </label>
