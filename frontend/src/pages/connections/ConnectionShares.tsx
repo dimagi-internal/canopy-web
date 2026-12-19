@@ -126,7 +126,7 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
           onAdd={add}
           disabled={busy}
           label="Share with"
-          placeholder="Type a team or an agent"
+          placeholder="Choose a team or an agent"
           empty={state.agents.length === 0 && (state.teams ?? []).length === 0
             ? `You administer no agents in the ${workspace} workspace. A connection is lent only to agents you `
               + 'administer in the workspace it was made in: for an agent in another workspace, connect again from '

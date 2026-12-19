@@ -779,7 +779,7 @@ export function Maintainers({ workspace, app }: { workspace: string; app: Instal
       </label>
       {members === null
         ? <p className="text-[12px] text-muted-foreground">Loading members…</p>
-        : <ShareWithPicker choices={choices} onAdd={(c) => void add(c)} disabled={busy} label="to" placeholder="Type a member or a team"
+        : <ShareWithPicker choices={choices} onAdd={(c) => void add(c)} disabled={busy} label="to" placeholder="Choose a member or a team"
             empty={`Everyone here already has ${role}.`} testId="app-grant-picker" />}
       <p className="mt-1 text-xs text-muted-foreground">To let someone publish new versions, use <b>Who can publish new versions</b> above. Only members of this workspace are listed, and the teams you are in: a team's role is held by each of its people who is a member of this workspace. For someone outside it, invite them under <b>App members</b> below.</p>
     </Section>

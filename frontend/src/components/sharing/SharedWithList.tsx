@@ -1,12 +1,12 @@
 import type { JSX, ReactNode } from 'react'
 import { Button } from 'canopy-ui/ui'
 
-import type { ShareRecipient } from './ShareWithPicker'
+import { RecipientIcon, type RecipientKind } from './recipients'
 
 /** One row of who a thing is shared with. */
 export interface SharedWithRow {
   readonly key: string
-  readonly kind: ShareRecipient['kind']
+  readonly kind: RecipientKind
   readonly name: string
   /** A short note beside the name: "its owner", "joins when you save", "left the team". */
   readonly note?: string
@@ -19,8 +19,6 @@ export interface SharedWithRow {
   /** Rows under this one (a team's agents). */
   readonly members?: readonly SharedWithRow[]
 }
-
-const KIND_WORD: Record<ShareRecipient['kind'], string> = { team: 'Team', agent: 'Agent', person: 'Person', workspace: 'Workspace' }
 
 /** THE "Shared with" list: who has it, what each may do, and a Remove on each row that can be removed, for
  *  connections, projects and apps alike. What Remove means (at once, or on save) is the caller's to say. */
@@ -46,9 +44,10 @@ export function SharedWithList({
           {(r.members ?? []).length > 0 && (
             <ul className="space-y-0.5 pl-5">
               {(r.members ?? []).map((m) => (
-                <li key={m.key} className="text-[13px] text-foreground">
+                <li key={m.key} className="flex items-center gap-1.5 text-[13px] text-foreground">
+                  <RecipientIcon kind={m.kind} />
                   {m.name}
-                  {m.note && <span className={`ml-2 text-[12px] ${m.warn ? 'text-warning' : 'text-muted-foreground'}`}>{m.note}</span>}
+                  {m.note && <span className={`ml-1 text-[12px] ${m.warn ? 'text-warning' : 'text-muted-foreground'}`}>{m.note}</span>}
                 </li>
               ))}
             </ul>
@@ -62,7 +61,7 @@ export function SharedWithList({
 function Row({ row, onRemove, disabled }: { row: SharedWithRow; onRemove: (row: SharedWithRow) => void; disabled?: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{KIND_WORD[row.kind]}</span>
+      <RecipientIcon kind={row.kind} labelled />
       <span className="font-medium text-foreground">{row.name}</span>
       {row.note && <span className={`text-[12px] ${row.warn ? 'text-warning' : 'text-muted-foreground'}`}>{row.note}</span>}
       <span className="ml-auto flex items-center gap-2">

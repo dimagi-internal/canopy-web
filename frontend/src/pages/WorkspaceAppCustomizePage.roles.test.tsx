@@ -12,7 +12,7 @@ const ws = vi.hoisted(() => ({ listMembers: vi.fn(), listWorkspaces: vi.fn() }))
 vi.mock('@/api/workspaceApps', async (orig) => ({ ...(await orig<object>()), ...api }))
 vi.mock('@/api/workspaces', async (orig) => ({ ...(await orig<object>()), ...ws }))
 
-import { enabled } from '@/testing/interact'
+import { enabled, queryShareChoice, shareChoice } from '@/testing/interact'
 import { Maintainers } from './WorkspaceAppCustomizePage'
 
 const app = { key: 'lib', name: 'Library', manifest: { roles: { editor: {}, viewer: {} } } } as never
@@ -54,16 +54,16 @@ describe('Who has which role in this app', () => {
 
   it('offers the members without the role and the teams of this organisation the admin is in', async () => {
     render(<Maintainers workspace="connect" app={app} />)
-    expect(await screen.findByRole('button', { name: 'Add team Board' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add person bo@dimagi.com' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Add person ace@dimagi-ai.com' })).toBeNull() // has editor already
-    expect(screen.queryByRole('button', { name: 'Add team Crew' })).toBeNull() // another organisation
+    expect(await shareChoice('Add team Board')).toBeTruthy()
+    expect(await shareChoice('Add person bo@dimagi.com')).toBeTruthy()
+    expect(queryShareChoice('Add person ace@dimagi-ai.com')).toBeNull() // has editor already
+    expect(queryShareChoice('Add team Crew')).toBeNull() // another organisation
   })
 
   it('gives the chosen role to a team', async () => {
     render(<Maintainers workspace="connect" app={app} />)
     fireEvent.change(await screen.findByLabelText('Role to give'), { target: { value: 'viewer' } })
-    fireEvent.click(await enabled(await screen.findByRole('button', { name: 'Add team Board' })))
+    fireEvent.click(await shareChoice('Add team Board'))
     await waitFor(() => expect(api.addTeamGrant).toHaveBeenCalledWith('connect', 'lib', 'connect-board-1a2b', 'viewer'))
     await waitFor(() => expect(api.listGrants).toHaveBeenCalledTimes(2))
   })

@@ -1,7 +1,9 @@
 import { useId, useMemo, useState, type FormEvent, type JSX, type KeyboardEvent } from 'react'
-import { Bot, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { Button, Input } from 'canopy-ui/ui'
 
+import { RecipientIcon } from '../sharing/recipients'
+import { useComboboxNav } from '../useComboboxNav'
 import { RoleSelect, ROLE_TEXT_CLASS } from './RoleSelect'
 import type { RoleOption } from './roles'
 import { errorText } from '../../api/problem'
@@ -43,8 +45,6 @@ export function AddPeoplePicker({
   const uid = useId()
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<Candidate[]>([])
-  const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(0)
   const [role, setRole] = useState(defaultRole ?? options[0]?.value ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -61,25 +61,12 @@ export function AddPeoplePicker({
     setQuery('')
     setActive(0)
   }
+  const { open, setOpen, active, setActive, onKeyDown } = useComboboxNav(shown, pick)
   const unpick = (id: number) => setPicked((prev) => prev.filter((p) => p.user_id !== id))
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      setOpen(true)
-      setActive((i) => Math.min(i + 1, Math.max(shown.length - 1, 0)))
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      setActive((i) => Math.max(i - 1, 0))
-    } else if (e.key === 'Enter') {
-      // Enter picks the highlighted person; it never submits what was typed.
-      e.preventDefault()
-      if (open && shown[active]) pick(shown[active])
-    } else if (e.key === 'Escape') {
-      setOpen(false)
-    } else if (e.key === 'Backspace' && !query && picked.length) {
-      unpick(picked[picked.length - 1].user_id)
-    }
+    if (onKeyDown(e)) return
+    if (e.key === 'Backspace' && !query && picked.length) unpick(picked[picked.length - 1].user_id)
   }
 
   const submit = async (e: FormEvent) => {
@@ -114,7 +101,7 @@ export function AddPeoplePicker({
               {picked.map((p) => (
                 <li key={p.user_id}
                     className="inline-flex items-center gap-1 rounded-md border border-input px-1.5 py-0.5 text-[12px]">
-                  {p.agent_slug && <Bot aria-hidden="true" className="size-3 text-primary" />}
+                  <RecipientIcon kind={p.agent_slug ? 'agent' : 'person'} className="size-3" />
                   <span>{p.display_name}</span>
                   <button type="button" aria-label={`Remove ${p.email}`} onClick={() => unpick(p.user_id)}
                           className="text-muted-foreground hover:text-foreground">
@@ -163,7 +150,7 @@ export function AddPeoplePicker({
                   className={`flex cursor-pointer items-center gap-2 px-2 py-1 text-[13px] ${
                     i === active ? 'bg-muted' : ''}`}
                 >
-                  {c.agent_slug && <Bot aria-hidden="true" className="size-3.5 text-primary" />}
+                  <RecipientIcon kind={c.agent_slug ? 'agent' : 'person'} />
                   <span className="text-foreground">{c.display_name}</span>
                   {c.display_name !== c.email && <span className="text-muted-foreground">{c.email}</span>}
                 </li>

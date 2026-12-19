@@ -17,7 +17,7 @@ vi.mock('@/api/workspaces', async (orig) => ({
   listWorkspaces: (...a: unknown[]) => listWorkspaces(...a),
 }))
 
-import { enabled } from '@/testing/interact'
+import { enabled, queryShareChoice, shareChoice } from '@/testing/interact'
 
 const { ProjectShares } = await import('./ProjectShares')
 
@@ -85,12 +85,12 @@ describe('ProjectShares', () => {
     listProjectShares.mockResolvedValue([])
     listWorkspaces.mockResolvedValue(TREE)
     render(<ProjectShares detail={{ may_edit: true } as never} workspace="dimagi" handle="x" onChanged={() => {}} />)
-    expect(await screen.findByRole('button', { name: 'Add workspace CONNECT' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add workspace LABS' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add team DIMAGI-BOARD-1A2B' })).toBeTruthy()
+    expect(await shareChoice('Add workspace CONNECT')).toBeTruthy()
+    expect(await shareChoice('Add workspace LABS')).toBeTruthy()
+    expect(await shareChoice('Add team DIMAGI-BOARD-1A2B')).toBeTruthy()
     expect(screen.getByText('Teams')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Add workspace DIMAGI' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Add workspace OUTSIDER' })).toBeNull()
+    expect(queryShareChoice('Add workspace DIMAGI')).toBeNull()
+    expect(queryShareChoice('Add workspace OUTSIDER')).toBeNull()
   })
 
   it("says a team's project is not shared out", async () => {
@@ -109,7 +109,7 @@ describe('ProjectShares', () => {
     addProjectShare.mockResolvedValue({ ...share, id: 3, workspace: 'dimagi-board-1a2b', kind: 'team', member_agents: [] })
     removeProjectShare.mockResolvedValue({ workspace: 'connect', removed_agents: ['hal'] })
     render(<ProjectShares detail={{ may_edit: true } as never} workspace="dimagi" handle="x" onChanged={changed} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Add team DIMAGI-BOARD-1A2B' }))
+    fireEvent.click(await shareChoice('Add team DIMAGI-BOARD-1A2B'))
     await waitFor(() => expect(addProjectShare).toHaveBeenCalledWith('dimagi', 'x', 'dimagi-board-1a2b'))
 
     fireEvent.click(await enabled(await screen.findByRole('button', { name: 'Remove Connect' })))

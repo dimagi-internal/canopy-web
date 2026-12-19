@@ -1,9 +1,11 @@
-// What only a connection has, below who it is shared with: the account, its limits, the owner's own computers,
-// canopy-web's "Project screens and apps" box, how the share is sealed, and Reconnect / Disconnect. A change to
-// the computers or the box is part of the signed statement, so it asks for the passkey and shares at once.
+// What only a connection has, around who it is shared with (`ConnectionShares`): above it, the ACCOUNT it signs in
+// as and the limits it was made with (`ConnectionAccount`); below it, where ELSE it can be used (the owner's own
+// computers, canopy-web's project screens and apps), then MANAGE: security notices, how the share is encrypted,
+// and Reconnect / Disconnect. A change to the computers or project screens is part of the signed statement, so
+// it asks for the passkey and shares at once.
 import { useMemo, useState, type JSX } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, buttonVariants } from 'canopy-ui/ui'
 import { connectionStartPath, disconnectAgentConnection, disconnectMine, type ShareStateOut } from '@/api/connections'
 import { Section } from '@/components/objectPage/settingsLayout'
 import { leftOut as leftOutOf, shareFormat, signedComputers, vouchersToDecide, changedEndorser } from '@/vault/connectionShare'
@@ -28,6 +30,38 @@ export function reconnectHref(state: ShareStateOut, workspace: string, returnTo:
   return connectionStartPath(state.provider, workspace, returnTo) + (
     (expires ? `&lend_minutes=${Math.min(10080, Math.max(5, Math.ceil((expires.getTime() - Date.now()) / 60000)))}` : '')
     + (state.owner_turns_only ? '&owner_turns_only=1' : ''))
+}
+
+/** Which account this is, first on the page: whoever has it acts as this account. Then the limits it was made
+ *  with, since they say how long and for whom anyone can use it. */
+export function ConnectionAccount({ share }: { share: ConnectionShare }): JSX.Element | null {
+  const { state, opened } = share
+  if (!state) return null
+  const expires = state.expires_at ? new Date(state.expires_at) : null
+  return (
+    <Section id="connection-account-section" title="Account" description="Whoever this is shared with acts as this account when they use it.">
+      <div className="space-y-3">
+        <div data-testid="connection-account">
+          <p className="text-sm font-medium text-foreground">Connected as {state.account_label || opened?.account.account_id || state.account_id}</p>
+          {state.account_label && opened && (
+            <p className="text-[12px] text-muted-foreground">Account ID: {opened.account.account_id}</p>
+          )}
+          {opened?.account.instance_url && <p className="text-[12px] text-muted-foreground">{opened.account.instance_url}</p>}
+        </div>
+        {(expires || state.owner_turns_only) && (
+          <ul data-testid="lend-limits" className="list-disc space-y-1 rounded border border-border bg-muted/40 p-3 pl-7 text-[13px] text-foreground">
+            {expires && (
+              <li>
+                It ends by itself at {expires.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}: canopy
+                stops handing it out and the sign-in is revoked soon after. You can end it sooner.
+              </li>
+            )}
+            {state.owner_turns_only && <li>Agents use it only for work you start, never for anyone else who asks them.</li>}
+          </ul>
+        )}
+      </div>
+    </Section>
+  )
 }
 
 export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb }: {
@@ -77,7 +111,6 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
     ? !!statement.canopy_web && !!now.choice.canopyWeb && !!server?.rsa?.kid && server.rsa.kid !== statement.canopy_web
     : canopyWebKeyChanged(state, statement, now.choice))
   const unreachableOn = !!server && !server.available && !server.rsa && !!server.on
-  const expires = state.expires_at ? new Date(state.expires_at) : null
   const reconnect = reconnectHref(state, workspace, returnTo)
   const shared = !!state.statement
 
@@ -92,31 +125,16 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
     }
   }
 
+  const elsewhere = !ownerAgent || canopyWebShown
   return (
-    <Section id="connection-settings" title="This connection" description="The account, where else it is used, and how it is sealed.">
-      <div className="space-y-4">
-        <div data-testid="connection-account">
-          <p className="text-sm font-medium text-foreground">Connected as {state.account_label || opened?.account.account_id || state.account_id}</p>
-          {state.account_label && opened && (
-            <p className="text-[12px] text-muted-foreground">Account ID: {opened.account.account_id}</p>
-          )}
-          {opened?.account.instance_url && <p className="text-[12px] text-muted-foreground">{opened.account.instance_url}</p>}
-        </div>
-        {reconnected && (
-          <p role="alert" className="rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">{RECONNECTED}</p>
-        )}
-        {(expires || state.owner_turns_only) && (
-          <ul data-testid="lend-limits" className="list-disc space-y-1 rounded border border-border bg-muted/40 p-3 pl-7 text-[13px] text-foreground">
-            {expires && (
-              <li>
-                It ends by itself at {expires.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}: canopy
-                stops handing it out and the sign-in is revoked soon after. You can end it sooner.
-              </li>
-            )}
-            {state.owner_turns_only && <li>Agents use it only for work you start, never for anyone else who asks them.</li>}
-          </ul>
-        )}
-
+    <>
+      {elsewhere && (
+        <Section
+          id="connection-elsewhere"
+          title="Also usable from"
+          description="Besides the agents above: your own computers, and canopy-web's project screens and apps. Changing either asks for your passkey."
+        >
+          <div className="space-y-4">
         {!ownerAgent && (
           <fieldset className="space-y-2">
             <legend className="text-sm font-semibold text-foreground">Use on my computers</legend>
@@ -179,6 +197,19 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
         {unreachableOn && (
           <p data-testid="canopy-web-unreachable" className="text-[13px] text-foreground">{CANOPY_WEB_UNREACHABLE}</p>
         )}
+          </div>
+        </Section>
+      )}
+
+      <Section
+        id="connection-settings"
+        title="Manage"
+        description="Security notices, how it is encrypted, and signing in again or removing it."
+      >
+        <div className="space-y-4">
+        {reconnected && (
+          <p role="alert" className="rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">{RECONNECTED}</p>
+        )}
 
         {checks && checks.leftOut.length > 0 && (
           <ul data-testid="left-out" className="space-y-1 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
@@ -228,7 +259,7 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
         )}
 
         <details className="text-[13px] text-muted-foreground">
-          <summary className="cursor-pointer">Details</summary>
+          <summary className="cursor-pointer">Encryption details</summary>
           <div className="mt-1 space-y-2">
             {checks?.format && (
               <p data-testid="share-format">
@@ -247,8 +278,12 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
           </div>
         </details>
 
+        <p className="text-[12px] text-muted-foreground">
+          Reconnect signs in to the account again, keeping its limits: after a password change, or to grant more
+          access. Disconnect removes it for everyone it is shared with.
+        </p>
         <div className="flex flex-wrap items-center gap-3">
-          <a href={reconnect} className="text-[13px] text-primary hover:underline">Reconnect</a>
+          <a href={reconnect} className={buttonVariants({ size: 'sm', variant: 'outline' })}>Reconnect</a>
           {confirmDisconnect ? (
             <>
               <span className="text-[13px] text-foreground">Disconnect it? Nobody can use it after this.</span>
@@ -260,7 +295,8 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
           )}
         </div>
         {disconnectError && <p role="alert" className="text-[13px] text-destructive">{disconnectError}</p>}
-      </div>
-    </Section>
+        </div>
+      </Section>
+    </>
   )
 }

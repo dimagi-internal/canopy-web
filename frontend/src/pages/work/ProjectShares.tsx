@@ -137,7 +137,7 @@ export function ProjectShares({
             onAdd={(c) => void add(c)}
             disabled={busy}
             label="Share with"
-            placeholder="Type a workspace or team"
+            placeholder="Choose a workspace or team"
             empty={
               own?.kind === 'team'
                 ? "A team's project stays in the team: add people to the team instead."
