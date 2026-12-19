@@ -18,6 +18,7 @@ import datetime as dt
 from django.db import transaction
 from django.utils import timezone
 
+from . import facts
 from .models import BrainOutput, BrainRun
 
 ACT, DIGEST, HOLD, OWNER = "act", "digest", "hold", "owner"
@@ -112,10 +113,11 @@ def mark(run: BrainRun, output_id: int, *, held: bool, why: str) -> BrainOutput:
         p = (o.judgment or {}).get("prediction") if o is not None else None
         if not p:
             raise JudgmentError(f"output {output_id} has no prediction waiting to be marked here")
-        marked = {**p, "held": bool(held), "why": _scrub(why.strip())[:600], "at": timezone.now().isoformat(),
-                  "run": run.pk}
+        now = timezone.now()
+        marked = {**p, "held": bool(held), "why": _scrub(why.strip())[:600], "at": now.isoformat(), "run": run.pk}
         o.judgment = {**o.judgment, "prediction": None, "scored": [*(o.judgment.get("scored") or []), marked][-SCORED_KEPT:]}
         o.save(update_fields=["judgment", "updated_at"])
+    facts.prediction_checked(o, held=held, confidence=marked.get("confidence"), at=now)
     return o
 
 

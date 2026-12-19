@@ -35,6 +35,7 @@ import { Td, Th, Tr } from '@/components/DataTable'
 import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
 import { Findings } from './BrainFindings'
+import { BrainReview } from './BrainReview'
 import { RunDots, ScoreLegend, WeekBars } from './BrainFindingViz'
 import { HealthViews } from './health/HealthViews'
 
@@ -43,8 +44,9 @@ import { HealthViews } from './health/HealthViews'
 // their own. It renders; it never decides: every count and every refusal is the server's (`apps/brain/state.py`), and
 // every read is pinned to this workspace. Its owners and admins (or an ancestor's, or a canopy admin) turn "Learning
 // reads" on or off here, enable and configure the learners whose operator lives here, and start a learner's run
-// ("Run now"), reading only this subtree. Two tabs: Findings (the default; what learning found, for whoever acts on it,
-// `BrainFindings.tsx`) and "Setup and audit" (`?tab=setup`: everything that makes learning run and shows what it read).
+// ("Run now"), reading only this subtree. Three tabs: "This week" (the default; the few findings to decide now, ranked,
+// and how the shadow auto-decider is doing, `BrainReview.tsx`), Findings (`?tab=findings`: everything learning found,
+// `BrainFindings.tsx`) and "Setup and audit" (`?tab=setup`: everything that makes learning run and what it read).
 
 const CLASSES = ['individual', 'memory', 'project', 'system'] as const
 
@@ -54,20 +56,24 @@ const sessionHref = (workspace: string, id: string) => scopedPath(workspace, `/s
 export function BrainPage(): JSX.Element {
   const { workspace = '' } = useParams()
   const [search, setSearch] = useSearchParams()
-  const tab = search.get('tab') === 'setup' ? 'setup' : 'findings'
+  const asked = search.get('tab')
+  const tab = asked === 'setup' || asked === 'findings' ? asked : 'review'
   return (
     <div className="space-y-4">
       <HealthViews title="Learning" />
       <nav aria-label="Related" className="flex flex-wrap gap-3 text-[13px]">
         <Link className="underline" to="/settings/learning">Your learning settings</Link>
       </nav>
-      <Tabs value={tab} onValueChange={(next) => setSearch(next === 'setup' ? { tab: 'setup' } : {})}>
+      <Tabs value={tab} onValueChange={(next) => setSearch(next === 'review' ? {} : { tab: next })}>
         <TabsList>
+          <TabsTrigger value="review">This week</TabsTrigger>
           <TabsTrigger value="findings">Findings</TabsTrigger>
           <TabsTrigger value="setup">Setup and audit</TabsTrigger>
         </TabsList>
       </Tabs>
-      {tab === 'setup' ? <SetupTab key={workspace} ws={workspace} /> : <Findings key={workspace} ws={workspace} />}
+      {tab === 'setup' ? <SetupTab key={workspace} ws={workspace} />
+        : tab === 'findings' ? <Findings key={workspace} ws={workspace} />
+          : <BrainReview key={workspace} ws={workspace} />}
     </div>
   )
 }

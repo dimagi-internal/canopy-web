@@ -8,6 +8,7 @@ const getBrainState = vi.fn()
 const getBrainLinks = vi.fn()
 const getBrainRuns = vi.fn()
 const listBrainOutputs = vi.fn()
+const getBrainReview = vi.fn()
 const runTargetNow = vi.fn()
 const addTarget = vi.fn()
 const removeTarget = vi.fn()
@@ -24,7 +25,7 @@ const listLearningGroups = vi.fn()
 const createLearningGroup = vi.fn()
 const deleteLearningGroup = vi.fn()
 vi.mock('@/api/brain', () => ({
-  getBrainScorecard, getFixPlan, askFix,
+  getBrainScorecard, getFixPlan, askFix, getBrainReview,
   getBrainState, getBrainLinks, getBrainRuns, listBrainOutputs, runTargetNow, addTarget, removeTarget, setLearningReads,
   listLearningGroups, createLearningGroup, deleteLearningGroup,
   configureLearner, acknowledgeFlag, setOutputStatus, setTargetBudget, whyNotRead,
@@ -143,6 +144,7 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
   getBrainRuns.mockResolvedValue({ runs: [RUN], next_before: 3, done: true })
   listBrainOutputs.mockResolvedValue(OUTPUTS)
   getBrainScorecard.mockResolvedValue(SCORECARD)
+  getBrainReview.mockResolvedValue({ open: 3, cap: 10, findings: [OUTPUTS[0]], shadow: [] })
   listLearningGroups.mockResolvedValue([{ workspace: 'dimagi', handle: 'kc-and-mbw', name: 'KC and MBW', about: 'Photos',
     projects: [{ handle: 'kc', name: 'KC', read: true }, { handle: 'mbw', name: 'MBW', read: true }],
     can_manage: owner, targets: [] }])
@@ -201,7 +203,7 @@ describe('BrainPage', () => {
   it('draws what a finding reaches and when it was seen, and opens its evidence from the strip', async () => {
     listBrainOutputs.mockResolvedValueOnce([{ ...OUTPUTS[0], sessions_seen: 3, people_seen: 2, breadth: 'pattern',
       came_back: true, recurs_of: 99, sightings: [ago(20), ago(6), ago(1)] }])
-    setup(true, '/w/dimagi/brain')
+    setup(true, '/w/dimagi/brain?tab=findings')
     const card = await openFinding('The runner idles without a delegation')
     expect(within(card).getByText(/canopy · 3 sessions · 2 people · last seen/)).toBeTruthy()
     expect(within(card).getByText('Came back')).toBeTruthy()
@@ -218,7 +220,7 @@ describe('BrainPage', () => {
     getFixPlan.mockResolvedValue({ agent: { slug: 'ada', name: 'Ada' }, label: 'Ask Ada to fix this', continues: false,
       what_happens: 'Starts a conversation between you and Ada, with this finding as the brief.',
       brief: 'Jonathan asked you to fix finding 1.' })
-    setup(true, '/w/dimagi/brain')
+    setup(true, '/w/dimagi/brain?tab=findings')
     const card = await openFinding('The runner idles without a delegation')
     expect(within(card).queryByRole('button', { name: 'Accept' })).toBeNull()
     const ask = await within(card).findByRole('button', { name: 'Ask Ada to fix this' })
@@ -240,7 +242,7 @@ describe('BrainPage', () => {
   it('says a finding is already fixed or not worth fixing, each choice saying what it does', async () => {
     listBrainOutputs.mockResolvedValueOnce([OUTPUTS[0], { ...OUTPUTS[1], fixer: { slug: 'ada', name: 'Ada' } },
       ...OUTPUTS.slice(2)])
-    setup(true, '/w/dimagi/brain')
+    setup(true, '/w/dimagi/brain?tab=findings')
     const card = await openFinding('A medium one seen lately')
     // An agent may set a status but never asks for a fix itself: it is told who does, and nothing is fetched.
     expect(within(card).queryByRole('button', { name: /fix this/ })).toBeNull()
@@ -292,21 +294,35 @@ describe('BrainPage', () => {
     expect(within(aimed).getByText('(paused)', { exact: false })).toBeTruthy()
   })
 
-  it('opens on Findings: no setup reads until the setup tab is chosen', async () => {
+  it('opens on this week: the few findings to decide, and no other reads until a tab is chosen', async () => {
     setup(false, '/w/dimagi/brain')
-    expect(await screen.findByRole('region', { name: 'Findings' })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Findings' }).getAttribute('aria-selected')).toBe('true')
-    expect(listBrainOutputs).toHaveBeenCalledWith('dimagi')
+    const review = await screen.findByTestId('brain-review')
+    expect(screen.getByRole('tab', { name: 'This week' }).getAttribute('aria-selected')).toBe('true')
+    expect(within(review).getByText(/The 1 of 3 open findings you can decide/)).toBeTruthy()
+    expect(within(review).getByText('The runner idles without a delegation')).toBeTruthy()
+    expect(getBrainReview).toHaveBeenCalledWith('dimagi')
+    expect(listBrainOutputs).not.toHaveBeenCalled()
     expect(getBrainState).not.toHaveBeenCalled()
-    expect(screen.queryByRole('region', { name: 'Consent' })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'Findings' }))
+    expect(await screen.findByRole('region', { name: 'Findings' })).toBeTruthy()
+    expect(listBrainOutputs).toHaveBeenCalledWith('dimagi')
     fireEvent.click(screen.getByRole('tab', { name: 'Setup and audit' }))
     expect(await screen.findByRole('region', { name: 'Consent' })).toBeTruthy()
-    expect(getBrainState).toHaveBeenCalledWith('dimagi')
+  })
+
+  it('shows how often people agreed with the auto-decider, and that it only shadows until its gate opens', async () => {
+    getBrainReview.mockResolvedValueOnce({ open: 0, cap: 10, findings: [], shadow: [
+      { would: 'dismiss', type: 'friction', decided: 12, agreed: 11, disagreement_upper: 0.339, gate_open: false }] })
+    setup(false, '/w/dimagi/brain')
+    const table = await screen.findByTestId('brain-shadow')
+    expect(within(table).getByText('33.9%')).toBeTruthy()
+    expect(within(table).getByText('shadow only')).toBeTruthy()
+    expect(screen.getByText('Nothing is waiting on you.')).toBeTruthy()
   })
 
   it('reads an opened finding as what is wrong, the fix, how to tell, and quoted evidence linked to its session', async () => {
     listBrainOutputs.mockResolvedValueOnce([{ ...OUTPUTS[0], may_set_status: false }, ...OUTPUTS.slice(1)])
-    setup(false, '/w/dimagi/brain')
+    setup(false, '/w/dimagi/brain?tab=findings')
     const card = await openFinding('The runner idles without a delegation')
     expect(within(card).getByText('surface the 409')).toBeTruthy()
     expect(within(card).getByText('Belongs in canopy · ada · turn')).toBeTruthy()
@@ -343,7 +359,7 @@ describe('BrainPage', () => {
       finding(5, { title: 'Nobody saw this lately', faded: true, body: { severity: 'high' } }),
       finding(6, { title: 'A merged duplicate', status: 'duplicate', merged_into: 1 }),
     ])
-    setup(true, '/w/dimagi/brain')
+    setup(true, '/w/dimagi/brain?tab=findings')
     const findings = await screen.findByRole('region', { name: 'Findings' })
     await within(findings).findByText('The runner idles without a delegation')
     expect(within(findings).queryByText('A merged duplicate')).toBeNull()
@@ -357,7 +373,7 @@ describe('BrainPage', () => {
   })
 
   it('filters with dropdowns for status, severity and repo, counted, plus a search, sorted by severity then last seen', async () => {
-    setup(false, '/w/dimagi/brain')
+    setup(false, '/w/dimagi/brain?tab=findings')
     const findings = await screen.findByRole('region', { name: 'Findings' })
     await within(findings).findByText('The runner idles without a delegation')
     const titles = () => within(findings).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)

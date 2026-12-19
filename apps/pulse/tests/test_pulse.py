@@ -13,7 +13,7 @@ from django.test import Client
 
 from apps.agents import services as agent_services
 from apps.agents.models import Agent, AgentTask
-from apps.brain import findings
+from apps.brain import facts, findings
 from apps.brain.models import BrainOutput
 from apps.events import activity
 from apps.events.models import Activity
@@ -96,7 +96,7 @@ def test_a_finding_is_raised_once_and_decided_once_with_its_age_and_never_its_wo
     out = BrainOutput.objects.create(capability=w["sys"], kind=findings.FINDING, workspace=w["ws"],
                                      subject_type="system", subject="acme", title="Secret words",
                                      body={"type": "friction", "what_happened": "secret"})
-    findings.emit_raised(out)
+    facts.raised(out)
     BrainOutput.objects.filter(pk=out.pk).update(created_at=dt.datetime.now(dt.UTC) - dt.timedelta(days=4))
     out.refresh_from_db()
     findings.set_status(out, findings.ACCEPTED, by=w["owner"])
@@ -160,13 +160,21 @@ def test_the_learning_loop_and_tasks(org):
     assert m["tasks_done"].value(this, None) == 1
 
 
-def test_counting_costs_the_same_few_queries_however_many_people_and_weeks(
-        org, django_assert_max_num_queries):
-    for i in range(30):
-        u = _user(f"p{i}@x.org")
-        _fact(activity.CHAT_MESSAGE, "acme", at=_at(i % 20), actor=u, agent=org["eva"])
-    with django_assert_max_num_queries(6):
-        count(["acme", "acme-lab"], weeks.recent(8, now=NOW))
+def test_counting_costs_the_same_queries_however_many_people_and_weeks(org):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    def queries(people: int, n_weeks: int) -> int:
+        Activity.objects.all().delete()
+        for i in range(people):
+            u = _user(f"p{n_weeks}-{i}@x.org")
+            _fact(activity.CHAT_MESSAGE, "acme", at=_at(i % 20), actor=u, agent=org["eva"])
+            _fact(activity.BRAIN_FINDING_RAISED, "acme", at=_at(i % 20), ref=f"brain-output:{1000 + i}")
+        with CaptureQueriesContext(connection) as ctx:
+            count(["acme", "acme-lab"], weeks.recent(n_weeks, now=NOW))
+        return len(ctx.captured_queries)
+
+    assert queries(1, 2) == queries(30, 8) <= 12
 
 
 # ---- who sees what ------------------------------------------------------------------------------------------
@@ -188,7 +196,7 @@ def test_whoever_runs_it_sees_the_platform_and_the_tables_across_the_tree(org):
     last_week = dt.datetime.now(dt.UTC) - dt.timedelta(days=7)
     _fact(activity.TURN_ENQUEUED, "acme-lab", at=last_week, actor=org["builder"], agent=org["hal"])
     body = _get(org["ceo"], "/api/w/acme/workspaces/acme/pulse").json()
-    assert _lens_keys(body) == ["org", "builder", "you"]
+    assert _lens_keys(body) == ["org", "builder", "learning", "you"]
     assert body["scope"] == {"workspaces": 2, "admin_workspaces": 2}
     assert body["tables"]["week"] == body["weeks"][-2]["start"]           # the newest week that is over
     assert [a["agent"] for a in body["tables"]["agents"]] == ["hal"]
@@ -227,7 +235,7 @@ def test_every_organisation_is_for_superusers_only_and_totals_only(org):
     body = _get(org["outsider"], "/api/system/pulse?weeks=2").json()
     orgs = {o["workspace"]: o for o in body["organisations"]}
     assert set(orgs) == {"acme", "other"} and orgs["acme"]["workspaces"] == 2
-    assert [lens["key"] for lens in orgs["acme"]["lenses"]] == ["org", "builder"]
+    assert [lens["key"] for lens in orgs["acme"]["lenses"]] == ["org", "builder", "learning"]
     assert "tables" not in orgs["acme"]
 
 

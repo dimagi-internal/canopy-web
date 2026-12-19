@@ -74,7 +74,7 @@ def workspace(user, root: Workspace, *, weeks: int, now=None) -> dict:
     if runs_it:
         admins = _readable(user, root, perms.LOGS_READ)
         built, built_before = _counted(admins, counted)
-        lenses += _lenses([measures.BUILDER], built, shown, built_before)
+        lenses += _lenses([measures.BUILDER, measures.LEARNING], built, shown, built_before)
         week = last_complete(shown)
         t = analytics.tables(admins, since=week.start, until=week.end)
         tables = {"week": week.start.date(), "agents": t["agents"][:TABLE_ROWS], "people": t["users"][:TABLE_ROWS]}
@@ -96,5 +96,5 @@ def system(*, weeks: int, now=None) -> dict:
         slugs = [root.slug, *sorted(wsvc.descendant_slugs({root.slug}))]
         counts, before = _counted(slugs, counted)
         orgs.append({"workspace": root.slug, "name": root.display_name or root.slug, "workspaces": len(slugs),
-                     "lenses": _lenses([measures.ORG, measures.BUILDER], counts, shown, before)})
+                     "lenses": _lenses([measures.ORG, measures.BUILDER, measures.LEARNING], counts, shown, before)})
     return {"weeks": [_week_out(w) for w in shown], "organisations": orgs}

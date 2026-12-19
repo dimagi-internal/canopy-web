@@ -1,0 +1,93 @@
+"""Every analytics fact Brain records, in one place — what Pulse counts to say whether Brain is working.
+
+Each is written where its event happens (`emit`, `findings`, `judgment`, `runs`, `autodecide`) by calling one function
+here, so the facts name things alike whichever path recorded them, and the backfill (`backfill_activity`) writes the
+same shape. A fact carries closed words and ids only (`activity.emit`): a learner, its purpose class, a finding's type
+word (`budget.finding_type`), statuses, counts, ages — never a finding's title or body, nor a session's words.
+
+  brain.finding.raised     a new finding (a repeat that folds into an open one is not new); `recurs_of` when it came
+                           back after being done
+  brain.finding.decided    a finding's FIRST decision, off `open`: accepted, dismissed, done, or merged as a duplicate;
+                           with its age, and the shadow decision (`autodecide`) and whether the person agreed with it
+  brain.finding.done       every time a finding becomes done: what a fix's holding is measured from
+  brain.finding.shadowed   the shadow auto-decider proposed a decision for an open finding (nothing changed)
+  brain.prediction.checked a finding's prediction was marked held or not, at the confidence it was made with
+  brain.run.finished       a learning run ended: how many sessions it read, and whose words were in them (user ids)
+"""
+from __future__ import annotations
+
+from django.utils import timezone
+
+from apps.events import activity
+
+from . import budget
+from .models import BrainOutput, BrainRun, SourceParticipant
+
+#: The shadow proposals, and the statuses that agree with each.
+AGREES = {"accept": ("accepted", "done"), "dismiss": ("dismissed", "duplicate")}
+
+
+def meta_of(out: BrainOutput) -> dict:
+    """What a finding's facts say about it: its learner, the learner's purpose class and the finding's type word."""
+    meta = {"learner": out.capability.slug, "purpose": out.capability.purpose_class}
+    if word := budget.finding_type(out.body):
+        meta["type"] = word
+    return meta
+
+
+def _age_days(out: BrainOutput, at) -> int:
+    return max(0, (at - out.created_at).days) if out.created_at else 0
+
+
+def raised(out: BrainOutput):
+    return activity.emit(activity.BRAIN_FINDING_RAISED, workspace=out.workspace_id, ref=f"brain-output:{out.pk}",
+                         at=out.created_at,
+                         meta={**meta_of(out), **({"came_back": True, "recurs_of": out.recurs_of_id}
+                                                  if out.recurs_of_id else {})})
+
+
+def decided(out: BrainOutput, *, by, status: str | None = None, at=None):
+    """`out` left `open` for `status` (default its status now). The shadow proposal it carried, if any, and whether the
+    decision agreed with it, are what tells whether the auto-decider could be trusted (`autodecide.agreement`)."""
+    status = status or out.status
+    at = at or out.status_at or timezone.now()
+    shadow = (out.shadow or {}).get("would", "")
+    return activity.emit(activity.BRAIN_FINDING_DECIDED, workspace=out.workspace_id, actor=by,
+                         ref=f"brain-output:{out.pk}:{status}", at=at,
+                         meta={**meta_of(out), "to": status, "age_days": _age_days(out, at),
+                               **({"shadow": shadow, "agreed": status in AGREES.get(shadow, ())} if shadow else {})})
+
+
+def done(out: BrainOutput, *, by, at=None):
+    at = at or out.status_at or timezone.now()
+    return activity.emit(activity.BRAIN_FINDING_DONE, workspace=out.workspace_id, actor=by,
+                         ref=f"brain-output:{out.pk}:done:{at:%Y%m%dT%H%M%S}", at=at,
+                         meta={**meta_of(out), "output": out.pk, "age_days": _age_days(out, at)})
+
+
+def shadowed(out: BrainOutput, would: str, rule: str):
+    return activity.emit(activity.BRAIN_FINDING_SHADOWED, workspace=out.workspace_id,
+                         ref=f"brain-output:{out.pk}:shadow", meta={**meta_of(out), "would": would, "rule": rule})
+
+
+def prediction_checked(out: BrainOutput, *, held: bool, confidence, at=None):
+    at = at or timezone.now()
+    return activity.emit(activity.BRAIN_PREDICTION_CHECKED, workspace=out.workspace_id, at=at,
+                         ref=f"brain-output:{out.pk}:prediction:{at:%Y%m%dT%H%M%S}",
+                         meta={**meta_of(out), "held": bool(held),
+                               **({"confidence": float(confidence)} if isinstance(confidence, (int, float)) else {})})
+
+
+def run_finished(run: BrainRun, *, ok: bool):
+    """How much a run read, and whose words were in it: the coverage Pulse measures. Received reads only."""
+    workspace = run.scope or (run.target.workspace_id if run.target_id else "")
+    if not workspace:
+        return None
+    read = list(run.reads.filter(received=True).values_list("source_id", flat=True))
+    people: dict[str, int] = {}
+    for uid in SourceParticipant.objects.filter(source_id__in=read, user__isnull=False).values_list("user_id",
+                                                                                                    flat=True):
+        people[str(uid)] = people.get(str(uid), 0) + 1
+    return activity.emit(activity.BRAIN_RUN_FINISHED, workspace=workspace, ref=f"brain-run:{run.pk}",
+                         at=run.finished_at, meta={"learner": run.capability.slug, "purpose": run.purpose,
+                                                   "ok": ok, "read": len(read), "people": people})

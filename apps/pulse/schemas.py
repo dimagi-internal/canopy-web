@@ -32,7 +32,7 @@ class PulseMeasureOut(StrictModel):
 
 
 class PulseLensOut(StrictModel):
-    key: Literal["org", "builder", "you"]
+    key: Literal["org", "builder", "learning", "you"]
     label: str
     question: str
     measures: list[PulseMeasureOut]

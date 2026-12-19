@@ -309,6 +309,9 @@ class BrainOutput(models.Model):
     #: How sure its learner is, what is at stake, the next step and a prediction to check (`judgment`); {} on an output
     #: that is not a finding.
     judgment = models.JSONField(default=dict, blank=True, db_default={})
+    #: What the shadow auto-decider would decide for it while open (`autodecide`): {would, rule, at}, or {}. It changes
+    #: nothing; a person's later decision is compared with it, which is how the auto-decider earns the right to act.
+    shadow = models.JSONField(default=dict, blank=True, db_default={})
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

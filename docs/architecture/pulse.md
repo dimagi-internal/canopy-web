@@ -24,14 +24,15 @@ activity never, and a count only when it moved by a fifth as well as by a floor,
 |---|---|---|---|
 | `org` (Adoption) | Is it spreading and sticking, and what got done? | any member | the workspace and every one below it the viewer is a member of |
 | `you` | Is it doing more for you, for less of your effort? | any member | the same, only the facts whose actor is the viewer |
-| `builder` (Platform) | Is the platform getting better, and is its learning loop closing? | whoever runs the workspace (`logs.read` on it) | the tree below it where they hold `logs.read` |
+| `builder` (Platform) | Is the platform getting more reliable, and doing more on its own? | whoever runs the workspace (`logs.read` on it) | the tree below it where they hold `logs.read` |
+| `learning` (Learning) | Is Brain working: does it see enough, do its findings get decided, and do its fixes hold? | the same | the same |
 
 `apps/pulse/service.py` decides the lenses and their scopes **before** anything is counted: a lens the viewer
 may not see is never computed for them, so nothing past their tier can leak through a field someone forgets to
 drop. The per-agent and per-person tables (`events.analytics.tables`, the one aggregation behind every
 analytics table) come with the `builder` lens only.
 
-The superusers' read (`GET /api/system/pulse`, gate `superuser`) shows the `org` and `builder` lenses of every
+The superusers' read (`GET /api/system/pulse`, gate `superuser`) shows the `org`, `builder` and `learning` lenses of every
 organisation (a workspace, never a team, with no parent) and its tree, **totals only**: no table and no person.
 A superuser holds no workspace access (`roles.md`), so nothing there names what is inside one.
 
@@ -63,3 +64,21 @@ closed vocabulary) and never a finding's title or body. `manage.py backfill_acti
 all three from the history that exists, and the deploy runs it once through a data migration
 (`apps/pulse/migrations/0001_seed_task_and_finding_facts.py`). A finding's first decision is not kept apart
 from its latest status, so a backfilled decision is the status the finding has now, at `status_at`.
+
+## Is Brain working? (the Learning lens)
+
+Brain is judged by measures that do not flatter it; their definitions, and the research behind them, live in the
+`dimagi/brain-research` project (its metrics page). The lens counts Brain's own record (`apps/brain/facts.py`, every brain
+fact in one module) through `counts._count_brain`:
+
+- **Coverage**: sessions the learning runs read, and the effective number of people whose words were in them
+  (1 / sum of squared shares), from `brain.run.finished`. Near 1 means Brain learns from one person.
+- **The loop**: findings waiting at each week's end and those waiting 21+ days (a stock, so it reads every finding fact
+  before the window), findings decided and days to decide, from `brain.finding.raised` / `.decided`.
+- **Fixes that held**: of findings done 28-35 days before the week began, the share not raised again (`recurs_of`)
+  within 30 days, from `brain.finding.done`.
+- **Predictions that held** (`brain.prediction.checked`) and **agreement with the shadow auto-decider** (the
+  `shadow`/`agreed` of a decision fact; brain-findings.md § The shadow auto-decider).
+
+Recall and precision on randomly drawn sessions and findings, and defect incidence, come from random audits, which are
+the next part of this lens.

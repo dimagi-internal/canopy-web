@@ -71,12 +71,20 @@ TASK_DONE = "task.done"
 #: `meta` holds the learner, its purpose class and the finding's type word, never its words.
 BRAIN_FINDING_RAISED = "brain.finding.raised"
 BRAIN_FINDING_DECIDED = "brain.finding.decided"
+#: More of Brain's own record, for measuring whether it works (`apps/brain/facts.py` writes every brain fact): a
+#: finding becoming done (what a fix's holding is measured from), the shadow auto-decider proposing a decision, a
+#: prediction marked held or not, and a learning run ending with how much it read and whose words were in it.
+BRAIN_FINDING_DONE = "brain.finding.done"
+BRAIN_FINDING_SHADOWED = "brain.finding.shadowed"
+BRAIN_PREDICTION_CHECKED = "brain.prediction.checked"
+BRAIN_RUN_FINISHED = "brain.run.finished"
 KINDS = (TURN_ENQUEUED, TURN_FINISHED, CHAT_SESSION_CREATED, CHAT_MESSAGE, SETTING_CHANGED, MCP_CALL,
          RUNNER_INVITED, RUNNER_INVITATION_APPROVED, RUNNER_PAIRED, RUNNER_PAIRING_APPROVED, RUNNER_REKEYED,
          RUNNER_FLEET_SCALED, RUNNER_FLEET_REPLACED, RUNNER_FLEET_TREE_RETIRED, RUNNER_FLEET_CHARTERED,
          RUNNER_FLEET_CHARTER_WITHDRAWN,
          COACHING_NOTE_SENT, COACHING_REPLY, COACHING_FINDING_ROUTED,
-         TASK_DONE, BRAIN_FINDING_RAISED, BRAIN_FINDING_DECIDED)
+         TASK_DONE, BRAIN_FINDING_RAISED, BRAIN_FINDING_DECIDED, BRAIN_FINDING_DONE, BRAIN_FINDING_SHADOWED,
+         BRAIN_PREDICTION_CHECKED, BRAIN_RUN_FINISHED)
 
 
 def _actor_kind(actor, agent=None) -> str:

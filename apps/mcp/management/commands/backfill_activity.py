@@ -20,11 +20,12 @@ import datetime as dt
 
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from apps.agents import work
 from apps.agents.models import AgentTask, TaskEvent
-from apps.brain import findings
-from apps.brain.models import BrainOutput
+from apps.brain import facts, findings
+from apps.brain.models import BrainOutput, BrainRun
 from apps.canopy_sessions.models import Session
 from apps.events import activity
 from apps.events.models import Activity, SettingChange
@@ -123,14 +124,32 @@ class Command(BaseCommand):
             self._once(activity.TASK_DONE, fact["ref"], lambda: activity.emit(activity.TASK_DONE, **fact))
 
     def _findings(self, since) -> None:
-        """`brain.finding.raised` for every finding, and `brain.finding.decided` for one no longer open."""
+        """Brain's record (`brain.facts`): every finding raised; one no longer open, decided (its status now, at
+        `status_at`: a first decision is not kept apart from the latest); one done, done; each marked prediction; and
+        every finished learning run with what it read."""
         rows = (BrainOutput.objects.filter(created_at__gte=since, kind=findings.FINDING)
                 .select_related("capability", "status_by").order_by("created_at"))
         for out in rows.iterator(chunk_size=500):
-            self._once(activity.BRAIN_FINDING_RAISED, f"brain-output:{out.pk}", lambda: findings.emit_raised(out))
-            if out.status in (findings.ACCEPTED, findings.DISMISSED, findings.DONE) and out.status_at:
+            self._once(activity.BRAIN_FINDING_RAISED, f"brain-output:{out.pk}", lambda: facts.raised(out))
+            decided = (findings.ACCEPTED, findings.DISMISSED, findings.DONE, findings.DUPLICATE)
+            if out.status in decided and out.status_at:
                 self._once(activity.BRAIN_FINDING_DECIDED, f"brain-output:{out.pk}:{out.status}",
-                           lambda: findings.emit_decided(out, by=out.status_by))
+                           lambda: facts.decided(out, by=out.status_by))
+            if out.status == findings.DONE and out.status_at:
+                self._once(activity.BRAIN_FINDING_DONE, f"brain-output:{out.pk}:done:{out.status_at:%Y%m%dT%H%M%S}",
+                           lambda: facts.done(out, by=out.status_by))
+            for marked in (out.judgment or {}).get("scored") or []:
+                at = parse_datetime(str(marked.get("at") or ""))
+                if at is not None:
+                    ref = f"brain-output:{out.pk}:prediction:{at:%Y%m%dT%H%M%S}"
+                    self._once(activity.BRAIN_PREDICTION_CHECKED, ref,
+                               lambda: facts.prediction_checked(out, held=bool(marked.get("held")),
+                                                                confidence=marked.get("confidence"), at=at))
+        runs = (BrainRun.objects.filter(finished_at__gte=since, state__in=(BrainRun.DONE, BrainRun.FAILED))
+                .select_related("capability", "target"))
+        for run in runs.iterator(chunk_size=200):
+            self._once(activity.BRAIN_RUN_FINISHED, f"brain-run:{run.pk}",
+                       lambda: facts.run_finished(run, ok=run.state == BrainRun.DONE))
 
     def _fill_repositories(self, since) -> int:
         """Name the repository on facts recorded before facts carried one: repo
