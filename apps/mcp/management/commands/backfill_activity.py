@@ -1,10 +1,12 @@
 """Seed the analytics fact log from the history that still exists.
 
-    manage.py backfill_activity [--days 365]
+    manage.py backfill_activity [--days 365] [--only turns,sessions,settings,mcp,tasks,findings]
 
 Idempotent: every fact carries the `ref` its live producer uses (a turn, session,
-setting change or MCP call id), and a (kind, ref) already present is skipped — so a
-re-run, or a run after the live producers are deployed, never double-counts.
+setting change, MCP call, task history row or finding id), and a (kind, ref) already
+present is skipped — so a re-run, or a run after the live producers are deployed,
+never double-counts. Each SOURCE below is one method; `--only` names the ones to run.
+
 Board tasks done come from their history (`TaskEvent`, the status becoming done), and Brain
 findings from the findings themselves: a finding's first decision is not kept apart from its
 latest status, so a decided finding's fact is its status now, at `status_at`.
@@ -16,7 +18,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from apps.agents import work
@@ -29,6 +31,9 @@ from apps.events.models import Activity, SettingChange
 from apps.harness.models import Turn
 from apps.mcp.models import MCPAuditLog
 
+#: Every source, in the order a full run reads them.
+SOURCES = ("turns", "sessions", "settings", "mcp", "tasks", "findings")
+
 
 class Command(BaseCommand):
     help = ("Backfill Activity facts from existing turns, chats, setting changes, MCP calls, "
@@ -36,90 +41,96 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--days", type=int, default=365)
+        parser.add_argument("--only", default="", help=f"comma-separated sources (default all): {', '.join(SOURCES)}")
 
-    def handle(self, *args, days: int, **opts):
+    def handle(self, *args, days: int, only: str = "", **opts):
+        chosen = [s.strip() for s in only.split(",") if s.strip()] or list(SOURCES)
+        if unknown := sorted(set(chosen) - set(SOURCES)):
+            raise CommandError(f"unknown source(s) {', '.join(unknown)}; choose from {', '.join(SOURCES)}")
         since = timezone.now() - dt.timedelta(days=days)
-        have = set(Activity.objects.filter(at__gte=since - dt.timedelta(days=1))
-                   .values_list("kind", "ref"))
-        written = {k: 0 for k in activity.KINDS}
+        self.have = set(Activity.objects.filter(at__gte=since - dt.timedelta(days=1)).values_list("kind", "ref"))
+        self.written = {k: 0 for k in activity.KINDS}
+        for source in SOURCES:
+            if source in chosen:
+                getattr(self, f"_{source}")(since)
 
-        def once(kind: str, ref: str, fn) -> None:
-            if (kind, ref) in have:
-                return
-            if fn() is not None:
-                have.add((kind, ref))
-                written[kind] += 1
+        if {"turns", "sessions"} & set(chosen):
+            self.stdout.write(f"facts reclassified as an agent or system: {activity.reclassify()}")
+            self.stdout.write(f"facts given their repository: {self._fill_repositories(since)}")
+        for kind, n in self.written.items():
+            if n:
+                self.stdout.write(f"{kind}: {n} written")
 
+    def _once(self, kind: str, ref: str, fn) -> None:
+        """Write the fact `fn` makes unless one of `kind` already names `ref`."""
+        if (kind, ref) in self.have:
+            return
+        if fn() is not None:
+            self.have.add((kind, ref))
+            self.written[kind] += 1
+
+    # ---- the sources ----------------------------------------------------------------------------------
+
+    def _turns(self, since) -> None:
         turns = (Turn.objects.filter(created_at__gte=since)
-                 .select_related("agent", "chat_session", "chat_session__agent",
-                                 "initiator_user", "enqueued_by")
+                 .select_related("agent", "chat_session", "chat_session__agent", "initiator_user", "enqueued_by")
                  .order_by("created_at"))
         for t in turns.iterator(chunk_size=500):
             ref = str(t.pk)
-            once(activity.TURN_ENQUEUED, ref, lambda: activity.for_turn(
+            self._once(activity.TURN_ENQUEUED, ref, lambda: activity.for_turn(
                 activity.TURN_ENQUEUED, t, at=t.created_at))
             if t.status in Turn.TERMINAL and t.finished_at:
-                once(activity.TURN_FINISHED, ref, lambda: activity.for_turn(
+                self._once(activity.TURN_FINISHED, ref, lambda: activity.for_turn(
                     activity.TURN_FINISHED, t, at=t.finished_at))
             # A person's send in a chat is a turn on that session with a person behind it.
             if t.chat_session_id and activity.turn_actor(t) is not None:
-                once(activity.CHAT_MESSAGE, ref, lambda: activity.emit(
+                self._once(activity.CHAT_MESSAGE, ref, lambda: activity.emit(
                     activity.CHAT_MESSAGE, workspace=t.chat_session.workspace_id,
                     actor=activity.turn_actor(t), agent=t.chat_session.agent, surface=t.origin,
                     ref=ref, at=t.created_at, project=activity.repo_of(session=t.chat_session)))
 
+    def _sessions(self, since) -> None:
         for s in (Session.objects.filter(created_at__gte=since)
                   .select_related("agent", "created_by").iterator(chunk_size=500)):
-            once(activity.CHAT_SESSION_CREATED, str(s.pk), lambda: activity.emit(
+            self._once(activity.CHAT_SESSION_CREATED, str(s.pk), lambda: activity.emit(
                 activity.CHAT_SESSION_CREATED, workspace=s.workspace_id, actor=s.created_by,
                 agent=s.agent, surface=s.origin, ref=str(s.pk), at=s.created_at,
                 project=activity.repo_of(session=s)))
 
+    def _settings(self, since) -> None:
         for c in (SettingChange.objects.filter(created_at__gte=since, workspace__isnull=False)
                   .select_related("actor").iterator(chunk_size=500)):
             ref = f"sc{c.pk}"
-            once(activity.SETTING_CHANGED, ref, lambda: activity.emit(
+            self._once(activity.SETTING_CHANGED, ref, lambda: activity.emit(
                 activity.SETTING_CHANGED, workspace=c.workspace_id, actor=c.actor, surface=c.via,
                 ref=ref, meta={"operation": c.operation}, at=c.created_at))
 
+    def _mcp(self, since) -> None:
         for m in (MCPAuditLog.objects.filter(created_at__gte=since).exclude(workspace_slug="")
                   .select_related("user").iterator(chunk_size=500)):
             ref = f"mcp{m.pk}"
-            once(activity.MCP_CALL, ref, lambda: activity.emit(
+            self._once(activity.MCP_CALL, ref, lambda: activity.emit(
                 activity.MCP_CALL, workspace=m.workspace_slug, actor=m.user, surface="mcp",
                 ref=ref, meta={"tool": m.tool, "ok": m.ok}, at=m.created_at))
 
-        self._tasks_done(since, once)
-        self._findings(since, once)
-
-        reclassified = activity.reclassify()
-        repos = self._fill_repositories(since)
-        for kind, n in written.items():
-            self.stdout.write(f"{kind}: {n} written")
-        self.stdout.write(f"facts reclassified as an agent or system: {reclassified}")
-        self.stdout.write(f"facts given their repository: {repos}")
-
-    @staticmethod
-    def _tasks_done(since, once) -> None:
+    def _tasks(self, since) -> None:
         """`task.done` for every history row where a task's status became done (`work.done_fact`)."""
         rows = (TaskEvent.objects.filter(created_at__gte=since, kind=TaskEvent.FIELD, field="status",
                                          new=AgentTask.DONE, task__recurrence__isnull=True)
                 .select_related("task", "task__agent", "by_user", "by_agent").order_by("created_at"))
         for e in rows.iterator(chunk_size=500):
             fact = work.done_fact(e.task, e)
-            once(activity.TASK_DONE, fact["ref"], lambda: activity.emit(activity.TASK_DONE, **fact))
+            self._once(activity.TASK_DONE, fact["ref"], lambda: activity.emit(activity.TASK_DONE, **fact))
 
-    @staticmethod
-    def _findings(since, once) -> None:
+    def _findings(self, since) -> None:
         """`brain.finding.raised` for every finding, and `brain.finding.decided` for one no longer open."""
         rows = (BrainOutput.objects.filter(created_at__gte=since, kind=findings.FINDING)
                 .select_related("capability", "status_by").order_by("created_at"))
         for out in rows.iterator(chunk_size=500):
-            once(activity.BRAIN_FINDING_RAISED, f"brain-output:{out.pk}",
-                 lambda: findings.emit_raised(out))
+            self._once(activity.BRAIN_FINDING_RAISED, f"brain-output:{out.pk}", lambda: findings.emit_raised(out))
             if out.status in (findings.ACCEPTED, findings.DISMISSED, findings.DONE) and out.status_at:
-                once(activity.BRAIN_FINDING_DECIDED, f"brain-output:{out.pk}:{out.status}",
-                     lambda: findings.emit_decided(out, by=out.status_by))
+                self._once(activity.BRAIN_FINDING_DECIDED, f"brain-output:{out.pk}:{out.status}",
+                           lambda: findings.emit_decided(out, by=out.status_by))
 
     def _fill_repositories(self, since) -> int:
         """Name the repository on facts recorded before facts carried one: repo
@@ -131,5 +142,6 @@ class Command(BaseCommand):
             if repo:
                 n += Activity.objects.filter(ref=str(t.pk), project="").update(project=repo)
         for s in Session.objects.filter(agent__isnull=True).exclude(project="").iterator(chunk_size=500):
-            n += Activity.objects.filter(kind=activity.CHAT_SESSION_CREATED, ref=str(s.pk), project="").update(project=s.project)
+            n += (Activity.objects.filter(kind=activity.CHAT_SESSION_CREATED, ref=str(s.pk), project="")
+                  .update(project=s.project))
         return n

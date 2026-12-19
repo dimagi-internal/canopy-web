@@ -54,6 +54,7 @@ the one place its event happens:
   `brain.findings.set_status` moving it off `open`, with `meta.age_days` since it was raised.
 
 Brain facts carry the learner, its purpose class and the finding's type word (`brain.budget.finding_type`, a
-closed vocabulary) and never a finding's title or body. `manage.py backfill_activity` seeds all three from the
-history that exists; a finding's first decision is not kept apart from its latest status, so a backfilled
+closed vocabulary) and never a finding's title or body. `manage.py backfill_activity --only tasks,findings` seeds
+all three from the history that exists, and the deploy runs it once through a data migration
+(`apps/pulse/migrations/0001_seed_task_and_finding_facts.py`); a finding's first decision is not kept apart from its latest status, so a backfilled
 decision is the status the finding has now, at `status_at`.

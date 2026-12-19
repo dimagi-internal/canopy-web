@@ -25,7 +25,7 @@ from tests.fixtures.brain_world import brain_world
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
-# A Thursday: the week it is in starts Monday 2026-12-14.
+# A Thursday afternoon, three days into its week.
 NOW = dt.datetime(2026, 12, 17, 15, 0, tzinfo=dt.UTC)
 
 
@@ -269,3 +269,27 @@ def test_the_backfill_seeds_findings_raised_and_decided_once():
     assert Activity.objects.filter(kind=activity.BRAIN_FINDING_RAISED, ref=f"brain-output:{out.pk}").count() == 1
     decided = Activity.objects.get(kind=activity.BRAIN_FINDING_DECIDED)
     assert decided.meta["to"] == "dismissed" and decided.meta["type"] == "design"
+
+
+def test_the_backfill_reads_only_the_sources_it_is_given(org):
+    from django.core.management import CommandError, call_command
+
+    [task] = agent_services.create_tasks(org["hal"], [{"title": "Old work"}])
+    agent_services.patch_task(task, {"status": AgentTask.DONE})
+    Activity.objects.all().delete()
+    call_command("backfill_activity", only="tasks")
+    assert set(Activity.objects.values_list("kind", flat=True)) == {activity.TASK_DONE}
+    with pytest.raises(CommandError):
+        call_command("backfill_activity", only="tasks,nonsense")
+
+
+def test_the_seeding_migration_does_nothing_on_a_database_with_no_history(monkeypatch):
+    import importlib
+
+    from django.apps import apps as live
+
+    seeding = importlib.import_module("apps.pulse.migrations.0001_seed_task_and_finding_facts")
+    called = []
+    monkeypatch.setattr(seeding, "call_command", lambda *a, **kw: called.append(kw))
+    seeding.seed(live, None)
+    assert called == []
