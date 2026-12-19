@@ -73,14 +73,12 @@ RSA, ECDH = crypto_registry.RSA_OAEP_4096, crypto_registry.ECDH_ES
 TARGET_ALGS = (RSA, ECDH)
 #: A claim older than this no longer counts as "rotating": the client went away.
 CLAIM_TTL = timezone.timedelta(minutes=15)
-#: The CLI that writes RSA-4096 (keepers, `canopy vault`): the turn-on condition of
-#: `CRYPTO_REFUSE_DOWNGRADE` (`downgrade_readiness`).
-RSA_WRITER_MIN_CLI = "0.2.989"
-#: A runner that has not reported in this long is not "active" for the guard's condition:
+#: The CLI that writes RSA-4096 (keepers, `canopy vault`); the per-box rule is
+#: `canopy_release.rsa_writer`, which `downgrade_readiness` and the runner row both read.
+RSA_WRITER_MIN_CLI = canopy_release.RSA_WRITER_MIN_CLI
+#: A runner that has not reported in this long is not "active" for the guard's health check:
 #: when it comes back it updates its CLI before it keeps anything (the bundled updater).
 ACTIVE_RUNNER_DAYS = 14
-# A health report older than this is a stale snapshot (laptops re-report on every beat).
-STALE_REPORT_DAYS = 2
 
 #: How a dropped holder gets back in, by why they were dropped.
 RESTORE = {
@@ -903,44 +901,38 @@ def coverage() -> dict:
                        for c in RotationCampaign.objects.filter(status=RotationCampaign.ACTIVE)]}
 
 
-# ---- the downgrade guard's turn-on condition ------------------------------------------------
+# ---- the downgrade guard's health check ---------------------------------------------------
 
-def _behind_note(have: str, reported_at: str, now) -> str:
-    """Why a runner counts as behind, in words. The version comes from the box's health report,
-    which is NOT its heartbeat: a box can beat every minute while its report is weeks old (its
-    updater stopped), and then the version shown is a stale snapshot, not what it runs now."""
-    try:
-        age = (now - timezone.datetime.fromisoformat(reported_at)).days if reported_at else None
-    except ValueError:
-        age = None
-    if age is not None and age >= STALE_REPORT_DAYS:
-        return (f"version unknown: its health report is {age} days old (last said {have or 'nothing'}). "
-                "The box still checks in, but has not re-reported its canopy version since, so it may "
-                "already be current. Run `canopy update` on it to refresh the report.")
-    if not have:
-        return "reports no canopy version: update canopy on it"
-    return f"runs canopy {have}, needs {RSA_WRITER_MIN_CLI}: update canopy on it"
+def _owner(r: Runner) -> dict:
+    o = r.owner
+    return {"owner_name": o.get_full_name().strip() if o else "", "owner_email": o.email if o else ""}
 
 
 def downgrade_readiness() -> dict:
-    """Whether `CRYPTO_REFUSE_DOWNGRADE` is safe to turn on: every active runner reports a canopy
-    CLI that writes RSA (`RSA_WRITER_MIN_CLI`). A box that reports none counts as behind: with
-    the guard on, a keeper that cannot write RSA has every P-256 copy it makes for an RSA holder
-    refused (the copy waits, nothing breaks, but nothing is granted either)."""
+    """Whether every active runner can write the vault's RSA copies, now that
+    `CRYPTO_REFUSE_DOWNGRADE` refuses a new P-256 copy to anyone with an RSA key: a keeper whose
+    canopy CLI is older than `RSA_WRITER_MIN_CLI` (or reports none) has every copy it makes for
+    an RSA holder refused (the copy waits, nothing breaks, but nothing is granted either). An
+    ongoing health check, not a one-time gate: a box that falls behind is listed with its owner,
+    the one who can fix it (`canopy update` on it). A box with no canopy CLI keeps no vault keys
+    and is listed apart (`no_cli`), not as behind. The per-box rule is
+    `canopy_release.rsa_writer`, the same one the runner's own row shows."""
 
-    want = canopy_release.parse(RSA_WRITER_MIN_CLI)
     since = timezone.now() - timezone.timedelta(days=ACTIVE_RUNNER_DAYS)
-    behind = []
+    behind, no_cli = [], []
     total = 0
     now = timezone.now()
     for r in (Runner.objects.exclude(status=Runner.RETIRED).filter(last_heartbeat_at__gte=since)
-              .only("pk", "name", "status", "health").iterator()):
+              .select_related("owner").only("pk", "name", "status", "health", "owner__email",
+                                            "owner__first_name", "owner__last_name").iterator()):
         total += 1
-        have = canopy_release.reported(r.health)
-        if not have or canopy_release.parse(have) < want:
-            reported_at = str((r.health or {}).get("received_at") or "")
-            behind.append({"runner": str(r.pk), "name": r.name, "status": r.status, "canopy_version": have or "",
-                           "reported_at": reported_at, "note": _behind_note(have, reported_at, now)})
+        w = canopy_release.rsa_writer(r.health, now)
+        if w.state == "current":
+            continue
+        row = {"runner": str(r.pk), "name": r.name, "status": r.status, "canopy_version": w.canopy_version,
+               "reported_at": w.reported_at, "note": w.note, "state": w.state, **_owner(r)}
+        (behind if w.blocks else no_cli).append(row)
     return {"min_cli": RSA_WRITER_MIN_CLI, "on": bool(getattr(settings, "CRYPTO_REFUSE_DOWNGRADE", False)),
-            "runners": total, "behind": behind, "ready": not behind}
+            "runners": total, "current": total - len(behind) - len(no_cli), "behind": behind,
+            "no_cli": no_cli, "ready": not behind}
 

@@ -1,5 +1,5 @@
 """/api/crypto — rotation campaigns (`credentials/rotation_campaigns.py`) and the downgrade
-guard's turn-on condition. A campaign covers vaults across every workspace, so starting,
+guard's health check. A campaign covers vaults across every workspace, so starting,
 reading and stopping one is a superuser's; a holder's client reports on the one item it was
 told to rotate.
 """
@@ -119,12 +119,14 @@ def cancel_rotation_campaign(request: HttpRequest, campaign_id: uuid.UUID) -> di
 
 
 @router.get("/downgrade-readiness", response=DowngradeReadinessOut,
-            summary="Whether CRYPTO_REFUSE_DOWNGRADE is safe to turn on (superuser only)")
+            summary="Whether every active runner writes the RSA copies the downgrade guard requires (superuser only)")
 @gate("superuser")
 def get_downgrade_readiness(request: HttpRequest) -> dict:
     """Every active runner (reported in within two weeks) and whether its canopy CLI writes
-    RSA-4096 (0.2.989 or later): the guard refuses a new P-256 copy to anyone with an RSA key,
-    so a keeper that cannot write RSA would have its grants refused. `ready` when none is behind."""
+    RSA-4096 (0.2.989 or later). With `CRYPTO_REFUSE_DOWNGRADE` on (`on`), the guard refuses a
+    new P-256 copy to anyone with an RSA key, so a keeper that cannot write RSA has its grants
+    refused until its owner (named on each row) runs `canopy update` on it. A box with no canopy
+    CLI keeps no vault keys: it is listed in `no_cli`, not `behind`. `ready` when none is behind."""
     _superuser(request)
     return rotation_campaigns.downgrade_readiness()
 

@@ -563,6 +563,15 @@ export async function releaseFleetHold(): Promise<FleetHoldOut> {
 // Site operators — the superusers who hold the fleet controls (apps/system/operators.py).
 export type OperatorOut = components['schemas']['OperatorOut']
 
+export type DowngradeReadinessOut = components['schemas']['DowngradeReadinessOut']
+export type DowngradeReadinessRunnerOut = components['schemas']['DowngradeReadinessRunnerOut']
+
+/** The downgrade guard's health across the fleet (superuser only). */
+export async function getDowngradeReadiness(): Promise<DowngradeReadinessOut> {
+  // Plain JSON with real arrays; Readable<T> types them ArrayLike (see toRunner above).
+  return unwrap(await apiV2.GET('/api/crypto/downgrade-readiness'), 'getDowngradeReadiness') as unknown as DowngradeReadinessOut
+}
+
 export async function listOperators(): Promise<OperatorOut[]> {
   return Array.from(unwrap(await apiV2.GET('/api/system/operators'), 'listOperators'))
 }

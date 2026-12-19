@@ -7,6 +7,8 @@ from dataclasses import asdict
 from typing import Literal
 
 from canopy_sdk import contract
+from django.conf import settings
+from django.utils import timezone
 from ninja import Schema
 from pydantic import Field
 
@@ -183,6 +185,29 @@ def behind_out(runner) -> RunnerBehindOut | None:
         parts=[RunnerBehindPartOut(name=p.name, have=p.have, want=p.want, since=p.since, days=p.days,
                                    releases=p.releases, how_far=p.how_far()) for p in b.parts],
         since=b.since, summary=b.summary())
+
+
+class RunnerCryptoBehindOut(Schema):
+    """This box cannot (or may not) write the vault's RSA-4096 copies
+    (`canopy_release.rsa_writer`): `behind` when its CLI is older than `min_cli` or reports
+    none, `unknown` when its report is days old, `no_cli` when it has no canopy CLI and so keeps
+    no vault keys. `blocks` is whether the downgrade guard (`guard_on`) refuses its copies."""
+
+    state: Literal["behind", "unknown", "no_cli"]
+    blocks: bool
+    min_cli: str
+    canopy_version: str = ""
+    note: str
+    guard_on: bool
+
+
+def crypto_behind_out(health: dict | None) -> RunnerCryptoBehindOut | None:
+    w = canopy_release.rsa_writer(health, timezone.now())
+    if w.state == "current":
+        return None
+    return RunnerCryptoBehindOut(state=w.state, blocks=w.blocks, min_cli=canopy_release.RSA_WRITER_MIN_CLI,
+                                 canopy_version=w.canopy_version, note=w.note,
+                                 guard_on=bool(getattr(settings, "CRYPTO_REFUSE_DOWNGRADE", False)))
 
 
 class RunnerRefreshOut(Schema):
@@ -460,6 +485,8 @@ class RunnerOut(Schema):
     # What it is behind on (runner code, canopy CLI), how far and since when; null
     # when current or unknown.
     behind: RunnerBehindOut | None = None
+    # Whether it writes the vault's RSA copies the downgrade guard requires; null when it does.
+    crypto_behind: RunnerCryptoBehindOut | None = None
     # `v`: the runner's sync version (`runner_sync`). A box that reads `sync` asks
     # `GET /runners/{id}/sync` when this differs from the version it last synced.
     sync_version: int = 0
@@ -782,6 +809,10 @@ class RunnerOut(Schema):
     @staticmethod
     def resolve_behind(obj) -> RunnerBehindOut | None:
         return behind_out(obj) if hasattr(obj, "code_behind_since") else None
+
+    @staticmethod
+    def resolve_crypto_behind(obj) -> RunnerCryptoBehindOut | None:
+        return crypto_behind_out(obj.health) if hasattr(obj, "health") else None
 
     @staticmethod
     def resolve_workspace(obj) -> str | None:

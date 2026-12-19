@@ -7,7 +7,7 @@
     manage.py rotation_campaign status [ID] [--entries] [--state waiting]
     manage.py rotation_campaign check [ID]          # re-read every vault and conversation now (else every active campaign)
     manage.py rotation_campaign cancel ID
-    manage.py rotation_campaign downgrade-readiness [--fail]   # CRYPTO_REFUSE_DOWNGRADE's condition
+    manage.py rotation_campaign downgrade-readiness [--fail]   # is every active runner writing what the guard needs
 
 Every vault is in scope unless `--vault` names some. Prints JSON.
 """

@@ -13877,10 +13877,12 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * Whether CRYPTO_REFUSE_DOWNGRADE is safe to turn on (superuser only)
+         * Whether every active runner writes the RSA copies the downgrade guard requires (superuser only)
          * @description Every active runner (reported in within two weeks) and whether its canopy CLI writes
-         *     RSA-4096 (0.2.989 or later): the guard refuses a new P-256 copy to anyone with an RSA key,
-         *     so a keeper that cannot write RSA would have its grants refused. `ready` when none is behind.
+         *     RSA-4096 (0.2.989 or later). With `CRYPTO_REFUSE_DOWNGRADE` on (`on`), the guard refuses a
+         *     new P-256 copy to anyone with an RSA key, so a keeper that cannot write RSA has its grants
+         *     refused until its owner (named on each row) runs `canopy update` on it. A box with no canopy
+         *     CLI keeps no vault keys: it is listed in `no_cli`, not `behind`. `ready` when none is behind.
          */
         readonly get: operations["get_downgrade_readiness"];
         readonly put?: never;
@@ -49349,8 +49351,9 @@ export interface components {
         };
         /**
          * DowngradeReadinessOut
-         * @description Whether `CRYPTO_REFUSE_DOWNGRADE` is safe to turn on: every active runner reports a canopy
-         *     CLI that writes RSA (`min_cli`).
+         * @description The downgrade guard's health: whether every active runner reports a canopy CLI that
+         *     writes RSA (`min_cli`). `on` is whether the guard is enforcing; `behind` are the boxes
+         *     whose copies it refuses (or may); `no_cli` keep no vault keys and are not counted.
          */
         readonly DowngradeReadinessOut: {
             /** Min Cli */
@@ -49359,8 +49362,18 @@ export interface components {
             readonly on: boolean;
             /** Runners */
             readonly runners: number;
+            /**
+             * Current
+             * @default 0
+             */
+            readonly current: number;
             /** Behind */
             readonly behind: readonly components["schemas"]["DowngradeReadinessRunnerOut"][];
+            /**
+             * No Cli
+             * @default []
+             */
+            readonly no_cli: readonly components["schemas"]["DowngradeReadinessRunnerOut"][];
             /** Ready */
             readonly ready: boolean;
         };
@@ -49387,6 +49400,22 @@ export interface components {
              * @default
              */
             readonly note: string;
+            /**
+             * State
+             * @default behind
+             * @enum {string}
+             */
+            readonly state: "behind" | "unknown" | "no_cli";
+            /**
+             * Owner Name
+             * @default
+             */
+            readonly owner_name: string;
+            /**
+             * Owner Email
+             * @default
+             */
+            readonly owner_email: string;
         };
         /** RotationReportIn */
         readonly RotationReportIn: {
@@ -52254,6 +52283,33 @@ export interface components {
              */
             readonly known: boolean;
         };
+        /**
+         * RunnerCryptoBehindOut
+         * @description This box cannot (or may not) write the vault's RSA-4096 copies
+         *     (`canopy_release.rsa_writer`): `behind` when its CLI is older than `min_cli` or reports
+         *     none, `unknown` when its report is days old, `no_cli` when it has no canopy CLI and so keeps
+         *     no vault keys. `blocks` is whether the downgrade guard (`guard_on`) refuses its copies.
+         */
+        readonly RunnerCryptoBehindOut: {
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "behind" | "unknown" | "no_cli";
+            /** Blocks */
+            readonly blocks: boolean;
+            /** Min Cli */
+            readonly min_cli: string;
+            /**
+             * Canopy Version
+             * @default
+             */
+            readonly canopy_version: string;
+            /** Note */
+            readonly note: string;
+            /** Guard On */
+            readonly guard_on: boolean;
+        };
         /** RunnerOut */
         readonly RunnerOut: {
             /**
@@ -52335,6 +52391,7 @@ export interface components {
             /** Canopy Behind */
             readonly canopy_behind?: boolean | null;
             readonly behind?: components["schemas"]["RunnerBehindOut"] | null;
+            readonly crypto_behind?: components["schemas"]["RunnerCryptoBehindOut"] | null;
             /**
              * Sync Version
              * @default 0

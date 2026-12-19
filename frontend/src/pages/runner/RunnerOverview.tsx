@@ -6,6 +6,7 @@ import { RunnerDrills } from '@/components/supervisor/RunnerDrills'
 import { RunnerHealth } from '@/components/supervisor/RunnerHealth'
 import { RunnerRefreshStatus } from '@/components/supervisor/RunnerRefresh'
 import { RunnerBehindNotice } from '@/components/runners/RunnerBehind'
+import { RunnerVaultKeysNotice } from '@/components/runners/RunnerVaultKeys'
 import { RunnerTransfers } from '@/components/supervisor/RunnerTransfers'
 import type { RunnerOutletContext } from './RunnerPage'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -87,6 +88,8 @@ export function RunnerOverview({ runner, agents }: RunnerOutletContext): JSX.Ele
       <RunnerRefreshStatus runner={runner} />
       {/* Behind what shipped (runner code, canopy CLI): how far and since when. */}
       <RunnerBehindNotice parts={runner.behind?.parts} kind={runner.kind} />
+      {/* Too old to write the vault's RSA copies: the owner is the one who can fix it. */}
+      <RunnerVaultKeysNotice crypto={runner.crypto_behind} />
       <Section id="about" title="About">
         <RunnerFacts runner={runner} />
       </Section>

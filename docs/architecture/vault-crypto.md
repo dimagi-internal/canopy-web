@@ -145,9 +145,13 @@ a chartered member only when a trusted person endorsed its RSA key. Operator ste
   key; if the policy allows it no RSA, the browser refuses rather than falls back
   (`writers.DowngradeRefused`). canopy-web holds the same rule at the write
   (`vault_engine.refuse_downgrade`, `refuse_downgraded_seal`; `crypto_downgrade_refused`), except a `zks1`
-  value while a machine among its readers cannot read `zks3`. The server rule is off until
-  `CRYPTO_REFUSE_DOWNGRADE` is set, which is safe once every active runner's CLI writes RSA:
-  `manage.py rotation_campaign downgrade-readiness --fail`, `GET /api/crypto/downgrade-readiness`.
+  value while a machine among its readers cannot read `zks3`. The server rule is on while
+  `CRYPTO_REFUSE_DOWNGRADE` is set, so every keeper must keep writing RSA: a runner whose CLI is
+  older than `RSA_WRITER_MIN_CLI` has its copies for RSA holders refused (they wait; nothing is
+  granted) until its owner runs `canopy update`. One rule per box (`canopy_release.rsa_writer`): its
+  runner page warns the owner (`RunnerOut.crypto_behind`); superusers see the fleet on Supervisor →
+  Runners (`GET /api/crypto/downgrade-readiness`, `manage.py rotation_campaign downgrade-readiness
+  --fail`). A box with no canopy CLI (the downloadable installer's) keeps no vault keys and is not behind.
 - **Conversations: the format follows the key.** A new conversation's key is RSA-4096 when the policy prefers
   it for `conversation` (made in the starter's browser, else by canopy-web, which keeps no private half:
   `conversation_keys.ensure_key`). Words to an RSA key are `cc3`, files `cf3` / `cfb3`; a P-256 key keeps
