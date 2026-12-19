@@ -138,6 +138,11 @@ dev = [
     # The backend CI job runs the suite in a random order (`-p randomly`, off by default in
     # addopts below) so a test that depends on another's leftovers fails at PR time.
     "pytest-randomly>=4.1,<5.0",
+    # dev-only: one `max_migration.txt` per app naming its latest migration, so two
+    # PRs that each add the next migration to an app conflict in git at rebase,
+    # and `rebase_migration` renumbers yours (docs/architecture/deploy.md). In
+    # INSTALLED_APPS for the development and test settings only, never production.
+    "django-linear-migrations>=2.19,<3.0",
 ]
 
 [build-system]

@@ -37,6 +37,7 @@ gh workflow run "Deploy to Labs (AWS)" --ref main -f reason="<what ships>" -f se
 ## Migrations
 
 - **Write them the obvious way**; the deploy holds back a pure drop until after rollout, and PR CI's `check_migration_rollout` fails what it cannot hold (renames, raw SQL drops of what models read, a drop sharing its tail with an addition), naming the fix; `# rollout-safe: <why>` waives it → `docs/architecture/deploy.md` § Writing a migration.
+- **Each app's `migrations/max_migration.txt` names its latest migration** (`makemigrations` keeps it; the system check fails a stale one), so two branches adding the same next number conflict at rebase: run `manage.py rebase_migration <app>` → `docs/architecture/deploy.md` § Writing a migration.
 - **A `RunPython` that deletes or updates rows other tables reference gets its own migration, ahead of any schema change to those tables** (Postgres refuses the ALTER: "pending trigger events"; CI's empty DB never sees it) → `docs/architecture/deploy.md` § Writing a migration.
 - **A data migration's test lives until its migration deploys**, then a later PR deletes it; `tests/test_migrations_apply.py` stays → `docs/architecture/deploy.md` § Writing a migration.
 
