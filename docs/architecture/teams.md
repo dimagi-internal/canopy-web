@@ -29,6 +29,7 @@ Only the address bar changes. The team's slug is its primary key, so the app sti
 | Projects and recipes | Not shared out. A project of the organisation can be shared with the team by someone in it: its people and its agents read the project, its agents never join it or write in it, and outside the team the share reads "a team elsewhere" (`docs/architecture/work.md`). No recipe is shared in. | `apps/agents/services/projects.py`, `apps/recipes/` |
 | Learning | Settings, learners and coaches above do not cover it. | `apps/brain/registry.py`, `apps/brain/learning_reads.py` |
 | Email | Its agents know their own members as senders, nobody else. | `apps/agents/agent_ask.py` |
+| App roles | An app's role can be given to the team by someone in it: each of its people who is a member of the app's workspace holds it. Outside the team the grant reads "a team elsewhere" (`docs/architecture/workspace-apps.md`). | `apps/workspace_apps/access.py` |
 | Failures | A failed turn in a team is not handed to the organisation's debugging agent. The team's owners and admins are told which agent failed, by an alert nobody above the team sees. | `apps/harness/auto_debug.py::_in_tree`, `apps/harness/alerts/team_turn.py` |
 
 What does reach it, because it is how the machinery runs and shows nobody anything: a hold or stop on the workspace above, its retention, its runner order, its mail domain, and the connection apps set up there.
@@ -63,4 +64,4 @@ A member can make a public link to something in the team, or post it to Slack, a
 
 ## Tests
 
-`tests/test_teams_never_leak.py` walks every GET as the workspace's owner, admin, superuser and editor and as a canopy operator, and finds nothing of the team, its address included. `tests/test_mail_team_address.py` covers the team address. `tests/test_team_records.py` covers what is written down, counted and refused. `tests/test_teams.py` covers making, adding and leaving. `tests/test_connections_team_agents.py` covers a connection lent to a team's agents, `tests/test_projects_team_share.py` a project shared with a team.
+`tests/test_teams_never_leak.py` walks every GET as the workspace's owner, admin, superuser and editor and as a canopy operator, and finds nothing of the team, its address included. `tests/test_mail_team_address.py` covers the team address. `tests/test_team_records.py` covers what is written down, counted and refused. `tests/test_teams.py` covers making, adding and leaving. `tests/test_connections_team_agents.py` covers a connection lent to a team's agents, `tests/test_projects_team_share.py` a project shared with a team, `apps/workspace_apps/tests/test_workspace_apps_team_grants.py` an app role given to one.

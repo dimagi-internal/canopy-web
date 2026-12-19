@@ -159,7 +159,16 @@ export async function listGrants(workspace: string, key: string): Promise<AppGra
 export async function addGrant(workspace: string, key: string, email: string, role: string): Promise<AppGrant> {
   const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/grants", {
     params: { path: P(workspace, key) },
-    body: { email, role },
+    body: { email, team: "", role },
+  });
+  return unwrap(res, "Could not give the role");
+}
+
+/** Give one of the app's roles to a team the caller is in: each of its people who is a member of the workspace holds it. */
+export async function addTeamGrant(workspace: string, key: string, team: string, role: string): Promise<AppGrant> {
+  const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/grants", {
+    params: { path: P(workspace, key) },
+    body: { email: "", team, role },
   });
   return unwrap(res, "Could not give the role");
 }

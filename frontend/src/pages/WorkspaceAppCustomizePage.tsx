@@ -12,6 +12,7 @@ import {
   type RetentionRule,
   addChange,
   addGrant,
+  addTeamGrant,
   discardDraft,
   getDraft,
   getInstalledApp,
@@ -34,10 +35,11 @@ import {
   type MaintainerLevel,
   type InstalledApp,
 } from '@/api/workspaceApps'
-import { listMembers, type MemberOut } from '@/api/workspaces'
+import { listMembers, listWorkspaces, type MemberOut, type WorkspaceOut } from '@/api/workspaces'
 import { AppMembers } from './WorkspaceAppMembers'
 import { AddPeoplePicker, type Candidate } from '@/components/people/AddPeoplePicker'
-import { roleOptions } from '@/components/people/roles'
+import { SharedWithList, type SharedWithRow } from '@/components/sharing/SharedWithList'
+import { ShareWithPicker, type ShareRecipient } from '@/components/sharing/ShareWithPicker'
 import { useScopedPath } from '@/lib/scopedLinks'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceList } from '@/workspace/WorkspaceProvider'
@@ -701,52 +703,85 @@ function OfferedAgents({ app }: { app: InstalledApp }) {
 
 export function Maintainers({ workspace, app }: { workspace: string; app: InstalledApp }) {
   const [grants, setGrants] = useState<AppGrant[]>([])
-  // App roles go only to members of the workspace: pick from them, never type an address.
+  // App roles go only to members of the workspace, or to a team the admin is in: pick, never type an address.
   const [members, setMembers] = useState<MemberOut[] | null>(null)
+  const [tree, setTree] = useState<WorkspaceOut[]>([])
   const load = useCallback(() => {
     listGrants(workspace, app.key).then((gs) => setGrants(gs.filter((g) => g.role !== 'maintainer')), () => setGrants([]))
   }, [workspace, app.key])
   useEffect(load, [load])
   useEffect(() => { listMembers(workspace).then(setMembers, () => setMembers([])) }, [workspace])
+  useEffect(() => { listWorkspaces().then(setTree, () => setTree([])) }, [])
   const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const roles = Object.keys((app.manifest as { roles?: Record<string, unknown> } | null)?.roles ?? {})
+  const [giving, setGiving] = useState('')
   if (roles.length === 0) return null
-  const candidates: Candidate[] = (members ?? []).map((m) => ({ user_id: m.user_id, email: m.email, display_name: m.email }))
+  const role = roles.includes(giving) ? giving : roles[0]
   const change = (fn: () => Promise<unknown>) => {
     setError(null)
-    return fn().then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+    setBusy(true)
+    return fn().then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false))
   }
-  // A grant is one (person, role) row, so changing a role gives the new one first and only then
-  // takes the old one back: a refused grant leaves the person with the role they had.
-  const changeRole = (g: AppGrant, role: string) => {
-    if (role === g.role) return
-    change(() => addGrant(workspace, app.key, g.email, role).then(() => removeGrant(workspace, app.key, g.id)))
+  const give = (g: { kind?: string; email?: string; team?: string }, r: string) =>
+    g.kind === 'team' ? addTeamGrant(workspace, app.key, g.team ?? '', r) : addGrant(workspace, app.key, g.email ?? '', r)
+  // A grant is one (person or team, role) row, so changing a role gives the new one first and only then
+  // takes the old one back: a refused grant leaves them with the role they had.
+  const changeRole = (g: AppGrant, r: string) => {
+    if (r === g.role) return
+    change(() => give(g, r).then(() => removeGrant(workspace, app.key, g.id)))
   }
+  const nameOf = (g: AppGrant) => (g.kind === 'team' ? g.name || g.team || 'a team' : g.email)
+  const rows: SharedWithRow[] = grants.map((g) => ({
+    key: String(g.id),
+    kind: g.kind === 'team' ? 'team' : 'person',
+    name: nameOf(g),
+    note: g.kind === 'team' ? 'each of its people who is a member here' : undefined,
+    // A team the admin is not in reads "a team elsewhere": they may take it back, not change it.
+    control: g.kind === 'team' && g.team === 'elsewhere'
+      ? <span className="text-[12px] text-muted-foreground">{g.role}</span>
+      : (
+        <select className="rounded-md border border-border bg-background px-2 py-1 text-sm" aria-label={`Role for ${nameOf(g)}`}
+          value={g.role} disabled={busy} onChange={(e) => changeRole(g, e.target.value)}>
+          {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+        </select>
+      ),
+  }))
+  const holding = new Set(grants.filter((g) => g.role === role).map((g) => (g.kind === 'team' ? `team:${g.team}` : `person:${g.email}`)))
+  const root = tree.find((w) => w.slug === workspace)?.root
+  const choices: ShareRecipient[] = [
+    ...(members ?? [])
+      .filter((m) => !holding.has(`person:${m.email}`))
+      .map((m) => ({ kind: 'person' as const, id: m.email, name: m.email, group: 'People' })),
+    // The workspaces list holds only the teams the admin is in.
+    ...tree
+      .filter((w) => w.kind === 'team' && root && w.root === root && !holding.has(`team:${w.slug}`))
+      .map((w) => ({ kind: 'team' as const, id: w.slug, name: w.display_name || w.slug, group: 'Teams' })),
+  ]
+  const add = (c: ShareRecipient) =>
+    change(() => give(c.kind === 'team' ? { kind: 'team', team: c.id } : { kind: 'person', email: c.id }, role))
   return (
     <Section title="Who has which role in this app">
       <p className="mb-2 text-sm text-muted-foreground">
-        The app's own roles come with workspace roles; give one here to someone who needs it.
+        The app's own roles come with workspace roles; give one here to someone, or a team, who needs it.
       </p>
       {error && <div className="mb-2 text-sm text-destructive">{error}</div>}
-      <ul className="mb-3 divide-y divide-border text-sm">
-        {grants.map((g) => (
-          <li key={g.id} className="flex items-center justify-between gap-3 py-1.5">
-            <span className="min-w-0 truncate">{g.email}</span>
-            <span className="flex items-center gap-3">
-              <select className="rounded-md border border-border bg-background px-2 py-1 text-sm" aria-label={`Role for ${g.email}`}
-                value={g.role} onChange={(e) => changeRole(g, e.target.value)}>
-                {roles.map((r) => <option key={r} value={r}>{r}</option>)}
-              </select>
-              <button type="button" className="text-xs text-muted-foreground hover:text-destructive"
-                onClick={() => change(() => removeGrant(workspace, app.key, g.id))}>Remove</button>
-            </span>
-          </li>
-        ))}
-        {grants.length === 0 && <li className="py-1.5 text-muted-foreground">Nobody yet.</li>}
-      </ul>
-      <AddPeoplePicker candidates={candidates} loading={members === null} options={roleOptions(roles)}
-        onAdd={(email, role) => addGrant(workspace, app.key, email, role).then(load)} />
-      <p className="mt-1 text-xs text-muted-foreground">To let someone publish new versions, use <b>Who can publish new versions</b> above. Only members of this workspace are listed. For someone outside it, invite them under <b>App members</b> below.</p>
+      <div className="mb-3">
+        <SharedWithList rows={rows} disabled={busy} empty="Nobody yet." testId="app-grants"
+          onRemove={(r) => change(() => removeGrant(workspace, app.key, Number(r.key)))} />
+      </div>
+      <label className="mb-2 flex items-center gap-2 text-sm">
+        Give the role
+        <select className="rounded-md border border-border bg-background px-2 py-1 text-sm" aria-label="Role to give"
+          value={role} onChange={(e) => setGiving(e.target.value)}>
+          {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+        </select>
+      </label>
+      {members === null
+        ? <p className="text-[12px] text-muted-foreground">Loading members…</p>
+        : <ShareWithPicker choices={choices} onAdd={(c) => void add(c)} disabled={busy} label="to" placeholder="Type a member or a team"
+            empty={`Everyone here already has ${role}.`} testId="app-grant-picker" />}
+      <p className="mt-1 text-xs text-muted-foreground">To let someone publish new versions, use <b>Who can publish new versions</b> above. Only members of this workspace are listed, and the teams you are in: a team's role is held by each of its people who is a member of this workspace. For someone outside it, invite them under <b>App members</b> below.</p>
     </Section>
   )
 }

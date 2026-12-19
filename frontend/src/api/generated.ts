@@ -4508,10 +4508,19 @@ export interface paths {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** App roles given to members by name */
+        /**
+         * App roles given to members or teams by name
+         * @description Each grant names a person or a team (`kind`). A team's grant is held by each of its people who is a
+         *     member of this workspace; to someone not in the team it reads "a team elsewhere".
+         */
         readonly get: operations["list_workspace_app_grants"];
         readonly put?: never;
-        /** Give a workspace member one of an app's roles (or `maintainer`) */
+        /**
+         * Give a workspace member or a team one of an app's roles (or a member `maintainer`)
+         * @description Name a member by `email`, or a `team` of this workspace's organisation you are in (a team you are not
+         *     in is the same 422 as none): each of the team's people who is a member of this workspace holds the role,
+         *     and someone who leaves the team stops holding it. A team is given the app's own roles, not `maintainer`.
+         */
         readonly post: operations["add_workspace_app_grant"];
         readonly delete?: never;
         readonly options?: never;
@@ -32785,8 +32794,27 @@ export interface components {
         readonly GrantOut: {
             /** Id */
             readonly id: number;
-            /** Email */
+            /**
+             * Kind
+             * @default person
+             * @enum {string}
+             */
+            readonly kind: "person" | "team";
+            /**
+             * Email
+             * @default
+             */
             readonly email: string;
+            /**
+             * Team
+             * @default
+             */
+            readonly team: string;
+            /**
+             * Name
+             * @default
+             */
+            readonly name: string;
             /** Role */
             readonly role: string;
             /**
@@ -32797,8 +32825,16 @@ export interface components {
         };
         /** GrantIn */
         readonly GrantIn: {
-            /** Email */
+            /**
+             * Email
+             * @default
+             */
             readonly email: string;
+            /**
+             * Team
+             * @default
+             */
+            readonly team: string;
             /** Role */
             readonly role: string;
         };
