@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatSession } from '@/api/chat'
 import { makeSession } from '@/testing/factories'
-import { feedSessions, parkedByRunner } from './feedRules'
+import { feedCards, feedSessions, parkedByRunner } from './feedRules'
 
 const s = (id: string, fields: Partial<ChatSession> = {}): ChatSession =>
   makeSession({
@@ -87,5 +87,45 @@ describe('parkedByRunner', () => {
     )
     expect(groups.find((g) => g.runnerName === 'box')).toMatchObject({ reason: 'paused', note: 'gone fishing' })
     expect(groups.find((g) => g.runnerName === 'retired-box')).toMatchObject({ runner: null, note: '' })
+  })
+})
+
+// One card per conversation: /ide's managed-child rule (`collapsedWhere`), on the feed.
+describe('feedCards', () => {
+  const all = (...xs: ChatSession[]) => xs
+  const everyone = () => true
+
+  it("folds a waiting managed child into its parent's card, even when the parent is not waiting", () => {
+    const parent = s('ada', { feed_status: '', last_activity_at: '2026-10-01T00:00:00Z' })
+    const kid = s('hal', { ownership: 'managed', parent_session_id: 'ada', last_activity_at: '2026-10-05T00:00:00Z' })
+    const other = s('other', { last_activity_at: '2026-10-03T00:00:00Z' })
+    const { cards, hosting } = feedCards(all(parent, kid, other), [kid, other], everyone)
+    // The host sorts by its child's activity: the child is what just happened.
+    expect(cards.map((c) => c.id)).toEqual(['ada', 'other'])
+    expect(hosting.get('ada')?.map((c) => c.id)).toEqual(['hal'])
+  })
+
+  it('keeps a handoff child on a card of its own', () => {
+    const parent = s('ada', { feed_status: '' })
+    const kid = s('hal', { ownership: 'handoff', parent_session_id: 'ada' })
+    expect(feedCards(all(parent, kid), [kid], everyone).cards.map((c) => c.id)).toEqual(['hal'])
+  })
+
+  it('never loses a waiting managed child: a parent the viewer lacks or filtered out leaves it a card', () => {
+    const orphan = s('hal', { ownership: 'managed', parent_session_id: 'gone' })
+    expect(feedCards(all(orphan), [orphan], everyone).cards.map((c) => c.id)).toEqual(['hal'])
+    const parent = s('ada', { feed_status: '' })
+    const kid = s('hal2', { ownership: 'managed', parent_session_id: 'ada' })
+    const notAda = (x: ChatSession) => x.id !== 'ada'
+    expect(feedCards(all(parent, kid), [kid], notAda).cards.map((c) => c.id)).toEqual(['hal2'])
+  })
+
+  it('shows a parent once, whether it waits itself or hosts several children', () => {
+    const parent = s('ada')
+    const a = s('a', { ownership: 'managed', parent_session_id: 'ada' })
+    const b = s('b', { ownership: 'managed', parent_session_id: 'ada' })
+    const { cards, hosting } = feedCards(all(parent, a, b), [parent, a, b], everyone)
+    expect(cards.map((c) => c.id)).toEqual(['ada'])
+    expect(hosting.get('ada')?.map((c) => c.id).sort()).toEqual(['a', 'b'])
   })
 })

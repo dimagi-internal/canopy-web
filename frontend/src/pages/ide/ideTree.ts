@@ -13,7 +13,8 @@
  * a reference to the real row, never a move (`childLinks`). The one exception is a
  * `managed` child (its parent agent drives and closes it, `SessionOut.ownership`):
  * while its parent's row is in the tree it has no row of its own and shows only as
- * that link (`collapsedIds`). A `handoff` child keeps its own row as well.
+ * that link (`collapsedIds`). A `handoff` child keeps its own row as well. The
+ * supervisor feed folds its cards by the same rule (`collapsedWhere`, `feedCards`).
  */
 
 import { scopedPath } from '@/lib/scopedLinks'
@@ -143,18 +144,29 @@ export function collapsedIds(
   filters: IdeFilters,
   me?: string | null,
 ): Set<string> {
+  return collapsedWhere(sessions, (s) => matches(s, filters, me))
+}
+
+/** `collapsedIds` for any surface: `shown` says whether a session would have a row
+ *  of its own there (the /ide tree's filters; the supervisor feed's). A managed
+ *  child collapses only into a parent that is itself shown and not collapsed, so
+ *  a collapsed session's parent always has a row: one hop finds its host. */
+export function collapsedWhere<T extends IdeSession>(
+  sessions: readonly T[],
+  shown: (s: T) => boolean,
+): Set<string> {
   const byId = new Map(sessions.map((s) => [s.id, s]))
   const memo = new Map<string, boolean>()
-  // Has a row of its own: matches the filters and is not itself collapsed.
-  const topLevel = (s: IdeSession, seen: Set<string>): boolean => {
+  // Has a row of its own: shown, and not itself collapsed.
+  const topLevel = (s: T, seen: Set<string>): boolean => {
     const known = memo.get(s.id)
     if (known !== undefined) return known
-    let out = matches(s, filters, me)
+    let out = shown(s)
     if (out && collapses(s, seen)) out = false
     memo.set(s.id, out)
     return out
   }
-  const collapses = (s: IdeSession, seen: Set<string>): boolean => {
+  const collapses = (s: T, seen: Set<string>): boolean => {
     const pid = s.parent_session_id
     if (s.ownership !== 'managed' || !pid || pid === s.id || seen.has(pid)) return false
     const parent = byId.get(pid)

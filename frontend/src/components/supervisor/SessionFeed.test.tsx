@@ -89,6 +89,20 @@ describe('SessionFeed', () => {
     expect(screen.getByText(/^jj-mbp ·/)).toBeTruthy()
   })
 
+  it("shows a managed child under its parent's card, not as a card, and links to it", async () => {
+    listSessions.mockResolvedValue([
+      s('ada', { feed_status: '', agent_spoke_last: false, running: true }),
+      s('hal', { ownership: 'managed', owner_agent_slug: 'ada', parent_session_id: 'ada' }),
+    ])
+    renderFeed()
+    expect(await screen.findByTestId('feed-card-ada')).toBeTruthy()
+    expect(screen.queryByTestId('feed-card-hal')).toBeNull()
+    const link = screen.getByTestId('feed-link-ada-hal')
+    expect(link.getAttribute('href')).toContain('/sessions/hal')
+    // The child is the one waiting, and the link says so.
+    expect(link.textContent).toContain('turn done')
+  })
+
   it('sends the next prompt in place and drops the card', async () => {
     listSessions.mockResolvedValue([s('a')])
     sendMessage.mockResolvedValue({ turn_id: 't1' })
