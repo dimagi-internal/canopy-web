@@ -388,6 +388,65 @@ ADAPTER_BIN = "claude-agent-acp"
 #: (`runner/packaging/versions.json`, which the build checks against this), and
 #: `install_adapter` installs it and replaces any other version under its prefix.
 ADAPTER_VERSION = "0.109.1"
+#: The oldest Claude Code a turn may run on (`runner/packaging/versions.json`
+#: `claude_code.min_version`, which a test checks against this).
+#:
+#: A turn runs on the MACHINE'S `claude`, not the one the adapter bundles: the adapter
+#: pins an Agent SDK that pins a Claude Code, so the bundled one is as old as the
+#: adapter pin, while the box keeps its own current (bootstrap's
+#: `ensure_claude_current`, or `shared_env.py`) and a laptop's updates itself. The
+#: adapter takes it from `CLAUDE_CODE_EXECUTABLE`. Below this minimum the turn falls
+#: back to the bundled CLI and `claude_cli_status` says so, for the health page:
+#: 2.1.353 is the oldest seen to reach Claude's artifacts server (2.1.330 gets a 404).
+CLAUDE_MIN_VERSION = "2.1.353"
+_CLAUDE_VERSIONS: dict[tuple[str, float], str | None] = {}
+
+
+def _version_tuple(text: str | None) -> tuple[int, ...] | None:
+    import re  # noqa: PLC0415 — the one caller
+
+    m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", text or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def claude_version(path: str) -> str | None:
+    """`<path> --version` as "X.Y.Z", cached per binary (path + mtime: an update replaces it)."""
+    try:
+        key = (path, os.stat(path).st_mtime)
+    except OSError:
+        return None
+    if key not in _CLAUDE_VERSIONS:
+        try:
+            out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        v = _version_tuple(out)
+        _CLAUDE_VERSIONS[key] = ".".join(map(str, v)) if v else None
+    return _CLAUDE_VERSIONS[key]
+
+
+def claude_cli_status(env: dict | None = None) -> dict:
+    """The machine's Claude Code as a turn would find it: {"status": "ok" | "old" |
+    "missing", "path", "version", "minimum", "detail"}. `path` is set only when a
+    turn will run on it."""
+    env = os.environ if env is None else env
+    explicit = env.get("CLAUDE_CODE_EXECUTABLE") or ""
+    found = explicit or shutil.which("claude", path=env.get("PATH")) or ""
+    out = {"status": "missing", "path": "", "version": "", "minimum": CLAUDE_MIN_VERSION, "detail": ""}
+    if not found:
+        out["detail"] = ("no `claude` on PATH: turns run on the Claude Code the ACP adapter "
+                         f"bundles, which is older than {CLAUDE_MIN_VERSION}")
+        return out
+    version = claude_version(found)
+    out["version"] = version or ""
+    if version and _version_tuple(version) >= _version_tuple(CLAUDE_MIN_VERSION):
+        out.update(status="ok", path=found, detail=f"Claude Code {version} ({found})")
+    else:
+        out.update(status="old", detail=(
+            f"Claude Code {version or 'of unknown version'} at {found} is below the minimum "
+            f"{CLAUDE_MIN_VERSION}: turns run on the adapter's bundled CLI instead, without "
+            "Claude's artifacts. Update it (the runner's bootstrap does on its next start)."))
+    return out
 
 
 #: Install prefixes searched after PATH: the cloud box's (`npm i -g --prefix
@@ -503,6 +562,13 @@ class AcpAgent:
                 f"{ADAPTER_PACKAGE} not found — install it (npm i -g {ADAPTER_PACKAGE}) "
                 "or set ACP_ADAPTER_PATH")
         self._env = {**os.environ, **(env or {})}
+        # The machine's current Claude Code, not the adapter's bundled one (CLAUDE_MIN_VERSION).
+        cli = claude_cli_status(self._env)
+        if cli["path"]:
+            self._env["CLAUDE_CODE_EXECUTABLE"] = cli["path"]
+        else:
+            self._env.pop("CLAUDE_CODE_EXECUTABLE", None)
+            logger.warning("canopy_acp: %s", cli["detail"])
         self.proc: subprocess.Popen | None = None
         self.conn: AcpConnection | None = None
         self._on_update = on_update

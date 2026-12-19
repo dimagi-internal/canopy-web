@@ -428,8 +428,16 @@ ensure_claude_current() {
     return 0
   fi
   command -v npm >/dev/null 2>&1 || { warn "npm not on PATH — cannot update Claude Code"; return 0; }
-  local latest have
-  latest="$(npm view @anthropic-ai/claude-code version 2>/dev/null || true)"
+  local latest have hold
+  # A hold (versions.json `claude_code.hold`) is how a bad Claude Code release is rolled
+  # back fleet-wide: every box installs exactly that one instead of the latest.
+  hold="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("claude_code", {}).get("hold") or "")' \
+    "$SCRIPT_DIR/../packaging/versions.json" 2>/dev/null || true)"
+  if [[ -n "$hold" ]]; then
+    latest="$hold"
+  else
+    latest="$(npm view @anthropic-ai/claude-code version 2>/dev/null || true)"
+  fi
   have="$(claude --version 2>/dev/null | awk '{print $1}')"
   if [[ -z "$latest" ]]; then
     warn "could not read the latest Claude Code version (registry unreachable?) — keeping ${have:-none}"

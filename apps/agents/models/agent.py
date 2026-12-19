@@ -144,6 +144,9 @@ class Agent(models.Model):
     clis = models.JSONField(default=clis_vocab.default_list, blank=True)
     # An optional model per CLI, e.g. {"codex": "gpt-6.1-sol"}; absent = the CLI's own default.
     cli_models = models.JSONField(default=dict, blank=True)
+    # Optional features per CLI (`harness.clis.FEATURES`), e.g. {"claude-code": ["artifacts"]};
+    # each claimed turn carries its CLI's list for the runner to turn on.
+    cli_features = models.JSONField(default=dict, blank=True)
     runtime_secrets = models.JSONField(
         default=list, blank=True,
         help_text="Secret-reference NAMES this agent needs (never values), e.g. "

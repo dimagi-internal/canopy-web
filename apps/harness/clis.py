@@ -42,6 +42,18 @@ DEFAULT: list[str] = [CLAUDE_CODE]
 #: The CLIs a conversation holding a host's sensitive data may run on. Only Claude
 #: Code has a zero-data-retention runner today (runner_requirements.SENSITIVE_DATA).
 SENSITIVE_CLIS = frozenset({CLAUDE_CODE})
+#: Optional CLI features an agent turns on per CLI (`Agent.cli_features`), sent with
+#: each claimed turn (`ClaimedTurnOut.cli_features`) for the runner to enable.
+#: `artifacts`: Claude Code's claude-artifacts tools (Slides, Design System, Docs…),
+#: which Claude Code leaves out of an Agent SDK session unless asked.
+FEATURES: dict[str, tuple[str, ...]] = {CLAUDE_CODE: ("artifacts",), CODEX: ()}
+CliFeature = Literal["artifacts"]
+
+
+def features_of(agent, cli: str | None) -> list[str]:
+    """The features `agent` turns on for `cli`, known ones only, in a stable order."""
+    named = set(((getattr(agent, "cli_features", None) or {}).get(cli or CLAUDE_CODE)) or [])
+    return [f for f in FEATURES.get(cli or CLAUDE_CODE, ()) if f in named]
 
 
 def label(cli: str) -> str:

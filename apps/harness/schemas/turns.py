@@ -444,6 +444,9 @@ class ClaimedTurnOut(TurnOut):
     # The model to start that CLI on, from the agent's `cli_models`; "" = the
     # CLI's own default.
     cli_model: str = ""
+    # The optional features to turn on in that CLI, from the agent's `cli_features`
+    # (`harness.clis.FEATURES`, e.g. "artifacts"); [] for a confined (caller's) turn.
+    cli_features: list[str] = []
     # The plugin command its prompt opens with, parsed once here so each turn
     # executor renders it in its own CLI's terms (Claude Code types `prompt` as
     # is); null for a prompt of plain words.

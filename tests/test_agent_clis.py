@@ -89,6 +89,34 @@ def test_admin_sets_clis_by_patch(world):
     assert agent.cli_models == {"codex": "gpt-6.1-sol"}
 
 
+def test_admin_turns_claude_artifacts_on_and_off(world):
+    owner, editor, _ws, agent = world
+    url = "/api/w/canopy/agents/echo/clis"
+    on = {"clis": ["claude-code"], "cli_features": {"claude-code": ["artifacts"]}}
+    assert _as(editor).patch(url, on, content_type="application/json").status_code == 403
+    r = _as(owner).patch(url, on, content_type="application/json")
+    assert r.status_code == 200, r.content
+    assert r.json()["cli_features"] == {"claude-code": ["artifacts"]}
+    assert _as(owner).get("/api/w/canopy/agents/echo/runtime").json()["cli_features"] == {
+        "claude-code": ["artifacts"]}
+    # Leaving it out keeps it; {} clears it.
+    assert _as(owner).patch(url, {"clis": ["claude-code"]}, content_type="application/json").status_code == 200
+    agent.refresh_from_db()
+    assert agent.cli_features == {"claude-code": ["artifacts"]}
+    assert _as(owner).patch(url, {"clis": ["claude-code"], "cli_features": {}},
+                            content_type="application/json").status_code == 200
+    agent.refresh_from_db()
+    assert agent.cli_features == {}
+
+
+def test_an_unknown_cli_feature_is_refused(world):
+    owner, *_ = world
+    r = _as(owner).patch("/api/w/canopy/agents/echo/clis",
+                         {"clis": ["claude-code"], "cli_features": {"claude-code": ["telepathy"]}},
+                         content_type="application/json")
+    assert r.status_code == 422
+
+
 # ---- runner credentials carry their CLI ----
 def _runner(owner):
     return Runner.objects.create(name="box", kind=Runner.CLOUD, owner=owner,

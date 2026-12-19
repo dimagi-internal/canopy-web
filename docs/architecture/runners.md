@@ -264,18 +264,27 @@ on PATH, `bootstrap_agents.sh` stops updating a Claude Code of its own, and the 
 `/opt/canopy-web` instead of keeping and fetching an updater clone of its own. The copies already in runners'
 homes are left where they are: removing them is the step after a box has run on the shared toolchain.
 
-### Claude artifacts in a turn (`RUNNER_CLAUDE_ARTIFACTS`)
+### The Claude Code a turn runs on
+
+Every ACP turn runs on the machine's own `claude`, never on the one the ACP adapter bundles (an adapter
+pins an Agent SDK that pins a Claude Code, so its bundled CLI is as old as the adapter pin).
+`canopy_acp.AcpAgent` sets `CLAUDE_CODE_EXECUTABLE` to it when it is at `CLAUDE_MIN_VERSION` or newer
+(`runner/packaging/versions.json` `claude_code.min_version`); below that, the turn falls back to the bundled
+CLI and the runner's `claude_cli` health check fails with the reason. A cloud box keeps its `claude` current on
+every runner start (bootstrap's `ensure_claude_current`, or `shared_env.py` on a shared toolchain); a laptop's
+updates itself. Versions, bumps and rollback: `docs/runbooks/upgrading-the-runner-stack.md`.
+
+### Claude artifacts in a turn (`Agent.cli_features`)
 
 Claude Code leaves its `claude-artifacts` MCP server (Slides, Design System, Docs and the other artifact
-types, made with its create_from_type tool) out of every Agent SDK session. box.env
-`RUNNER_CLAUDE_ARTIFACTS=<slug>,<slug>` (or `*`) turns it on for those agents' turns
-(`cloud_runner._artifact_env`): the turn gets `CLAUDE_CODE_ARTIFACT=1`, and `CLAUDE_CODE_EXECUTABLE` set to
-the box's own `claude`, because the artifacts server refuses the older CLI the ACP adapter bundles. A box
-whose `claude` is older than `CLAUDE_ARTIFACT_MIN_VERSION` gives no artifacts and logs why. Never for a
-confined (caller's) turn.
+types, made with its create_from_type tool) out of every Agent SDK session. An agent turns it on in canopy-web:
+`PATCH /api/w/<ws>/agents/<slug>/clis` with `"cli_features": {"claude-code": ["artifacts"]}` (its owner or an
+admin). Each claimed turn carries the list (`ClaimedTurnOut.cli_features`; empty for a confined turn), and the
+runner gives such a turn `CLAUDE_CODE_ARTIFACT=1` (`cloud_runner._artifact_env`) when its `claude` meets the
+minimum.
 
 The runner's setup-token is enough, but what it makes belongs to the claude.ai account that minted that
-token: private to it, and shared by every opted-in agent on the box. To make one in a person's own account,
+token: private to it, and shared by every agent that turns this on. To make one in a person's own account,
 or to see a Design System shared with them, the turn has to run on that person's claude.ai login.
 
 ## Opted-in projects (`ProjectOptIn`)
