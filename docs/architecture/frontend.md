@@ -52,6 +52,11 @@ Dense app tables are written with `<Th>`, `<Td>` and `<Tr>` from `frontend/src/c
 - A row-dependent class (a status colour, `opacity-60`, a selected background) goes in `className` and is appended after the convention's classes. Semantic tokens only.
 - `frontend/src/dataTableConvention.test.ts` fails on a raw `<th>`/`<td>`/`<tr>` whose `className` carries anything those props own, on any hand-written `<th>`, and on a raw `<td>`/`<tr>` with a computed `className` beyond the counts in `NOT_YET_MIGRATED` / `COMPUTED_CLASS`, which can only shrink. A genuinely different cell (its own padding, a one-off width) keeps its extra classes in `className` on a `Td`. A pattern that repeats across files gets a prop, not a copy. The `canopy-ui` `Table` primitives are a separate, card-bordered style and are not used here.
 
+## Session filters
+
+- **One filter for session lists:** `frontend/src/components/sessions/SessionFilterBar.tsx` (search + one Filters menu: agents & repos, runners, approval mode, started by me) over the `IdeFilters` model and `matches` in `frontend/src/pages/ide/ideTree.ts`. /ide and the supervisor Feed both render it; a surface adds its own items through `extra` (the Feed's "Show auto sessions"), never a second filter UI.
+- Each surface keeps its own saved filters (`useStoredFilters`, or /ide's `useIdePrefs`); a facet added later must default to "show" so a saved filter never hides new rows.
+
 ## Modals
 
 An overlay on a scrim is the shared `Dialog` / `DialogContent` / `DialogTitle` from `canopy-ui/ui` (`frontend/packages/canopy-ui/src/ui/dialog.tsx`): it owns the focus trap, Escape, the scrim click, the built-in close button and `role="dialog"` with the title as its label. Size and surface go in `className` on `DialogContent` (`block w-[calc(100%-2rem)] max-w-lg bg-card p-4`; it is a grid with `p-6` by default). Base UI does not set `aria-modal`, and `pages/work/TriagePage.tsx` and `components/work/KeyboardHelp.tsx` look for `[aria-modal="true"]` to know another dialog owns the keyboard, so pass `aria-modal="true"` to `DialogContent`. A dialog that is mounted only while shown uses `<Dialog open onOpenChange={(o) => { if (!o) onClose() }}>`. A test that presses Escape fires it on the dialog (`fireEvent.keyDown(dialog, …)`), not on `window`.

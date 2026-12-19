@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatSession } from '@/api/chat'
 import { makeSession } from '@/testing/factories'
-import { feedSessions, feedSources, parkedByRunner } from './feedRules'
+import { feedSessions, parkedByRunner } from './feedRules'
 
 const s = (id: string, fields: Partial<ChatSession> = {}): ChatSession =>
   makeSession({
@@ -42,20 +42,6 @@ describe('feedSessions', () => {
     expect(feedSessions(rows).feed.map((x) => x.id)).toEqual(['chat'])
     expect(feedSessions(rows).auto).toBe(1)
     expect(feedSessions(rows, { showAuto: true }).feed.map((x) => x.id)).toEqual(['chat', 'cron'])
-  })
-})
-
-describe('feedSources', () => {
-  it('groups by agent, or by project for an agentless chat, busiest first', () => {
-    const src = feedSources([
-      s('a', { agent_slug: 'hal' }),
-      s('b', { agent_slug: null, project: 'canopy-web' }),
-      s('c', { agent_slug: 'hal' }),
-    ])
-    expect(src.map((x) => [x.key, x.count])).toEqual([
-      ['agent:hal', 2],
-      ['project:canopy-web', 1],
-    ])
   })
 })
 

@@ -118,7 +118,7 @@ describe('NewChatMenu agent CLI choice', () => {
 })
 
 describe('NewChatMenu says what Auto does', () => {
-  it('shows where the chat would go with Auto, and drops it once a runner is picked', async () => {
+  it('says where Auto would go as the picker hover hint (no line of text), and drops it once a runner is picked', async () => {
     getAgentPinnableRunners.mockResolvedValueOnce([
       { runner_id: 'r1', runner_name: 'jj-mbp', kind: 'emdash', online: true, ready: true, rank: null },
     ] as never)
@@ -127,11 +127,12 @@ describe('NewChatMenu says what Auto does', () => {
                    title="New chat" onError={vi.fn()} onCreated={vi.fn()} />,
     )
     await openMenu(screen.getByLabelText('New chat'))
-    expect((await screen.findByTestId('run-on-auto')).textContent).toBe('Auto: Goes to cloud-2, from ACE\'s runner order')
-    const select = screen.getByTestId('run-on-select') as HTMLSelectElement
+    const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
+    await waitFor(() => expect(select.title).toBe('Auto: Goes to cloud-2, from ACE\'s runner order'))
+    expect(screen.queryByText(/Goes to cloud-2/)).toBeNull()
     await waitFor(() => expect(select.options.length).toBe(2))
     fireEvent.change(select, { target: { value: 'r1' } })
-    expect(screen.queryByTestId('run-on-auto')).toBeNull()
+    expect(select.title).toBe('')
   })
 })
 

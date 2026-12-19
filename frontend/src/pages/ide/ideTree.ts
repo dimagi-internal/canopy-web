@@ -69,12 +69,17 @@ export const IDE_STATES: readonly IdeState[] = ['running', 'input', 'held', 'idl
  *  (a session started by hand in emdash has no canopy turn behind it). */
 export type IdeMode = 'manual' | 'auto' | 'none'
 
+/** Approval mode in the vocabulary's words (`docs/ui-vocabulary.md`); `none` = no run claimed yet. */
+export const MODE_LABEL: Record<IdeMode, string> = { manual: 'asks first', auto: 'acts on its own', none: 'no run yet' }
+
 /** The key unbound (web) sessions file under in the runner filter. */
 export const NO_RUNNER = 'none'
 
 export type IdeFilters = {
   /** Runner ids switched OFF (an id absent here is shown, so a new runner appears). */
   hiddenRunners: string[]
+  /** Agents and agentless repos switched OFF (`sourceKey`), the same way. */
+  hiddenSources: string[]
   states: Record<IdeState, boolean>
   modes: Record<IdeMode, boolean>
   archived: boolean
@@ -85,6 +90,7 @@ export type IdeFilters = {
 
 export const DEFAULT_FILTERS: IdeFilters = {
   hiddenRunners: [],
+  hiddenSources: [],
   states: { running: true, input: true, held: true, idle: true },
   modes: { manual: true, auto: true, none: true },
   archived: false,
@@ -105,6 +111,12 @@ export function sessionMode(s: IdeSession): IdeMode {
 
 export function runnerKey(s: IdeSession): string {
   return s.runner_id || NO_RUNNER
+}
+
+/** Which agent — or, for an agentless chat, which repo — a session is: the
+ *  "Agents & repos" filter's key, on /ide and the supervisor feed alike. */
+export function sourceKey(s: Pick<IdeSession, 'agent_slug' | 'project' | 'emdash_project'>): string {
+  return s.agent_slug ? `agent:${s.agent_slug}` : `project:${s.project || s.emdash_project || ''}`
 }
 
 /** The folder a session sits in: the emdash project its worktree lives under.
@@ -158,6 +170,8 @@ export function matches(s: IdeSession, f: IdeFilters, me?: string | null): boole
   if (!f.archived && s.status === 'archived') return false
   if (f.mineOnly && !isMine(s, me)) return false
   if (f.hiddenRunners.includes(runnerKey(s))) return false
+  // `?.`: a filter built before this facet existed has no list.
+  if (f.hiddenSources?.includes(sourceKey(s))) return false
   // Only an explicit `false` hides a state, so a filter saved before a state
   // existed still shows it.
   if (f.states[sessionState(s)] === false) return false
