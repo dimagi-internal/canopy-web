@@ -12,13 +12,13 @@ const WEEKS = [
 ]
 
 const measure = (key: string, label: string, values: (number | null)[], over = {}) => ({
-  key, label, values, unit: 'count' as const, better: 'up' as const, help: `${label}.`, ...over,
+  key, label, values, unit: 'count' as const, better: 'up' as const, help: `${label}.`, headline: false, href: '', ...over,
 })
 
 const ORG: PulseLensOut = {
   key: 'org', label: 'Adoption', question: 'Is it spreading and sticking — and what got done?',
-  measures: [measure('people_regular', 'People on 3+ days', [4, 6, 2]),
-    measure('failed_pct', 'Turns that failed', [5, 3.5, 1], { unit: 'percent', better: 'down' })],
+  measures: [measure('people_regular', 'People on 3+ days', [4, 6, 2], { headline: true, href: 'settings/members' }),
+    measure('failed_pct', 'Runs that failed', [5, 3.5, 1], { unit: 'percent', better: 'down' })],
 }
 const YOU: PulseLensOut = {
   key: 'you', label: 'You', question: 'Is it doing more for you?',
@@ -55,6 +55,15 @@ describe('the pulse page', () => {
     expect(within(failed).getByText('−1.5 pts').className).toContain('text-success')   // fewer failures is good
     expect(screen.getAllByText('so far').length).toBeGreaterThan(0)
     expect(screen.queryByTestId('pulse-agents')).toBeNull()
+  })
+
+  it('leads with what moved most, linked to where to look into it', async () => {
+    renderPage()
+    const moved = await screen.findByTestId('pulse-moved')
+    const better = within(moved).getByText('People on 3+ days')
+    expect(better.closest('a')?.getAttribute('href')).toBe('/w/dimagi/settings/members')
+    expect(within(moved).getByText('+2')).toBeTruthy()
+    expect(within(moved).getByText('Runs that failed')).toBeTruthy()
   })
 
   it('reads again for another range', async () => {

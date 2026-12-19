@@ -29,6 +29,7 @@ def _lenses(lenses, counts: dict[str, Counts], shown: list[Week], earlier: Count
     keys = [w.key for w in shown]
     return [{"key": lens.key, "label": lens.label, "question": lens.question,
              "measures": [{"key": m.key, "label": m.label, "unit": m.unit, "better": m.better, "help": m.help,
+                           "headline": m.headline, "href": m.href,
                            "values": measures.series(m, counts, keys, earlier)} for m in measures.of_lens(lens)]}
             for lens in lenses]
 

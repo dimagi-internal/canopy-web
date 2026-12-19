@@ -13,6 +13,11 @@ analytics fact log alone (`apps/pulse/counts.py::count`).** A screen draws the m
 never names one itself; a new measure is one entry there, and a new fact it needs is a kind in `activity.KINDS`
 emitted at its one source (`docs/architecture/analytics.md`).
 
+A measure also says whether its lens leads with it (`headline`: three per lens, never activity, which is neither
+good nor bad) and where to look into it (`href`, a page under the workspace). The page opens with what moved
+most between the last two whole weeks (`frontend/src/pages/pulse/pulseMath.ts::movers`): good news and bad apart,
+activity never, and a count only when it moved by a fifth as well as by a floor, so noise is not news.
+
 ## Lenses and tiers
 
 | Lens | Question | Who sees it | Over which workspaces |

@@ -50,6 +50,10 @@ class Measure:
     better: str
     help: str
     value: Callable[[Counts, Counts | None], float | int | None]
+    #: One of the few a lens leads with: chosen for what it says about value, never activity.
+    headline: bool = False
+    #: Where to look into it, relative to the workspace (`/w/<ws>/<href>`); "" when no page says more.
+    href: str = ""
 
 
 def _pct(n: int, d: int) -> float | None:
@@ -68,57 +72,61 @@ MEASURES: tuple[Measure, ...] = (
     # ---- adoption: is it spreading and sticking, and what got done -----------------------------------
     Measure("people_regular", ORG, f"People on {REGULAR_DAYS}+ days", COUNT, UP,
             f"People who used it on {REGULAR_DAYS} or more days of the week: a habit, not a visit.",
-            lambda c, p: sum(1 for d in c.people_days.values() if d >= REGULAR_DAYS)),
+            lambda c, p: sum(1 for d in c.people_days.values() if d >= REGULAR_DAYS),
+            headline=True, href="settings/members"),
     Measure("people_active", ORG, "People active", COUNT, UP,
             "People who did anything here this week: a chat, a message, a task, a setting.",
-            lambda c, p: len(c.people_days)),
+            lambda c, p: len(c.people_days), href="settings/members"),
     Measure("people_returning", ORG, "Came back", COUNT, UP,
-            "People active this week who were also active the week before.", _returning),
+            "People active this week who were also active the week before.", _returning, headline=True),
     Measure("people_new", ORG, "New people", COUNT, UP,
-            "People whose first activity here was this week.", lambda c, p: len(c.first_seen)),
+            "People whose first activity here was this week.", lambda c, p: len(c.first_seen),
+            href="settings/members"),
     Measure("agents_shared", ORG, "Agents used by 2+ people", COUNT, UP,
             "Agents more than one person worked with: shared tools, not one person's assistant.",
-            lambda c, p: sum(1 for n in c.agent_people.values() if n >= 2)),
+            lambda c, p: sum(1 for n in c.agent_people.values() if n >= 2), href="agents"),
     Measure("tasks_done", ORG, "Tasks done", COUNT, UP,
-            "Board tasks finished this week, by agents and people.", lambda c, p: c.tasks_done),
+            "Board tasks finished this week, by agents and people.", lambda c, p: c.tasks_done,
+            headline=True, href="tasks"),
     Measure("failed_pct", ORG, "Runs that failed", PERCENT, DOWN,
             "Share of finished agent runs that failed or were lost (a stopped run is not a failure).",
-            lambda c, p: _pct(c.turns_failed, c.turns_done + c.turns_failed)),
+            lambda c, p: _pct(c.turns_failed, c.turns_done + c.turns_failed), href="analytics"),
     # ---- platform: reliability, autonomy, and the learning loop ---------------------------------------
     Measure("runs", BUILDER, "Runs", COUNT, NEUTRAL,
             "Agent runs started. Activity, not value: read it beside what finished and what failed.",
-            lambda c, p: c.turns),
+            lambda c, p: c.turns, href="analytics"),
     Measure("runs_failed", BUILDER, "Runs failed or lost", COUNT, DOWN,
-            "Finished runs that failed or were lost.", lambda c, p: c.turns_failed),
+            "Finished runs that failed or were lost.", lambda c, p: c.turns_failed,
+            headline=True, href="analytics"),
     Measure("unattended_pct", BUILDER, "Runs no person started", PERCENT, UP,
             "Share of runs a schedule, trigger or another agent started: work that happens without asking.",
-            lambda c, p: _pct(c.turns_unattended, c.turns)),
+            lambda c, p: _pct(c.turns_unattended, c.turns), headline=True, href="schedules"),
     Measure("findings_raised", BUILDER, "Findings raised", COUNT, NEUTRAL,
             "New findings from Learning: problems its learners saw in the sessions they read.",
-            lambda c, p: c.findings_raised),
+            lambda c, p: c.findings_raised, href="brain"),
     Measure("findings_decided", BUILDER, "Findings decided", COUNT, UP,
             "Findings accepted, dismissed or done for the first time. "
             "Raised without decided is a loop left open.",
-            lambda c, p: c.findings_decided),
+            lambda c, p: c.findings_decided, headline=True, href="brain"),
     Measure("decision_days", BUILDER, "Days to decide a finding", DAYS, DOWN,
             "Median days from a finding being raised to its first decision, over the ones decided this week.",
-            lambda c, p: statistics.median(c.decision_days) if c.decision_days else None),
+            lambda c, p: statistics.median(c.decision_days) if c.decision_days else None, href="brain"),
     Measure("findings_came_back", BUILDER, "Findings that came back", COUNT, DOWN,
             "Findings raised again after they were marked done: fixes that did not hold.",
-            lambda c, p: c.findings_came_back),
+            lambda c, p: c.findings_came_back, href="brain"),
     Measure("top_person_pct", BUILDER, "Busiest person's share", PERCENT, DOWN,
             "Share of person-started runs that came from the single busiest person: how much it rests on one person.",
-            lambda c, p: _top_share(c)),
+            lambda c, p: _top_share(c), href="analytics"),
     # ---- you: what it did for the person looking -------------------------------------------------------
     Measure("you_messages", YOU, "Messages you sent", COUNT, NEUTRAL,
-            "Your messages to agents: your effort.", lambda c, p: c.messages),
+            "Your messages to agents: your effort.", lambda c, p: c.messages, href="sessions"),
     Measure("you_runs_done", YOU, "Runs finished for you", COUNT, UP,
-            "Agent runs you started that finished.", lambda c, p: c.turns_done),
+            "Agent runs you started that finished.", lambda c, p: c.turns_done, headline=True, href="sessions"),
     Measure("you_leverage", YOU, "Finished runs per message", RATIO, UP,
             "Work that finished for each message you sent.",
-            lambda c, p: round(c.turns_done / c.messages, 1) if c.messages else None),
+            lambda c, p: round(c.turns_done / c.messages, 1) if c.messages else None, headline=True),
     Measure("you_tasks_done", YOU, "Tasks you closed", COUNT, UP,
-            "Board tasks you marked done.", lambda c, p: c.tasks_done),
+            "Board tasks you marked done.", lambda c, p: c.tasks_done, headline=True, href="tasks"),
 )
 
 BY_KEY = {m.key: m for m in MEASURES}

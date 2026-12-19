@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { changeTone, formatChange, formatValue, headline, headlineIndex, weekLabel } from './pulseMath'
+import { changeTone, formatChange, formatValue, headline, headlineIndex, movers, weekLabel } from './pulseMath'
 
 const week = (start: string, partial = false) => ({ start, end: start, partial })
 
@@ -39,5 +39,24 @@ describe('pulse arithmetic', () => {
   it('names a week by its Monday and Sunday', () => {
     expect(weekLabel(week('2026-12-07'))).toMatch(/7.*13/)
     expect(weekLabel(week('2026-11-30'))).toMatch(/30.*6/)
+  })
+})
+
+describe('what moved', () => {
+  const weeks = [week('2026-11-30'), week('2026-12-07'), week('2026-12-14', true)]
+  const m = (key: string, values: (number | null)[], better: 'up' | 'down' | '' = 'up', unit: 'count' | 'percent' = 'count') =>
+    ({ key, label: key, unit, better, help: '.', headline: false, href: 'brain', values })
+
+  it('names the biggest moves of the last whole week, good and bad apart, and ignores activity and noise', () => {
+    const { better, worse } = movers([{ key: 'org', measures: [
+      m('came_back', [19, 32, 0]),                 // +13 of 19: big and good
+      m('new_people', [12, 1, 9]),                 // −11 of 12: big and bad (the partial week is ignored)
+      m('runs', [1000, 1500, 0], ''),              // activity: never a mover
+      m('active', [200, 202, 0]),                  // +2 of 200: noise
+      m('failed', [2.8, 4.9, 0], 'down', 'percent'),  // +2.1 pts of failure: bad
+    ] }], weeks)
+    expect(better.map((x) => x.key)).toEqual(['came_back'])
+    expect(worse.map((x) => x.key)).toEqual(['new_people', 'failed'])
+    expect(worse[0]).toMatchObject({ value: 1, delta: -11, tone: 'destructive', href: 'brain' })
   })
 })

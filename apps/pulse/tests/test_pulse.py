@@ -238,6 +238,10 @@ def test_every_measure_is_in_a_lens_and_says_which_way_is_better():
         assert m.unit in (measures.COUNT, measures.PERCENT, measures.DAYS, measures.RATIO)
         assert m.better in (measures.UP, measures.DOWN, measures.NEUTRAL)
         assert m.help.endswith(".") and m.label
+    for lens in measures.LENSES:
+        heads = [m for m in measures.of_lens(lens) if m.headline]
+        assert len(heads) == 3, lens.key                    # each lens leads with three, chosen
+        assert all(m.better for m in heads), lens.key       # never with activity, which is neither good nor bad
 
 
 def test_the_backfill_seeds_tasks_done_once_alongside_the_live_facts(org):
