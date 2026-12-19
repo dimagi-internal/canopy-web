@@ -1,4 +1,5 @@
 import type { ChatSession } from '@/api/chat'
+import { collapsedWhere } from '@/pages/ide/ideTree'
 
 /**
  * The supervisor feed: sessions waiting on the person, NEWEST first — the
@@ -40,6 +41,42 @@ export function feedSessions(
     parked: sessions.filter((s) => s.feed_status === 'parked').length,
     auto: sessions.filter((s) => s.feed_status === 'auto').length,
   }
+}
+
+/**
+ * The feed's cards: one per conversation, not one per session. A `managed` child
+ * (an agent dispatched it and drives it to done, `SessionOut.ownership`) is folded
+ * under its parent's card by the /ide tree's own rule (`collapsedWhere`): it has no
+ * card of its own while its parent is one the viewer has and would show (`shown`,
+ * the feed's filters). The parent's card then shows even when the parent itself
+ * is not waiting, because it is where the child is found and opened. A managed
+ * child whose parent the viewer cannot read, or has filtered out, keeps its own
+ * card, so a waiting session never disappears.
+ *
+ * `all`: every session the viewer has (where parents are looked up); `feed`: the
+ * ones on the feed. `hosting`: card id → the waiting children folded into it.
+ * Newest first, by the latest activity of the card or anything folded into it.
+ */
+export function feedCards(
+  all: readonly ChatSession[],
+  feed: readonly ChatSession[],
+  shown: (s: ChatSession) => boolean,
+): { cards: ChatSession[]; hosting: Map<string, ChatSession[]> } {
+  const byId = new Map(all.map((s) => [s.id, s] as const))
+  const collapsed = collapsedWhere(all, shown)
+  const cards = new Map<string, ChatSession>()
+  const hosting = new Map<string, ChatSession[]>()
+  const latest = new Map<string, number>()
+  const at = (s: ChatSession) => Date.parse(s.last_activity_at) || 0
+  for (const s of feed) {
+    // One hop: `collapsedWhere` folds a child only into a parent with a row of its own.
+    const host = (collapsed.has(s.id) && s.parent_session_id && byId.get(s.parent_session_id)) || s
+    cards.set(host.id, host)
+    if (host !== s) hosting.set(host.id, [...(hosting.get(host.id) ?? []), s])
+    latest.set(host.id, Math.max(latest.get(host.id) ?? at(host), at(s)))
+  }
+  const order = (c: ChatSession) => latest.get(c.id) ?? 0
+  return { cards: [...cards.values()].sort((a, b) => order(b) - order(a)), hosting }
 }
 
 // The feed is per PERSON, across every workspace they are in — so it has to stay

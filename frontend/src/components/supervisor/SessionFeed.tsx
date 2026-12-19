@@ -15,10 +15,13 @@ import { DropdownMenuCheckboxItem, DropdownMenuSeparator } from 'canopy-ui/ui'
 import { useAuth } from '@/auth/AuthProvider'
 import { SessionFilterBar, sourceChips } from '@/components/sessions/SessionFilterBar'
 import { useStoredFilters } from '@/components/sessions/useStoredFilters'
-import { matches } from '@/pages/ide/ideTree'
+import { childLinks, linkKind, matches } from '@/pages/ide/ideTree'
 import { runnerChips } from '@/pages/ide/runnerChips'
+import { StateDot } from '@/components/sessions/StateDot'
+import { sessionDisplay } from '@/components/sessions/sessionDisplay'
+import { statusWord } from '@/lib/statusWords'
 import {
-  COMPACT_ABOVE, feedSessions, parkedByRunner,
+  COMPACT_ABOVE, feedCards, feedSessions, parkedByRunner,
   type ParkedGroup, type ParkedRunnerInfo,
 } from './feedRules'
 import { runnerHref, scopedPath } from '../../lib/scopedLinks'
@@ -169,7 +172,13 @@ export function SessionFeed({
   const runnerRows = runnerChips([], pending, false)
   const visible = pending.filter((s) => matches(s, filters, me))
   const filteredOut = pending.length - visible.length
-  const compact = visible.length > COMPACT_ABOVE
+  // One card per conversation: a managed child folds under its parent's card,
+  // listed there with the parent's other started sessions — /ide's rule and links.
+  const shown = (s: ChatSession) => matches(s, filters, me)
+  const { cards } = feedCards(unhandled, visible, shown)
+  const links = childLinks(unhandled, filters)
+  const onFeed = new Set(visible.map((s) => s.id))
+  const compact = cards.length > COMPACT_ABOVE
   // Name the workspace only when the feed spans several — one person's feed
   // crosses every workspace they are in, and then "which one" matters.
   const multiWorkspace = new Set(pending.map((s) => s.workspace)).size > 1
@@ -214,7 +223,7 @@ export function SessionFeed({
       )}
       {newChatError && <p className="text-[12px] text-destructive">{newChatError}</p>}
       {parkedGroups.length > 0 && <ParkedBanner groups={parkedGroups} />}
-      {visible.length === 0 ? (
+      {cards.length === 0 ? (
         <div className="rounded-lg border border-border bg-card p-4 text-center" data-testid="feed-empty">
           <p className="text-sm font-medium text-foreground">You're all caught up</p>
           <p className="mt-1 text-[12px] text-muted-foreground">
@@ -226,10 +235,13 @@ export function SessionFeed({
           </p>
         </div>
       ) : (
-        visible.map((s) => (
+        cards.map((s) => (
           <FeedCard
             key={s.id}
             session={s}
+            onFeed={onFeed.has(s.id)}
+            links={links.get(s.id) ?? []}
+            waiting={onFeed}
             source={sourceLabel(s)}
             sourceKind={s.agent_slug ? 'agent' : 'project'}
             workspace={multiWorkspace ? s.workspace : null}
@@ -295,8 +307,67 @@ function ParkedBanner({ groups }: { groups: ParkedGroup[] }): JSX.Element {
   )
 }
 
+/** The card's state chip: what is waiting on you, or, on a card shown only because
+ *  a session started from it is (`feedCards`), its own state in the shared words. */
+function StateChip({ s, onFeed }: { s: ChatSession; onFeed: boolean }): JSX.Element {
+  if (s.waiting_on_you) return <span className={`${CHIP} shrink-0 bg-warning/15 text-warning`}>needs an answer</span>
+  if (onFeed) return <span className={`${CHIP} shrink-0 bg-success/15 text-success`}>turn done</span>
+  return (
+    <span className={`${CHIP} shrink-0 bg-muted text-muted-foreground`}>
+      {statusWord('session', sessionDisplay(s).label).label}
+    </span>
+  )
+}
+
+/** The sessions started from this one, as /ide links them under its row
+ *  (`childLinks`): a managed child has no card of its own while this card is up,
+ *  so this is where it is seen and opened. One waiting on you says so. */
+function StartedFrom({
+  parent,
+  links,
+  waiting,
+}: {
+  parent: ChatSession
+  links: ChatSession[]
+  waiting: ReadonlySet<string>
+}): JSX.Element {
+  return (
+    <ul className="mt-2 flex flex-col gap-0.5 border-l border-border pl-2" data-testid={`feed-links-${parent.id}`}>
+      {links.map((k) => {
+        const display = sessionDisplay(k)
+        return (
+          <li key={k.id}>
+            <Link
+              to={scopedPath(k.workspace, `/sessions/${k.id}`)}
+              data-testid={`feed-link-${parent.id}-${k.id}`}
+              title={`${linkKind(k) === 'fork' ? 'Forked' : 'Started'} from this session${
+                k.ownership === 'managed' && k.owner_agent_slug ? ` · ${k.owner_agent_slug} drives it` : ''
+              } · opens it`}
+              className="flex min-h-9 items-center gap-2 rounded px-1 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground md:min-h-0 md:py-0.5"
+            >
+              <StateDot tone={display.tone} />
+              <span className="min-w-0 flex-1 truncate">
+                ↳ {linkKind(k) === 'fork' && <span className="text-muted-foreground/80">fork · </span>}
+                <SessionTitle s={k} />
+              </span>
+              {waiting.has(k.id) ? (
+                <StateChip s={k} onFeed />
+              ) : (
+                <span className="shrink-0 text-[11px]">{statusWord('session', display.label).label}</span>
+              )}
+            </Link>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 function FeedCard({
   session: s,
+  onFeed,
+  links,
+  waiting,
   source,
   sourceKind,
   workspace,
@@ -309,6 +380,12 @@ function FeedCard({
   onClosed,
 }: {
   session: ChatSession
+  /** It is waiting on you itself; false when it is up only for a child folded into it. */
+  onFeed: boolean
+  /** The sessions started from it (`childLinks`). */
+  links: ChatSession[]
+  /** Every session on the feed, so a child that is waiting is marked as such. */
+  waiting: ReadonlySet<string>
   /** The agent's name, or for an agentless chat its project. */
   source: string
   sourceKind: 'agent' | 'project'
@@ -418,11 +495,7 @@ function FeedCard({
             </span>
             <TurnModeBadge mode={s.turn_mode} testId={`feed-mode-${s.id}`} />
           </div>
-          {s.waiting_on_you ? (
-            <span className={`${CHIP} shrink-0 bg-warning/15 text-warning`}>needs an answer</span>
-          ) : (
-            <span className={`${CHIP} shrink-0 bg-success/15 text-success`}>turn done</span>
-          )}
+          <StateChip s={s} onFeed={onFeed} />
         </div>
         <Link
           to={chatHref}
@@ -477,6 +550,7 @@ function FeedCard({
             </Link>
           </p>
         )}
+        {links.length > 0 && <StartedFrom parent={s} links={links} waiting={waiting} />}
       </div>
 
       <div className="flex flex-col gap-2 p-3">
