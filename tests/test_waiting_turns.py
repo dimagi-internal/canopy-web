@@ -167,3 +167,42 @@ def test_a_runner_mid_restart_says_so_rather_than_sounding_stuck(fleet):
     assert "cloud-1 is installing updated tools" in why
     assert "takes new turns as soon as that finishes" in why
     assert "asleep" not in why
+
+
+def test_a_box_stuck_setting_up_without_a_login_does_not_promise_to_finish(fleet):
+    """19 Dec 2026: a fleet box sat "setting up for the first time" for 15h with no
+    Claude login, and the stuck notice told the sender it would take the work "as soon
+    as that finishes"."""
+    cloud = fleet["cloud"]
+    cloud.last_claim_poll_at = None
+    cloud.health = {"setting_up": "setting up for the first time"}
+    cloud.ready = False
+    cloud.ready_note = "needs a Claude sign-in: no long-lived token"
+    cloud.save()
+    why = waiting.explain(_queued(fleet["agent"]))
+    assert "cannot finish on its own: needs a Claude sign-in" in why
+    assert "as soon as that finishes" not in why
+
+
+def test_parked_runners_say_why_and_when_they_resume(fleet):
+    cloud = fleet["cloud"]
+    until = timezone.now() + dt.timedelta(days=2)
+    cloud.paused = True
+    cloud.paused_note = "[box] no working Claude credential — token:a: at its usage cap"
+    cloud.unpause_at = until
+    cloud.save()
+    why = waiting.explain(_queued(fleet["agent"]))
+    assert "Every runner that could take it is paused" in why
+    assert "no working Claude credential" in why
+    assert "[box]" not in why
+    assert f"resumes on its own at {until:%a %d %b %H:%M} UTC" in why
+
+
+def test_parked_runners_with_no_scheduled_resume_say_a_person_must_unpause(fleet):
+    cloud = fleet["cloud"]
+    cloud.paused = True
+    cloud.paused_note = "maintenance"
+    cloud.save()
+    why = waiting.explain(_queued(fleet["agent"]))
+    assert ": maintenance." in why
+    assert "a person has to unpause one" in why
