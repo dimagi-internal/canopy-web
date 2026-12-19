@@ -717,6 +717,56 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/connections/{connection_id}/grants/{agent}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /**
+         * Take an agent off a connection lent to it
+         * @description Stop lending a connection to `agent`, at once: canopy-web hands it to that agent no more, and its
+         *     machines are taken out of the stored sign-in. No passkey: canopy-web may always give less than the signed
+         *     statement allows, and that statement may still name the agent until the owner next shares; a share that
+         *     names it again is refused (409 `agent_removed`) unless it adds it again on purpose. The person whose
+         *     connection it is, or an admin of `agent`. 404 when it is not lent to `agent` or the viewer may not take it
+         *     off (one answer, so a team's agent is not confirmed); 409 `through_team` when it has it through a team the
+         *     connection is still shared with (take the team off); 409 `revoking` while it is being disconnected.
+         *     Recorded `grant_revoked`.
+         */
+        readonly delete: operations["remove_connection_grant"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/connections/{connection_id}/teams/{team}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /**
+         * Take a team off a connection shared with it
+         * @description Stop sharing a connection with `team`, at once: the team share goes, and so does every lend made through
+         *     it (its agents, and any that have left it since), as `DELETE …/grants/{agent}` does for one. No passkey.
+         *     Only someone in the team; 404 when it is not shared with `team` or the viewer is not in it (one answer, so a
+         *     team is not confirmed to outsiders); 409 `revoking`. Recorded `team_unshared` and `grant_revoked` per agent.
+         */
+        readonly delete: operations["remove_connection_team"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/connections/{connection_id}/server-use": {
         readonly parameters: {
             readonly query?: never;
@@ -26147,6 +26197,41 @@ export interface components {
              */
             readonly v3_why: string;
         };
+        /** ShareGrantOut */
+        readonly ShareGrantOut: {
+            /**
+             * Id
+             * @description The agent's id; empty for an agent in a team the viewer is not in.
+             */
+            readonly id: string;
+            /**
+             * Slug
+             * @description The agent's slug; empty for an agent in a team the viewer is not in.
+             */
+            readonly slug: string;
+            /**
+             * Name
+             * @description The agent's name; "an agent elsewhere" for one in a team the viewer is not in.
+             */
+            readonly name: string;
+            /**
+             * Via Team
+             * @description The slug of the team it is lent through; `elsewhere` for a team the viewer is not in; empty when it is lent on its own.
+             * @default
+             */
+            readonly via_team: string;
+            /**
+             * Tool Classes
+             * @description The MCP tool classes it is given.
+             */
+            readonly tool_classes?: readonly string[];
+            /**
+             * May Remove
+             * @description The viewer may take it off, with no passkey (`DELETE …/grants/{agent}`).
+             * @default false
+             */
+            readonly may_remove: boolean;
+        };
         /** ShareOwnerOut */
         readonly ShareOwnerOut: {
             /** User Id */
@@ -26329,6 +26414,22 @@ export interface components {
              * @description The teams the owner may share it with: those they are in that its app reaches.
              */
             readonly teams?: readonly components["schemas"]["ShareTeamOut"][];
+            /**
+             * Granted
+             * @description Each agent it is lent to now (not its owner agent), as the viewer may read it.
+             */
+            readonly granted?: readonly components["schemas"]["ShareGrantOut"][];
+            /**
+             * Teams Elsewhere
+             * @description How many teams it is shared with that the viewer is not in.
+             * @default 0
+             */
+            readonly teams_elsewhere: number;
+            /**
+             * Removed
+             * @description Ids of agents taken off it with no passkey. A share that names one again must list it in `add_agents`, or it is refused (409 `agent_removed`).
+             */
+            readonly removed?: readonly string[];
             /** @description canopy-web as a reader of this connection. */
             readonly server: components["schemas"]["ShareServerOut"];
             /**
@@ -26493,6 +26594,11 @@ export interface components {
              * @description Slugs of the teams it is shared with from now on (a team left out stops being shared with). The statement must list every agent of each that the signer administers. Omitted: the teams stay as they are and are not checked (a reconnect's automatic re-share).
              */
             readonly teams?: readonly string[] | null;
+            /**
+             * Add Agents
+             * @description Ids of the agents the owner is adding with this share. An agent taken off the connection (`removed` in the share state) is lent it again only when listed here.
+             */
+            readonly add_agents?: readonly string[];
         };
         /** ToolClassesIn */
         readonly ToolClassesIn: {
@@ -66644,6 +66750,52 @@ export interface operations {
                 readonly "application/json": components["schemas"]["ToolClassesIn"];
             };
         };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConnectionOut"];
+                };
+            };
+        };
+    };
+    readonly remove_connection_grant: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly connection_id: string;
+                readonly agent: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConnectionOut"];
+                };
+            };
+        };
+    };
+    readonly remove_connection_team: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly connection_id: string;
+                readonly team: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
         readonly responses: {
             /** @description OK */
             readonly 200: {

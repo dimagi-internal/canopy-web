@@ -101,7 +101,7 @@ describe('ConnectedPage, a person’s connection', () => {
     expect(await screen.findByText('Connected as jj@dimagi.com and stored in your vault. Nothing uses it yet.')).toBeTruthy()
     expect(href('Done')).toBe('/settings/connections')
     expect(href('Share it with agents or your computers')).toBe(
-      '/w/dimagi/connections/c1/share?return_to=%2Fsettings%2Fconnections',
+      '/w/dimagi/connections/c1?return_to=%2Fsettings%2Fconnections',
     )
     expect(screen.queryByText(/choose/i)).toBeNull()
     expect(screen.queryByRole('link', { name: 'Choose' })).toBeNull()
@@ -113,7 +113,7 @@ describe('ConnectedPage, a person’s connection', () => {
       'Connected as jj@dimagi.com and stored in your vault. Project screens and apps you use can use it now.',
     )).toBeTruthy()
     expect(href('Done')).toBe('/settings/connections')
-    expect(href('Share it with agents or your computers')).toContain('/connections/c1/share')
+    expect(href('Share it with agents or your computers')).toContain('/connections/c1?')
   })
 
   it('a person’s connection makes no prompt, even just after the sign-in', async () => {
@@ -127,7 +127,7 @@ describe('ConnectedPage, a person’s connection', () => {
     open(`${BACK}&agent=eva`)
     await screen.findByText(/Connected as/)
     expect(href('Share it with agents or your computers')).toBe(
-      '/w/dimagi/connections/c1/share?return_to=%2Fsettings%2Fconnections&agent=eva',
+      '/w/dimagi/connections/c1?return_to=%2Fsettings%2Fconnections&agent=eva',
     )
   })
 
@@ -154,7 +154,7 @@ describe('ConnectedPage, a person’s connection', () => {
     expect(await screen.findByText(
       "Connected as jj@dimagi.com. canopy-web can't be reached right now, so project screens and apps may not work for a moment.",
     )).toBeTruthy()
-    expect(href('Share it with agents or your computers')).toContain('/connections/c1/share')
+    expect(href('Share it with agents or your computers')).toContain('/connections/c1?')
     expect(href('Done')).toBe('/settings/connections')
   })
 
@@ -311,7 +311,7 @@ describe('ConnectedPage, an agent’s connection', () => {
     trustFor.mockResolvedValue(ASK_TRUST)
     arrive()
     expect(await screen.findByText(/It needs a decision from you first/)).toBeTruthy()
-    expect(href('Finish connecting Eva')).toBe('/w/dimagi/connections/c1/share?return_to=%2Fsettings%2Fconnections')
+    expect(href('Finish connecting Eva')).toBe('/w/dimagi/connections/c1?return_to=%2Fsettings%2Fconnections')
     expect(buildShare).not.toHaveBeenCalled()
     expect(putShare).not.toHaveBeenCalled()
   })
@@ -393,7 +393,7 @@ describe('ConnectedPage, an agent’s connection', () => {
     arrive()
     expect(await screen.findByText(/It needs a decision from you first/)).toBeTruthy()
     expect(buildShare).not.toHaveBeenCalled()
-    expect(href('Finish connecting Eva')).toContain('/connections/c1/share')
+    expect(href('Finish connecting Eva')).toContain('/connections/c1?')
   })
 
   it('project screens on but not nameable goes to Share, never turning them off silently', async () => {
@@ -493,7 +493,7 @@ describe('ConnectedPage, a person reconnecting', () => {
     expect(await screen.findByText(
       'Connected as jj@dimagi.com and stored in your vault. The agents or computers that used it need it shared again.',
     )).toBeTruthy()
-    expect(href('Share again')).toBe('/w/dimagi/connections/c1/share?return_to=%2Fsettings%2Fconnections')
+    expect(href('Share again')).toBe('/w/dimagi/connections/c1?return_to=%2Fsettings%2Fconnections')
     expect(href('Later')).toBe('/settings/connections')
     expect(screen.queryByRole('link', { name: 'Done' })).toBeNull()
   })

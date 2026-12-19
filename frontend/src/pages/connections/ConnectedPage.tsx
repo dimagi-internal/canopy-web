@@ -6,7 +6,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 import { Button } from 'canopy-ui/ui'
 import { ownerAgentMachines } from '@/vault/ownerShare'
 import { fingerprint } from '@/vault/zk'
-import { safeReturnTo } from './ShareConnectionPage'
+import { safeReturnTo } from './connectionWords'
 import { unfinished, useFinishAgentConnect, type Finish } from './useFinishAgentConnect'
 
 const NOT_YOURS = "This connection isn't yours to share."
@@ -64,7 +64,7 @@ export function computersLine(agent: string, names: string[]): string {
  * (`just_connected=1`, which the callback adds and this page strips, so a reload or a shared
  * link never prompts by itself) it finishes the connect with one passkey touch
  * (`useFinishAgentConnect`). Every way out that leaves it unfinished goes back to `return_to`,
- * where the agent's row says Not finished with a Finish link to the Share screen; the only other
+ * where the agent's row says Not finished with a Finish link to the connection's page; the only other
  * exit is that screen, for a decision only it can take.
  */
 export function ConnectedPage(): JSX.Element | null {
@@ -119,9 +119,9 @@ export function ConnectedPage(): JSX.Element | null {
     return () => window.removeEventListener('beforeunload', warn)
   }, [leaveWarns])
 
-  // Only ticks a box on Share the owner can see and untick; carried, never acted on here.
+  // Only offers that agent on the connection's page, where the owner shares with it; carried, never acted on here.
   const agentAsked = params.get('agent')
-  const share = `${scopedPath(workspace, `/connections/${id}/share`)}?${new URLSearchParams({
+  const share = `${scopedPath(workspace, `/connections/${id}`)}?${new URLSearchParams({
     return_to: returnTo, ...(agentAsked ? { agent: agentAsked } : {}),
   })}`
 

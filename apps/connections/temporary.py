@@ -1,6 +1,6 @@
 """Lending an account for a while: a grant that ends by itself, with no vault key and no passkey.
 
-A connect started with `temporary=1` needs no vault key and no passkey, and has no share screen: the
+A connect started with `temporary=1` needs no vault key and no passkey, and is never shared: the
 provider's consent screen is the person's yes. The token is kept encrypted with canopy-web's key
 (`TemporaryAccess`). It ends when the person ends it, which revokes it at the provider, or at the end
 it was given, when the sweep revokes and deletes it.

@@ -333,7 +333,7 @@ def test_connecting_the_same_account_again_replaces_the_envelope_and_unshares(wo
     assert _plain(again, world.ada_priv, world.ada)["statement_floor"] == 0
     assert (again.access_sealed, again.access_sig, again.access_expires_at) == ("", None, None)
     assert again.refresh_failed_at is None
-    # Its grants and statement stay: the share screen re-shares with version + 1.
+    # Its grants and statement stay: the connection's page re-shares with version + 1.
     assert list(again.grants.values_list("agent__slug", flat=True)) == ["echo"]
     assert again.statement_version == 3
 

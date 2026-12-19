@@ -45,9 +45,9 @@ names both keys by kid, so moving a connection onto them is the owner re-sharing
    default) is v1 only, exactly as before; one alone counts as unset. Check:
    `manage.py shell -c "from apps.connections import server_key_rsa as k; print(k.kid(k.RECIPIENT), k.kid(k.SIGNER))"`
    prints two kids, and a connection's share state carries `server.rsa`.
-3. **Owners re-share.** Each owner opens Share on a connection (or "Re-share to upgrade" in
-   Settings → Connections) and shares again: the new statement is v3 and names both kids, and the
-   envelopes are `zks3`. The share page says whether a share will be RSA-4096 and, if not, why. A
+3. **Owners re-share.** Each owner opens a connection's page (or "Re-share to upgrade" in
+   Settings → Connections) and presses "Share again with your passkey" under Details: the new
+   statement is v3 and names both kids, and the envelopes are `zks3`. The connection's page (under Details) says whether a share will be RSA-4096 and, if not, why. A
    connection nobody re-shares keeps working on the P-256 key. Watch the count go down:
    `manage.py crypto_coverage` → `connections.envelopes` (`v1` against `v3`) and
    `connections.writers`.

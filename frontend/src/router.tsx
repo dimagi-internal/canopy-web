@@ -50,7 +50,7 @@ import { RunnerInvitationApprovePage } from './pages/RunnerInvitationApprovePage
 import { RunnerFleetTreeApprovePage } from './pages/RunnerFleetTreeApprovePage'
 import { AllowAccessPage } from './pages/connections/AllowAccessPage'
 import { ConnectedPage } from './pages/connections/ConnectedPage'
-import { ShareConnectionPage } from './pages/connections/ShareConnectionPage'
+import { ConnectionPage, ShareConnectionRedirect } from './pages/connections/ConnectionPage'
 import { PagePermissionConfirmPage } from './pages/PagePermissionConfirmPage'
 import { SignOffPage } from './pages/SignOffPage'
 import { BetaRequestPage, BetaRequestsPage } from './pages/BetaRequestsPage'
@@ -401,7 +401,10 @@ export const routeTable: RouteObject[] = [
       { path: '/w/:workspace/timeline', element: <TimelinePage /> },
       // Where the OAuth callback lands: "Connected as …", then who may use it (one passkey touch).
       { path: '/w/:workspace/connections/:id/connected', element: <ConnectedPage /> },
-      { path: '/w/:workspace/connections/:id/share', element: <ShareConnectionPage /> },
+      // A connection's one page: who it is shared with, and what only a connection has.
+      { path: '/w/:workspace/connections/:id', element: <ConnectionPage /> },
+      // Its old sharing address, which emailed links still carry.
+      { path: '/w/:workspace/connections/:id/share', element: <ShareConnectionRedirect /> },
       // Allow your own Salesforce for your screens and apps here, for a length you choose.
       { path: '/w/:workspace/connections/:provider/allow', element: <AllowAccessPage /> },
       // The approve link up.sh prints for a new cloud box (one passkey touch).

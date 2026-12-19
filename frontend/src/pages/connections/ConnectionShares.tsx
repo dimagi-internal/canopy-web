@@ -1,0 +1,144 @@
+// Who a connection is shared with: the same "Shared with" section as a project's (`pages/work/ProjectShares.tsx`)
+// and an app's. It is read from the server, so nothing is unlocked to look. Remove and what each may do apply at
+// once with no passkey; adding a team or an agent asks for the passkey and shares at once
+// (docs/architecture/vault-connections.md § Sharing a connection).
+import type { JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
+import { setGrantTools, setTeamTools, type ShareStateOut } from '@/api/connections'
+import { Section } from '@/components/objectPage/settingsLayout'
+import { SharedWithList, type SharedWithRow } from '@/components/sharing/SharedWithList'
+import { ShareWithPicker, type ShareRecipient } from '@/components/sharing/ShareWithPicker'
+import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
+import type { ConnectionShare } from './useConnectionShare'
+
+const ELSEWHERE = 'elsewhere'
+
+/** Each row of who has it now, as the server says: its owner agent, the teams (with their agents), each agent
+ *  lent on its own. A team or agent the viewer is not in is "elsewhere", and cannot be changed here. */
+export function sharedRows(state: ShareStateOut, opts: {
+  tools?: (label: string, classes: readonly string[], change: (classes: string[]) => Promise<unknown>) => JSX.Element
+  letIn?: (team: string, count: number) => JSX.Element
+} = {}): SharedWithRow[] {
+  const administered = new Set(state.agents.map((a) => a.id))
+  const removed = new Set(state.removed ?? [])
+  const granted = state.granted ?? []
+  const nameOf = new Map([...state.agents.map((a) => [a.id, a.name] as const), ...granted.map((g) => [g.id, g.name] as const)])
+  const owner = state.owner_agent
+  return [
+    ...(owner ? [{ key: owner.id, kind: 'agent' as const, name: owner.name || owner.slug, note: 'its owner', fixed: true }] : []),
+    ...(state.teams ?? []).filter((t) => t.shared).map((t): SharedWithRow => {
+      const waiting = new Set(t.waiting ?? [])
+      return {
+        key: t.slug, kind: 'team', name: t.name,
+        note: waiting.size ? `${waiting.size} new ${waiting.size === 1 ? 'agent waits' : 'agents wait'} for your passkey` : undefined,
+        warn: waiting.size > 0,
+        control: (
+          <>
+            {waiting.size > 0 && opts.letIn?.(t.name, waiting.size)}
+            {opts.tools?.(t.name, t.tool_classes, (c) => setTeamTools(state.id, t.slug, c))}
+          </>
+        ),
+        members: [
+          ...t.agents.map((a) => ({
+            key: a.id, kind: 'agent' as const, name: a.name,
+            note: waiting.has(a.id) ? (removed.has(a.id) ? 'taken off before; joins when you let them in' : 'joins when you let them in') : undefined,
+            warn: waiting.has(a.id),
+          })),
+          ...(t.left ?? []).map((id) => ({
+            key: id, kind: 'agent' as const, name: nameOf.get(id) ?? 'An agent', note: 'left the team: no longer has it', warn: true })),
+        ],
+      }
+    }),
+    ...Array.from({ length: state.teams_elsewhere ?? 0 }, (_, i): SharedWithRow => ({
+      key: `${ELSEWHERE}-${i}`, kind: 'team', name: `a team ${ELSEWHERE}`, note: "you aren't in it", fixed: true })),
+    ...granted.filter((g) => !g.via_team).map((g, i): SharedWithRow => ({
+      key: g.id || `${ELSEWHERE}-agent-${i}`, kind: 'agent', name: g.name,
+      note: g.id && !administered.has(g.id) ? "you don't administer it" : undefined,
+      fixed: !g.may_remove,
+      control: g.id && administered.has(g.id) ? opts.tools?.(g.name, g.tool_classes ?? [], (c) => setGrantTools(state.id, g.slug, c)) : undefined,
+    })),
+  ]
+}
+
+/** What the picker offers: each team the owner may share it with that it is not shared with yet, and each agent
+ *  they may lend it to that has it neither on its own nor through a team. */
+export function shareChoices(state: ShareStateOut): ShareRecipient[] {
+  const owner = state.owner_agent?.id
+  const lent = new Set((state.granted ?? []).map((g) => g.id).filter(Boolean))
+  const viaTeams = new Set((state.teams ?? []).filter((t) => t.shared).flatMap((t) => t.agents.map((a) => a.id)))
+  return [
+    ...(state.teams ?? []).filter((t) => !t.shared).map((t) => ({
+      kind: 'team' as const, id: t.slug, name: t.name, group: 'Teams',
+      detail: t.agents.length ? t.agents.map((a) => a.name).join(', ') : 'no agents yet',
+    })),
+    ...state.agents.filter((a) => a.id !== owner && !lent.has(a.id) && !viaTeams.has(a.id))
+      .map((a) => ({ kind: 'agent' as const, id: a.id, name: a.name, group: 'Agents' })),
+  ]
+}
+
+export function ConnectionShares({ share, workspace }: { share: ConnectionShare; workspace: string }): JSX.Element | null {
+  const { state, busy } = share
+  if (!state) return null
+  const toolSelect = (label: string, classes: readonly string[], change: (classes: string[]) => Promise<unknown>) => {
+    const at = presetOf(classes)
+    return (
+      <select
+        aria-label={`What ${label} may do`}
+        className="rounded border border-border bg-background px-1 py-0.5 text-[12px]"
+        value={at}
+        disabled={busy}
+        onChange={(e) => void share.changeTools(() => change([...TOOL_PRESETS[Number(e.target.value)].classes]))}
+      >
+        {at < 0 && <option value={-1} disabled>{classes.join(', ') || 'Nothing'}</option>}
+        {TOOL_PRESETS.map((p, i) => <option key={p.label} value={i}>{p.label}</option>)}
+      </select>
+    )
+  }
+  const letIn = (team: string, count: number) => (
+    <Button size="sm" variant="outline" disabled={busy} onClick={() => void share.apply()} aria-label={`Let the new agents of ${team} in`}>
+      Let {count === 1 ? 'it' : 'them'} in
+    </Button>
+  )
+  const rows = sharedRows(state, { tools: toolSelect, letIn })
+  const bySlug = new Map((state.granted ?? []).map((g) => [g.id, g.slug]))
+  const add = (c: ShareRecipient) => void share.apply(c.kind === 'team' ? { addTeam: c.id } : { addAgents: [c.id] })
+  const remove = (r: SharedWithRow) => {
+    if (r.kind === 'team') void share.remove('team', r.key)
+    else void share.remove('agent', bySlug.get(r.key) ?? r.key)
+  }
+  const reconnected = state.state === 'unshared' && !!state.statement
+  return (
+    <Section
+      id="connection-shares"
+      title="Shared with"
+      description="The teams and agents that can use this account. Removing one, or changing what it may do, applies at once. Adding one asks for your passkey."
+    >
+      <div className="space-y-3">
+        {reconnected && (
+          <p data-testid="share-again" className="rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
+            It was reconnected, so none of these can use it until you share it again.{' '}
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void share.apply()}>Share again</Button>
+          </p>
+        )}
+        <SharedWithList rows={rows} onRemove={remove} disabled={busy} empty="No agent can use it yet." />
+        <ShareWithPicker
+          choices={shareChoices(state)}
+          onAdd={add}
+          disabled={busy}
+          label="Share with"
+          placeholder="Type a team or an agent"
+          empty={state.agents.length === 0 && (state.teams ?? []).length === 0
+            ? `You administer no agents in the ${workspace} workspace. A connection is lent only to agents you `
+              + 'administer in the workspace it was made in: for an agent in another workspace, connect again from '
+              + "that workspace; for one you don't administer, ask its admin."
+            : 'Everyone you could share it with already has it.'}
+          testId="share-with"
+        />
+        <p className="text-[12px] text-muted-foreground">
+          Sharing with a team lends it to every agent in the team. An agent that joins the team later waits until you
+          let it in with your passkey; one that leaves stops at once.
+        </p>
+      </div>
+    </Section>
+  )
+}

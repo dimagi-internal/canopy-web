@@ -106,7 +106,7 @@ describe('ConnectionsPanel', () => {
     })] })
     at('/settings')
     const line = (await screen.findByText(/Not reaching eva: no machine is vouched for yet\./))
-    expect(line.querySelector('a')?.getAttribute('href')).toContain('/connections/c1/share')
+    expect(line.querySelector('a')?.getAttribute('href')).toContain('/connections/c1?')
   })
 
   it('names the owner_changed refusal exactly', async () => {
@@ -265,7 +265,7 @@ describe('ConnectionsPanel', () => {
   })
 
   describe('sharing', () => {
-    const SHARE = '/w/w/connections/7/share?return_to=%2Fsettings'
+    const SHARE = '/w/w/connections/7?return_to=%2Fsettings'
     const href = (name: string | RegExp) => (screen.getByRole('link', { name }) as HTMLAnchorElement).getAttribute('href')
 
     it('says an unshared connection is not shared yet, and Share goes to the share page', async () => {
@@ -411,7 +411,7 @@ describe('ConnectionsPanel: Used by canopy-web', () => {
     expect(sw()).toBeNull()
     expect(screen.getByText(PASSKEY)).toBeTruthy()
     const a = screen.getByRole('link', { name: 'Turn off Used by canopy-web' })
-    expect(a.getAttribute('href')).toBe('/w/w/connections/7/share?return_to=%2Fsettings%2Fconnections')
+    expect(a.getAttribute('href')).toBe('/w/w/connections/7?return_to=%2Fsettings%2Fconnections')
     expect(turnOffServerUse).not.toHaveBeenCalled()
   })
 
@@ -424,7 +424,7 @@ describe('ConnectionsPanel: Used by canopy-web', () => {
     expect(sw()).toBeNull()
     expect(screen.getByText(PASSKEY)).toBeTruthy()
     const a = screen.getByRole('link', { name: 'Turn on Used by canopy-web' })
-    expect(a.getAttribute('href')).toBe('/w/w/connections/7/share?return_to=%2Fsettings%2Fconnections&turn_on=canopy-web')
+    expect(a.getAttribute('href')).toBe('/w/w/connections/7?return_to=%2Fsettings%2Fconnections&turn_on=canopy-web')
     expect(turnOffServerUse).not.toHaveBeenCalled()
   })
 

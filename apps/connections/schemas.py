@@ -489,6 +489,17 @@ class ShareServerOut(StrictModel):
                                   "share stays v1.")
 
 
+class ShareGrantOut(StrictModel):
+    id: str = Field(description="The agent's id; empty for an agent in a team the viewer is not in.")
+    slug: str = Field(description="The agent's slug; empty for an agent in a team the viewer is not in.")
+    name: str = Field(description="The agent's name; \"an agent elsewhere\" for one in a team the viewer is not in.")
+    via_team: str = Field(default="", description="The slug of the team it is lent through; `elsewhere` for a team "
+                                                  "the viewer is not in; empty when it is lent on its own.")
+    tool_classes: list[str] = Field(default_factory=list, description="The MCP tool classes it is given.")
+    may_remove: bool = Field(default=False, description="The viewer may take it off, with no passkey "
+                                                        "(`DELETE …/grants/{agent}`).")
+
+
 class ShareStateOut(StrictModel):
     id: uuid.UUID
     binding: str = Field(description="`connection:<uuid>`, the binding id both envelopes are sealed to.")
@@ -532,6 +543,13 @@ class ShareStateOut(StrictModel):
     teams: list[ShareTeamOut] = Field(default_factory=list,
                                       description="The teams the owner may share it with: those they are in that "
                                                   "its app reaches.")
+    granted: list[ShareGrantOut] = Field(default_factory=list,
+                                         description="Each agent it is lent to now (not its owner agent), as the "
+                                                     "viewer may read it.")
+    teams_elsewhere: int = Field(default=0, description="How many teams it is shared with that the viewer is not in.")
+    removed: list[str] = Field(default_factory=list,
+                               description="Ids of agents taken off it with no passkey. A share that names one again "
+                                           "must list it in `add_agents`, or it is refused (409 `agent_removed`).")
     server: ShareServerOut = Field(description="canopy-web as a reader of this connection.")
     expires_at: datetime | None = Field(
         default=None, description="When this lend ends and it is disconnected; null when it has no time limit.")
@@ -564,6 +582,10 @@ class ShareIn(StrictModel):
                                                 "stops being shared with). The statement must list every agent of "
                                                 "each that the signer administers. Omitted: the teams stay as they "
                                                 "are and are not checked (a reconnect's automatic re-share).")
+    add_agents: list[str] = Field(default_factory=list, max_length=200,
+                                  description="Ids of the agents the owner is adding with this share. An agent taken "
+                                              "off the connection (`removed` in the share state) is lent it again "
+                                              "only when listed here.")
 
 
 # ---- a machine's material, lease and write-back (routes 7-12) ----------------------

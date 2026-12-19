@@ -131,9 +131,11 @@ def _missing_scopes(conn: Connection) -> list[ScopeChoiceOut]:
 
 def _statement(conn: Connection, *, lent: bool = False) -> ConnectionStatementOut:
     # The statement names agents by pk (what endorsements sign); shown by slug. Which
-    # computers its owner uses it on is not the business of a grantee's admins (`lent`).
+    # computers its owner uses it on is not the business of a grantee's admins (`lent`). An agent
+    # taken off it is lent it no more, though the signed statement may still name it: left out.
     st = conn.statement or {}
-    pks = [int(a) for a in st.get("agents", []) if str(a).isdecimal()]
+    gone = sharing.removed_agent_pks(conn) if st.get("agents") else set()
+    pks = [int(a) for a in st.get("agents", []) if str(a).isdecimal() and int(a) not in gone]
     slugs = dict(Agent.objects.filter(pk__in=pks).values_list("pk", "slug")) if pks else {}
     return ConnectionStatementOut(version=conn.statement_version, agents=sorted(slugs[p] for p in pks if p in slugs),
                                   my_computers=[] if lent else sorted(st.get("my_computers", [])),
@@ -648,6 +650,54 @@ def set_team_tools(request: HttpRequest, connection_id: uuid.UUID, team: str,
             grant.save(update_fields=["tool_classes"])
             services.record_grant_tools_changed(subject, grant.agent, by=request.user,
                                                 classes=",".join(classes) or "none")
+    conn = (Connection.objects.select_related("connected_by", "app__workspace", "agent")
+            .prefetch_related(_GRANTS).get(pk=conn.pk))
+    usable = (conn.app.workspace_id in services.readable_workspaces(request.user) if conn.user_id
+              else services.agent_connection_usable(conn))
+    return _out(conn, usable=usable, viewer=request.user)
+
+
+@router.delete("/{connection_id}/grants/{agent}", response=ConnectionOut,
+               summary="Take an agent off a connection lent to it")
+@gate("self", setting=True)
+def remove_connection_grant(request: HttpRequest, connection_id: uuid.UUID, agent: str) -> ConnectionOut:
+    """Stop lending a connection to `agent`, at once: canopy-web hands it to that agent no more, and its
+    machines are taken out of the stored sign-in. No passkey: canopy-web may always give less than the signed
+    statement allows, and that statement may still name the agent until the owner next shares; a share that
+    names it again is refused (409 `agent_removed`) unless it adds it again on purpose. The person whose
+    connection it is, or an admin of `agent`. 404 when it is not lent to `agent` or the viewer may not take it
+    off (one answer, so a team's agent is not confirmed); 409 `through_team` when it has it through a team the
+    connection is still shared with (take the team off); 409 `revoking` while it is being disconnected.
+    Recorded `grant_revoked`."""
+    conn = _visible(request, connection_id)
+    try:
+        sharing.remove_agent(conn, user=request.user, slug=agent)
+    except WireError as exc:
+        if exc.status == 404:
+            raise HttpError(404, "Not Found") from None
+        raise problem_for_wire(exc) from None
+    return _after_change(request, conn)
+
+
+@router.delete("/{connection_id}/teams/{team}", response=ConnectionOut,
+               summary="Take a team off a connection shared with it")
+@gate("self", setting=True)
+def remove_connection_team(request: HttpRequest, connection_id: uuid.UUID, team: str) -> ConnectionOut:
+    """Stop sharing a connection with `team`, at once: the team share goes, and so does every lend made through
+    it (its agents, and any that have left it since), as `DELETE …/grants/{agent}` does for one. No passkey.
+    Only someone in the team; 404 when it is not shared with `team` or the viewer is not in it (one answer, so a
+    team is not confirmed to outsiders); 409 `revoking`. Recorded `team_unshared` and `grant_revoked` per agent."""
+    conn = _visible(request, connection_id)
+    try:
+        sharing.remove_team(conn, user=request.user, team=team)
+    except WireError as exc:
+        if exc.status == 404:
+            raise HttpError(404, "Not Found") from None
+        raise problem_for_wire(exc) from None
+    return _after_change(request, conn)
+
+
+def _after_change(request: HttpRequest, conn: Connection) -> ConnectionOut:
     conn = (Connection.objects.select_related("connected_by", "app__workspace", "agent")
             .prefetch_related(_GRANTS).get(pk=conn.pk))
     usable = (conn.app.workspace_id in services.readable_workspaces(request.user) if conn.user_id

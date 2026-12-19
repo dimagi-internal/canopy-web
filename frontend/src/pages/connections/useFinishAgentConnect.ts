@@ -16,7 +16,7 @@ import type { Unlocked } from '@/vault/userKey'
  *  - `confirm`: only machines nobody has vouched for are in the way; the owner confirms they are
  *    the agent's (`machines`), or finishes on the ones already vouched for (`partial`);
  *  - `stored`: done; `webSealed` when canopy-web was named in what was stored;
- *  - `ask`: a decision only the Share screen can take; `none`: no machine of the agent's yet;
+ *  - `ask`: a decision only the connection's page can take; `none`: no machine of the agent's yet;
  *  - `failed`: it stopped, `error` says why in the browser's own words.
  */
 export type Finish =
@@ -35,7 +35,7 @@ const stale = (e: unknown) => e instanceof ApiError && (e.code === 'statement_st
 
 /**
  * Finish connecting an agent: open the sign-in with the owner's vault key and store it for that
- * agent alone, through the same functions as the Share screen (`vault/ownerShare`).
+ * agent alone, through the same functions as the connection's page (`vault/ownerShare`).
  *
  * ONE passkey touch for the whole finish: the key opened on arrival (or by the first tap) is held
  * in a ref for this page only (never state, never rendered, never sent) and reused for confirming

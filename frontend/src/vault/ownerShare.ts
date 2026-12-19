@@ -1,15 +1,16 @@
 import { putShare, type ShareStateOut } from '@/api/connections'
 import type { RsaJwk } from './registry'
 import {
-  buildShare, changedEndorser, chooseRecipients, leftOut, NOT_VOUCHED, openForOwner, trustFor, vouchersToDecide,
-  type OpenedAccount, type ShareChoice, type Trust,
+  buildShare, changedEndorser, chooseRecipients, leftOut, NOT_VOUCHED, openForOwner, signedComputers, trustFor,
+  vouchersToDecide, type OpenedAccount, type ShareChoice, type Trust,
 } from './connectionShare'
 import { endorseReaders } from './endorsements'
 import type { Unlocked } from './userKey'
+import { fingerprint } from './zk'
 
-// What the Share screen and the Connected screen both do with an owner's connection: open it
-// with the unlocked vault key, then seal and PUT a share. The Share screen lets the owner pick
-// the recipients; the Connected screen stores an agent's own connection for that agent alone,
+// What the connection's page and the Connected screen both do with an owner's connection: open it
+// with the unlocked vault key, then seal and PUT a share. The connection's page adds whoever the owner
+// picks (`nextShare`); the Connected screen stores an agent's own connection for that agent alone,
 // with no picker, through the same functions.
 
 export interface OpenedOwned {
@@ -26,17 +27,61 @@ export async function openOwned(state: ShareStateOut, key: Unlocked, accept?: Se
   return { account, statement, trust }
 }
 
-/** Seal and send a share of `state` to `choice`; `trust` is the one the owner was shown. */
-/** `teams`: the teams it is shared with from now on (the statement must already list their agents); left out, a
- *  share that does not speak of teams keeps them as they are (a reconnect's automatic re-share). */
+/** Seal and send a share of `state` to `choice`; `trust` is the one the owner was shown.
+ *  `teams`: the teams it is shared with from now on (the statement must already list their agents); left out, a
+ *  share that does not speak of teams keeps them as they are (a reconnect's automatic re-share). `addAgents`: the
+ *  agents the owner is adding now, the only way one taken off it (`state.removed`) is lent it again. */
 export async function putOwnerShare(state: ShareStateOut, key: Unlocked, choice: ShareChoice, trust: Trust,
-                                    teams?: string[]): Promise<void> {
+                                    teams?: string[], addAgents: string[] = []): Promise<void> {
   const { share } = await buildShare(state, key, choice, trust)
-  await putShare(state.id, teams === undefined ? share : { ...share, teams })
+  const body = teams === undefined ? share : { ...share, teams }
+  await putShare(state.id, addAgents.length ? { ...body, add_agents: [...addAgents].sort() } : body)
+}
+
+/** What the owner does on the connection's page that needs their passkey: add agents or a team, or change which
+ *  computers use it and whether canopy-web does. Nothing here takes anyone off: that is done at once, with no
+ *  passkey, by the server (`removeGrant`, `removeTeam`). An empty change seals again what is shared now. */
+export interface ShareChange { addAgents?: string[]; addTeam?: string; computers?: string[]; canopyWeb?: boolean }
+
+/** The share the page signs for `change`: what is shared now, plus the change.
+ *
+ *  "Now" is the verified statement cut down to what the server still hands out, never widened by it: an agent
+ *  the statement names counts only while the server reports its grant (`granted`, lent on its own) and it is not
+ *  taken off (`removed`), so an agent taken off without a passkey drops out of the next signed statement. A team
+ *  it is shared with (that the owner is in) brings every agent of it, as the server requires; an agent that left
+ *  such a team is dropped. Computers and canopy-web come from the verified statement alone (on an unshared row,
+ *  canopy-web from its own sealing at sign-in). `dropped` names what the statement had that can no longer be
+ *  chosen; `add` is every agent to send in `add_agents`. */
+export function nextShare(state: ShareStateOut, statement: Signed, change: ShareChange = {}):
+  { choice: ShareChoice; teams: string[]; add: string[]; dropped: string[] } {
+  const owner = state.owner_agent?.id ?? ''
+  const listed = new Set(state.agents.map((a) => a.id))
+  const removed = new Set(state.removed ?? [])
+  const ownLends = new Set((state.granted ?? []).filter((g) => g.id && !g.via_team).map((g) => g.id))
+  const allTeams = state.teams ?? []
+  const teams = new Set(allTeams.filter((t) => t.shared).map((t) => t.slug))
+  if (change.addTeam) teams.add(change.addTeam)
+  const teamAgents = allTeams.filter((t) => teams.has(t.slug)).flatMap((t) => t.agents.map((a) => a.id))
+  const signed = (statement?.agents ?? []).filter((a) => a !== owner && ownLends.has(a) && !removed.has(a))
+  const dropped = signed.filter((a) => !listed.has(a)).map((a) => `agent ${a} (you no longer administer it)`)
+  const added = (change.addAgents ?? []).filter((a) => a !== owner)
+  const agents = [...new Set([...(owner ? [owner] : []), ...signed.filter((a) => listed.has(a)), ...teamAgents, ...added])].sort()
+  const machines = new Set(state.candidates.filter((c) => c.kind === 'device' && !c.agent_id && c.mine).map((c) => c.target))
+  const before = owner ? [] : signedComputers(state, statement ?? null)
+  dropped.push(...before.filter((c) => !machines.has(c)).map((c) => `computer ${fingerprint(c)} (no longer one of yours)`))
+  const myComputers = owner ? [] : [...new Set(change.computers ?? before.filter((c) => machines.has(c)))].sort()
+  const server = state.server
+  const canName = (!!server?.available || !!server?.rsa) && !!server?.provider_calls && !!server?.statements_enabled
+  const was = state.state === 'unshared' ? !!server?.on : !!statement?.canopy_web
+  const canopyWeb = canName && (change.canopyWeb ?? was)
+  // Agents added now, and any agent a team brings that was taken off before: sharing with that team says so.
+  const add = [...new Set([...added, ...(change.addTeam ? teamAgents : []), ...teamAgents.filter((a) => removed.has(a))])]
+    .filter((a) => agents.includes(a)).sort()
+  return { choice: { agents, myComputers, canopyWeb }, teams: [...teams].sort(), add, dropped }
 }
 
 /** `v` 3: a connections v3 statement, which names canopy-web by its RSA recipient kid. */
-type Signed = { v?: number; agents: string[]; my_computers: string[]; canopy_web?: string } | null | undefined
+export type Signed = { v?: number; agents: string[]; my_computers: string[]; canopy_web?: string } | null | undefined
 
 /** The share the Connected screen may store without asking: what the owner last signed (a
  *  reconnect must not narrow it), or on a first connect the owner agent alone. canopy-web is
@@ -50,7 +95,9 @@ export function autoChoice(state: ShareStateOut, before: Signed): AutoChoice {
   if (!owner) return { kind: 'ask' }
   const listedAgents = new Set(state.agents.map((a) => a.id))
   const listedMachines = new Set(state.candidates.filter((c) => c.kind === 'device' && !c.agent_id && c.mine).map((c) => c.target))
-  const agents = [...new Set([owner, ...(before?.agents ?? [])])].sort()
+  // An agent taken off it with no passkey stays off: a reconnect never gives it back.
+  const removed = new Set(state.removed ?? [])
+  const agents = [...new Set([owner, ...(before?.agents ?? []).filter((a) => !removed.has(a))])].sort()
   const computers = [...(before?.my_computers ?? [])].sort()
   if (!agents.every((a) => listedAgents.has(a) || a === owner) || !computers.every((c) => listedMachines.has(c))) {
     return { kind: 'ask' }

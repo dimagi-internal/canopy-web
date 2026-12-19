@@ -298,10 +298,10 @@ export function detailLine(c: ConnectionOut): string {
   return [c.instance_url, lastUsed(c)].filter(Boolean).join(' · ')
 }
 
-/** Where lending, withdrawing, "use on my computers" and re-sharing all happen: the one
- *  screen that signs. A withdrawal is a re-share with the agent unticked. */
+/** The connection's own page, where lending, taking off, "use on my computers" and re-sharing all happen
+ *  (`pages/connections/ConnectionPage.tsx`). */
 export function sharePath(c: ConnectionOut, returnTo: string): string {
-  return `${scopedPath(c.workspace, `/connections/${c.id}/share`)}?${new URLSearchParams({ return_to: returnTo })}`
+  return `${scopedPath(c.workspace, `/connections/${c.id}`)}?${new URLSearchParams({ return_to: returnTo })}`
 }
 
 /** A revoking connection is never listed (the server hides it; this is the second line). */
@@ -339,9 +339,9 @@ const NOT_REACHING: Record<string, string> = {
 
 /**
  * What a connection of the viewer's (or an agent's own) is shared as, in plain words, and the
- * links to the share page. Everything here is read from the list view; nothing signs. Machines
+ * links to the connection's page. Everything here is read from the list view; nothing signs. Machines
  * that are not recipients (nobody the owner listed vouched for them, or a listed endorser left)
- * are not in this view, so the share page explains them and this links to it.
+ * are not in this view, so the connection's page explains them and this links to it.
  */
 export function SharingStatus(props: { c: ConnectionOut; returnTo: string; canChange?: boolean; onChanged?: () => void; owner?: OwnerAgent }) {
   const { c, canChange = true } = props

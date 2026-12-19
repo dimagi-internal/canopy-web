@@ -50,12 +50,12 @@ PROPS
     canopy.connections.connect({agent, provider, minutes?, ownerTurnsOnly?})
                                          the VIEWER connects their own account and lends it to an agent
                                          the view declares tasks for: this page leaves for the provider's
-                                         sign-in and canopy's share screen (agent ticked, limits shown,
+                                         sign-in and canopy's connection page (the agent offered, limits shown,
                                          their passkey) and comes back here. `minutes` 5-10080 ends it by
                                          itself and revokes it; `ownerTurnsOnly` keeps it to turns they
                                          started. Read `my_connections` for its state and `expires_at`.
     canopy.connections.connect({agent, provider, temporary: true})
-                                         the same, for about an hour and with no passkey or share screen: the
+                                         the same, for about an hour and with no passkey or sharing: the
                                          viewer signs in at the provider and comes back here, and the agent
                                          gets the token only on turns they start. It can't be renewed, so they
                                          sign in again when it runs out. Google only. Read `temporary` in

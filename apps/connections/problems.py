@@ -113,6 +113,8 @@ _WIRE_TITLES = {
     "foreign_reader": "Sealed to someone the statement does not allow",
     "bad_writer_sig": "Invalid writer MACs",
     "revoking": "Being disconnected",
+    "agent_removed": "An agent named was taken off it",
+    "through_team": "Lent through a team",
     "needs_share": _PROBLEMS["needs_share"][1],
     "bad_canopy_web": _PROBLEMS["bad_canopy_web"][1],
     "try_again": _PROBLEMS["try_again"][1],

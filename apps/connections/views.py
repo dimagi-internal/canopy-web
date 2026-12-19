@@ -32,14 +32,14 @@ Connecting needs the owner's vault key (the person's, or the admin connecting an
 agent's), because the token is sealed to it: without one the start lands refused
 (`no_vault_key`, with `setup=` naming where to set one up) and nothing is parked.
 
-A person's start may name limits, which the owner then sees on the share screen:
+A person's start may name limits, which the owner then sees on the connection's page:
 `lend_minutes` (`LEND_MINUTES`; anything else lands `bad_lend`, never a connection
-with no limit) and `owner_turns_only=1` (`Connection`). `for_agent=<slug>` only ticks
-that agent on the share screen; it grants nothing.
+with no limit) and `owner_turns_only=1` (`Connection`). `for_agent=<slug>` only offers
+that agent on the connection's page, to share with by a passkey; it grants nothing.
 
 A person's start may instead name `temporary=1` with `for_agent=<slug>`
 (`apps.connections.temporary`): an access token alone, for that agent, for turns that person
-starts. No vault key is needed, there is no share screen, and it lands back on `return_to` with
+starts. No vault key is needed, there is no sharing, and it lands back on `return_to` with
 `?connection=<provider>&status=ok`. Reasons of its own: `temporary_unsupported`, for a provider
 that cannot be asked for no refresh token, and `bad_agent`, for a slug not in this workspace.
 `temporary=1&for_screens=1` (and no `for_agent`) keeps it instead for the person's own calls
@@ -54,9 +54,9 @@ grant is for screens only: with `for_agent` it is `temporary_unsupported`.
 
 A connect that succeeds lands on the success screen,
 `/w/<workspace>/connections/<id>/connected?return_to=<return_to>&just_connected=1`, which says plainly
-what was connected and who can use it now, and links on to the share screen for the
+what was connected and who can use it now, and links on to the connection's page for the
 rest. One that names limits or `for_agent` exists to be shared, so it lands straight on
-the share screen, `/w/<workspace>/connections/<id>/share?return_to=<return_to>` (plus
+the connection's page, `/w/<workspace>/connections/<id>?return_to=<return_to>` (plus
 `&agent=<for_agent>` when named), where the owner's browser opens the sealed token and
 shares it. Any other outcome lands back on a
 same-site `return_to` with `?connection=<provider>&status=error&reason=<code>`;
@@ -319,18 +319,18 @@ def _allow_page(request: HttpRequest, workspace: str, provider: str, return_to: 
 
 
 def _connected(request: HttpRequest, workspace: str, conn, return_to: str, *, for_agent: str = ""):
-    """Redirect (under SCRIPT_NAME) to the connection's success screen, or its share screen when the
+    """Redirect (under SCRIPT_NAME) to the connection's success screen, or its own page when the
     connect named limits or an agent, carrying `return_to` for where the browser goes after it and
-    `agent` to tick on the share screen."""
-    screen = "share" if for_agent or conn.limited else "connected"
+    `agent` to offer to share with there."""
+    screen = "" if for_agent or conn.limited else "/connected"
     # `just_connected=1` lets the success screen store an agent's connection in its vault once,
     # right on arrival; the page strips it, so a reload or a shared link never prompts.
     query = urlencode({
         "return_to": _safe_return_to(return_to),
         **({"agent": for_agent} if for_agent else {}),
-        **({"just_connected": "1"} if screen == "connected" else {}),
+        **({"just_connected": "1"} if screen else {}),
     })
-    url = f"{request.META.get('SCRIPT_NAME', '')}/w/{quote(workspace, safe='')}/connections/{conn.pk}/{screen}?{query}"
+    url = f"{request.META.get('SCRIPT_NAME', '')}/w/{quote(workspace, safe='')}/connections/{conn.pk}{screen}?{query}"
     if not url_has_allowed_host_and_scheme(url, allowed_hosts=set(), require_https=True):
         url = DEFAULT_RETURN
     return HttpResponseRedirect(url)

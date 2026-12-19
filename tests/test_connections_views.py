@@ -140,7 +140,7 @@ def test_return_to_rejects_offsite(client, bad):
     assert _landing(resp)[0] == "/settings"
     assert "evil" not in resp["Location"]
     state = _state(_start(client, return_to=bad))
-    with FakeSF():                                                # connected: carried to the share screen
+    with FakeSF():                                                # connected: carried to its page
         resp = _callback(client, state)
     assert _landing(resp)[1] == {"return_to": "/settings", "just_connected": "1"}
     assert "evil" not in resp["Location"]
@@ -287,7 +287,7 @@ def test_a_provider_error_at_authorize_lands_as_provider_error(client):
     assert _landing(resp)[1]["reason"] == "provider_error"
 
 
-def test_a_lend_with_limits_carries_them_through_to_the_share_screen(client, eva):
+def test_a_lend_with_limits_carries_them_through_to_the_connections_page(client, eva):
     state = _state(_start(client, lend_minutes="240", owner_turns_only="1", for_agent="eva", return_to="/w/w/views/2"))
     with FakeSF():
         resp = _callback(client, state)
@@ -295,7 +295,7 @@ def test_a_lend_with_limits_carries_them_through_to_the_share_screen(client, eva
     assert conn.owner_turns_only is True and conn.expires_at is not None
     left = (conn.expires_at - conn.created_at).total_seconds()
     assert 239 * 60 < left <= 240 * 60
-    assert _landing(resp) == (f"/w/w/connections/{conn.pk}/share", {"return_to": "/w/w/views/2", "agent": "eva"})
+    assert _landing(resp) == (f"/w/w/connections/{conn.pk}", {"return_to": "/w/w/views/2", "agent": "eva"})
 
 
 def test_a_connect_with_nothing_asked_lands_on_the_connected_screen(client):
@@ -305,20 +305,20 @@ def test_a_connect_with_nothing_asked_lands_on_the_connected_screen(client):
     assert _landing(resp) == (f"/w/w/connections/{conn.pk}/connected", {"return_to": "/w/w/views/2", "just_connected": "1"})
 
 
-def test_a_connect_naming_an_agent_lands_on_share_with_it_ticked(client, eva):
+def test_a_connect_naming_an_agent_lands_on_its_page_offering_it(client, eva):
     with FakeSF():
         resp = _callback(client, _state(_start(client, for_agent="eva", return_to="/w/w/views/2")))
     conn = Connection.objects.get()
     assert not conn.limited
-    assert _landing(resp) == (f"/w/w/connections/{conn.pk}/share", {"return_to": "/w/w/views/2", "agent": "eva"})
+    assert _landing(resp) == (f"/w/w/connections/{conn.pk}", {"return_to": "/w/w/views/2", "agent": "eva"})
 
 
 @pytest.mark.parametrize("limit", [{"lend_minutes": "60"}, {"owner_turns_only": "1"}])
-def test_a_connect_naming_limits_lands_on_share(client, limit):
+def test_a_connect_naming_limits_lands_on_its_page(client, limit):
     with FakeSF():
         resp = _callback(client, _state(_start(client, return_to="/w/w/views/2", **limit)))
     conn = Connection.objects.get()
-    assert _landing(resp) == (f"/w/w/connections/{conn.pk}/share", {"return_to": "/w/w/views/2"})
+    assert _landing(resp) == (f"/w/w/connections/{conn.pk}", {"return_to": "/w/w/views/2"})
 
 
 def test_a_reconnect_lifting_the_limits_lands_on_the_connected_screen(client):
