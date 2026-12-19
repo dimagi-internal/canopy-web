@@ -8,8 +8,7 @@ import { usePolled } from '@/hooks/usePolled'
 import { relativeAge } from '@/lib/relativeAge'
 import { CLOSE_POLL_MS, closeFailure, closeIntent, closeResultMessage, settleClosing } from '@/components/chat/closeAction'
 import { CloseFailedNote } from '@/components/chat/CloseFailedNote'
-import { sessionDisplayTitle } from '@/components/chat/sessionDisplayTitle'
-import { ListTitle } from '@/components/chat/privateConversation'
+import { SessionTitle, sessionTitle } from '@/components/chat/privateConversation'
 import { NewChatMenu } from '@/components/chat/NewChatMenu'
 import { TurnModeBadge } from '@/components/chat/TurnModeBadge'
 import { DropdownMenuCheckboxItem, DropdownMenuSeparator } from 'canopy-ui/ui'
@@ -365,7 +364,7 @@ function FeedCard({
       setErr(intent.why)
       return
     }
-    if (intent.confirm && !window.confirm(`${s.title?.trim() || 'This chat'} is still working. Close it anyway?`)) {
+    if (intent.confirm && !window.confirm(`${sessionTitle(s)} is still working. Close it anyway?`)) {
       return
     }
     setBusy('done')
@@ -431,7 +430,7 @@ function FeedCard({
           className="mt-1 block truncate text-sm font-semibold text-foreground hover:underline"
           title={s.sensitive ? undefined : s.title?.trim() || undefined}
         >
-          <ListTitle s={s} fallback={sessionDisplayTitle(s.title) || 'Untitled chat'} />
+          <SessionTitle s={s} />
         </Link>
       </header>
 
@@ -485,7 +484,7 @@ function FeedCard({
           onKeyDown={onKeyDown}
           rows={2}
           placeholder="Your next prompt…"
-          aria-label={`Reply to ${s.title?.trim() || 'this session'}`}
+          aria-label={`Reply to ${sessionTitle(s)}`}
           disabled={busy !== null}
           // The repo's readable-placeholder pair (e2e/mobile-a11y.spec.ts gates
           // 3:1): muted alone reaches only ~2.1 on a dark input.

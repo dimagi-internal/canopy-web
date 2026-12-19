@@ -18,7 +18,8 @@ import { slackLabel } from "@/lib/slackLinks";
 import { Row, Section } from "./SessionInfoRows";
 import { fleetMachineLabel, fleetMachinePath } from "./runnerEligibility";
 import { SessionContextSection, TurnContextNowSection, TurnRanAsView, type Loaded } from "./TurnContextSections";
-import { readableSessionTitle, UNTITLED_SESSION } from './sessionDisplayTitle'
+import { UNTITLED_SESSION } from './sessionDisplayTitle'
+import { sessionTitle } from './privateConversation'
 
 /**
  * "Session info", opened from the chat's ⋯ menu and the /ide row menu:
@@ -190,7 +191,7 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
               <ul className="space-y-0.5" data-testid="session-info-children">
                 {(info.children ?? []).map((c) => (
                   <li key={c.id} className="flex gap-2">
-                    <a href={`/ide/${c.id}`} className="truncate underline">{readableSessionTitle(c.title) || UNTITLED_SESSION}</a>
+                    <a href={`/ide/${c.id}`} className="truncate underline">{sessionTitle(c)}</a>
                     <span className="text-muted-foreground">
                       {[c.relation, c.ownership, c.status === "archived" ? "closed" : ""].filter(Boolean).join(" · ")}
                     </span>

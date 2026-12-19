@@ -55,6 +55,7 @@ Dense app tables are written with `<Th>`, `<Td>` and `<Tr>` from `frontend/src/c
 ## Session filters
 
 - **One filter for session lists:** `frontend/src/components/sessions/SessionFilterBar.tsx` (search + one Filters menu: agents & repos, runners, approval mode, started by me) over the `IdeFilters` model and `matches` in `frontend/src/pages/ide/ideTree.ts`. /ide and the supervisor Feed both render it; a surface adds its own items through `extra` (the Feed's "Show auto sessions"), never a second filter UI.
+- **One name per session:** every list and menu names a session with `sessionTitle` / `SessionTitle` (`frontend/src/components/chat/privateConversation.tsx`); `frontend/src/components/chat/sessionTitleConvention.test.ts` fails on a screen that builds its own.
 - Each surface keeps its own saved filters (`useStoredFilters`, or /ide's `useIdePrefs`); a facet added later must default to "show" so a saved filter never hides new rows.
 
 ## Modals

@@ -8,8 +8,7 @@ import type { AgentOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
 import { NewChatMenu, type NewChatTarget } from '@/components/chat/NewChatMenu'
 import { TitleInput } from '@/components/chat/TitleInput'
-import { readableSessionTitle, UNTITLED_SESSION } from '@/components/chat/sessionDisplayTitle'
-import { listTitle, PrivateMark } from '@/components/chat/privateConversation'
+import { PrivateMark, sessionTitle } from '@/components/chat/privateConversation'
 import { StateDot as SharedStateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { SessionActivity } from '@/components/sessions/SessionActivity'
@@ -28,8 +27,7 @@ import {
 
 export const STATE_LABEL: Record<IdeState, string> = { running: 'running', input: 'input', held: 'held', idle: 'idle' }
 
-export const sessionLabel = (s: ChatSession) =>
-  listTitle(s, readableSessionTitle(s.title) || UNTITLED_SESSION)
+export const sessionLabel = (s: ChatSession) => sessionTitle(s)
 
 /** Dragging a row carries a reference the composer types in where it lands
  *  (REFERENCE_MIME); the link itself still rides along for anywhere else. */

@@ -2,8 +2,7 @@ import { listSessions, type ChatSession, type SessionState } from '@/api/chat'
 import { describeSelection } from '@/widget/pageState'
 import { usePageAction } from '@/widget/usePageAction'
 import { usePageState } from '@/widget/usePageState'
-import { listTitle } from '@/components/chat/privateConversation'
-import { UNTITLED_SESSION } from '@/components/chat/sessionDisplayTitle'
+import { sessionTitle } from '@/components/chat/privateConversation'
 
 /**
  * /ide's half of the close review.
@@ -39,7 +38,7 @@ export function toCandidate(s: ChatSession): ReviewCandidate {
   const reply = (s.last_reply ?? '').trim()
   return {
     id: s.id,
-    title: listTitle(s, s.title?.trim() || UNTITLED_SESSION),
+    title: sessionTitle(s),
     project: s.emdash_project || s.project || '',
     agent: s.agent_slug ?? '',
     runner: s.runner_name ?? '',
