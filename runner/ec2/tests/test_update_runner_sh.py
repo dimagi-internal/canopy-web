@@ -85,6 +85,17 @@ class Box:
                          f'[ -e "{self.gcloud_fails}" ] && exit 1\n'
                          f'mkdir -p "{self.gcloud.parent}" && printf "#!/bin/sh\\n" > "{self.gcloud}" '
                          f'&& chmod +x "{self.gcloud}"\n')
+        # node: a fake binary reporting the major in node-major, and a fake installer
+        # that moves it to the fleet's line, so no test ever runs apt either.
+        self.node_major = tmp_path / "node-major"
+        self.node_major.write_text("24")
+        self.node_log = tmp_path / "node-install.log"
+        self.node_fails = tmp_path / "node-fails"
+        self._write_stub("fake-node", f'cat "{self.node_major}"\n')
+        self._write_stub("fake-node-install",
+                         f'echo install >> "{self.node_log}"\n'
+                         f'[ -e "{self.node_fails}" ] && exit 1\n'
+                         f'echo 24 > "{self.node_major}"\n')
         self.seed_repo(GOOD_RUNNER)
 
     def env(self) -> dict:
@@ -92,7 +103,9 @@ class Box:
         return {"NEEDRESTART_CONF": str(self.needrestart_conf), "PRIV_CMD": "",
                 "TMPFILES_CONF": str(self.tmpfiles_conf), "LEGACY_HOME": str(self.legacy_home),
                 "DISK_USAGE_ROOT": str(self.root), "GCLOUD_PATH": str(self.gcloud),
-                "GCLOUD_INSTALLER": str(self.bin / "fake-gcloud-install")}
+                "GCLOUD_INSTALLER": str(self.bin / "fake-gcloud-install"),
+                "NODE_BIN": str(self.bin / "fake-node"),
+                "NODE_INSTALLER": str(self.bin / "fake-node-install")}
 
     def _write_stub(self, name: str, body: str) -> None:
         path = self.bin / name
@@ -938,6 +951,58 @@ def test_check_mode_installs_no_gcloud(box):
 def test_new_boxes_get_gcloud_from_the_template():
     text = (SCRIPT.parent / "runner.cfn.yaml").read_text()
     assert "apt-get install -y google-cloud-cli" in text
+
+
+# --- node -------------------------------------------------------------------
+# A box kept the Node line it was born with: runner.cfn.yaml installed it once and
+# nothing moved it. The tick moves a box behind the fleet's line, so a Node bump
+# reaches boxes already up.
+def _node_installs(box) -> int:
+    return len(box.node_log.read_text().splitlines()) if box.node_log.exists() else 0
+
+
+def test_a_box_behind_the_line_is_moved_to_it(box):
+    box.node_major.write_text("22")
+    out = box.run()
+    assert out.returncode == 0
+    assert box.node_major.read_text().strip() == "24"
+    assert "node 22 -> 24" in out.stdout + out.stderr
+
+
+def test_a_box_of_runners_is_moved_too(runners_box):
+    runners_box.node_major.write_text("22")
+    assert runners_box.run().returncode == 0
+    assert runners_box.node_major.read_text().strip() == "24"
+
+
+def test_a_box_on_or_ahead_of_the_line_is_left_alone(box):
+    for major in ("24", "26"):
+        box.node_major.write_text(major)
+        assert box.run().returncode == 0
+    assert _node_installs(box) == 0
+
+
+def test_a_failed_node_install_never_fails_the_tick(box):
+    box.node_major.write_text("22")
+    box.node_fails.write_text("")
+    out = box.run()
+    assert out.returncode == 0
+    assert "could not move node 22 to 24" in out.stdout + out.stderr
+
+
+def test_check_mode_moves_no_node(box):
+    box.node_major.write_text("22")
+    box.run("--check")
+    assert _node_installs(box) == 0
+
+
+def test_the_tick_and_the_template_agree_on_the_line():
+    """One line for new boxes and old: a bump in one place only would leave the
+    fleet split, new boxes on one major and every box already up on another."""
+    import re
+    tick = re.search(r'NODE_MAJOR="\$\{NODE_MAJOR:-(\d+)\}"', SCRIPT.read_text())
+    template = re.findall(r"deb\.nodesource\.com/setup_(\d+)\.x", (SCRIPT.parent / "runner.cfn.yaml").read_text())
+    assert tick and template and set(template) == {tick.group(1)}
     assert "apt-get install -y -qq google-cloud-cli" in SCRIPT.read_text()
 
 
