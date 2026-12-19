@@ -10,13 +10,18 @@ import { Td, Th, Tr } from '@/components/DataTable'
  *  confine it on, and a conversation keeps the one it runs on (`apps/harness/clis.py`).
  *  The server refuses a CLI no runner here has, and taking off one a schedule still
  *  runs on — its reason is shown as it comes. */
-export function AgentClisControl({ slug, initialClis, initialModels, canEdit }: {
+export function AgentClisControl({ slug, initialClis, initialModels, initialFeatures = {}, canEdit }: {
   slug: string
   initialClis: readonly string[]
   initialModels: Readonly<Record<string, string>>
+  /** Optional features per CLI (`apps/harness/clis.py` FEATURES): today Claude Code's artifacts. */
+  initialFeatures?: Readonly<Record<string, readonly string[]>>
   canEdit: boolean
 }) {
-  const [saved, setSaved] = useState({ clis: [...initialClis], models: { ...initialModels } })
+  const hasArtifacts = (f: Readonly<Record<string, readonly string[]>>) => (f['claude-code'] ?? []).includes('artifacts')
+  const [saved, setSaved] = useState({ clis: [...initialClis], models: { ...initialModels },
+                                       artifacts: hasArtifacts(initialFeatures) })
+  const [artifacts, setArtifacts] = useState(hasArtifacts(initialFeatures))
   const [order, setOrder] = useState<string[]>([...initialClis])
   const [models, setModels] = useState<Record<string, string>>({ ...initialModels })
   const [busy, setBusy] = useState(false)
@@ -26,7 +31,9 @@ export function AgentClisControl({ slug, initialClis, initialModels, canEdit }: 
   const cleanModels = Object.fromEntries(
     Object.entries(models).map(([k, v]) => [k, v.trim()]).filter(([k, v]) => v && order.includes(k)),
   )
+  const artifactsOn = artifacts && order.includes('claude-code')
   const dirty = order.join() !== saved.clis.join() || JSON.stringify(cleanModels) !== JSON.stringify(saved.models)
+    || artifactsOn !== saved.artifacts
   const touch = () => { setDone(false); setError('') }
   const toggle = (cli: string) => {
     touch()
@@ -42,8 +49,10 @@ export function AgentClisControl({ slug, initialClis, initialModels, canEdit }: 
     setBusy(true)
     setError('')
     try {
-      const a = await setAgentClis(slug, order as Cli[], cleanModels)
-      setSaved({ clis: a.clis, models: a.cli_models })
+      const a = await setAgentClis(slug, order as Cli[], cleanModels,
+                                   artifactsOn ? { 'claude-code': ['artifacts'] } : {})
+      setSaved({ clis: a.clis, models: a.cli_models, artifacts: hasArtifacts(a.cli_features ?? {}) })
+      setArtifacts(hasArtifacts(a.cli_features ?? {}))
       setOrder(a.clis)
       setModels(a.cli_models)
       setDone(true)
@@ -61,6 +70,7 @@ export function AgentClisControl({ slug, initialClis, initialModels, canEdit }: 
           <li key={cli}>
             {i + 1}. {cliLabel(cli)}
             {saved.models[cli] && <span className="ml-2 font-mono text-[12px] text-muted-foreground">{saved.models[cli]}</span>}
+            {cli === 'claude-code' && saved.artifacts && <span className="ml-2 text-[12px] text-muted-foreground">with Claude artifacts</span>}
           </li>
         ))}
       </ol>
@@ -106,6 +116,18 @@ export function AgentClisControl({ slug, initialClis, initialModels, canEdit }: 
           })}
         </tbody>
       </table>
+      <label className="mt-2 flex items-start gap-2 text-[13px] text-foreground">
+        <input type="checkbox" checked={artifactsOn} disabled={!order.includes('claude-code')}
+               onChange={(e) => { touch(); setArtifacts(e.target.checked) }}
+               aria-label="Claude artifacts in this agent's runs" className="mt-0.5" />
+        <span>
+          Claude artifacts in this agent&rsquo;s runs (Slides, Design System, Docs, Sheets…).
+          <span className="block text-[12px] text-muted-foreground">
+            What it makes belongs to the claude.ai account behind the runner&rsquo;s Claude
+            credential, private to that account. Never in a run that answers a caller.
+          </span>
+        </span>
+      </label>
       <div className="mt-2 flex items-center gap-2">
         <button type="button" onClick={save} disabled={!dirty || busy || order.length === 0}
                 className="min-h-8 rounded-md border border-border px-3 text-[13px] text-foreground disabled:opacity-50">

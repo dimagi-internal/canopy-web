@@ -2,10 +2,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const setAgentClis = vi.fn(async (_slug: string, clis: string[], models: Record<string, string>) => ({
-  clis, cli_models: models,
+const setAgentClis = vi.fn(async (_slug: string, clis: string[], models: Record<string, string>,
+                                  features?: Record<string, string[]>) => ({
+  clis, cli_models: models, cli_features: features ?? {},
 }))
-vi.mock('@/api/agents', () => ({ setAgentClis: (...a: unknown[]) => setAgentClis(...(a as [string, string[], Record<string, string>])) }))
+vi.mock('@/api/agents', () => ({
+  setAgentClis: (...a: unknown[]) => setAgentClis(...(a as [string, string[], Record<string, string>, Record<string, string[]>])),
+}))
 
 const { AgentClisControl } = await import('./AgentClisControl')
 
@@ -30,7 +33,7 @@ describe('AgentClisControl', () => {
     fireEvent.change(screen.getByLabelText('Codex model'), { target: { value: 'gpt-6.1-sol' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.getByText(/Saved\./)).toBeTruthy())
-    expect(setAgentClis).toHaveBeenCalledWith('echo', ['codex', 'claude-code'], { codex: 'gpt-6.1-sol' })
+    expect(setAgentClis).toHaveBeenCalledWith('echo', ['codex', 'claude-code'], { codex: 'gpt-6.1-sol' }, {})
   })
 
   it('shows the server’s reason when it refuses', async () => {
@@ -45,5 +48,22 @@ describe('AgentClisControl', () => {
     render(<AgentClisControl slug="echo" initialClis={['claude-code']} initialModels={{}} canEdit />)
     fireEvent.click(screen.getByLabelText('Run on Claude Code'))
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('turns Claude artifacts on and saves them', async () => {
+    render(<AgentClisControl slug="ace" initialClis={['claude-code']} initialModels={{}} canEdit />)
+    fireEvent.click(screen.getByLabelText("Claude artifacts in this agent's runs"))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByText(/Saved\./)).toBeTruthy())
+    expect(setAgentClis).toHaveBeenLastCalledWith('ace', ['claude-code'], {}, { 'claude-code': ['artifacts'] })
+  })
+
+  it('says so read-only, and offers no artifacts without Claude Code', () => {
+    render(<AgentClisControl slug="ace" initialClis={['claude-code']} initialModels={{}}
+                             initialFeatures={{ 'claude-code': ['artifacts'] }} canEdit={false} />)
+    expect(screen.getByTestId('agent-clis').textContent).toContain('with Claude artifacts')
+    cleanup()
+    render(<AgentClisControl slug="x" initialClis={['codex']} initialModels={{}} canEdit />)
+    expect((screen.getByLabelText("Claude artifacts in this agent's runs") as HTMLInputElement).disabled).toBe(true)
   })
 })
