@@ -427,11 +427,12 @@ def test_a_turn_user_sees_the_runners_plugins_through_a_farm_root_owns(tb, tmp_p
     calls = []
     binds = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner(calls))
     dests = [d for _s, d in binds]
-    assert dests == [str(home / ".claude/plugins/cache"), str(home / ".claude/plugins/data/ace-ace/node-deps")]
+    assert dests == [str(home / ".claude/plugins/cache"), str(home / ".claude/plugins/data/ace-ace/node-deps"),
+                     str(home / ".claude/plugins/installed_plugins.json")]
     # Never a path in the runner's home as a mount's SOURCE: a farm under root's folder.
     share = tmp_path / "turns" / "dimagi" / "share"
     for src, _d in binds:
-        assert pathlib.Path(src).parent.parent == share
+        assert pathlib.Path(src).is_relative_to(share)
     # Hard links (no bytes copied), made as the runner, so it reads nothing the runner can't.
     src = pathlib.Path(binds[0][0]) / "ace/ace/1.0/plugin.json"
     assert src.stat().st_ino == (home / ".claude/plugins/cache/ace/ace/1.0/plugin.json").stat().st_ino

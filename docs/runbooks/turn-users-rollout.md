@@ -1,0 +1,99 @@
+# Turning on the shared toolchain and per-agent turn users, one box and one agent at a time
+
+Two box flags, both off by default (`docs/architecture/runners.md` § The turn broker, § The shared
+toolchain):
+
+- `RUNNER_SHARED_ENV=1`: root builds one read-only toolchain under `/opt/canopy-shared`, and the box's
+  runners take their Claude Code, ACP adapter, uv and gog from it instead of their own copies.
+- `RUNNER_TURN_USERS=1` (+ `RUNNER_TURN_USERS_AGENTS=<slug,...>`): an agent's turns run as a Linux user of
+  that agent's own (`ct-<runner>-<agent>`), which sees only that agent's folders and none of the runner's
+  secrets.
+
+Nothing here can stop a turn: a turn the broker refuses is relayed as the runner, exactly as with the flags
+off. Still, it changes what every turn on a box runs with, so each step is a deploy: the owner's yes, one box,
+one agent, checked before the next.
+
+## What makes it safe to try
+
+| Guard | Where |
+|---|---|
+| A refusal relays the turn as the runner, unchanged | `cloud_runner.RelayProc.spawn` |
+| Only the agents named in `RUNNER_TURN_USERS_AGENTS` | `cloud_runner._turn_user_for` |
+| Confined, sensitive-data and runner-login-folder turns stay the runner's | `cloud_runner._turn_user_attempt`, `turn_broker._op_spawn` |
+| A locked runner's turn user reaches only its proxy, or the turn is refused | `turn_broker.sync_turn_egress` |
+| No shared toolchain published: the runner's own tools, as before | `shared_env.current_gen` |
+| A real probe turn on the box proves the isolation before any agent uses it | `turn_broker.py --self-check` |
+| Every adopted folder can be put back | `turn_broker.py --release` |
+
+## Stage 1: the shared toolchain, one box
+
+1. Pick a box with no sensitive-data runner and at least 10 GB free (`df -h /`).
+2. As root, add `RUNNER_SHARED_ENV=1` to `/etc/canopy-runner/box.env`, then
+   `systemctl restart canopy-runners.service` (it runs `--setup-runners`, which installs the timer; the first
+   build starts at once and takes a few minutes).
+3. `journalctl -u canopy-shared-env.service -f` until it publishes, then:
+
+   ```
+   python3 /opt/canopy-runner/shared-env/shared_env.py --check   # PASS line: the generation and versions
+   cat /opt/canopy-shared/status.json                             # "ok": true, browsers, no errors
+   ```
+
+4. Restart the runners so they take the new PATH: `systemctl restart 'canopy-runner@*'`. In-flight turns
+   survive it (they are relayed).
+5. On each runner, as that runner's user: `command -v claude` is under `/opt/canopy-shared/current/tools/`,
+   and the bootstrap log says `Claude Code … from the box's shared toolchain`.
+6. Run one ordinary turn of any agent on the box and watch it finish. Leave the box a day; compare the runner
+   checks on canopy-web and its turn failures with the day before.
+
+**Back out:** remove the line, restart `canopy-runners.service` and the runners. The toolchain stays on disk,
+unused; the runners' own copies were never removed.
+
+## Stage 2: the turn broker's self check, same box
+
+1. As root, add `RUNNER_TURN_USERS=1` and `RUNNER_TURN_USERS_AGENTS=turn-self-check` (the self check's own
+   name, which no agent has: an EMPTY list means every agent), then `systemctl restart canopy-runners.service`.
+   That installs the broker (and `acl`, if the box lacks `setfacl`) but routes no real turn to it.
+2. For each runner on the box: `python3 /opt/canopy-runner/turn-broker/turn_broker.py --self-check <runner-id>`.
+   It makes a throwaway agent folder and session, adopts them, runs a probe through the real spawn, reads
+   what it found, and removes it all. **Every line must be PASS.** It checks, among others: the probe runs as
+   its own user; sees the runner's paths; writes its home, session and clone; git works there; cannot see
+   `/etc/canopy-runner`, the KMS broker, `~/.canopy`, another agent's clone or another home; sees the plugins
+   read-only; has the shared toolchain; cannot reach instance metadata; on a locked runner reaches only its
+   proxy; and the runner reads what it wrote.
+3. A FAIL is a finding about this box (systemd, mounts, ACLs, iptables): fix it or stop here. Do not name an
+   agent while any line fails.
+
+## Stage 3: one agent
+
+1. Pick a low-stakes agent whose turns you can see (a personal one, or hal). Set
+   `RUNNER_TURN_USERS_AGENTS=<slug>`, restart `canopy-runners.service` and the runners.
+2. Give it a turn that reads its repo, runs git, uses a plugin skill and the canopy CLI. While it runs:
+   `ps -o user,etime,comm -u ct-<runner>-<slug>` shows its CLI, and
+   `ls -l ~<runner-user>/agents/<slug>` is a link into `/var/lib/canopy-turns/`.
+3. Check what the person sees: the session's transcript on canopy-web, a follow-up message in the same
+   session (resume), and the turn's result. Then a turn after a runner restart in the middle of it (adoption
+   across a restart).
+4. Watch for refusals: `journalctl -u 'canopy-runner@*' | grep "not as its agent's own user"`. Each one names
+   why; a refusal is a turn that ran as before, not a failure, but a steady stream means the box or the agent
+   needs something the mirror does not give it yet.
+5. A day of that agent's turns with no new failure before the next step.
+
+**Back out:** empty `RUNNER_TURN_USERS_AGENTS` (or remove `RUNNER_TURN_USERS`) and restart. The adopted folders
+keep working through their links; to put them back where they were:
+`turn_broker.py --release <runner-id> <slug>`.
+
+## Stage 4: widen
+
+Add agents a few at a time, then `RUNNER_TURN_USERS_AGENTS=` empty for all of them, then the next box, re-running
+the self check on each box first. Only after a box has run every agent this way for a week do its runners'
+own copies of the toolchain (`~/.local/lib/node_modules`, `~/.cache/ms-playwright`, `~/canopy-web`) become
+safe to remove.
+
+## Known limits
+
+- A confined, sensitive-data or runner-login-folder turn (`CLAUDE_CONFIG_DIR` in the runner's home) always
+  runs as the runner.
+- A runner's own Playwright browsers are not replaced: a turn's `playwright install` of a new version must
+  still work, and the shared folder is read-only.
+- A turn user has no `~/.config/gogcli` (the box's shared gog client): an agent whose gog needs it there will
+  show it in Stage 3.
