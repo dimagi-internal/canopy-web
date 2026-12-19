@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
-import { shareChoice } from '@/testing/interact'
+import { enabled, shareChoice } from '@/testing/interact'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -675,7 +675,7 @@ describe("ConnectionPage: an agent it is shared with that can't use it yet", () 
     endorseReaders.mockResolvedValue(2)
     open()
     await ready()
-    fireEvent.click(screen.getByRole('button', { name: 'Add agent Eva' }))
+    fireEvent.click(await shareChoice('Add agent Eva'))
     const panel = await screen.findByTestId('confirm-computers')
     expect(panel.textContent).toContain('eva-cloud')
     expect(screen.queryByTestId('confirm-prompt')).toBeNull()
@@ -702,7 +702,7 @@ describe("ConnectionPage: an agent it is shared with that can't use it yet", () 
     open()
     await ready()
     leftOut.mockReturnValue([{ target: T2, runner_name: 'board-box', agent_id: '50', why: NOT_VOUCHED }])
-    fireEvent.click(screen.getByRole('button', { name: 'Add team Board' }))
+    fireEvent.click(await shareChoice('Add team Board'))
     const panel = await screen.findByTestId('confirm-computers')
     expect(panel.textContent).toContain('board-box')
     expect(unlock).toHaveBeenCalledTimes(1)
