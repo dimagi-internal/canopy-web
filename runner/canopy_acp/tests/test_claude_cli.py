@@ -58,7 +58,8 @@ def test_an_old_claude_is_not_used_and_says_why(tmp_path):
     assert "CLAUDE_CODE_EXECUTABLE" not in agent._env     # the adapter falls back to its own
 
 
-def test_no_claude_at_all_is_missing(tmp_path):
+def test_no_claude_at_all_is_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(client, "CLAUDE_INSTALL_PATHS", ())
     status = claude_cli_status({"PATH": str(tmp_path)})
     assert status["status"] == "missing" and "no `claude` on PATH" in status["detail"]
 
@@ -72,3 +73,11 @@ def test_an_explicit_executable_is_checked_like_any_other(tmp_path):
     claude = _claude(tmp_path, "9.0.0")
     status = claude_cli_status({"PATH": os.defpath, "CLAUDE_CODE_EXECUTABLE": str(claude)})
     assert _same(status["path"]) == _same(claude)
+
+
+def test_a_bare_path_still_finds_claude_where_it_installs_itself(tmp_path, monkeypatch):
+    """launchd starts a laptop runner with the bare system PATH: `claude` is found where it installs."""
+    claude = _claude(tmp_path, CLAUDE_MIN_VERSION)
+    monkeypatch.setattr(client, "CLAUDE_INSTALL_PATHS", (tmp_path / "nope" / "claude", claude))
+    status = claude_cli_status({"PATH": str(tmp_path / "empty")})
+    assert status["status"] == "ok" and _same(status["path"]) == _same(claude)
