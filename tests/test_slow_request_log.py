@@ -208,8 +208,11 @@ def test_the_profile_is_of_the_requests_own_thread_only():
     other.start()
     try:
         prof = request_profile.start()
-        end = time.monotonic() + 0.05
-        while time.monotonic() < end:
+        # Until the sampler has read this thread's stack enough times, not for a fixed time:
+        # beside two CPU-bound threads it can wait out a whole short window for the GIL, and
+        # an empty profile proves nothing about which thread it read.
+        end = time.monotonic() + 10
+        while time.monotonic() < end and sum(prof.seen.values()) < 200:
             sum(i * i for i in range(2_000))
         prof.disable()
     finally:
