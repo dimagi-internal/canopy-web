@@ -8,7 +8,7 @@ skill, which runs `canopy`'s and this repo's pin reports) links here and opens t
 
 | Component | Pinned in | Kept current by |
 |---|---|---|
-| **Claude Code** (`claude`) a turn runs on | not pinned: `runner/packaging/versions.json` `claude_code.min_version` is the oldest a turn accepts (mirrored as `canopy_acp.CLAUDE_MIN_VERSION`); optional `claude_code.hold` freezes the fleet on one version | every runner start: bootstrap's `ensure_claude_current` (installs the latest, or the hold, into `~/.local`); on a shared-toolchain box `shared_env.py`; on a laptop, Claude Code's own updater |
+| **Claude Code** (`claude`) a turn runs on | not pinned: `runner/packaging/versions.json` `claude_code.min_version` is the oldest a turn accepts (mirrored as `canopy_acp.CLAUDE_MIN_VERSION` and `cloud_runner.CLAUDE_MIN_VERSION`); optional `claude_code.hold` freezes the fleet on one version | every runner start: bootstrap's `ensure_claude_current` (installs the latest, or the hold, into `~/.local`); on a shared-toolchain box `shared_env.py`; on a laptop, Claude Code's own updater |
 | **ACP adapter** (`@agentclientprotocol/claude-agent-acp`, which pins the Agent SDK and the Claude Code it bundles) | `versions.json` `acp_adapter.version`, mirrored as `canopy_acp.ADAPTER_VERSION` | `canopy_acp.install_adapter` on every runner start replaces any other version under its prefix; the laptop bundle installs the pin |
 | **Node, Python** for the laptop bundle | `versions.json` `node`, `python` (with a sha256 per platform) | the next runner release (`runner-release.yml`) |
 | Cloud box Node / OS packages | `runner/ec2/runner.cfn.yaml` cloud-init | a new instance (`fleet.sh`) |
@@ -16,7 +16,8 @@ skill, which runs `canopy`'s and this repo's pin reports) links here and opens t
 
 A turn never runs on the adapter's bundled Claude Code when the machine has a newer one:
 `canopy_acp.AcpAgent` sets `CLAUDE_CODE_EXECUTABLE` to the machine's `claude` when it meets
-`CLAUDE_MIN_VERSION`. Below it, the turn falls back to the bundled one, and the runner's **`claude_cli`
+`CLAUDE_MIN_VERSION`, and a cloud box's `cloud_runner.py` sets it in the turn env too (its imported
+`canopy_acp` can be one start behind, because the bootstrap refreshes that clone after the daemon starts). Below it, the turn falls back to the bundled one, and the runner's **`claude_cli`
 health check fails** with the version it found (the runner's page on canopy-web → health).
 
 ## Bumping: one command, one PR

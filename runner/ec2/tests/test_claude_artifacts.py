@@ -67,3 +67,29 @@ def test_the_health_check_names_the_cli_every_turn_runs_on(cloud_runner, box):
 def test_the_box_env_holds_no_artifacts_switch(cloud_runner):
     """Which agents get artifacts is canopy-web's (`cli_features`), never a file a person edits as root."""
     assert not any("ARTIFACT" in k for k in cloud_runner.BOX_ENV_KEYS)
+
+
+def test_every_acp_turn_gets_the_boxs_claude(cloud_runner, box):
+    claude = box()
+    assert cloud_runner._claude_executable_env() == {"CLAUDE_CODE_EXECUTABLE": str(claude)}
+    box("2.1.330")
+    assert cloud_runner._claude_executable_env() == {}       # the adapter's own CLI, and the health check says why
+
+
+def test_an_older_canopy_acp_still_gets_the_boxs_claude(cloud_runner, box, monkeypatch):
+    """The bootstrap refreshes the clone canopy_acp is imported from AFTER the daemon starts, so the
+    first start after a bump runs the previous canopy_acp: this file checks the CLI itself then."""
+    claude = box()
+    monkeypatch.setattr(cloud_runner, "_acp_core", lambda: object())          # a canopy_acp without the check
+    assert cloud_runner._claude_executable_env() == {"CLAUDE_CODE_EXECUTABLE": str(claude)}
+    box("2.1.330")
+    monkeypatch.setattr(cloud_runner, "_acp_core", lambda: object())
+    cli = cloud_runner._claude_cli()
+    assert cli["status"] == "old" and "below the minimum" in cli["detail"]
+
+
+def test_the_minimum_here_is_the_pinned_one(cloud_runner):
+    import json
+    import pathlib
+    pins = pathlib.Path(cloud_runner.__file__).resolve().parents[1] / "packaging" / "versions.json"
+    assert json.loads(pins.read_text())["claude_code"]["min_version"] == cloud_runner.CLAUDE_MIN_VERSION
