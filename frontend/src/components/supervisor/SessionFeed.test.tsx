@@ -192,7 +192,7 @@ describe('SessionFeed', () => {
     await waitFor(() => expect(screen.queryByTestId('feed-card-a1')).toBeNull())
     expect(screen.queryByTestId('feed-card-p1')).toBeNull()
     expect(screen.getByTestId('feed-card-h1')).toBeTruthy()
-    expect(screen.getByTestId('feed-filters').textContent).toContain('2 off')
+    expect(screen.getByTestId('feed-filters').getAttribute('aria-label')).toBe('Filters, 2 off')
     // Remembered for this viewer, apart from /ide's filters.
     expect(JSON.parse(store.get('canopy.supervisor.feed.filters.v1') ?? '{}').hiddenSources).toEqual(
       ['agent:ace', 'project:canopy-web'])

@@ -65,6 +65,7 @@ export function NewChatMenu({
   target,
   title,
   className,
+  iconOnPhone = false,
 }: {
   agents?: readonly AgentOut[]
   runners?: readonly RunnerOut[] | null
@@ -74,6 +75,9 @@ export function NewChatMenu({
   target?: NewChatTarget
   title?: string
   className?: string
+  /** Below `sm` show the + alone (the label stays as its accessible name), so a
+   *  toolbar row keeps its room for the search box. */
+  iconOnPhone?: boolean
 }) {
   // The words for starting one (docs/ui-vocabulary.md): "Ask <agent>" when the
   // agent is known, else "New session". "" keeps the + alone.
@@ -253,13 +257,13 @@ export function NewChatMenu({
             disabled={creating || (!target && agents.length === 0 && projects.length === 0)}
             data-testid="new-chat"
             title={title}
-            aria-label={label ? undefined : title}
+            aria-label={label ? (iconOnPhone ? label : undefined) : title}
             className={className}
           />
         }
       >
-        {label ? <CreatePlus /> : <Plus className="h-3.5 w-3.5" />}
-        {label}
+        {label ? (iconOnPhone ? <Plus className="h-4 w-4 sm:mr-1" aria-hidden /> : <CreatePlus />) : <Plus className="h-3.5 w-3.5" />}
+        {label && iconOnPhone ? <span className="hidden sm:inline">{label}</span> : label}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-h-80 w-72 max-w-[calc(100vw-1rem)] overflow-y-auto">
         {!pending ? (
