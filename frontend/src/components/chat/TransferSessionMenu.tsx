@@ -17,7 +17,7 @@ import {
   parseRunnerChoice,
   runnerOptionLabel,
 } from './runnerEligibility'
-import { UNTITLED_SESSION } from './sessionDisplayTitle'
+import { sessionTitle } from './privateConversation'
 
 /**
  * "Transfer to…" — move a session onto another runner, picked from the
@@ -89,7 +89,7 @@ export function TransferSessionMenu({
     <DropdownMenu onOpenChange={(open: boolean) => { if (open) load(); else reset() }}>
       <DropdownMenuTrigger
         data-testid={`transfer-session-${session.id}`}
-        aria-label={`Transfer ${session.title?.trim() || UNTITLED_SESSION} to another runner`}
+        aria-label={`Transfer ${sessionTitle(session)} to another runner`}
         title={disabled ? 'Nothing to move — this session has no runner, or is archived' : 'Transfer to another runner'}
         disabled={disabled}
         className="shrink-0 px-2 text-muted-foreground hover:text-foreground disabled:opacity-40"

@@ -297,3 +297,17 @@ describe('SessionFeed', () => {
     expect(screen.getByText(/1 session an agent ran on its own is hidden/)).toBeTruthy()
   })
 })
+
+describe('SessionFeed names a session the way /ide does', () => {
+  it('reads a generated name as words, and an empty one as "Untitled session"', async () => {
+    listSessions.mockResolvedValue([
+      s('g', { title: 'c-alarm-labs-canopy-web-target-ade7' }),
+      s('u', { title: '' }),
+    ])
+    renderFeed()
+    const card = await screen.findByTestId('feed-card-g')
+    expect(card.textContent).toContain('Alarm labs canopy web target')
+    expect(card.textContent).not.toContain('c-alarm')
+    expect(screen.getByTestId('feed-card-u').textContent).toContain('Untitled session')
+  })
+})

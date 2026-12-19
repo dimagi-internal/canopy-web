@@ -8,8 +8,7 @@ import { rememberListed } from '@/pages/chat/sessionCache'
 import { relativeAge } from '@/lib/relativeAge'
 import { usePolled } from '@/hooks/usePolled'
 import { sessionTargetLabel } from './sessionTargetLabel'
-import { readableSessionTitle, UNTITLED_SESSION } from './sessionDisplayTitle'
-import { ListTitle, listTitle } from './privateConversation'
+import { SessionTitle, sessionTitle } from './privateConversation'
 import { projectHeader, sortSessions, type SessionSort } from './sessionSort'
 import { closeFailure, closeIntent, closeResultMessage, settleClosing } from './closeAction'
 import { CloseFailedNote } from './CloseFailedNote'
@@ -286,7 +285,7 @@ export function ChatSessionsPanel({
       if (intent.kind === 'blocked') return
       if (
         intent.confirm &&
-        !window.confirm(`${listTitle(s, s.title?.trim() || 'This session')} is still working. Close it anyway?`)
+        !window.confirm(`${sessionTitle(s)} is still working. Close it anyway?`)
       ) {
         return
       }
@@ -560,7 +559,7 @@ export function ChatSessionsPanel({
                         className="line-clamp-2 break-words text-sm font-medium text-foreground sm:line-clamp-1"
                         title={s.sensitive ? undefined : s.title?.trim() || undefined}
                       >
-                        <ListTitle s={s} fallback={readableSessionTitle(s.title) || UNTITLED_SESSION} />
+                        <SessionTitle s={s} />
                       </div>
                       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
                         <WorkspaceBadge workspace={s.workspace} />
@@ -630,7 +629,7 @@ export function ChatSessionsPanel({
                   <button
                     type="button"
                     data-testid={`close-session-${s.id}`}
-                    aria-label={`Close ${listTitle(s, readableSessionTitle(s.title) || UNTITLED_SESSION)}`}
+                    aria-label={`Close ${sessionTitle(s)}`}
                     title={
                       intent.kind === 'blocked'
                         ? intent.why

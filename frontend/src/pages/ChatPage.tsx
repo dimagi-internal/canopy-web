@@ -69,7 +69,7 @@ import { SessionLoadFailed, SessionUnavailable } from '@/components/chat/Session
 import { openInBrowser, passkeysWorkHere } from '@/auth/passkeyHere'
 import { useAuth } from '@/auth/AuthProvider'
 import { cachedMessages, rememberMessages } from './chat/sessionCache'
-import { UNTITLED_SESSION } from '@/components/chat/sessionDisplayTitle'
+import { readableSessionTitle, UNTITLED_SESSION } from '@/components/chat/sessionDisplayTitle'
 
 /**
  * Standalone live-chat route (/w/:workspace/sessions/:id). Wires canopy's
@@ -440,7 +440,7 @@ function ChatPageInner({
   // An untitled session reads as what it is and who it is with, never "Chat".
   const title = meta?.sensitive
     ? privateTitle(meta)
-    : meta?.title?.trim() || (agentName ? `Session with ${agentName}` : UNTITLED_SESSION)
+    : readableSessionTitle(meta?.title) || (agentName ? `Session with ${agentName}` : UNTITLED_SESSION)
 
   // "with <agent>" / the project name / "no agent" — the same tag the Feed and
   // the Sessions list show per row. Waits for `meta` so it never flashes
