@@ -27,6 +27,8 @@ no email of its own (`_tell` raises the alert and keeps what it said on the row)
   A vault that serves only RUNNERS (their Claude credentials) has no agent to sign a
   machine under, so no keeper ever passes a machine its key: its notice says a person
   must, never that a keeper is late (`_Waiting.keepers_take_machines`).
+  A fleet's machines share one key, so one grant reaches them all: the holders are
+  asked about the first one that waits, and the rest fold into it (`_fleet_group`).
 
 * After a grace period (GRACE): approving a device usually grants it in the
   same click (`approveAndGrant`), and a keeper (a canopy runner that holds the
@@ -141,6 +143,13 @@ def sweep(now=None) -> int:
         restarted = {uid: wt.at for uid, wt in
                      (keeper_refusals.waits(w.vault, waiting_people) if w.vault is not None else {}).items()
                      if wt.reason == keeper_refusals.KEY_CHANGED}
+        # A fleet's machines share one key, so one grant reaches every one of them (and
+        # every machine it adds later, `fleets.refresh_wraps`): ask once per fleet, not
+        # once per machine. A group already asked about, in an alert still open, folds
+        # the rest in; if that alert closes while others still wait, the next is asked.
+        asked = {_fleet_group(n.target) for n in ZkGrantNotice.objects.filter(
+            **w.where, kind="device", kv=w.kv, cleared_at__isnull=True, notified_at__isnull=False)
+            if not (n.notified or {}).get("folded_into_fleet")} - {None}
         for (kind, target), t in pending.items():
             with transaction.atomic():
                 notice, created = ZkGrantNotice.objects.get_or_create(
@@ -152,7 +161,16 @@ def sweep(now=None) -> int:
                     # not on their reconcile.
                     keeper_doorbell.ring(**w.where)
             new_key = restarted.get(int(target)) if kind == "member" and target.isdecimal() else None
+            group = _fleet_group(target) if kind == "device" else None
+            folded = bool((notice.notified or {}).get("folded_into_fleet"))
+            if folded and group is not None and group not in asked:
+                notice.notified_at = None  # the machine it was folded into stopped waiting
             if notice.notified_at or notice.cleared_at or (new_key is None and now - notice.first_seen_at < GRACE):
+                continue
+            if group is not None and group in asked:
+                notice.notified = {"folded_into_fleet": _fleet_name(target)}
+                notice.notified_at = now
+                notice.save(update_fields=["notified", "notified_at"])
                 continue
             if kind == "member":
                 why = _NEW_KEY if new_key is not None else (_ROTATED if w.had_copy(int(target)) else _FIRST_TIME)
@@ -175,7 +193,9 @@ def sweep(now=None) -> int:
                     notice.notified_at = now
                     notice.save(update_fields=["notified", "notified_at"])
                     told += 1
+                    asked.add(group)
                     continue
+                asked.add(group)
             notice.notified = _tell(w, notice, why=why, person=person, machine=machine, new_key=new_key,
                                     fleet=_fleet_name(target) if kind == "device" else "",
                                     person_id=int(target) if kind == "member" and target.isdecimal() else None)
@@ -212,6 +232,15 @@ def _fleet_name(device_pk: str) -> str:
     k = (RunnerDeviceKey.objects.filter(pk=device_pk, runner__fleet__isnull=False)
          .select_related("runner__fleet", "runner__fleet_tree").first())
     return machine_names.fleet_name(k.runner) if k is not None else ""
+
+
+def _fleet_group(device_pk: str) -> tuple | None:
+    """The machines one grant reaches together: a fleet runner's key holds its tree's
+    shared ECDH key (`fleets._runner_key`), so a copy wrapped to one opens on all of them.
+    None for any other machine, which is asked about on its own."""
+    k = (RunnerDeviceKey.objects.filter(pk=device_pk, runner__fleet__isnull=False).exclude(ecdh_jkt="")
+         .values_list("runner__fleet_id", "runner__fleet_tree_id", "ecdh_jkt").first())
+    return tuple(k) if k else None
 
 
 def workspace_holders(vault) -> list:
