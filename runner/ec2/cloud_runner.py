@@ -6938,7 +6938,7 @@ def run_acp(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
         reducer = core.UpdateReducer()
         res = drive_turn(
             prompt, make_agent=make_agent, reducer=reducer, emit=emit,
-            cwd=workdir, env=_model_env(_agent_env(agent_slug)), resume=resume,
+            cwd=workdir, env={**_model_env(_agent_env(agent_slug)), **_claude_executable_env()}, resume=resume,
             on_start=lambda agent: _acp_register(turn_id, agent),
             on_session=on_session,
             on_end=lambda agent: (_acp_unregister(turn_id),
@@ -15352,13 +15352,46 @@ def _isolation_env(turn: dict) -> dict:
 # runs on anyway; below it the turn gets no artifacts (and the health page says why).
 
 
+#: canopy_acp's CLAUDE_MIN_VERSION, for when the canopy_acp this daemon imported is older than
+#: this file (the clone it imports from is refreshed by the bootstrap AFTER the daemon starts, so
+#: the first start after a bump runs the previous canopy_acp). A test keeps it equal to
+#: runner/packaging/versions.json.
+CLAUDE_MIN_VERSION = "2.1.353"
+
+
 def _claude_cli() -> dict:
-    """canopy_acp's view of this box's Claude Code; "missing" when canopy_acp is."""
+    """This box's Claude Code against the minimum: canopy_acp's answer, or the same check here
+    when the imported canopy_acp predates it."""
     core = _acp_core()
-    if core is None or not hasattr(core, "claude_cli_status"):
-        return {"status": "missing", "path": "", "version": "", "minimum": "",
-                "detail": "canopy_acp unavailable: cannot check the box's Claude Code"}
-    return core.claude_cli_status()
+    if core is not None and hasattr(core, "claude_cli_status"):
+        return core.claude_cli_status()
+    found = shutil.which("claude") or ""
+    have = ""
+    if found:
+        try:
+            out = subprocess.run([found, "--version"], capture_output=True, text=True, timeout=20).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        m = re.match(r"\s*(\d+\.\d+\.\d+)", out or "")
+        have = m.group(1) if m else ""
+
+    def vt(v: str) -> tuple[int, ...]:
+        return tuple(int(x) for x in v.split("."))
+    if have and vt(have) >= vt(CLAUDE_MIN_VERSION):
+        return {"status": "ok", "path": found, "version": have, "minimum": CLAUDE_MIN_VERSION,
+                "detail": f"Claude Code {have} ({found})"}
+    return {"status": "old" if found else "missing", "path": "", "version": have, "minimum": CLAUDE_MIN_VERSION,
+            "detail": (f"Claude Code {have or 'of unknown version'} at {found} is below the minimum "
+                       f"{CLAUDE_MIN_VERSION}: turns run on the adapter's bundled CLI instead"
+                       if found else "no `claude` on PATH: turns run on the adapter's bundled CLI")}
+
+
+def _claude_executable_env() -> dict:
+    """`CLAUDE_CODE_EXECUTABLE` for a turn: the box's own current Claude Code, never the adapter's
+    bundled one. Set here as well as in canopy_acp, so a daemon running an older canopy_acp still
+    hands every ACP turn the box's CLI."""
+    cli = _claude_cli()
+    return {"CLAUDE_CODE_EXECUTABLE": cli["path"]} if cli["status"] == "ok" else {}
 
 
 def _claude_cli_check() -> dict:
