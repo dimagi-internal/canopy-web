@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
-import { getWorkspaceVault, getWorkspaceVaultLog, getWorkspaceVaultZk, type WorkspaceVaultOut, type ZkStateOut } from '@/api/vault'
+import {
+  getWorkspaceVault, getWorkspaceVaultLog, getWorkspaceVaultZk, renameWorkspaceVault, type WorkspaceVaultOut, type ZkStateOut,
+} from '@/api/vault'
 import { ObjectPage } from '@/components/objectPage/ObjectPage'
 import { VaultLog } from '@/components/vault/VaultLog'
 import { VaultView } from '@/components/vault/VaultView'
@@ -112,7 +114,7 @@ export function VaultPage(): JSX.Element {
 
   return (
     <ObjectPage
-      title={vault.name}
+      title={managesVault(vault) ? <VaultName vault={vault} onChange={setVault} /> : vault.name}
       context="Vault"
       subtitle={`A workspace vault in ${vault.workspace}: only its members, and the machines they work for, can open it — canopy-web never can.`}
       actions={back}
@@ -162,5 +164,63 @@ export function VaultPage(): JSX.Element {
       />
       {unlocker.element}
     </ObjectPage>
+  )
+}
+
+
+/** The vault's name, renamed in place by those who manage it: a runner's vault starts as
+ *  "<runner> Claude credentials" and may come to serve a whole credential set. Machines and
+ *  agents name it by id, so a new name changes nothing they read. */
+function VaultName({ vault, onChange }: { vault: WorkspaceVaultOut; onChange: (v: WorkspaceVaultOut) => void }): JSX.Element {
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(vault.name)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const commit = async () => {
+    const name = value.trim()
+    if (!name || name === vault.name) { setEditing(false); setValue(vault.name); return }
+    setBusy(true)
+    setError('')
+    try {
+      onChange(await renameWorkspaceVault(vault.vault_id, name))
+      setEditing(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not rename the vault')
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        onClick={() => { setValue(vault.name); setError(''); setEditing(true) }}
+        title="Rename this vault"
+        data-testid="vault-rename"
+        className="text-left hover:underline"
+      >
+        {vault.name} <span className="text-[0.6em] text-foreground-subtle">✎</span>
+      </button>
+    )
+  }
+  return (
+    <span className="flex flex-col gap-1">
+      <input
+        autoFocus
+        value={value}
+        disabled={busy}
+        maxLength={120}
+        aria-label="Vault name"
+        data-testid="vault-rename-input"
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => { if (!error) void commit() }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') void commit()
+          if (e.key === 'Escape') { setEditing(false); setError('') }
+        }}
+        className="min-w-0 rounded-md border border-input bg-input px-2 py-0.5 text-foreground"
+      />
+      {error && <span className="text-[12px] font-normal text-destructive" data-testid="vault-rename-error">{error}</span>}
+    </span>
   )
 }

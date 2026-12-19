@@ -213,6 +213,26 @@ class VaultLogEntryOut(StrictModel):
     turn_id: str = ""
 
 
+class VaultSecretUseOut(StrictModel):
+    """A runner credential list entry whose value a vault secret is (`claude-token:<key>`):
+    the entry's name lives on the entry, so the vault shows it from there."""
+
+    #: The name a person gave the token or key, e.g. `ace`; "" when unnamed.
+    name: str
+    #: `token` | `api_key`.
+    kind: str
+    #: The agent CLI it signs in (`claude-code`, `codex`, …).
+    cli: str
+    #: Its place in the list, from 1: the runner tries them in this order.
+    position: int
+    #: The credential set's name, or the runner's when the list is its own.
+    list_name: str
+    credential_set: bool
+    #: A runner reading that list (and its workspace): its Credentials tab is where the entry is changed.
+    runner: str
+    runner_workspace: str
+
+
 class VaultSecretRowOut(StrictModel):
     """One secret of a workspace vault as the Secrets table shows it. Never a value."""
 
@@ -223,6 +243,8 @@ class VaultSecretRowOut(StrictModel):
     #: The newest read by an agent's turn or a runner (the same records as the vault's Log).
     last_read_at: datetime | None = None
     read_count: int = 0
+    #: The runner credential entries it is the value of; empty for a secret put in by hand.
+    used_by: list[VaultSecretUseOut] = []
 
 
 class WorkspaceVaultOut(StrictModel):
@@ -245,6 +267,10 @@ class WorkspaceVaultOut(StrictModel):
 
 class VaultCreateIn(StrictModel):
     name: str
+
+
+class VaultRenameIn(StrictModel):
+    name: str = Field(min_length=1, max_length=120)
 
 
 class VaultAttachIn(StrictModel):

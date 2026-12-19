@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunnerCredentialEntry } from '@/api/harness'
+import { renderWithRouter } from '@/testing/render'
 import {
   boxLoginAccount,
   credentialWarning,
@@ -123,7 +124,7 @@ describe('boxLoginAccount', () => {
 describe('RunnerCredentials', () => {
   it('shows one list of every kind, in order, with no warning when one works', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(MIXED)
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     await screen.findByTestId('cred-list')
     expect(['kk', 'default', 'tt'].map((k) => screen.getByTestId(`cred-kind-${k}`).textContent))
       .toEqual(['API key', 'Login', 'Token'])
@@ -136,7 +137,7 @@ describe('RunnerCredentials', () => {
   it('moves any entry up or down across kinds', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(MIXED)
     api.orderRunnerCredentials.mockResolvedValue(MIXED)
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('cred-down-kk'))
     await waitFor(() => expect(api.orderRunnerCredentials).toHaveBeenCalledWith('r1', ['default', 'kk', 'tt']))
     // The buttons are disabled while that save is in flight: a click then is ignored.
@@ -149,7 +150,7 @@ describe('RunnerCredentials', () => {
     api.getRunnerCredentialStatus.mockResolvedValue(MIXED)
     api.removeRunnerCredential.mockRejectedValue(new Error("That is this runner's last token or API key."))
     vi.spyOn(window, 'confirm').mockReturnValue(true)
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('cred-remove-kk'))
     await waitFor(() => expect(api.removeRunnerCredential).toHaveBeenCalledWith('r1', 'kk'))
     expect((await screen.findByTestId('runner-credentials-error')).textContent).toMatch(/last token or API key/)
@@ -158,14 +159,14 @@ describe('RunnerCredentials', () => {
   it('does not remove when the confirm is declined', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(MIXED)
     vi.spyOn(window, 'confirm').mockReturnValue(false)
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('cred-remove-tt'))
     expect(api.removeRunnerCredential).not.toHaveBeenCalled()
   })
 
   it('offers no token or API key until the vault has a key — there is nowhere else to keep one', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(status([]))
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     expect((await screen.findByTestId('cred-add-api_key') as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByTestId('cred-add-token') as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByTestId('cred-add-login') as HTMLButtonElement).disabled).toBe(false)
@@ -175,7 +176,7 @@ describe('RunnerCredentials', () => {
   it('adds a login by starting its sign-in', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(status([]))
     api.addRunnerLogin.mockResolvedValue(status([entry({ key: 'n1', kind: 'login' })]))
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('cred-add-login'))
     await waitFor(() => expect(api.addRunnerLogin).toHaveBeenCalledWith('r1'))
     expect((await screen.findByTestId('cred-account-n1')).textContent).toBe('not signed in yet')
@@ -184,7 +185,7 @@ describe('RunnerCredentials', () => {
   it('adds a token by starting a token sign-in straight away', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue({ ...status([]), vaults: [{ vault_id: 'v1', name: 'v', kv: 1 }] })
     api.startRunnerMint.mockResolvedValue({ id: 'm', status: 'requested', slot: 'token', login_key: '' })
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('cred-add-token'))
     await waitFor(() => expect(api.startRunnerMint).toHaveBeenCalledWith('r1', 'token', ''))
   })
@@ -192,7 +193,7 @@ describe('RunnerCredentials', () => {
   it('renames a token', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(MIXED)
     api.renameRunnerCredential.mockResolvedValue(MIXED)
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('cred-name-tt'))
     const input = screen.getByTestId('cred-name-input-tt')
     fireEvent.change(input, { target: { value: 'jj' } })
@@ -202,7 +203,7 @@ describe('RunnerCredentials', () => {
 
   it('offers only API keys on a sensitive-data runner', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(status([KEY]))
-    render(<RunnerCredentials runnerId="r1" apiKeysOnly />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" apiKeysOnly />)
     await screen.findByTestId('cred-add-api_key')
     expect(screen.queryByTestId('cred-add-login')).toBeNull()
     expect(screen.queryByTestId('cred-add-token')).toBeNull()
@@ -210,7 +211,7 @@ describe('RunnerCredentials', () => {
 
   it('colours an entry by what the box last proved about it', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(MIXED)
-    render(<RunnerCredentials runnerId="r1" healthChecks={{
+    renderWithRouter(<RunnerCredentials runnerId="r1" healthChecks={{
       'claude.probe.token:tt': { status: 'warn', detail: 'at its usage cap — resets Monday' },
       'claude.probe.api-key:kk': { status: 'fail', detail: 'invalid key' },
     }} />)
@@ -221,7 +222,7 @@ describe('RunnerCredentials', () => {
 
   it('shows a box signed in before there was a list, as the account it reports', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(status([]))
-    render(<RunnerCredentials runnerId="r1" signedIn signedInAs="ace@dimagi-ai.com" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" signedIn signedInAs="ace@dimagi-ai.com" />)
     expect((await screen.findByTestId('cred-login-pending-adopt')).textContent).toContain('ace@dimagi-ai.com')
     expect(screen.queryByTestId('runner-credentials-warning')).toBeNull()
   })
@@ -241,7 +242,7 @@ describe('the runner\'s own vault', () => {
   it('offers to keep the runner\'s tokens in a vault', async () => {
     api.getRunnerCredentialStatus.mockResolvedValueOnce(status([])).mockResolvedValue(withVault(0))
     api.createRunnerVault.mockResolvedValue({ vault_id: 'v1', name: 'x', kv: 0 })
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('runner-vault-create'))
     await waitFor(() => expect(api.createRunnerVault).toHaveBeenCalledWith('r1'))
     await screen.findByTestId('runner-vault-no-key')
@@ -249,7 +250,7 @@ describe('the runner\'s own vault', () => {
 
   it('makes the vault\'s key with one passkey touch', async () => {
     api.getRunnerCredentialStatus.mockResolvedValueOnce(withVault(0)).mockResolvedValue(withVault(1))
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('runner-vault-make-key'))
     await waitFor(() => expect(ops.makeWorkspaceVaultKey).toHaveBeenCalledWith('v1', ME))
     await screen.findByTestId('runner-vault')
@@ -258,7 +259,7 @@ describe('the runner\'s own vault', () => {
   it('lets a box waiting for its copy of the key in', async () => {
     vaultApi.getWorkspaceVaultZk.mockResolvedValue({ pending: [{ kind: 'device', target: 'k1' }] })
     api.getRunnerCredentialStatus.mockResolvedValue(withVault(1))
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('runner-vault-grant'))
     await waitFor(() => expect(ops.grantWorkspaceVaultPending).toHaveBeenCalledWith('v1', ME))
   })
@@ -266,7 +267,7 @@ describe('the runner\'s own vault', () => {
   it('seals a pasted API key into the vault in the browser, never sending it', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(withVault(1))
     api.addVaultedRunnerCredential.mockResolvedValue({ key: 'kk', secret_name: 'anthropic-api-key:kk', vault_id: 'v1', kv: 1 })
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('cred-add-api_key'))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ZDR org' } })
     fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-ant-api-1' } })
@@ -278,7 +279,7 @@ describe('the runner\'s own vault', () => {
   it('replaces an API key by sealing the new one into the vault, never showing the old', async () => {
     const key = entry({ key: 'kk', kind: 'api_key', has_value: true, in_vault: true, vault_secret: 'anthropic-api-key:kk' })
     api.getRunnerCredentialStatus.mockResolvedValue(withVault(1, [key]))
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('cred-replace-kk'))
     fireEvent.change(screen.getByLabelText('New API key'), { target: { value: 'sk-ant-new' } })
     fireEvent.click(screen.getByText('Save'))
@@ -288,7 +289,7 @@ describe('the runner\'s own vault', () => {
   it('marks what the vault holds', async () => {
     const sealed = entry({ key: 'tt', kind: 'token', has_value: true, in_vault: true, vault_secret: 'claude-token:tt' })
     api.getRunnerCredentialStatus.mockResolvedValue(withVault(1, [sealed]))
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     await screen.findByTestId('cred-in-vault-tt')
   })
 })
@@ -326,11 +327,18 @@ describe('a shared credential list', () => {
 
   it('names the set, its list, who reads it, and what this tree has no value for yet', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(onSet())
-    render(<RunnerCredentials runnerId="r1" />)
-    expect((await screen.findByTestId('cred-set-others')).textContent).toContain('Read by this runner, dimagi-0abc')
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
+    // A count, with the machines' names one click away: a fleet makes the list long.
+    const others = await screen.findByTestId('cred-set-others')
+    expect(others.querySelector('summary')?.textContent).toBe('Read by this runner and 1 other')
+    expect(others.textContent).toContain('dimagi-0abc')
     expect(screen.getByTestId('cred-set-entries').textContent).toContain('jj max (token)')
     expect(screen.getByTestId('cred-set-missing').textContent).toContain('1 entry has no value in this tree yet')
-    expect(screen.getByTestId('cred-set-tree-dimagi').textContent).toContain('every value set')
+    // Each tree's vault is named and linked, this runner's first.
+    expect(screen.getByTestId('cred-set-vault').getAttribute('href')).toBe(`/w/marsh/vaults/${marshVault.vault_id}`)
+    const dimagi = screen.getByTestId('cred-set-tree-dimagi')
+    expect(dimagi.textContent).toContain('Runners in dimagi read jj credentials: every value set')
+    expect(dimagi.querySelector('a')?.getAttribute('href')).toBe('/w/dimagi/vaults/vd')
     // A token with no value in this tree is one to get, not to replace.
     screen.getByText('Get a token')
   })
@@ -339,7 +347,7 @@ describe('a shared credential list', () => {
     api.getRunnerCredentialStatus.mockResolvedValue(status([]))
     api.listRunnerCredentialSets.mockResolvedValue([onSet().credential_set])
     api.setRunnerCredentialSet.mockResolvedValue(onSet())
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('cred-set-use'))
     fireEvent.change(await screen.findByTestId('cred-set-pick'), { target: { value: 's1' } })
     await waitFor(() => expect(api.setRunnerCredentialSet).toHaveBeenCalledWith('r1', 's1'))
@@ -349,7 +357,7 @@ describe('a shared credential list', () => {
   it('adds another runner to the set, and says why one cannot be added', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(onSet())
     api.setRunnerCredentialSet.mockResolvedValue(onSet())
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     const pick = await screen.findByTestId('cred-set-add')
     const busy = [...pick.querySelectorAll('option')].find((o) => o.value === 'r4')!
     expect(busy.disabled).toBe(true)
@@ -369,7 +377,7 @@ describe('a shared credential list', () => {
 
     it('opens it from the tree that has it and seals it into this one, in the browser', async () => {
       api.getRunnerCredentialStatus.mockResolvedValue(withAccess({ can_read: true }, { can_write: true }))
-      render(<RunnerCredentials runnerId="r1" />)
+      renderWithRouter(<RunnerCredentials runnerId="r1" />)
       const button = await screen.findByTestId('cred-set-copy-claude-token:tt')
       expect(button.textContent).toBe('Copy the token from dimagi')
       expect(screen.getByTestId('cred-set-missing').textContent).toContain('copy it from another tree')
@@ -388,7 +396,7 @@ describe('a shared credential list', () => {
       ['no other tree has the value either', withAccess({ can_read: true, missing: ['claude-token:tt'] }, { can_write: true })],
     ])('offers no copy when %s', async (_why, s) => {
       api.getRunnerCredentialStatus.mockResolvedValue(s)
-      render(<RunnerCredentials runnerId="r1" />)
+      renderWithRouter(<RunnerCredentials runnerId="r1" />)
       await screen.findByTestId('cred-set')
       expect(screen.queryByTestId('cred-set-copy-claude-token:tt')).toBeNull()
       expect(ops.revealWorkspaceVaultValue).not.toHaveBeenCalled()
@@ -399,7 +407,7 @@ describe('a shared credential list', () => {
     api.getRunnerCredentialStatus.mockResolvedValue(onSet())
     api.setRunnerCredentialSet.mockResolvedValue(status([]))
     vi.spyOn(window, 'confirm').mockReturnValue(true)
-    render(<RunnerCredentials runnerId="r1" />)
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('cred-set-leave'))
     await waitFor(() => expect(api.setRunnerCredentialSet).toHaveBeenCalledWith('r1', null))
   })

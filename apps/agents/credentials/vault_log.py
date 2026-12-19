@@ -49,13 +49,15 @@ def entries(vault: Vault, *, limit: int = 200) -> list[dict]:
     return out[:limit]
 
 
-def secret_rows(vault: Vault, *, activity: bool) -> list[dict]:
-    """Each secret's name and when it last changed; with `activity` (the Log's audience) also by
-    whom, and its reads — counted from the same records `entries` shows (runner reads by vault,
+def secret_rows(vault: Vault, *, activity: bool, used_by: dict[str, list[dict]] | None = None) -> list[dict]:
+    """Each secret's name, when it last changed and the runner credential entries it is the
+    value of (`used_by`, by secret name); with `activity` (the Log's audience) also by whom,
+    and its reads — counted from the same records `entries` shows (runner reads by vault,
     agent reads by `<vault name>/<secret>`)."""
+    used_by = used_by or {}
     rows = VaultSecret.objects.filter(vault=vault).select_related("updated_by").order_by("name")
     if not activity:
-        return [{"name": s.name, "updated_at": s.updated_at} for s in rows]
+        return [{"name": s.name, "updated_at": s.updated_at, "used_by": used_by.get(s.name, [])} for s in rows]
     reads: dict[str, tuple] = {}
 
     def add(name: str, last, n: int) -> None:
@@ -71,5 +73,6 @@ def secret_rows(vault: Vault, *, activity: bool) -> list[dict]:
         add(r["name"][len(prefix):], r["last"], r["n"])
     return [{"name": s.name, "updated_at": s.updated_at,
              "updated_by": (s.updated_by.email or "") if s.updated_by_id else "",
-             "last_read_at": reads.get(s.name, (None, 0))[0], "read_count": reads.get(s.name, (None, 0))[1]}
+             "last_read_at": reads.get(s.name, (None, 0))[0], "read_count": reads.get(s.name, (None, 0))[1],
+             "used_by": used_by.get(s.name, [])}
             for s in rows]

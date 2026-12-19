@@ -8,6 +8,7 @@ import {
   getMyWorkspaceVaultZk,
   getWorkspaceVaultZk,
   removeWorkspaceVaultMember,
+  type VaultSecretUseOut,
   type WorkspaceVaultOut,
   type ZkTargetOut,
 } from '@/api/vault'
@@ -356,6 +357,18 @@ export function machineCount(v: WorkspaceVaultOut): number {
   return new Set([...v.attachments.filter((a) => a.runner).map((a) => a.runner_name ?? a.runner), ...v.holders.keepers]).size
 }
 
+/** A runner credential's value says whose it is from its list entry ("ace · token 2 in dimagi
+ *  credentials"): `claude-token:3374cda1` alone names nothing a person gave it. */
+export function usedByNote(uses: readonly VaultSecretUseOut[]): VaultEntry['note'] {
+  if (!uses.length) return undefined
+  const text = uses.map((u) => {
+    const what = `${u.kind === 'api_key' ? 'API key' : 'token'} ${u.position} in ${u.list_name}`
+    return u.name ? `${u.name} · ${what}` : `unnamed ${what}`
+  }).join('; ')
+  const first = uses[0]
+  return { text, href: `${runnerHref({ id: first.runner, workspace: first.runner_workspace })}/credentials` }
+}
+
 /** The names it holds (never a value), in the same table an agent's vault uses: Add secret,
  *  Change, Upload file (a service-account JSON, a PEM), Delete — each value sealed in this browser. */
 export function VaultSecretsTab({ vault: v, onChange, reload, unlock }: VaultOutletContext): JSX.Element {
@@ -366,6 +379,7 @@ export function VaultSecretsTab({ vault: v, onChange, reload, unlock }: VaultOut
     ? v.secret_rows.map((s) => ({
       name: s.name, set: true, updatedAt: s.updated_at ?? null, updatedBy: s.updated_by || null,
       lastReadAt: s.last_read_at ?? null, readCount: s.read_count ?? null,
+      note: usedByNote(s.used_by ?? []),
     }))
     : v.secrets.map((name) => ({ name, set: true }))
   return (

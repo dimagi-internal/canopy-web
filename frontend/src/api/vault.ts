@@ -172,6 +172,7 @@ export async function listMyWorkspacesWithVaults(): Promise<{ slug: string; name
 // ---- workspace vaults (spec §4): any number per workspace, layered under an agent's own ----
 
 export type WorkspaceVaultOut = Schemas['WorkspaceVaultOut']
+export type VaultSecretUseOut = Schemas['VaultSecretUseOut']
 
 export async function listWorkspaceVaults(slug: string): Promise<WorkspaceVaultOut[]> {
   return need<WorkspaceVaultOut[]>(await apiV2.GET('/api/workspaces/{slug}/vaults', { params: { path: { slug } } }),
@@ -195,6 +196,12 @@ export type VaultLogEntryOut = Schemas['VaultLogEntryOut']
 export async function getWorkspaceVaultLog(vaultId: string): Promise<VaultLogEntryOut[]> {
   return need<VaultLogEntryOut[]>(await apiV2.GET('/api/vaults/{vault_id}/log', {
     params: { path: { vault_id: vaultId } } }), 'Could not load the vault’s log')
+}
+
+/** A new name for a workspace vault; its values and key copies are bound to its id, so nothing is re-sealed. */
+export async function renameWorkspaceVault(vaultId: string, name: string): Promise<WorkspaceVaultOut> {
+  return need<WorkspaceVaultOut>(await apiV2.PATCH('/api/vaults/{vault_id}', {
+    params: { path: { vault_id: vaultId } }, body: { name } }), 'Could not rename the vault')
 }
 
 export async function deleteWorkspaceVaultSecret(vaultId: string, name: string): Promise<WorkspaceVaultOut> {

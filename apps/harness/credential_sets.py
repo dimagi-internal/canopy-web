@@ -71,7 +71,7 @@ def attach_member(cset: RunnerCredentialSet, runner: Runner, *, by):
         vault = vault_in_tree(cset, runner.workspace_id)
         if vault is None:
             own = workspace_vaults.runner_vaults(runner)
-            vault = own[0] if own else _new_vault(cset, runner, by=by)
+            vault = _adopt(cset, runner, own[0]) if own else _new_vault(cset, runner, by=by)
             cset.vaults.add(vault)
         else:
             workspace_vaults.attach(vault, runner=runner, by=by)
@@ -79,17 +79,28 @@ def attach_member(cset: RunnerCredentialSet, runner: Runner, *, by):
     return vault
 
 
+def _adopt(cset: RunnerCredentialSet, runner: Runner, vault):
+    """The runner's own vault, adopted as the set's for its tree: it now serves every
+    runner on the set, so it takes the set's name in place of its default one
+    ("<runner> Claude credentials"). A name a person gave it, or one its workspace
+    already uses, stays."""
+    from apps.agents.credentials import workspace_vaults  # noqa: PLC0415 — it imports harness.runners
+    from apps.agents.credentials.zk import ZkError  # noqa: PLC0415 — with it
+
+    if vault.name == workspace_vaults.runner_vault_name(runner):
+        try:
+            workspace_vaults.rename(vault, cset.name)
+        except ZkError:
+            pass
+    return vault
+
+
 def _new_vault(cset: RunnerCredentialSet, runner: Runner, *, by):
     """The set's vault for `runner`'s tree, made attached to it and named for the set
     (unless its workspace already has a vault of that name)."""
     from apps.agents.credentials import workspace_vaults  # noqa: PLC0415 — it imports harness.runners
-    from apps.agents.models import Vault  # noqa: PLC0415 — with it
 
-    vault = workspace_vaults.create_for_runner(runner, by=by)
-    if not Vault.objects.filter(workspace_id=vault.workspace_id, kind=Vault.WORKSPACE, name=cset.name).exists():
-        vault.name = cset.name
-        vault.save(update_fields=["name"])
-    return vault
+    return _adopt(cset, runner, workspace_vaults.create_for_runner(runner, by=by))
 
 
 def share(runner: Runner, *, name: str, by) -> RunnerCredentialSet:

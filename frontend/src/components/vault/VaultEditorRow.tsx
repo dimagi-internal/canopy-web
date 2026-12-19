@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Lock } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
 import { Button, CopyButton, TableCell, TableRow } from 'canopy-ui/ui'
 import { toneClasses } from 'canopy-ui/lib'
@@ -43,6 +44,13 @@ export function VaultRow({ entry: e, lastUsed, revealed, canEdit, busy, detailsO
             <span className={`ml-2 rounded border px-1.5 py-0.5 font-sans text-[10px] ${toneClasses(e.flag.tone)}`}>
               {e.flag.label}
             </span>
+          )}
+          {e.note && (
+            <div className="mt-0.5 font-sans text-[11px] text-muted-foreground" data-testid={`vault-note-${e.name}`}>
+              {e.note.href
+                ? <Link to={e.note.href} className="hover:text-foreground hover:underline">{e.note.text}</Link>
+                : e.note.text}
+            </div>
           )}
         </TableCell>
         <TableCell className="hidden text-muted-foreground sm:table-cell">{e.set ? '••••••••' : '—'}</TableCell>

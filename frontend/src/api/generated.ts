@@ -15100,7 +15100,12 @@ export interface paths {
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
-        readonly patch?: never;
+        /**
+         * Rename a workspace vault
+         * @description `{name}`, unique among the workspace's vaults (409 `vault_exists`). Nothing is
+         *     re-sealed and every machine and agent keeps reading it: they name it by id.
+         */
+        readonly patch: operations["rename_workspace_vault"];
         readonly trace?: never;
     };
     readonly "/api/vaults/{vault_id}/members": {
@@ -51708,6 +51713,34 @@ export interface components {
              * @default 0
              */
             readonly read_count: number;
+            /**
+             * Used By
+             * @default []
+             */
+            readonly used_by: readonly components["schemas"]["VaultSecretUseOut"][];
+        };
+        /**
+         * VaultSecretUseOut
+         * @description A runner credential list entry whose value a vault secret is (`claude-token:<key>`):
+         *     the entry's name lives on the entry, so the vault shows it from there.
+         */
+        readonly VaultSecretUseOut: {
+            /** Name */
+            readonly name: string;
+            /** Kind */
+            readonly kind: string;
+            /** Cli */
+            readonly cli: string;
+            /** Position */
+            readonly position: number;
+            /** List Name */
+            readonly list_name: string;
+            /** Credential Set */
+            readonly credential_set: boolean;
+            /** Runner */
+            readonly runner: string;
+            /** Runner Workspace */
+            readonly runner_workspace: string;
         };
         /** WorkspaceVaultOut */
         readonly WorkspaceVaultOut: {
@@ -51748,6 +51781,11 @@ export interface components {
         };
         /** VaultCreateIn */
         readonly VaultCreateIn: {
+            /** Name */
+            readonly name: string;
+        };
+        /** VaultRenameIn */
+        readonly VaultRenameIn: {
             /** Name */
             readonly name: string;
         };
@@ -87475,6 +87513,50 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["WorkspaceVaultOut"];
+                };
+            };
+        };
+    };
+    readonly rename_workspace_vault: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly vault_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["VaultRenameIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WorkspaceVaultOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

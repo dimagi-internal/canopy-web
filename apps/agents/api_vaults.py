@@ -19,7 +19,7 @@ from apps.api.auth import session_auth
 from apps.api.errors import TYPE_CONFLICT, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
 from apps.harness.models import Runner, RunnerDeviceKey
-from apps.harness.runners import can_administer_runner, vault_values_written
+from apps.harness.runners import can_administer_runner, entries_by_secret, vault_values_written
 from apps.passkeys import stepup
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces import permissions as perms
@@ -39,6 +39,7 @@ from .schemas import (
     VaultKeeperPinsOut,
     VaultLogEntryOut,
     VaultMemberIn,
+    VaultRenameIn,
     WorkspaceVaultOut,
     ZkEnableIn,
     ZkMyWrapsOut,
@@ -116,7 +117,8 @@ def _out(v: Vault, user) -> WorkspaceVaultOut:
         secrets=sorted(VaultSecret.objects.filter(vault=v).values_list("name", flat=True)),
         # Who read what is the Log's, so only its managers see reads and who changed a secret.
         secret_rows=vault_log.secret_rows(
-            v, activity=user.is_authenticated and user.pk in ms and vault_members.is_admin(ms[user.pk].role)),
+            v, activity=user.is_authenticated and user.pk in ms and vault_members.is_admin(ms[user.pk].role),
+            used_by=entries_by_secret([a.runner for a in attached if a.runner_id])),
         attachments=[{"id": a.pk, "agent": a.agent.slug if a.agent_id else None, "workspace": a.workspace_id,
                       "runner": str(a.runner_id) if a.runner_id else None,
                       "runner_name": a.runner.name if a.runner_id else None,
@@ -182,6 +184,22 @@ def create_workspace_vault(request: HttpRequest, slug: str, payload: VaultCreate
 def get_workspace_vault(request: HttpRequest, vault_id: uuid.UUID) -> WorkspaceVaultOut:
     """Its members (and why), what it serves, and the names of its secrets."""
     return _out(_vault(request, vault_id), request.user)
+
+
+@router.patch("/vaults/{vault_id}", response={200: WorkspaceVaultOut, **refusals(409, 422)},
+              summary="Rename a workspace vault")
+@gate("vault-admin", setting=True, step_up="a name reveals and changes no secret: values are bound to the id")
+def rename_workspace_vault(request: HttpRequest, vault_id: uuid.UUID, payload: VaultRenameIn):
+    """`{name}`, unique among the workspace's vaults (409 `vault_exists`). Nothing is
+    re-sealed and every machine and agent keeps reading it: they name it by id."""
+    v = _vault(request, vault_id)
+    if not vault_members.manages(v, request.user):
+        raise HttpError(403, "this action requires someone who manages this vault")
+    try:
+        workspace_vaults.rename(v, payload.name)
+    except ZkError as exc:
+        raise _problem(exc) from exc
+    return _out(v, request.user)
 
 
 @router.post("/vaults/{vault_id}/members", response=WorkspaceVaultOut, summary="Add a person to a vault by name")
