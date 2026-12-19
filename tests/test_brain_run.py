@@ -577,6 +577,21 @@ def test_passing_the_position_back_acknowledges_the_page_and_it_is_learned(w):
     assert not reading.candidates(runs.start(w["pace"], subject=w["carol"])).exists()
 
 
+def test_a_run_stopping_before_done_acknowledges_its_last_page_with_limit_zero(w):
+    run, src = _one_session_run(w, [(Message.USER, "these words arrived too", None)])
+    page = reading.read_next(run, limit=5)
+    stop = reading.read_next(run, after=page["next_after"], limit=0)
+    assert stop["sources"] == [] and stop["done"] is True and stop["budget"]["stopped"] == "caller"
+    assert BrainRunRead.objects.get(run=run, source=src).received is True
+    assert BrainRunRead.objects.filter(run=run).count() == 1         # it served nothing new
+
+
+def test_limit_zero_from_the_start_serves_nothing_and_acknowledges_nothing(w):
+    run, src = _one_session_run(w, [(Message.USER, "never served", None)])
+    stop = reading.read_next(run, after=0, limit=0)
+    assert stop["sources"] == [] and not BrainRunRead.objects.filter(run=run).exists()
+
+
 def test_an_emit_quoting_a_source_acknowledges_it(w):
     run, src = _one_session_run(w, [(Message.USER, "the deploy failed twice for me today", None)])
     reading.read_next(run, limit=5)

@@ -248,7 +248,8 @@ class BrainRunBudgetLeft(StrictModel):
     max_outputs_per_run: int = 0
     sources_left: int
     outputs_left: int
-    stopped: str = Field("", description="`sources` when this run's budget of sessions ended the reading.")
+    stopped: str = Field("", description="`sources` when this run's budget of sessions ended the reading, `caller` when "
+                         "the run asked with `limit` 0 to stop before `done` (that ask counts its last page as read).")
 
 
 class BrainReadOut(StrictModel):
