@@ -1,0 +1,201 @@
+"""Box features: what a runner administrator switches on for ONE runner of a box from canopy-web
+(the shared toolchain, turn users), read by root with the egress answer and applied to that
+runner alone; the box checks itself, and the runner reports what it found.
+
+Nobody needs a shell on the box for any of it (agents have none: the fleet's IAM guardrail)."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import pathlib
+import subprocess
+
+import pytest
+
+EC2 = pathlib.Path(__file__).resolve().parent.parent
+BOX = {"RUNNER_NAME": "fleet-1-a", "RUNNER_WORKSPACE": "dimagi", "CANOPY_BASE_URL": "https://canopy.dimagi.com",
+       "RUNNERS": "tree:dimagi,tree:marshellis"}
+RUNNERS = [{"id": "dimagi", "uid": 1001, "gid": 1001, "name": "fleet-1-a", "kind": "tree", "slug": "",
+            "workspace": "dimagi", "user": "cu-dimagi", "home": "/home/cu-dimagi"},
+           {"id": "marshellis", "uid": 1002, "gid": 1002, "name": "fleet-1-a-marshellis", "kind": "tree", "slug": "",
+            "workspace": "marshellis", "user": "cu-marshellis", "home": "/home/cu-marshellis"}]
+ON = {"shared_env": True, "turn_users": True, "turn_users_agents": ["turn-self-check"]}
+
+
+class Recorder:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, argv, **kw):
+        self.calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+def _apply(cr, tmp_path, server, *, boot=False, idle=True):
+    run = Recorder()
+    cr.apply_egress(BOX, RUNNERS, boot=boot, run=run, chown=lambda *a: None, etc=tmp_path, systemd=tmp_path,
+                    fetch=lambda: server, idle=lambda u: idle)
+    return run
+
+
+def _env(tmp_path, rid) -> dict:
+    return dict(line.split("=", 1) for line in (tmp_path / f"{rid}.env").read_text().splitlines() if "=" in line)
+
+
+# ── what one runner is told ───────────────────────────────────────────────────
+
+def test_a_feature_switches_on_its_flag_for_that_runner_only(cloud_runner):
+    mine = cloud_runner.box_for_runner(BOX, {"features": ON})
+    assert mine["RUNNER_SHARED_ENV"] == "1" and mine["RUNNER_TURN_USERS"] == "1"
+    assert mine["RUNNER_TURN_USERS_AGENTS"] == "turn-self-check"
+    assert "RUNNER_TURN_USERS" not in cloud_runner.box_for_runner(BOX, {"features": {}})
+    assert cloud_runner.box_for_runner(BOX, None) == BOX
+
+
+def test_canopy_web_cannot_switch_off_or_narrow_what_box_env_says(cloud_runner):
+    box = {**BOX, "RUNNER_TURN_USERS": "1", "RUNNER_TURN_USERS_AGENTS": "hal"}
+    mine = cloud_runner.box_for_runner(box, {"features": {"turn_users": True, "turn_users_agents": ["eva"]}})
+    assert mine["RUNNER_TURN_USERS"] == "1" and mine["RUNNER_TURN_USERS_AGENTS"] == "hal"
+    assert cloud_runner.box_for_runner(box, {"features": {"turn_users": False}})["RUNNER_TURN_USERS"] == "1"
+
+
+def test_a_sensitive_data_box_takes_no_features(cloud_runner):
+    box = {**BOX, "RUNNER_DATA_MODE": "sensitive_data"}
+    assert cloud_runner.box_for_runner(box, {"features": ON}) == box
+
+
+def test_bad_agent_names_from_canopy_web_are_dropped(cloud_runner):
+    mine = cloud_runner.box_for_runner(BOX, {"features": {"turn_users": True,
+                                                          "turn_users_agents": ["hal", "../x", 3, "a b"]}})
+    assert mine["RUNNER_TURN_USERS_AGENTS"] == "hal"
+
+
+def test_the_egress_answer_carries_the_features(cloud_runner):
+    body = {"runners": [{"name": "fleet-1-a", "locked": False, "allow": [], "features": ON},
+                        {"name": "fleet-1-a-marshellis", "locked": False, "allow": [], "features": "junk"}]}
+    got = cloud_runner.fetch_box_egress("https://x", post=lambda url, data: (200, body), proof=lambda u: "p")
+    assert got["fleet-1-a"]["features"] == ON and got["fleet-1-a-marshellis"]["features"] == {}
+
+
+# ── applying them ─────────────────────────────────────────────────────────────
+
+def test_switched_on_it_waits_for_an_idle_runner_then_restarts_only_it(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: None)
+    _apply(cloud_runner, tmp_path, {}, boot=True)
+    assert "RUNNER_TURN_USERS" not in _env(tmp_path, "dimagi")
+    busy = _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}}, idle=False)
+    assert not any("canopy-runner@" in " ".join(c) for c in busy.calls)            # a turn is running: not yet
+    assert "RUNNER_TURN_USERS" not in _env(tmp_path, "dimagi")
+    run = _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}})
+    env = _env(tmp_path, "dimagi")
+    assert env["RUNNER_TURN_USERS"] == "1" and env["RUNNER_TURN_USERS_AGENTS"] == "turn-self-check"
+    assert env["PATH"].startswith(f"{cloud_runner.SHARED_ENV_PREFIX}/current/tools:")
+    assert "RUNNER_TURN_USERS" not in _env(tmp_path, "marshellis")
+    assert ["systemctl", "restart", "--no-block", "canopy-runner@dimagi.service"] in run.calls
+    assert ["systemctl", "restart", "--no-block", "canopy-runner@marshellis.service"] not in run.calls
+    # The box checks itself once turn users are on anywhere on it.
+    assert ["systemctl", "start", "--no-block", "canopy-turn-self-check.service"] in run.calls
+
+
+def test_the_box_wide_pieces_are_installed_when_a_feature_needs_them(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: None)
+    seen = []
+    monkeypatch.setattr(cloud_runner, "install_shared_env",
+                        lambda box, run=None: seen.append(("se", box.get("RUNNER_SHARED_ENV"))))
+    monkeypatch.setattr(cloud_runner, "install_turn_broker",
+                        lambda box, run=None: seen.append(("tb", box.get("RUNNER_TURN_USERS"))))
+    _apply(cloud_runner, tmp_path, {}, boot=True)
+    _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}})
+    assert ("se", "1") in seen and ("tb", "1") in seen
+    seen.clear()
+    _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}})
+    assert seen == []                                                         # unchanged: not again
+
+
+def test_switched_off_the_runner_goes_back(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: None)
+    _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}}, boot=True)
+    assert _env(tmp_path, "dimagi")["RUNNER_TURN_USERS"] == "1"
+    run = _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": {}}})
+    assert "RUNNER_TURN_USERS" not in _env(tmp_path, "dimagi")
+    assert ["systemctl", "restart", "--no-block", "canopy-runner@dimagi.service"] in run.calls
+
+
+# ── what the runner reports ───────────────────────────────────────────────────
+
+def test_the_runner_reports_the_boxs_self_check(cloud_runner, monkeypatch, tmp_path):
+    checks = {}
+    monkeypatch.setattr(cloud_runner, "_set_check", lambda n, s, d="": checks.__setitem__(n, (s, d)))
+    monkeypatch.setattr(cloud_runner, "TURN_USERS", True)
+    monkeypatch.setattr(cloud_runner, "RUNNER_INSTANCE", "dimagi")
+    monkeypatch.setattr(cloud_runner, "TURN_SELF_CHECK_DIR", tmp_path)
+    monkeypatch.setattr(cloud_runner, "SHARED_ENV_PREFIX", tmp_path / "shared")
+    monkeypatch.setenv("RUNNER_SHARED_ENV", "1")
+    cloud_runner._box_feature_checks()
+    assert checks["turn_users"][0] == "warn" and checks["shared_env"][0] == "warn"
+    (tmp_path / "dimagi.json").write_text(json.dumps({"at": 0, "ok": False, "passed": 14,
+                                                      "failed": ["cannot see /etc/canopy-runner"]}))
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared" / "status.json").write_text(json.dumps({"ok": True, "current": "g1", "browsers": ["1.59.1"]}))
+    cloud_runner._box_feature_checks()
+    assert checks["turn_users"][0] == "fail" and "14 passed, 1 failed" in checks["turn_users"][1]
+    assert checks["shared_env"] == ("ok", "current g1; browsers 1.59.1")
+
+
+# ── the box checks itself ─────────────────────────────────────────────────────
+
+@pytest.fixture
+def tb():
+    spec = importlib.util.spec_from_file_location("turn_broker", EC2 / "turn_broker.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_self_check_runs_when_due_and_reports(tb, monkeypatch, tmp_path):
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (etc / "dimagi.env").write_text("RUNNER_TURN_USERS=1\nRUNNER_TURN_USERS_AGENTS=turn-self-check\n")
+    (etc / "marshellis.env").write_text("RUNNER_SHARED_ENV=1\n")
+    monkeypatch.setattr(tb, "RUNNER_ETC", etc)
+    monkeypatch.setattr(tb, "REPORT_DIR", tmp_path / "reports")
+    monkeypatch.setattr(tb, "load_runners", lambda path=None: {1001: {"id": "dimagi"}, 1002: {"id": "marshellis"}})
+    ran = []
+
+    def check(rid):
+        ran.append(rid)
+        print("PASS  runs as its own user")
+        print("FAIL  cannot see /etc/canopy-runner")
+        return 1
+    assert tb.self_check_due(now=1000.0, check=check) == 1 and ran == ["dimagi"]    # only where it is on
+    rep = json.loads((tmp_path / "reports" / "dimagi.json").read_text())
+    assert rep["ok"] is False and rep["passed"] == 1 and rep["failed"] == ["cannot see /etc/canopy-runner"]
+    assert (os.stat(tmp_path / "reports" / "dimagi.json").st_mode & 0o777) == 0o644
+    # Not due again within the retry window; due after it.
+    assert tb.self_check_due(now=1000.0 + 60, check=check) == 0
+    assert tb.self_check_due(now=1000.0 + tb.SELF_CHECK_RETRY + 1, check=check) == 1
+    # Something it tests changed (the runner's env): due at once.
+    (etc / "dimagi.env").write_text("RUNNER_TURN_USERS=1\nRUNNER_TURN_USERS_AGENTS=hal\n")
+    assert tb.self_check_due(now=1000.0 + tb.SELF_CHECK_RETRY + 2, check=check) == 1
+
+
+def test_a_crashing_self_check_is_reported_as_a_failure(tb, monkeypatch, tmp_path):
+    (tmp_path / "dimagi.env").write_text("RUNNER_TURN_USERS=1\n")
+    monkeypatch.setattr(tb, "RUNNER_ETC", tmp_path)
+    monkeypatch.setattr(tb, "REPORT_DIR", tmp_path / "reports")
+    monkeypatch.setattr(tb, "load_runners", lambda path=None: {1001: {"id": "dimagi"}})
+
+    def boom(rid):
+        raise RuntimeError("no systemd")
+    tb.self_check_due(now=5.0, check=boom)
+    rep = json.loads((tmp_path / "reports" / "dimagi.json").read_text())
+    assert rep["ok"] is False and "crashed" in rep["failed"][0]
+
+
+def test_install_writes_the_self_check_unit(tb, tmp_path):
+    ran = []
+    tb.install(run=lambda argv, **kw: ran.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""),
+               unit_path=tmp_path / "canopy-turn-broker.service")
+    assert "--self-check-due" in (tmp_path / "canopy-turn-self-check.service").read_text()
+    assert ["systemctl", "daemon-reload"] in ran

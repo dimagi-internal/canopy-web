@@ -1103,6 +1103,15 @@ def install(*, run=subprocess.run, unit_path: pathlib.Path | None = None) -> boo
         changed = True
     if changed:
         unit_path.write_text(text)
+    check_unit = unit_path.with_name("canopy-turn-self-check.service")
+    check_text = SELF_CHECK_UNIT.format(path=here)
+    try:
+        check_changed = check_unit.read_text() != check_text
+    except OSError:
+        check_changed = True
+    if check_changed:
+        check_unit.write_text(check_text)
+    if changed or check_changed:
         run(["systemctl", "daemon-reload"], capture_output=True)
     run(["systemctl", "enable", "--now", "--no-block", "canopy-turn-broker.service"], capture_output=True)
     if changed:
@@ -1266,9 +1275,107 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
     return 1 if failed else 0
 
 
+# ── the box checks itself, and says so where canopy-web can read it ──────────
+#
+# Nobody needs a shell on a box to know whether turn users work there (and agents have none:
+# the fleet's IAM guardrail denies it). `--self-check-due` (root, canopy-turn-self-check.service,
+# started by the egress sync every minute) runs the self check for each runner with turn users
+# on whenever something it tests changed (this code, cloud_runner.py, the shared toolchain, the
+# runner's env), every SELF_CHECK_EVERY otherwise, and sooner after a failure, and leaves the
+# result in REPORT_DIR/<runner>.json; the runner shows it as its `turn_users` check.
+
+REPORT_DIR = pathlib.Path(os.environ.get("CANOPY_TURN_SELF_CHECK_DIR", "/opt/canopy-runner/turn-self-check"))
+RUNNER_ETC = pathlib.Path(os.environ.get("CANOPY_RUNNER_ETC", "/etc/canopy-runner"))
+SELF_CHECK_EVERY = 6 * 3600
+SELF_CHECK_RETRY = 30 * 60
+
+
+def _env_flags(path: pathlib.Path) -> dict:
+    out = {}
+    try:
+        for line in path.read_text().splitlines():
+            k, sep, v = line.partition("=")
+            if sep and k.strip() in ("RUNNER_TURN_USERS", "RUNNER_TURN_USERS_AGENTS", "RUNNER_SHARED_ENV"):
+                out[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return out
+
+
+def self_check_key(runner_id: str) -> str:
+    parts = []
+    for p in (pathlib.Path(os.path.abspath(__file__)), pathlib.Path(RELAY)):
+        try:
+            parts.append(hashlib.sha256(p.read_bytes()).hexdigest())
+        except OSError:
+            parts.append("-")
+    se = _shared_env()
+    gen = se.current_gen(SHARED_PREFIX) if se else None
+    parts.append(gen.name if gen else "-")
+    parts.append(json.dumps(_env_flags(RUNNER_ETC / f"{runner_id}.env"), sort_keys=True))
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+
+
+def self_check_due(*, now: float | None = None, check=None) -> int:
+    """Run the self check for every runner that has turn users on and is due. -> how many ran."""
+    import io  # noqa: PLC0415
+
+    now = now or time.time()
+    check = check or self_check
+    REPORT_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
+    ran = 0
+    for runner in load_runners().values():
+        rid = runner["id"]
+        flag = _env_flags(RUNNER_ETC / f"{rid}.env").get("RUNNER_TURN_USERS", "")
+        if flag.strip().lower() in ("", "0", "false", "no"):
+            continue
+        report = REPORT_DIR / f"{rid}.json"
+        try:
+            last = json.loads(report.read_text())
+        except (OSError, ValueError):
+            last = {}
+        key = self_check_key(rid)
+        age = now - float(last.get("at") or 0)
+        if last.get("key") == key and age < (SELF_CHECK_EVERY if last.get("ok") else SELF_CHECK_RETRY):
+            continue
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            try:
+                code = check(rid)
+            except Exception as exc:  # noqa: BLE001 — a crash is a FAIL to report, not a silent box
+                print(f"FAIL  the self check crashed: {type(exc).__name__}: {exc}")
+                code = 1
+        lines = buf.getvalue().splitlines()
+        doc = {"at": now, "key": key, "ok": code == 0,
+               "passed": sum(1 for ln in lines if ln.startswith("PASS")),
+               "failed": [ln[6:] for ln in lines if ln.startswith("FAIL")], "lines": lines[-80:]}
+        tmp = report.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, indent=1) + "\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, report)
+        verdict = "ok" if code == 0 else "FAILED"
+        _log(f"self check {rid}: {verdict} ({doc['passed']} passed, {len(doc['failed'])} failed)")
+        ran += 1
+    return ran
+
+
+SELF_CHECK_UNIT = """[Unit]
+Description=Canopy turn users: the box checks itself (no-op unless due)
+After=canopy-turn-broker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 {path} --self-check-due
+TimeoutStartSec=900
+"""
+
+
 if __name__ == "__main__":
     if os.geteuid() != 0:
         sys.exit("canopy-turn-broker runs as root (it makes users and starts units)")
+    if sys.argv[1:2] == ["--self-check-due"]:
+        self_check_due()
+        sys.exit(0)
     if sys.argv[1:2] == ["--install"]:
         install()
         sys.exit(0)

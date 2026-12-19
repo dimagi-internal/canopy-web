@@ -9,6 +9,13 @@ toolchain):
   that agent's own (`ct-<runner>-<agent>`), which sees only that agent's folders and none of the runner's
   secrets.
 
+Each can be switched on for ONE runner from canopy-web instead (`PUT /api/harness/runners/{id}/box-features`,
+`docs/architecture/runners.md` § Switching them on from canopy-web), with no shell on the box: root applies it
+within a minute, runs the self check below itself, and the runner reports it as its `turn_users` and `shared_env`
+checks (`GET /api/harness/runners/{id}`). That is the way to try it on one member of a fleet, where no agent has a
+shell. The stages below hold either way: in each, "add X to box.env" is that runner's box features instead,
+and "run the self check" is reading its `turn_users` check.
+
 Nothing here can stop a turn: a turn the broker refuses is relayed as the runner, exactly as with the flags
 off. Still, it changes what every turn on a box runs with, so each step is a deploy: the owner's yes, one box,
 one agent, checked before the next.

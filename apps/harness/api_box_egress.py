@@ -18,7 +18,7 @@ from ninja import Router
 from apps.api.errors import TYPE_AUTH, ProblemError
 from apps.api.route_gates import gate
 
-from . import aws_iam_proof, egress
+from . import aws_iam_proof, box_features, egress
 from .models import Runner
 from .schemas import BoxEgressIn, BoxEgressOut, BoxEgressRunnerOut
 
@@ -35,7 +35,8 @@ box_egress_router = Router(auth=None, tags=["harness"])
 def box_egress(request: HttpRequest, payload: BoxEgressIn):
     """Prove this box's EC2 instance role (`proof`, bound to this URL): every live
     runner on that machine with its egress lock — `locked` (a sensitive-data box always is) and
-    `allow`, the hosts beyond the box's base set. Root applies it on top of the box's
+    `allow`, the hosts beyond the box's base set — and `features`, what a runner administrator
+    switched on for it (`apps/harness/box_features.py`). Root applies both on top of the box's
     own setting, never below it. Any bad proof: one uniform 401."""
     try:
         caller = aws_iam_proof.verify_caller(payload.proof, request)
@@ -49,5 +50,6 @@ def box_egress(request: HttpRequest, payload: BoxEgressIn):
     out = []
     for r in runners:
         eff = egress.effective(r)
-        out.append(BoxEgressRunnerOut(id=r.pk, name=r.name, locked=eff["locked"], allow=eff["allow"]))
+        out.append(BoxEgressRunnerOut(id=r.pk, name=r.name, locked=eff["locked"], allow=eff["allow"],
+                                      features=box_features.effective(r)))
     return BoxEgressOut(runners=out)

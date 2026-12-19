@@ -1949,7 +1949,37 @@ def _ago(seconds: float) -> str:
     return f"{max(1, int(seconds // 60))} minutes"
 
 
+#: Where root's self check (turn_broker.py --self-check-due) leaves what it found, per runner.
+TURN_SELF_CHECK_DIR = pathlib.Path(os.environ.get("CANOPY_TURN_SELF_CHECK_DIR", "/opt/canopy-runner/turn-self-check"))
+
+
+def _box_feature_checks() -> None:
+    """What the box's root found for this runner, as checks canopy-web shows: the shared
+    toolchain's last build (`shared_env`) and the turn users' self check (`turn_users`). Only
+    when this runner has them on; root writes both files world-readable, holding no secret."""
+    if shared_env_on(os.environ):
+        st = _read_json(SHARED_ENV_PREFIX / "status.json")
+        if not st:
+            _set_check("shared_env", "warn", "no build of the shared toolchain yet")
+        else:
+            detail = f"current {st.get('current') or 'none'}; browsers {', '.join(st.get('browsers') or []) or 'none'}"
+            if st.get("errors"):
+                detail += "; " + "; ".join(str(e) for e in st["errors"])[:400]
+            _set_check("shared_env", "ok" if st.get("ok") else ("warn" if st.get("current") else "fail"), detail)
+    if TURN_USERS:
+        rep = _read_json(TURN_SELF_CHECK_DIR / f"{RUNNER_INSTANCE or 'default'}.json")
+        if not rep:
+            _set_check("turn_users", "warn", "no self check of turn users on this box yet")
+        else:
+            failed = rep.get("failed") or []
+            detail = (f"{rep.get('passed', 0)} passed, {len(failed)} failed"
+                      + (": " + "; ".join(str(f) for f in failed)[:600] if failed else "")
+                      + f" (checked {_ago(time.time() - float(rep.get('at') or 0))} ago)")
+            _set_check("turn_users", "ok" if rep.get("ok") else "fail", detail)
+
+
 def _slow_checks() -> None:
+    _box_feature_checks()
     _plugins_check()
     claude = _version_of([CLAUDE_BIN, "--version"])
     _set_check("claude.version", *(("ok", f"Claude Code {claude}") if claude
@@ -3896,7 +3926,8 @@ def fetch_box_egress(base_url: str, *, post=None, proof=None) -> dict | None:
     if status != 200 or not isinstance(body, dict):
         _log(f"egress-sync: canopy-web answered {status}; keeping the last settings")
         return None
-    return {r["name"]: {"locked": bool(r.get("locked")), "allow": list(r.get("allow") or [])}
+    return {r["name"]: {"locked": bool(r.get("locked")), "allow": list(r.get("allow") or []),
+                        "features": r.get("features") if isinstance(r.get("features"), dict) else {}}
             for r in body.get("runners") or [] if r.get("name")}
 
 
@@ -3944,18 +3975,27 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
     server = said if said is not None else (state.get("server") or {})
     plan = egress_plan(box, runners, server)
     applied = dict(state.get("applied") or {})
+    # What canopy-web switched on for each runner (`box_for_runner`), as applied: a change is
+    # applied like a lock change, only while the runner carries no turn.
+    boxes = {r["id"]: box_for_runner(box, server.get(r["name"])) for r in runners}
+    features = dict(state.get("features") or {})
     restart = []
     for runner in runners:
         want = plan[runner["id"]]["locked"]
+        feat = runner_feature_env(boxes[runner["id"]])
         if boot or runner["id"] not in applied:
             applied[runner["id"]] = want
-        elif applied[runner["id"]] != want and (idle or runner_idle)(runner):
+            features[runner["id"]] = feat
+        elif ((applied[runner["id"]] != want or features.get(runner["id"]) != feat)
+              and (idle or runner_idle)(runner)):
             applied[runner["id"]] = want
+            features[runner["id"]] = feat
             restart.append(runner)
         _write_owned(egress_allow_file(runner["id"], etc), ("\n".join(plan[runner["id"]]["allow"]) + "\n").encode(),
                      uid=0, gid=0, mode=0o644, chown=chown)
     for runner in (runners if boot else restart):
-        env = runner_env(runner, runners, box, uid=runner["uid"], locked=applied[runner["id"]])
+        mine = {**box, **(features.get(runner["id"]) or {})}
+        env = runner_env(runner, runners, mine, uid=runner["uid"], locked=applied[runner["id"]])
         _write_owned(etc / f"{runner['id']}.env", _env_text(env).encode(), uid=runner["uid"], gid=runner["gid"],
                      mode=0o600, chown=chown)
     config = {"runners": [{"id": u["id"], "port": egress_port(u["uid"]),
@@ -3981,11 +4021,27 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
     _sync_job_rules(bool(locked_ids), run)
     if not locked_ids:
         run(["systemctl", "disable", "--now", "canopy-egress.service"], capture_output=True)
+    # The box-wide pieces a runner's features need, before a restarted runner looks for them.
+    wide = dict(box)
+    for feat in features.values():
+        for flag in BOX_FEATURE_FLAGS.values():
+            if str((feat or {}).get(flag) or "").strip():
+                wide[flag] = "1"
+    installed = {flag: str(wide.get(flag) or "") for flag in BOX_FEATURE_FLAGS.values()}
+    if not boot and installed != (state.get("installed") or {}):
+        install_shared_env(wide, run=run)
+        install_turn_broker(wide, run=run)
+    if str(wide.get("RUNNER_TURN_USERS") or "").strip():
+        # The box checks itself (turn_broker.py --self-check-due, a no-op unless due) and its
+        # runners report what it found (`_turn_users_check`).
+        run(["systemctl", "start", "--no-block", "canopy-turn-self-check.service"], capture_output=True)
     for runner in restart:
-        _log(f"egress-sync: {runner['id']} {'locked' if applied[runner['id']] else 'unlocked'}; restarting it")
+        _log(f"egress-sync: {runner['id']} {'locked' if applied[runner['id']] else 'unlocked'}, "
+             f"features {features.get(runner['id'])}; restarting it")
         run(["systemctl", "restart", "--no-block", f"canopy-runner@{runner['id']}.service"], capture_output=True)
     _write_owned(etc / EGRESS_STATE_FILE.name,
-                 json.dumps({"server": server, "applied": applied}, indent=1).encode(),
+                 json.dumps({"server": server, "applied": applied, "features": features,
+                             "installed": installed}, indent=1).encode(),
                  uid=0, gid=0, mode=0o600, chown=chown)
     return applied
 
@@ -4685,6 +4741,40 @@ _ADAPTER_PIN = re.compile(r'^ADAPTER_VERSION = "([0-9][0-9A-Za-z.+-]*)"', re.M)
 
 def shared_env_on(box: dict) -> bool:
     return str(box.get("RUNNER_SHARED_ENV") or "").strip().lower() not in ("", "0", "false", "no")
+
+
+#: What a runner administrator may switch on for ONE runner of a box from canopy-web
+#: (`Runner.box_features`, read by root with the egress answer, `fetch_box_egress`): the box.env
+#: flag each sets. canopy-web can only switch them on: the box's own box.env stands, and a
+#: sensitive-data box takes none of them. So turning one on for one runner of a fleet member
+#: needs no shell on the box (agents have none: the fleet's IAM guardrail).
+BOX_FEATURE_FLAGS = {"shared_env": "RUNNER_SHARED_ENV", "turn_users": "RUNNER_TURN_USERS"}
+_FEATURE_AGENT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+
+
+def box_for_runner(box: dict, said: dict | None) -> dict:
+    """box.env as it stands for one runner, with what canopy-web switched on for it."""
+    out = dict(box)
+    if str(box.get("RUNNER_DATA_MODE", "")).strip():
+        return out
+    features = (said or {}).get("features") or {}
+    if not isinstance(features, dict):
+        return out
+    for key, flag in BOX_FEATURE_FLAGS.items():
+        if features.get(key) is True:
+            out[flag] = "1"
+    agents = features.get("turn_users_agents")
+    if (features.get("turn_users") is True and isinstance(agents, list)
+            and not str(box.get("RUNNER_TURN_USERS_AGENTS") or "").strip()):
+        out["RUNNER_TURN_USERS_AGENTS"] = ",".join(a for a in agents if isinstance(a, str)
+                                                   and _FEATURE_AGENT.fullmatch(a))
+    return out
+
+
+def runner_feature_env(box: dict) -> dict:
+    """The part of a runner's box that the features decide: what a change restarts it for."""
+    return {flag: str(box.get(flag) or "") for flag in (*BOX_FEATURE_FLAGS.values(), "RUNNER_TURN_USERS_AGENTS")}
+
 
 
 def install_shared_env(box: dict, *, run=subprocess.run) -> bool:
@@ -18205,8 +18295,15 @@ def _runners_cli(argv: list[str]) -> int:
                                                 for u, on in sorted(applied.items())))
         _log("setup-runners: " + ", ".join(f"{u['id']} ({u['user']}, {u['name']})" for u in runners))
         install_aws_broker()
-        install_shared_env(box)
-        install_turn_broker(box)
+        # Box-wide pieces on when box.env or canopy-web (for any runner) says so: what
+        # apply_egress just applied (its state's `features`).
+        wide = dict(box)
+        for feat in (_read_json(EGRESS_STATE_FILE).get("features") or {}).values():
+            for flag in BOX_FEATURE_FLAGS.values():
+                if str((feat or {}).get(flag) or "").strip():
+                    wide[flag] = "1"
+        install_shared_env(wide)
+        install_turn_broker(wide)
         enable_sysstat()
         # A runner added to Runners later: start it, and pair it.
         for u in runners:

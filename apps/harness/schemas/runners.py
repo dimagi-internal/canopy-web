@@ -282,6 +282,18 @@ class BoxEgressRunnerOut(Schema):
     name: str
     locked: bool
     allow: list[str]
+    # What a runner administrator switched on for this runner (`apps/harness/box_features.py`):
+    # {} or {shared_env, turn_users, turn_users_agents}. Never anything for a sensitive-data box.
+    features: dict = {}
+
+
+class RunnerBoxFeaturesIn(Schema):
+    # The box's one read-only toolchain (runner/ec2/shared_env.py), for this runner.
+    shared_env: bool = False
+    # The agents' turns run as users of their own (runner/ec2/turn_broker.py).
+    turn_users: bool = False
+    # With turn_users: only these agents' turns; [] = every agent's.
+    turn_users_agents: list[str] = []
 
 
 class BoxEgressOut(Schema):
@@ -563,6 +575,7 @@ class RunnerOut(Schema):
     # locked whatever is set. Root on the box applies it within a minute.
     egress_locked: bool = False
     egress_allow: list[str] = []
+    box_features: dict = {}
     egress_forced: bool = False
     # A fleet member (`apps/harness/fleets.py`): its fleet's name and its EC2
     # instance ("" for any other runner), and where the scaler has it — on /
