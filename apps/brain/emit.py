@@ -26,7 +26,7 @@ from django.utils import timezone
 from apps.agents.models import AgentProject
 from apps.common import redact
 
-from . import associate, budget, findings, grounding, judgment, learning_reads, reading
+from . import associate, budget, facts, findings, grounding, judgment, learning_reads, reading
 from .eligibility import eligible
 from .models import BrainOutput, BrainRun, BrainRunRead, BrainSource, OutputLineage, SourceLink
 
@@ -130,7 +130,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
             recurs_of=findings.came_back_of(run, kind=kind, key=clean_key, workspace=workspace))
         write_lineage(run, out, cited=ids)
         if kind == findings.FINDING:
-            findings.emit_raised(out)
+            facts.raised(out)
     out.folded = False
     return out
 

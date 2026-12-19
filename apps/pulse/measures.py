@@ -36,9 +36,11 @@ class Lens:
 
 
 ORG = Lens("org", "Adoption", "Is it spreading and sticking — and what got done?", MEMBER)
-BUILDER = Lens("builder", "Platform", "Is the platform getting better, and is its learning loop closing?", ADMIN)
+BUILDER = Lens("builder", "Platform", "Is the platform getting more reliable, and doing more on its own?", ADMIN)
+LEARNING = Lens("learning", "Learning",
+                "Is Brain working: does it see enough, do its findings get decided, and do its fixes hold?", ADMIN)
 YOU = Lens("you", "You", "Is it doing more for you, for less of your effort?", MEMBER)
-LENSES = (ORG, BUILDER, YOU)
+LENSES = (ORG, BUILDER, LEARNING, YOU)
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,17 @@ def _returning(c: Counts, prev: Counts | None) -> int | None:
 
 def _top_share(c: Counts) -> float | None:
     return _pct(max(c.turns_by_person.values()), sum(c.turns_by_person.values())) if c.turns_by_person else None
+
+
+def _effective_people(c: Counts) -> float | None:
+    """1 / sum of each person's squared share of the sessions read: 1 when Brain learns from one person, n when evenly
+    from n."""
+    total = sum(c.read_by_person.values())
+    return round(1 / sum((n / total) ** 2 for n in c.read_by_person.values()), 1) if total else None
+
+
+def _effective_people_measure(c: Counts, p: Counts | None) -> float | None:
+    return _effective_people(c)
 
 
 MEASURES: tuple[Measure, ...] = (
@@ -101,22 +114,43 @@ MEASURES: tuple[Measure, ...] = (
     Measure("unattended_pct", BUILDER, "Runs no person started", PERCENT, UP,
             "Share of runs a schedule, trigger or another agent started: work that happens without asking.",
             lambda c, p: _pct(c.turns_unattended, c.turns), headline=True, href="schedules"),
-    Measure("findings_raised", BUILDER, "Findings raised", COUNT, NEUTRAL,
+    Measure("findings_raised", LEARNING, "Findings raised", COUNT, NEUTRAL,
             "New findings from Learning: problems its learners saw in the sessions they read.",
             lambda c, p: c.findings_raised, href="brain"),
-    Measure("findings_decided", BUILDER, "Findings decided", COUNT, UP,
+    Measure("findings_decided", LEARNING, "Findings decided", COUNT, UP,
             "Findings accepted, dismissed or done for the first time. "
             "Raised without decided is a loop left open.",
-            lambda c, p: c.findings_decided, headline=True, href="brain"),
-    Measure("decision_days", BUILDER, "Days to decide a finding", DAYS, DOWN,
+            lambda c, p: c.findings_decided, href="brain"),
+    Measure("decision_days", LEARNING, "Days to decide a finding", DAYS, DOWN,
             "Median days from a finding being raised to its first decision, over the ones decided this week.",
             lambda c, p: statistics.median(c.decision_days) if c.decision_days else None, href="brain"),
-    Measure("findings_came_back", BUILDER, "Findings that came back", COUNT, DOWN,
+    Measure("findings_came_back", LEARNING, "Findings that came back", COUNT, DOWN,
             "Findings raised again after they were marked done: fixes that did not hold.",
             lambda c, p: c.findings_came_back, href="brain"),
     Measure("top_person_pct", BUILDER, "Busiest person's share", PERCENT, DOWN,
             "Share of person-started runs that came from the single busiest person: how much it rests on one person.",
-            lambda c, p: _top_share(c), href="analytics"),
+            lambda c, p: _top_share(c), headline=True, href="analytics"),
+    # ---- learning: is Brain working? (the brain research project's docs/metrics.md) ------------------------------
+    Measure("open_stale", LEARNING, "Findings waiting 21+ days", COUNT, DOWN,
+            "Findings raised 21 or more days before the week ended and still not decided: the loop left open.",
+            lambda c, p: c.open_stale, headline=True, href="brain"),
+    Measure("fix_held_pct", LEARNING, "Fixes that held 30 days", PERCENT, UP,
+            "Of the findings marked done four to five weeks before, the share not raised again within 30 days.",
+            lambda c, p: _pct(c.fix_held, c.fix_cohort), headline=True, href="brain"),
+    Measure("effective_people", LEARNING, "People Brain learns from", RATIO, UP,
+            "The effective number of people whose sessions Brain read: 1 when it learns from one person, more when "
+            "evenly from more.", _effective_people_measure, headline=True, href="brain"),
+    Measure("sessions_read", LEARNING, "Sessions Brain read", COUNT, UP,
+            "Sessions the learning runs read this week.", lambda c, p: c.sessions_read, href="brain"),
+    Measure("open_findings", LEARNING, "Findings waiting", COUNT, DOWN,
+            "Findings raised and not yet decided when the week ended.", lambda c, p: c.open_findings, href="brain"),
+    Measure("predictions_held_pct", LEARNING, "Predictions that held", PERCENT, UP,
+            "Of the findings' predictions checked this week, the share that came true.",
+            lambda c, p: _pct(c.predictions_held, c.predictions_checked), href="brain"),
+    Measure("shadow_agreed_pct", LEARNING, "Agreed with the auto-decider", PERCENT, UP,
+            "Of the findings people decided that the shadow auto-decider had a proposal for, the share decided as it "
+            "proposed. It must stay high, over many decisions, before it may act.",
+            lambda c, p: _pct(c.shadow_agreed, c.shadow_decided), href="brain"),
     # ---- you: what it did for the person looking -------------------------------------------------------
     Measure("you_messages", YOU, "Messages you sent", COUNT, NEUTRAL,
             "Your messages to agents: your effort.", lambda c, p: c.messages, href="sessions"),

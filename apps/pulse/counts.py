@@ -48,6 +48,21 @@ class Counts:
     agent_people: dict[str, int] = field(default_factory=dict)
     #: person id -> turns they started
     turns_by_person: dict[int, int] = field(default_factory=dict)
+    # ---- Brain's own record (`_count_brain`) -----------------------------------------------------------------
+    sessions_read: int = 0
+    #: person id -> sessions read that had their words in them
+    read_by_person: dict[str, int] = field(default_factory=dict)
+    predictions_checked: int = 0
+    predictions_held: int = 0
+    shadow_decided: int = 0
+    shadow_agreed: int = 0
+    #: findings raised and not yet decided at the end of the week, and of them how many were raised 21+ days before
+    open_findings: int = 0
+    open_stale: int = 0
+    #: findings done in the cohort week 28-35 days before this one began, and how many of them did not come back
+    #: within 30 days of being done
+    fix_cohort: int = 0
+    fix_held: int = 0
 
 
 def _day_to_week(weeks: list[Week]):
@@ -134,4 +149,73 @@ def count(workspace_slugs, weeks: list[Week], *, actor_id: int | None = None) ->
                         .annotate(n=Count("id")).values_list("day", "actor_id", "n")):
         if (k := of(day)) is not None:
             out[k].turns_by_person[uid] = out[k].turns_by_person.get(uid, 0) + n
+    if actor_id is None:
+        _count_brain(out, list(workspace_slugs), weeks, of)
     return out
+
+
+#: A finding still undecided this long after it was raised is stale (measure #5 of the brain research
+#: project's `docs/metrics.md`).
+STALE_DAYS = 21
+#: A fix holds when its finding does not come back within this many days of being done.
+HOLD_DAYS = 30
+
+
+def _output_id(ref: str) -> int | None:
+    """The finding a brain fact names: its `ref` is `brain-output:<pk>[:...]`."""
+    parts = ref.split(":")
+    return int(parts[1]) if len(parts) > 1 and parts[0] == "brain-output" and parts[1].isdecimal() else None
+
+
+def _count_brain(out: dict[str, Counts], slugs: list[str], weeks: list[Week], of) -> None:
+    """Brain's own record, for the Learning lens: what it read and from whom, predictions, the shadow auto-decider's
+    agreement with people, the open backlog at each week's end, and whether fixes held. Stocks (the backlog) and the
+    fix cohort need history before the window, so these read the brain facts of all time for `slugs`: a few hundred
+    rows a quarter, in four queries."""
+    brain = Activity.objects.filter(workspace_id__in=slugs).order_by()
+    window = brain.filter(at__gte=weeks[0].start, at__lt=weeks[-1].end)
+    for at, meta in window.filter(kind=activity.BRAIN_RUN_FINISHED).values_list("at", "meta"):
+        if (k := of(at)) is not None and meta.get("ok", True):
+            c = out[k]
+            c.sessions_read += int(meta.get("read") or 0)
+            for uid, n in (meta.get("people") or {}).items():
+                c.read_by_person[uid] = c.read_by_person.get(uid, 0) + int(n or 0)
+    for at, meta in window.filter(kind=activity.BRAIN_PREDICTION_CHECKED).values_list("at", "meta"):
+        if (k := of(at)) is not None:
+            out[k].predictions_checked += 1
+            out[k].predictions_held += bool(meta.get("held"))
+
+    raised: dict[int, dt.datetime] = {}
+    came_back: dict[int, list[dt.datetime]] = defaultdict(list)
+    for ref, at, meta in (brain.filter(kind=activity.BRAIN_FINDING_RAISED, at__lt=weeks[-1].end)
+                          .values_list("ref", "at", "meta")):
+        if (pk := _output_id(ref)) is not None:
+            raised[pk] = at
+        if isinstance(meta.get("recurs_of"), int):
+            came_back[meta["recurs_of"]].append(at)
+    first_decided: dict[int, dt.datetime] = {}
+    for ref, at, meta in (brain.filter(kind=activity.BRAIN_FINDING_DECIDED, at__lt=weeks[-1].end)
+                          .values_list("ref", "at", "meta")):
+        pk = _output_id(ref)
+        if pk is not None and (pk not in first_decided or at < first_decided[pk]):
+            first_decided[pk] = at
+        if (k := of(at)) is not None and meta.get("shadow"):
+            out[k].shadow_decided += 1
+            out[k].shadow_agreed += bool(meta.get("agreed"))
+    done = list(brain.filter(kind=activity.BRAIN_FINDING_DONE, at__lt=weeks[-1].end).values_list("meta", "at"))
+
+    for w in weeks:
+        c, end = out[w.key], w.end
+        stale_before = end - dt.timedelta(days=STALE_DAYS)
+        for pk, at in raised.items():
+            decided = first_decided.get(pk)
+            if at < end and (decided is None or decided >= end):
+                c.open_findings += 1
+                c.open_stale += at < stale_before
+        cohort_from, cohort_to = w.start - dt.timedelta(days=35), w.start - dt.timedelta(days=28)
+        for meta, at in done:
+            pk = meta.get("output")
+            if isinstance(pk, int) and cohort_from <= at < cohort_to:
+                c.fix_cohort += 1
+                held_until = at + dt.timedelta(days=HOLD_DAYS)
+                c.fix_held += not any(at < back <= held_until for back in came_back.get(pk, ()))

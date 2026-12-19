@@ -18,6 +18,8 @@ class BrainConfig(AppConfig):
         # is compacted into each person's disclosure summary (`disclosure.compact`).
         ticks.register("brain.cascade", _cascade, 15 * 60)
         ticks.register("brain.disclosure", _disclosure, 60 * 60)
+        # The shadow auto-decider says what it would decide for each open finding, and changes nothing (`autodecide`).
+        ticks.register("brain.autodecide.shadow", _shadow, 60 * 60)
         # A learner runs where it is aimed, on each target's own canopy schedule: its fire starts a brain run.
         targets.register()
         # A person's record of what was read of their words, and of what they agreed to, outlives the event log's
@@ -46,3 +48,9 @@ def _disclosure() -> None:
     from . import disclosure  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     disclosure.compact()
+
+
+def _shadow() -> None:
+    from . import autodecide  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    autodecide.sweep()

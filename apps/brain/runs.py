@@ -32,7 +32,7 @@ from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness.models import Turn
 
-from . import learning_reads, lineage, registry
+from . import facts, learning_reads, lineage, registry
 from .context import document, prompt_lines
 from .eligibility import eligible
 from .models import (
@@ -199,6 +199,8 @@ def finish(run: BrainRun, *, ok: bool) -> None:
             _close_rederivations(run)
     if moved:
         lineage.record_reported(run)       # what the turn said it made outside canopy, failed or not
+        run.refresh_from_db(fields=["finished_at", "state"])
+        facts.run_finished(run, ok=ok)     # how much it read, and whose words: Pulse's coverage
         _archive_conversation(run.session_id)
 
 

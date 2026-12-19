@@ -23380,6 +23380,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/review": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The findings you should decide this week
+         * @description At most `cap` (1-50) open findings you may decide, best first: what is at stake, how unsure the learner was, whether
+         *     the shadow auto-decider proposed a decision (deciding those is how it earns the right to act), how long it has
+         *     waited and how often it was seen. `open` is how many you may decide in all. `shadow` says, per proposal and type,
+         *     how often people have agreed with the auto-decider so far and whether its gate to act would open. As yourself only:
+         *     a turn's or agent's token reads nothing here. Pinned to a workspace, only that workspace's and the ones below it.
+         */
+        readonly get: operations["review_queue"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/outputs/{output_id}/status": {
         readonly parameters: {
             readonly query?: never;
@@ -48955,7 +48979,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            readonly key: "org" | "builder" | "you";
+            readonly key: "org" | "builder" | "learning" | "you";
             /** Label */
             readonly label: string;
             /** Question */
@@ -63704,6 +63728,56 @@ export interface components {
              * @description The source id its body's evidence names (`evidence[].source`).
              */
             readonly source: number;
+        };
+        /**
+         * BrainReviewOut
+         * @description The findings you should decide this week, ranked, at most `cap` of the `open` ones you may decide.
+         */
+        readonly BrainReviewOut: {
+            /** Open */
+            readonly open: number;
+            /** Cap */
+            readonly cap: number;
+            /** Findings */
+            readonly findings: readonly components["schemas"]["BrainOutputOut"][];
+            /** Shadow */
+            readonly shadow: readonly components["schemas"]["BrainShadowAgreementOut"][];
+        };
+        /**
+         * BrainShadowAgreementOut
+         * @description How often people agreed with the shadow auto-decider, for one proposal and finding type (`autodecide.agreement`).
+         */
+        readonly BrainShadowAgreementOut: {
+            /**
+             * Would
+             * @description The proposal: accept or dismiss.
+             */
+            readonly would: string;
+            /**
+             * Type
+             * @description The finding type word; empty when the finding named none.
+             */
+            readonly type: string;
+            /**
+             * Decided
+             * @description Findings with this proposal that a person has since decided.
+             */
+            readonly decided: number;
+            /**
+             * Agreed
+             * @description Of those, how many the person decided as proposed.
+             */
+            readonly agreed: number;
+            /**
+             * Disagreement Upper
+             * @description The exact 95% upper bound on how often people disagree.
+             */
+            readonly disagreement_upper: number;
+            /**
+             * Gate Open
+             * @description Whether the bound is low enough, over enough decisions, to let the rule act.
+             */
+            readonly gate_open: boolean;
         };
         /** BrainOutputStatusIn */
         readonly BrainOutputStatusIn: {
@@ -96952,6 +97026,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["BrainOutputOut"][];
+                };
+            };
+        };
+    };
+    readonly review_queue: {
+        readonly parameters: {
+            readonly query?: {
+                readonly cap?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainReviewOut"];
                 };
             };
         };

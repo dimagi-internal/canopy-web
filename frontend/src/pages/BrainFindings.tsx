@@ -200,7 +200,7 @@ function Select({ label, value, onChange, options }: {
 
 type Session = NonNullable<BrainOutput['sessions']>[number]
 
-function FindingRow({ ws, o, open, onToggle, onChange, onError }: {
+export function FindingRow({ ws, o, open, onToggle, onChange, onError }: {
   ws: string; o: BrainOutput; open: boolean; onToggle: () => void; onChange: (o: BrainOutput) => void
   onError: (e: string) => void
 }): JSX.Element {

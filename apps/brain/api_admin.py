@@ -22,7 +22,20 @@ from apps.workspaces.gates import require as require_role
 from apps.workspaces.links import scoped_url
 
 from . import actor as actor_mod
-from . import cascade, findings, fixes, judgment, outputs, person, registry, reporting, scope, targets
+from . import (
+    autodecide,
+    cascade,
+    findings,
+    fixes,
+    judgment,
+    outputs,
+    person,
+    registry,
+    reporting,
+    review,
+    scope,
+    targets,
+)
 from .models import BrainCapability, BrainOutput, OutputLineage, SourceLink
 from .schemas import (
     BrainOutputFixOut,
@@ -31,6 +44,7 @@ from .schemas import (
     BrainOutputOut,
     BrainOutputStatusIn,
     BrainRestateIn,
+    BrainReviewOut,
     CapabilityIn,
     CapabilityOut,
     CapabilityPatch,
@@ -244,6 +258,22 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     qs = qs.filter(status=status) if status else qs.exclude(status=findings.DUPLICATE)
     rows = _outputs_out(request.user, list(qs[:max(1, min(limit, 500))]), as_person=as_person, acting=acting)
     return sorted(rows, key=lambda o: o["faded"])                   # stable: newest first within fresh and faded
+
+
+@router.get("/brain/review", response=BrainReviewOut, summary="The findings you should decide this week")
+@gate("authenticated")  # visible_to as yourself, then only the ones you may decide (findings.acts_for)
+def review_queue(request: HttpRequest, cap: int = review.CAP) -> dict:
+    """At most `cap` (1-50) open findings you may decide, best first: what is at stake, how unsure the learner was, whether
+    the shadow auto-decider proposed a decision (deciding those is how it earns the right to act), how long it has
+    waited and how often it was seen. `open` is how many you may decide in all. `shadow` says, per proposal and type,
+    how often people have agreed with the auto-decider so far and whether its gate to act would open. As yourself only:
+    a turn's or agent's token reads nothing here. Pinned to a workspace, only that workspace's and the ones below it."""
+    if not manager_leg_open(request):
+        return {"open": 0, "cap": cap, "findings": [], "shadow": []}
+    slugs = scope.of_request(request)
+    rows, total = review.queue(request.user, slugs, cap=max(1, min(cap, 50)))
+    return {"open": total, "cap": cap, "findings": _outputs_out(request.user, rows, as_person=True),
+            "shadow": autodecide.agreement(slugs)}
 
 
 def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:

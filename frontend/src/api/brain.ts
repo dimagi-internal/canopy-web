@@ -45,6 +45,15 @@ export async function listBrainOutputs(ws: string): Promise<BrainOutput[]> {
   return unwrap(res, 'Failed to load outputs') as BrainOutput[]
 }
 
+export type BrainReview = components['schemas']['BrainReviewOut']
+
+/** The findings you should decide this week, ranked and capped, and how often people agreed with the shadow
+ *  auto-decider so far (`GET /api/brain/review`). */
+export async function getBrainReview(ws: string): Promise<BrainReview> {
+  const res = await apiV2.GET('/api/brain/review', { headers: pin(ws) })
+  return unwrap(res, 'Failed to load this week’s review') as BrainReview
+}
+
 export type LearningReads = components['schemas']['LearningReadsOut']
 export type BrainLearner = components['schemas']['CapabilityOut']
 export type LearnerConfig = components['schemas']['LearnerConfigIn']

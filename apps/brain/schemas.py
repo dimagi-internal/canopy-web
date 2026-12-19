@@ -1015,3 +1015,23 @@ class BrainTargetScore(StrictModel):
 class BrainScorecardOut(StrictModel):
     weeks: list[dt.date] = Field(description="The Mondays the scorecard covers, oldest first.")
     targets: list[BrainTargetScore]
+
+
+class BrainShadowAgreementOut(StrictModel):
+    """How often people agreed with the shadow auto-decider, for one proposal and finding type (`autodecide.agreement`)."""
+
+    would: str = Field(description="The proposal: accept or dismiss.")
+    type: str = Field(description="The finding type word; empty when the finding named none.")
+    decided: int = Field(description="Findings with this proposal that a person has since decided.")
+    agreed: int = Field(description="Of those, how many the person decided as proposed.")
+    disagreement_upper: float = Field(description="The exact 95% upper bound on how often people disagree.")
+    gate_open: bool = Field(description="Whether the bound is low enough, over enough decisions, to let the rule act.")
+
+
+class BrainReviewOut(StrictModel):
+    """The findings you should decide this week, ranked, at most `cap` of the `open` ones you may decide."""
+
+    open: int
+    cap: int
+    findings: list[BrainOutputOut]
+    shadow: list[BrainShadowAgreementOut]

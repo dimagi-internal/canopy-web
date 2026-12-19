@@ -63,3 +63,28 @@ failure investigation and a debug turn (`health.investigate`, `auto_debug.on_tur
 where its budget ended. While a target's latest finished run could not read (`health.could_not_read`) it has a
 `learning_run_health` alert, which the next run that reads ends: the operator agent's and silent after one such run, the
 accountable person's after two in a row. A run that read what it was served and left notes raises no alert.
+
+## The shadow auto-decider (`apps/brain/autodecide.py`, `bounds.py`)
+
+People's attention is the loop's bottleneck, but a rule earns the right to decide only by agreeing with them, measured.
+Every hour `autodecide.sweep` proposes `accept` or `dismiss` for each open finding by deterministic rules (the module
+docstring) and stores it on the finding (`BrainOutput.shadow`, with a `brain.finding.shadowed` fact). **It changes no
+status.** When a person later makes the finding's first decision, the decision fact records the proposal and whether
+they agreed; `autodecide.agreement` turns those into, per proposal and type, an exact upper bound on disagreement
+(`bounds.clopper_pearson_upper`). A rule may act only when that bound is at most `GATE_DISAGREEMENT` over at least
+`GATE_MIN_DECISIONS` decisions, and switching it on is its own deliberate change. The accept rule trusts a confidence band
+only by the Wilson lower bound of people's acceptance in it (`MIN_BAND_PRECISION`, `MIN_BAND_DECIDED`).
+
+## The weekly review (`apps/brain/review.py`, `GET /api/brain/review`)
+
+A person is asked to decide at most `review.CAP` findings a week, ranked by `review.score` (stakes, how unsure the
+learner was, a shadow proposal, how long it has waited, how often seen), never the whole inbox. Only findings they may
+decide (`findings.acts_for`), as themselves only. It is the Learning page's default tab ("This week",
+`frontend/src/pages/BrainReview.tsx`), with the auto-decider's agreement under it.
+
+## Brain's record (`apps/brain/facts.py`)
+
+Every analytics fact about learning is written through this one module, where its event happens: a finding raised,
+decided (its first decision, a merge included), done, shadowed; a prediction checked; a run finished with how much it
+read and whose words were in it. Closed words and ids only. Pulse's Learning lens counts them (pulse.md); the backfill
+writes the same shapes (`backfill_activity --only findings`).
