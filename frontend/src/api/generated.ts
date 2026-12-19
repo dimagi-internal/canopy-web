@@ -23814,6 +23814,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/levels": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * How Brain is doing at each level, here and below (its owners and admins)
+         * @description For each level (system, workspace, project, agent, app/repo, person, team): whether anything is learning there
+         *     and, if not, why in words; coverage (sessions read in the window, people whose words were in them, how many agreed;
+         *     a count of people below 3 is null); output; the loop (decided, done, open, open past 21 days, median days to decide
+         *     and to fix); and quality where it exists (predictions held, audit precision). Counts only, over the outputs you may
+         *     read, for this workspace and the ones below it you manage. `days` is the window (1 to 365).
+         */
+        readonly get: operations["brain_levels"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/learning-reads": {
         readonly parameters: {
             readonly query?: never;
@@ -65365,6 +65389,211 @@ export interface components {
                 readonly [key: string]: number;
             };
         };
+        /** BrainLevel */
+        readonly BrainLevel: {
+            /**
+             * Level
+             * @enum {string}
+             */
+            readonly level: "system" | "workspace" | "project" | "agent" | "app" | "person" | "team";
+            /** Title */
+            readonly title: string;
+            /** Question */
+            readonly question: string;
+            /**
+             * Learning
+             * @description Whether any row of this level is learning.
+             */
+            readonly learning: boolean;
+            /** Rows */
+            readonly rows: readonly components["schemas"]["BrainLevelRow"][];
+        };
+        /** BrainLevelCoverage */
+        readonly BrainLevelCoverage: {
+            /**
+             * Sessions Read
+             * @description Sessions its runs read in the window; null when not learning.
+             */
+            readonly sessions_read?: number | null;
+            /**
+             * People
+             * @description People whose words were in them; null when not learning or fewer than `small`.
+             */
+            readonly people?: number | null;
+            /**
+             * Effective People
+             * @description 1 / sum of squared shares: 1 when it learns from one person; null with `people`.
+             */
+            readonly effective_people?: number | null;
+            /**
+             * Consent Class
+             * @description The class whose agreement this row counts.
+             */
+            readonly consent_class: string;
+            /**
+             * Consented
+             * @description People here who agreed to that class; null when fewer than `small`.
+             */
+            readonly consented?: number | null;
+        };
+        /** BrainLevelLearner */
+        readonly BrainLevelLearner: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Purpose Class */
+            readonly purpose_class: string;
+            /**
+             * Enabled
+             * @description Whether the learner is switched on at all.
+             */
+            readonly enabled: boolean;
+            /**
+             * Targets
+             * @description Its targets serving this row.
+             */
+            readonly targets: number;
+            /**
+             * Operators
+             * @description Its operator agents you may see.
+             */
+            readonly operators: readonly string[];
+            /**
+             * Target Operators
+             * @description The agents running this row's targets.
+             */
+            readonly target_operators: readonly string[];
+        };
+        /** BrainLevelLoop */
+        readonly BrainLevelLoop: {
+            /**
+             * Total
+             * @description Live outputs you may read.
+             */
+            readonly total: number;
+            /**
+             * Decided
+             * @description First decisions in the window.
+             */
+            readonly decided: number;
+            /**
+             * Done
+             * @description Fixes (done) in the window.
+             */
+            readonly done: number;
+            /**
+             * Open
+             * @description Undecided now.
+             */
+            readonly open: number;
+            /**
+             * Open Stale
+             * @description Undecided now and raised more than `stale_days` days ago.
+             */
+            readonly open_stale: number;
+            /** Median Days To Decide */
+            readonly median_days_to_decide?: number | null;
+            /** Median Days To Fix */
+            readonly median_days_to_fix?: number | null;
+            /**
+             * Ever Decided
+             * @description Whether anyone ever decided one of them.
+             */
+            readonly ever_decided: boolean;
+        };
+        /** BrainLevelOutput */
+        readonly BrainLevelOutput: {
+            /**
+             * Raised
+             * @description Outputs raised in the window that you may read.
+             */
+            readonly raised: number;
+            /**
+             * By Kind
+             * @description Every live output you may read, by kind.
+             */
+            readonly by_kind: {
+                readonly [key: string]: number;
+            };
+        };
+        /** BrainLevelQuality */
+        readonly BrainLevelQuality: {
+            /** Predictions Checked */
+            readonly predictions_checked: number;
+            /** Predictions Held */
+            readonly predictions_held: number;
+            /**
+             * Audits Labelled
+             * @description Randomly drawn findings labelled right or wrong in the window.
+             */
+            readonly audits_labelled: number;
+            /**
+             * Audit Precision
+             * @description Weighted share labelled right; null until labelled.
+             */
+            readonly audit_precision?: number | null;
+        };
+        /** BrainLevelRow */
+        readonly BrainLevelRow: {
+            /** Key */
+            readonly key: string;
+            /** Label */
+            readonly label: string;
+            /**
+             * Learning
+             * @description Whether anything is learning for this row.
+             */
+            readonly learning: boolean;
+            /**
+             * Gap
+             * @description Why nothing is learning, in words; empty when something is.
+             */
+            readonly gap: string;
+            /** Learners */
+            readonly learners: readonly components["schemas"]["BrainLevelLearner"][];
+            readonly coverage?: components["schemas"]["BrainLevelCoverage"] | null;
+            readonly output?: components["schemas"]["BrainLevelOutput"] | null;
+            readonly loop?: components["schemas"]["BrainLevelLoop"] | null;
+            readonly quality?: components["schemas"]["BrainLevelQuality"] | null;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
+        };
+        /**
+         * BrainLevelsOut
+         * @description How Brain is doing at each level, for the pinned workspace and the ones below it you manage.
+         */
+        readonly BrainLevelsOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /**
+             * Workspaces
+             * @description The workspaces counted.
+             */
+            readonly workspaces: readonly string[];
+            /**
+             * Days
+             * @description The window, in days.
+             */
+            readonly days: number;
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+            /**
+             * Small
+             * @description A count of people below this is null.
+             */
+            readonly small: number;
+            /** Stale Days */
+            readonly stale_days: number;
+            /** Levels */
+            readonly levels: readonly components["schemas"]["BrainLevel"][];
+        };
         /** LearningReadsIn */
         readonly LearningReadsIn: {
             /**
@@ -98055,6 +98284,46 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainScorecardOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly brain_levels: {
+        readonly parameters: {
+            readonly query?: {
+                readonly days?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainLevelsOut"];
                 };
             };
             /** @description Forbidden */

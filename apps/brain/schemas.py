@@ -1059,3 +1059,82 @@ class BrainAuditsOut(StrictModel):
 class BrainAuditLabelIn(StrictModel):
     verdict: Literal["right", "wrong", "unsure", "issues", "none"]
     issue_types: list[str] = Field(default_factory=list)
+
+
+# ---- Brain by level (`apps/brain/levels.py`) ------------------------------------------------------------------------
+
+class BrainLevelLearner(StrictModel):
+    slug: str
+    name: str
+    purpose_class: str
+    enabled: bool = Field(description="Whether the learner is switched on at all.")
+    targets: int = Field(description="Its targets serving this row.")
+    operators: list[str] = Field(description="Its operator agents you may see.")
+    target_operators: list[str] = Field(description="The agents running this row's targets.")
+
+
+class BrainLevelCoverage(StrictModel):
+    sessions_read: int | None = Field(None, description="Sessions its runs read in the window; null when not learning.")
+    people: int | None = Field(None, description="People whose words were in them; null when not learning or fewer "
+                               "than `small`.")
+    effective_people: float | None = Field(None, description="1 / sum of squared shares: 1 when it learns from one "
+                                           "person; null with `people`.")
+    consent_class: str = Field(description="The class whose agreement this row counts.")
+    consented: int | None = Field(None, description="People here who agreed to that class; null when fewer than "
+                                  "`small`.")
+
+
+class BrainLevelOutput(StrictModel):
+    raised: int = Field(description="Outputs raised in the window that you may read.")
+    by_kind: dict[str, int] = Field(description="Every live output you may read, by kind.")
+
+
+class BrainLevelLoop(StrictModel):
+    total: int = Field(description="Live outputs you may read.")
+    decided: int = Field(description="First decisions in the window.")
+    done: int = Field(description="Fixes (done) in the window.")
+    open: int = Field(description="Undecided now.")
+    open_stale: int = Field(description="Undecided now and raised more than `stale_days` days ago.")
+    median_days_to_decide: float | None = None
+    median_days_to_fix: float | None = None
+    ever_decided: bool = Field(description="Whether anyone ever decided one of them.")
+
+
+class BrainLevelQuality(StrictModel):
+    predictions_checked: int
+    predictions_held: int
+    audits_labelled: int = Field(description="Randomly drawn findings labelled right or wrong in the window.")
+    audit_precision: float | None = Field(None, description="Weighted share labelled right; null until labelled.")
+
+
+class BrainLevelRow(StrictModel):
+    key: str
+    label: str
+    learning: bool = Field(description="Whether anything is learning for this row.")
+    gap: str = Field(description="Why nothing is learning, in words; empty when something is.")
+    learners: list[BrainLevelLearner]
+    coverage: BrainLevelCoverage | None = None
+    output: BrainLevelOutput | None = None
+    loop: BrainLevelLoop | None = None
+    quality: BrainLevelQuality | None = None
+    note: str = ""
+
+
+class BrainLevel(StrictModel):
+    level: Literal["system", "workspace", "project", "agent", "app", "person", "team"]
+    title: str
+    question: str
+    learning: bool = Field(description="Whether any row of this level is learning.")
+    rows: list[BrainLevelRow]
+
+
+class BrainLevelsOut(StrictModel):
+    """How Brain is doing at each level, for the pinned workspace and the ones below it you manage."""
+
+    workspace: str
+    workspaces: list[str] = Field(description="The workspaces counted.")
+    days: int = Field(description="The window, in days.")
+    since: dt.datetime
+    small: int = Field(description="A count of people below this is null.")
+    stale_days: int
+    levels: list[BrainLevel]
