@@ -1545,29 +1545,13 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
 
 def _retire_gone(m: Runner, now: dt.datetime, *, note: str = "retired: its instance left the fleet's group") -> None:
     """Its instance is no longer in the group (terminated, or detached by hand), or its
-    tree left the fleet: the runner is retired, and what it was running is queued
-    again (`requeue_lost`)."""
-    from .turn_close import close_turn  # noqa: PLC0415 — closing imports the services stack
+    tree left the fleet: the runner is retired through the one retirement
+    (`retirement.retire`: its routing rows, vault copies and attachments, tokens), and what
+    it was running is queued again (`requeue_lost`). The fleet keeps its routing (`routing`)
+    and its tree its own copy of each vault key (`refresh_wraps`)."""
+    from . import retirement  # noqa: PLC0415 — retirement imports this module
 
-    for turn in Turn.objects.filter(claimed_by=m, status__in=list(EXECUTING)):
-        if not requeue_lost(turn):
-            close_turn(turn, Turn.LOST, from_states=EXECUTING, event={"reason": "fleet_member_gone"},
-                       riders=False, drill_summary="runner lost the turn (its fleet instance is gone)",
-                       auto_debug=False)
-    with transaction.atomic():
-        Runner.objects.filter(pk=m.pk).update(
-            status=Runner.RETIRED, power=Runner.POWER_STOPPED, power_changed_at=now, status_note=note)
-        m.status = Runner.RETIRED
-        # As the retire route does: a retired runner's rows would be listed by the
-        # Runners tab and 422 its next save. The fleet keeps its routing (`routing`).
-        RunnerAssignment.objects.filter(runner=m).delete()
-        WorkspaceRunnerOrder.objects.filter(runner=m).delete()
-        # A retired runner holds no vault key: its copies go, so nothing can ever hand
-        # them on (the tree keeps its own copy while it is approved, `refresh_wraps`).
-        from apps.agents.models import AgentVaultWrap, VaultKeyWrap  # noqa: PLC0415 — agents imports harness
-
-        VaultKeyWrap.objects.filter(kind=VaultKeyWrap.DEVICE, device_key__runner=m).delete()
-        AgentVaultWrap.objects.filter(kind=AgentVaultWrap.DEVICE, device_key__runner=m).delete()
+    retirement.retire(m, now=now, note=note, power=Runner.POWER_STOPPED, requeue_executing=True)
 
 
 def requeue_lost(turn: Turn) -> bool:

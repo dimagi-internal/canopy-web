@@ -35,6 +35,7 @@ from .models import (
 from .runner_requirements import is_sensitive_data_box
 from .schemas import (
     RunnerBoxFeaturesIn,
+    RunnerVaultDiagnosisOut,
     RunnerDirectedIn,
     RunnerEgressIn,
     RunnerEngineIn,
@@ -306,6 +307,21 @@ def set_runner_box_features(request: HttpRequest, runner_id: uuid.UUID, payload:
     out.can_manage = out.owner_id in (request.user.id, None)
     out.can_administer = harness_runners.can_administer_runner(request.user, out)
     return _with_roots(request, out)
+
+
+@router.get("/runners/{runner_id}/vault-diagnosis", response=RunnerVaultDiagnosisOut,
+            summary="Why this cloud runner can or cannot open the vaults holding its Claude credentials")
+@gate("runner-admin")
+def runner_vault_diagnosis(request: HttpRequest, runner_id: uuid.UUID) -> RunnerVaultDiagnosisOut:
+    """For each vault holding this runner's credentials: whether it serves the runner, each of
+    the runner's device keys (the one the box signs in with now, which holds a copy at which key
+    version, whether that copy opens with it) and a sentence saying why the box can or cannot open
+    it. What the box itself can only report as "no copy". Carries no value and no key, only which
+    key holds what. Owner or a runner administrator."""
+    from . import runner_vault_diagnosis as diagnosis  # noqa: PLC0415 — reads the agents' vault stack
+
+    runner = runner_admin_or_404(request, runner_id)
+    return RunnerVaultDiagnosisOut(vaults=diagnosis.diagnose(runner))
 
 
 @router.put("/runners/{runner_id}/engine", response=RunnerOut,

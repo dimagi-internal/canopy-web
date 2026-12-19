@@ -48,8 +48,9 @@ from django.utils import timezone
 from apps.events import activity
 
 from . import canopy_release
-from .models import FleetHold, Runner, RunnerFleet, RunnerFleetReplacement, RunnerLeave, Turn
+from .models import FleetHold, Runner, RunnerDeviceKey, RunnerFleet, RunnerFleetReplacement, RunnerLeave, Turn
 from .routing import EXECUTING
+from .runner_vault_diagnosis import proving_key
 
 logger = logging.getLogger(__name__)
 
@@ -619,10 +620,17 @@ def not_ready(old: list[Runner], new: list[Runner]) -> str:
         if n.setting_up:
             return f"{who} is still setting up ({n.setting_up})"
         holder = holder_of(n)
+        # The copy must be on the key the box signs in with once it has signed in: the box is
+        # handed only that key's copy (`runner_vault_resolve`), so one on another key of it
+        # opens nothing (`runner_vault_diagnosis`).
+        proving = proving_key(list(RunnerDeviceKey.objects.filter(runner=n)))
         for vault in Vault.objects.filter(pk__in=list(holder.vault_wraps or {})):
-            if vault.kv == holder.vault_wraps[str(vault.pk)].get("kv") and not VaultKeyWrap.objects.filter(
-                    vault=vault, kv=vault.kv, kind=VaultKeyWrap.DEVICE, device_key__runner=n).exists():
-                return f"{who} has no copy of its vault key"
+            held = VaultKeyWrap.objects.filter(vault=vault, kv=vault.kv, kind=VaultKeyWrap.DEVICE, device_key__runner=n,
+                                               device_key__status=RunnerDeviceKey.ACTIVE)
+            if proving is not None:
+                held = held.filter(device_key=proving)
+            if vault.kv == holder.vault_wraps[str(vault.pk)].get("kv") and not held.exists():
+                return f"{who} has no copy of its vault key" + (" on the key it signs in with" if proving else "")
         if lag := behind(n):
             return f"{who} is {UPDATING} ({lag})"
     return ""

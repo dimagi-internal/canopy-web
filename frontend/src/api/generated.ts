@@ -17161,6 +17161,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/vault-diagnosis": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Why this cloud runner can or cannot open the vaults holding its Claude credentials
+         * @description For each vault holding this runner's credentials: whether it serves the runner, each of
+         *     the runner's device keys (the one the box signs in with now, which holds a copy at which key
+         *     version, whether that copy opens with it) and a sentence saying why the box can or cannot open
+         *     it. What the box itself can only report as "no copy". Carries no value and no key, only which
+         *     key holds what. Owner or a runner administrator.
+         */
+        readonly get: operations["runner_vault_diagnosis"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/engine": {
         readonly parameters: {
             readonly query?: never;
@@ -17254,7 +17278,9 @@ export interface paths {
          *     (_runner_or_404 excludes retired runners), not a no-op. Reversible via
          *     /unretire — but see the caveat below.
          *
-         *     Deletes the runner's RunnerAssignment rows in the same transaction. A
+         *     Retires it through `retirement.retire`, the one retirement every path uses: its
+         *     assignments and workspace orders, vault copies and attachments, tokens and pinned
+         *     turns go (its identity stays, for /unretire). A
          *     retired runner is invisible to _runner_visibility_q, but its stale
          *     assignment rows were NOT — GET /agents/{slug}/runners kept listing them,
          *     and PUT /agents/{slug}/runners round-trips that same list to save any
@@ -17296,7 +17322,9 @@ export interface paths {
          *
          *     Restores DISCONNECTED, not ONLINE: liveness is observed, never asserted — the
          *     next heartbeat is what makes it online (Runner.live_status). Idempotent for an
-         *     already-live runner.
+         *     already-live runner. What retiring removed (`retirement.RULES`: its routing, vault
+         *     attachments and copies, tokens) does not come back: attach its vault again
+         *     (`POST …/vault`) and route it again.
          */
         readonly post: operations["unretire_runner"];
         readonly delete?: never;
@@ -53966,6 +53994,13 @@ export interface components {
              */
             readonly turn_users_agents: readonly string[];
         };
+        /** RunnerVaultDiagnosisOut */
+        readonly RunnerVaultDiagnosisOut: {
+            /** Vaults */
+            readonly vaults: readonly {
+                readonly [key: string]: unknown;
+            }[];
+        };
         /** RunnerEngineIn */
         readonly RunnerEngineIn: {
             /** Engine */
@@ -89522,6 +89557,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RunnerOut"];
+                };
+            };
+        };
+    };
+    readonly runner_vault_diagnosis: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerVaultDiagnosisOut"];
                 };
             };
         };

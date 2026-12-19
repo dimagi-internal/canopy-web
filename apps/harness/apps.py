@@ -29,10 +29,12 @@ class HarnessConfig(AppConfig):
         # the queue sweeps and scheduled unpauses (sweeps.py), and the schedule clock.
         from apps.common import ticks
 
-        from . import fleets, schedule_clock, sweeps
+        from . import fleets, retirement, schedule_clock, sweeps
 
         sweeps.register()
         fleets.register()
+        # Whatever a retired runner still holds goes within minutes (`retirement.sweep`).
+        retirement.register()
         ticks.register("harness.schedule_clock", schedule_clock.run, schedule_clock.interval_s, dedupe=False)
         # Act-as-you requests and permissions that ran out are written `expired` (and
         # recorded) within a minute, whether or not anyone reads them again.

@@ -208,6 +208,7 @@ from .runners import (  # noqa: F401
     RunnerCliOut,
     RunnerDirectedIn,
     RunnerBoxFeaturesIn,
+    RunnerVaultDiagnosisOut,
     RunnerEgressIn,
     RunnerEngineIn,
     RunnerFlagsIn,

@@ -287,6 +287,13 @@ class BoxEgressRunnerOut(Schema):
     features: dict = {}
 
 
+class RunnerVaultDiagnosisOut(Schema):
+    # Per vault holding this runner's credentials: whether it serves the runner, each of the
+    # runner's device keys (which signs in now, which holds a copy at which key version, whether
+    # it opens), and one sentence saying why the box can or cannot open it. No value, no key.
+    vaults: list[dict]
+
+
 class RunnerBoxFeaturesIn(Schema):
     # The box's one read-only toolchain (runner/ec2/shared_env.py), for this runner.
     shared_env: bool = False

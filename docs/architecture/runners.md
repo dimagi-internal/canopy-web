@@ -477,6 +477,25 @@ not break:
   old `KEPT` or close-pending handoff off the box keeps `done` false until it is resolved from its
   `transfer_left_open` alert — on purpose: terminating the box would lose that work.
 
+## Retiring a runner (`apps/harness/retirement.py`)
+
+Every path that retires a runner calls `retirement.retire`: the retire route (`down.sh`, Settings), a
+fleet member whose instance left its group (`fleets._retire_gone`), a computer's key holder. What it
+does to each table pointing at a runner or its device key is one list, `retirement.RULES`: what the
+runner could reach or be routed goes (assignments and workspace orders, vault attachments, its keys'
+vault copies, keeper refusals, access tokens, its turns' logins); work waiting on it is cancelled (a
+pinned turn, a pending transfer onto it) and, for a gone machine, what it was running is requeued; its
+identity stays (device keys, credential list, admins, flags), so `unretire` brings back the same
+runner, and history stays. `tests/test_runner_retirement.py` fails for a table that points at either
+and has no rule. `retirement.sweep` (the off-request clock, every 5 minutes) applies the same removals
+to every retired runner, so nothing a path ever left behind, or a later path forgets, outlives it.
+
+Why a box cannot open the vault holding its Claude credentials is `GET …/vault-diagnosis` (owner or a
+runner administrator; `runner_vault_diagnosis.diagnose`): per vault, whether it serves the runner, each
+of its device keys (which signs in now, which holds a copy at which key version, whether the copy opens
+with it) and one sentence. The box can only say a layer did not open; its `claude.vault` check carries
+the CLI's reason and points there.
+
 ## Which canopy a runner runs
 
 The heartbeat reports `health.canopy_version` (`canopy --version`) and `canopy_plugin_version`
