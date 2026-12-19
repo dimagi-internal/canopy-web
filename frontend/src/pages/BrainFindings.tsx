@@ -294,6 +294,19 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
       {str(j.link) && (
         <p><a className="underline" href={str(j.link)} target="_blank" rel="noreferrer">The work on it</a></p>
       )}
+      {(o.fix_refs ?? []).length > 0 && (
+        <Field label="What fixed it">
+          <ul className="space-y-0.5">
+            {(o.fix_refs ?? []).map((r) => (
+              <li key={r.url}>
+                {r.url.startsWith('/')
+                  ? <Link className="underline" to={r.url}>{fixRefText(r)}</Link>
+                  : <a className="underline" href={r.url} target="_blank" rel="noreferrer">{fixRefText(r)}</a>}
+              </li>
+            ))}
+          </ul>
+        </Field>
+      )}
       {evidence.length > 0 && (
         <div ref={evidenceRef}>
           <Evidence items={evidence} bySource={bySource} open={allQuotes} setOpen={setAllQuotes} />
@@ -334,6 +347,16 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
       </details>
     </div>
   )
+}
+
+const FIX_REF_WORD: Record<string, string> = { pr: 'Pull request', commit: 'Commit', task: 'Task', link: 'Link' }
+
+/** A reference to what fixed a finding, in words: "Pull request owner/repo#12", "Task DIM-4", or the link. */
+export function fixRefText(r: { kind: string; url: string }): string {
+  const gh = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(pull|commit)\/([^/?#]+)/.exec(r.url)
+  if (gh) return r.kind === 'pr' ? `Pull request ${gh[1]}#${gh[3]}` : `Commit ${gh[1]}@${gh[3].slice(0, 7)}`
+  if (r.kind === 'task') return `Task ${r.url.split('/').pop() ?? ''}`
+  return `${FIX_REF_WORD[r.kind] ?? 'Link'}: ${r.url}`
 }
 
 /** The one decision a finding asks for, each choice saying what it does. */

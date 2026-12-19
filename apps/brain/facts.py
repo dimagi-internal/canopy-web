@@ -8,8 +8,11 @@ word (`budget.finding_type`), statuses, counts, ages — never a finding's title
   brain.finding.raised     a new finding (a repeat that folds into an open one is not new); `recurs_of` when it came
                            back after being done
   brain.finding.decided    a finding's FIRST decision, off `open`: accepted, dismissed, done, or merged as a duplicate;
-                           with its age, and the shadow decision (`autodecide`) and whether the person agreed with it
-  brain.finding.done       every time a finding becomes done: what a fix's holding is measured from
+                           with its age, its `initiative`, and the shadow decision (`autodecide`) and whether the
+                           person agreed with it
+  brain.finding.done       every time a finding becomes done: what a fix's holding is measured from; with its age, its
+                           `initiative` and how many references to what fixed it it carried (`refs`)
+  brain.finding.evidenced  references to what fixed a done finding were added after (`evidence`): how many it has now
   brain.finding.shadowed   the shadow auto-decider proposed a decision for an open finding (nothing changed)
   brain.prediction.checked a finding's prediction was marked held or not, at the confidence it was made with
   brain.run.finished       a learning run ended: how many sessions it read, and whose words were in them (user ids)
@@ -21,12 +24,36 @@ from __future__ import annotations
 from django.utils import timezone
 
 from apps.events import activity
+from apps.events.models import Activity
+from apps.harness import turn_asker
 
 from . import budget
 from .models import BrainAudit, BrainOutput, BrainRun, SourceParticipant
 
 #: The shadow proposals, and the statuses that agree with each.
 AGREES = {"accept": ("accepted", "done"), "dismiss": ("dismissed", "duplicate")}
+
+#: How a decision or fix was started (`initiative`, on the decided and done facts): an agent in a turn no person asked
+#: for (a schedule, a learning run, its own work), an agent in a turn a person asked for (a chat, their dispatch), a
+#: person acting directly, or (only the backfill) not derivable from what was kept.
+UNPROMPTED, ASKED, PERSON, UNKNOWN = "unprompted", "asked", "person", "unknown"
+INITIATIVES = (UNPROMPTED, ASKED, PERSON, UNKNOWN)
+
+
+def initiative_of(*, agent: bool, turn=None) -> str:
+    """`person` for a person acting as themselves; for an agent, `asked` when a person asked for the turn it acts in
+    (`turn_asker.asking_person`, the rule that says who a turn works for), else `unprompted`; `unknown` for an agent
+    whose turn is not known."""
+    if not agent:
+        return PERSON
+    if turn is None:
+        return UNKNOWN
+    return ASKED if turn_asker.asking_person(turn) is not None else UNPROMPTED
+
+
+def with_initiative(fact_id: int, meta: dict, initiative: str) -> None:
+    """Put a derived `initiative` on a decided or done fact recorded without one (the backfill only)."""
+    Activity.objects.filter(pk=fact_id).update(meta={**(meta or {}), "initiative": initiative})
 
 
 def meta_of(out: BrainOutput) -> dict:
@@ -48,23 +75,39 @@ def raised(out: BrainOutput):
                                                   if out.recurs_of_id else {})})
 
 
-def decided(out: BrainOutput, *, by, status: str | None = None, at=None):
+def _initiative(initiative: str | None) -> dict:
+    return {"initiative": initiative} if initiative in INITIATIVES else {}
+
+
+def decided(out: BrainOutput, *, by, status: str | None = None, at=None, initiative: str | None = None):
     """`out` left `open` for `status` (default its status now). The shadow proposal it carried, if any, and whether the
-    decision agreed with it, are what tells whether the auto-decider could be trusted (`autodecide.agreement`)."""
+    decision agreed with it, are what tells whether the auto-decider could be trusted (`autodecide.agreement`);
+    `initiative` (`initiative_of`) is how the decision was started."""
     status = status or out.status
     at = at or out.status_at or timezone.now()
     shadow = (out.shadow or {}).get("would", "")
     return activity.emit(activity.BRAIN_FINDING_DECIDED, workspace=out.workspace_id, actor=by,
                          ref=f"brain-output:{out.pk}:{status}", at=at,
-                         meta={**meta_of(out), "to": status, "age_days": _age_days(out, at),
+                         meta={**meta_of(out), "to": status, "age_days": _age_days(out, at), **_initiative(initiative),
                                **({"shadow": shadow, "agreed": status in AGREES.get(shadow, ())} if shadow else {})})
 
 
-def done(out: BrainOutput, *, by, at=None):
+def done(out: BrainOutput, *, by, at=None, initiative: str | None = None):
+    """`out` became done: its age, how it was started (`initiative`) and how many references to its fix it carried."""
     at = at or out.status_at or timezone.now()
     return activity.emit(activity.BRAIN_FINDING_DONE, workspace=out.workspace_id, actor=by,
                          ref=f"brain-output:{out.pk}:done:{at:%Y%m%dT%H%M%S}", at=at,
-                         meta={**meta_of(out), "output": out.pk, "age_days": _age_days(out, at)})
+                         meta={**meta_of(out), "output": out.pk, "age_days": _age_days(out, at),
+                               "refs": len(out.fix_refs or []), **_initiative(initiative)})
+
+
+def evidenced(out: BrainOutput, *, by, initiative: str | None = None):
+    """References to what fixed `out` were added after it was done: how many it carries now."""
+    at = timezone.now()
+    return activity.emit(activity.BRAIN_FINDING_EVIDENCED, workspace=out.workspace_id, actor=by,
+                         ref=f"brain-output:{out.pk}:refs:{at:%Y%m%dT%H%M%S%f}", at=at,
+                         meta={**meta_of(out), "output": out.pk, "refs": len(out.fix_refs or []),
+                               **_initiative(initiative)})
 
 
 def shadowed(out: BrainOutput, would: str, rule: str):

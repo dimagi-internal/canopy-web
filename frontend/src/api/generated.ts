@@ -23533,6 +23533,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/outputs/{output_id}/refs": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Add references to what fixed a finding already done
+         * @description For a finding already `done`: say what fixed it, each reference a pull request or commit URL, another https
+         *     link, or a canopy task key. They are added to the ones it has (none is taken away, a repeat is not added twice).
+         *     Yours by the rule that sets its status (`set_output_status`); recorded in its workspace's log.
+         */
+        readonly post: operations["add_output_fix_refs"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/outputs/{output_id}/fix": {
         readonly parameters: {
             readonly query?: never;
@@ -63717,6 +63739,19 @@ export interface components {
              */
             readonly started_at: string;
         };
+        /** BrainFixRef */
+        readonly BrainFixRef: {
+            /**
+             * Kind
+             * @description pr | commit | task | link: what kind of reference it is.
+             */
+            readonly kind: string;
+            /**
+             * Url
+             * @description Where it is: the pull request, commit or link, or a task's page (`/w/<ws>/tasks/<key>`).
+             */
+            readonly url: string;
+        };
         /** BrainOutputAgent */
         readonly BrainOutputAgent: {
             /** Slug */
@@ -63851,6 +63886,11 @@ export interface components {
              * @description The address of a conversation fixing it that you read (`/fix`), if any.
              */
             readonly fix_session?: string | null;
+            /**
+             * Fix Refs
+             * @description What fixed it, as given when it was marked done or added after (`/refs`): pull requests, commits, tasks, links.
+             */
+            readonly fix_refs?: readonly components["schemas"]["BrainFixRef"][];
             /**
              * Created At
              * Format: date-time
@@ -64030,6 +64070,19 @@ export interface components {
              * @description open | accepted | dismissed | done
              */
             readonly status: string;
+            /**
+             * Refs
+             * @description With `done`: what fixed it, each a pull request or commit URL, another https link, or a canopy task key. An agent marking a finding done gives at least one.
+             */
+            readonly refs?: readonly string[];
+        };
+        /** BrainOutputRefsIn */
+        readonly BrainOutputRefsIn: {
+            /**
+             * Refs
+             * @description What fixed it, each a pull request or commit URL, another https link, or a canopy task key: added to the ones it has.
+             */
+            readonly refs: readonly string[];
         };
         /** BrainOutputFixPlanOut */
         readonly BrainOutputFixPlanOut: {
@@ -97678,6 +97731,59 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["BrainOutputStatusIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainOutputOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly add_output_fix_refs: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly output_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainOutputRefsIn"];
             };
         };
         readonly responses: {

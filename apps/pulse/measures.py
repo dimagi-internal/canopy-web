@@ -142,6 +142,17 @@ MEASURES: tuple[Measure, ...] = (
     Measure("fix_held_pct", LEARNING, "Fixes that held 30 days", PERCENT, UP,
             "Of the findings marked done four to five weeks before, the share not raised again within 30 days.",
             lambda c, p: _pct(c.fix_held, c.fix_cohort), href="brain"),
+    Measure("fixed_unprompted", LEARNING, "Fixed with no one asking", COUNT, UP,
+            "Findings marked done this week by an agent in a run no person asked for (a schedule, a learning run, its "
+            "own work): Brain improving the system on its own.",
+            lambda c, p: c.fixed_unprompted, href="brain"),
+    Measure("fixed_with_evidence_pct", LEARNING, "Fixes that say what fixed them", PERCENT, UP,
+            "Of the findings marked done this week, the share carrying a reference to what fixed them (a pull "
+            "request, commit or task), given when done or added since. Done without one is a claim nobody can check.",
+            lambda c, p: _pct(c.fixed_with_refs, c.fixed), href="brain"),
+    Measure("days_to_fix", LEARNING, "Days to fix a finding", DAYS, DOWN,
+            "Median days from a finding being raised to it being marked done, over the ones done this week.",
+            lambda c, p: statistics.median(c.fix_days) if c.fix_days else None, href="brain"),
     Measure("effective_people", LEARNING, "People Brain learns from", RATIO, UP,
             "The effective number of people whose sessions Brain read: 1 when it learns from one person, more when "
             "evenly from more.", _effective_people_measure, href="brain"),

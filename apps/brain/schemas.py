@@ -155,6 +155,12 @@ class BrainOutputFixPlanOut(StrictModel):
     continues: bool = Field(False, description="You already have a conversation fixing it: asking continues it.")
 
 
+class BrainFixRef(StrictModel):
+    kind: str = Field(description="pr | commit | task | link: what kind of reference it is.")
+    url: str = Field(description="Where it is: the pull request, commit or link, or a task's page "
+                     "(`/w/<ws>/tasks/<key>`).")
+
+
 class BrainOutputOut(StrictModel):
     id: int
     learner: str = Field(description="The slug of the learning feature that produced it.")
@@ -193,6 +199,8 @@ class BrainOutputOut(StrictModel):
                               "themselves, who may set its status, of a learner with an operator.")
     fix_session: str | None = Field(None, description="The address of a conversation fixing it that you read (`/fix`), "
                                      "if any.")
+    fix_refs: list[BrainFixRef] = Field(default_factory=list, description="What fixed it, as given when it was marked "
+                                        "done or added after (`/refs`): pull requests, commits, tasks, links.")
     created_at: dt.datetime
     sessions: list[BrainOutputSession] = Field(default_factory=list,
                                                description="The sessions it cites that you read yourself.")
@@ -623,6 +631,17 @@ class BrainOutputStatusIn(StrictModel):
     model_config = ConfigDict(extra="forbid")
 
     status: str = Field(description="open | accepted | dismissed | done")
+    refs: list[str] = Field(default_factory=list, max_length=10,
+                            description="With `done`: what fixed it, each a pull request or commit URL, another https "
+                            "link, or a canopy task key. An agent marking a finding done gives at least one.")
+
+
+class BrainOutputRefsIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refs: list[str] = Field(min_length=1, max_length=10,
+                            description="What fixed it, each a pull request or commit URL, another https link, or a "
+                            "canopy task key: added to the ones it has.")
 
 
 class BrainWhyOut(StrictModel):

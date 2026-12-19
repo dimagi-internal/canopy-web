@@ -49,7 +49,7 @@ from apps.events import services as events
 from apps.workspaces import services as wsvc
 
 from . import actor as actor_mod
-from . import budget, facts, groups, judgment, outputs
+from . import budget, evidence, facts, groups, judgment, outputs
 from .models import ABOUT_A_PERSON, CANOPY_WIDE, PROJECT, SYSTEM, BrainOutput, BrainRun, BrainTarget, OutputLineage
 
 logger = logging.getLogger(__name__)
@@ -337,24 +337,47 @@ def acts_for(user, out: BrainOutput, memo: dict | None = None) -> bool:
     return False
 
 
-def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None) -> BrainOutput:
-    """Set `out`'s status as `by`; `acting` (`Actor.record`) names an agent, its turn and its person in the event."""
+def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None, refs: list[dict] | None = None,
+               initiative: str | None = None) -> BrainOutput:
+    """Set `out`'s status as `by`; `acting` (`Actor.record`) names an agent, its turn and its person in the event.
+    `refs` (`evidence.normalize`) are what fixed it, added to the ones it has, only with `done`; `initiative`
+    (`facts.initiative_of`) is how the change was started, on its decided and done facts."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
     if out.status == DUPLICATE:
         raise ValueError(f"output {out.pk} was merged into {out.merged_into_id}; set that one's status")
+    if refs and status != DONE:
+        raise ValueError("references to what fixed it go with `done`")
     keep = status in FOLDS_INTO and faded(out, fade_days_of(out))
     if status == out.status and not keep:
-        return out
+        return add_refs(out, refs, by=by, acting=acting, initiative=initiative) if refs else out
     was, now = out.status, timezone.now()
+    extra = {"fix_refs": evidence.merged(out.fix_refs, refs)} if refs else {}
     BrainOutput.objects.filter(pk=out.pk).update(status=status, status_at=now, status_by=by,
-                                                 **({"last_seen_at": now} if keep else {}))
+                                                 **({"last_seen_at": now} if keep else {}), **extra)
     out.refresh_from_db()
-    _record(out, was, by, acting or {})
+    _record(out, was, by, {**(acting or {}), **({"refs": len(refs)} if refs else {})})
     if was == OPEN and status != OPEN:
-        facts.decided(out, by=by)
+        facts.decided(out, by=by, initiative=initiative)
     if status == DONE and was != DONE:
-        facts.done(out, by=by)
+        facts.done(out, by=by, initiative=initiative)
+    return out
+
+
+def add_refs(out: BrainOutput, refs: list[dict], *, by, acting: dict | None = None,
+             initiative: str | None = None) -> BrainOutput:
+    """Add references to what fixed `out`, a finding already done (`evidence`): only new ones, none taken away."""
+    if out.status != DONE:
+        raise ValueError("references are added to a finding that is done; mark it done with them instead")
+    have = list(out.fix_refs or [])
+    rows = evidence.merged(have, refs)
+    if rows == have:
+        return out
+    BrainOutput.objects.filter(pk=out.pk).update(fix_refs=rows)
+    out.refresh_from_db()
+    _record(out, out.status, by, {**(acting or {}), "refs": len(rows) - len(have)}, kind="output.refs",
+            summary=f"{out.capability.slug} output {out.pk}: {len(rows) - len(have)} reference(s) to its fix added")
+    facts.evidenced(out, by=by, initiative=initiative)
     return out
 
 
@@ -383,7 +406,8 @@ class MergeRefusedError(ValueError):
     """These two outputs cannot be merged (a 422 at the route), with why."""
 
 
-def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None) -> BrainOutput:
+def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None,
+          initiative: str | None = None) -> BrainOutput:
     """Fold `dup` into `keep` as the same problem: `keep` takes its sightings (`seen` adds up, `last_seen_at` the later),
     its lineage (so a removal of a session either came from still reaches `keep`) and a note of it in its body
     (`merged_from`); `dup` becomes `duplicate`, `merged_into` `keep`, and a repeat of its key folds into `keep`. The
@@ -424,5 +448,6 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
     _record(b, was, by, {**(acting or {}), "merged_into": a.pk}, kind="output.merged",
             summary=f"{b.capability.slug} output {b.pk} merged into {a.pk} as the same problem")
     if was == OPEN:
-        facts.decided(b, by=by)          # merging an open finding is its decision: the same problem as another
+        # merging an open finding is its decision: the same problem as another
+        facts.decided(b, by=by, initiative=initiative)
     return a

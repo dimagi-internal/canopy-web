@@ -26,6 +26,7 @@ from . import (
     audits,
     autodecide,
     cascade,
+    evidence,
     findings,
     fixes,
     judgment,
@@ -43,6 +44,7 @@ from .schemas import (
     BrainAuditOut,
     BrainAuditsOut,
     BrainOutputFixOut,
+    BrainOutputRefsIn,
     BrainOutputFixPlanOut,
     BrainOutputMergeIn,
     BrainOutputOut,
@@ -362,6 +364,7 @@ def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "may_set_status": may_set(o),
              "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),
              "fix_session": fixing.get(o.pk),
+             "fix_refs": [r for r in (o.fix_refs or []) if isinstance(r, dict)],
              "may_request_fix": as_person and acting is None and fixer[o.pk] is not None and may_set(o),
              "sessions": [named[s] for s in cited.get(str(o.pk), []) if s in named],
              "hidden_sessions": sum(1 for s in cited.get(str(o.pk), []) if s not in named),
@@ -402,10 +405,31 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     acting = actor if actor.is_agent else None
     out = _settable_or_refuse(request, actor, output_id)
     try:
-        out = findings.set_status(out, payload.status, by=user, acting=actor.record() if actor.is_agent else None)
+        refs = evidence.normalize(payload.refs, user=user)
+        if actor.is_agent and payload.status == findings.DONE and not refs and not out.fix_refs:
+            raise evidence.RefRefusedError(evidence.AGENT_NEEDS_A_REF)
+        out = findings.set_status(out, payload.status, by=user, acting=actor.record() if actor.is_agent else None,
+                                  refs=refs, initiative=actor.initiative)
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return _outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+
+
+@router.post("/brain/outputs/{output_id}/refs", response={200: BrainOutputOut, **refusals(403, 404, 422)},
+             summary="Add references to what fixed a finding already done")
+@gate("brain.manage", "self", kind="action")  # its audience's actors, as for its status (findings.actor_may_set)
+def add_output_fix_refs(request: HttpRequest, output_id: int, payload: BrainOutputRefsIn) -> dict:
+    """For a finding already `done`: say what fixed it, each reference a pull request or commit URL, another https
+    link, or a canopy task key. They are added to the ones it has (none is taken away, a repeat is not added twice).
+    Yours by the rule that sets its status (`set_output_status`); recorded in its workspace's log."""
+    actor = actor_mod.of(request)
+    out = _settable_or_refuse(request, actor, output_id)
+    try:
+        out = findings.add_refs(out, evidence.normalize(payload.refs, user=actor.user), by=actor.user,
+                                acting=actor.record() if actor.is_agent else None, initiative=actor.initiative)
+    except ValueError as e:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
+    return _outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]
 
 
 def _fixable_or_404(request: HttpRequest, output_id: int) -> BrainOutput:
@@ -476,7 +500,8 @@ def merge_outputs(request: HttpRequest, output_id: int, payload: BrainOutputMerg
     if not (findings.actor_may_set(actor, keep) and findings.actor_may_set(actor, dup)):
         raise ProblemError(403, "Only the people who act for its audience merge findings", type_=TYPE_FORBIDDEN)
     try:
-        out = findings.merge(keep, dup, by=user, acting=actor.record() if actor.is_agent else None)
+        out = findings.merge(keep, dup, by=user, acting=actor.record() if actor.is_agent else None,
+                             initiative=actor.initiative)
     except findings.MergeRefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     out.refresh_from_db()

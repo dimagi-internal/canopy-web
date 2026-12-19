@@ -63,6 +63,12 @@ class Counts:
     #: within 30 days of being done
     fix_cohort: int = 0
     fix_held: int = 0
+    #: findings done this week: how many, how many by an agent no person asked (`initiative` unprompted), how many
+    #: carry a reference to what fixed them (given when done, or added since), and each one's days from raised to done
+    fixed: int = 0
+    fixed_unprompted: int = 0
+    fixed_with_refs: int = 0
+    fix_days: list[int] = field(default_factory=list)
     # ---- random audits (`apps/brain/audits.py`), each label weighted by frame / drawn ----------------------------
     #: findings judged right and wrong (a "can't tell" counts in neither)
     audit_right: float = 0.0
@@ -180,9 +186,10 @@ def _output_id(ref: str) -> int | None:
 
 def _count_brain(out: dict[str, Counts], slugs: list[str], weeks: list[Week], of) -> None:
     """Brain's own record, for the Learning lens: what it read and from whom, predictions, the shadow auto-decider's
-    agreement with people, the open backlog at each week's end, and whether fixes held. Stocks (the backlog) and the
-    fix cohort need history before the window, so these read the brain facts of all time for `slugs`: a few hundred
-    rows a quarter, in four queries."""
+    agreement with people, the open backlog at each week's end, whether fixes held, and the fixes of each week (how
+    they were started, whether they say what fixed them, how long they took). Stocks (the backlog) and the fix cohort
+    need history before the window, so these read the brain facts of all time for `slugs`: a few hundred rows a
+    quarter, in a fixed handful of queries."""
     brain = Activity.objects.filter(workspace_id__in=slugs).order_by()
     window = brain.filter(at__gte=weeks[0].start, at__lt=weeks[-1].end)
     for at, meta in window.filter(kind=activity.BRAIN_RUN_FINISHED).values_list("at", "meta"):
@@ -217,7 +224,22 @@ def _count_brain(out: dict[str, Counts], slugs: list[str], weeks: list[Week], of
         if (k := of(at)) is not None and meta.get("shadow"):
             out[k].shadow_decided += 1
             out[k].shadow_agreed += bool(meta.get("agreed"))
-    done = list(brain.filter(kind=activity.BRAIN_FINDING_DONE, at__lt=weeks[-1].end).values_list("meta", "at"))
+    done, evidenced = [], set()
+    for kind, meta, at in (brain.filter(kind__in=(activity.BRAIN_FINDING_DONE, activity.BRAIN_FINDING_EVIDENCED),
+                                        at__lt=weeks[-1].end).values_list("kind", "meta", "at")):
+        if kind == activity.BRAIN_FINDING_DONE:
+            done.append((meta, at))
+        elif (meta.get("refs") or 0) > 0:
+            # a reference added after a finding was done counts for the week it was done in, whenever it was added
+            evidenced.add(meta.get("output"))
+    for meta, at in done:
+        if (k := of(at)) is not None:
+            c = out[k]
+            c.fixed += 1
+            c.fixed_unprompted += meta.get("initiative") == "unprompted"
+            c.fixed_with_refs += (meta.get("refs") or 0) > 0 or meta.get("output") in evidenced
+            if isinstance(meta.get("age_days"), int):
+                c.fix_days.append(meta["age_days"])
 
     for w in weeks:
         c, end = out[w.key], w.end

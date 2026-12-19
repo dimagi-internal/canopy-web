@@ -345,10 +345,16 @@ describe('BrainPage', () => {
   })
 
   it('reads an opened finding as what is wrong, the fix, how to tell, and quoted evidence linked to its session', async () => {
-    listBrainOutputs.mockResolvedValueOnce([{ ...OUTPUTS[0], may_set_status: false }, ...OUTPUTS.slice(1)])
+    listBrainOutputs.mockResolvedValueOnce([{ ...OUTPUTS[0], may_set_status: false, fix_refs: [
+      { kind: 'pr', url: 'https://github.com/acme/relay/pull/12' }, { kind: 'task', url: '/w/dimagi/tasks/DIM-4' }] },
+    ...OUTPUTS.slice(1)])
     setup(false, '/w/dimagi/brain?tab=findings')
     const card = await openFinding('The runner idles without a delegation')
     expect(within(card).getByText('surface the 409')).toBeTruthy()
+    // What fixed it, as links: a pull request off-site, a task in the app.
+    expect(within(card).getByRole('link', { name: 'Pull request acme/relay#12' }).getAttribute('href'))
+      .toBe('https://github.com/acme/relay/pull/12')
+    expect(within(card).getByRole('link', { name: 'Task DIM-4' }).getAttribute('href')).toBe('/w/dimagi/tasks/DIM-4')
     expect(within(card).getByText('Belongs in canopy · ada · turn')).toBeTruthy()
     expect(card.textContent).not.toContain('[object Object]')
     expect(card.textContent).not.toMatch(/fix_belongs|suggested_fix|not_checked/)

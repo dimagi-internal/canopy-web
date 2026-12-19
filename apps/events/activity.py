@@ -81,13 +81,15 @@ BRAIN_RUN_FINISHED = "brain.run.finished"
 #: A person labelled a randomly drawn finding or session (`apps/brain/audits.py`): what Brain's unbiased precision,
 #: recall, incidence and calibration are estimated from.
 BRAIN_AUDIT_LABELLED = "brain.audit.labelled"
+#: References to what fixed a finding were added after it was done (`apps/brain/evidence.py`): a fix found later.
+BRAIN_FINDING_EVIDENCED = "brain.finding.evidenced"
 KINDS = (TURN_ENQUEUED, TURN_FINISHED, CHAT_SESSION_CREATED, CHAT_MESSAGE, SETTING_CHANGED, MCP_CALL,
          RUNNER_INVITED, RUNNER_INVITATION_APPROVED, RUNNER_PAIRED, RUNNER_PAIRING_APPROVED, RUNNER_REKEYED,
          RUNNER_FLEET_SCALED, RUNNER_FLEET_REPLACED, RUNNER_FLEET_TREE_RETIRED, RUNNER_FLEET_CHARTERED,
          RUNNER_FLEET_CHARTER_WITHDRAWN,
          COACHING_NOTE_SENT, COACHING_REPLY, COACHING_FINDING_ROUTED,
          TASK_DONE, BRAIN_FINDING_RAISED, BRAIN_FINDING_DECIDED, BRAIN_FINDING_DONE, BRAIN_FINDING_SHADOWED,
-         BRAIN_PREDICTION_CHECKED, BRAIN_RUN_FINISHED, BRAIN_AUDIT_LABELLED)
+         BRAIN_PREDICTION_CHECKED, BRAIN_RUN_FINISHED, BRAIN_AUDIT_LABELLED, BRAIN_FINDING_EVIDENCED)
 
 
 def _actor_kind(actor, agent=None) -> str:

@@ -31,7 +31,7 @@ from apps.harness.models import Turn
 from apps.tokens import kinds
 from apps.workspaces import permissions as perms
 
-from . import lineage
+from . import facts, lineage
 from . import person as person_mod
 from .models import BRAIN_RUN_KEY
 
@@ -69,6 +69,12 @@ class Actor:
         slugs = set(slugs)
         out = _managed(self.user, slugs)
         return out & _managed(self.person, slugs) if self.is_agent else out
+
+    @property
+    def initiative(self) -> str:
+        """How this actor's change was started (`facts.initiative_of`): `person`, or for an agent `asked` or
+        `unprompted` by whether a person asked for its turn."""
+        return facts.initiative_of(agent=self.is_agent, turn=self.turn)
 
     @property
     def label(self) -> str:
