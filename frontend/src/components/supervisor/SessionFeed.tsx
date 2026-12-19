@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type JSX, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, Textarea } from 'canopy-ui/ui'
+import { Button, buttonVariants, Textarea } from 'canopy-ui/ui'
 import { closeSession, listSessions, sendMessage, type ChatSession } from '@/api/chat'
 import type { AgentOut } from '@/api/agents'
 import { Markdown } from '@/components/Markdown'
@@ -24,6 +24,8 @@ import {
 import { runnerHref, scopedPath } from '../../lib/scopedLinks'
 
 const POLL_MS = 20_000
+// The feed card's one chip style: source, approval mode and status alike.
+const CHIP = 'rounded px-1.5 py-0.5 text-[11px] leading-4 font-medium'
 // Per-viewer and best-effort: storage can be missing or throw (private window).
 const SHOW_AUTO_KEY = 'canopy.supervisor.feed.showAuto'
 // The feed's filters: the same model and menu as /ide's, kept apart from them.
@@ -201,7 +203,7 @@ export function SessionFeed({
             ) : null
           }
         >
-          <NewChatMenu agents={agents ?? []} onError={setNewChatError} className="h-8 md:h-6" />
+          <NewChatMenu agents={agents ?? []} onError={setNewChatError} iconOnPhone />
         </SessionFilterBar>
       ) : (
         filteredOut > 0 && (
@@ -400,10 +402,13 @@ function FeedCard({
           feed spans the whole fleet — so it leads the card, on one compact
           line with the status, rather than trailing in grey under the title. */}
       <header className="px-3 pt-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
+        {/* One chip style on the card (CHIP): who it is, how it runs, where it
+            stands. The facts line goes under the title, where it can wrap
+            rather than be truncated to "dimagi · dimagi-…" on a phone. */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span
-              className={`shrink-0 truncate rounded px-1.5 py-0.5 text-[12px] font-semibold ${
+              className={`${CHIP} max-w-[12rem] truncate font-semibold ${
                 sourceKind === 'agent' ? 'bg-primary/10 text-primary' : 'bg-muted text-foreground'
               }`}
               data-testid={`feed-source-${s.id}`}
@@ -411,27 +416,23 @@ function FeedCard({
               {source}
             </span>
             <TurnModeBadge mode={s.turn_mode} testId={`feed-mode-${s.id}`} />
-            <span className="truncate">
-              {[workspace, s.runner_name, age].filter(Boolean).join(' · ')}
-            </span>
           </div>
           {s.waiting_on_you ? (
-            <span className="shrink-0 rounded bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium text-warning">
-              needs an answer
-            </span>
+            <span className={`${CHIP} shrink-0 bg-warning/15 text-warning`}>needs an answer</span>
           ) : (
-            <span className="shrink-0 rounded bg-success/15 px-1.5 py-0.5 text-[11px] font-medium text-success">
-              turn done
-            </span>
+            <span className={`${CHIP} shrink-0 bg-success/15 text-success`}>turn done</span>
           )}
         </div>
         <Link
           to={chatHref}
-          className="mt-1 block truncate text-sm font-semibold text-foreground hover:underline"
+          className="mt-1.5 block truncate text-[15px] font-semibold text-foreground hover:underline sm:text-sm"
           title={s.sensitive ? undefined : s.title?.trim() || undefined}
         >
           <SessionTitle s={s} />
         </Link>
+        <p className="mt-0.5 text-[12px] text-muted-foreground" data-testid={`feed-facts-${s.id}`}>
+          {[workspace, s.runner_name, age].filter(Boolean).join(' · ')}
+        </p>
       </header>
 
       <div className="px-3 pt-2">
@@ -503,17 +504,17 @@ function FeedCard({
             Still open: {s.runner_name ?? 'its runner'} has not confirmed the close. Try again, or close it in emdash.
           </p>
         )}
+        {/* Kit buttons only, one size: the 44px touch floor on a phone, the
+            kit's compact `sm` from there up. Secondary actions are outline,
+            Send is the one primary. */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            {/* Bordered, so they read as buttons rather than captions. */}
-            <Link
-              to={chatHref}
-              className="inline-flex min-h-8 items-center rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground hover:bg-muted"
-            >
+            <Link to={chatHref} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
               Open chat
             </Link>
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => void done()}
               disabled={busy !== null || closing}
               title={
@@ -521,23 +522,22 @@ function FeedCard({
                   ? intent.why
                   : 'Close this session — ends its emdash task and removes it from the feed'
               }
-              className="inline-flex min-h-8 items-center rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
               data-testid={`feed-done-${s.id}`}
             >
               {closing ? 'Closing in emdash…' : busy === 'done' ? 'Closing…' : 'Close'}
-            </button>
+            </Button>
           </div>
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => void send(true)}
               disabled={!draft.trim() || busy !== null}
               title="Delete any unsent text already in this session's prompt, then send — no dialog on the runner's screen"
-              className="inline-flex min-h-8 items-center rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
               data-testid={`feed-clear-send-${s.id}`}
             >
               {busy === 'clear' ? 'Clearing…' : 'Clear & send'}
-            </button>
+            </Button>
             <Button size="sm" onClick={() => void send()} disabled={!draft.trim() || busy !== null}>
               {busy === 'send' ? 'Sending…' : 'Send'}
             </Button>

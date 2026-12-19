@@ -1,7 +1,8 @@
 import { type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from 'react'
 import { clsx } from 'clsx'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, SlidersHorizontal } from 'lucide-react'
 import {
+  buttonVariants,
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -122,7 +123,7 @@ export function SessionFilterBar({
     setFilters((f) => ({ ...DEFAULT_FILTERS, query: f.query, states: f.states, archived: f.archived }))
 
   return (
-    <div className="flex items-center gap-1" data-testid={`${testIdPrefix}-filter-bar`}>
+    <div className="flex items-center gap-1.5" data-testid={`${testIdPrefix}-filter-bar`}>
       <input
         type="search"
         value={filters.query}
@@ -130,21 +131,27 @@ export function SessionFilterBar({
         placeholder={placeholder}
         ref={searchRef}
         data-testid={`${testIdPrefix}-search`}
-        className="h-8 min-w-0 flex-1 rounded border border-input bg-background px-2 text-base text-foreground placeholder:text-muted-foreground md:h-6 md:text-[12px]"
+        className="h-11 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-base text-foreground placeholder:text-placeholder sm:h-7 sm:rounded-[min(var(--radius-md),12px)] sm:px-2 sm:text-[12px]"
       />
       <DropdownMenu>
         <DropdownMenuTrigger
           data-testid={`${testIdPrefix}-filters`}
+          aria-label={`Filters${offCount ? `, ${offCount} off` : ''}${filters.mineOnly ? ', started by me' : ''}${archived && filters.archived ? ', including archived' : ''}`}
+          title={offCount ? `${offCount} filter${offCount === 1 ? '' : 's'} off` : 'Filters'}
+          // The kit's outline button, so it matches every other control on the row.
           className={clsx(
-            'flex h-8 shrink-0 items-center gap-1 rounded border px-2 text-[13px] hover:bg-muted md:h-6 md:px-1.5 md:text-[12px]',
-            active ? 'border-primary/40 bg-primary/10 text-foreground' : 'border-border text-muted-foreground',
+            buttonVariants({ variant: 'outline', size: 'sm' }),
+            'h-11 px-3 sm:h-7 sm:px-2 sm:text-[12px]',
+            active ? 'border-primary/40 bg-primary/10 text-foreground' : 'text-muted-foreground',
           )}
         >
           {/* Say how much is filtered out even while the menu is shut — a
               hidden filter that silently narrows the list is worse than clutter. */}
-          Filters{offCount ? ` · ${offCount} off` : ''}
-          {filters.mineOnly ? ' · mine' : ''}
-          {archived && filters.archived ? ' · +archived' : ''}
+          <SlidersHorizontal className="h-3.5 w-3.5 sm:hidden" aria-hidden />
+          <span className="hidden sm:inline">Filters</span>
+          {offCount ? <span className="rounded bg-primary/15 px-1 text-[11px] text-primary">{offCount}</span> : null}
+          {filters.mineOnly ? <span className="hidden sm:inline">· mine</span> : null}
+          {archived && filters.archived ? <span className="hidden sm:inline">· +archived</span> : null}
           <ChevronDown className="h-3 w-3 opacity-60" aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="max-h-[70vh] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto">

@@ -15,8 +15,10 @@ export function TurnModeBadge({ mode, testId }: { mode: string | undefined; test
       data-testid={testId}
       data-mode={mode}
       title={`Approval mode: ${approvalModeHelp(mode).toLowerCase()} (${mode})`}
-      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-        mode === 'auto' ? 'bg-primary/10 text-primary' : 'bg-muted text-foreground'
+      // Outlined, not filled: beside a filled agent chip it reads as a property
+      // of the session, not a second name.
+      className={`shrink-0 rounded border px-1.5 py-px text-[11px] leading-4 font-medium ${
+        mode === 'auto' ? 'border-primary/40 text-primary' : 'border-border text-foreground-secondary'
       }`}
     >
       {approvalModeLabel(mode)}
