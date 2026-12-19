@@ -1,8 +1,8 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
-import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { listRunners, type RunnerOut } from '@/api/harness'
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { listRunnerDeviceKeys, type RunnerDeviceKeyOut } from '@/api/deviceKeys'
 import { DeviceKeysTable, runnersWaiting } from '@/components/settings/DeviceKeysTable'
+import { RunnersPanel } from '@/components/settings/RunnersPanel'
 import { apiV2 } from '@/api/client.v2'
 import { getPresencePreference, setPresencePreference } from '@/api/presence'
 import { notifyPresencePreferenceChanged } from '@/presence/events'
@@ -22,7 +22,6 @@ import { LearningPanel } from '@/components/settings/LearningPanel'
 import { SessionReviewersPanel } from '@/components/settings/SessionReviewersPanel'
 import { PersonalMenuPanel } from '@/components/settings/PersonalMenuPanel'
 import { AgentLoginRequestsPanel } from '@/components/settings/AgentLoginRequestsPanel'
-import { runnerHref } from '@/lib/scopedLinks'
 import { ProfileSection } from '@/pages/SettingsLayout'
 import {
   SETTINGS_SECTIONS,
@@ -30,7 +29,6 @@ import {
   sectionForAddress,
   type SettingsSection,
 } from '@/pages/settingsSections'
-import { Td, Tr } from '@/components/DataTable'
 import { PageHeader } from '@/components/PageHeader'
 
 // ONE SECTION OF SETTINGS (`/settings/<section>`), beside the rail that lists
@@ -303,55 +301,3 @@ function DeviceKeysPanel({ keys, setKeys }: {
   )
 }
 
-/**
- * The runners you can administer — their Claude login lives on each box, not
- * here. Runners are owned by the person who paired them (plus anyone they
- * grant), so this lists exactly the boxes whose credentials are yours to fix,
- * each linking to its detail on Supervisor.
- */
-function RunnersPanel() {
-  const [runners, setRunners] = useState<RunnerOut[] | null>(null)
-
-  useEffect(() => {
-    listRunners()
-      .then((rows) => setRunners(rows.filter((r) => r.can_administer)))
-      .catch(() => setRunners([]))
-  }, [])
-
-  return (
-    <div className="rounded-xl border border-border bg-card p-5 space-y-3" data-testid="settings-runners">
-      <div>
-        <h2 className="text-sm font-semibold text-foreground">Runners</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Agents run on runners, and each cloud runner holds its own Claude login — with a fallback
-          subscription or an API key for when a weekly cap hits.
-        </p>
-      </div>
-      {runners === null ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
-      ) : runners.length === 0 ? (
-        <p className="text-sm text-muted-foreground">You don&apos;t administer any runners.</p>
-      ) : (
-        <table className="w-full text-[13px]">
-          <tbody>
-            {runners.map((r) => (
-              <Tr rule="top" key={r.id} className="first:border-t-0">
-                <Td density="cozy" tone="foreground" className="font-medium">{r.name}</Td>
-                <Td density="cozy" tone="muted">{r.kind}</Td>
-                <Td density="cozy" tone="muted">{r.status}</Td>
-                <Td density="cozy" align="right">
-                  <Link
-                    to={runnerHref(r)}
-                    className="text-primary hover:underline"
-                  >
-                    {r.kind === 'cloud' ? 'Claude login & admins →' : 'Details →'}
-                  </Link>
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
-  )
-}

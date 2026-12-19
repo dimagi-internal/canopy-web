@@ -630,6 +630,28 @@ def test_the_machines_say_where_each_is_and_what_it_holds(w, aws):
     assert (spare["instance_id"], spare["state"], spare["in_service_since"]) == (THIRD, "spare", None)
 
 
+def test_the_runner_list_says_which_machine_is_a_spare(w, aws):
+    """A warm-pool spare is stopped and never heartbeats: the runner list says it is a spare,
+    on each tree's runner of it, so a reader does not take it for a stale box."""
+    aws.add(THIRD, lifecycle="Warmed:Stopped")
+    w.runner(THIRD)
+    w.runner(THIRD, w.tree)
+    Runner.objects.filter(instance_id=THIRD).update(last_heartbeat_at=timezone.now() - dt.timedelta(hours=3))
+    w.tick()
+    rows = w.c.get("/api/harness/runners/").json()
+    state = {(r["instance_id"], r["fleet_tree"]): r["machine_state"] for r in rows}
+    assert state == {(OLD, "dimagi"): "running", (OLD, "marshellis"): "running",
+                     (THIRD, "dimagi"): "spare", (THIRD, "marshellis"): "spare"}
+    one = w.c.get(f"/api/harness/runners/{w.old[0].pk}/").json()
+    assert one["machine_state"] == "running"
+
+
+def test_a_runner_of_no_fleet_has_no_machine_state(w):
+    Runner.objects.create(name="laptop", kind=Runner.EMDASH, owner=w.jj, workspace=w.ws)
+    rows = {r["name"]: r for r in w.c.get("/api/harness/runners/").json()}
+    assert rows["laptop"]["machine_state"] == ""
+
+
 def test_another_owners_runner_is_counted_and_never_described(w, aws, monkeypatch):
     mo = User.objects.create_user("mo", "mo@marshellis.com", "pw")
     WorkspaceMembership.objects.create(user=mo, workspace=w.m, role=WorkspaceMembership.OWNER)

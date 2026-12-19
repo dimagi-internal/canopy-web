@@ -583,6 +583,11 @@ class RunnerOut(Schema):
     # `GET /runners/{id}/`; False on every other route.
     leaving: bool = False
     instance_id: str = ""
+    # Where its machine stands, as the fleet's machines list says it (running / silent /
+    # draining / deleting / starting / spare: in the warm pool, stopped, never used) — so a
+    # spare, which cannot heartbeat, is not read as a stale box. "" for any other runner,
+    # and on every route but `GET /runners/` and `GET /runners/{id}/`.
+    machine_state: str = ""
     power: str = "on"
     power_changed_at: dt.datetime | None = None
 
@@ -658,6 +663,10 @@ class RunnerOut(Schema):
         if not getattr(obj, "fleet_id", None):
             return ""
         return obj.fleet_tree.workspace_id if obj.fleet_tree_id else obj.fleet.workspace_id
+
+    @staticmethod
+    def resolve_machine_state(obj) -> str:
+        return str(getattr(obj, "_machine_state", "") or "")
 
     @staticmethod
     def resolve_leaving(obj) -> bool:
