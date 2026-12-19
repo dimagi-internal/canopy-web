@@ -56,6 +56,26 @@ Parameters:
     Description: >
       Extra hostnames a locked box admits, comma-separated; `.example.com` admits
       every subdomain. Ignored unless RunnerEgress=locked.
+  RunnerSharedEnv:
+    Type: String
+    AllowedValues: ['', '1']
+    Default: ''
+    Description: >
+      '1' = the box builds one root-owned, read-only toolchain under /opt/canopy-shared
+      and its runners take their tools from it (runner/ec2/shared_env.py). '' = off.
+  RunnerTurnUsers:
+    Type: String
+    AllowedValues: ['', '1']
+    Default: ''
+    Description: >
+      '1' = agents' turns run as users of their own (runner/ec2/turn_broker.py,
+      docs/runbooks/turn-users-rollout.md). '' = off.
+  RunnerTurnUsersAgents:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[a-z0-9,-]*$'
+    Description: >
+      With RunnerTurnUsers=1, only these agents (comma-separated); '' = every agent.
   RunnerExecutor:
     Type: String
     AllowedValues: ['cli', 'acp']
@@ -310,6 +330,9 @@ Resources:
                 RUNNER_DATA_MODE=${RunnerDataMode}
                 RUNNER_EGRESS=${RunnerEgress}
                 RUNNER_EGRESS_ALLOW=${RunnerEgressAllow}
+                RUNNER_SHARED_ENV=${RunnerSharedEnv}
+                RUNNER_TURN_USERS=${RunnerTurnUsers}
+                RUNNER_TURN_USERS_AGENTS=${RunnerTurnUsersAgents}
                 RUNNER_WORKSPACE=${RunnerWorkspace}
                 RUNNER_NAME=${RunnerName}
                 AGENT_SLUGS=${AgentSlugs}
