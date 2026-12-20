@@ -80,10 +80,13 @@ def _initiative(initiative: str | None) -> dict:
 
 
 def decided(out: BrainOutput, *, by, status: str | None = None, at=None, initiative: str | None = None):
-    """`out` left `open` for `status` (default its status now). The shadow proposal it carried, if any, and whether the
-    decision agreed with it, are what tells whether the auto-decider could be trusted (`autodecide.agreement`);
-    `initiative` (`initiative_of`) is how the decision was started."""
+    """`out` left `open` for `status` (default its status now), recorded once per finding: its first decision. The
+    shadow proposal it carried, if any, and whether the decision agreed with it, are what tells whether the
+    auto-decider could be trusted (`autodecide.agreement`); `initiative` (`initiative_of`) is how it was started."""
     status = status or out.status
+    if Activity.objects.filter(kind=activity.BRAIN_FINDING_DECIDED,
+                               ref__startswith=f"brain-output:{out.pk}:").exists():
+        return None  # its first decision only: reopened and decided again, or seen again by the backfill
     at = at or out.status_at or timezone.now()
     shadow = (out.shadow or {}).get("would", "")
     return activity.emit(activity.BRAIN_FINDING_DECIDED, workspace=out.workspace_id, actor=by,

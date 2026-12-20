@@ -579,6 +579,9 @@ class BrainAudit(models.Model):
 
     capability = models.ForeignKey(BrainCapability, on_delete=models.CASCADE, related_name="audits")
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
+    #: The target it was drawn for: each target draws its own week (several of one learner can share a workspace).
+    target = models.ForeignKey("brain.BrainTarget", null=True, blank=True, on_delete=models.SET_NULL,
+                               related_name="+")
     kind = models.CharField(max_length=8, choices=KIND_CHOICES)
     output = models.ForeignKey(BrainOutput, null=True, blank=True, on_delete=models.CASCADE, related_name="audits")
     source = models.ForeignKey(BrainSource, null=True, blank=True, on_delete=models.CASCADE, related_name="+")

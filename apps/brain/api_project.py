@@ -52,8 +52,11 @@ def aimed(request: HttpRequest, actor, rows) -> list[dict]:
     return out
 
 
-def readiness(project: AgentProject) -> dict:
-    """What the project has to learn from, and what stops the rest, as counts."""
+def readiness(project: AgentProject, *, reasons: bool) -> dict:
+    """What the project has to learn from, and what stops the rest, as counts. Why sessions are not read is shown
+    only to those who may manage the project's learning (`reasons`): to any reader of a small project "one session:
+    someone took it out" names that someone by elimination, as `state` keeps removal counts to those who hold
+    `logs.read`."""
     cap = BrainCapability.objects.filter(slug=LEARNER).first()
     purpose = (cap.purposes or [""])[0] if cap is not None else ""
     blocked: Counter = Counter()
@@ -64,10 +67,11 @@ def readiness(project: AgentProject) -> dict:
             ok += 1
         else:
             blocked[verdict.reason if verdict.reason.startswith("sealed") else verdict.reason.partition(":")[0]] += 1
+    shown = [{"reason": code, "sessions": n, "explanation": WHY.get(code, code).format(who="someone in it")}
+             for code, n in blocked.most_common()] if reasons else []
     return {"core": _tied(project, SourceLink.CORE).count(), "adjacent": _tied(project, SourceLink.ADJACENT).count(),
             "candidate": _tied(project, SourceLink.CANDIDATE).count(), "eligible": ok,
-            "blocked": [{"reason": code, "sessions": n, "explanation": WHY.get(code, code).format(who="someone in it")}
-                        for code, n in blocked.most_common()]}
+            "blocked": shown}
 
 
 def _project(request: HttpRequest, slug: str, handle: str) -> AgentProject:
@@ -105,7 +109,8 @@ def _out(request: HttpRequest, project: AgentProject) -> dict:
     sig = ProjectSignature.objects.filter(project=project).first()
     return {"workspace": project.workspace_id, "project": project.handle, "learning_reads": reads.on,
             "can_manage": can, "names": list(sig.name_terms) if sig is not None else [],
-            "learners": learners, "targets": aimed(request, actor, rows), "sessions": readiness(project)}
+            "learners": learners, "targets": aimed(request, actor, rows),
+            "sessions": readiness(project, reasons=can)}
 
 
 @router.put("/brain/workspaces/{slug}/projects/{handle}/learning/names",

@@ -19,7 +19,7 @@ from apps.workspaces.models import Workspace
 
 from . import measures
 from .counts import Counts, count
-from .weeks import Week, recent
+from .weeks import MAX_WEEKS, Week, recent
 
 #: Rows of each table a workspace page shows: the heaviest first.
 TABLE_ROWS = 20
@@ -47,8 +47,9 @@ def _readable(user, root: Workspace, permission: str) -> list[str]:
 
 
 def _weeks(n: int, now=None) -> tuple[list[Week], list[Week]]:
-    """(the weeks to count, the weeks to show): one more counted, before the first shown."""
-    counted = recent(n + 1, now=now)
+    """(the weeks to count, the weeks to show): `n` shown (1..`MAX_WEEKS`), and one more counted before the first."""
+    n = max(1, min(int(n), MAX_WEEKS))
+    counted = recent(n + 1, now=now, most=MAX_WEEKS + 1)
     return counted, counted[1:]
 
 

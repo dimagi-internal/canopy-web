@@ -55,12 +55,20 @@ def _participants_follow_the_session(sender, instance, **kwargs):
     _refresh_after_commit(instance.session_id)
 
 
+def _id(value) -> int | None:
+    """An author's id as stored, or None when it is not one (a line must save whatever its author block holds)."""
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 @receiver(post_save, sender="canopy_sessions.Message", dispatch_uid="brain_a_new_voice_in_a_session")
 def _a_line_by_someone_new(sender, instance, created, **kwargs):
     author = instance.author if isinstance(instance.author, dict) else None
     if not created or not author:
         return
-    uid, cid = author.get("user_id"), author.get("contact_id")
+    uid, cid = _id(author.get("user_id")), _id(author.get("contact_id"))
     if uid is None and cid is None:
         return
     if not sources.is_participant(instance.session_id, user_id=uid, contact_id=None if uid is not None else cid):

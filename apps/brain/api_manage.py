@@ -652,9 +652,15 @@ def list_consent(request: HttpRequest) -> list[dict]:
     _actor, ws = _managing(request)
     people = _members(ws)
     rows = consent.LearningConsent.objects.filter(user_id__in=people, revoked_at__isnull=True)
-    return [{"email": people[r.user_id].email, "name": people[r.user_id].get_full_name(),
-             "classes": list(r.classes), "workspaces": list(r.workspaces or [])}
-            for r in rows.order_by("user__email")]
+    here = _subtree(ws)  # a person's consent may name workspaces of other organisations: never shown here
+    out = []
+    for r in rows.order_by("user__email"):
+        named = [w for w in (r.workspaces or []) if w in here]
+        if r.workspaces and not named:
+            continue  # it covers none of these workspaces (empty would read as "all of theirs")
+        out.append({"email": people[r.user_id].email, "name": people[r.user_id].get_full_name(),
+                    "classes": list(r.classes), "workspaces": named})
+    return out
 
 
 @router.post("/brain/consent", response={200: list[OptInPersonOut], **refusals(403, 422)},

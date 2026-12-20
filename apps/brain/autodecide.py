@@ -29,7 +29,9 @@ ACCEPT, DISMISS = "accept", "dismiss"
 #: A band of confidence is trusted when people accepted at least this share of its decided findings
 #: (the Wilson lower bound).
 MIN_BAND_PRECISION = 0.85
-MIN_BAND_DECIDED = 20
+#: 22, not 20: the Wilson lower bound of a perfect 20 of 20 is 0.839, under `MIN_BAND_PRECISION`, so a smaller
+#: floor could never pass; 22 of 22 is the first that can.
+MIN_BAND_DECIDED = 22
 #: The gate for letting a rule act: the exact upper bound on disagreement, over at least this many decisions.
 GATE_DISAGREEMENT = 0.10
 GATE_MIN_DECISIONS = 100
