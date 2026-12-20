@@ -40973,12 +40973,39 @@ export interface components {
             /** Copied From */
             readonly copied_from?: string | null;
         };
+        /** ZkEndorsementIn */
+        readonly ZkEndorsementIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "device" | "member";
+            /** Target */
+            readonly target: string;
+            /** Key Jkt */
+            readonly key_jkt: string;
+            /** By Jkt */
+            readonly by_jkt: string;
+            /** Sig */
+            readonly sig: string;
+            /** V */
+            readonly v?: number | null;
+            /** Key Alg */
+            readonly key_alg?: string | null;
+            /** Sig Alg */
+            readonly sig_alg?: string | null;
+        };
         /** ZkWrapsIn */
         readonly ZkWrapsIn: {
             /** Kv */
             readonly kv: number;
             /** Wraps */
             readonly wraps: readonly components["schemas"]["ZkWrapIn"][];
+            /**
+             * Endorsements
+             * @default []
+             */
+            readonly endorsements: readonly components["schemas"]["ZkEndorsementIn"][];
         };
         /** ZkMyWrapsOut */
         readonly ZkMyWrapsOut: {
@@ -41231,28 +41258,6 @@ export interface components {
         readonly ZkEndorsementsOut: {
             /** Stored */
             readonly stored: number;
-        };
-        /** ZkEndorsementIn */
-        readonly ZkEndorsementIn: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            readonly kind: "device" | "member";
-            /** Target */
-            readonly target: string;
-            /** Key Jkt */
-            readonly key_jkt: string;
-            /** By Jkt */
-            readonly by_jkt: string;
-            /** Sig */
-            readonly sig: string;
-            /** V */
-            readonly v?: number | null;
-            /** Key Alg */
-            readonly key_alg?: string | null;
-            /** Sig Alg */
-            readonly sig_alg?: string | null;
         };
         /** ZkEndorsementsIn */
         readonly ZkEndorsementsIn: {

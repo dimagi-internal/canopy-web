@@ -75,8 +75,12 @@ export async function putZkValues(slug: string, body: { kv: number; values: Valu
     'Could not save the value')
 }
 
-export async function addZkWraps(slug: string, body: { kv: number; wraps: ZkWrapIn[] }, workspace?: string): Promise<ZkStateOut> {
-  return need<ZkStateOut>(await apiV2.POST('/api/agents/{slug}/vault/zk/wraps', { params: { path: { slug } }, body: body as never, ...pinTo(workspace) }),
+/** `endorsements`: the granter's vouches for those wrapped to, stored with the copies (one
+ *  request for the grant). `signal`: abandon the request (a grant run's timeout). */
+export async function addZkWraps(slug: string, body: { kv: number; wraps: ZkWrapIn[]; endorsements?: ZkEndorsementIn[] },
+                                 workspace?: string, signal?: AbortSignal): Promise<ZkStateOut> {
+  return need<ZkStateOut>(await apiV2.POST('/api/agents/{slug}/vault/zk/wraps', {
+    params: { path: { slug } }, body: body as never, ...pinTo(workspace), ...(signal ? { signal } : {}) }),
     'Could not grant access')
 }
 
@@ -259,9 +263,10 @@ export async function putWorkspaceVaultValues(vaultId: string, body: { kv: numbe
 }
 
 export async function addWorkspaceVaultWraps(vaultId: string, body: { kv: number; wraps: ZkWrapIn[] },
-                                             workspace?: string): Promise<ZkStateOut> {
+                                             workspace?: string, signal?: AbortSignal): Promise<ZkStateOut> {
   return need<ZkStateOut>(await apiV2.POST('/api/vaults/{vault_id}/zk/wraps', {
-    params: { path: { vault_id: vaultId } }, body: body as never, ...pinTo(workspace) }), 'Could not grant the vault’s key')
+    params: { path: { vault_id: vaultId } }, body: body as never, ...pinTo(workspace), ...(signal ? { signal } : {}) }),
+    'Could not grant the vault’s key')
 }
 
 /** MY copy of a workspace vault's key, and MY machines waiting for one (a member's view). */

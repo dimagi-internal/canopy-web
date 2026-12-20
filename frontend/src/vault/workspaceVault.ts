@@ -80,7 +80,7 @@ export async function changeWorkspaceRecord(vaultId: string, me: Unlocked,
 
 /** Give everyone and every machine waiting a copy of the vault's key, opened with mine. */
 export async function grantWorkspaceVaultPending(
-  vaultId: string, me: Unlocked, only?: (t: ZkTargetOut) => boolean, workspace?: string,
+  vaultId: string, me: Unlocked, only?: (t: ZkTargetOut) => boolean, workspace?: string, signal?: AbortSignal,
 ): Promise<ZkStateOut> {
   const state = await getWorkspaceVaultZk(vaultId, false, workspace)
   // `only` narrows the grant to some of those waiting (one runner's row).
@@ -89,7 +89,8 @@ export async function grantWorkspaceVaultPending(
   if (state.kv === 0 || !targets.length) return state
   const vk = await openVk(state, me)
   const wraps = await Promise.all(targets.map((t) => wrapTo(vk, state.agent_id, state.kv, t)))
-  const out = await addWorkspaceVaultWraps(vaultId, { kv: state.kv, wraps }, workspace)
+  const out = await addWorkspaceVaultWraps(vaultId, { kv: state.kv, wraps }, workspace, signal)
+  signal?.throwIfAborted()
   // This grant is what confirms each person's key (a first one, or a new one): record it.
   await recordGranted(state, vk, [selfTarget(me), ...pending], (b) => putWorkspaceVaultPins(vaultId, b, workspace),
     () => getWorkspaceVaultZk(vaultId, false, workspace), me)

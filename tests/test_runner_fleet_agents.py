@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.core.cache import cache
-from django.test import Client
+from django.test import Client, TestCase
 
 from apps.agents.credentials import zk
 from apps.agents.models import Agent, AgentVaultWrap
@@ -86,8 +86,10 @@ def world(org, sts, aws):
 
 def _grant(world, key, wrap=None) -> dict:
     wrap = wrap or _wrap()
-    zk.add_wraps(world["ada"], kv=1, user=world["org"]["user"],
-                 wraps=[SimpleNamespace(kind="device", target=str(key.pk), wrap=wrap)])
+    # The copy reaches the rest of the fleet once the grant has committed.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        zk.add_wraps(world["ada"], kv=1, user=world["org"]["user"],
+                     wraps=[SimpleNamespace(kind="device", target=str(key.pk), wrap=wrap)])
     return wrap
 
 
@@ -260,3 +262,23 @@ def test_no_button_for_a_secret_the_caller_cannot_open(world):
 def test_a_secret_sealed_to_the_fleets_key_is_ready_without_a_vault_key(world):
     _no_key(world, [_as_member(world), ("device", world["keys"][0].ecdh_jkt, ECDH)])
     assert _agents(world)["ada"]["status"] == "ready"
+
+
+def test_a_grant_hands_on_only_the_vault_it_wrote_to(world):
+    # Bob's copy sits on one member, not yet handed on (the tick's job). A grant of Ada does
+    # the work for Ada alone: its cost does not grow with what else the fleet holds.
+    k1, k2, k3 = world["keys"]
+    org = world["org"]
+    bob = Agent.objects.create(slug="bob", name="Bob", workspace=org["ws"], owner=org["user"])
+    RunnerAssignment.objects.create(agent=bob, runner=k1.runner, rank=0)
+    fleets.sync_routing(world["fleet"], list(world["fleet"].members.all()))
+    Agent.objects.filter(pk=bob.pk).update(zk_kv=1)
+    bob.refresh_from_db()
+    bob_wrap = _wrap()
+    AgentVaultWrap.objects.create(agent=bob, kv=1, kind=AgentVaultWrap.DEVICE, device_key=k1, wrap=bob_wrap)
+    ada_wrap = _grant(world, k1)
+    assert _held(world["ada"], world["keys"]) == {k1.pk: ada_wrap, k2.pk: ada_wrap, k3.pk: ada_wrap}
+    assert _held(bob, world["keys"]) == {k1.pk: bob_wrap}
+    # The fleet's own pass hands on every vault.
+    fleets.refresh_wraps(world["fleet"])
+    assert _held(bob, world["keys"]) == {k1.pk: bob_wrap, k2.pk: bob_wrap, k3.pk: bob_wrap}

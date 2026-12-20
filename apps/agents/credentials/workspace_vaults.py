@@ -550,7 +550,7 @@ def state(vault: Vault, *, include_values: bool = False, facts: _Facts | None = 
 # ---- the writes (the agent vault's rules — `vault_engine` — for a workspace vault) ------
 
 def _locked(vault: Vault) -> Vault:
-    return Vault.objects.select_for_update().get(pk=vault.pk)
+    return engine.lock_row(Vault, vault.pk)
 
 
 def _store(vault: Vault, facts: _Facts | None = None) -> "engine.Store":

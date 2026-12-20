@@ -5,6 +5,8 @@ do every encryption (`apps/agents/credentials/zk.py`). Who may write: `vault_gat
 """
 from __future__ import annotations
 
+import logging
+
 from django.http import HttpRequest
 from ninja import Router
 from ninja.errors import HttpError
@@ -23,6 +25,7 @@ from .credentials import (
     vault_keeper,
     vault_members,
     zk,
+    zk_endorse,
 )
 from .gates import (
     agent_for_admin,
@@ -41,6 +44,8 @@ from .schemas import (
     ZkWrapsIn,
 )
 from .vault_gates import agent_vault, zk_admin
+
+logger = logging.getLogger(__name__)
 
 router = Router(auth=session_auth, tags=["agents"])
 
@@ -143,6 +148,11 @@ def add_agent_zk_wraps(request: HttpRequest, slug: str, payload: ZkWrapsIn) -> Z
         zk.add_wraps(agent, kv=payload.kv, wraps=payload.wraps, user=request.user)
     except zk.ZkError as exc:
         raise zk_problem(exc) from exc
+    if payload.endorsements:
+        try:
+            zk_endorse.add(agent, user=request.user, items=payload.endorsements, own_machines_only=False)
+        except zk_endorse.ZkError:
+            logger.warning("grant on %s: its endorsements did not verify; the grant stands", slug)
     return _zk_state(agent)
 
 

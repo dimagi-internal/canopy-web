@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from django.conf import settings
-from django.db import transaction
+from django.db import OperationalError, connection, transaction
 from django.utils import timezone
 
 from apps.common import crypto_policy, crypto_registry
@@ -306,23 +306,54 @@ def save_wraps(rows: list, user, store: Store) -> None:
     for w in rows:
         w.created_by = _by(user)
     store.wrap_model.objects.bulk_create(rows)
-    _share_with_fleets([w.device_key_id for w in rows if w.kind == "device"])
+    ids = [w.device_key_id for w in rows if w.kind == "device"]
+    if ids:
+        scope = _fleet_scope(store)
+        transaction.on_commit(lambda: _share_with_fleets(ids, scope))
 
 
-def _share_with_fleets(device_key_ids: list) -> None:
+def _fleet_scope(store: Store) -> tuple[str, Any]:
+    """The one vault a grant wrote to, as `fleets.share_device_wraps` narrows to it."""
+    if "agent" in store.owner_kw:
+        return ("agent", store.owner_kw["agent"].pk)
+    return ("vault", store.owner_kw["vault"].pk)
+
+
+def _share_with_fleets(device_key_ids: list, scope: tuple[str, Any]) -> None:
     """A copy made for one machine of a runner fleet reaches every machine of its tree
-    now (`fleets.share_device_wraps`): they all hold the one ECDH key the copy is
-    wrapped to. Best effort, in its own savepoint: the grant stands either way, and the
-    scaler's tick hands the copies on if this did not."""
-    if not device_key_ids:
-        return
+    (`fleets.share_device_wraps`): they all hold the one ECDH key the copy is wrapped to.
+    Run once the grant has committed, outside the vault's row lock, and for that one vault
+    only, so a grant costs the same whatever else the fleet holds. Best effort: the grant
+    stands either way, and the scaler's tick hands the copies on if this did not."""
     from apps.harness import fleets  # noqa: PLC0415 — harness imports the vault modules
 
     try:
         with transaction.atomic():
-            fleets.share_device_wraps(device_key_ids)
+            fleets.share_device_wraps(device_key_ids, only=scope)
     except Exception:  # noqa: BLE001 — never turn a grant into an error
         logger.exception("sharing a fleet member's vault copy failed")
+
+
+#: How long a write waits for another write of the same vault to finish before it is
+#: refused as busy (`lock_row`), instead of waiting as long as the other one takes.
+LOCK_WAIT = "5s"
+
+
+def lock_row(model, pk):
+    """`model` row `pk`, locked for this transaction. On PostgreSQL the wait is bounded by
+    `LOCK_WAIT`: a vault another write holds answers 409 `zk_vault_busy` (retry), so a
+    browser is never left waiting on a lock."""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cur:
+            cur.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'")
+    try:
+        return model.objects.select_for_update().get(pk=pk)
+    except OperationalError as exc:
+        cause = exc.__cause__
+        if getattr(cause, "sqlstate", None) == "55P03" or getattr(cause, "pgcode", None) == "55P03":
+            raise _zk.ZkError(409, "zk_vault_busy",
+                              "another change to this vault is in progress; retry in a moment") from exc
+        raise
 
 
 def _require_kv(store: Store, kv: int) -> None:

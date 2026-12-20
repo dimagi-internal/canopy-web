@@ -1050,7 +1050,7 @@ def _give_wraps(holder, key: RunnerDeviceKey) -> int:
     return _give(holder, [key])
 
 
-def _give(holder, keys) -> int:
+def _give(holder, keys, only: set[str] | None = None) -> int:
     """Hand member runners their tree's copy of each vault key: a workspace vault's
     (the account list's) and an agent's. The copy is wrapped to the tree's ECDH key,
     which each runner's key IS (and only the fleet's role can use, and the member's
@@ -1069,6 +1069,8 @@ def _give(holder, keys) -> int:
             and k.runner.owner_id == holder.owner_id and k.runner.status != Runner.RETIRED
             and k.status == RunnerDeviceKey.ACTIVE]
     copies = holder.vault_wraps or {}
+    if only is not None:
+        copies = {vid: c for vid, c in copies.items() if vid in only}
     if not keys or not copies:
         return 0
     given = 0
@@ -1126,13 +1128,16 @@ def _give_agent_copies(holder, keys: list, copies: dict) -> int:
     return given
 
 
-def refresh_wraps(holder) -> None:
+def refresh_wraps(holder, only: tuple[str, object] | None = None) -> None:
     """Keep a tree's copy of each vault key at that vault's current version, from any
     of the tree's runners that holds it — so the tree keeps it when no member is left,
     and a runner that joins after a rotation gets the new key — and hand it to every
     live runner of the tree that lacks it. A tree's copies are read only from its own
     runners' keys holding its own ECDH key. Workspace vaults (`VaultKeyWrap`) and
-    agents' vaults (`AgentVaultWrap`, keyed by the agent's `Vault`) alike."""
+    agents' vaults (`AgentVaultWrap`, keyed by the agent's `Vault`) alike.
+
+    `only`: `("agent", agent id)` or `("vault", vault id)`, the one vault a grant just
+    wrote to: only its copy is read and handed on (the scaler's tick does every vault)."""
     from apps.agents.credentials import vault_members  # noqa: PLC0415 — agents imports harness
     from apps.agents.models import Agent, AgentVaultWrap, VaultKeyWrap  # noqa: PLC0415 — as above
 
@@ -1151,20 +1156,29 @@ def refresh_wraps(holder) -> None:
     rows = (VaultKeyWrap.objects.filter(kind=VaultKeyWrap.DEVICE, kv=F("vault__kv"), **mine)
             .exclude(device_key__runner__status=Runner.RETIRED)
             .select_related("vault").order_by("vault_id", "-created_at"))
+    agent_rows = (AgentVaultWrap.objects.filter(kind=AgentVaultWrap.DEVICE, kv=F("agent__zk_kv"),
+                                                agent__zk_kv__gt=0, **mine)
+                  .exclude(device_key__runner__status=Runner.RETIRED))
+    if only is not None:
+        kind, pk = only
+        rows = rows.filter(vault_id=pk) if kind == "vault" else rows.none()
+        agent_rows = agent_rows.filter(agent_id=pk) if kind == "agent" else agent_rows.none()
     for w in rows:
         have = copies.get(str(w.vault_id))
         if have is None or have.get("kv") != w.kv:
             copies[str(w.vault_id)] = {"kv": w.kv, "wrap": w.wrap}
             changed = True
-    agent_rows = (AgentVaultWrap.objects.filter(kind=AgentVaultWrap.DEVICE, kv=F("agent__zk_kv"),
-                                                agent__zk_kv__gt=0, **mine)
-                  .exclude(device_key__runner__status=Runner.RETIRED)
-                  .order_by("agent_id", "-created_at").values_list("agent_id", "kv", "wrap"))
+    agent_rows = agent_rows.order_by("agent_id", "-created_at").values_list("agent_id", "kv", "wrap")
     newest: dict = {}
     for agent_id, kv, wrap in agent_rows:
         newest.setdefault(agent_id, (kv, wrap))
+    scope: set[str] | None = None
+    if only is not None:
+        scope = {str(w.vault_id) for w in rows}
     if newest:
         vaults = dict(_agent_vaults(Agent.objects.filter(pk__in=list(newest)), vault_members))
+        if scope is not None:
+            scope |= set(vaults.values())
         for agent_id, (kv, wrap) in newest.items():
             vid = vaults.get(agent_id)
             have = copies.get(vid) if vid else None
@@ -1174,10 +1188,12 @@ def refresh_wraps(holder) -> None:
     if changed:
         type(holder).objects.filter(pk=holder.pk).update(vault_wraps=copies)
         holder.vault_wraps = copies
+    if scope is not None and not scope:
+        return
     # Runners that joined before the tree had a copy get theirs now.
     _give(holder, list(RunnerDeviceKey.objects.select_related("runner")
                        .filter(runner__in=_members_of(holder), status=RunnerDeviceKey.ACTIVE, ecdh_jkt=jkt)
-                       .exclude(runner__status=Runner.RETIRED)))
+                       .exclude(runner__status=Runner.RETIRED)), only=scope)
 
 
 def _agent_vaults(agents, vault_members):
@@ -1188,12 +1204,14 @@ def _agent_vaults(agents, vault_members):
             yield agent.pk, str(vault.pk)
 
 
-def share_device_wraps(device_key_ids) -> int:
+def share_device_wraps(device_key_ids, only: tuple[str, object] | None = None) -> int:
     """A person (or a keeper) just wrapped a vault key to these device keys. When one is
     a fleet member runner's key carrying its tree's ECDH key, the tree takes the copy NOW
     and every other live runner of the tree — the standby machines too — gets it at
     once (`refresh_wraps`), not on the scaler's next tick: one approval covers every
-    machine of the fleet, now and after replacements. Returns how many trees it ran for."""
+    machine of the fleet, now and after replacements. `only`: the vault the copy is of
+    (`refresh_wraps`), so one grant hands on that vault alone. Returns how many trees it
+    ran for."""
     keys = (RunnerDeviceKey.objects.filter(pk__in=list(device_key_ids), runner__fleet__isnull=False,
                                            status=RunnerDeviceKey.ACTIVE)
             .exclude(ecdh_jkt="").select_related("runner__fleet__owner", "runner__fleet_tree__owner",
@@ -1204,7 +1222,7 @@ def share_device_wraps(device_key_ids) -> int:
         if _key_jkt(holder.ecdh_public_jwk) == key.ecdh_jkt:
             holders[(type(holder).__name__, holder.pk)] = holder
     for holder in holders.values():
-        refresh_wraps(holder)
+        refresh_wraps(holder, only=only)
     return len(holders)
 
 
