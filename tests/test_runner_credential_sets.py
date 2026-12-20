@@ -266,7 +266,7 @@ def test_a_set_names_its_entries_and_the_runners_you_could_add(fleet):
     by_name = {c["name"]: c for c in listed["candidates"]}
     assert box.name not in by_name and "someone-elses" not in by_name
     assert by_name["free-box"]["refusal"] is None and by_name["free-box"]["new_tree"] is True
-    assert by_name["busy-box"]["refusal"].startswith("has credentials of its own")
+    assert by_name["busy-box"]["refusal"].startswith("has accounts of its own")
 
     assert _choose(fleet, free, cset).status_code == 200
     again = {c["name"] for c in fleet["client"].get(SETS).json()[0]["candidates"]}

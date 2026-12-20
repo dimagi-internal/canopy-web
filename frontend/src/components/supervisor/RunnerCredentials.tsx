@@ -49,7 +49,7 @@ const KIND_HINT: Record<CredentialKind, string> = {
 
 /** Why a kind cannot be added here now, or null: said on its option, not discovered on submit. */
 export function addRefusal(kind: CredentialKind, { onSet, hasVaultKey }: { onSet: boolean; hasVaultKey: boolean }): string | null {
-  if (kind === 'login' && onSet) return 'A credential set holds tokens and API keys only: a login can’t be shared.'
+  if (kind === 'login' && onSet) return 'A shared account list holds tokens and API keys only: a login can’t be shared.'
   if (kind !== 'login' && !hasVaultKey) return 'Make the vault’s key (above) first: its value is kept only there.'
   return null
 }

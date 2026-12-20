@@ -111,9 +111,9 @@ def share(runner: Runner, *, name: str, by) -> RunnerCredentialSet:
     so it cannot be shared — remove it first)."""
     name = (name or "").strip()[:100]
     if not name:
-        raise SetRefused(422, "a credential set needs a name")
+        raise SetRefused(422, "a shared account list needs a name")
     if runner.credential_set_id:
-        raise SetRefused(409, f"{runner.name} already reads a credential set")
+        raise SetRefused(409, f"{runner.name} already reads a shared account list")
     if runner.kind != Runner.CLOUD or not runner.owner_id:
         raise SetRefused(422, f"{runner.name} is not a cloud runner with an owner; only those share a list")
     if runner.logins.filter(kind=RunnerLogin.LOGIN).exists():
@@ -138,16 +138,16 @@ def join(runner: Runner, cset: RunnerCredentialSet, *, by) -> None:
     its fleet's), a runner of another owner, and one whose own list still has entries —
     a runner on a set reads only the set's, so they would silently stop being used."""
     if runner.fleet_id:
-        raise SetRefused(409, f"{runner.name} is a fleet member: it reads its fleet's set")
+        raise SetRefused(409, f"{runner.name} is a fleet member: it reads its fleet's account list")
     if runner.owner_id != cset.owner_id:
-        raise SetRefused(422, "a credential set serves only its owner's runners")
+        raise SetRefused(422, "a shared account list serves only its owner's runners")
     if runner.kind != Runner.CLOUD:
-        raise SetRefused(422, f"{runner.name} is not a cloud runner; only those read a set")
+        raise SetRefused(422, f"{runner.name} is not a cloud runner; only those read a shared account list")
     if runner.credential_set_id == cset.pk:
         return
     if runner.logins.exists():
-        raise SetRefused(409, f"{runner.name} has credentials of its own: remove them first (a runner on a "
-                              "set reads only the set's list)")
+        raise SetRefused(409, f"{runner.name} has accounts of its own: remove them first (a runner on a "
+                              "shared account list reads only that list)")
     with transaction.atomic():
         Runner.objects.select_for_update().filter(pk=runner.pk).first()
         runner.credential_set = cset
@@ -163,7 +163,7 @@ def leave(runner: Runner, *, by) -> None:
     from apps.agents.models import VaultAttachment  # noqa: PLC0415 — agents imports harness
 
     if runner.fleet_id:
-        raise SetRefused(409, f"{runner.name} is a fleet member: it reads its fleet's set")
+        raise SetRefused(409, f"{runner.name} is a fleet member: it reads its fleet's account list")
     cset = runner.credential_set
     if cset is None:
         return
@@ -252,9 +252,9 @@ def candidates(cset: RunnerCredentialSet) -> list[dict]:
     out = []
     for r in rows:
         root = roots.get(r.workspace_id, r.workspace_id)
-        refusal = ("a fleet member: it reads its fleet's set" if r.fleet_id
-                   else "reads another set" if r.credential_set_id
-                   else "has credentials of its own: remove them first" if r.pk in with_own
+        refusal = ("a fleet member: it reads its fleet's account list" if r.fleet_id
+                   else "reads another shared account list" if r.credential_set_id
+                   else "has accounts of its own: remove them first" if r.pk in with_own
                    else None)
         out.append({"id": r.pk, "name": r.name, "workspace": r.workspace_id, "root": root,
                     "new_tree": root not in served, "refusal": refusal})

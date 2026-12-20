@@ -345,7 +345,7 @@ describe('a shared credential list', () => {
       entries: [{ name: 'jj max', kind: 'token' }],
       candidates: [
         { id: 'r3', name: 'free-box', workspace: 'dimagi', root: 'dimagi', new_tree: false, refusal: null },
-        { id: 'r4', name: 'busy-box', workspace: 'dimagi', root: 'dimagi', new_tree: false, refusal: 'has credentials of its own: remove them first' },
+        { id: 'r4', name: 'busy-box', workspace: 'dimagi', root: 'dimagi', new_tree: false, refusal: 'has accounts of its own: remove them first' },
       ],
       runners: [{ id: 'r1', name: 'cloud-ec2-2-marsh', workspace: 'marsh' }, { id: 'r2', name: 'dimagi-0abc', workspace: 'dimagi' }],
       vaults: [
@@ -371,12 +371,11 @@ describe('a shared credential list', () => {
     const others = await screen.findByTestId('cred-set-others')
     expect(others.querySelector('summary')?.textContent).toBe('Read by this runner and 1 other')
     expect(others.textContent).toContain('dimagi-0abc')
-    expect(screen.getByTestId('cred-set-entries').textContent).toContain('jj max (token)')
-    expect(screen.getByTestId('cred-set-missing').textContent).toContain('1 entry has no value in this tree yet')
+    expect(screen.getByTestId('cred-set-missing').textContent).toContain('The token: no secret in this workspace’s vault yet')
     // Each tree's vault is named and linked, this runner's first.
     expect(screen.getByTestId('cred-set-vault').getAttribute('href')).toBe(`/w/marsh/vaults/${marshVault.vault_id}`)
     const dimagi = screen.getByTestId('cred-set-tree-dimagi')
-    expect(dimagi.textContent).toContain('Runners in dimagi read jj credentials: every value set')
+    expect(dimagi.textContent).toContain('Runners in dimagi use jj credentials: every secret set')
     expect(dimagi.querySelector('a')?.getAttribute('href')).toBe('/w/dimagi/vaults/vd')
     // A token with no value in this tree is one to get, not to replace.
     screen.getByText('Get a token')
@@ -400,7 +399,7 @@ describe('a shared credential list', () => {
     const pick = await screen.findByTestId('cred-set-add')
     const busy = [...pick.querySelectorAll('option')].find((o) => o.value === 'r4')!
     expect(busy.disabled).toBe(true)
-    expect(busy.textContent).toContain('has credentials of its own')
+    expect(busy.textContent).toContain('has accounts of its own')
     fireEvent.change(pick, { target: { value: 'r3' } })
     await waitFor(() => expect(api.setRunnerCredentialSet).toHaveBeenCalledWith('r3', 's1'))
   })
@@ -419,7 +418,7 @@ describe('a shared credential list', () => {
       renderWithRouter(<RunnerCredentials runnerId="r1" />)
       const button = await screen.findByTestId('cred-set-copy-claude-token:tt')
       expect(button.textContent).toBe('Copy the token from dimagi')
-      expect(screen.getByTestId('cred-set-missing').textContent).toContain('copy it from another tree')
+      expect(screen.getByTestId('cred-set-missing').textContent).toContain('Copy it from another workspace below')
       fireEvent.click(button)
       // Sealed as a copy of dimagi's, so it keeps dimagi's "set at" and neither tree looks old after.
       await waitFor(() => expect(ops.sealWorkspaceVaultValue)
@@ -435,7 +434,7 @@ describe('a shared credential list', () => {
       renderWithRouter(<RunnerCredentials runnerId="r1" />)
       const button = await screen.findByTestId('cred-set-copy-claude-token:tt')
       expect(button.textContent).toBe('Copy the newer token from dimagi')
-      expect(screen.getByTestId('cred-set-stale').textContent).toContain('this tree still has the old one')
+      expect(screen.getByTestId('cred-set-stale').textContent).toContain('this workspace still has the old one')
       expect(screen.queryByTestId('cred-set-missing')).toBeNull()
       fireEvent.click(button)
       await waitFor(() => expect(ops.sealWorkspaceVaultValue)

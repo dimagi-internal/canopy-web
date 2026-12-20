@@ -169,7 +169,7 @@ export function VaultPage(): JSX.Element {
 
 
 /** The vault's name, renamed in place by those who manage it: a runner's vault starts as
- *  "<runner> Claude credentials" and may come to serve a whole credential set. Machines and
+ *  "<runner> Claude credentials" and may come to serve a whole shared account list. Machines and
  *  agents name it by id, so a new name changes nothing they read. */
 function VaultName({ vault, onChange }: { vault: WorkspaceVaultOut; onChange: (v: WorkspaceVaultOut) => void }): JSX.Element {
   const [editing, setEditing] = useState(false)
