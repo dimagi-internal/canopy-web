@@ -10,6 +10,7 @@ from apps.brain import associate, context, emit, groups, outputs, reading, regis
 from apps.brain.models import (
     BrainCapability,
     BrainOutput,
+    BrainRun,
     BrainTarget,
     LearningConsent,
     LearningGroup,
@@ -271,14 +272,18 @@ def test_naming_a_project_finds_its_sessions_as_candidates(w):
         sources.for_session(s)
         return s
     pulse, _ = titled(w["alice"], "KC Pulse metric"), titled(w["alice"], "Quick backcheck of visits")
-    titled(w["quiet"], "KC follow-up")                                    # they have not agreed: never looked at
+    quiet = titled(w["quiet"], "KC follow-up")                            # they have not agreed: linked, never judged
     associate.run_due()
     r = _name(w["lead"], "KC", " Kangaroo  Care ")
     assert r.status_code == 200, r.content
     assert r.json()["names"] == ["kangaroo care", "kc"]
     associate.run_due()
-    assert _ready(w["lead"]).json()["sessions"]["candidate"] == 1
-    assert [x.source.session_id for x in SourceLink.objects.filter(subject=str(w["kc"].pk))] == [pulse.pk]
+    assert _ready(w["lead"]).json()["sessions"]["candidate"] == 2
+    assert {x.source.session_id for x in SourceLink.objects.filter(subject=str(w["kc"].pk))} == {pulse.pk, quiet.pk}
+    judge = BrainCapability.objects.get(slug="project-link-judge")
+    judged = reading.eligible_for(BrainRun(capability=judge, subject_type="project", subject=str(w["kc"].pk),
+                                           purpose=reading.JUDGE))
+    assert set(judged.values_list("session_id", flat=True)) == {pulse.pk}   # the judge is a learning run: consent
     assert _name(w["lead"]).json()["names"] == []
     associate.run_due()
     assert not SourceLink.objects.filter(subject=str(w["kc"].pk)).exists()

@@ -100,19 +100,29 @@ def linked(w):
     return project
 
 
-def test_the_graph_proposes_no_link_for_a_session_someone_in_it_never_agreed_to(w, linked):
-    LearningConsent.objects.filter(user=w["alice"]).update(classes=["system"])      # not project
-    assert _proposed(w["alice"]) == []
+def _the_one_proposal(w, linked):
+    return [(f"session:{w['s1'].pk}", f"project:{linked.pk}")]
 
 
-def test_the_graph_proposes_no_link_where_learning_reads_are_off(w, linked):
+def test_the_graph_proposes_a_link_whether_or_not_anyone_agreed_to_project_learning(w, linked):
+    LearningConsent.objects.filter(user=w["alice"]).update(classes=["system"])      # not project: a link is no use
+    assert [(e["source"], e["target"]) for e in _proposed(w["alice"])] == _the_one_proposal(w, linked)
+
+
+def test_the_graph_proposes_a_link_where_learning_reads_are_off(w, linked):
     reads(w["ws"], False)
+    assert [(e["source"], e["target"]) for e in _proposed(w["alice"])] == _the_one_proposal(w, linked)
+
+
+def test_the_graph_proposes_nothing_for_a_session_someone_took_out(w, linked):
+    from apps.brain import consent, sources
+
+    consent.exclude(w["alice"], sources.for_session(w["s1"]))
     assert _proposed(w["alice"]) == []
 
 
 def test_the_graph_still_proposes_where_everyone_agreed_and_reads_are_on(w, linked):
-    assert [(e["source"], e["target"]) for e in _proposed(w["alice"])] == [(f"session:{w['s1'].pk}",
-                                                                            f"project:{linked.pk}")]
+    assert [(e["source"], e["target"]) for e in _proposed(w["alice"])] == _the_one_proposal(w, linked)
 
 
 # ---- tenants never meet on the brain page -------------------------------------------------------------------------
@@ -236,27 +246,18 @@ def _dispatched(bw):
     return proj
 
 
-@pytest.mark.parametrize("last", ["reads", "consent"])
-def test_a_session_looked_at_before_reads_or_consent_is_looked_at_again_once_both_hold(last):
-    from apps.brain import associate
+def test_a_session_is_linked_with_reads_off_and_nobody_agreed_and_the_link_opens_nothing():
+    from apps.brain import associate, readers
     from apps.brain.models import SourceLink
-    from tests.fixtures.brain_world import agree
 
     bw = brain_world()
     _dispatched(bw)
     reads(bw["ws"], False)
-    associate.run_due()                                                  # nobody agreed, reads off: nothing
-    assert not SourceLink.objects.exists()
-    if last == "consent":
-        reads(bw["ws"], True)
-        associate.run_due()
-    for u in (bw["alice"], bw["bob"]):
-        agree(u, "project")
-    if last == "reads":
-        associate.run_due()
-        reads(bw["ws"], True)
-    associate.run_due()
-    assert SourceLink.objects.filter(source=bw["source"], tier="core").exists()
+    associate.run_due()                                                  # nobody agreed, reads off: linked all the same
+    assert SourceLink.objects.filter(source=bw["source"], tier="core", how="dispatched").exists()
+    assert readers.project_reader_ids(bw["session"]) == set()
+    reads(bw["ws"], True)
+    assert readers.project_reader_ids(bw["session"]) == set()           # reads on, consent still missing
 
 
 # ---- every person's rejection sticks ---------------------------------------------------------------------------------

@@ -18,8 +18,8 @@ surface asks; nothing here is a new way in:
   reads is the coach's roster (`access.review_grantors`) and the viewer's own opt-in.
 * **Outputs** are `outputs.visible_to`, their lineage drawn only to sessions already drawn.
 * **Proposed** links (`include=proposed`) are `associate.proposals_for`, what `associate` would write, over the drawn
-  unsealed sessions it may look at (everyone in it agreed to project learning, "Learning reads" on), marked
-  `proposed` and stored nowhere.
+  sessions it may look at (`associate.may_look`: unsealed, nobody took it out of learning), marked `proposed` and
+  stored nowhere. A link, stored or proposed, is drawn only on a session the viewer already reads.
 
 One query per kind of thing, whatever the number of sessions; capped (`MAX_*`), with `notes` saying what was
 left out."""

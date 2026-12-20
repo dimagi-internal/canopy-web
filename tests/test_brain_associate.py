@@ -448,22 +448,179 @@ def test_a_person_never_links_a_personal_project_even_their_own(w):
     assert not SourceLink.objects.exists()
 
 
-def test_the_automatic_layers_skip_a_session_not_everyone_in_agreed_to(w):
-    from apps.brain import consent
+def test_the_automatic_layers_link_a_session_nobody_agreed_to_and_the_link_opens_nothing(w):
+    """Linking is how canopy works, not a learning use: a session nobody in agreed to project learning is linked by
+    layers 1 and 2 and seeds the signature, and that link opens no read to anyone, and no project run reads it."""
+    from apps.brain import consent, readers, reading
+    from apps.brain.models import BrainRun
+    from apps.canopy_sessions import access
 
     consent.revoke(w["alice"])
+    consent.revoke(w["bob"])
     s = look(session(w, activity={"paths": {"connect-labs:connect_labs/brand_new/x": 3, **EDIT["paths"]}}))
-    assert link_of(s, w["supply"]) is None                              # signals: not looked at
+    assert (link_of(s, w["supply"]).how, link_of(s, w["supply"]).tier) == ("signals", "core")
+    other = session(w)
+    task = AgentTask.objects.create(agent=w["lead"], title="t", project=w["supply"])
+    Turn.objects.create(agent=w["lead"], origin=Turn.ORIGIN_EMAIL, prompt="x", idempotency_key=uuid.uuid4().hex,
+                        canopy_session=other, raised_from_task=task)
+    assert link_of(look(other), w["supply"]).how == "dispatched"
+    associate.declare(sources.for_session(s), w["supply"], tier="core", by_agent=w["lead"])
+    assert "connect_labs/brand_new/x" in associate.seed_signature(w["supply"], min_sessions=1).paths
+    # ... and no use of it: the project leg, the audience, a teammate's list, a project run, the judge
+    carol = w["carol"]
+    for sess in (s, other):
+        assert not access.readable_sessions(carol, brain=True).filter(pk=sess.pk).exists()
+        assert readers.project_reader_ids(sess) == set()
+    listed = client(carol).get("/api/brain/workspaces/acme/projects/supply/sessions/?tiers=core,adjacent,candidate")
+    assert listed.status_code == 200 and listed.json() == []
+    run = BrainRun(capability=w["proj"], subject_type="project", subject=str(w["supply"].pk), purpose="learn")
+    assert not reading.eligible_for(run).filter(session__in=[s, other]).exists()
+    # once everyone in it agrees, the same link opens the leg: consent governs the use, not the link
+    agree(w["alice"], "project")
+    agree(w["bob"], "project")
+    assert access.readable_sessions(carol, brain=True).filter(pk=s.pk).exists()
+    assert reading.eligible_for(run).filter(session=s).exists()
+
+
+def test_a_session_someone_took_out_of_learning_is_not_linked(w):
+    from apps.brain import consent
+
+    s = session(w, activity=EDIT)
+    consent.exclude(w["alice"], sources.for_session(s))
+    assert associate.associate(sources.for_session(s)) is False
+    assert link_of(s, w["supply"]) is None
+    assert associate.proposals_for([s]) == {s.pk: []}
+
+
+@pytest.mark.parametrize("metadata,field", [
+    ({rr.METADATA_KEY: ["sensitive-data"]}, None), ({}, "content_deleted_at"), ({"brain_run": {"run": 1}}, None)])
+def test_a_sealed_session_is_never_linked_nor_proposed_nor_seeds(w, metadata, field):
+    from apps.brain.models import BRAIN_RUN_KEY
+
+    metadata = {BRAIN_RUN_KEY: {"run": 1}} if "brain_run" in metadata else metadata
+    s = session(w, activity={"paths": {"connect-labs:sealed/dir": 4, **EDIT["paths"]},
+                             "canopy": {"tasks": {"X-1": "write"}}}, metadata=metadata)
+    if field:
+        Session.objects.filter(pk=s.pk).update(**{field: timezone.now()})
+        s.refresh_from_db()
+    src = sources.for_session(s)
     task = AgentTask.objects.create(agent=w["lead"], title="t", project=w["supply"])
     Turn.objects.create(agent=w["lead"], origin=Turn.ORIGIN_EMAIL, prompt="x", idempotency_key=uuid.uuid4().hex,
                         canopy_session=s, raised_from_task=task)
-    look(s)
-    assert link_of(s, w["supply"]) is None                              # dispatched: not looked at either
-    associate.declare(sources.for_session(s), w["supply"], tier="core", by=w["alice"])
-    assert link_of(s, w["supply"]).how == "declared"                    # a person's own call still stands
-    assert "connect_labs/brand_new/x" not in associate.seed_signature(w["supply"], min_sessions=1).paths
-    agree(w["alice"], "project")
-    assert "connect_labs/brand_new/x" in associate.seed_signature(w["supply"], min_sessions=1).paths
+    assert associate.associate(src) is False
+    associate.run_due()
+    assert not SourceLink.objects.filter(source__ref=str(s.pk)).exists()
+    assert associate.proposals_for([s]) == {s.pk: []}
+    associate.declare(src, w["supply"], tier="core", by_agent=w["lead"])
+    assert "sealed/dir" not in associate.seed_signature(w["supply"], min_sessions=1).paths
+
+
+# ---- what a session operated on ------------------------------------------------------------------
+
+def _task(w, project=None, **kw):
+    return AgentTask.objects.create(agent=w["lead"], title="t", project=project or w["supply"], **kw)
+
+
+def test_a_task_of_the_project_changed_through_canopy_makes_core_and_one_read_adjacent(w):
+    ProjectSignature.objects.all().delete()
+    other = AgentProject.objects.create(agent=w["lead"], ext_id="P3", name="Other", handle="other")
+    changed, read = _task(w), _task(w, other)
+    s = look(session(w, activity={"canopy": {"tasks": {changed.key: "write", read.key: "read"}}}))
+    assert (link_of(s, w["supply"]).tier, link_of(s, w["supply"]).how) == ("core", "signals")
+    assert link_of(s, w["supply"]).evidence == [f"changed task {changed.key}"]
+    assert link_of(s, other).tier == "adjacent"
+    by_address = look(session(w, activity={"canopy": {"projects": {"acme/supply": "write", "other": "read"}}}))
+    assert link_of(by_address, w["supply"]).tier == "core" and link_of(by_address, other).tier == "adjacent"
+
+
+def test_a_sweep_across_the_board_makes_adjacent_and_reads_nothing(w):
+    ProjectSignature.objects.all().delete()
+    projects = [AgentProject.objects.create(agent=w["lead"], ext_id=f"P{9 + i}", name=f"p{i}", handle=f"p{i}")
+                for i in range(associate.SPREAD + 1)]
+    looked_at = AgentProject.objects.create(agent=w["lead"], ext_id="P30", name="seen", handle="seen")
+    tasks = {_task(w, p).key: "write" for p in projects} | {_task(w, looked_at).key: "read"}
+    s = look(session(w, activity={"canopy": {"tasks": tasks}}))
+    assert {link_of(s, p).tier for p in projects} == {"adjacent"}
+    assert link_of(s, looked_at) is None
+
+
+def test_what_a_session_operated_on_never_links_a_personal_or_foreign_project(w):
+    ProjectSignature.objects.all().delete()
+    personal = AgentProject.objects.create(agent=w["lead"], ext_id="P2", name="Mine", handle="mine",
+                                           visibility=AgentProject.PERSONAL, owner_user=w["alice"])
+    other_ws = Workspace.objects.create(slug="other", display_name="Other", created_by=w["owner"])
+    zed = Agent.objects.create(slug="zed", name="Zed", owner=w["owner"], workspace=other_ws)
+    foreign = AgentProject.objects.create(agent=zed, ext_id="P1", name="Foreign", handle="foreign")
+    t_personal, t_foreign = _task(w, personal), AgentTask.objects.create(agent=zed, title="t", project=foreign)
+    s = look(session(w, activity={"canopy": {"tasks": {t_personal.key: "write", t_foreign.key: "write"},
+                                             "projects": {"other/foreign": "write", "mine": "write"}}}))
+    assert not SourceLink.objects.filter(source__ref=str(s.pk)).exists()
+
+
+def test_operating_and_a_signature_merge_into_one_link_the_stronger_wins(w):
+    s = session(w, title="supply review", activity={"canopy": {"tasks": {_task(w).key: "write"}}})
+    (p,) = [x for x in associate.propose_signals(s, w["ws"].pk) if x.project == w["supply"]]
+    assert p.tier == "core" and "supply" in p.evidence and any(e.startswith("changed task") for e in p.evidence)
+    assert associate.propose_many([s])[s.pk] == associate.propose(s, w["ws"].pk)
+
+
+# ---- seeding a signature for a project that has none ---------------------------------------------
+
+def test_a_project_with_no_signature_is_seeded_from_what_it_names(w):
+    ProjectSignature.objects.all().delete()
+    w["supply"].repo_slug = "dimagi-internal/connect-labs"
+    w["supply"].name = "Supply chain"
+    w["supply"].save()
+    task = _task(w, links=[{"label": "pr", "url": "https://github.com/dimagi-internal/connect-labs/pull/77"}])
+    dispatched = session(w, activity={"prs": [{"repo": "dimagi-internal/connect-labs", "number": 78,
+                                               "actions": ["created"]}]})
+    Turn.objects.create(agent=w["lead"], origin=Turn.ORIGIN_EMAIL, prompt="x", idempotency_key=uuid.uuid4().hex,
+                        canopy_session=dispatched, raised_from_task=task)
+    w["supply"].member_agents.add(w["lead"])
+    by_member = session(w, agent=w["lead"], activity={
+        "repos": ["connect-labs"],
+        "prs": [{"repo": "dimagi-internal/connect-labs", "number": 79, "actions": ["created"]},
+                {"repo": "dimagi-internal/hal", "number": 5, "actions": ["created"]}]})
+    from apps.canopy_sessions import activity as session_activity
+
+    Session.objects.filter(pk=by_member.pk).update(activity_keys=session_activity.index_keys(by_member.activity))
+    out = associate.run_due()
+    assert out["seeded"] == 1
+    sig = ProjectSignature.objects.get(project=w["supply"])
+    assert (sig.repo, sig.remote) == ("connect-labs", "dimagi-internal/connect-labs")
+    assert set(sig.prs) == {f"dimagi-internal/connect-labs#{n}" for n in (77, 78, 79)}
+    assert {"supply", "supply chain"} <= set(sig.name_terms)
+    assert associate.run_due()["seeded"] == 0                         # once: it has a signature now
+    # a session that opened one of the project's PRs is now tied to it
+    s = look(session(w, activity={"prs": [{"repo": "dimagi-internal/connect-labs", "number": 77,
+                                           "actions": ["created"]}], "paths": {"connect-labs:x/y": 1}}))
+    assert link_of(s, w["supply"]).tier in ("adjacent", "core")
+
+
+def test_seeding_only_adds_and_a_shared_repo_lends_no_member_prs(w):
+    w["sig"].repo, w["sig"].remote = "hand-set", ""
+    w["sig"].save()
+    w["supply"].repo_slug = "connect-labs"
+    w["supply"].save()
+    AgentProject.objects.create(agent=w["lead"], ext_id="P5", name="Twin", handle="twin", repo_slug="connect-labs")
+    w["supply"].member_agents.add(w["lead"])
+    s = session(w, agent=w["lead"], activity={"repos": ["connect-labs"], "prs": [
+        {"repo": "dimagi-internal/connect-labs", "number": 90, "actions": ["created"]}]})
+    from apps.canopy_sessions import activity as session_activity
+
+    Session.objects.filter(pk=s.pk).update(activity_keys=session_activity.index_keys(s.activity))
+    sig = associate.seed_from_project(w["supply"])
+    assert sig.repo == "hand-set"                                     # a person's value stays
+    assert "dimagi-internal/connect-labs#90" not in sig.prs           # the repo is two projects': no member PR
+    assert "connect_labs/supply_chain" in sig.paths                   # nothing removed
+
+
+def test_the_seed_pass_is_bounded(w, monkeypatch):
+    ProjectSignature.objects.all().delete()
+    for i in range(5):
+        AgentProject.objects.create(agent=w["lead"], ext_id=f"P{40 + i}", name=f"n{i}", handle=f"n{i}")
+    assert associate.seed_missing(limit=2) == 2
+    assert ProjectSignature.objects.count() == 2
 
 
 def test_one_session_failing_does_not_stop_the_pass(w, monkeypatch):
