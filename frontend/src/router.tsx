@@ -98,6 +98,7 @@ import StoryboardsPage from './pages/StoryboardsPage'
 import NarrativeReviewPage from './pages/NarrativeReviewPage'
 import { PublicLayout } from './components/PublicLayout'
 import { AboutPage } from './pages/AboutPage'
+import { AboutBrainPage } from './pages/AboutBrainPage'
 import SupervisorPage from '@/pages/SupervisorPage'
 import { InvestigationPage } from '@/pages/InvestigationPage'
 import { BrainPage } from '@/pages/BrainPage'
@@ -610,6 +611,7 @@ export const routeTable: RouteObject[] = [
       // The public explainer — anyone, no login. Mounted here (not AppLayout)
       // for the same reason as its siblings above.
       { path: '/about', element: <AboutPage /> },
+      { path: '/about/brain', element: <AboutBrainPage /> },
     ],
   },
 ]
