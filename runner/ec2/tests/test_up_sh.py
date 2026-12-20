@@ -127,7 +127,9 @@ def arg(k):
 if "get-caller-identity" in a:
     print("123456789012")
 elif "describe-secret" in a:
-    sys.exit(0 if arg("--secret-id") in cfg["secrets"] else 255)
+    # The stale parts of an older, larger publish exist too (publish_seed.sh prunes by name).
+    old = [f"canopy/cloud-runner/runner-seed-part-{{i}}" for i in range(cfg["old_parts"])]
+    sys.exit(0 if arg("--secret-id") in cfg["secrets"] + old else 255)
 elif "get-secret-value" in a:
     print("a-pat")
 elif "list-secrets" in a:

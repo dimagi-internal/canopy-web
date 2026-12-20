@@ -43,13 +43,12 @@ for (( i = 0; i < PARTS; i++ )); do
 done
 put_secret "$SEED_SECRET" "$SEED_DIR/manifest.json" "cloud_runner.py seed manifest"
 # Parts past the new count belong to an older, larger publish: remove them so the
-# set in Secrets Manager is exactly what the manifest names.
-"${AWS[@]}" secretsmanager list-secrets --filters "Key=name,Values=$SEED_PART_PREFIX" \
-  --query 'SecretList[].Name' --output text | tr '\t' '\n' | while read -r old; do
-  [[ -n "$old" ]] || continue
-  idx="${old#"$SEED_PART_PREFIX"}"
-  if [[ "$idx" =~ ^[0-9]+$ ]] && (( idx >= PARTS )); then
-    echo "   removing stale $old"
-    "${AWS[@]}" secretsmanager delete-secret --secret-id "$old" --force-delete-without-recovery >/dev/null
-  fi
+# set in Secrets Manager is exactly what the manifest names. By name, the next ones
+# up, not ListSecrets: that action cannot be scoped, and the deploy role may touch the
+# seed's names only (deploy/aws/deploy_roles.py `PublishRunnerSeedOnly`).
+for (( i = PARTS; i < PARTS + 64; i++ )); do
+  old="${SEED_PART_PREFIX}$i"
+  "${AWS[@]}" secretsmanager describe-secret --secret-id "$old" >/dev/null 2>&1 || break
+  echo "   removing stale $old"
+  "${AWS[@]}" secretsmanager delete-secret --secret-id "$old" --force-delete-without-recovery >/dev/null
 done
