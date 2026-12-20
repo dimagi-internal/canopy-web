@@ -302,12 +302,17 @@ def my_charters(conn: Connection, user) -> list[dict]:
             if c["by_jkt"] == conn.owner_key]
 
 
-def vault_setup(conn: Connection, user, agents) -> list[str]:
-    """The slugs of `agents` and the statement's agents whose vault has no key yet that `user` may
-    make it for (`fleet_agents.may_make_first_key`), so the share's passkey touch does it."""
-    pks = set(rcpt.statement_agent_pks(conn.statement)) - {a.pk for a in agents}
-    every = list(agents) + list(Agent.objects.filter(pk__in=pks, zk_kv=0)) if pks else list(agents)
-    return sorted({a.slug for a in every if a.zk_kv == 0 and fleet_agents.may_make_first_key(a, user)})
+def vault_setup(conn: Connection, user, agents=None) -> list[str]:
+    """The slugs of the agents the stored statement lends `conn` to (never the owner agent, and never
+    an agent merely offered on the page: `agents` is ignored) whose vault has no key yet that `user`
+    may make it for (`fleet_agents.may_make_first_key`), so the share's passkey touch does it. Making
+    a vault's first key changes who can read it, so it is done only for an agent this share lends to."""
+    pks = set(rcpt.statement_agent_pks(conn.statement)) - {conn.agent_id}
+    pks -= set(conn.grant_removals.values_list("agent_id", flat=True))
+    if not pks:
+        return []
+    every = Agent.objects.filter(pk__in=pks, zk_kv=0)
+    return sorted({a.slug for a in every if fleet_agents.may_make_first_key(a, user)})
 
 
 def statement_v(conn: Connection) -> int:
