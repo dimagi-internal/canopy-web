@@ -32,9 +32,14 @@ procedure) reads and writes layer 3 through the API and never reaches past it.
   it was true in the world, `recorded_at`/`superseded_at` when canopy believed it. A change in the world closes
   `valid_to`; a correction supersedes. Nothing is overwritten: `as_of` answers what was true then (as canopy believes now), `known_at` what
   canopy itself believed then.
-  `confidence` comes from the finding's judgment; `verification` from people's decisions (accepted or done:
-  confirmed; dismissed: refuted) and, next, from audit labels.
-* **Evidence** (`KnowledgeEvidence`): exactly one of a Brain output, a project's record, or a workspace's record.
+  `confidence` comes from the finding's judgment; `verification` from a blind audit's label first, then people's
+  decisions (accepted or done: confirmed; dismissed: refuted). `basis` is HCP's `declarationType`: `inferred` (a
+  learner concluded it), `attested` (a decided status, a fix, a project's record), `declared` (an agent's own lesson,
+  a person's own HCP entry). Every fact is cited as `fact:<id>` (`cite`), so an answer built on the graph names what
+  it rests on and a reader can check each claim.
+* **Evidence** (`KnowledgeEvidence`): exactly one of a Brain output, a project's record, a workspace's record, or one
+  version of a person's HCP entry.
+* **Proposal** (`KnowledgeProposal`): something the consolidation pass asks a person to decide (below).
 
 ## Who reads a fact
 
@@ -43,6 +48,9 @@ handed to the store, which filters by it in the same query and never widens it:
 
 * resting on an output: whoever may read the output (`outputs.visible_to`, with its person and admin-agent legs);
 * resting on a project's record: whoever may read the project (`project_read_q`);
+* resting on an HCP entry: only the entry's own person, and only while that version is live and served (not
+  superseded, retracted, deleted or under a contradiction). Narrower than HCP's own grants, because the graph joins
+  the entry to everything else;
 * only facts recorded in the workspaces asked for that the reader is a member of; namespaces `canopy` and the
   agent namespaces of agents the reader owns (or is).
 
@@ -58,10 +66,42 @@ A fact's visibility follows its evidence live: the moment an output is withdrawn
 returning it and every fact resting only on it disappears from every read. The next sync marks those facts
 `withdrawn`/`stale` too. Because facts carry no words, there is nothing in the graph to scrub.
 
+## HCP and the graph
+
+HCP stays the system of record about a person: its entries keep their words, versions, grants and contradictions.
+The graph takes one thing from it: a live `project` entry naming a workspace project becomes `person works_on
+project` (origin `hcp:<entry_id>`, the entry's basis), so "who works on this, by their own account" joins the rest.
+Nothing of the entry's statement is copied; an entry about a personal project, or of a person who is no canopy user,
+is not joined. Withdrawal is at read (above); the next sync drops the fact. A contradiction the graph finds about a
+person would be proposed to that person through HCP, never written into their entry.
+
+## Consolidation
+
+`consolidate.run` in `apps/brain/knowledge/consolidate.py` (after each sync tick) proposes, and never acts:
+
+* **merge**: two open findings of one learner, workspace and subject, affecting the same agent or repo, with the same
+  issue type and titles sharing most of their words (token Jaccard at least 0.5). Accepting one folds the newer into
+  the older exactly as `merge_outputs`.
+* **contradiction**: a problem marked done whose recurrence was raised after the fix (`fix_did_not_hold`), or a
+  lesson an agent took up whose problem came back after (`lesson_did_not_hold`). Accepting a fix that did not hold
+  sets the finding back to accepted, so it is worked again.
+
+Reasons are closed words, ids and scores, never a title, so a proposal is repeatable. A rejected one is never proposed
+again. A proposal is shown only to someone who may read every output it names and decided only by someone who may set
+each one's status. If a model judge is ever added, it is logged the same way (model, prompt version, verdict) and the
+losing fact is kept: a merge folds, it never deletes.
+
+## Health
+
+`GET /api/w/<ws>/brain/knowledge/health` (MCP `knowledge_health`), over what the reader may see: facts by basis, by
+verification (and the unverified share), by origin, how many findings state what they touch, and proposals open and
+decided. What a learner states about its finding is checked by that finding's blind audit: a wrong finding refutes
+every fact resting on it.
+
 ## Keeping it in step
 
-Each origin (an output `output:<pk>`, a project `project:<pk>`) states its facts whole (`project.output_facts`,
-`project.project_facts`). `project.sync` compares each origin's facts with what is stored, by signature, and
+Each origin (an output `output:<pk>`, a project `project:<pk>`, an HCP entry `hcp:<entry_id>`) states its facts whole
+(`project.output_facts`, `project.project_facts`, `project.hcp_facts`). `project.sync` compares each origin's facts with what is stored, by signature, and
 reconciles only those that differ: a pass over everything is a few queries when nothing changed. It runs on emit, on a
 status change, a merge, a restatement and new fix references (after commit), and every 15 minutes as a tick
 (`brain.knowledge`). `manage.py knowledge_sync` is the first fill.
@@ -87,6 +127,11 @@ than 3 hops or graph algorithms (centrality, communities over people and agents)
 * `GET /api/w/<ws>/brain/knowledge/about?entity=type:key&depth=&as_of=&known_at=&predicate=` (MCP `knowledge_about`)
 * `GET /api/w/<ws>/brain/knowledge/search?q=&type=` (MCP `knowledge_search`)
 * `GET /api/w/<ws>/brain/knowledge/counts` (MCP `knowledge_counts`)
+* `GET /api/w/<ws>/brain/knowledge/health` (MCP `knowledge_health`)
+* `GET /api/w/<ws>/brain/knowledge/proposals?state=` and `POST .../proposals/<id> {decision}` (MCP
+  `knowledge_proposals`, `decide_knowledge_proposal`)
+
+The graph serves dedicated Brain runs and questions someone asks; it is not put into ordinary sessions.
 
 ## Writing it beyond projection
 
@@ -102,8 +147,6 @@ than 3 hops or graph algorithms (centrality, communities over people and agents)
 
 ## What comes next
 
-1. **Agents read it in turns**, behind the same randomised on/off gate as playbook delivery: measured before it is
-   injected by default.
-2. **Consolidation.** A periodic pass proposes merges (entity resolution) and flags contradictions (a problem fixed
-   that recurs; two facts that cannot both hold); a person confirms a merge. Calibration per predicate from audits.
-3. **More origins.** Session-to-project links, task and PR records, meetings, as each gets a rule for who reads it.
+1. **Calibration per predicate** from audits, and a per-fact audit of what learners state, once finding-level audits
+   have enough labels to show where stated facts go wrong.
+2. **More origins.** Session-to-project links, task and PR records, meetings, as each gets a rule for who reads it.

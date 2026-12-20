@@ -791,6 +791,10 @@ class KnowledgeAssertion(models.Model):
 
     ACTIVE, WITHDRAWN, STALE = "active", "withdrawn", "stale"
     UNVERIFIED, CONFIRMED, REFUTED = "unverified", "confirmed", "refuted"
+    #: How it was made, in HCP's `declarationType` words: a person or agent said it of itself, a model concluded it, a
+    #: record or a person other than its subject asserted it.
+    DECLARED, INFERRED, ATTESTED = "declared", "inferred", "attested"
+    BASES = (DECLARED, INFERRED, ATTESTED)
 
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
     namespace = models.CharField(max_length=80, default="canopy", db_default="canopy")
@@ -803,6 +807,7 @@ class KnowledgeAssertion(models.Model):
     #: A person's or an audit's verdict on it (`knowledge.project`: a finding accepted or done is confirmed, dismissed
     #: refuted; an audit label later).
     verification = models.CharField(max_length=12, default=UNVERIFIED, db_default=UNVERIFIED)
+    basis = models.CharField(max_length=10, default=INFERRED, db_default=INFERRED)
     state = models.CharField(max_length=12, default=ACTIVE, db_default=ACTIVE)
     valid_from = models.DateTimeField()
     valid_to = models.DateTimeField(null=True, blank=True)
@@ -826,9 +831,10 @@ class KnowledgeAssertion(models.Model):
 
 class KnowledgeEvidence(models.Model):
     """Why canopy believes an assertion, and so who may read it: a Brain output (read by `outputs.visible_to`), a
-    project's record (read by whoever may read the project), or a workspace's record (its members). Exactly one."""
+    project's record (read by whoever may read the project), a workspace's record (its members), or one version of a
+    person's HCP entry (read only by that person: narrower than HCP's own grants). Exactly one."""
 
-    OUTPUT, PROJECT, WORKSPACE = "output", "project", "workspace"
+    OUTPUT, PROJECT, WORKSPACE, HCP_ENTRY = "output", "project", "workspace", "hcp_entry"
 
     assertion = models.ForeignKey(KnowledgeAssertion, on_delete=models.CASCADE, related_name="evidence")
     kind = models.CharField(max_length=12)
@@ -837,20 +843,51 @@ class KnowledgeEvidence(models.Model):
                                 related_name="+")
     record_workspace = models.ForeignKey("workspaces.Workspace", null=True, blank=True, on_delete=models.CASCADE,
                                          related_name="+")
+    hcp_entry = models.ForeignKey("contacts.PersonFact", null=True, blank=True, on_delete=models.CASCADE,
+                                  related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints = [
             models.CheckConstraint(
                 condition=(models.Q(kind="output", output__isnull=False, project__isnull=True,
-                                    record_workspace__isnull=True)
+                                    record_workspace__isnull=True, hcp_entry__isnull=True)
                            | models.Q(kind="project", project__isnull=False, output__isnull=True,
-                                      record_workspace__isnull=True)
+                                      record_workspace__isnull=True, hcp_entry__isnull=True)
                            | models.Q(kind="workspace", record_workspace__isnull=False, output__isnull=True,
-                                      project__isnull=True)),
+                                      project__isnull=True, hcp_entry__isnull=True)
+                           | models.Q(kind="hcp_entry", hcp_entry__isnull=False, output__isnull=True,
+                                      project__isnull=True, record_workspace__isnull=True)),
                 name="knowledge_evidence_names_one"),
-            models.UniqueConstraint(fields=["assertion", "kind", "output", "project", "record_workspace"],
+            models.UniqueConstraint(fields=["assertion", "kind", "output", "project", "record_workspace", "hcp_entry"],
                                     name="knowledge_evidence_one", nulls_distinct=False),
         ]
         indexes = [models.Index(fields=["output"], name="knowledge_evidence_by_output"),
                    models.Index(fields=["project"], name="knowledge_evidence_by_project")]
+
+
+class KnowledgeProposal(models.Model):
+    """Something the consolidation pass (`knowledge.consolidate`) thinks a person should decide, never acted on by itself:
+    two problems that look like one (`merge`), or two facts that cannot both hold (`contradiction`: a problem fixed that
+    came back; a lesson an agent took up whose problem came back). Deterministic, with its reasons as ids and scores; a
+    rejected one is never proposed again."""
+
+    MERGE, CONTRADICTION = "merge", "contradiction"
+    OPEN, ACCEPTED, REJECTED = "open", "accepted", "rejected"
+
+    kind = models.CharField(max_length=16)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
+    subject = models.ForeignKey(KnowledgeEntity, on_delete=models.CASCADE, related_name="+")
+    other = models.ForeignKey(KnowledgeEntity, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    #: Why, as closed words, ids and scores (`what`, `score`, `shared`): never a title.
+    reason = models.JSONField(default=dict, blank=True)
+    state = models.CharField(max_length=10, default=OPEN)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    decided_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["kind", "subject", "other"], name="knowledge_proposal_one",
+                                               nulls_distinct=False)]
+        indexes = [models.Index(fields=["workspace", "state"], name="knowledge_proposal_by_ws")]

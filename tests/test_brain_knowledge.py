@@ -204,3 +204,105 @@ def test_a_blind_audit_outranks_a_decision(w):
     kp.sync()
     assert set(KnowledgeAssertion.objects.filter(origin=f"output:{out.pk}", superseded_at__isnull=True)
                .values_list("verification", flat=True)) == {"refuted"}
+
+
+def test_facts_carry_their_basis_and_a_citation(w):
+    out = _finding(w, status="accepted", status_at=timezone.now())
+    p = AgentProject.objects.create(workspace=w["dimagi"], handle="kc", name="Kangaroo", agent=w["ada"], ext_id="P1",
+                                    owner_user=w["jj"], visibility=AgentProject.WORKSPACE)
+    p.member_agents.add(w["ada"])
+    kp.sync()
+    rows = KnowledgeAssertion.objects.filter(superseded_at__isnull=True)
+    basis = {(r.origin.split(":")[0], r.predicate): r.basis for r in rows}
+    assert basis[("output", "affects")] == "inferred"          # a learner concluded it
+    assert basis[("output", "status")] == "attested"           # a person decided it
+    assert basis[("project", "works_on")] == "attested"        # a record says it
+    data = _about(_client(w["jj"]), f"problem:output:{out.pk}").json()
+    assert all(f["cite"] == f"fact:{f['id']}" for f in data["facts"])
+    kp.learned(w["ada"], out)
+    assert KnowledgeAssertion.objects.get(predicate="learned", superseded_at__isnull=True).basis == "declared"
+
+
+def _hcp(w, who, project, **kw):
+    from apps.contacts.models import Person, PersonFact
+
+    person = Person.objects.filter(user=w[who]).first() or Person.objects.create(user=w[who])
+    return PersonFact.objects.create(person=person, kind="project", statement="I lead this", project=project, **kw)
+
+
+def test_a_person_s_own_hcp_entry_joins_the_graph_for_them_alone(w):
+    p = AgentProject.objects.create(workspace=w["dimagi"], handle="kc", name="Kangaroo", agent=w["ada"], ext_id="P1",
+                                    owner_user=w["jj"], visibility=AgentProject.WORKSPACE)
+    entry = _hcp(w, "pat", p)
+    kp.sync()
+    fact = KnowledgeAssertion.objects.get(origin=f"hcp:{entry.entry_id}", superseded_at__isnull=True)
+    assert (fact.predicate, fact.basis) == ("works_on", "declared")
+    assert "I lead this" not in str(list(KnowledgeAssertion.objects.values()))     # its words stay in HCP
+    assert "works_on" in _preds(_about(_client(w["pat"]), f"project:{p.pk}").json())   # pat, about pat
+    owner = _about(_client(w["jj"]), f"project:{p.pk}").json()                     # the owner reads the project...
+    assert not any(e["kind"] == "hcp_entry" for f in owner["facts"] for e in f["evidence"])  # ...not pat's entry
+    entry.retracted_at = timezone.now()                                             # gone at once, before a sync
+    entry.save(update_fields=["retracted_at"])
+    after = _about(_client(w["pat"]), f"project:{p.pk}").json()                   # the project's record, no entry
+    assert not any(e["kind"] == "hcp_entry" for f in after["facts"] for e in f["evidence"])
+    kp.sync()
+    assert not KnowledgeAssertion.objects.filter(origin=f"hcp:{entry.entry_id}", superseded_at__isnull=True).exists()
+
+
+def test_a_personal_project_entry_or_a_contradicted_one_is_not_joined(w):
+    mine = AgentProject.objects.create(workspace=w["dimagi"], handle="me", name="Mine", agent=w["ada"], ext_id="P2",
+                                       owner_user=w["pat"], visibility=AgentProject.PERSONAL)
+    shared = AgentProject.objects.create(workspace=w["dimagi"], handle="kc", name="Kangaroo", agent=w["ada"],
+                                         ext_id="P1", owner_user=w["jj"], visibility=AgentProject.WORKSPACE)
+    _hcp(w, "pat", mine)
+    _hcp(w, "pat", shared, status="conflicted")
+    kp.sync()
+    assert not KnowledgeAssertion.objects.filter(origin__startswith="hcp:").exists()
+
+
+def test_consolidation_proposes_a_duplicate_and_accepting_merges_it(w):
+    from apps.brain.knowledge import consolidate
+    from apps.brain.models import KnowledgeProposal
+
+    old = _finding(w, title="Version bumps collide when two canopy PRs merge", key="a")
+    new = _finding(w, title="Two canopy PRs merging collide on version bumps", key="b")
+    _finding(w, title="Runner credentials expire overnight", key="c")
+    kp.sync()
+    assert consolidate.run() == {"merge": 1, "contradiction": 0}
+    assert consolidate.run() == {"merge": 0, "contradiction": 0}       # once
+    prop = KnowledgeProposal.objects.get()
+    assert TITLE not in str(prop.reason) and prop.reason["what"] == "same_problem"
+    listed = _client(w["pat"]).get("/api/w/dimagi/brain/knowledge/proposals").json()["proposals"]
+    assert listed == []                                                 # not pat's to see
+    jj = _client(w["jj"])
+    [shown] = jj.get("/api/w/dimagi/brain/knowledge/proposals").json()["proposals"]
+    assert shown["subject"]["name"] == new.title
+    r = jj.post(f"/api/w/dimagi/brain/knowledge/proposals/{prop.pk}", {"decision": "accept"},
+                content_type="application/json")
+    assert r.status_code == 200, r.content
+    new.refresh_from_db()
+    assert (new.status, new.merged_into_id) == ("duplicate", old.pk)
+    again = jj.post(f"/api/w/dimagi/brain/knowledge/proposals/{prop.pk}", {"decision": "reject"},
+                    content_type="application/json")
+    assert again.status_code in (404, 409)
+
+
+def test_a_fix_that_did_not_hold_is_a_contradiction_to_decide(w):
+    from apps.brain.knowledge import consolidate
+    from apps.brain.models import KnowledgeProposal
+
+    fixed_at = timezone.now() - dt.timedelta(days=5)
+    root = _finding(w, key="a", status="done", status_at=fixed_at)
+    _finding(w, key="b", title="It came back", recurs_of=root)
+    kp.sync()
+    assert consolidate.run()["contradiction"] == 1
+    prop = KnowledgeProposal.objects.get(kind="contradiction")
+    assert prop.reason["what"] == "fix_did_not_hold"
+    r = _client(w["jj"]).post(f"/api/w/dimagi/brain/knowledge/proposals/{prop.pk}", {"decision": "accept"},
+                              content_type="application/json")
+    assert r.status_code == 200, r.content
+    root.refresh_from_db()
+    assert root.status == "accepted"                                    # to be worked again
+    health = _client(w["jj"]).get("/api/w/dimagi/brain/knowledge/health").json()
+    assert health["proposals_decided"] == {"accepted": 1}
+    assert health["by_origin"]["output"] > 0 and 0 <= health["unverified_share"] <= 1

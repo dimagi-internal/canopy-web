@@ -24039,6 +24039,73 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/knowledge/health": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * How healthy the knowledge you may see is: basis, verification, origins, open proposals
+         * @description The graph's own health, over what you may see here and below: how its facts were made (`by_basis`), how many a
+         *     person or a blind audit has checked (`by_verification`, `unverified_share`), where they come from (`by_origin`),
+         *     how many findings state what they touch, and the consolidation proposals waiting and decided.
+         */
+        readonly get: operations["knowledge_health"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/knowledge/proposals": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * What the consolidation pass asks a person to decide: likely duplicates and contradictions
+         * @description Likely duplicate findings (`merge`) and facts that cannot both hold (`contradiction`: a fix or a lesson that did
+         *     not hold), each with its reason as ids and scores. `state` open (default), accepted, rejected or all. Decide one
+         *     with `decide_knowledge_proposal`.
+         */
+        readonly get: operations["knowledge_proposals"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/knowledge/proposals/{proposal_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Decide a consolidation proposal: merge the duplicate, or agree a fix did not hold
+         * @description Accept or reject one proposal (`knowledge_proposals`). A merge accepted folds the newer finding into the older,
+         *     exactly as `merge_outputs`; a contradiction accepted sets the finding that was marked done back to accepted, so it
+         *     is worked again. Rejected, it stays as it is. Either way it is recorded and never proposed again. Yours only if you
+         *     may set the status of every finding it names (`set_output_status`).
+         */
+        readonly post: operations["decide_knowledge_proposal"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/learning-reads": {
         readonly parameters: {
             readonly query?: never;
@@ -66399,7 +66466,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            readonly kind: "output" | "project" | "workspace";
+            readonly kind: "output" | "project" | "workspace" | "hcp_entry";
             /** Ref */
             readonly ref: string;
         };
@@ -66441,6 +66508,19 @@ export interface components {
             readonly superseded_at?: string | null;
             /** Evidence */
             readonly evidence: readonly components["schemas"]["KnowledgeEvidenceOut"][];
+            /**
+             * Basis
+             * @description How it was made, in HCP's words: declared by its subject, inferred by a model, attested by a record or someone other than its subject
+             * @default inferred
+             * @enum {string}
+             */
+            readonly basis: "declared" | "inferred" | "attested";
+            /**
+             * Cite
+             * @description How an answer names this fact (`fact:<id>`), so a reader can check it
+             * @default
+             */
+            readonly cite: string;
         };
         /** KnowledgeSearchOut */
         readonly KnowledgeSearchOut: {
@@ -66457,6 +66537,18 @@ export interface components {
             };
             /** By Subject Type */
             readonly by_subject_type: {
+                readonly [key: string]: number;
+            };
+            /** By Basis */
+            readonly by_basis?: {
+                readonly [key: string]: number;
+            };
+            /** By Verification */
+            readonly by_verification?: {
+                readonly [key: string]: number;
+            };
+            /** By Origin */
+            readonly by_origin?: {
                 readonly [key: string]: number;
             };
         };
@@ -66484,6 +66576,94 @@ export interface components {
              * @default true
              */
             readonly taken: boolean;
+        };
+        /** KnowledgeHealthOut */
+        readonly KnowledgeHealthOut: {
+            /**
+             * Facts
+             * @description Current facts you may see here and below
+             */
+            readonly facts: number;
+            /**
+             * Unverified Share
+             * @description Of them, the share neither a person nor a blind audit has confirmed or refuted
+             */
+            readonly unverified_share: number | null;
+            /** By Basis */
+            readonly by_basis: {
+                readonly [key: string]: number;
+            };
+            /** By Verification */
+            readonly by_verification: {
+                readonly [key: string]: number;
+            };
+            /**
+             * By Origin
+             * @description By where they come from: output, project, hcp, learned
+             */
+            readonly by_origin: {
+                readonly [key: string]: number;
+            };
+            /**
+             * Learner Stated
+             * @description Findings whose learner stated what they touch (`body.facts`); checked by the finding's own blind audit
+             */
+            readonly learner_stated: number;
+            /**
+             * Proposals Open
+             * @description Open consolidation proposals you may see, by kind
+             */
+            readonly proposals_open: {
+                readonly [key: string]: number;
+            };
+            /**
+             * Proposals Decided
+             * @description Decided ones you may see, by state
+             */
+            readonly proposals_decided: {
+                readonly [key: string]: number;
+            };
+        };
+        /** KnowledgeProposalOut */
+        readonly KnowledgeProposalOut: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "merge" | "contradiction";
+            /** Workspace */
+            readonly workspace: string;
+            readonly subject: components["schemas"]["KnowledgeEntityOut"];
+            readonly other?: components["schemas"]["KnowledgeEntityOut"] | null;
+            /** Reason */
+            readonly reason: {
+                readonly [key: string]: unknown;
+            };
+            /** State */
+            readonly state: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Decided At */
+            readonly decided_at?: string | null;
+        };
+        /** KnowledgeProposalsOut */
+        readonly KnowledgeProposalsOut: {
+            /** Proposals */
+            readonly proposals: readonly components["schemas"]["KnowledgeProposalOut"][];
+        };
+        /** KnowledgeDecideIn */
+        readonly KnowledgeDecideIn: {
+            /**
+             * Decision
+             * @description merge: accept folds the newer finding into the older (as `merge_outputs`). contradiction: accept agrees the fix or lesson did not hold and sets the fixed finding back to accepted; reject keeps it done. Either way it is never proposed again.
+             * @enum {string}
+             */
+            readonly decision: "accept" | "reject";
         };
         /** LearningReadsIn */
         readonly LearningReadsIn: {
@@ -99587,6 +99767,146 @@ export interface operations {
             };
             /** @description Not Found */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly knowledge_health: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["KnowledgeHealthOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly knowledge_proposals: {
+        readonly parameters: {
+            readonly query?: {
+                readonly state?: string;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["KnowledgeProposalsOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly decide_knowledge_proposal: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly proposal_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["KnowledgeDecideIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["KnowledgeProposalOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
