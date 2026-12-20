@@ -49,17 +49,20 @@ export const endorsableOf = (t: Target): Endorsable =>
   ({ kind: t.kind, target: t.kind === 'device' ? t.ecdhJkt : t.target, publicJwk: t.publicJwk,
      ...(t.rsa ? { rsa: { publicJwk: t.rsa.publicJwk, kid: t.rsa.kid } } : {}) })
 
-/** Sign and store; never throws (a grant must not fail on its receipt). */
-export async function endorseQuietly(slug: string, agentId: string, me: Unlocked, readers: Endorsable[]): Promise<number> {
+/** Sign and store; never throws (a grant must not fail on its receipt). `workspace`: the
+ *  agent's own, so a page of another organisation reaches it. */
+export async function endorseQuietly(slug: string, agentId: string, me: Unlocked, readers: Endorsable[],
+                                     workspace?: string): Promise<number> {
   try {
-    return await endorseReaders(slug, agentId, me, readers)
+    return await endorseReaders(slug, agentId, me, readers, workspace)
   } catch {
     return 0
   }
 }
 
 /** Vouch, with my own key, that each of `readers` may read the agent. */
-export async function endorseReaders(slug: string, agentId: string, me: Unlocked, readers: Endorsable[]): Promise<number> {
+export async function endorseReaders(slug: string, agentId: string, me: Unlocked, readers: Endorsable[],
+                                     workspace?: string): Promise<number> {
   if (!me.scalar) throw new Error('Unlock your vault key again to confirm who can read this agent.')
   const seen = new Set<string>()
   const items = []
@@ -70,7 +73,7 @@ export async function endorseReaders(slug: string, agentId: string, me: Unlocked
     // A machine's RSA key is vouched for here; a person's is theirs through their own binding.
     if (r.rsa && r.kind === 'device') items.push(await endorseRsa(me, agentId, 'device', r.rsa.kid, r.rsa.kid))
   }
-  return items.length ? (await addZkEndorsements(slug, items)).stored : 0
+  return items.length ? (await addZkEndorsements(slug, items, workspace)).stored : 0
 }
 
 /** An endorsement v3 (zk-v3 §7) of a reader's RSA key: signed rsa-pss-4096 with my own RSA key

@@ -2,7 +2,7 @@
 // and replays the ORIGINAL request — body included — exactly once.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import createClient from 'openapi-fetch'
-import { requestStepUp, setStepUpHandler, stepUpFromBody, stepUpMiddleware, withStepUp } from './stepUp'
+import { holdStepUpPrompts, requestStepUp, setStepUpHandler, stepUpFromBody, stepUpMiddleware, withStepUp } from './stepUp'
 import { base64urlToBuffer, bufferToBase64url, toRequestOptions } from './webauthn'
 
 const refusal = () =>
@@ -124,5 +124,20 @@ describe('webauthn helpers', () => {
     expect(opts.rpId).toBe('canopy.dimagi.com')
     expect(Array.from(new Uint8Array(opts.allowCredentials![0].id as ArrayBuffer))).toEqual([9])
     expect(opts.allowCredentials![0].transports).toEqual(['internal'])
+  })
+})
+
+describe('holdStepUpPrompts', () => {
+  it('hands a refusal back unprompted while held, and prompts again once released', async () => {
+    const handler = vi.fn(async () => undefined)
+    setStepUpHandler(handler)
+    const release = holdStepUpPrompts()
+    expect((await withStepUp(async () => refusal())).status).toBe(403)
+    expect(handler).not.toHaveBeenCalled()
+    release()
+    release() // a second release changes nothing
+    let n = 0
+    expect((await withStepUp(async () => (n++ ? ok({}) : refusal()))).status).toBe(200)
+    expect(handler).toHaveBeenCalledTimes(1)
   })
 })

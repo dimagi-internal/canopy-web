@@ -13,6 +13,9 @@ const ops = vi.hoisted(() => ({
   targetOf: (t: { blocked?: string }) => (t.blocked ? null : t),
 }))
 vi.mock('@/vault/operations', () => ops)
+vi.mock('@/api/passkeys', () => ({
+  getStepUpStatus: vi.fn(async () => ({ active: true, until: new Date(Date.now() + 290_000).toISOString(), has_passkey: true })),
+}))
 
 const { VaultGrantsPanel } = await import('./VaultGrantsPanel')
 const { renderApp } = await import('@/testing/render')
@@ -45,6 +48,33 @@ describe('VaultGrantsPanel', () => {
     expect(screen.getByTestId('vault-grants-blocked-neo').textContent).toMatch(/You hold no copy/)
     expect(ops.unlockVaultKey).toHaveBeenCalledTimes(1)
     expect(ops.grantPending.mock.calls.map((c) => (c as unknown[])[0])).toEqual(['budgy', 'rivet'])
+  })
+
+  it('shows the vault it is granting now, and retries just the ones that failed', async () => {
+    const row = (name: string) => ({ kind: 'agent', vault_id: `v-${name}`, workspace: 'connect', agent: name, name, kv: 1,
+      can_grant: true, reason: '', granters: [], pending: [{ ...fleetBox, target: `dk-${name}` }] })
+    api.getMyVaultGrants.mockResolvedValue({ vaults: [row('budgy'), row('neo'), row('rivet')] })
+    let answer: (v: unknown) => void = () => {}
+    ops.grantPending.mockImplementation(async (slug: string) => {
+      if (slug === 'neo') return new Promise((r) => { answer = r as (v: unknown) => void })
+      if (slug === 'rivet') throw new Error('Could not grant access')
+      return { pending: [] }
+    })
+    renderApp(<VaultGrantsPanel />)
+    fireEvent.click(await screen.findByTestId('vault-grants-run'))
+    expect((await screen.findByTestId('vault-grants-working-neo')).textContent).toBe('Granting now…')
+    expect(screen.getByTestId('vault-grants-run').textContent).toBe('Granting neo (2 of 3)…')
+    expect(screen.getByTestId('vault-grants-granted-budgy')).toBeTruthy()
+    answer({ pending: [] })
+    expect((await screen.findByTestId('vault-grants-failed-rivet')).textContent).toBe('Not granted: Could not grant access')
+    expect(screen.getByTestId('vault-grants-retry').textContent).toBe('Retry the one that failed')
+    ops.grantPending.mockClear()
+    ops.grantPending.mockImplementation(async () => ({ pending: [] }))
+    fireEvent.click(screen.getByTestId('vault-grants-retry'))
+    expect(await screen.findByTestId('vault-grants-granted-rivet')).toBeTruthy()
+    expect(ops.grantPending.mock.calls.map((c) => (c as unknown[])[0])).toEqual(['rivet'])
+    expect(screen.getByTestId('vault-grants-granted-budgy')).toBeTruthy()
+    expect(screen.getByTestId('vault-grants-summary').textContent).toBe('Every vault you could grant is granted.')
   })
 
   it('says so when nobody is waiting', async () => {

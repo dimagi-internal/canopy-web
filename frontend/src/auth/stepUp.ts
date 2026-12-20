@@ -36,6 +36,26 @@ export type StepUpHandler = (req: StepUpRequest) => Promise<void>
 
 let handler: StepUpHandler | null = null
 let pending: Promise<void> | null = null
+let held = 0
+
+/**
+ * While held, a `step_up_required` refusal is handed to its caller as is: nothing prompts.
+ * For a run that asked for the step-up up front (Grant every pending): a prompt in the
+ * middle of it would wait, unseen, for a click, and block every vault after it. Returns
+ * the release; holds nest.
+ */
+export function holdStepUpPrompts(): () => void {
+  held++
+  let released = false
+  return () => {
+    if (!released) {
+      released = true
+      held--
+    }
+  }
+}
+
+const prompting = () => handler !== null && held === 0
 
 export function setStepUpHandler(next: StepUpHandler | null): void {
   handler = next
@@ -83,7 +103,7 @@ const SAFE = new Set(['GET', 'HEAD', 'OPTIONS'])
 export async function withStepUp(thunk: () => Promise<Response>): Promise<Response> {
   const first = await thunk()
   const ask = await stepUpFromResponse(first)
-  if (!ask || !handler) return first
+  if (!ask || !prompting()) return first
   try {
     await requestStepUp(ask)
   } catch {
@@ -105,7 +125,7 @@ export function stepUpMiddleware(): Middleware {
     async onResponse({ response, id }) {
       const copy = copies.get(id)
       copies.delete(id)
-      if (!copy || !handler) return undefined
+      if (!copy || !prompting()) return undefined
       const ask = await stepUpFromResponse(response)
       if (!ask) return undefined
       try {
