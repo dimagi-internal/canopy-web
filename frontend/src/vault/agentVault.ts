@@ -35,6 +35,7 @@ import { hasRecoveryCode } from './userKeySetup'
 
 import { type Endorsable, endorsableOf, selfReader } from './endorsements'
 import { carryRecord, recordGranted, selfTarget, withMyCharters } from './agentKeyOps'
+import { addPeople } from './record'
 
 import { endorseQuietly } from './endorsements'
 
@@ -178,7 +179,7 @@ export interface PreparedZk {
 }
 
 export async function prepareTurnOnZk(slug: string, storedNames: string[], unlock?: Unlock,
-                                      opts: { personRecovery?: boolean; onlyMe?: boolean } = {}): Promise<PreparedZk> {
+                                      opts: { personRecovery?: boolean } = {}): Promise<PreparedZk> {
   const ks = await getKeyset()
   if (!ks.exists || !ks.public_jwk) throw new Error('Set up your vault key first (Settings → Security).')
   // An agent born zero-knowledge (kv 0) has only sealed values and no vault
@@ -198,10 +199,10 @@ export async function prepareTurnOnZk(slug: string, storedNames: string[], unloc
     values.push({ name, value_zk: await encryptValue(vk, state.agent_id, name, kv, plain) })
   }
   const wraps: ZkWrapIn[] = [await wrapTo(vk, state.agent_id, kv, ownTarget(ks))]
-  // `onlyMe`: the key goes to me alone, and I vouch for no one: nobody waiting was looked at here.
-  // Who else may have it is then decided as it always is (a person's confirm, a fleet charter in
-  // the record I start, its keepers).
-  const pending = opts.onlyMe ? [] : state.pending
+  // Everyone who reads the kv-0 values reads the new key too: at kv 0 `pending` is every eligible
+  // reader, the set each sealed value went to (`writeTargetsOf`), checked by canopy-web as Grant
+  // pending's targets are. So making the key locks nobody out and leaves nobody waiting.
+  const pending = state.pending
   for (const p of pending) {
     const t = targetOf(p)
     if (t && !(t.kind === 'member' && t.target === ks.user_id)) wraps.push(await wrapTo(vk, state.agent_id, kv, t))
@@ -214,9 +215,14 @@ export async function prepareTurnOnZk(slug: string, storedNames: string[], unloc
     const out = await enableZk(slug, { kv, wraps, values })
     const signer = me ?? (opts.personRecovery && unlock ? await unlock().catch(() => null) : null)
     if (signer) await endorseQuietly(slug, state.agent_id, signer, readers)
-    // The vault's first key: start its keepers' record with me, who made it.
-    if (signer) await carryRecord(state, null, vk, signer, (b) => putAgentZkPins(slug, b), () => getZkState(slug),
-      new Set(), withMyCharters(signer, { agent: slug }))
+    // The vault's first key: start its keepers' record with me, who made it, everyone it went to
+    // (as Grant pending records them) and my fleet charters.
+    if (signer) {
+      const people = addPeople([selfTarget(signer), ...pending])
+      const charters = withMyCharters(signer, { agent: slug })
+      await carryRecord(state, null, vk, signer, (b) => putAgentZkPins(slug, b), () => getZkState(slug),
+        new Set(), async (body) => { await people(body); await charters(body) })
+    }
     return out
   }
   // The person's one recovery code covers this agent (their member wrap opens
