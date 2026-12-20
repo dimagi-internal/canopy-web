@@ -8154,7 +8154,9 @@ export interface paths {
          *     agent's resolve accepts, and current agent admins with a vault key, that
          *     hold no wrap at the current `kv` — each with the public key to wrap to.
          *     `wraps` are public data. `?values=true` adds the `zk1:` ciphertexts (what
-         *     rotate and turn-off need), and records a read of each.
+         *     rotate and turn-off need), and records a read of each. With `sealed_only=true`
+         *     it adds only the values sealed to recipients (`zks1`/`zks2`/`zks3`: what a settle
+         *     re-encrypts), and records a read of those alone.
          */
         readonly get: operations["get_agent_zk_state"];
         readonly put?: never;
@@ -79290,6 +79292,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly values?: boolean;
+                readonly sealed_only?: boolean;
             };
             readonly header?: never;
             readonly path: {

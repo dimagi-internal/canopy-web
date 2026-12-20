@@ -661,6 +661,16 @@ def test_state_values_are_ciphertext_and_read_logged(fleet):
     assert set(AgentCredentialRead.objects.filter(via="zk-state").values_list("name", flat=True)) == set(PLAIN)
 
 
+def test_a_settle_reads_only_the_sealed_values(fleet):
+    # Settling re-encrypts what canopy-web sealed to recipients; the other values are not
+    # sent to it, and no read of them is recorded.
+    assert _enable(fleet).status_code == 200
+    AgentCredential.objects.filter(agent=fleet.agent, name="kindora").update(value_zk="zks1:sealed")
+    body = fleet.client.get(f"{ZK}?values=true&sealed_only=true").json()
+    assert body["values"] == {"kindora": "zks1:sealed"}
+    assert list(AgentCredentialRead.objects.filter(via="zk-state").values_list("name", flat=True)) == ["kindora"]
+
+
 # ---- rotate ------------------------------------------------------------------------------------
 
 def _rotate(f, wraps, values=None, new_kv=2, vk=None):
@@ -2814,3 +2824,31 @@ def test_the_page_address_is_personal_and_on_the_public_base_url(settings):
 
     settings.CANOPY_PUBLIC_BASE_URL = "https://labs.example.org/canopy/"
     assert grant_waits.grants_url() == "https://labs.example.org/canopy/settings/vault-grants"
+
+
+
+def _more_agents(f, n: int) -> None:
+    """`n` more agents of the same workspace and runner, each with a key I hold a copy of
+    and the same machine waiting."""
+    for i in range(n):
+        a = Agent.objects.create(slug=f"extra-{i}", name=f"Extra {i}", workspace=f.ws, owner=f.user,
+                                 runtime_secrets=[])
+        editors_run(a)
+        RunnerAssignment.objects.create(agent=a, runner=f.runner, rank=0)
+        Agent.objects.filter(pk=a.pk).update(zk_kv=1)
+        AgentVaultWrap.objects.create(agent=a, kv=1, kind="member", user=f.user, wrap=member_wrap(f)["wrap"])
+
+
+def test_the_list_reads_the_same_whatever_the_number_of_vaults(fleet):
+    # A person who manages many vaults is shown them all in a fixed number of reads: each
+    # vault's members, pending targets and key holders were read one vault at a time.
+    assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
+    with CaptureQueriesContext(connection) as one:
+        assert set(_rows(fleet.client)) == {"eva"}
+    _more_agents(fleet, 6)
+    with CaptureQueriesContext(connection) as seven:
+        rows = _rows(fleet.client)
+    assert sorted(rows) == ["eva"] + [f"extra-{i}" for i in range(6)]
+    assert all(r["can_grant"] and [p["target"] for p in r["pending"]] == [str(fleet.device.pk)]
+               for r in rows.values())
+    assert len(seven.captured_queries) <= len(one.captured_queries) + 1

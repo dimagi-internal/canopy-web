@@ -58,17 +58,24 @@ def _zk_state(agent, *, include_values: bool = False) -> ZkStateOut:
                       pins=vault_keeper.pins_of(vault_members.vault_for_agent(agent)))
 
 
+#: A value sealed to recipients rather than under the vault key: what a settle re-encrypts.
+SEALED_PREFIXES = ("zks1:", "zks2:", "zks3:")
+
+
 @router.get("/{slug}/vault/zk", response=ZkStateOut,
             summary="Zero-knowledge state: kv, wraps, and who still needs one")
 # zero-knowledge vault (apps/agents/credentials/zk.py): browser writes need a passkey step-up
 # wraps are public; ?values= ciphertext, read-logged
 @gate("agent-admin", step_up="zk1: ciphertext only, which canopy-web cannot open")
-def get_agent_zk_state(request: HttpRequest, slug: str, values: bool = False) -> ZkStateOut:
+def get_agent_zk_state(request: HttpRequest, slug: str, values: bool = False,
+                       sealed_only: bool = False) -> ZkStateOut:
     """`pending` lists active device keys (with an ECDH key) on runners this
     agent's resolve accepts, and current agent admins with a vault key, that
     hold no wrap at the current `kv` — each with the public key to wrap to.
     `wraps` are public data. `?values=true` adds the `zk1:` ciphertexts (what
-    rotate and turn-off need), and records a read of each."""
+    rotate and turn-off need), and records a read of each. With `sealed_only=true`
+    it adds only the values sealed to recipients (`zks1`/`zks2`/`zks3`: what a settle
+    re-encrypts), and records a read of those alone."""
     agent = agent_for_admin(request, slug)
     if values and request.user.pk not in vault_members.agent_member_ids(agent):
         # An agent admin who is not a member of its vault (the link was removed)
@@ -77,6 +84,8 @@ def get_agent_zk_state(request: HttpRequest, slug: str, values: bool = False) ->
                            detail=f"You are not a member of {agent.slug}'s vault; a manager of the vault must add you.",
                            members={"error": "not_a_vault_member"})
     out = _zk_state(agent, include_values=values)
+    if values and sealed_only and out.values:
+        out.values = {name: v for name, v in out.values.items() if v.startswith(SEALED_PREFIXES)}
     if values and out.values:
         services.record_credential_reads(agent, list(out.values), user=request.user, via="zk-state")
     return out

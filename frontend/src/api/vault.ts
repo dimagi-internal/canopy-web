@@ -50,9 +50,13 @@ export async function addRsaKey(body: { public_jwk: Record<string, unknown>; bin
 
 /** `workspace`: pin the read to the agent's own workspace, for a page of another
  *  organisation (a fleet's page under /w/dimagi writing into a marshellis agent's vault). */
-export async function getZkState(slug: string, values = false, workspace?: string): Promise<ZkStateOut> {
+/** `sealedOnly` (with `values`): only the values sealed to recipients, what a settle
+ *  re-encrypts; canopy-web records a read of those alone. */
+export async function getZkState(slug: string, values = false, workspace?: string,
+                                 sealedOnly = false): Promise<ZkStateOut> {
+  const query = sealedOnly ? { values, sealed_only: true } : { values }
   return need<ZkStateOut>(
-    await apiV2.GET('/api/agents/{slug}/vault/zk', { params: { path: { slug }, query: { values } }, ...pinTo(workspace) }),
+    await apiV2.GET('/api/agents/{slug}/vault/zk', { params: { path: { slug }, query }, ...pinTo(workspace) }),
     'Could not load the zero-knowledge state',
   )
 }
@@ -66,13 +70,13 @@ export async function enableZk(slug: string, body: { kv: number; wraps: ZkWrapIn
     'Could not turn on zero-knowledge')
 }
 
-export async function putZkValues(slug: string, body: { kv: number; values: Value[] }) {
-  return need<{ kv: number; names: string[] }>(await apiV2.PUT('/api/agents/{slug}/vault/zk/values', { params: { path: { slug } }, body }),
+export async function putZkValues(slug: string, body: { kv: number; values: Value[] }, workspace?: string) {
+  return need<{ kv: number; names: string[] }>(await apiV2.PUT('/api/agents/{slug}/vault/zk/values', { params: { path: { slug } }, body, ...pinTo(workspace) }),
     'Could not save the value')
 }
 
-export async function addZkWraps(slug: string, body: { kv: number; wraps: ZkWrapIn[] }): Promise<ZkStateOut> {
-  return need<ZkStateOut>(await apiV2.POST('/api/agents/{slug}/vault/zk/wraps', { params: { path: { slug } }, body: body as never }),
+export async function addZkWraps(slug: string, body: { kv: number; wraps: ZkWrapIn[] }, workspace?: string): Promise<ZkStateOut> {
+  return need<ZkStateOut>(await apiV2.POST('/api/agents/{slug}/vault/zk/wraps', { params: { path: { slug } }, body: body as never, ...pinTo(workspace) }),
     'Could not grant access')
 }
 
@@ -110,9 +114,10 @@ export async function getZkRecipients(slug: string, secretRequest?: string): Pro
   'Could not load who can read this agent')
 }
 
-export async function addZkEndorsements(slug: string, endorsements: ZkEndorsementIn[]): Promise<{ stored: number }> {
+export async function addZkEndorsements(slug: string, endorsements: ZkEndorsementIn[],
+                                        workspace?: string): Promise<{ stored: number }> {
   return need<{ stored: number }>(await apiV2.POST('/api/agents/{slug}/vault/zk/endorsements', {
-    params: { path: { slug } }, body: { endorsements } }), 'Could not confirm who can read this agent')
+    params: { path: { slug } }, body: { endorsements }, ...pinTo(workspace) }), 'Could not confirm who can read this agent')
 }
 
 /** The agent's requests still waiting for an answer (admins only) — names and reasons, never a value. */
@@ -231,9 +236,9 @@ export async function addWorkspaceVaultMember(vaultId: string, email: string, ro
 // A workspace vault's zero-knowledge routes take the agent vault's shapes, with the
 // vault's binding id as `agent_id` — so the same operations drive either.
 
-export async function getWorkspaceVaultZk(vaultId: string, values = false): Promise<ZkStateOut> {
+export async function getWorkspaceVaultZk(vaultId: string, values = false, workspace?: string): Promise<ZkStateOut> {
   return need<ZkStateOut>(await apiV2.GET('/api/vaults/{vault_id}/zk', {
-    params: { path: { vault_id: vaultId }, query: { values } } }), 'Could not load the vault’s key state')
+    params: { path: { vault_id: vaultId }, query: { values } }, ...pinTo(workspace) }), 'Could not load the vault’s key state')
 }
 
 export async function enableWorkspaceVaultZk(vaultId: string, body: { kv: number; wraps: ZkWrapIn[]; values: Value[] }):
@@ -253,10 +258,10 @@ export async function putWorkspaceVaultValues(vaultId: string, body: { kv: numbe
     params: { path: { vault_id: vaultId } }, body: body as never }), 'Could not save the value')
 }
 
-export async function addWorkspaceVaultWraps(vaultId: string, body: { kv: number; wraps: ZkWrapIn[] }):
-    Promise<ZkStateOut> {
+export async function addWorkspaceVaultWraps(vaultId: string, body: { kv: number; wraps: ZkWrapIn[] },
+                                             workspace?: string): Promise<ZkStateOut> {
   return need<ZkStateOut>(await apiV2.POST('/api/vaults/{vault_id}/zk/wraps', {
-    params: { path: { vault_id: vaultId } }, body: body as never }), 'Could not grant the vault’s key')
+    params: { path: { vault_id: vaultId } }, body: body as never, ...pinTo(workspace) }), 'Could not grant the vault’s key')
 }
 
 /** MY copy of a workspace vault's key, and MY machines waiting for one (a member's view). */
@@ -295,9 +300,10 @@ export async function putAgentZkPins(slug: string, body: VaultKeeperPinsIn,
 }
 
 /** Store the keepers' record of a workspace vault (owner/admin, after a grant). */
-export async function putWorkspaceVaultPins(vaultId: string, body: VaultKeeperPinsIn): Promise<VaultKeeperPinsOut> {
+export async function putWorkspaceVaultPins(vaultId: string, body: VaultKeeperPinsIn,
+                                            workspace?: string): Promise<VaultKeeperPinsOut> {
   return need<VaultKeeperPinsOut>(await apiV2.PUT('/api/vaults/{vault_id}/zk/pins', {
-    params: { path: { vault_id: vaultId } }, body }), 'Could not record the granted keys')
+    params: { path: { vault_id: vaultId } }, body, ...pinTo(workspace) }), 'Could not record the granted keys')
 }
 
 // ---- an agent login's TEST vault key (apps/agents/credentials/login_test_key.py) -------------

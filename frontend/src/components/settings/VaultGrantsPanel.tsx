@@ -6,6 +6,7 @@ import { scopedPath, vaultHref, VAULT_GRANTS_PATH } from '@/lib/scopedLinks'
 import { unlockVaultKey } from '@/vault/operations'
 import { useUnlockPrompt } from '@/vault/UnlockPrompt'
 import {
+  freshStepUp,
   grantEveryPending,
   planOf,
   reasonText,
@@ -23,9 +24,10 @@ const KIND = { device: 'machine', member: 'person' } as const
 /**
  * Grant every pending copy (`/settings/vault-grants`): every vault you manage where a machine
  * or a person waits for a copy of its key, granted together with ONE unlock of your vault key.
- * Before the touch it says vault by vault who will be given a copy; after it, what each vault
- * got and which are still blocked, and why. Each vault is granted exactly as its own Grant
- * pending grants (`vault/grantEveryPending`).
+ * Before the touch it says vault by vault who will be given a copy; during the run, which
+ * vault it is granting now and each result as it arrives; after it, which are still blocked
+ * and why, and a retry of just the vaults that failed. Each vault is granted exactly as its
+ * own Grant pending grants (`vault/grantEveryPending`), and none can hold up the rest.
  */
 export function VaultGrantsPanel() {
   const unlocker = useUnlockPrompt()
@@ -33,28 +35,62 @@ export function VaultGrantsPanel() {
   const [failed, setFailed] = useState('')
   const [busy, setBusy] = useState(false)
   const [results, setResults] = useState<Record<string, VaultGrantResult>>({})
+  const [now, setNow] = useState<{ id: string; name: string; n: number; of: number } | null>(null)
+  const fetchPlans = useCallback(async () => (await getMyVaultGrants()).vaults.map(planOf), [])
   const load = useCallback(() => {
     setFailed('')
-    getMyVaultGrants()
-      .then((d) => setPlans(d.vaults.map(planOf)))
+    fetchPlans()
+      .then(setPlans)
       .catch((e) => { setPlans([]); setFailed(e instanceof Error ? e.message : 'Could not load the vaults waiting on you') })
-  }, [])
+  }, [fetchPlans])
   useEffect(load, [load])
 
   if (plans === null) return <p className="text-sm text-muted-foreground">Loading…</p>
   const grantable = plans.filter((p) => p.grantable.length)
   const done = Object.keys(results).length > 0
-  const run = async () => {
-    setBusy(true)
-    setResults({})
+  const go = async (todo: VaultPlan[], keep: Record<string, VaultGrantResult>) => {
+    setResults(keep)
     try {
-      await grantEveryPending(plans, () => unlockVaultKey(unlocker.prompt),
-        (r) => setResults((m) => ({ ...m, [r.vault.vault_id]: r })))
+      await grantEveryPending(todo, () => unlockVaultKey(unlocker.prompt), {
+        stepUp: () => freshStepUp(),
+        onStart: (v, i, total) => setNow({ id: v.vault_id, name: v.name, n: i + 1, of: total }),
+        onResult: (r) => setResults((m) => ({ ...m, [r.vault.vault_id]: r })),
+      })
     } finally {
+      setNow(null)
       setBusy(false)
     }
   }
-  const blocked = done ? Object.values(results).filter((r) => r.waiting.length) : []
+  const run = () => {
+    setBusy(true)
+    return go(plans, {})
+  }
+  const failedIds = done && !busy ? Object.values(results).filter((r) => r.failed).map((r) => r.vault.vault_id) : []
+  // Only the vaults that failed, read again first: what they wait for now is what is granted.
+  const retry = async () => {
+    setBusy(true)
+    let fresh: VaultPlan[]
+    try {
+      fresh = await fetchPlans()
+    } catch (e) {
+      setBusy(false)
+      setFailed(e instanceof Error ? e.message : 'Could not load the vaults waiting on you')
+      return
+    }
+    const ids = new Set(failedIds)
+    const keep = Object.fromEntries(Object.entries(results).filter(([id]) => !ids.has(id)))
+    setPlans(plans.map((p) => fresh.find((f) => f.vault.vault_id === p.vault.vault_id && ids.has(p.vault.vault_id)) ?? p))
+    const todo = fresh.filter((p) => ids.has(p.vault.vault_id))
+    // A failed vault no longer listed waits for nobody now.
+    for (const id of ids) {
+      if (!todo.some((p) => p.vault.vault_id === id)) {
+        const r = results[id]
+        keep[id] = { ...r, granted: [], waiting: [], why: '', failed: false }
+      }
+    }
+    await go(todo, keep)
+  }
+  const blocked = done && !busy ? Object.values(results).filter((r) => r.waiting.length) : []
 
   return (
     <section className="space-y-3" data-testid="vault-grants" id="vault-grants">
@@ -71,12 +107,16 @@ export function VaultGrantsPanel() {
           {plans.map((p) => {
             const v = p.vault
             const r = results[v.vault_id]
+            const working = now?.id === v.vault_id
             return (
               <li key={v.vault_id} className="space-y-1 px-3 py-2" data-testid={`vault-grants-${v.name}`}>
                 <p className="m-0">
                   <a href={vaultPage(v)} className="font-medium text-foreground hover:underline">{v.name}</a>
                   <span className="text-muted-foreground"> ({v.kind === 'agent' ? 'agent vault' : 'workspace vault'}, {v.workspace})</span>
                 </p>
+                {working && (
+                  <p className="m-0 text-foreground" data-testid={`vault-grants-working-${v.name}`}>Granting now…</p>
+                )}
                 {!r && p.grantable.length > 0 && (
                   <p className="m-0 text-foreground" data-testid={`vault-grants-plan-${v.name}`}>
                     Will give a copy to: {p.grantable.map((t) => `${targetLabel(t)} (${KIND[t.kind]})`).join(', ')}
@@ -96,7 +136,12 @@ export function VaultGrantsPanel() {
                     Granted: {r.granted.map(targetLabel).join(', ')}
                   </p>
                 )}
-                {r && r.waiting.length > 0 && (
+                {r && r.failed && (
+                  <p className="m-0 text-destructive" data-testid={`vault-grants-failed-${v.name}`}>
+                    Not granted: {r.why}
+                  </p>
+                )}
+                {r && !r.failed && r.waiting.length > 0 && (
                   <p className="m-0 text-warning" data-testid={`vault-grants-blocked-${v.name}`}>
                     Still waiting: {r.waiting.map(targetLabel).join(', ')}{r.why ? ` — ${r.why}` : ''}
                   </p>
@@ -112,9 +157,14 @@ export function VaultGrantsPanel() {
       {grantable.length > 0 && (
         <div className="flex flex-wrap items-center gap-3">
           <Button size="sm" disabled={busy} onClick={() => void run()} data-testid="vault-grants-run">
-            {busy ? 'Granting…'
+            {busy ? (now ? `Granting ${now.name} (${now.n} of ${now.of})…` : 'Granting…')
               : `Grant ${grantable.length === 1 ? 'it' : `all ${grantable.length} vaults`} (one passkey touch)`}
           </Button>
+          {failedIds.length > 0 && (
+            <Button size="sm" variant="outline" onClick={() => void retry()} data-testid="vault-grants-retry">
+              {`Retry ${failedIds.length === 1 ? 'the one that failed' : `the ${failedIds.length} that failed`}`}
+            </Button>
+          )}
           {done && !busy && (
             <Button size="sm" variant="outline" onClick={() => { setResults({}); load() }} data-testid="vault-grants-reload">
               Check again

@@ -136,9 +136,10 @@ export async function openStored(state: ZkStateOut, vk: Uint8Array | null, me: U
  * value minted again meanwhile is left for the next settle. Best effort —
  * returns how many it settled; never throws.
  */
-export async function settleSealed(slug: string, vk: Uint8Array, me: Unlocked): Promise<number> {
+export async function settleSealed(slug: string, vk: Uint8Array, me: Unlocked, workspace?: string): Promise<number> {
   try {
-    const state = await getZkState(slug, true)
+    // Only the sealed values: canopy-web records a read of each value it hands over.
+    const state = await getZkState(slug, true, workspace, true)
     if (state.kv === 0) return 0
     const values = []
     for (const [name, stored] of Object.entries(state.values ?? {})) {
@@ -152,7 +153,7 @@ export async function settleSealed(slug: string, vk: Uint8Array, me: Unlocked): 
       }
     }
     if (!values.length) return 0
-    await putZkValues(slug, { kv: state.kv, values })
+    await putZkValues(slug, { kv: state.kv, values }, workspace)
     return values.length
   } catch {
     // zk_value_changed (minted again meanwhile) or any hiccup: the next touch settles it
@@ -236,10 +237,11 @@ export async function prepareTurnOnZk(slug: string, storedNames: string[], unloc
 }
 
 /** Grant: unwrap VK with my keyset, wrap it for every pending target — or, with `only`,
- *  for those of them it picks (one person, on their confirm page). */
+ *  for those of them it picks (one person, on their confirm page). `workspace`: the agent's
+ *  own, so every read and write of the grant is pinned to it from a page of any organisation. */
 export async function grantPending(slug: string, unlock: Unlock,
-                                   only?: (t: ZkTargetOut) => boolean): Promise<ZkStateOut> {
-  const state = await getZkState(slug)
+                                   only?: (t: ZkTargetOut) => boolean, workspace?: string): Promise<ZkStateOut> {
+  const state = await getZkState(slug, false, workspace)
   const pending = only ? state.pending.filter(only) : state.pending
   const targets = pending.map(targetOf).filter((t): t is Target => t !== null)
   const sealed = state.sealed ?? []
@@ -249,12 +251,14 @@ export async function grantPending(slug: string, unlock: Unlock,
   let out = state
   if (targets.length) {
     const wraps = await Promise.all(targets.map((t) => wrapTo(vk, state.agent_id, state.kv, t)))
-    out = await addZkWraps(slug, { kv: state.kv, wraps })
-    await endorseQuietly(slug, state.agent_id, me, [selfReader(me.userId, me.publicJwk), ...targets.map(endorsableOf)])
-    await recordGranted(state, vk, [selfTarget(me), ...pending], (b) => putAgentZkPins(slug, b), () => getZkState(slug), me)
+    out = await addZkWraps(slug, { kv: state.kv, wraps }, workspace)
+    await endorseQuietly(slug, state.agent_id, me, [selfReader(me.userId, me.publicJwk), ...targets.map(endorsableOf)],
+                         workspace)
+    await recordGranted(state, vk, [selfTarget(me), ...pending], (b) => putAgentZkPins(slug, b, workspace),
+                        () => getZkState(slug, false, workspace), me)
   }
   // The same unlock settles what canopy-web sealed, so the newly granted can read it.
-  if (sealed.length && (await settleSealed(slug, vk, me))) out = await getZkState(slug)
+  if (sealed.length && (await settleSealed(slug, vk, me, workspace))) out = await getZkState(slug, false, workspace)
   return out
 }
 
