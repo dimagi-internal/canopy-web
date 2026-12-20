@@ -1,5 +1,6 @@
 """`RunnerCredentialSet` is `RunnerAccountList`: it holds no secrets, so its name should not
-say "credential" (docs/architecture/runner-credentials.md § Words on screen).
+say "credential" (docs/architecture/runner-credentials.md § A cloud runner's Claude credentials,
+its "Words on screen").
 
 A rename in Django's STATE only: the database keeps every table and column as it was
 (`harness_runnercredentialset`, `harness_runnercredentialset_vaults` and its
