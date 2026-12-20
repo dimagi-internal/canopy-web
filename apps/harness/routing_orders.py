@@ -573,6 +573,19 @@ def busy_session_ids():
                                rides_turn__isnull=True).values("chat_session_id")
 
 
+def agent_held_session_ids():
+    """Chat sessions an executing AGENT or PROJECT turn is running in.
+
+    Such a turn has no `chat_session` (one target only), but its runner records the
+    conversation it drives as `canopy_session`, and a reply sent there resumes the
+    same Claude session. That reply waits until the turn ends: a second process
+    resuming a session another process still holds ends the first one. It never
+    rides either (`may_ride` asks for the same `chat_session`)."""
+    return Turn.objects.filter(status__in=EXECUTING, chat_session__isnull=True,
+                               canopy_session__isnull=False,
+                               rides_turn__isnull=True).values("canopy_session_id")
+
+
 def _transfers_in_progress():
     """Handoffs whose transfer turn has not started on the target yet: unsettled
     (the source is still packing its work, `handoff.CAPTURE_WAIT`), or settled
@@ -682,6 +695,12 @@ def blocking_turn(turn: Turn) -> Turn | None:
             # Not blocked when it can be delivered into the running turn: the
             # runner holding it will claim it on its next tick.
             return None if may_ride(turn, held) else held
+        # An agent or project turn still running in this conversation
+        # (`agent_held_session_ids`).
+        held = executing.filter(canopy_session_id=turn.chat_session_id, chat_session__isnull=True,
+                                rides_turn__isnull=True).first()
+        if held is not None:
+            return held
     return None
 
 
