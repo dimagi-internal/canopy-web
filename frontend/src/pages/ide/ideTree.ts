@@ -4,7 +4,7 @@
  *
  * Nothing here judges a session. Its state is the server's verdict on whose move
  * it is (`SessionOut.attention`, apps/canopy_sessions/feed.py — the same verdict the
- * supervisor feed and the pushes read): working, yours, stuck or done. Order is
+ * supervisor feed and the pushes read): working, yours or done. Order is
  * stable by default: folders alphabetically, sessions by last activity. The
  * "your move first" sort is opt-in (`IdeFilters.sort`).
  *
@@ -60,17 +60,16 @@ export type IdeSession = {
   last_activity_at: string
 }
 
-/** Whose move a session is (`SessionOut.attention.move`): `working` on it,
- *  `yours` (it handed back, or a dialog waits on you), `stuck` (work is owed and
- *  nothing moves: a paused runner, a failed turn, a message nobody picked up),
- *  `done` (closed, settled, or reported back). */
-export type IdeState = 'working' | 'yours' | 'stuck' | 'done'
+/** Whose move a session is (`SessionOut.attention.move`): `working` (canopy or the
+ *  fleet has it — a fault included, marked `delayed`), `yours` (it handed back, or
+ *  something only you can clear blocks it), `done` (closed, settled, or reported back). */
+export type IdeState = 'working' | 'yours' | 'done'
 
 /** Every state, in the order the state filters show them. */
-export const IDE_STATES: readonly IdeState[] = ['yours', 'stuck', 'working', 'done']
+export const IDE_STATES: readonly IdeState[] = ['yours', 'working', 'done']
 
 /** How the rows of a folder are ordered: newest activity first (stable), or the ones
- *  that are your move (and stuck ones) first, the longest-waiting at the top. */
+ *  that are your move first, the longest-waiting at the top. */
 export type IdeSort = 'activity' | 'yours-first'
 
 /** The mode its driving turn ran in; `none` when no turn has been claimed yet
@@ -103,7 +102,7 @@ export const DEFAULT_FILTERS: IdeFilters = {
   hiddenRunners: [],
   hiddenSources: [],
   // Done is hidden until asked for: the list is what still needs somebody.
-  states: { yours: true, stuck: true, working: true, done: false },
+  states: { yours: true, working: true, done: false },
   modes: { manual: true, auto: true, none: true },
   archived: false,
   mineOnly: false,
@@ -114,13 +113,13 @@ export const DEFAULT_FILTERS: IdeFilters = {
 
 /** The session's state: the server's verdict (`sessionDisplay(...).move`). A row
  *  without one (never on /ide, which reads `?reply=true`; a read mid-deploy could be)
- *  maps the reported tone: running → working, held → stuck, and anything else → yours.
+ *  maps the reported tone: running or held → working, and anything else → yours.
  *  Never `done`: Done is hidden by default, and a row must not vanish for want of a
  *  verdict — "idle" there could be anybody's move. */
 export function sessionState(s: IdeSession): IdeState {
   const d = sessionDisplay(s)
   if (d.move) return d.move
-  return d.tone === 'running' ? 'working' : d.tone === 'held' ? 'stuck' : 'yours'
+  return d.tone === 'running' || d.tone === 'held' ? 'working' : 'yours'
 }
 
 /** New agent output since the viewer last opened it (`attention.unseen`). */
@@ -227,11 +226,8 @@ export type IdeFolder<T extends IdeSession = IdeSession> = {
 
 const activity = (s: IdeSession) => Date.parse(s.last_activity_at) || 0
 const byNewest = (a: IdeSession, b: IdeSession) => activity(b) - activity(a)
-const waitingOnYou = (s: IdeSession) => {
-  const st = sessionState(s)
-  return st === 'yours' || st === 'stuck'
-}
-/** Your move (and stuck) first, the one waiting longest at the top; the rest newest first. */
+const waitingOnYou = (s: IdeSession) => sessionState(s) === 'yours'
+/** Your move first, the one waiting longest at the top; the rest newest first. */
 export const yoursFirst = (a: IdeSession, b: IdeSession) => {
   const wa = waitingOnYou(a)
   const wb = waitingOnYou(b)
@@ -259,7 +255,7 @@ export function buildTree<T extends IdeSession>(
   }
   const folders = [...byKey.entries()].map(([key, list]) => {
     const rows = [...list].sort(filters.sort === 'yours-first' ? yoursFirst : byNewest)
-    const counts: Record<IdeState, number> = { working: 0, yours: 0, stuck: 0, done: 0 }
+    const counts: Record<IdeState, number> = { working: 0, yours: 0, done: 0 }
     for (const r of rows) counts[sessionState(r)] += 1
     return {
       key,

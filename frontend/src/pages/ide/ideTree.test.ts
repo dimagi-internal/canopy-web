@@ -60,7 +60,7 @@ describe('sessionBelow', () => {
 describe('sessionState', () => {
   it("is the server's verdict when the row carries one", () => {
     expect(sessionState(s({ attention: { move: 'yours', qualifier: 'asks' } }))).toBe('yours')
-    expect(sessionState(s({ attention: { move: 'stuck', why: 'last turn failed' } }))).toBe('stuck')
+    expect(sessionState(s({ attention: { move: 'working', delayed: { kind: 'failed', why: 'last turn failed', handled_by: 'Ada' } } }))).toBe('working')
     expect(sessionState(s({ attention: { move: 'working' }, waiting_on_you: true }))).toBe('working')
     expect(sessionState(s({ attention: { move: 'done' }, running: true }))).toBe('done')
   })
@@ -70,24 +70,27 @@ describe('sessionState', () => {
     expect(sessionState(s({ running: true }))).toBe('working')
     // Never done (hidden by default) for want of a verdict.
     expect(sessionState(s({}))).toBe('yours')
-    expect(sessionState(s({ running: true, runner_online: false, runner_status: 'paused' }))).toBe('stuck')
+    expect(sessionState(s({ running: true, runner_online: false, runner_status: 'paused' }))).toBe('working')
   })
 })
 
 describe('matches — states', () => {
-  const stuck = s({ attention: { move: 'stuck', why: 'runner paused' } })
+  // A fault the fleet owns is `working`, with a marker: never a state of its own.
+  const delayed = s({
+    attention: { move: 'working', delayed: { kind: 'failed', why: 'last turn failed', handled_by: 'Ada' } },
+  })
   const done = s({ attention: { move: 'done', why: 'closed' } })
 
   it('hides a state only when it is switched off', () => {
-    expect(matches(stuck, ALL)).toBe(true)
-    expect(matches(stuck, with_({ states: { ...ALL.states, stuck: false } }))).toBe(false)
-    expect(matches(stuck, with_({ states: { ...ALL.states, working: false } }))).toBe(true)
+    expect(matches(delayed, ALL)).toBe(true)
+    expect(matches(delayed, with_({ states: { ...ALL.states, working: false } }))).toBe(false)
+    expect(matches(delayed, with_({ states: { ...ALL.states, yours: false } }))).toBe(true)
   })
 
   it('hides done sessions by default', () => {
     expect(DEFAULT_FILTERS.states.done).toBe(false)
     expect(matches(done, { ...DEFAULT_FILTERS })).toBe(false)
-    expect(matches(stuck, { ...DEFAULT_FILTERS })).toBe(true)
+    expect(matches(delayed, { ...DEFAULT_FILTERS })).toBe(true)
   })
 
   it('shows only unseen sessions when asked', () => {
@@ -99,10 +102,10 @@ describe('matches — states', () => {
   })
 
   it('counts each state in its folder', () => {
-    const tree = buildTree([{ ...stuck, emdash_project: 'p' }, { ...done, emdash_project: 'p' }], ALL)
-    expect(tree[0].counts.stuck).toBe(1)
+    const tree = buildTree([{ ...delayed, emdash_project: 'p' }, { ...done, emdash_project: 'p' }], ALL)
+    expect(tree[0].counts.working).toBe(1)
     expect(tree[0].counts.done).toBe(1)
-    expect(tree[0].counts.working).toBe(0)
+    expect(tree[0].counts.yours).toBe(0)
   })
 })
 
@@ -112,11 +115,11 @@ describe('buildTree — your move first', () => {
   const rows = [
     at('2026-10-16T09:00:00Z', 'working', 'busy'),
     at('2026-10-16T08:00:00Z', 'yours', 'recent'),
-    at('2026-10-15T08:00:00Z', 'stuck', 'oldest'),
+    at('2026-10-15T08:00:00Z', 'yours', 'oldest'),
     at('2026-10-16T08:30:00Z', 'done', 'closed'),
   ]
 
-  it('puts your move and stuck first, the longest-waiting on top; the rest newest first', () => {
+  it('puts your move first, the longest-waiting on top; the rest newest first', () => {
     const tree = buildTree(rows, with_({ sort: 'yours-first' }))
     expect(tree[0].sessions.map((r) => r.id)).toEqual(['oldest', 'recent', 'busy', 'closed'])
   })
@@ -149,7 +152,7 @@ describe('matches', () => {
   })
 
   it('filters by state and mode independently', () => {
-    const states = { working: true, yours: false, stuck: true, done: true }
+    const states = { working: true, yours: false, done: true }
     expect(matches(s({ waiting_on_you: true }), with_({ states }))).toBe(false)
     const modes = { manual: true, auto: false, none: true }
     expect(matches(s({ turn_mode: 'auto' }), with_({ modes }))).toBe(false)
@@ -187,7 +190,7 @@ describe('buildTree', () => {
     const tree = buildTree(rows, ALL)
     expect(tree.map((f) => f.key)).toEqual(['alpha', 'zeta', ''])
     expect(tree[0].sessions.map((r) => r.id)).toEqual(['c', 'b'])
-    expect(tree[0].counts).toEqual({ working: 1, yours: 1, stuck: 0, done: 0 })
+    expect(tree[0].counts).toEqual({ working: 1, yours: 1, done: 0 })
   })
 
   it('marks agent folders', () => {

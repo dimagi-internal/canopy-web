@@ -6,19 +6,18 @@ read with `?reply=true`: /ide, the session panel, the supervisor feed and the cl
 review all read that way), and every push about a session (`apps.push.services`). So
 /ide, /supervisor and the phone cannot disagree about a session.
 
-`attention(facts)` → `{move, why, qualifier, blocking, unseen}`:
+`attention(facts)` → `{move, why, qualifier, blocking, delayed, unseen}`:
 
-  move       working | yours | stuck | done — exclusive.
-               working  a turn is in flight, or queued for a box that can take it, or
-                        the engine says it is running and it wrote something in the
-                        last `STALLED_AFTER`.
+  move       working | yours | done — exclusive. Whose move it is, and nothing else: a
+             fault is never the person's move, so it is never a move (see `delayed`).
+               working  canopy or the fleet has it: a turn is in flight, or queued; the
+                        engine says it is running; its runner is paused/offline with work
+                        held up there ("waiting for <runner>" — the box's owner is told
+                        once, per runner: `on_feed` → PARKED); or a fault the fleet owns
+                        (`delayed`).
                yours    the agent ended its turn and handed back (it spoke last, nothing
-                        runs or is queued), or a dialog blocks it (`blocking`).
-               stuck    work is owed and nothing moves: its runner is paused/offline with
-                        a dialog or a turn held up there; the newest turn failed; the
-                        engine says running but has been silent past `STALLED_AFTER`; or
-                        the person spoke last and no turn picked it up. Needs the person
-                        as OPERATOR; `why` says which, in a few words.
+                        runs or is queued), or something only the person can clear blocks
+                        it (`blocking`): a dialog, or their own unsent text in the prompt.
                done     explicitly closed: archived, settled/reaped by housekeeping, or a
                         managed child that reported back final after its newest turn
                         started.
@@ -26,30 +25,42 @@ review all read that way), and every push about a session (`apps.push.services`)
              explicit signal (`Session.handback`, set in the turn it hands back in),
              never from parsing its prose. Unknown stays plain `yours`: a guessed
              "finished" that hid a question is the worst failure this can have.
-  blocking   `yours` because a dialog (permission prompt, question) holds the engine.
+  blocking   `yours` because the person must act before anything moves.
+  delayed    on `working` only: a fault the fleet owns, or None — `{kind, why,
+             handled_by, investigation_id}`. `kind` is `failed` (the newest turn failed or
+             was lost), `stalled` (the engine says running, silent past `STALLED_AFTER`)
+             or `unpicked` (the person spoke last and no turn picked it up). Each opens a
+             failure investigation (`auto_debug`: a failed turn on its finish, the other
+             two from `faults.sweep`, which also retries what is safe to retry);
+             `handled_by` names who holds it, "canopy" when nobody does. A delayed session
+             is NEVER on the feed and NEVER pushes the person: /ide shows a small muted
+             marker, nothing more.
   unseen     per viewer: the agent has said something since this person last opened the
              session (`SessionSeen`, stamped by the detail read).
 
-PRECEDENCE, first match wins (`attention` is written in this order):
+PRECEDENCE, first match wins (`move_of` is written in this order):
 
-  1. stuck   runner paused/offline AND a dialog or an open turn is held up there
-  2. stuck   the newest turn failed because the prompt held unsent text (`prompt_blocked`)
+  1. working runner paused/offline AND a dialog or an open turn is held up there
+             ("waiting for <runner>": nothing anyone does in the session lands until
+             the box is back, so it is the box's, not the session's)
+  2. yours   the newest turn failed because the prompt held unsent text (`prompt_blocked`,
+             blocking: send or clear it)
   3. yours   a dialog is up (blocking, qualifier `asks`)
   4. working a turn in flight
   5. working engine running, quiet < STALLED_AFTER
-     stuck   engine running, quiet STALLED_AFTER..IDLE_AFTER ("no output for 30+ min")
+     working engine running, quiet STALLED_AFTER..IDLE_AFTER, delayed `stalled`
              (past IDLE_AFTER the engine's flag is not believed: it is not running)
   6. working a turn queued (its box is up, or it has none yet)
   7. done    closed: archived, settled/reaped, or reported back final after its newest turn
-  8. stuck   the newest turn failed or was lost
-  9. stuck   the person spoke last and nothing picked it up
+  8. working the newest turn failed or was lost, delayed `failed`
+  9. working the person spoke last and nothing picked it up, delayed `unpicked`
  10. yours   the agent spoke last
  11. done    nothing has been said in it yet
 
-That is stuck > yours(blocking) > working > yours > done, with two deliberate
-refinements: an explicit close (7) outranks the INFERRED stuck/yours below it (a close is
-somebody's word; "the agent spoke last" before it is not news), and never the live
-evidence above it (a dialog, a parked turn, work in flight).
+That is yours(blocking) > working > yours > done, with two deliberate refinements: a
+box that cannot move (1) outranks even a blocking `yours`, and an explicit close (7)
+outranks the INFERRED faults and `yours` below it (a close is somebody's word; "the
+agent spoke last" before it is not news), never the live evidence above it.
 
 Auto vs manual is NOT a status. The first turn's mode is provenance (a facet on the row,
 and a learning signal in Brain); an auto session a person has since written in is theirs
@@ -65,8 +76,11 @@ minus the auto hold:
   NOT_YOURS  you may not act in it (`access.can_write`), or it runs on somebody else's
              runner and they did not start it (a cloud box's agent session is its agent
              owner's). It never reaches your feed or your phone, whatever its move.
-  PARKED     its runner is paused or offline; with evidence (a dialog or open turn) that is
-             `stuck` above, and the feed groups those by runner (one thing to fix).
+  PARKED     its runner is paused or offline. `on_feed` says PARKED only to the box's OWNER,
+             and only for a session held up there (precedence 1): /ide and the
+             supervisor group those into one notice per runner ("<runner> is offline — N
+             sessions wait on it"). Anyone else's box, a cloud box included, tells them
+             nothing.
 """
 
 from __future__ import annotations
@@ -87,13 +101,27 @@ NOT_YOURS = "not_yours"
 PARKED = "parked"
 
 # Whose move (`attention`).
-WORKING, YOURS, STUCK, DONE = "working", "yours", "stuck", "done"
-MOVES = (WORKING, YOURS, STUCK, DONE)
+WORKING, YOURS, DONE = "working", "yours", "done"
+MOVES = (WORKING, YOURS, DONE)
+# The faults the fleet owns (`attention.delayed.kind`) — never a move.
+FAILED, STALLED, UNPICKED = "failed", "stalled", "unpicked"
+FAULTS = (FAILED, STALLED, UNPICKED)
+FAULT_WHY = {
+    FAILED: "last turn failed",
+    STALLED: "no output for 30+ min",
+    UNPICKED: "your message was never picked up",
+}
+#: Who holds a fault nobody opened an investigation for.
+CANOPY = "canopy"
+#: `why` of a session held up behind its paused/offline runner starts with this.
+WAITING_FOR = "waiting for "
+#: `why` of the person's own unsent text blocking their message.
+PROMPT_HELD = "your message is held: send or clear the text in this session's prompt box"
 # What the agent said when it handed back (`Session.handback`).
 ASKS, FINISHED = "asks", "finished"
 HANDBACKS = (ASKS, FINISHED)
 
-#: An engine that says it is running, with no turn in flight, quiet this long is stuck…
+#: An engine that says it is running, with no turn in flight, quiet this long has stalled…
 STALLED_AFTER = dt.timedelta(minutes=30)
 #: …and quiet this long it is not believed at all: it is not running.
 IDLE_AFTER = dt.timedelta(hours=24)
@@ -129,10 +157,23 @@ class Facts:
     handback: str = ""
     handback_at: dt.datetime | None = None
     seen_at: dt.datetime | None = None
+    #: The bound runner's name ("" when unbound), for "waiting for <runner>".
+    runner_name: str = ""
+    #: The failure investigation holding the newest turn: `(id, handled_by)`, or None
+    #: (`faults.mark_investigations`, once per page).
+    investigation: tuple[int, str] | None = None
 
 
-def _verdict(move: str, why: str = "", *, qualifier: str = "", blocking: bool = False) -> dict:
-    return {"move": move, "why": why, "qualifier": qualifier, "blocking": blocking}
+def _verdict(move: str, why: str = "", *, qualifier: str = "", blocking: bool = False,
+             delayed: dict | None = None) -> dict:
+    return {"move": move, "why": why, "qualifier": qualifier, "blocking": blocking, "delayed": delayed}
+
+
+def _delayed(f: Facts, kind: str) -> dict:
+    """`working`, with the fault the fleet owns and who holds it."""
+    inv_id, by = f.investigation if f.investigation else (None, CANOPY)
+    return _verdict(WORKING, delayed={"kind": kind, "why": FAULT_WHY[kind], "handled_by": by or CANOPY,
+                                      "investigation_id": inv_id})
 
 
 def qualifier_of(f: Facts) -> str:
@@ -145,15 +186,15 @@ def qualifier_of(f: Facts) -> str:
 
 
 def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
-    """`{move, why, qualifier, blocking}` in the module's precedence (the docstring's table)."""
+    """`{move, why, qualifier, blocking, delayed}` in the module's precedence (the docstring's table)."""
     now = now or timezone.now()
     parked = f.runner_status is not None and f.runner_status != Runner.ONLINE
-    # 1. A box that cannot move holds up a dialog or a turn: fix the box.
+    # 1. A box that cannot move holds up a dialog or a turn: its owner fixes the box.
     if parked and (f.waiting_on_you or f.turn_open):
-        return _verdict(STUCK, "runner paused" if f.runner_status == Runner.PAUSED else "runner offline")
-    # 2.
+        return _verdict(WORKING, WAITING_FOR + (f.runner_name or "its runner"))
+    # 2. Only the person can clear their own unsent text.
     if f.prompt_blocked:
-        return _verdict(STUCK, "your message is held: the prompt had unsent text")
+        return _verdict(YOURS, PROMPT_HELD, blocking=True)
     # 3.
     if f.waiting_on_you:
         return _verdict(YOURS, "waiting on your answer", qualifier=ASKS, blocking=True)
@@ -166,7 +207,7 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
         if quiet < STALLED_AFTER:
             return _verdict(WORKING)
         if quiet < IDLE_AFTER:
-            return _verdict(STUCK, "no output for 30+ min")
+            return _delayed(f, STALLED)
     # 6.
     if f.turn_open:
         return _verdict(WORKING, "queued")
@@ -179,10 +220,10 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
         return _verdict(DONE, "reported back")
     # 8.
     if f.newest_turn_status in _TURN_FAILED:
-        return _verdict(STUCK, "last turn failed")
+        return _delayed(f, FAILED)
     # 9.
     if f.person_spoke_last:
-        return _verdict(STUCK, "your message was never picked up")
+        return _delayed(f, UNPICKED)
     # 10.
     if f.agent_spoke_last:
         return _verdict(YOURS, qualifier=qualifier_of(f))
@@ -198,23 +239,30 @@ def unseen(f: Facts) -> bool:
 
 
 def attention(f: Facts, now: dt.datetime | None = None) -> dict:
-    """`{move, why, qualifier, blocking, unseen}` for one session and one viewer."""
+    """`{move, why, qualifier, blocking, delayed, unseen}` for one session and one viewer."""
     return {**move_of(f, now), "unseen": unseen(f)}
 
 
 def on_feed(viewer, session, verdict: dict) -> str:
     """`SessionOut.feed_status`: WAITING when `verdict` puts the session on `viewer`'s
-    feed (`yours` or `stuck`, and theirs to act in); PARKED when it is stuck behind its
-    runner (the feed groups those by runner: one box to fix); NOT_YOURS when it would be
-    but they may not act in it; "" otherwise."""
-    if verdict["move"] not in (YOURS, STUCK):
+    feed (`yours`, and theirs to act in); NOT_YOURS when it is `yours` but they may not
+    act in it; PARKED when it waits on `viewer`'s OWN paused/offline runner (precedence
+    1: the one per-runner notice, never a card); "" otherwise — every `working`
+    session, a delayed one included, and anyone else's box."""
+    if verdict["move"] == WORKING:
+        return PARKED if verdict["why"].startswith(WAITING_FOR) and _own_runner(viewer, session) else ""
+    if verdict["move"] != YOURS:
         return ""
-    reason = held(viewer, session)
-    if reason == NOT_YOURS:
-        return NOT_YOURS
-    if verdict["move"] == STUCK and verdict["why"].startswith("runner "):
-        return PARKED
-    return WAITING
+    return NOT_YOURS if held(viewer, session) == NOT_YOURS else WAITING
+
+
+def _own_runner(viewer, session) -> bool:
+    """The session's bound runner is `viewer`'s own box (its owner — not its admin, and
+    a cloud box nobody owns is nobody's)."""
+    binding = getattr(session, "runner_binding", None)
+    runner = binding.runner if (binding is not None and binding.runner_id) else None
+    viewer_id = getattr(viewer, "pk", None)
+    return runner is not None and viewer_id is not None and runner.owner_id == viewer_id
 
 
 def needs_next_prompt(*, waiting_on_you: bool, agent_spoke_last: bool, running: bool,
@@ -269,15 +317,23 @@ def held(viewer, session, **_legacy) -> str:
 def facts_for(session, viewer=None) -> Facts:
     """`Facts` for one session in hand, read the way a list row reads them (the push
     path: one session, not a page)."""
-    row = transcript_read.prime_page([Session.objects.select_related(
-        "runner_binding", "runner_binding__runner").get(pk=session.pk)], reply=True, viewer=viewer)[0]
-    binding = getattr(row, "runner_binding", None)
-    _reply, agent_last = transcript_read.last_reply_of(row, binding)
-    in_flight = session_state.turn_in_flight(row, binding)
-    return facts_of(
-        row, binding, waiting_on_you=serializers.pending_menu(row) is not None,
-        agent_spoke_last=agent_last, in_flight=in_flight,
-        engine_running=session_state.engine_running(binding))
+    return facts_for_page([Session.objects.select_related(
+        "runner_binding", "runner_binding__runner").get(pk=session.pk)], viewer=viewer)[0]
+
+
+def facts_for_page(sessions, viewer=None) -> list[Facts]:
+    """`Facts` for each of `sessions` (loaded with `runner_binding__runner`), primed in
+    one pass over the page — `faults.sweep` reads many sessions this way."""
+    out = []
+    for row in transcript_read.prime_page(list(sessions), reply=True, viewer=viewer):
+        binding = getattr(row, "runner_binding", None)
+        _reply, agent_last = transcript_read.last_reply_of(row, binding)
+        in_flight = session_state.turn_in_flight(row, binding)
+        out.append(facts_of(
+            row, binding, waiting_on_you=serializers.pending_menu(row) is not None,
+            agent_spoke_last=agent_last, in_flight=in_flight,
+            engine_running=session_state.engine_running(binding)))
+    return out
 
 
 def facts_of(session, binding, *, waiting_on_you: bool, agent_spoke_last: bool, in_flight: bool,
@@ -303,6 +359,8 @@ def facts_of(session, binding, *, waiting_on_you: bool, agent_spoke_last: bool, 
         handback=session.handback or "",
         handback_at=session.handback_at,
         seen_at=getattr(session, "_seen_at", None),
+        runner_name=runner.name if runner is not None else "",
+        investigation=getattr(session, "_investigation", None),
     )
 
 

@@ -501,7 +501,7 @@ def prime_page(rows, *, reply: bool, viewer=None) -> list:
     qs = with_driving_turn(Session.objects.filter(pk__in=[s.pk for s in rows]))
     if reply:
         qs = with_prompt_blocked(with_last_reply(qs))
-        names += ["_last_speaker", "_last_reply", "_newest_turn_status", "_newest_turn_at",
+        names += ["_last_speaker", "_last_reply", "_newest_turn", "_newest_turn_status", "_newest_turn_at",
                   "_prompt_collision"]
         if getattr(viewer, "pk", None) is not None:
             qs = with_seen_by(qs, viewer)
@@ -513,6 +513,11 @@ def prime_page(rows, *, reply: bool, viewer=None) -> list:
             setattr(s, name, row.get(name))
         if reply:
             s._prompt_blocked = bool(row.get("_prompt_collision")) and row.get("_newest_turn_status") == Turn.FAILED
+    if reply:
+        # Who holds a fault on each (`feed.Facts.investigation`): one query for the page.
+        from . import faults  # noqa: PLC0415 — faults reads feed, which reads this module
+
+        faults.mark_investigations(rows)
     return rows
 
 

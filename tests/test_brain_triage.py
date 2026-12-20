@@ -251,4 +251,4 @@ def test_a_served_source_says_how_its_session_went(w):
     [served] = reading.read_next(run, limit=5)["sources"]
     assert served["provenance"] == {
         "first_turn_mode": "auto", "started_on_its_own": True, "first_turn_completed_without_person": True,
-        "person_turns_after": 0, "follow_ups_after_questions": 0, "scope_extensions": 0}
+        "person_turns_after": 0, "follow_ups_after_questions": 0, "scope_extensions": 0, "faults": 0}

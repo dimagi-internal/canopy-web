@@ -532,9 +532,11 @@ export function ChatSessionsPanel({
             const label = sessionTargetLabel(agentName(s.agent_slug), s.project ?? '')
             const header = projectHeader(rows, i, sort)
             const display = sessionDisplay(s)
-            // Behind a paused/offline runner (greyed): a session stuck for another reason
-            // (a failed turn, a message nobody took) needs you, so it is not.
-            const parked = display.tone === 'held' && (display.move === null || display.why.startsWith('runner '))
+            // Behind a paused/offline runner (greyed): the server's "waiting for <runner>",
+            // or, on a row without its verdict, the runner's own liveness.
+            const parked = display.move === null
+              ? display.tone === 'held'
+              : display.move === 'working' && display.why.startsWith('waiting for ')
             const intent = closeIntent(s)
             const closeFailed = closeFailure(s)
             return (

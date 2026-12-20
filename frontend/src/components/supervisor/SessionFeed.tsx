@@ -19,11 +19,12 @@ import { runnerChips } from '@/pages/ide/runnerChips'
 import { StateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { statusWord } from '@/lib/statusWords'
+import { RunnerNotice } from './RunnerNotice'
 import {
   COMPACT_ABOVE, feedCards, feedSessions, parkedByRunner,
-  type ParkedGroup, type ParkedRunnerInfo,
+  type ParkedRunnerInfo,
 } from './feedRules'
-import { runnerHref, scopedPath } from '../../lib/scopedLinks'
+import { scopedPath } from '../../lib/scopedLinks'
 
 const POLL_MS = 20_000
 // The feed card's one chip style: source, approval mode and status alike.
@@ -184,12 +185,12 @@ export function SessionFeed({
         )
       )}
       {newChatError && <p className="text-[12px] text-destructive">{newChatError}</p>}
-      {parkedGroups.length > 0 && <ParkedBanner groups={parkedGroups} />}
+      {parkedGroups.length > 0 && <RunnerNotice groups={parkedGroups} />}
       {cards.length === 0 ? (
         <div className="rounded-lg border border-border bg-card p-4 text-center" data-testid="feed-empty">
           <p className="text-sm font-medium text-foreground">You're all caught up</p>
           <p className="mt-1 text-[12px] text-muted-foreground">
-            When a session is your move — it finished a turn and handed back, or it is stuck — it shows up here.
+            When a session is your move — it finished a turn and handed back, or only you can unblock it — it shows up here.
             {filteredOut > 0 &&
               ` ${filteredOut} session${filteredOut === 1 ? ' is' : 's are'} hidden by your filters.`}
           </p>
@@ -219,58 +220,11 @@ export function SessionFeed({
   )
 }
 
-/**
- * Which runners are holding sessions back, and why — at the TOP of the feed, not
- * a count under it. A pause is somebody's decision (resume it); offline or
- * degraded is a box to go and fix, in the runner's own words.
- */
-function ParkedBanner({ groups }: { groups: ParkedGroup[] }): JSX.Element {
-  return (
-    <div
-      className="flex flex-col gap-1.5 rounded-lg border border-warning/30 bg-warning/10 p-3 text-[12px] text-foreground-secondary"
-      role="status"
-      data-testid="feed-parked"
-    >
-      {groups.map((g) => {
-        const plural = (k: number) => (k === 1 ? '' : 's')
-        // Say WHAT is held up — never a bare "waiting". A parked session has a
-        // dialog up (it needs you) or a turn queued that this box cannot take.
-        const what = [
-          g.waiting > 0 ? `${g.waiting} session${plural(g.waiting)} need${g.waiting === 1 ? 's' : ''} you` : '',
-          g.queued > 0
-            ? `${g.queued}${g.waiting > 0 ? '' : ` session${plural(g.queued)}`} ha${g.queued === 1 ? 's' : 've'} a turn queued`
-            : '',
-        ]
-          .filter(Boolean)
-          .join(' and ')
-        const name = g.runnerName || 'a runner'
-        const state = g.reason === 'paused' ? 'is paused' : "can't take turns"
-        const href = g.runner ? runnerHref(g.runner) : '/supervisor?tab=runners'
-        return (
-          <p key={g.runnerName} data-testid={`feed-parked-${g.runnerName || 'unknown'}`}>
-            {what}, but <strong className="text-foreground">{name}</strong> {state}
-            {g.note ? (
-              <>
-                : <em>{g.note}</em>
-              </>
-            ) : (
-              ''
-            )}
-            .{' '}
-            <Link to={href} className="font-medium text-foreground underline underline-offset-2">
-              {g.reason === 'paused' ? 'Resume it from the runner →' : 'Open the runner →'}
-            </Link>
-          </p>
-        )
-      })}
-    </div>
-  )
-}
-
 /** The card's state chip: what is waiting on you, or, on a card shown only because
  *  a session started from it is (`feedCards`), its own state in the shared words. */
 function StateChip({ s, onFeed }: { s: ChatSession; onFeed: boolean }): JSX.Element {
   if (s.waiting_on_you) return <span className={`${CHIP} shrink-0 bg-warning/15 text-warning`}>needs an answer</span>
+  if (s.attention?.blocking) return <span className={`${CHIP} shrink-0 bg-warning/15 text-warning`}>needs you</span>
   if (onFeed) return <span className={`${CHIP} shrink-0 bg-success/15 text-success`}>turn done</span>
   return (
     <span className={`${CHIP} shrink-0 bg-muted text-muted-foreground`}>

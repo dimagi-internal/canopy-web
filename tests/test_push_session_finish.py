@@ -67,6 +67,16 @@ def _finish(session, user, status=Turn.DONE):
     return hsvc.finish_turn(turn, status=status)
 
 
+def _replied(session, text="Done: the login works."):
+    """The agent answered (its reply landed), so the session is the person's move — the
+    case the quiet-timer push is for. Without it the person spoke last: a fault the fleet
+    owns (`feed.UNPICKED`), which never pushes."""
+    from apps.canopy_sessions.models import Message
+
+    n = Message.objects.filter(session=session).count()
+    Message.objects.create(session=session, turn_index=n + 1, role=Message.ASSISTANT, plaintext=text)
+
+
 def _due(session):
     session.refresh_from_db()
     return session.finish_push_due_at
@@ -156,6 +166,7 @@ def test_the_off_request_clock_drains_due_pushes(session, user, workspace):
     from apps.common import ticks
 
     _finish(session, user)
+    _replied(session)
     Session.objects.filter(pk=session.pk).update(
         finish_push_due_at=timezone.now() - dt.timedelta(seconds=1)
     )
@@ -172,6 +183,7 @@ def test_one_drain_is_bounded_so_a_slow_push_cannot_stall_the_tick(workspace, us
     for i in range(push.FINISH_PUSH_BATCH + 3):
         s = chat.create_session(workspace=workspace, created_by=user, project="p", title=f"chat {i}")
         _finish(s, user)
+        _replied(s)
         Session.objects.filter(pk=s.pk).update(finish_push_due_at=overdue)
     with patch("apps.push.services._send_one") as send:
         assert push.send_due_session_pushes(timezone.now()) == push.FINISH_PUSH_BATCH

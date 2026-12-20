@@ -31,36 +31,47 @@ AGO = lambda **kw: NOW - dt.timedelta(**kw)  # noqa: E731
 MENU = {"question": "Proceed?", "options": [{"number": 1, "label": "Yes"}], "source": "transcript"}
 
 
+def verdict(**facts):
+    return feed.move_of(Facts(**{"last_activity_at": AGO(minutes=1), **facts}), NOW)
+
+
 def move(**facts):
-    v = feed.move_of(Facts(**{"last_activity_at": AGO(minutes=1), **facts}), NOW)
+    v = verdict(**facts)
     return v["move"], v["why"], v["qualifier"], v["blocking"]
+
+
+def fault(**facts):
+    """(move, delayed kind) — a fault is `working` with a marker, never a move of its own."""
+    v = verdict(**facts)
+    return v["move"], (v["delayed"] or {}).get("kind")
 
 
 # --- the precedence table ------------------------------------------------------------
 
 @pytest.mark.parametrize(("facts", "expected"), [
-    # 1. a box that cannot move holds up a dialog or a turn
-    ({"runner_status": Runner.PAUSED, "waiting_on_you": True}, ("stuck", "runner paused", "", False)),
-    ({"runner_status": Runner.DISCONNECTED, "turn_open": True}, ("stuck", "runner offline", "", False)),
+    # 1. a box that cannot move holds up a dialog or a turn: the box's, not the session's
+    ({"runner_status": Runner.PAUSED, "waiting_on_you": True, "runner_name": "jj-laptop"},
+     ("working", "waiting for jj-laptop", "", False)),
+    ({"runner_status": Runner.DISCONNECTED, "turn_open": True, "runner_name": "jj-laptop"},
+     ("working", "waiting for jj-laptop", "", False)),
     # ...even when the engine claims to run
-    ({"runner_status": Runner.PAUSED, "turn_open": True, "in_flight": True},
-     ("stuck", "runner paused", "", False)),
-    # 2. a prompt collision outranks a dialog
-    ({"prompt_blocked": True, "waiting_on_you": True},
-     ("stuck", "your message is held: the prompt had unsent text", "", False)),
+    ({"runner_status": Runner.PAUSED, "turn_open": True, "in_flight": True, "runner_name": "box"},
+     ("working", "waiting for box", "", False)),
+    # 2. the person's own unsent text: theirs, blocking, outranks a dialog
+    ({"prompt_blocked": True, "waiting_on_you": True}, ("yours", feed.PROMPT_HELD, "", True)),
     # 3. a dialog outranks work in flight
     ({"waiting_on_you": True, "in_flight": True}, ("yours", "waiting on your answer", "asks", True)),
     # 4. in flight
     ({"in_flight": True, "agent_spoke_last": True}, ("working", "", "", False)),
     # 5. the engine's flag, checked against how long it has been quiet
     ({"engine_running": True, "last_activity_at": AGO(minutes=5)}, ("working", "", "", False)),
-    ({"engine_running": True, "last_activity_at": AGO(minutes=45)}, ("stuck", "no output for 30+ min", "", False)),
+    ({"engine_running": True, "last_activity_at": AGO(minutes=45)}, ("working", "", "", False)),
     ({"engine_running": True, "last_activity_at": AGO(hours=30), "agent_spoke_last": True},
      ("yours", "", "", False)),
     # 6. queued on a box that can take it
     ({"turn_open": True, "person_spoke_last": True}, ("working", "queued", "", False)),
     ({"turn_open": True, "runner_status": Runner.ONLINE}, ("working", "queued", "", False)),
-    # 7. an explicit close outranks the inferred stuck/yours below it
+    # 7. an explicit close outranks the inferred faults and yours below it
     ({"archived": True, "agent_spoke_last": True}, ("done", "closed", "", False)),
     ({"reap_state": "settled", "agent_spoke_last": True}, ("done", "settled", "", False)),
     ({"archived": True, "newest_turn_status": "failed"}, ("done", "closed", "", False)),
@@ -69,11 +80,11 @@ def move(**facts):
     # ...but not a report back from before its newest turn started
     ({"reported_back_at": AGO(hours=2), "newest_turn_at": AGO(minutes=10), "agent_spoke_last": True},
      ("yours", "", "", False)),
-    # 8. the newest turn failed or was lost
-    ({"newest_turn_status": "failed", "agent_spoke_last": True}, ("stuck", "last turn failed", "", False)),
-    ({"newest_turn_status": "lost"}, ("stuck", "last turn failed", "", False)),
-    # 9. the person spoke last and nothing picked it up
-    ({"person_spoke_last": True}, ("stuck", "your message was never picked up", "", False)),
+    # 8. the newest turn failed or was lost: the fleet's
+    ({"newest_turn_status": "failed", "agent_spoke_last": True}, ("working", "", "", False)),
+    ({"newest_turn_status": "lost"}, ("working", "", "", False)),
+    # 9. the person spoke last and nothing picked it up: the fleet's
+    ({"person_spoke_last": True}, ("working", "", "", False)),
     # 10. the agent handed back
     ({"agent_spoke_last": True}, ("yours", "", "", False)),
     # ...on a paused box with nothing held up there: still just yours
@@ -83,6 +94,35 @@ def move(**facts):
 ])
 def test_precedence(facts, expected):
     assert move(**facts) == expected
+    assert verdict(**facts)["move"] in feed.MOVES
+
+
+def test_there_are_three_moves():
+    assert feed.MOVES == ("working", "yours", "done")
+    assert not hasattr(feed, "STUCK")
+
+
+@pytest.mark.parametrize(("facts", "kind", "why"), [
+    ({"newest_turn_status": "failed", "agent_spoke_last": True}, "failed", "last turn failed"),
+    ({"newest_turn_status": "lost"}, "failed", "last turn failed"),
+    ({"engine_running": True, "last_activity_at": AGO(minutes=45)}, "stalled", "no output for 30+ min"),
+    ({"person_spoke_last": True}, "unpicked", "your message was never picked up"),
+])
+def test_each_fault_is_working_with_a_delayed_marker(facts, kind, why):
+    v = verdict(**facts)
+    assert (v["move"], v["blocking"]) == ("working", False)
+    assert v["delayed"] == {"kind": kind, "why": why, "handled_by": "canopy", "investigation_id": None}
+    # Who holds it, when an investigation does.
+    held = verdict(**facts, investigation=(42, "Ada"))["delayed"]
+    assert (held["handled_by"], held["investigation_id"]) == ("Ada", 42)
+
+
+@pytest.mark.parametrize("facts", [
+    {"in_flight": True}, {"agent_spoke_last": True}, {"waiting_on_you": True}, {"prompt_blocked": True},
+    {"runner_status": Runner.PAUSED, "turn_open": True}, {"archived": True},
+])
+def test_no_marker_without_a_fault(facts):
+    assert verdict(**facts)["delayed"] is None
 
 
 def test_the_qualifier_is_the_agents_own_signal_for_the_turn_it_was_given_in():
@@ -280,4 +320,4 @@ def test_the_handback_is_kept_on_the_turn_and_provenance_counts_what_the_person_
                         status=Turn.QUEUED, initiator_kind="user", initiator_user=world.jj)
     assert provenance.of(s) == {
         "first_turn_mode": "auto", "started_on_its_own": True, "first_turn_completed_without_person": True,
-        "person_turns_after": 2, "follow_ups_after_questions": 1, "scope_extensions": 1}
+        "person_turns_after": 2, "follow_ups_after_questions": 1, "scope_extensions": 1, "faults": 0}
