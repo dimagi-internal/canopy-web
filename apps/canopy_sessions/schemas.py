@@ -572,18 +572,36 @@ class SessionRunnerFleetOut(Schema):
     tree: str
 
 
+class SessionDelayOut(Schema):
+    """A fault the fleet owns on a `working` session (canopy_sessions.feed `delayed`): never
+    the person's move, never on their feed or phone; /ide shows it as a muted marker."""
+    #: failed | stalled | unpicked.
+    kind: str
+    #: In a few words: "last turn failed", "no output for 30+ min", "your message was never
+    #: picked up".
+    why: str
+    #: Who holds its failure investigation (the debugger agent's name, or the person it was
+    #: handed to); "canopy" when none could be opened.
+    handled_by: str
+    #: That investigation (`/api/harness/investigations/{id}`), or null.
+    investigation_id: int | None = None
+
+
 class SessionAttentionOut(Schema):
     """Whose move a session is, for one person (canopy_sessions.feed.attention)."""
-    #: working | yours | stuck | done.
+    #: working | yours | done.
     move: str
-    #: Why, in a few words, when it says more than the move: "runner paused", "last turn
-    #: failed", "your message was never picked up", "ran on its own", …; "" otherwise.
+    #: Why, in a few words, when it says more than the move: "waiting for <runner>", "your
+    #: message is held: …", "queued", "closed", …; "" otherwise.
     why: str = ""
     #: On `yours`: `asks` (needs an answer or decision) | `finished` (reports work done) | ""
     #: (unknown — never guessed as finished).
     qualifier: str = ""
-    #: `yours` because a dialog holds the agent (a permission prompt, a question).
+    #: `yours` because the person must act first: a dialog holds the agent, or their own
+    #: unsent text is in the prompt box.
     blocking: bool = False
+    #: On `working`: a fault the fleet owns, or null.
+    delayed: SessionDelayOut | None = None
     #: The agent has said something since the caller last opened it.
     unseen: bool = False
 
@@ -744,10 +762,10 @@ class SessionOut(Schema):
     # `runner_name`: a list reads this instead of printing a placeholder.
     turn_runner_name: str | None = None
     # Is this session on the CALLER's supervisor feed — `?reply=true` reads only, read off
-    # `attention` (canopy_sessions.feed.on_feed). "waiting" = it is (its move is `yours` or
-    # `stuck`); "parked" = it is `stuck` behind its paused/offline runner (the feed groups
-    # those by runner); "not_yours" = it would be, but the caller may not act in it
-    # (someone else's runner or conversation); "" = neither yours nor stuck.
+    # `attention` (canopy_sessions.feed.on_feed). "waiting" = it is (its move is `yours`);
+    # "parked" = it waits on the CALLER's own paused/offline runner (grouped into one notice
+    # per runner, never a card); "not_yours" = it is `yours`, but the caller may not act in
+    # it (someone else's runner or conversation); "" = otherwise.
     feed_status: str = ""
     # Whose move it is, for the caller — `?reply=true` reads only (null otherwise). The ONE
     # status /ide, the session panel, the feed and every push read (canopy_sessions.feed).

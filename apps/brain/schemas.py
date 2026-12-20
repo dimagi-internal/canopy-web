@@ -243,6 +243,8 @@ class BrainReadProvenance(StrictModel):
     follow_ups_after_questions: int = Field(description="Of those, how many answered a turn that handed back `asks`.")
     scope_extensions: int = Field(description="Of those, how many came after a turn handed back `finished`: more "
                                   "work asked for once the agent said it was done.")
+    faults: int = Field(default=0, description="Turns that were faults the fleet owned: failed or lost, or named by "
+                        "a failure investigation (a stall, a message never picked up, a stop mid-work).")
 
 
 class BrainReadSource(StrictModel):

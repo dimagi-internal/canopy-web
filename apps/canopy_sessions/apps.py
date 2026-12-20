@@ -35,8 +35,17 @@ class CanopySessionsConfig(AppConfig):
         from .status_feed import SWEEP_EVERY_SECONDS, sweep  # noqa: PLC0415 — ready(): app registry loaded
 
         ticks.register("canopy_sessions.turn_status_sweep", sweep, SWEEP_EVERY_SECONDS, dedupe=False)
+        # A fault the fleet owns on a session (a stall, a message no turn picked up) is
+        # retried where that is safe, else handed to a failure investigation (`faults`).
+        ticks.register("canopy_sessions.faults_sweep", _sweep_faults, 60)
         # An upload no send ever claimed (`manage.py sweep_orphaned_attachments` by hand).
         ticks.register("canopy_sessions.orphaned_attachments", _sweep_orphaned_attachments, 60 * 60)
+
+
+def _sweep_faults() -> None:
+    from .faults import sweep  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    sweep()
 
 
 def _purge_expired_secrets() -> None:

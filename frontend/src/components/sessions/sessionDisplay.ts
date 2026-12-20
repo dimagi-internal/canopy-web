@@ -13,12 +13,23 @@ import type { DotTone } from './StateDot'
 
 /** The fields `sessionDisplay` reads. Structural, so a test can pass a literal
  *  and any session payload (SessionOut, an /ide row) fits. */
+/** A fault the fleet owns on a `working` session (`SessionOut.attention.delayed`): never
+ *  the person's move. Shown as a small muted marker, never a card or a push. */
+export type Delay = {
+  kind: string
+  why: string
+  /** Who holds its failure investigation ("canopy" when nobody does). */
+  handled_by: string
+  investigation_id?: number | null
+}
+
 /** Whose move a session is, for the viewer (`SessionOut.attention`). */
 export type Attention = {
   move: string
   why?: string
   qualifier?: string
   blocking?: boolean
+  delayed?: Delay | null
   unseen?: boolean
 }
 
@@ -46,14 +57,17 @@ export type SessionDisplayInput = SessionRunnerLiveness & {
 export type SessionDisplay = {
   tone: DotTone
   /** With the server's verdict: "working", "queued", "waiting on you", "your move",
-   *  "your move · asks", "your move · finished", "stuck" or "done". Without it:
+   *  "your move · asks", "your move · finished" or "done". Without it:
    *  "runner offline", "runner paused", "waiting on you", "running", "stalled",
    *  "waiting to start" or "idle". */
   label: string
   /** Whose move (`attention.move`), or null when the row carries no verdict. */
-  move: 'working' | 'yours' | 'stuck' | 'done' | null
-  /** Why it is stuck (or done), in a few words; "" when there is nothing to add. */
+  move: 'working' | 'yours' | 'done' | null
+  /** Why, in a few words ("waiting for jj-laptop", what to clear in the prompt, why it is
+   *  done); "" when there is nothing to add. */
   why: string
+  /** A fault the fleet owns, on a working session; null otherwise. */
+  delayed: Delay | null
   /** New agent output since the viewer last opened it. */
   unseen: boolean
   /** The runner to name for it; a requested-but-unbound runner reads "→ name".
@@ -67,6 +81,12 @@ export type SessionDisplay = {
   queued: number
   /** The status with its kind of running, in words: "running · 2 subagents · 1 message queued". */
   detail: string
+}
+
+/** A delayed marker in words: "delayed: last turn failed — Ada is on it". */
+export function delayedWords(d: Delay): string {
+  const who = !d.handled_by || d.handled_by === 'canopy' ? 'canopy has it' : `${d.handled_by} is on it`
+  return `delayed: ${d.why} — ${who}`
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -115,14 +135,20 @@ export function runningState(
  * Runner: the bound runner, else the one its latest turn ran on, else the one
  * it was asked to start on.
  */
-/** The verdict in words and a tone: working → running, yours → asking, stuck → held,
- *  done → idle. A dialog reads "waiting on you"; an unknown qualifier reads plain
- *  "your move", never "finished". */
-export function attentionStatus(a: Attention): Pick<SessionDisplay, 'tone' | 'label' | 'move' | 'why'> {
+/** The verdict in words and a tone: working → running, yours → asking, done → idle.
+ *  A blocking `yours` reads "waiting on you"; an unknown qualifier reads plain "your
+ *  move", never "finished". A fault is not a move: it rides on `working` as `delayed`. */
+export function attentionStatus(a: Attention): Pick<SessionDisplay, 'tone' | 'label' | 'move' | 'why' | 'delayed'> {
   const why = a.why ?? ''
   switch (a.move) {
     case 'working':
-      return { tone: 'running', label: why === 'queued' ? 'queued' : 'working', move: 'working', why: '' }
+      return {
+        tone: 'running',
+        label: why === 'queued' ? 'queued' : 'working',
+        move: 'working',
+        why: why === 'queued' ? '' : why,
+        delayed: a.delayed ?? null,
+      }
     case 'yours':
       return {
         tone: 'asking',
@@ -134,12 +160,13 @@ export function attentionStatus(a: Attention): Pick<SessionDisplay, 'tone' | 'la
               ? 'your move · finished'
               : 'your move',
         move: 'yours',
-        why: '',
+        // A dialog's "waiting on your answer" says nothing the label does not; the
+        // person's own held text says what to do about it.
+        why: a.blocking && why !== 'waiting on your answer' ? why : '',
+        delayed: null,
       }
-    case 'stuck':
-      return { tone: 'held', label: 'stuck', move: 'stuck', why }
     default:
-      return { tone: 'idle', label: 'done', move: 'done', why }
+      return { tone: 'idle', label: 'done', move: 'done', why, delayed: null }
   }
 }
 
@@ -157,9 +184,9 @@ export function sessionDisplay(s: SessionDisplayInput, now: number = Date.now())
           : (s.queued_turns ?? 0) > 0
             ? { tone: 'held', label: 'waiting to start' }
             : { tone: 'idle', label: 'idle' }
-  const status: Pick<SessionDisplay, 'tone' | 'label' | 'move' | 'why'> = s.attention
+  const status: Pick<SessionDisplay, 'tone' | 'label' | 'move' | 'why' | 'delayed'> = s.attention
     ? attentionStatus(s.attention)
-    : { ...legacy(), move: null, why: '' }
+    : { ...legacy(), move: null, why: '', delayed: null }
   const bound = s.runner_name || s.turn_runner_name || null
   const requested = !bound && s.requested_runner_name ? s.requested_runner_name : null
   const subagents = status.tone === 'running' ? Math.max(0, s.subagents_running ?? 0) : 0

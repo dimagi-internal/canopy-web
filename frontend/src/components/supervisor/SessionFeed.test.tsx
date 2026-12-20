@@ -258,7 +258,7 @@ describe('SessionFeed', () => {
     )
     const line = await screen.findByTestId('feed-parked-haldimagi-mbp-cdp')
     // Says WHAT is held up — a dialog, a queued turn — never a bare "waiting".
-    expect(line.textContent).toContain("1 session needs you and 1 has a turn queued, but haldimagi-mbp-cdp can't take turns")
+    expect(line.textContent).toContain('haldimagi-mbp-cdp is offline — 2 sessions wait on it')
     expect(line.textContent).not.toContain('waiting')
     expect(line.textContent).toContain('emdash CDP unreachable on :9224')
     expect(line.querySelector('a')?.getAttribute('href')).toBe('/w/dimagi/runners/r-1')
@@ -273,7 +273,7 @@ describe('SessionFeed', () => {
     ])
     renderFeed()
     const line = await screen.findByTestId('feed-parked-jj-mbp-cdp')
-    expect(line.textContent).toContain('2 sessions need you, but jj-mbp-cdp is paused')
+    expect(line.textContent).toContain('jj-mbp-cdp is paused — 2 sessions wait on it')
     expect(line.textContent).toContain('Resume it from the runner')
   })
 

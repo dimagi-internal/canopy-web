@@ -12,10 +12,12 @@ import { collapsedWhere } from '@/pages/ide/ideTree'
  * apps/canopy_sessions/feed.py), and the same verdict decides who is pushed about a
  * session and what /ide shows — so the feed, /ide and the phone cannot disagree.
  * This only sorts and counts:
- *   - `waiting` is on the feed: its move is `yours` (it handed back, or a dialog
- *     waits) or `stuck` (a failed turn, a message nobody picked up, a stalled run);
- *   - `parked` is `stuck` behind a paused/offline runner: held back and COUNTED by
- *     runner (`parkedByRunner`), since the one thing to do is fix that box;
+ *   - `waiting` is on the feed: its move is `yours` (it handed back, or something
+ *     only the person can clear blocks it). A fault — a failed turn, a stall, a
+ *     message nobody picked up — is the fleet's (`working`, `delayed`), never here;
+ *   - `parked` waits on the viewer's OWN paused/offline runner: no card, COUNTED by
+ *     runner (`parkedByRunner`) into one notice, since the one thing to do is fix
+ *     that box (somebody else's box, a cloud one included, is not told to the viewer);
  *   - `not_yours` (someone else's runner or conversation) is not yours to answer,
  *     so it is neither shown nor counted: its owner has it on their own feed.
  * How a session started (auto or manual) is not a hold: it is the card's mode chip.
@@ -110,7 +112,7 @@ export type ParkedGroup = {
 }
 
 /**
- * The parked sessions grouped by the runner holding them, busiest first.
+ * The parked sessions (on the viewer's own boxes) grouped by runner, busiest first.
  *
  * "Parked" is never "idle on a paused box": the server only parks a session it
  * has evidence is held up (a dialog, or a queued turn). Idle emdash tasks
@@ -125,7 +127,7 @@ export type ParkedGroup = {
  * lands) — says what to go and fix.
  */
 export function parkedByRunner(
-  sessions: readonly ChatSession[],
+  sessions: readonly Pick<ChatSession, 'feed_status' | 'runner_name' | 'runner_status' | 'waiting_on_you'>[],
   runners: readonly ParkedRunnerInfo[] | null | undefined,
 ): ParkedGroup[] {
   const fleet = new Map((runners ?? []).map((r) => [r.name, r] as const))

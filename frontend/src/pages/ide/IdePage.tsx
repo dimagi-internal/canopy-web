@@ -34,6 +34,8 @@ import { SessionInfoPanel } from '@/components/chat/SessionInfoPanel'
 import { AddRepoToRunnerDialog } from '@/components/supervisor/AddRepoToRunnerDialog'
 import { useCloseReview } from './useCloseReview'
 import { runnerChips } from './runnerChips'
+import { parkedByRunner } from '@/components/supervisor/feedRules'
+import { RunnerNotice } from '@/components/supervisor/RunnerNotice'
 import { SessionFilterBar, sourceChips } from '@/components/sessions/SessionFilterBar'
 import { useAuth } from '@/auth/AuthProvider'
 import { IdeTree, STATE_LABEL, StateDot, sessionLabel } from './SessionTree'
@@ -118,6 +120,7 @@ export function IdePage() {
   // teammate's box you cannot list), plus "no runner" for web chats; a runner
   // fleet is one row with its runners under it (`runnerChips`).
   const chips = useMemo(() => runnerChips(runners, sessions, filters.archived), [runners, sessions, filters.archived])
+  const runnerNotices = useMemo(() => parkedByRunner(sessions, runners), [sessions, runners])
   // Each agent (or agentless repo) with a listed session, for the "Agents & repos" filter.
   const sources = useMemo(() => {
     const names = new Map(agents.map((a) => [a.slug, a.name] as const))
@@ -180,7 +183,7 @@ export function IdePage() {
   // The agent panel's close review reads what is on screen, as you.
   useCloseReview(shown, state)
   const totals = useMemo(() => {
-    const t: Record<IdeState, number> = { working: 0, yours: 0, stuck: 0, done: 0 }
+    const t: Record<IdeState, number> = { working: 0, yours: 0, done: 0 }
     for (const f of tree) for (const k of IDE_STATES) t[k] += f.counts[k]
     return t
   }, [tree])
@@ -450,6 +453,8 @@ export function IdePage() {
           <ChevronUp className="h-3.5 w-3.5" aria-hidden />
         </button>
       </div>
+      {/* Your own paused/offline box, once per runner — the sessions on it stay `working`. */}
+      {runnerNotices.length > 0 && <RunnerNotice groups={runnerNotices} testId="ide-parked" />}
 
       <SessionFilterBar
         filters={filters}

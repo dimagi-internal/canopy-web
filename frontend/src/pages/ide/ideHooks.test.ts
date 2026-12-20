@@ -61,7 +61,8 @@ describe('useIdePrefs', () => {
       JSON.stringify({ filters: { states: { running: false, input: true, idle: true, stuck: false } } }),
     )
     const p = loadPrefs()
-    expect(p.filters.states).toEqual({ yours: true, stuck: false, working: true, done: false })
+    // `stuck` is no longer a state (a fault is `working`, delayed): a saved toggle for it is dropped.
+    expect(p.filters.states).toEqual({ yours: true, working: true, done: false })
     expect('running' in p.filters.states).toBe(false)
   })
 

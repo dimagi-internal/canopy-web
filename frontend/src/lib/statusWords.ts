@@ -37,8 +37,6 @@ const SESSION: Record<string, StatusWord> = {
   'your move · asks': { label: 'Your move · asks', tone: 'warning' },
   // The agent said the work is done: glance and close.
   'your move · finished': { label: 'Your move · finished', tone: 'success' },
-  // Work is owed and nothing moves: the row's `why` says what to fix.
-  stuck: { label: 'Stuck', tone: 'destructive' },
   done: { label: 'Done', tone: 'neutral' },
   'waiting on you': { label: 'Waiting on you', tone: 'warning' },
   running: { label: 'Running', tone: 'info' },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sessionDisplay } from './sessionDisplay'
+import { sessionDisplay, delayedWords } from './sessionDisplay'
 
 describe('sessionDisplay — status', () => {
   it('puts a parked runner first, naming why', () => {
@@ -107,10 +107,19 @@ describe("sessionDisplay — the server's whose-move verdict", () => {
     expect(at({ move: 'done', why: 'closed' })).toMatchObject({ tone: 'idle', label: 'done' })
   })
 
-  it('says why a session is stuck', () => {
-    const d = at({ move: 'stuck', why: 'last turn failed' })
-    expect(d).toMatchObject({ tone: 'held', label: 'stuck', why: 'last turn failed' })
-    expect(d.detail).toBe('stuck · last turn failed')
+  it('carries a fault as a delayed marker on working, never a move of its own', () => {
+    const delayed = { kind: 'failed', why: 'last turn failed', handled_by: 'Ada', investigation_id: 7 }
+    const d = at({ move: 'working', delayed })
+    expect(d).toMatchObject({ tone: 'running', label: 'working', move: 'working', delayed })
+    expect(delayedWords(delayed)).toBe('delayed: last turn failed — Ada is on it')
+    expect(delayedWords({ ...delayed, handled_by: 'canopy' })).toBe('delayed: last turn failed — canopy has it')
+  })
+
+  it('says what a working session waits for, and what to clear for a held prompt', () => {
+    expect(at({ move: 'working', why: 'waiting for jj-laptop' })).toMatchObject({ why: 'waiting for jj-laptop', delayed: null })
+    const held = at({ move: 'yours', blocking: true, why: "your message is held: send or clear the text in this session's prompt box" })
+    expect(held).toMatchObject({ label: 'waiting on you', move: 'yours' })
+    expect(held.why).toContain('send or clear')
   })
 
   it('outranks the runner-and-dialog reading', () => {

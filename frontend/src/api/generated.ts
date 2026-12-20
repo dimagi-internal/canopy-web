@@ -58687,11 +58687,27 @@ export interface components {
              * @default false
              */
             readonly blocking: boolean;
+            readonly delayed?: components["schemas"]["SessionDelayOut"] | null;
             /**
              * Unseen
              * @default false
              */
             readonly unseen: boolean;
+        };
+        /**
+         * SessionDelayOut
+         * @description A fault the fleet owns on a `working` session (canopy_sessions.feed `delayed`): never
+         *     the person's move, never on their feed or phone; /ide shows it as a muted marker.
+         */
+        readonly SessionDelayOut: {
+            /** Kind */
+            readonly kind: string;
+            /** Why */
+            readonly why: string;
+            /** Handled By */
+            readonly handled_by: string;
+            /** Investigation Id */
+            readonly investigation_id?: number | null;
         };
         /** SessionOut */
         readonly SessionOut: {
@@ -63539,6 +63555,12 @@ export interface components {
              * @description Of those, how many came after a turn handed back `finished`: more work asked for once the agent said it was done.
              */
             readonly scope_extensions: number;
+            /**
+             * Faults
+             * @description Turns that were faults the fleet owned: failed or lost, or named by a failure investigation (a stall, a message never picked up, a stop mid-work).
+             * @default 0
+             */
+            readonly faults: number;
         };
         /** BrainReadSource */
         readonly BrainReadSource: {

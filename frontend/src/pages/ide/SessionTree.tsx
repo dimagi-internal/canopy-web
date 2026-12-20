@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
-import type { DragEvent, KeyboardEvent } from 'react'
+import type { DragEvent, JSX, KeyboardEvent } from 'react'
 import { REFERENCE_MIME } from 'canopy-ui/chat'
 
 import { setSessionTitle, type ChatSession } from '@/api/chat'
@@ -10,7 +10,7 @@ import { NewChatMenu, type NewChatTarget } from '@/components/chat/NewChatMenu'
 import { TitleInput } from '@/components/chat/TitleInput'
 import { PrivateMark, sessionTitle } from '@/components/chat/privateConversation'
 import { StateDot as SharedStateDot } from '@/components/sessions/StateDot'
-import { sessionDisplay } from '@/components/sessions/sessionDisplay'
+import { delayedWords, sessionDisplay, type Delay } from '@/components/sessions/sessionDisplay'
 import { SessionActivity } from '@/components/sessions/SessionActivity'
 import { statusWord } from '@/lib/statusWords'
 import {
@@ -25,11 +25,25 @@ import {
   type IdeState,
 } from './ideTree'
 
-export const STATE_LABEL: Record<IdeState, string> = { working: 'working', yours: 'your move', stuck: 'stuck', done: 'done' }
+export const STATE_LABEL: Record<IdeState, string> = { working: 'working', yours: 'your move', done: 'done' }
 
-const STATE_TONE = { working: 'running', yours: 'asking', stuck: 'held', done: 'idle' } as const
+const STATE_TONE = { working: 'running', yours: 'asking', done: 'idle' } as const
 
 export const sessionLabel = (s: ChatSession) => sessionTitle(s)
+
+/** A fault the fleet owns, beside the title: small and muted — it is not your move,
+ *  so it never reads as an alarm ("delayed: last turn failed — Ada is on it"). */
+function DelayedMark({ id, delayed }: { id: string; delayed: Delay }): JSX.Element {
+  return (
+    <span
+      className="shrink-0 truncate text-[11px] font-normal italic text-muted-foreground"
+      data-testid={`ide-delayed-${id}`}
+      title={delayed.investigation_id ? `Failure investigation #${delayed.investigation_id}` : undefined}
+    >
+      {delayedWords(delayed)}
+    </span>
+  )
+}
 
 /** Dragging a row carries a reference the composer types in where it lands
  *  (REFERENCE_MIME); the link itself still rides along for anywhere else. */
@@ -154,12 +168,6 @@ export function IdeTree({
                     {folder.counts.yours}
                   </span>
                 )}
-                {folder.counts.stuck > 0 && (
-                  <span className="flex items-center gap-1" title="stuck: work is owed and nothing is moving">
-                    <StateDot state="stuck" />
-                    {folder.counts.stuck}
-                  </span>
-                )}
                 {folder.counts.working > 0 && (
                   <span className="flex items-center gap-1" title="working">
                     <StateDot state="working" />
@@ -262,21 +270,16 @@ export function IdeTree({
                       <span className="flex min-w-0 items-center gap-1">
                         {s.sensitive && <PrivateMark />}
                         <span className="truncate">{deleting ? `Deleting… ${title}` : moving ? `Transferring… ${title}` : title}</span>
-                        {(st === 'stuck' || (st === 'yours' && display.label !== 'your move')) && (
-                          <span
-                            className={clsx(
-                              'shrink-0 text-[11px] font-normal',
-                              st === 'stuck' ? 'text-destructive' : 'text-muted-foreground',
-                            )}
-                            data-testid={`ide-why-${s.id}`}
-                          >
-                            {st === 'stuck'
-                              ? display.why || 'stuck'
+                        {((st === 'yours' && display.label !== 'your move') || (st === 'working' && display.why)) && (
+                          <span className="shrink-0 text-[11px] font-normal text-muted-foreground" data-testid={`ide-why-${s.id}`}>
+                            {st === 'working'
+                              ? display.why
                               : display.label === 'waiting on you'
-                                ? 'needs an answer'
+                                ? display.why || 'needs an answer'
                                 : display.label.replace('your move · ', '')}
                           </span>
                         )}
+                        {display.delayed && <DelayedMark id={s.id} delayed={display.delayed} />}
                       </span>
                     )}
                     <span

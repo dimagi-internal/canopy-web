@@ -406,16 +406,15 @@ def _finish_audience(turn: Turn):
 
 def _worth_a_push(session, user) -> bool:
     """A finished turn pushes only when it left the session the person's move: `yours`
-    (not `finished`, unless the session asked for every completion) or `stuck` — the
-    verdict the feed shows (`feed.attention`). So a run nobody attended that finished on
-    its own (`done`), or one housekeeping settled before this fires, never buzzes a phone.
+    (not `finished`, unless the session asked for every completion) — the verdict the
+    feed shows (`feed.attention`). So a run nobody attended that finished on its own
+    (`done`), one housekeeping settled before this fires, or a fault the fleet owns
+    (`working`, `delayed`: a failed turn, a stall) never buzzes a phone.
     The quiet-timer is what orders this after `housekeeping.settle_after_turn`: the settle
     runs on the turn's own commit, this minutes later."""
     from apps.canopy_sessions import feed
 
     verdict = feed.move_of(feed.facts_for(session, user))
-    if verdict["move"] == feed.STUCK:
-        return True
     if verdict["move"] != feed.YOURS:
         return False
     return verdict["qualifier"] != feed.FINISHED or session.notify_every_completion

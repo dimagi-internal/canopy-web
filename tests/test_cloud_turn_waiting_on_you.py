@@ -106,16 +106,18 @@ def test_it_leaves_the_feed_once_someone_replies(world):
     assert row["attention"]["move"] == feed.WORKING
 
 
-def test_a_reply_nothing_picked_up_is_stuck_not_off_the_feed(world):
-    """The person spoke last and no turn took it: work is owed and nothing moves."""
+def test_a_reply_nothing_picked_up_is_the_fleets_not_the_persons(world):
+    """The person spoke last and no turn took it: a fault the fleet owns — `working`,
+    delayed, off their feed."""
     jj, agent, cloud = world
     session, _turn = _email_turn_finished(agent, cloud, mode="manual")
     Message.objects.create(session=session, turn_index=3, role=Message.USER,
                            plaintext="Send it", content={}, typed=True)
     row = _row(jj, session)
-    assert row["attention"]["move"] == feed.STUCK
-    assert row["attention"]["why"] == "your message was never picked up"
-    assert row["feed_status"] == feed.WAITING
+    assert row["attention"]["move"] == feed.WORKING
+    assert row["attention"]["delayed"]["kind"] == feed.UNPICKED
+    assert row["attention"]["delayed"]["why"] == "your message was never picked up"
+    assert row["feed_status"] == ""
 
 
 def test_an_auto_cloud_turn_that_settled_is_done_and_pushes_nobody(world, settings):
