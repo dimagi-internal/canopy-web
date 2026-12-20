@@ -11,6 +11,7 @@ import datetime as dt
 from django.contrib.auth import get_user_model
 
 from apps.agents.models import AgentProject
+from apps.agents.services.projects import project_read_q
 
 from ..models import BrainOutput
 from . import vocabulary as v
@@ -53,8 +54,8 @@ def names(entities: list[Entity], vis: Visibility, user) -> dict[int, str]:
             out.setdefault(eid, "")
     projects = {int(e.key): e.id for e in entities if e.type == v.PROJECT and e.key.isdigit()}
     if projects:
-        readable = set(AgentProject.objects.filter(pk__in=list(projects)).filter(pk__in=vis.projects)
-                       .values_list("pk", flat=True))
+        readable = set(AgentProject.objects.filter(project_read_q(user), pk__in=list(projects))
+                       .filter(pk__in=vis.projects).values_list("pk", flat=True))
         for pk, eid in projects.items():
             if pk not in readable:
                 out[eid] = "a project you cannot read"

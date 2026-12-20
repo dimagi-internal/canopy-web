@@ -213,6 +213,8 @@ def test_django_admin_shows_staff_no_more_than_the_api(world):
 #: A new entry is a claim that what it reads goes no further than the people who may
 #: read the row; if that is not so, filter it instead.
 QUERY_ALLOWLIST = {
+    ("apps/brain/knowledge/project.py", "_origins"): "projects every project's record into the graph; each fact rests on the project and is read only by project_read_q (knowledge.visibility), and its name only through read.names",
+    ("apps/brain/knowledge/project.py", "check_stated"): "a learner may state only a workspace project of its run's workspaces, never a personal one",
     ("apps/agents/project_files.py", "_locked"): "re-reads, locked, the project the route already resolved through project_ws_or_404 (may_read_project)",
     # The brain: a link is metadata that confers no read; what a person or agent is shown is decided by the row.
     ("apps/brain/api.py", "_project_of"): "a project of the session's own workspace the person is in; may_read_project on the row decides",

@@ -189,8 +189,9 @@ def check_stated(body: dict, *, workspaces: set[str]) -> None:
         if typ == v.AGENT and not Agent.objects.filter(slug=key).exists():
             raise ValueError(f"facts[{i}]: no agent {key!r}")
         if typ == v.PROJECT and not (key.isdigit() and AgentProject.objects.filter(
-                pk=int(key), workspace_id__in=sorted(workspaces)).exists()):
-            raise ValueError(f"facts[{i}]: project {key!r} is not one of this run's workspaces (name it by its id)")
+                pk=int(key), workspace_id__in=sorted(workspaces)).exclude(visibility=AgentProject.PERSONAL).exists()):
+            raise ValueError(f"facts[{i}]: project {key!r} is not a workspace project of this run's workspaces "
+                             "(name it by its id)")
         if typ == v.GROUP and not (key.isdigit() and LearningGroup.objects.filter(
                 pk=int(key), workspace_id__in=sorted(workspaces)).exists()):
             raise ValueError(f"facts[{i}]: learning group {key!r} is not one of this run's workspaces")
