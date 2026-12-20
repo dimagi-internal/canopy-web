@@ -6,7 +6,7 @@ Code: `apps/brain/knowledge/`. Routes: `apps/brain/api_knowledge.py`. Tests: `te
 
 ## Why
 
-Brain's learning used to land in separate stores that could not be joined: findings and proposals (`BrainOutput`),
+Without it, Brain's learning lands in separate stores that cannot be joined: findings and proposals (`BrainOutput`),
 session-to-project links (`SourceLink`), the per-viewer graph computed on each request (`graph.py`), facts about people
 (`PersonFact`, HCP), project knowledge bases, and each agent's own repo memory. A question that crosses levels ("which
 problems affect the agents working on Kangaroo Care, and which were fixed, by what") needed all of them. The graph is

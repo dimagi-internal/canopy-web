@@ -188,11 +188,11 @@ def check_stated(body: dict, *, workspaces: set[str]) -> None:
             raise ValueError(f"facts[{i}]: {pred} takes an object of {sorted(allowed - {v.PERSON})}, not {typ}")
         if typ == v.AGENT and not Agent.objects.filter(slug=key).exists():
             raise ValueError(f"facts[{i}]: no agent {key!r}")
-        if typ == v.PROJECT and not (key.isdigit() and AgentProject.objects.filter(
+        if typ == v.PROJECT and not (key.isdecimal() and AgentProject.objects.filter(
                 pk=int(key), workspace_id__in=sorted(workspaces)).exclude(visibility=AgentProject.PERSONAL).exists()):
             raise ValueError(f"facts[{i}]: project {key!r} is not a workspace project of this run's workspaces "
                              "(name it by its id)")
-        if typ == v.GROUP and not (key.isdigit() and LearningGroup.objects.filter(
+        if typ == v.GROUP and not (key.isdecimal() and LearningGroup.objects.filter(
                 pk=int(key), workspace_id__in=sorted(workspaces)).exists()):
             raise ValueError(f"facts[{i}]: learning group {key!r} is not one of this run's workspaces")
 
@@ -228,18 +228,18 @@ def _origins(output_ids=None, project_ids=None) -> dict[str, tuple[str, list[Des
     agents = {slug: True for _, slug in agent_rows}
     names = {(v.AGENT, str(pk)): slug for pk, slug in agent_rows}
     names.update({(v.PROJECT, str(pk)): n for pk, n in AgentProject.objects.filter(
-        pk__in=[int(o.subject) for o in outs if o.subject_type == "project" and o.subject.isdigit()])
+        pk__in=[int(o.subject) for o in outs if o.subject_type == "project" and o.subject.isdecimal()])
         .values_list("pk", "name")})
     stated_projects = {key for o in outs for pred, (typ, key) in _stated_raw(o) if typ == v.PROJECT}
     names.update({(v.PROJECT, str(pk)): n for pk, n in AgentProject.objects.filter(
-        pk__in=[int(k) for k in stated_projects if k.isdigit()]).values_list("pk", "name")})
+        pk__in=[int(k) for k in stated_projects if k.isdecimal()]).values_list("pk", "name")})
     audited = {}
     for oid, verdict in (BrainAudit.objects.filter(kind=BrainAudit.FINDING, output__in=[o.pk for o in outs])
                          .exclude(verdict__in=["", BrainAudit.UNSURE]).order_by("labelled_at")
                          .values_list("output_id", "verdict")):
         audited[oid] = verdict                     # the latest label wins
     names.update({(v.GROUP, str(pk)): n for pk, n in LearningGroup.objects.filter(
-        pk__in=[int(o.subject) for o in outs if o.subject_type == "group" and o.subject.isdigit()])
+        pk__in=[int(o.subject) for o in outs if o.subject_type == "group" and o.subject.isdecimal()])
         .values_list("pk", "name")})
     origins = {f"output:{o.pk}": (o.workspace_id, output_facts(o, first_decided=decided.get(o.pk), agents=agents,
                                                                 names=names, roots=roots, audited=audited.get(o.pk)))

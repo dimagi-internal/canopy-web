@@ -45,21 +45,21 @@ def names(entities: list[Entity], vis: Visibility, user) -> dict[int, str]:
     """entity id -> the name this reader is shown."""
     out = {e.id: e.name for e in entities}
     derived = {int(e.key.split(":", 1)[1]): e.id for e in entities
-               if e.type in v.DERIVED and e.key.startswith("output:") and e.key.split(":", 1)[1].isdigit()}
+               if e.type in v.DERIVED and e.key.startswith("output:") and e.key.split(":", 1)[1].isdecimal()}
     if derived:
         for pk, title in BrainOutput.objects.filter(pk__in=list(derived)).filter(pk__in=vis.outputs).values_list(
                 "pk", "title"):
             out[derived[pk]] = title
         for pk, eid in derived.items():
             out.setdefault(eid, "")
-    projects = {int(e.key): e.id for e in entities if e.type == v.PROJECT and e.key.isdigit()}
+    projects = {int(e.key): e.id for e in entities if e.type == v.PROJECT and e.key.isdecimal()}
     if projects:
         readable = set(AgentProject.objects.filter(project_read_q(user), pk__in=list(projects))
                        .filter(pk__in=vis.projects).values_list("pk", flat=True))
         for pk, eid in projects.items():
             if pk not in readable:
                 out[eid] = "a project you cannot read"
-    people = {int(e.key): e.id for e in entities if e.type == v.PERSON and e.key.isdigit()}
+    people = {int(e.key): e.id for e in entities if e.type == v.PERSON and e.key.isdecimal()}
     if people:
         for u in get_user_model().objects.filter(pk__in=list(people)):
             out[people[u.pk]] = "you" if u.pk == getattr(user, "pk", None) else (u.get_full_name() or "a person")
@@ -70,7 +70,7 @@ def find(store: GraphStore, vis: Visibility, ref: str) -> Entity | None:
     """`type:key` (`agent:ada`, `repo:canopy-web`, `problem:output:41`, `project:7`) or an entity id, among the
     entities this reader reaches."""
     ref = (ref or "").strip()
-    if ref.isdigit():
+    if ref.isdecimal():
         eid: int | None = int(ref)
     else:
         typ, _, key = ref.partition(":")
