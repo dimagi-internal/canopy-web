@@ -277,9 +277,9 @@ def test_a_directory_that_is_not_a_worktree_is_still_kept(ctx):
 def test_the_person_reads_one_line_and_the_agent_answers_in_one(ctx):
     """The move's prompt opens with the line the chat shows the person (fleet name and
     short machine id, never the runner's full name); the brief is folded behind it."""
-    from apps.harness.models import RunnerCredentialSet, RunnerFleet, RunnerLeave
+    from apps.harness.models import RunnerAccountList, RunnerFleet, RunnerLeave
 
-    creds = RunnerCredentialSet.objects.create(name="s", workspace=ctx.ws, owner=ctx.user)
+    creds = RunnerAccountList.objects.create(name="s", workspace=ctx.ws, owner=ctx.user)
     fleet = RunnerFleet.objects.create(name="dimagi-fleet-1", workspace=ctx.ws, owner=ctx.user,
                                        region="us-east-1", group_name="g", credential_set=creds,
                                        status=RunnerFleet.ACTIVE)

@@ -1,4 +1,4 @@
-"""Credential sets — the routes (`apps/harness/credential_sets.py` is the mechanism).
+"""Credential sets — the routes (`apps/harness/account_lists.py` is the mechanism).
 
 * `GET /api/harness/runner-credential-sets/` — your sets, who reads each, and each
   workspace tree's vault with the entries it has no value for yet.
@@ -25,10 +25,10 @@ from apps.api.route_gates import gate
 from apps.events import audit as events_audit
 from apps.passkeys import stepup
 
-from . import credential_sets
+from . import account_lists
 from . import runners as harness_runners
 from .api import runner_admin_or_404
-from .models import Runner, RunnerCredentialSet
+from .models import Runner, RunnerAccountList
 from .schemas import (
     RunnerCredentialSetChoiceIn,
     RunnerCredentialSetIn,
@@ -47,7 +47,7 @@ def _own_runner(request: HttpRequest, runner_id: uuid.UUID) -> Runner:
     return runner
 
 
-def _refused(exc: credential_sets.SetRefused) -> HttpError:
+def _refused(exc: account_lists.SetRefused) -> HttpError:
     return HttpError(exc.status, str(exc))
 
 
@@ -57,7 +57,7 @@ def list_runner_credential_sets(request: HttpRequest):
     """Every credential set you own: the runners reading it, and the vault each
     workspace tree's runners read its values from, with the entries that vault has no
     value for yet."""
-    return [credential_sets.summary(s, request.user) for s in credential_sets.owned_by(request.user)]
+    return [account_lists.summary(s, request.user) for s in account_lists.owned_by(request.user)]
 
 
 @router.post("/", response={201: RunnerCredentialSetOut},
@@ -74,14 +74,14 @@ def create_runner_credential_set(request: HttpRequest, payload: RunnerCredential
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
     try:
-        cset = credential_sets.share(runner, name=payload.name, by=request.user)
-    except credential_sets.SetRefused as exc:
+        cset = account_lists.share(runner, name=payload.name, by=request.user)
+    except account_lists.SetRefused as exc:
         raise _refused(exc) from exc
     except ZkError as exc:
         raise zk_problem(exc) from exc
     events_audit.note_change(scope=f"runner:{runner.name}:credential-set", before={"credential_set": None},
                              after={"credential_set": cset.name}, workspace=runner.workspace)
-    return Status(201, credential_sets.summary(cset, request.user))
+    return Status(201, account_lists.summary(cset, request.user))
 
 
 @router.put("/runners/{runner_id}", response=RunnerCredentialStatusOut,
@@ -102,13 +102,13 @@ def set_runner_credential_set(request: HttpRequest, runner_id: uuid.UUID, payloa
     before = runner.credential_set.name if runner.credential_set_id else None
     try:
         if payload.credential_set is None:
-            credential_sets.leave(runner, by=request.user)
+            account_lists.leave(runner, by=request.user)
         else:
-            cset = RunnerCredentialSet.objects.filter(pk=payload.credential_set, owner=request.user).first()
+            cset = RunnerAccountList.objects.filter(pk=payload.credential_set, owner=request.user).first()
             if cset is None:  # someone else's is "not found"
                 raise HttpError(404, "credential set not found")
-            credential_sets.join(runner, cset, by=request.user)
-    except credential_sets.SetRefused as exc:
+            account_lists.join(runner, cset, by=request.user)
+    except account_lists.SetRefused as exc:
         raise _refused(exc) from exc
     except ZkError as exc:
         raise zk_problem(exc) from exc

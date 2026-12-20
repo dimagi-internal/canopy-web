@@ -26,7 +26,7 @@ from apps.connections import recipients as rcpt
 from apps.connections import sharing, tokens
 from apps.connections.models import Connection, ConnectionGrant
 from apps.harness import canopy_release, fleet_charters
-from apps.harness.models import FleetCharter, Runner, RunnerAssignment, RunnerCredentialSet, RunnerFleet
+from apps.harness.models import FleetCharter, Runner, RunnerAssignment, RunnerAccountList, RunnerFleet
 from apps.workspaces.models import Workspace
 from tests.fixtures.connections import ShareWorld, browser_share, refused, vault_key
 from tests.fixtures.vault_zk import ref as zk_ref
@@ -41,7 +41,7 @@ def _charter(world, key, *, signer=None, priv=None, tree_root="w", live=True) ->
     jj) and stored on canopy-web as `fleet_charters.sign` would; returns it in a statement's shape."""
     signer, priv = signer or world.person, priv or world.person_priv
     n = uuid.uuid4().hex[:10]
-    cset = RunnerCredentialSet.objects.create(name=f"s-{n}", workspace=world.ws, owner=world.op)
+    cset = RunnerAccountList.objects.create(name=f"s-{n}", workspace=world.ws, owner=world.op)
     fleet = RunnerFleet.objects.create(
         name=f"f-{n}", workspace=world.ws, owner=world.op, role_arn="arn:aws:iam::123456789012:role/f",
         role_jkt=f"r-{n}", ecdh_public_jwk=key.ecdh_public_jwk, region="us-east-1", group_name="g",

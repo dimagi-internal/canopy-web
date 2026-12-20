@@ -35,7 +35,7 @@ from apps.harness import claim, device_keys, fleets, machine_names
 from apps.harness.models import (
     Runner,
     RunnerAssignment,
-    RunnerCredentialSet,
+    RunnerAccountList,
     RunnerDeviceKey,
     RunnerFleet,
     RunnerFleetReplacement,
@@ -596,7 +596,7 @@ def test_the_fleet_lists_its_trees_and_their_runners(two_trees):
     assert [m["name"] for m in body["members"]] == [w["h1"].name]
     assert [(t["workspace"], [m["name"] for m in t["members"]]) for t in body["trees"]] == [
         ("marshellis", [w["m1"].name])]
-    assert RunnerCredentialSet.objects.filter(owner=w["mo"]).count() == 1
+    assert RunnerAccountList.objects.filter(owner=w["mo"]).count() == 1
 
 
 # ---- review follow-ups: losing access, keys, copies, draining --------------------------

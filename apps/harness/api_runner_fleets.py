@@ -68,7 +68,7 @@ from . import (
     fleets,
 )
 from .api_runner_invitations import _may_invite_into, approve_url, fleet_out, fleet_tree_out, invitation_out
-from .models import RunnerCredentialSet, RunnerFleet, RunnerFleetReplacement, RunnerFleetTree
+from .models import RunnerAccountList, RunnerFleet, RunnerFleetReplacement, RunnerFleetTree
 from .schemas import (
     FleetCharterIn,
     FleetCharterOfferOut,
@@ -121,7 +121,7 @@ def create_runner_fleet(request: HttpRequest, payload: RunnerFleetIn):
     cset = None
     if payload.credential_set is not None:
         # Someone else's set is "not found", as their fleet is.
-        cset = RunnerCredentialSet.objects.filter(pk=payload.credential_set, owner=request.user).first()
+        cset = RunnerAccountList.objects.filter(pk=payload.credential_set, owner=request.user).first()
         if cset is None:
             raise HttpError(404, "credential set not found")
     try:
@@ -211,7 +211,7 @@ def approve_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID, payload:
     stepup.require_recent_step_up(request)
     cset = None
     if payload.credential_set is not None:
-        cset = RunnerCredentialSet.objects.filter(pk=payload.credential_set, owner=request.user).first()
+        cset = RunnerAccountList.objects.filter(pk=payload.credential_set, owner=request.user).first()
         if cset is None:
             raise HttpError(404, "credential set not found")
     was = tree.status

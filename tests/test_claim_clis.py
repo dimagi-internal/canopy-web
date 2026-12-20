@@ -233,10 +233,10 @@ def test_a_codex_conversation_is_not_signed_out_by_claudes_login():
 def test_a_fleet_member_signed_in_to_codex_is_still_wakeable():
     from canopy_transcript import SIGNED_OUT_NOTE
 
-    from apps.harness.models import RunnerCredentialSet, RunnerFleet
+    from apps.harness.models import RunnerAccountList, RunnerFleet
 
     agent, session, runner = _ctx(report={"codex": CONFINING, "claude-code": {"signed_in": False}})
-    cset = RunnerCredentialSet.objects.create(name="s", workspace=agent.workspace, owner=runner.owner)
+    cset = RunnerAccountList.objects.create(name="s", workspace=agent.workspace, owner=runner.owner)
     fleet = RunnerFleet.objects.create(name="f", workspace=agent.workspace, owner=runner.owner,
                                        credential_set=cset,
                                        role_arn="arn:x", role_jkt="j", region="us-east-1",

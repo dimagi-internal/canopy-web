@@ -396,7 +396,7 @@ class VaultSecret(VaultEntryAccount):
     #: When this value was really set — by a person sealing it or a box signing in — or,
     #: for a copy from another tree's vault, when the source was. A key rotation re-seals
     #: the same value and leaves it alone. What says one tree's copy of a runner login is
-    #: older than another's (`credential_sets.summary`); `updated_at` where null.
+    #: older than another's (`account_lists.summary`); `updated_at` where null.
     value_set_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

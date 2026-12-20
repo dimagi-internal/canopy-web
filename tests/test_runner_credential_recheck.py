@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from apps.harness import runners as harness_runners
 from apps.harness import services
-from apps.harness.models import Runner, RunnerCredential, RunnerCredentialSet, RunnerLogin
+from apps.harness.models import Runner, RunnerCredential, RunnerAccountList, RunnerLogin
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
@@ -79,8 +79,8 @@ def test_a_cloud_runners_own_cap_pause_is_left_for_the_box_to_lift(ctx):
     assert runner.paused is True
 
 
-def _set(ctx) -> RunnerCredentialSet:
-    return RunnerCredentialSet.objects.create(owner=ctx["user"], workspace=ctx["ws"], name="jj credentials")
+def _set(ctx) -> RunnerAccountList:
+    return RunnerAccountList.objects.create(owner=ctx["user"], workspace=ctx["ws"], name="jj credentials")
 
 
 def test_every_runner_on_a_credential_set_tests_again(ctx):

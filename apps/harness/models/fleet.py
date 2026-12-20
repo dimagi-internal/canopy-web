@@ -11,7 +11,7 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
-from .credentials import RunnerCredentialSet
+from .credentials import RunnerAccountList
 from .runner import Runner
 
 
@@ -195,7 +195,7 @@ class RunnerFleet(models.Model):
     max_members = models.PositiveSmallIntegerField(default=4)
     #: Turns one member runs at once — how many waiting turns one more member absorbs.
     member_turns = models.PositiveSmallIntegerField(default=2)
-    credential_set = models.ForeignKey(RunnerCredentialSet, on_delete=models.PROTECT, related_name="fleets")
+    credential_set = models.ForeignKey(RunnerAccountList, on_delete=models.PROTECT, related_name="fleets")
     #: The fleet's own copy of each vault key wrapped to its ECDH key,
     #: `{vault_id: {"kv": n, "wrap": …}}`: what a new member is given (`fleets.join`).
     #: Ciphertext for a key only the fleet's role can use; canopy-web opens none of it.
@@ -348,8 +348,8 @@ class RunnerFleetTree(models.Model):
                               related_name="+")
     approved_at = models.DateTimeField(null=True, blank=True)
     #: The list its runners read: one of the tree owner's sets (its vault for this
-    #: tree, `credential_sets.vault_in_tree`). Set on approval.
-    credential_set = models.ForeignKey(RunnerCredentialSet, on_delete=models.PROTECT, null=True, blank=True,
+    #: tree, `account_lists.vault_in_tree`). Set on approval.
+    credential_set = models.ForeignKey(RunnerAccountList, on_delete=models.PROTECT, null=True, blank=True,
                                        related_name="fleet_trees")
     #: As `RunnerFleet.vault_wraps`, wrapped to THIS tree's key.
     vault_wraps = models.JSONField(default=dict, blank=True)

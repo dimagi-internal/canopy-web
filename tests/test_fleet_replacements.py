@@ -29,7 +29,7 @@ from apps.harness.models import (
     FleetHold,
     Runner,
     RunnerAssignment,
-    RunnerCredentialSet,
+    RunnerAccountList,
     RunnerDeviceKey,
     RunnerFleet,
     RunnerFleetReplacement,
@@ -64,7 +64,7 @@ class World:
                            for s in ("dimagi", "marshellis"))
         for w in (self.ws, self.m):
             WorkspaceMembership.objects.create(user=self.jj, workspace=w, role=WorkspaceMembership.OWNER)
-        self.set = RunnerCredentialSet.objects.create(name="s", workspace=self.ws, owner=self.jj)
+        self.set = RunnerAccountList.objects.create(name="s", workspace=self.ws, owner=self.jj)
         self.fleet = RunnerFleet.objects.create(
             name="dimagi", workspace=self.ws, owner=self.jj, role_arn=ROLE, role_jkt="r", region="us-east-1",
             group_name=GROUP, min_members=1, max_members=3, member_turns=2, credential_set=self.set,

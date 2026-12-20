@@ -158,9 +158,9 @@ def test_a_list_row_reads_no_column_the_list_leaves_behind(world, monkeypatch):
     from django.db.models.query_utils import DeferredAttribute
 
     from apps.canopy_sessions.models import RunnerBinding
-    from apps.harness.models import RunnerCredentialSet, RunnerFleet
+    from apps.harness.models import RunnerAccountList, RunnerFleet
 
-    creds = RunnerCredentialSet.objects.create(name="s", workspace=world["ws"], owner=world["jj"])
+    creds = RunnerAccountList.objects.create(name="s", workspace=world["ws"], owner=world["jj"])
     fleet = RunnerFleet.objects.create(name="dimagi-fleet-1", workspace=world["ws"], owner=world["jj"],
                                        region="us-east-1", group_name="g", credential_set=creds,
                                        status=RunnerFleet.ACTIVE, vault_wraps={"k": "w" * 500})
