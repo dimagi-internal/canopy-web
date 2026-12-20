@@ -399,8 +399,11 @@ def rotate_workspace_vault_zk(request: HttpRequest, vault_id: uuid.UUID, payload
 def set_workspace_vault_values(request: HttpRequest, vault_id: uuid.UUID, payload: ZkValuesIn) -> ZkValuesOut:
     """Non-clobbering upsert of `zk1:` ciphertext at the current kv."""
     v = _vault(request, vault_id, manage=True)
+    # A copy from another vault keeps the source's "set at": the caller must manage that one too.
+    source = _vault(request, payload.copied_from, manage=True) if payload.copied_from else None
     try:
-        names = workspace_vaults.set_values(v, kv=payload.kv, values=payload.values, user=request.user)
+        names = workspace_vaults.set_values(v, kv=payload.kv, values=payload.values, user=request.user,
+                                            copied_from=source)
     except ZkError as exc:
         raise _problem(exc) from exc
     # A runner's own credential, sealed here by a person: the copy canopy-web kept goes,

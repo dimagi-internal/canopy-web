@@ -12,7 +12,7 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
-from apps.agents.credentials import workspace_vaults
+from apps.agents.credentials import vault_engine, workspace_vaults
 from apps.agents.models import Vault, VaultAttachment, VaultKeyWrap, VaultSecret
 from apps.harness import credential_sets, fleets
 from apps.harness import runners as harness_runners
@@ -372,6 +372,56 @@ def test_sealing_from_a_browser_still_needs_a_passkey_step_up(fleet):
                      content_type="application/json")
     assert res.status_code == 403 and "step_up" in res.content.decode()
     assert not VaultSecret.objects.filter(vault=marsh_vault).exists()
+
+
+def _stale(fleet, runner) -> dict:
+    return {v["root"]: v["stale"] for v in _status(fleet, runner)["credential_set"]["vaults"]}
+
+
+def test_a_token_replaced_in_one_tree_shows_the_other_trees_copy_is_old(fleet):
+    """The bug that left a marshellis fleet on a capped token: dimagi's value was replaced,
+    marshellis kept the old one, and nothing said so. A copy keeps its source's "set at",
+    so copying never makes the SOURCE look old in turn."""
+    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    name = "claude-token:aaaa0001"
+
+    def put(vault, **extra):
+        res = fleet["client"].put(f"/api/vaults/{vault.pk}/zk/values", content_type="application/json",
+                                  data={"kv": 1, "values": [{"name": name, "value_zk": ZK}], **extra})
+        assert res.status_code == 200, res.content
+
+    put(marsh_vault, copied_from=str(dimagi_vault.pk))
+    assert _stale(fleet, marsh) == {"connect": [], "marsh": []}
+
+    put(dimagi_vault)  # a new token in dimagi
+    assert _stale(fleet, marsh) == {"connect": [], "marsh": [name]}
+
+    put(marsh_vault, copied_from=str(dimagi_vault.pk))
+    assert _stale(fleet, marsh) == {"connect": [], "marsh": []}
+
+    # A key rotation re-seals the same value: it is no newer than before.
+    store = workspace_vaults._store(dimagi_vault)
+    vault_engine.write_values(store, {name: ZK}, 1, fleet["user"], rotating=True)
+    assert _stale(fleet, marsh) == {"connect": [], "marsh": []}
+
+
+def test_a_copy_names_a_source_you_manage_that_holds_the_value(fleet):
+    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    seal = {"kv": 1, "values": [{"name": "claude-token:other", "value_zk": ZK}],
+            "copied_from": str(dimagi_vault.pk)}
+    res = fleet["client"].put(f"/api/vaults/{marsh_vault.pk}/zk/values", data=seal,
+                              content_type="application/json")
+    assert res.status_code == 422 and "zk_copy_source" in res.content.decode()
+
+    sam = get_user_model().objects.create_user(username="sam", email="sam@dimagi.com")
+    WorkspaceMembership.objects.create(workspace=marsh.workspace, user=sam, role=WorkspaceMembership.OWNER)
+    WorkspaceMembership.objects.create(workspace=fleet["ws"], user=sam, role=WorkspaceMembership.EDITOR)
+    client = Client()
+    client.force_login(sam)
+    grant_step_up(client)
+    seal["values"][0]["name"] = "claude-token:aaaa0001"
+    res = client.put(f"/api/vaults/{marsh_vault.pk}/zk/values", data=seal, content_type="application/json")
+    assert res.status_code in (403, 404)
 
 
 # ── naming: the vault says whose each value is, and takes the set's name ──────

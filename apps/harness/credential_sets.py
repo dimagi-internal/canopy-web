@@ -203,14 +203,20 @@ def summary(cset: RunnerCredentialSet, user=None) -> dict:
     """What a Credentials tab says about the set a runner reads: who else reads it,
     each tree's vault with the names it holds a value for, and whether `user` could
     open that vault's values and seal into it (`your_access`) — what lets them copy a
-    value one tree has into a tree that lacks it, in their own browser."""
+    value one tree has into a tree that lacks it, or holds an older one of (`stale`),
+    in their own browser."""
     from apps.agents.models import VaultSecret  # noqa: PLC0415 — agents imports harness
 
     vaults = vaults_of(cset)
     access = your_access(vaults, user)
-    held: dict = {}
-    for vault_id, name in VaultSecret.objects.filter(vault__in=vaults).values_list("vault_id", "name"):
-        held.setdefault(vault_id, set()).add(name)
+    held: dict = {}  # {vault pk: {name: when its value was set}}
+    for vault_id, name, set_at, updated in (VaultSecret.objects.filter(vault__in=vaults)
+                                            .values_list("vault_id", "name", "value_set_at", "updated_at")):
+        held.setdefault(vault_id, {})[name] = set_at or updated
+    newest: dict = {}
+    for by_name in held.values():
+        for name, at in by_name.items():
+            newest[name] = max(at, newest.get(name, at))
     entries = list(cset.entries.order_by("position", "created_at"))
     names = [e.vault_secret_name for e in entries if e.kind in harness_runners.VALUE_KINDS]
     runners = (Runner.objects.filter(credential_set=cset).exclude(status=Runner.RETIRED)
@@ -222,7 +228,11 @@ def summary(cset: RunnerCredentialSet, user=None) -> dict:
         "candidates": candidates(cset),
         "vaults": [{"vault_id": str(v.pk), "name": v.name, "workspace": v.workspace_id,
                     "root": _root(v.workspace_id), "kv": v.kv,
-                    "missing": [n for n in names if n not in held.get(v.pk, set())],
+                    "missing": [n for n in names if n not in held.get(v.pk, {})],
+                    # Held here, but another tree's vault was given a newer value since
+                    # (a token replaced there): this copy is the old one. A copy keeps its
+                    # source's time, so copying never makes the source look old.
+                    "stale": [n for n in names if n in held.get(v.pk, {}) and held[v.pk][n] < newest[n]],
                     "can_read": access.get(v.pk, (False, False))[0],
                     "can_write": access.get(v.pk, (False, False))[1]} for v in vaults],
     }

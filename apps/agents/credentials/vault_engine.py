@@ -24,6 +24,7 @@ from typing import Any, Callable
 
 from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
 
 from apps.common import crypto_policy, crypto_registry
 
@@ -287,11 +288,18 @@ def _by(user):
     return user if getattr(user, "is_authenticated", False) else None
 
 
-def write_values(store: Store, values: dict[str, str], kv: int, user) -> None:
+def write_values(store: Store, values: dict[str, str], kv: int, user, *, rotating: bool = False,
+                 set_at: dict | None = None) -> None:
+    """Upsert each value. Where the model records when a value was really set
+    (`VaultSecret.value_set_at`): now, or `set_at[name]` for a copy of another vault's
+    value; a rotation (`rotating`) re-seals the same values and keeps it."""
     defaults = {"kv": kv, "updated_by": _by(user)}
+    tracks = any(f.name == "value_set_at" for f in store.secret_model._meta.get_fields())
+    now = timezone.now()
     for name, value_zk in values.items():
+        extra = {"value_set_at": (set_at or {}).get(name) or now} if tracks and not rotating else {}
         store.secret_model.objects.update_or_create(**store.owner_kw, name=name,
-                                                    defaults={**defaults, "value_zk": value_zk})
+                                                    defaults={**defaults, **extra, "value_zk": value_zk})
 
 
 def save_wraps(rows: list, user, store: Store) -> None:
@@ -344,8 +352,9 @@ def enable(store: Store, *, kv: int, wraps: list, values: list, user, already: s
     return store
 
 
-def set_values(store: Store, *, kv: int, values: list, user) -> list[str]:
-    """Upsert ciphertext values at the current kv (non-clobbering)."""
+def set_values(store: Store, *, kv: int, values: list, user, set_at: dict | None = None) -> list[str]:
+    """Upsert ciphertext values at the current kv (non-clobbering). `set_at`: see
+    `write_values`."""
     with transaction.atomic():
         store = store.lock()
         if store.kv == 0 and not store.accepts_sealed:
@@ -359,7 +368,7 @@ def set_values(store: Store, *, kv: int, values: list, user) -> list[str]:
                           "or create the vault key first")
         _require_readable_seals(store, vals)
         check_expected(store, values)
-        write_values(store, vals, kv, user)
+        write_values(store, vals, kv, user, set_at=set_at)
     return sorted(vals)
 
 
@@ -492,7 +501,7 @@ def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user, keeper
         require_coverage(store, vals)
         store.wraps().delete()
         save_wraps(rows, user, store)
-        write_values(store, vals, new_kv, user)
+        write_values(store, vals, new_kv, user, rotating=True)
         store.save_kv(new_kv)
         if plan is not None:
             rotation_campaigns.finish_vault(plan, store, new_kv=new_kv, missing=left_out,

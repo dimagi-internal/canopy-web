@@ -248,7 +248,7 @@ export async function rotateWorkspaceVaultZk(vaultId: string,
     params: { path: { vault_id: vaultId } }, body: body as never }), 'Could not rotate the vault’s key')
 }
 
-export async function putWorkspaceVaultValues(vaultId: string, body: { kv: number; values: Value[] }) {
+export async function putWorkspaceVaultValues(vaultId: string, body: { kv: number; values: Value[]; copied_from?: string }) {
   return need<{ kv: number; names: string[] }>(await apiV2.PUT('/api/vaults/{vault_id}/zk/values', {
     params: { path: { vault_id: vaultId } }, body: body as never }), 'Could not save the value')
 }

@@ -393,6 +393,11 @@ class VaultSecret(VaultEntryAccount):
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name="+")
     updated_at = models.DateTimeField(auto_now=True)
+    #: When this value was really set — by a person sealing it or a box signing in — or,
+    #: for a copy from another tree's vault, when the source was. A key rotation re-seals
+    #: the same value and leaves it alone. What says one tree's copy of a runner login is
+    #: older than another's (`credential_sets.summary`); `updated_at` where null.
+    value_set_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["vault_id", "name"]

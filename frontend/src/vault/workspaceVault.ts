@@ -140,13 +140,17 @@ export async function revealWorkspaceVaultValue(vaultId: string, name: string, m
   return decryptValue(vk, state.agent_id, name, state.kv, stored)
 }
 
-/** Seal one value into a workspace vault, in this browser: canopy-web stores ciphertext only. */
-export async function sealWorkspaceVaultValue(vaultId: string, name: string, plaintext: string, me: Unlocked) {
+/** Seal one value into a workspace vault, in this browser: canopy-web stores ciphertext only.
+ *  `copiedFrom`: the vault it was opened from (another tree's copy of a credential set), so
+ *  the copy keeps that value's "set at" time instead of reading as a newer one. */
+export async function sealWorkspaceVaultValue(vaultId: string, name: string, plaintext: string, me: Unlocked,
+  copiedFrom?: string) {
   const state = await getWorkspaceVaultZk(vaultId)
   if (state.kv === 0) throw new Error('This vault has no key yet: make its key first.')
   const vk = await openVk(state, me)
   return putWorkspaceVaultValues(vaultId, { kv: state.kv,
-    values: [{ name, value_zk: await encryptValue(vk, state.agent_id, name, state.kv, plaintext) }] })
+    values: [{ name, value_zk: await encryptValue(vk, state.agent_id, name, state.kv, plaintext) }],
+    ...(copiedFrom ? { copied_from: copiedFrom } : {}) })
 }
 
 
