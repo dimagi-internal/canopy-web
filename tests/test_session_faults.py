@@ -131,6 +131,31 @@ def test_a_message_never_picked_up_is_investigated_once_and_names_who_has_it(wor
     assert provenance.of(s)["faults"] == 1
 
 
+def test_a_message_withdrawn_by_stop_is_the_persons_not_a_fault(world):
+    """Stop cancels the queued message behind the running one: the person withdrew it, so
+    the session is theirs and the sweep opens nothing."""
+    from apps.harness import services as harness_services
+
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "On it."), ("user", "Done")))
+    running = _turn(world, s, Turn.RUNNING)
+    queued = _turn(world, s, Turn.QUEUED, claimed=False, ago=dt.timedelta(seconds=10))
+    harness_services.cancel_turn(running, by="jj")
+    harness_services.cancel_turn(queued, by="jj")
+    Turn.objects.filter(pk=running.pk).update(status=Turn.CANCELLED, finished_at=timezone.now())
+    queued.refresh_from_db()
+    assert queued.status == Turn.CANCELLED
+    attention = _row(world, s)["attention"]
+    assert (attention["move"], attention["why"], attention["delayed"]) == ("yours", "stopped", None)
+    assert faults.sweep() == {"retried": 0, "opened": 0}
+    assert not FailureInvestigation.objects.filter(normalized_note__startswith="session-unpicked").exists()
+
+
+def test_a_cancel_nobody_asked_for_still_reads_as_unpicked(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"),))
+    _turn(world, s, Turn.CANCELLED, claimed=False)
+    assert _row(world, s)["attention"]["delayed"]["kind"] == "unpicked"
+
+
 def test_a_stall_is_investigated(world, monkeypatch):
     s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Working on it.")))
     _turn(world, s, Turn.DONE, ago=dt.timedelta(hours=1))
