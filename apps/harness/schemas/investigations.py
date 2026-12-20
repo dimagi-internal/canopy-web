@@ -85,6 +85,73 @@ class FailureInvestigationDetailOut(FailureInvestigationOut):
     failed_turns: list[FailedTurnOut] = Field(default_factory=list)
 
 
+class InvestigationSessionOut(Schema):
+    """One session the investigation is about that the caller may read: where, which agent,
+    the message that went wrong and whether canopy retried it."""
+
+    id: uuid.UUID
+    workspace: str
+    #: Its title, or "a private conversation" when it is sensitive.
+    title: str
+    agent: str = ""
+    agent_slug: str = ""
+    #: When the message was sent, and when it ended (null while it is still going).
+    sent_at: dt.datetime | None = None
+    ended_at: dt.datetime | None = None
+    #: How it ended, in words ("failed", "its computer stopped responding", …).
+    outcome: str = ""
+    #: What canopy recorded about it: the error, for a message that failed. "" for a private one.
+    recorded: str = ""
+    #: Canopy queued it again by itself, once: "retried" | "reoffered" | "".
+    retried: str = ""
+    #: Times it was started, retries included.
+    attempts: int = 0
+
+
+class InvestigationViewOut(Schema):
+    """A failure investigation as a person reads it (`/w/<ws>/investigations/<id>`): what went
+    wrong, who has it, and what came of it — in words, with the sessions the caller may read.
+
+    Anyone who can read one of its sessions sees this; so do the people who handle
+    investigations in its workspace and the person it was handed to (`can_handle`: they
+    also get its raw note and fingerprint through `get_failure_investigation`). Anyone else
+    gets the uniform 404."""
+
+    id: int
+    #: open | held | debugger_failed | resolved | pending_deploy | escalated.
+    status: str
+    #: The status in a sentence: "Ada is investigating it.", "Fixed.", "With Bo: …".
+    status_words: str
+    #: Who holds it now: the debugger agent, the person it was handed to, or "" for nobody.
+    handled_by: str
+    #: failed | lost | stalled | unpicked | stopped | other.
+    kind: str
+    #: What went wrong, in words.
+    what_went_wrong: str
+    #: When it was first and last seen, and how many times it happened (across every
+    #: session it hit, those the caller cannot read included).
+    first_seen: dt.datetime
+    last_seen: dt.datetime
+    occurrences: int
+    #: Times the investigator was started on it.
+    investigator_runs: int
+    #: Handed to a person: who, and the one line they were asked.
+    with_person: str = ""
+    ask: str = ""
+    #: The investigator's notes: what was wrong and what changed, once resolved.
+    resolution_note: str = ""
+    resolved_at: dt.datetime | None = None
+    resolved_by: str = ""
+    fix_pr: str = ""
+    #: Computers a pending fix is not live on yet.
+    waiting_for_fix_on: list[str] = Field(default_factory=list)
+    #: The caller may handle investigations here (resolve, hand off, read the raw note).
+    can_handle: bool = False
+    sessions: list[InvestigationSessionOut] = Field(default_factory=list)
+    #: Sessions it names that the caller may not read: counted, never shown.
+    other_sessions: int = 0
+
+
 class ResolveInvestigationIn(Schema):
     note: str = Field(min_length=1, max_length=10000,
                       description="What was wrong and what you changed to fix it.")

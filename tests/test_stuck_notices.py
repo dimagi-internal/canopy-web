@@ -57,8 +57,10 @@ def test_a_message_nobody_picked_up_is_told_to_its_sender_once(w):
     assert stuck.notify_stuck() == 1
     (sent,) = mail.outbox
     assert sent.to == ["jj@dimagi.com"]
-    assert "Trellis hasn't started on “Runner set up”" in sent.subject
-    assert "cloud-live is online" in sent.body and "has not asked for work for 106m" in sent.body
+    assert "Waiting 15+ min: Trellis hasn't started on your message “Runner set up”" in sent.subject
+    assert "It has waited 20 minutes" in sent.body
+    assert "Why: The computer that runs Trellis (cloud-live) is on but has not picked it up." in sent.body
+    assert "What you need to do: Nothing" in sent.body and "no need to send it again" in sent.body
     assert f"/w/dimagi/sessions/{w['anchor'].pk}" in sent.body
     assert len(w["pushes"]) == 1
     assert stuck.notify_stuck() == 0
@@ -88,7 +90,7 @@ def test_several_stuck_messages_make_one_email_and_one_conversation_one_line(w):
     assert stuck.notify_stuck() == 1
     (sent,) = mail.outbox
     assert "2 of your messages" in sent.subject
-    assert sent.body.count("Open it:") == 2
+    assert sent.body.count("Open the session:") == 2
 
 
 @pytest.mark.parametrize("fields", [
@@ -108,8 +110,8 @@ def test_someone_outside_the_workspace_is_not_written_to(w):
 def test_a_message_that_died_without_an_answer_is_told(w, status):
     _over(w, status, result_note="the box went away")
     assert stuck.notify_stuck() == 1
-    assert "stopped without finishing" in mail.outbox[0].subject
-    assert "the box went away" in mail.outbox[0].body
+    assert "Trellis couldn't finish" in mail.outbox[0].subject or "cut off" in mail.outbox[0].subject
+    assert "What canopy recorded: the box went away" in mail.outbox[0].body
 
 
 def test_a_stop_somebody_made_is_not_news(w):
