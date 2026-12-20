@@ -638,8 +638,9 @@ def unreachable(conn: Connection, *, pairs=None, facts: ServingFacts | None = No
     (`{agent, reason}`, by slug), by the same rule as `device_reasons`. `reason`:
     `lapsed` (its grant is no longer in force), `no_machine` (nothing runs it that may
     hold it), `share_again` (a fleet the owner chartered for its organisation runs it, and the
-    owner signing that charter into the statement reaches it: `signable_charters`; only while
-    every machine it reaches now, and that one, reads a statement with charters), `unvouched`
+    owner signing that charter into the statement reaches it: `signable_charters`, on a fleet
+    machine that reads a statement with charters; a machine that cannot yet blocks nobody, it
+    reads it once updated: `needs_update`), `unvouched`
     (something does, and nobody the statement names vouches for it).
     Empty unless `active`. `pairs`: this connection's `device_reasons`, when already read."""
     if conn.state != Connection.ACTIVE:
@@ -655,8 +656,6 @@ def unreachable(conn: Connection, *, pairs=None, facts: ServingFacts | None = No
     facts = facts or (device_keys.serving_facts(list(in_force.values())) if in_force else None)
     out = []
     signable = signable_charters(conn, list(in_force.values()))
-    if signable and not all(canopy_release.reads_connection_charters(k.runner.health) for k, _ in pairs):
-        signable = {}  # a share carrying a charter would be refused (`charters_unreadable`)
     for slug, pk in Agent.objects.filter(pk__in=missing).order_by("slug").values_list("slug", "pk"):
         if pk not in in_force:
             out.append({"agent": slug, "reason": "lapsed"})
@@ -670,6 +669,33 @@ def unreachable(conn: Connection, *, pairs=None, facts: ServingFacts | None = No
         else:
             out.append({"agent": slug, "reason": "unvouched"})
     return out
+
+
+def needs_update(conn: Connection, *, pairs=None, facts: ServingFacts | None = None,
+                 chartering: bool = False) -> list[dict]:
+    """The machines that keep `conn` but run a canopy too old to read its stored statement, which
+    carries fleet charters (`canopy_release.CONNECTION_CHARTERS_MIN_CLI`, `needs`): `{runner, version,
+    needs, last_heard_at, offline}`, by runner name, each once. Each is still sealed to and still allowed,
+    so it reads the same statement as soon as it updates; until then it is told so when it asks
+    (`tokens.material`). Those the statement allows and those holding a copy now. Empty for a
+    statement with no charters, which every canopy reads, unless `chartering`: the owner is about
+    to sign one in, and is told beforehand who will read it once updated. `pairs`: this
+    connection's `device_reasons`, when already read."""
+    st = conn.statement if isinstance(conn.statement, dict) else {}
+    if conn.state != Connection.ACTIVE or not (chartering or st.get("charters")):
+        return []
+    pairs = device_reasons(conn, facts=facts) if pairs is None else pairs
+    keys = [k for k, _ in pairs] + holders(conn)
+    out: dict[str, dict] = {}
+    for k in keys:
+        r = k.runner
+        if r.name in out or canopy_release.reads_connection_charters(r.health):
+            continue
+        out[r.name] = {"runner": r.name, "version": canopy_release.reported(r.health),
+                       "needs": canopy_release.CONNECTION_CHARTERS_MIN_CLI,
+                       "last_heard_at": r.last_heartbeat_at,
+                       "offline": r.live_status in (Runner.STALE, Runner.DISCONNECTED)}
+    return [out[n] for n in sorted(out)]
 
 
 def signable_charters(conn: Connection, agents) -> dict[int, set[str]]:

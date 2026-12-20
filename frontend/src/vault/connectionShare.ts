@@ -30,7 +30,9 @@
  * the owner signed names its exact ECDH key (`state.my_charters`, each checked here against the
  * owner's own key) and canopy-web says it is for that agent's organisation (`chartered`). The
  * charter then goes into the statement the owner signs (`charters`), so canopy-web cannot add one,
- * and only when every machine sealed to reads such a statement (`reads_charters`).
+ * for each chartered machine that reads such a statement (`reads_charters`). Any other machine sealed
+ * to that cannot read it yet blocks nothing: it stays sealed to and allowed, and reads the same
+ * statement once its canopy is updated (canopy-web's `needs_update`).
  */
 import type { ShareIn, ShareStateOut } from '@/api/connections'
 import type { ZkRecipientsOut } from '@/api/vault'
@@ -803,8 +805,8 @@ function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decisi
   const out = new Map<string, LeftOut>()
   const offered = new Set<string>()
   // A lent machine nobody vouched for that agent, that a charter of the owner's covers for it: reached
-  // (and the charter signed in) only if every machine sealed to reads a statement with charters. It
-  // may be vouched for another agent too: the charter is what reaches it for this one.
+  // (and the charter signed in) when it reads a statement with charters itself. It may be vouched for
+  // another agent too: the charter is what reaches it for this one.
   const chartered = new Map<string, LeftOut>()
   for (const c of state.candidates) {
     if (c.kind !== 'device') continue
@@ -834,20 +836,18 @@ function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decisi
   for (const target of computers) {
     if (!offered.has(target)) out.set(target, { target, runner_name: '', agent_id: '', why: 'not one of your enrolled computers' })
   }
-  // Every machine the statement reaches must read charters, or an older canopy refuses it whole.
+  // A machine reached only through a charter must read it. Any other machine sealed to that can't read it yet
+  // keeps its place and reads it once updated, so it never holds the charter back from the rest.
   const charters = new Set<string>()
   if (chartered.size) {
-    const all = new Set([...sealTo.keys(), ...[...chartered.values()].map((l) => l.target)])
     const reads = (t: string) => {
       const rows = state.candidates.filter((c) => c.kind === 'device' && c.target === t)
       return rows.length > 0 && rows.every((c) => c.reads_charters === true)
     }
-    const old = [...all].filter((t) => !reads(t))
     for (const [k, left] of chartered) {
       const t = left.target
-      if (old.length) {
-        out.set(k, { ...left, why: reads(t) ? `${NOT_VOUCHED}, and a machine it would reach with it can’t read a `
-          + `fleet approval yet` : `${NOT_VOUCHED}, and ${chartersTooOld(state)}` })
+      if (!reads(t)) {
+        out.set(k, { ...left, why: `${NOT_VOUCHED}, and ${chartersTooOld(state)}` })
         continue
       }
       sealTo.set(t, { kind: 'device', target: t, publicJwk: trust.keys.get(t)! })

@@ -8,7 +8,10 @@ import { setGrantTools, setTeamTools, type ShareStateOut } from '@/api/connectio
 import { Section } from '@/components/objectPage/settingsLayout'
 import { SharedWithList, type SharedWithRow } from '@/components/sharing/SharedWithList'
 import { ShareWithPicker, type ShareRecipient } from '@/components/sharing/ShareWithPicker'
-import { agentCantUse, CANT_USE, confirmPrompt, confirmWarning, shareAgainPrompt, vaultSetUpWarning, type UnreachableReason } from '@/connections/reachWords'
+import {
+  agentCantUse, CANT_USE, confirmPrompt, confirmWarning, needsUpdateLead, needsUpdateNote, shareAgainPrompt, vaultSetUpWarning,
+  type UnreachableReason,
+} from '@/connections/reachWords'
 import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
 import { fingerprint } from '@/vault/zk'
 import type { ConnectionShare } from './useConnectionShare'
@@ -125,6 +128,7 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
   const unvouchedAgents = (state.unreachable ?? []).filter((u) => u.reason === 'unvouched')
   const shareAgainAgents = (state.unreachable ?? []).filter((u) => u.reason === 'share_again')
   const vaultSetup = state.vault_setup ?? []
+  const oldRunners = state.needs_update ?? []
   return (
     <Section
       id="connection-shares"
@@ -142,6 +146,14 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
           <div data-testid="share-again-prompt" className="flex flex-wrap items-center gap-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
             <p>{shareAgainPrompt(shareAgainAgents.length, vaultSetup)}</p>
             <Button size="sm" disabled={busy || share.unsafe} onClick={() => void share.apply({}, true)}>Share again with your passkey</Button>
+          </div>
+        )}
+        {!reconnected && oldRunners.length > 0 && (
+          <div data-testid="needs-update" className="space-y-1 rounded border border-border bg-muted/40 p-3 text-[13px] text-foreground">
+            <p>{needsUpdateLead(oldRunners.length, shareAgainAgents.length > 0)}</p>
+            <ul className="list-disc pl-5">
+              {oldRunners.map((m) => <li key={m.runner}>{needsUpdateNote(m)}</li>)}
+            </ul>
           </div>
         )}
         {share.pendingSetUp && (

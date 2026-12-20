@@ -127,6 +127,7 @@ _WIRE_TITLES = {
     "ambiguous": "More than one account connected",
     "needs_reconnect": "Reconnect required",
     "waiting": "Waiting for a copy",
+    "needs_update": "Update canopy on this machine",
     "lease_held": "Another machine is refreshing",
     "lease_lost": "Refresh lease lost",
     "zk_rewrap_required": "Drops a machine that still holds it",

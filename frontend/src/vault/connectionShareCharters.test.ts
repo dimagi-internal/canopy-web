@@ -140,11 +140,26 @@ describe('a fleet charter in the statement', () => {
     expect(left).toHaveLength(1)
   })
 
-  it('is left out while a machine it reaches can’t read a charter, saying which canopy it needs', async () => {
+  it('leaves out a chartered machine that can’t read a charter itself, saying which canopy it needs', async () => {
     const { share, leftOut: left } = await shareOf(await unshared({}, { reads_charters: false }))
     expect((share.statement as unknown as Statement).charters).toBeUndefined()
     expect(left[0].why).toContain('0.2.1034')
     expect(sealedTargets(share.sealed)).toEqual([`member:${OWNER}`])
+  })
+
+  it('goes ahead while another machine it is sealed to is an old, sleeping laptop, which keeps its place', async () => {
+    const laptop = await who('3c')
+    const state = await unshared()
+    const withLaptop = { ...state, candidates: [...state.candidates,
+      { kind: 'device', target: laptop.jkt, public_jwk: { ...laptop.pub }, agent_id: '', runner_name: 'jj-mbp-cdp',
+        mine: true, reads_charters: false }] } as unknown as ShareStateOut
+    const trust = await trustFor(withLaptop, me, { pins: {} })
+    const choice = { agents: [NOVA], myComputers: [laptop.jkt] }
+    const { share, leftOut: left } = await buildShare(withLaptop, me, choice, trust)
+    expect(left).toEqual([])
+    expect((share.statement as unknown as Statement).charters).toEqual(state.my_charters)
+    expect((share.statement as unknown as Statement).my_computers).toEqual([laptop.jkt])
+    expect(sealedTargets(share.sealed)).toEqual([`device:${fleetBox.jkt}`, `device:${laptop.jkt}`, `member:${OWNER}`].sort())
   })
 
   it('opens an envelope the chartered machine wrote, while the charter is live', async () => {

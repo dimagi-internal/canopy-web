@@ -18,13 +18,14 @@ from apps.agents.credentials import delegations
 from apps.agents.services import runner_may_hold_agent
 from apps.api.errors import ProblemError
 from apps.api.route_gates import gate
+from apps.common.request_context import CLIENT_HEADER
 from apps.harness import routing
 from apps.harness.models import Turn
 from apps.harness.runner_queries import runner_or_404
 
 from . import mcp_manifest, proofs, providers, services, temporary, tokens
 from .problems import problem_for, problem_for_wire
-from .schemas import ConnectionMaterialOut, TurnMcpServerOut, TemporaryTokenOut, TurnConnectionsOut, TurnMcpOut
+from .schemas import ConnectionMaterialOut, TemporaryTokenOut, TurnConnectionsOut, TurnMcpOut, TurnMcpServerOut
 from .wire import WireError
 
 router = Router(tags=["connections"])
@@ -146,6 +147,7 @@ def turn_connection_material(request: HttpRequest, runner_id: uuid.UUID, turn_id
     except services.ConnectionError as exc:
         raise problem_for(exc, title=cls.title, owner=f"{agent.slug}'s") from None
     try:
-        return ConnectionMaterialOut(**tokens.material(conn, key, turn=turn, runner=runner))
+        return ConnectionMaterialOut(**tokens.material(
+            conn, key, turn=turn, runner=runner, client=request.headers.get(CLIENT_HEADER, "")))
     except WireError as exc:
         raise problem_for_wire(exc) from None

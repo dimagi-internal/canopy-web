@@ -30,6 +30,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from apps.agents.credentials import vault_engine, zk, zk_seal
+from apps.harness import canopy_release
 from apps.harness.models import Runner, RunnerDeviceKey
 
 from . import recipients as rcpt
@@ -62,7 +63,8 @@ def work(runner: Runner) -> list[dict]:
     """`ConnectionKeeperWorkOut` for every connection a device key of `runner` holds
     that needs it: `revoking` (revoke and confirm), or `active` with machines waiting
     (`recipients.waiting`) while this box is itself still one the statement allows
-    (a box `prune` kept only so it can revoke re-seals for nobody). The material is
+    (a box `prune` kept only so it can revoke re-seals for nobody), and whose canopy reads the
+    statement (one carrying fleet charters needs `canopy_release.CONNECTION_CHARTERS_MIN_CLI`). The material is
     `tokens.material_fields`: the endorsements of every agent in force and of the
     device that last wrote each envelope (even one since pruned, so this box can still
     validate what it re-seals), each tagged `agent_id`. Nothing for a box that does
@@ -92,6 +94,8 @@ def work(runner: Runner) -> list[dict]:
         if not revoking:
             if key.ecdh_jkt not in {k.ecdh_jkt for k, _ in pairs}:
                 continue
+            if (conn.statement or {}).get("charters") and not canopy_release.reads_connection_charters(runner.health):
+                continue  # it would refuse the statement whole: another holder re-seals, and it does once updated
             waiting = sorted({w["target"] for w in rcpt.waiting(conn, pairs=pairs)})
             if not waiting:
                 continue

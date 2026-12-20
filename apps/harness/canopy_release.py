@@ -125,15 +125,26 @@ def reads_connections_v3(health: dict | None) -> bool:
 
 
 #: The first canopy CLI that reads a connection statement carrying fleet charters (`charters`,
-#: docs/architecture/vault-connections-sealing.md). An older one refuses such a statement whole, so
-#: a share carries charters only when every machine it reaches is at least this.
+#: docs/architecture/vault-connections-sealing.md). An older one refuses such a statement whole: it
+#: stays sealed to and listed, is told to update when it asks (`tokens.material`, 409
+#: `needs_update`), and reads the same statement once it has, with nothing shared again.
 CONNECTION_CHARTERS_MIN_CLI = "0.2.1034"
 
+_CLIENT = re.compile(r"^canopy[\w.-]*/(\d+\.\d+\.\d+)\b")
 
-def reads_connection_charters(health: dict | None) -> bool:
-    """Does the box report a canopy CLI that reads a statement with `charters`? One that reports
-    none is not assumed to."""
-    have = parse(reported(health))
+
+def client_version(header: str | None) -> str:
+    """The canopy version a request's `X-Canopy-Client` header names (`canopy-cli/0.2.1034`);
+    "" for none or another program."""
+    m = _CLIENT.match(str(header or "").strip())
+    return m.group(1) if m else ""
+
+
+def reads_connection_charters(health: dict | None, client: str | None = None) -> bool:
+    """Does the box run a canopy CLI that reads a statement with `charters`? `client`: the
+    request's own `X-Canopy-Client` header, which names the version asking now and so wins over
+    the last health report. One that reports none is not assumed to."""
+    have = parse(client_version(client) or reported(health))
     return bool(have) and have >= parse(CONNECTION_CHARTERS_MIN_CLI)
 
 

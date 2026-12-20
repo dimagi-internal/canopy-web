@@ -204,6 +204,21 @@ describe('ConnectionPage: who has it, with no passkey', () => {
     expect(await screen.findByText("You can't open this connection's sharing right now. Try again.")).toBeTruthy()
   })
 
+  it('offers Share again with your passkey while an old, offline laptop holds it, and says it keeps the account', async () => {
+    const { state } = SHARED([EVA], {
+      unreachable: [{ agent: 'eva', reason: 'share_again' }],
+      needs_update: [{ runner: 'jj-mbp-cdp', version: '0.2.1025', needs: '0.2.1034', last_heard_at: null, offline: true }],
+    })
+    getShareState.mockResolvedValue(state)
+    open()
+    expect((await screen.findAllByRole('button', { name: 'Share again with your passkey' })).length).toBeGreaterThan(0)
+    const note = screen.getByTestId('needs-update')
+    expect(note.textContent).toContain("Sharing again doesn't wait for this runner, and takes nothing from it:")
+    expect(note.textContent).toContain('jj-mbp-cdp is offline, on canopy 0.2.1025: it keeps the account and picks up '
+      + 'the change when it updates to canopy 0.2.1034 or later.')
+    expect(screen.queryByRole('button', { name: 'Confirm runners' })).toBeNull()
+  })
+
   it('says when a lend ends and who it is for', async () => {
     getShareState.mockResolvedValue({ ...STATE, expires_at: '2030-01-01T15:00:00Z', owner_turns_only: true })
     open()

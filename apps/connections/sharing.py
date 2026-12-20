@@ -24,9 +24,11 @@ a writer MAC per recipient (§0.4). Here canopy-web checks what it can:
   one that omits it switches it off. Naming only canopy-web is a valid first share. A connection
   lent with limits (`Connection.limited`) is never canopy-web's: naming it is refused.
 - `charters` (v1 only) are fleet charters the signer signed with the key `owner_key` names,
-  still live, for the organisation the connection's app is in; and every machine the statement
-  reaches reads them (`canopy_release.reads_connection_charters`), since an older canopy refuses
-  such a statement whole. The statement's signature covers them, so canopy-web cannot add one.
+  still live, for the organisation the connection's app is in. The statement's signature covers them,
+  so canopy-web cannot add one. A machine whose canopy is too old to read them
+  (`canopy_release.reads_connection_charters`) blocks no share: it stays sealed to and allowed, is
+  told to update when it asks (`tokens.material`), and reads the same statement once it has
+  (`recipients.needs_update` names it to the owner).
 
 Then the `ConnectionGrant` rows follow the statement, the row is `active`, and
 recipients that no longer qualify are pruned.
@@ -274,6 +276,7 @@ def share_state(conn: Connection, user) -> dict:
         "teams": _team_choices(conn, user),
         **_shared_now(conn, user),
         "unreachable": _unreachable(conn, user),
+        "needs_update": rcpt.needs_update(conn, chartering=any(signable.values())),
         "agent_tools": [{"agent": g.agent.slug, "tool_classes": list(g.tool_classes or [])}
                         for g in conn.grants.select_related("agent").order_by("agent__slug")
                         if g.agent_id != conn.agent_id],
@@ -592,8 +595,6 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
                                    expect=vault_engine.value_digest(conn.access_sealed))
         else:
             allowed = rcpt.targets(rcpt.recipients(conn, statement, cached_only=True))
-            if statement.get("charters"):
-                _check_charters_readable(conn, statement)
             _check_envelope(sealed, sealed_sig, name=wire.REFRESH_NAME, allowed=allowed, user=user, ks=ks,
                             expect=conn.sealed_digest, must_include=[owner])
             if access_sealed:
@@ -658,18 +659,6 @@ def _check_charters(conn: Connection, ks: UserVaultKeyset, statement: dict) -> N
         if c["tree_root"] != root:
             raise WireError(422, "bad_charter", f"A fleet approval in this share is for {c['tree_root']}, not for "
                                                 f"{root}, whose app made this connection.")
-
-
-def _check_charters_readable(conn: Connection, statement: dict) -> None:
-    """A statement carrying `charters` is refused whole by a canopy older than
-    `canopy_release.CONNECTION_CHARTERS_MIN_CLI`, so every machine it reaches must read it; 422
-    `charters_unreadable`, naming those that cannot."""
-    old = sorted({k.runner.name for k in rcpt.devices(conn, statement)
-                  if not canopy_release.reads_connection_charters(k.runner.health)})
-    if old:
-        raise WireError(422, "charters_unreadable",
-                        f"{', '.join(old[:5])} run a canopy older than {canopy_release.CONNECTION_CHARTERS_MIN_CLI}, "
-                        "which cannot read a fleet approval in a connection; share without it until they update.")
 
 
 def _check_removed(conn: Connection, agent_pks: list[int], add_agents: list[str] | None) -> set[int]:

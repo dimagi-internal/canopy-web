@@ -33,6 +33,7 @@ from django.utils import timezone
 from apps.agents.credentials import delegations, vault_engine, zk, zk_endorse, zk_seal
 from apps.agents.credentials.zk import ZkError
 from apps.common import crypto_registry
+from apps.harness import canopy_release
 from apps.harness.models import RunnerDeviceKey
 
 from . import providers, server_key, server_key_rsa, services, wire, wire_v3
@@ -117,7 +118,7 @@ def _record_issued(conn: Connection, key: RunnerDeviceKey, *, turn, runner) -> N
                     summary=f"{conn.owner_label}'s {title} for {agent.slug}'s turn on {runner.name}")
 
 
-def material(conn: Connection, device_key: RunnerDeviceKey, *, turn=None, runner=None) -> dict:
+def material(conn: Connection, device_key: RunnerDeviceKey, *, turn=None, runner=None, client: str = "") -> dict:
     """Everything `device_key`'s machine needs to use `conn` (`ConnectionMaterialOut`),
     and the `token_issued` record of handing it out.
 
@@ -125,8 +126,9 @@ def material(conn: Connection, device_key: RunnerDeviceKey, *, turn=None, runner
     grant in force, else 409 `not_connected`. Without, a person's own CLI: the
     machine must be one of the owner's listed computers, else 403
     `not_on_my_computers`. Also 409 `not_connected` while `unshared` or `revoking`,
-    409 `needs_reconnect` once a refresh was rejected, and 409 `waiting` for a
-    machine the statement allows that holds no copy yet."""
+    409 `needs_reconnect` once a refresh was rejected, 409 `waiting` for a
+    machine the statement allows that holds no copy yet, and 409 `needs_update` for a
+    machine whose canopy cannot read the statement yet (`refuse_too_old`)."""
     if conn.state != Connection.ACTIVE:
         raise _not_connected(conn)
     facts = rcpt.facts_for([conn])
@@ -145,6 +147,7 @@ def material(conn: Connection, device_key: RunnerDeviceKey, *, turn=None, runner
         raise WireError(409, "waiting",
                         "This machine may use the connection but holds no copy yet: a machine that holds it "
                         "gives it one, or the owner does from Settings.")
+    refuse_too_old(conn, device_key, client)
 
     out = material_fields(conn, device_key, pairs, facts)
     if turn is not None:
@@ -153,6 +156,22 @@ def material(conn: Connection, device_key: RunnerDeviceKey, *, turn=None, runner
     Connection.objects.filter(pk=conn.pk).update(last_used_at=now)
     _record_issued(conn, device_key, turn=turn, runner=runner)
     return out
+
+
+def refuse_too_old(conn: Connection, device_key: RunnerDeviceKey, client: str = "") -> None:
+    """409 `needs_update` when the stored statement carries fleet charters and the asking machine's
+    canopy (`client`, its `X-Canopy-Client` header, else its last health report) is older than
+    `canopy_release.CONNECTION_CHARTERS_MIN_CLI`, which would refuse it whole. Said plainly, since
+    nothing is lost: the machine stays sealed to and allowed, and reads it once updated."""
+    st = conn.statement if isinstance(conn.statement, dict) else {}
+    if not st.get("charters") or canopy_release.reads_connection_charters(device_key.runner.health, client):
+        return
+    have = canopy_release.client_version(client) or canopy_release.reported(device_key.runner.health)
+    raise WireError(409, "needs_update",
+                    f"{device_key.runner.name} runs canopy {have or '(an unknown version)'}, and this "
+                    f"{_title(conn)} connection now needs canopy {canopy_release.CONNECTION_CHARTERS_MIN_CLI} or "
+                    "later on this machine. Nothing is lost: update canopy (`canopy update`) and it works here "
+                    "again, with nobody sharing it again.")
 
 
 def material_fields(conn: Connection, device_key: RunnerDeviceKey, pairs=None, facts=None) -> dict:

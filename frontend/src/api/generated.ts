@@ -25902,6 +25902,11 @@ export interface components {
              */
             readonly unreachable?: readonly components["schemas"]["UnreachableOut"][];
             /**
+             * Needs Update
+             * @description Machines that keep it but run a canopy too old to read a statement carrying fleet charters (`charters_min_cli`). Nothing is taken from them and they block nobody: each stays sealed to and allowed, is told to update when it asks, and uses it again once it has, with nothing shared again. Empty while the statement carries no charters.
+             */
+            readonly needs_update?: readonly components["schemas"]["NeedsUpdateOut"][];
+            /**
              * My Machines
              * @description The owner's own computers the statement lets it be used on (`Use on my computers`), named. Empty for an agent's connection.
              */
@@ -26055,6 +26060,34 @@ export interface components {
              * @description The thumbprint as the owner compares it: eight groups of four.
              */
             readonly fingerprint: string;
+        };
+        /** NeedsUpdateOut */
+        readonly NeedsUpdateOut: {
+            /**
+             * Runner
+             * @description The runner's name.
+             */
+            readonly runner: string;
+            /**
+             * Version
+             * @description The canopy CLI it last reported; empty when it reported none.
+             */
+            readonly version: string;
+            /**
+             * Needs
+             * @description The canopy CLI it needs to read the statement.
+             */
+            readonly needs: string;
+            /**
+             * Last Heard At
+             * @description When it was last heard from; null if never.
+             */
+            readonly last_heard_at: string | null;
+            /**
+             * Offline
+             * @description Not heard from within a runner's online window.
+             */
+            readonly offline: boolean;
         };
         /** ProviderOut */
         readonly ProviderOut: {
@@ -26666,7 +26699,7 @@ export interface components {
             readonly v3_why: string;
             /**
              * Reads Charters
-             * @description A machine whose canopy CLI reads a statement carrying fleet charters (`charters_min_cli` or later); true for the owner. A statement carries charters only when every machine it reaches does: an older one refuses it whole.
+             * @description A machine whose canopy CLI reads a statement carrying fleet charters (`charters_min_cli` or later); true for the owner. A machine reached only through a charter must; any other that does not keeps it and reads it once updated.
              * @default false
              */
             readonly reads_charters: boolean;
@@ -26988,6 +27021,11 @@ export interface components {
              * @default
              */
             readonly charters_min_cli: string;
+            /**
+             * Needs Update
+             * @description Machines that keep it but run a canopy too old to read a statement carrying fleet charters (`charters_min_cli`). Nothing is taken from them and they block nobody: each stays sealed to and allowed, is told to update when it asks, and uses it again once it has, with nothing shared again. Also listed before a share while one of `my_charters` could be signed in.
+             */
+            readonly needs_update?: readonly components["schemas"]["NeedsUpdateOut"][];
             /**
              * Vault Setup
              * @description Slugs of agents the connection is lent to (or may be) whose vault has no key yet and that the signer may set one up for (every stored secret is sealed to them). The share's passkey touch sets it up, so a fleet charter reaches the agent's own secrets too.
