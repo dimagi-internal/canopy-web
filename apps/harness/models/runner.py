@@ -188,9 +188,9 @@ class Runner(models.Model):
     fleet_tree = models.ForeignKey("RunnerFleetTree", on_delete=models.PROTECT, null=True, blank=True,
                                    related_name="members")
     #: The one credential list this runner reads instead of its own
-    #: (`RunnerCredentialSet`): every member of a fleet reads its fleet's, and any
-    #: other cloud runner of the set's owner may join one (`credential_sets.join`).
-    credential_set = models.ForeignKey("RunnerCredentialSet", on_delete=models.SET_NULL,
+    #: (`RunnerAccountList`): every member of a fleet reads its fleet's, and any
+    #: other cloud runner of the set's owner may join one (`account_lists.join`).
+    credential_set = models.ForeignKey("RunnerAccountList", on_delete=models.SET_NULL,
                                        null=True, blank=True, related_name="runners")
     # Where the fleet scaler has a member, not whether it heartbeats: `live_status`
     # still answers that. ON (in service), STOPPED (a spare in the group's warm

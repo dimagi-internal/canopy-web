@@ -20,7 +20,7 @@ from .models import (
     Runner,
     RunnerAdmin,
     RunnerCredential,
-    RunnerCredentialSet,
+    RunnerAccountList,
     RunnerEnrollment,
     RunnerFlag,
     RunnerLogin,
@@ -61,7 +61,7 @@ VALUE_KINDS = (RunnerLogin.TOKEN, RunnerLogin.API_KEY)
 
 def list_owner(runner) -> dict:
     """Whose credential list `runner` reads, as filter/create kwargs: its credential
-    set's (every member of a fleet reads its fleet's, `RunnerCredentialSet`), else
+    set's (every member of a fleet reads its fleet's, `RunnerAccountList`), else
     its own."""
     if runner.credential_set_id:
         return {"credential_set_id": runner.credential_set_id}
@@ -84,7 +84,7 @@ def _entries(runner, kind: str | None = None):
 def _lock_list(runner) -> None:
     """Serialize changes to `runner`'s list: its set's row, or its own."""
     if runner.credential_set_id:
-        RunnerCredentialSet.objects.select_for_update().filter(pk=runner.credential_set_id).first()
+        RunnerAccountList.objects.select_for_update().filter(pk=runner.credential_set_id).first()
     else:
         Runner.objects.select_for_update().filter(pk=runner.pk).first()
 
@@ -99,7 +99,7 @@ def _touch(runner, by=None) -> None:
         cred.save()
 
 
-#: For a change that moves a runner onto or off a list (`credential_sets`).
+#: For a change that moves a runner onto or off a list (`account_lists`).
 touch_list = _touch
 
 
@@ -350,10 +350,10 @@ def _held(entry, held: set[str]) -> bool:
 def runner_credential_status(runner, user=None) -> dict:
     """Masked view — which credentials are held, never their values. Names are
     not secrets, so they ride along. `user` is who asks: their set's vaults say
-    whether they could copy a value between trees (`credential_sets.your_access`)."""
+    whether they could copy a value between trees (`account_lists.your_access`)."""
     from apps.agents.credentials import workspace_vaults  # noqa: PLC0415 — cycle: it imports this module
 
-    from . import credential_sets  # noqa: PLC0415 — cycle: it imports this module
+    from . import account_lists  # noqa: PLC0415 — cycle: it imports this module
 
     entries = list(_entries(runner))
     slots = _first_values(runner)
@@ -369,7 +369,7 @@ def runner_credential_status(runner, user=None) -> dict:
                          "vault_secret": e.vault_secret_name,
                          "reported_at": e.reported_at} for e in entries],
         "vaults": [{"vault_id": str(v.pk), "name": v.name, "kv": v.kv} for v in vaults],
-        "credential_set": (credential_sets.summary(runner.credential_set, user)
+        "credential_set": (account_lists.summary(runner.credential_set, user)
                            if runner.credential_set_id else None),
         "logins": [{"key": e.key, "account": e.account, "signed_in": e.signed_in, "cli": e.cli,
                     "reported_at": e.reported_at} for e in entries if e.kind == RunnerLogin.LOGIN],

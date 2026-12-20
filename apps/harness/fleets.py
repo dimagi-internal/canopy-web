@@ -79,7 +79,7 @@ from apps.workspaces import permissions as perms
 
 from . import (
     aws_iam_proof,
-    credential_sets,
+    account_lists,
     device_keys,
     fleet_charters,
     fleet_replacements,
@@ -93,7 +93,7 @@ from .models import (
     Runner,
     RunnerAccessToken,
     RunnerAssignment,
-    RunnerCredentialSet,
+    RunnerAccountList,
     RunnerDeviceKey,
     RunnerFleet,
     RunnerFleetReplacement,
@@ -322,7 +322,7 @@ class FleetRefused(ValueError):
 
 def create(*, user, name: str, workspace: str, role_arn: str, ecdh_public_jwk: dict | None, region: str,
            group_name: str, min_members: int, max_members: int, member_turns: int,
-           credential_set: RunnerCredentialSet | None = None,
+           credential_set: RunnerAccountList | None = None,
            rsa_public_jwk: dict | None = None) -> RunnerInvitation:
     """A PENDING fleet, its credential set, and the invitation its creator approves
     (the existing approve page). Nothing joins until that approval. `credential_set`:
@@ -359,7 +359,7 @@ def create(*, user, name: str, workspace: str, role_arn: str, ecdh_public_jwk: d
         elif RunnerFleet.objects.filter(role_jkt=jkt).exists():
             raise FleetRefused(f"{role} is another fleet's role")
         else:
-            cset = credential_set or RunnerCredentialSet.objects.create(
+            cset = credential_set or RunnerAccountList.objects.create(
                 name=f"{name} credentials", workspace_id=workspace, owner=user)
             fleet = RunnerFleet(name=name, owner=user, credential_set=cset)
         fleet.workspace_id, fleet.role_arn, fleet.role_jkt = workspace, role, jkt
@@ -541,7 +541,7 @@ def may_approve_tree(tree: RunnerFleetTree, user) -> bool:
     return is_tree_admin(user, tree)
 
 
-def approve_tree(tree: RunnerFleetTree, user, *, credential_set: RunnerCredentialSet | None = None) -> None:
+def approve_tree(tree: RunnerFleetTree, user, *, credential_set: RunnerAccountList | None = None) -> None:
     """An admin of the tree's root approved it (behind the passkey the route asked for): its
     runners join every member from now on, owned by them. `credential_set`: one of
     theirs for its runners to read; else the fleet's when they own the fleet (the
@@ -560,7 +560,7 @@ def approve_tree(tree: RunnerFleetTree, user, *, credential_set: RunnerCredentia
             raise FleetRefused("this tree is not waiting for approval")
         fleet = locked.fleet
         cset = credential_set or (fleet.credential_set if fleet.owner_id == user.pk else None) or \
-            RunnerCredentialSet.objects.create(name=f"{fleet.name} {locked.workspace_id} credentials"[:100],
+            RunnerAccountList.objects.create(name=f"{fleet.name} {locked.workspace_id} credentials"[:100],
                                                workspace_id=locked.workspace_id, owner=user)
         locked.status, locked.owner, locked.approved_at = RunnerFleetTree.ACTIVE, user, timezone.now()
         locked.credential_set = cset
@@ -969,13 +969,13 @@ def _runner_key(holder, runner: Runner, jwk: dict, name: str, ecdh_public_jwk: d
 def _attach_vault(holder, runner: Runner) -> None:
     """Serve a new member runner from its tree's credential set's vault for that tree —
     made with the tree's first runner there, since a vault for runners is made attached
-    to one (`credential_sets.attach_member`)."""
+    to one (`account_lists.attach_member`)."""
     from apps.agents.credentials.zk import ZkError  # noqa: PLC0415 — agents imports harness
 
     if holder.credential_set is None:
         return
     try:
-        credential_sets.attach_member(holder.credential_set, runner, by=holder.owner)
+        account_lists.attach_member(holder.credential_set, runner, by=holder.owner)
     except ZkError as exc:
         # The member still runs; it reads no credentials until this is fixed, and
         # its health says so (`claude.credentials`).

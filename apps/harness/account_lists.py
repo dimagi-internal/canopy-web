@@ -1,5 +1,5 @@
 """Credential sets: one ordered list of Claude credentials that several cloud runners
-read as their own (`RunnerCredentialSet`; docs/architecture/runner-fleets.md § Credential sets).
+read as their own (`RunnerAccountList`; docs/architecture/runner-fleets.md § Credential sets).
 
 A set's LIST is shared by every runner on it, in whatever workspace tree each one
 serves: an entry added, renamed, reordered or removed from any member's Credentials
@@ -26,7 +26,7 @@ from django.db import transaction
 from apps.workspaces import services as wsvc
 
 from . import runners as harness_runners
-from .models import Runner, RunnerCredentialSet, RunnerLogin
+from .models import Runner, RunnerAccountList, RunnerLogin
 
 
 class SetRefused(ValueError):
@@ -41,7 +41,7 @@ def _root(slug: str) -> str:
     return wsvc.tree_roots({slug}).get(slug, slug)
 
 
-def vault_in_tree(cset: RunnerCredentialSet, workspace_slug: str):
+def vault_in_tree(cset: RunnerAccountList, workspace_slug: str):
     """The set's vault for the workspace tree `workspace_slug` is in, or None."""
     root = _root(workspace_slug)
     vaults = list(cset.vaults.all())
@@ -49,11 +49,11 @@ def vault_in_tree(cset: RunnerCredentialSet, workspace_slug: str):
     return next((v for v in vaults if roots.get(v.workspace_id, v.workspace_id) == root), None)
 
 
-def vaults_of(cset: RunnerCredentialSet) -> list:
+def vaults_of(cset: RunnerAccountList) -> list:
     return list(cset.vaults.order_by("created_at"))
 
 
-def attach_member(cset: RunnerCredentialSet, runner: Runner, *, by):
+def attach_member(cset: RunnerAccountList, runner: Runner, *, by):
     """Serve `runner` from the set's vault for its tree: attach it to that vault, or —
     the set's first runner in the tree — make that vault (or adopt the runner's own,
     whose key it may already hold). The runner is then served by that vault ONLY: a
@@ -67,7 +67,7 @@ def attach_member(cset: RunnerCredentialSet, runner: Runner, *, by):
     from apps.agents.models import VaultAttachment  # noqa: PLC0415 — with it
 
     with transaction.atomic():
-        RunnerCredentialSet.objects.select_for_update().filter(pk=cset.pk).first()
+        RunnerAccountList.objects.select_for_update().filter(pk=cset.pk).first()
         vault = vault_in_tree(cset, runner.workspace_id)
         if vault is None:
             own = workspace_vaults.runner_vaults(runner)
@@ -79,7 +79,7 @@ def attach_member(cset: RunnerCredentialSet, runner: Runner, *, by):
     return vault
 
 
-def _adopt(cset: RunnerCredentialSet, runner: Runner, vault):
+def _adopt(cset: RunnerAccountList, runner: Runner, vault):
     """The runner's own vault, adopted as the set's for its tree: it now serves every
     runner on the set, so it takes the set's name in place of its default one
     ("<runner> Claude credentials"). A name a person gave it, or one its workspace
@@ -95,7 +95,7 @@ def _adopt(cset: RunnerCredentialSet, runner: Runner, vault):
     return vault
 
 
-def _new_vault(cset: RunnerCredentialSet, runner: Runner, *, by):
+def _new_vault(cset: RunnerAccountList, runner: Runner, *, by):
     """The set's vault for `runner`'s tree, made attached to it and named for the set
     (unless its workspace already has a vault of that name)."""
     from apps.agents.credentials import workspace_vaults  # noqa: PLC0415 — it imports harness.runners
@@ -103,7 +103,7 @@ def _new_vault(cset: RunnerCredentialSet, runner: Runner, *, by):
     return _adopt(cset, runner, workspace_vaults.create_for_runner(runner, by=by))
 
 
-def share(runner: Runner, *, name: str, by) -> RunnerCredentialSet:
+def share(runner: Runner, *, name: str, by) -> RunnerAccountList:
     """`runner`'s own list becomes a new set, named `name`: its tokens and API keys move
     onto the set in their order, and its vault becomes the set's vault for its tree, so
     nothing it reads changes. Other runners then `join` it. Refused for a runner already
@@ -121,7 +121,7 @@ def share(runner: Runner, *, name: str, by) -> RunnerCredentialSet:
                               "token rotates): remove it first, or use a token from `claude setup-token`")
     with transaction.atomic():
         Runner.objects.select_for_update().filter(pk=runner.pk).first()
-        cset = RunnerCredentialSet.objects.create(name=name, workspace_id=runner.workspace_id,
+        cset = RunnerAccountList.objects.create(name=name, workspace_id=runner.workspace_id,
                                                   owner_id=runner.owner_id)
         RunnerLogin.objects.filter(runner=runner).update(runner=None, credential_set=cset)
         runner.credential_set = cset
@@ -131,7 +131,7 @@ def share(runner: Runner, *, name: str, by) -> RunnerCredentialSet:
     return cset
 
 
-def join(runner: Runner, cset: RunnerCredentialSet, *, by) -> None:
+def join(runner: Runner, cset: RunnerAccountList, *, by) -> None:
     """`runner` reads `cset`'s list from now on, and its values from the set's vault for
     its tree (made now if it is the set's first runner there; someone then makes its key
     and seals the values on its Credentials tab). Refused for a fleet member (it reads
@@ -199,7 +199,7 @@ def your_access(vaults: list, user) -> dict:
     return out
 
 
-def summary(cset: RunnerCredentialSet, user=None) -> dict:
+def summary(cset: RunnerAccountList, user=None) -> dict:
     """What a Credentials tab says about the set a runner reads: who else reads it,
     each tree's vault with the names it holds a value for, and whether `user` could
     open that vault's values and seal into it (`your_access`) — what lets them copy a
@@ -238,7 +238,7 @@ def summary(cset: RunnerCredentialSet, user=None) -> dict:
     }
 
 
-def candidates(cset: RunnerCredentialSet) -> list[dict]:
+def candidates(cset: RunnerAccountList) -> list[dict]:
     """The owner's other cloud runners, each with why `join` would refuse it (None
     when it may join) and whether it is in a tree the set has no vault for yet — one
     whose values someone then seals there."""
@@ -261,5 +261,5 @@ def candidates(cset: RunnerCredentialSet) -> list[dict]:
     return out
 
 
-def owned_by(user) -> list[RunnerCredentialSet]:
-    return list(RunnerCredentialSet.objects.filter(owner=user).order_by("name"))
+def owned_by(user) -> list[RunnerAccountList]:
+    return list(RunnerAccountList.objects.filter(owner=user).order_by("name"))

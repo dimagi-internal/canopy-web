@@ -18,7 +18,7 @@ from apps.canopy_sessions.models import Attachment
 from apps.passkeys import stepup
 
 from . import (
-    credential_sets,
+    account_lists,
     routing,
     runner_vault_resolve,
     sensitivity,
@@ -300,7 +300,7 @@ def create_runner_vault(request: HttpRequest, runner_id: uuid.UUID) -> RunnerVau
         stepup.require_recent_step_up(request)
     try:
         # A runner on a credential set is served by the set's vault for its tree.
-        v = (credential_sets.attach_member(runner.credential_set, runner, by=request.user)
+        v = (account_lists.attach_member(runner.credential_set, runner, by=request.user)
              if runner.credential_set_id else workspace_vaults.create_for_runner(runner, by=request.user))
     except ZkError as exc:
         raise zk_problem(exc) from exc

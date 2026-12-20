@@ -1,5 +1,5 @@
 """A credential set is one list that runners in several workspace trees read, with a
-vault PER TREE for its values (`apps/harness/credential_sets.py`).
+vault PER TREE for its values (`apps/harness/account_lists.py`).
 
 The list (names, kinds, order) is shared; the values are not: a vault never serves two
 isolation boundaries, so a runner in another tree reads the set's entries and its own
@@ -14,9 +14,9 @@ from django.utils import timezone
 
 from apps.agents.credentials import vault_engine, workspace_vaults
 from apps.agents.models import Vault, VaultAttachment, VaultKeyWrap, VaultSecret
-from apps.harness import credential_sets, fleets
+from apps.harness import account_lists, fleets
 from apps.harness import runners as harness_runners
-from apps.harness.models import Runner, RunnerCredentialSet, RunnerLogin
+from apps.harness.models import Runner, RunnerAccountList, RunnerLogin
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
@@ -53,7 +53,7 @@ def _share(fleet, runner, name="jj credentials"):
     res = fleet["client"].post(SETS, data={"runner": str(runner.pk), "name": name},
                                content_type="application/json")
     assert res.status_code == 201, res.content
-    return RunnerCredentialSet.objects.get(pk=res.json()["id"])
+    return RunnerAccountList.objects.get(pk=res.json()["id"])
 
 
 def _choose(fleet, runner, cset):
@@ -88,7 +88,7 @@ def test_a_list_holding_a_full_login_is_not_shared(fleet):
     RunnerLogin.objects.create(runner=box, kind=RunnerLogin.LOGIN, key="default", position=0)
     res = fleet["client"].post(SETS, data={"runner": str(box.pk), "name": "x"}, content_type="application/json")
     assert res.status_code == 409 and "full login" in res.json()["detail"]
-    assert not RunnerCredentialSet.objects.exists()
+    assert not RunnerAccountList.objects.exists()
 
 
 # ── joining from the same tree, and from another ──────────────────────────────
@@ -182,11 +182,11 @@ def test_a_runner_with_credentials_of_its_own_does_not_join(fleet):
 def test_someone_elses_set_is_not_found(fleet):
     sam = get_user_model().objects.create_user(username="sam", email="sam@dimagi.com")
     WorkspaceMembership.objects.create(workspace=fleet["ws"], user=sam, role=WorkspaceMembership.OWNER)
-    theirs = RunnerCredentialSet.objects.create(name="sam's", workspace=fleet["ws"], owner=sam)
+    theirs = RunnerAccountList.objects.create(name="sam's", workspace=fleet["ws"], owner=sam)
     assert _choose(fleet, fleet["runner"], theirs).status_code == 404
     assert fleet["client"].get(SETS).json() == []
-    with pytest.raises(credential_sets.SetRefused):
-        credential_sets.join(fleet["runner"], theirs, by=fleet["user"])
+    with pytest.raises(account_lists.SetRefused):
+        account_lists.join(fleet["runner"], theirs, by=fleet["user"])
 
 
 def test_only_the_runners_owner_puts_it_on_a_set(fleet):
@@ -195,7 +195,7 @@ def test_only_the_runners_owner_puts_it_on_a_set(fleet):
     harness_runners.grant_runner_admin(fleet["runner"], fleet["user"])
     samsbox = _runner(fleet, name="sams-box", owner=sam)
     harness_runners.grant_runner_admin(samsbox, fleet["user"])
-    cset = RunnerCredentialSet.objects.create(name="jj", workspace=fleet["ws"], owner=fleet["user"])
+    cset = RunnerAccountList.objects.create(name="jj", workspace=fleet["ws"], owner=fleet["user"])
     assert _choose(fleet, samsbox, cset).status_code == 403
 
 
@@ -447,7 +447,7 @@ def test_a_vault_secret_names_the_entry_it_is_the_value_of(fleet):
     VaultSecret.objects.create(vault=vault, name="by-hand", value_zk="zk1:x", kv=1)
     _share(fleet, fleet["runner"], name="dimagi credentials")
     second = _runner(fleet, name="ec2-box-2")
-    assert _choose(fleet, second, credential_sets.RunnerCredentialSet.objects.get()).status_code == 200
+    assert _choose(fleet, second, account_lists.RunnerAccountList.objects.get()).status_code == 200
     rows = {r["name"]: r for r in fleet["client"].get(f"/api/vaults/{vault.pk}").json()["secret_rows"]}
     # One entry, though two runners on the set read it.
     assert rows["claude-token:3374cda1"]["used_by"] == [{

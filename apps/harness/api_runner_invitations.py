@@ -45,7 +45,7 @@ from apps.workspaces import services as wsvc
 
 from . import (
     aws_iam_proof,
-    credential_sets,
+    account_lists,
     device_key_notify,
     device_keys,
     fleet_rsa,
@@ -118,7 +118,7 @@ def _rsa_out(holder) -> dict:
 
 def fleet_tree_out(tree) -> RunnerFleetTreeOut:
     fleet = tree.fleet
-    vault = (credential_sets.vault_in_tree(tree.credential_set, tree.workspace_id)
+    vault = (account_lists.vault_in_tree(tree.credential_set, tree.workspace_id)
              if tree.credential_set_id else None)
     return RunnerFleetTreeOut(
         id=tree.pk, fleet_id=fleet.pk, fleet_name=fleet.name, name=machine_names.tree_name(tree),
@@ -144,7 +144,7 @@ def fleet_out(fleet) -> RunnerFleetOut:
         rotate_after_hours=fleet.rotate_after_hours, drain_minutes=fleet.drain_minutes,
         group_problem=fleet.group_problem,
         credential_set_id=fleet.credential_set_id,
-        credential_vault_id=getattr(credential_sets.vault_in_tree(fleet.credential_set, fleet.workspace_id), "pk", None),
+        credential_vault_id=getattr(account_lists.vault_in_tree(fleet.credential_set, fleet.workspace_id), "pk", None),
         has_ecdh_key=bool(fleet.ecdh_public_jwk), **_rsa_out(fleet), approved_at=fleet.approved_at,
         owner_email=fleet.owner.email or "",
         members=_members_out(fleet.members.filter(fleet_tree__isnull=True)),

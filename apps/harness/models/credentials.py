@@ -84,7 +84,7 @@ class RunnerLogin(models.Model):
     #: runner on the set reads as its own, `runners.list_owner`). Exactly one.
     runner = models.ForeignKey(Runner, on_delete=models.CASCADE, related_name="logins",
                                null=True, blank=True)
-    credential_set = models.ForeignKey("RunnerCredentialSet", on_delete=models.CASCADE,
+    credential_set = models.ForeignKey("RunnerAccountList", on_delete=models.CASCADE,
                                        related_name="entries", null=True, blank=True)
     #: Names the entry (and a login's directory on the box). Short, opaque, never reused.
     key = models.CharField(max_length=32)
@@ -462,11 +462,11 @@ class RunnerAccessToken(models.Model):
         )
 
 
-class RunnerCredentialSet(models.Model):
+class RunnerAccountList(models.Model):
     """One ordered list of Claude credentials that several cloud runners read as their
     own: every member of a fleet (`RunnerFleet.credential_set`), however many there are
     and however often they come and go, and any other cloud runner of the set's owner
-    that joins it (`apps/harness/credential_sets.py`).
+    that joins it (`apps/harness/account_lists.py`).
 
     The entries are `RunnerLogin` rows on the set (tokens and API keys only — a full
     login's refresh token rotates, so it cannot be shared and would be state on one
@@ -481,11 +481,11 @@ class RunnerCredentialSet(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=100)
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE,
-                                  related_name="runner_credential_sets")
+                                  related_name="runner_account_lists")
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     #: Where the entries' values are sealed: at most one vault per workspace tree, each
     #: made (or adopted) with the set's first runner in that tree
-    #: (`credential_sets.attach_member`), which a vault for runners needs to be attached to.
+    #: (`account_lists.attach_member`), which a vault for runners needs to be attached to.
     vaults = models.ManyToManyField("agents.Vault", related_name="+", blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
