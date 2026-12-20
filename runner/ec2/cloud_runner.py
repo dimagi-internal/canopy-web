@@ -1956,8 +1956,10 @@ TURN_SELF_CHECK_DIR = pathlib.Path(os.environ.get("CANOPY_TURN_SELF_CHECK_DIR", 
 def _box_feature_checks() -> None:
     """What the box's root found for this runner, as checks canopy-web shows: the shared
     toolchain's last build (`shared_env`) and the turn users' self check (`turn_users`). Only
-    when this runner has them on; root writes both files world-readable, holding no secret."""
-    if shared_env_on(os.environ):
+    when this runner has them on; root writes both files world-readable, holding no secret.
+    A runner on the shared toolchain is told so by `CANOPY_SHARED_TOOLS` (`runner_env`), never
+    by `RUNNER_SHARED_ENV`, which is the box's word and stays in root's env."""
+    if shared_env_on(os.environ) or os.environ.get("CANOPY_SHARED_TOOLS", "").strip():
         st = _read_json(SHARED_ENV_PREFIX / "status.json")
         if not st:
             _set_check("shared_env", "warn", "no build of the shared toolchain yet")

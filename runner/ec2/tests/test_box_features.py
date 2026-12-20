@@ -200,6 +200,33 @@ def test_the_runner_reports_the_boxs_self_check(cloud_runner, monkeypatch, tmp_p
     assert checks["shared_env"] == ("ok", "current g1; browsers 1.59.1")
 
 
+def test_a_runner_on_the_shared_toolchain_reports_it_from_the_env_it_is_given(cloud_runner, monkeypatch, tmp_path):
+    """`runner_env` gives a runner CANOPY_SHARED_TOOLS, not RUNNER_SHARED_ENV: keyed on the latter
+    alone, `shared_env` never reported on a runner that ran on the toolchain."""
+    env = cloud_runner.runner_env(RUNNERS[0], RUNNERS, {**BOX, "RUNNER_SHARED_ENV": "1"}, uid=1001, locked=False)
+    assert env.get("CANOPY_SHARED_TOOLS") and "RUNNER_SHARED_ENV" not in env
+    checks = {}
+    monkeypatch.setattr(cloud_runner, "_set_check", lambda n, s, d="": checks.__setitem__(n, (s, d)))
+    monkeypatch.setattr(cloud_runner, "TURN_USERS", False)
+    monkeypatch.setattr(cloud_runner, "SHARED_ENV_PREFIX", tmp_path / "shared")
+    monkeypatch.delenv("RUNNER_SHARED_ENV", raising=False)
+    monkeypatch.setenv("CANOPY_SHARED_TOOLS", env["CANOPY_SHARED_TOOLS"])
+    cloud_runner._box_feature_checks()
+    assert checks["shared_env"][0] == "warn"
+    monkeypatch.delenv("CANOPY_SHARED_TOOLS")
+    checks.clear()
+    cloud_runner._box_feature_checks()
+    assert "shared_env" not in checks
+
+
+def test_the_probe_asks_whether_it_can_reach_the_kms_broker_not_whether_the_path_exists(tb):
+    """InaccessiblePaths= leaves a mode-000 directory at the hidden path: it exists, and holds
+    nothing a turn user can reach. Testing existence failed the self check on a sound box."""
+    probe = tb._PROBE
+    assert 'os.path.exists("/run/canopy-kms")' not in probe
+    assert 'os.listdir("/run/canopy-kms")' in probe and "/run/canopy-kms/sock" in probe
+
+
 # ── the box checks itself ─────────────────────────────────────────────────────
 
 @pytest.fixture

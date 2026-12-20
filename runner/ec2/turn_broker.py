@@ -1146,7 +1146,14 @@ out["writes_cwd"] = can(lambda: write("probe.txt"))
 out["reads_agent"] = can(lambda: open(os.path.join(home, "agents", "turn-self-check", "hello")).read())
 out["writes_agent"] = can(lambda: write(os.path.join(home, "agents", "turn-self-check", "from-turn")))
 out["sees_runner_config"] = os.path.exists("/etc/canopy-runner/runners.json")
-out["sees_kms"] = os.path.exists("/run/canopy-kms")
+# Can it REACH the KMS broker, not does the path exist: InaccessiblePaths= hides a directory
+# by mounting an empty mode-000 one over it, so the path itself always exists in the unit.
+def kms_connect():
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(2)
+    try: s.connect("/run/canopy-kms/sock")
+    finally: s.close()
+out["sees_kms"] = (can(lambda: os.listdir("/run/canopy-kms")) or os.path.exists("/run/canopy-kms/sock")
+                   or can(kms_connect))
 out["sees_device_key"] = os.path.exists(os.path.join(runner_home, ".canopy"))
 out["sees_other_agent"] = bool(other) and os.path.exists(os.path.join(runner_home, "agents", other))
 out["sees_other_homes"] = sorted(d for d in os.listdir("/home") if d != os.path.basename(runner_home))
