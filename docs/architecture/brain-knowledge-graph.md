@@ -82,8 +82,10 @@ person would be proposed to that person through HCP, never written into their en
 * **merge**: two open findings of one learner, workspace and subject, affecting the same agent or repo, with the same
   issue type and titles sharing most of their words (token Jaccard at least 0.5). Accepting one folds the newer into
   the older exactly as `merge_outputs`.
-* **contradiction**: a problem marked done whose recurrence was raised after the fix (`fix_did_not_hold`), or a
-  lesson an agent took up whose problem came back after (`lesson_did_not_hold`). Accepting a fix that did not hold
+* **contradiction**: a problem marked done that recurred in a session begun more than a day after the fix
+  (`fix_did_not_hold`), or a lesson an agent took up whose problem recurred so after it (`lesson_did_not_hold`).
+  Session time, not when the recurrence was recorded: a run reads sessions days old, and a fix reaches agents through
+  deploys and plugin updates. An undecided contradiction whose ground is gone is withdrawn. Accepting a fix that did not hold
   sets the finding back to accepted, so it is worked again.
 
 Reasons are closed words, ids and scores, never a title, so a proposal is repeatable. A rejected one is never proposed

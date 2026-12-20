@@ -15,17 +15,21 @@ the losing fact is kept: a merge folds, it never deletes. A rejected proposal is
 `findings.actor_may_set` at the route)."""
 from __future__ import annotations
 
+import datetime as dt
 import re
 from collections import defaultdict
 
-from django.db.models import Q
+from django.db.models import Max, Q
 
-from ..models import BrainOutput, KnowledgeAssertion, KnowledgeEntity, KnowledgeProposal
+from ..models import BrainOutput, KnowledgeAssertion, KnowledgeEntity, KnowledgeProposal, OutputLineage
 from . import vocabulary as v
 from .project import STORE, output_ref
 from .store import Ref
 
 MERGE_AT = 0.5
+#: A fix reaches agents through deploys and plugin updates, and a session already running keeps the old code: a
+#: recurrence counts only from a session that began at least this long after the fix (or the lesson).
+GRACE = dt.timedelta(days=1)
 _OPEN = ("open", "accepted")
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = frozenset("a an and are as at be by for from in is it its of on or that the this to was when with without "
@@ -75,35 +79,57 @@ def merge_candidates(outs: list[BrainOutput]) -> list[tuple[BrainOutput, BrainOu
     return found
 
 
-def contradiction_candidates(outs: list[BrainOutput]) -> list[tuple[int, str, int, str, dict]]:
-    """(recurrence pk, its kind, fixed problem pk, its kind, reason) for a problem marked done that came back."""
+def sessions_began(output_ids) -> dict[int, dt.datetime]:
+    """For each output, when the latest-begun session it cites began: when the problem it saw was last seen to start."""
+    rows = (OutputLineage.objects.filter(output_kind="brain.output", cited=True,
+                                         output_id__in=[str(i) for i in output_ids],
+                                         source__session__isnull=False)
+            .values("output_id").annotate(began=Max("source__session__created_at")))
+    return {int(r["output_id"]): r["began"] for r in rows if r["began"] is not None}
+
+
+def _after(again: list[BrainOutput], began: dict, since: dt.datetime) -> list[BrainOutput]:
+    """The recurrences seen in a session that began after `since` plus `GRACE`: the problem happened with the fix (or
+    the lesson) in place. One whose sessions all began before is the problem's last sighting before it, not its
+    return; one citing no session is not counted."""
+    return [o for o in again if o.pk in began and began[o.pk] > since + GRACE]
+
+
+def contradiction_candidates(outs: list[BrainOutput], began: dict | None = None
+                             ) -> list[tuple[int, str, int, str, dict]]:
+    """(recurrence pk, its kind, fixed problem pk, its kind, reason) for a problem marked done that came back in a
+    session begun after the fix."""
     found = []
     by_id = {o.pk: o for o in outs}
     recurrences = defaultdict(list)
     for o in outs:
         if o.recurs_of_id:
             recurrences[o.recurs_of_id].append(o)
+    began = began if began is not None else sessions_began([o.pk for v in recurrences.values() for o in v])
     for root_id, again in recurrences.items():
         root = by_id.get(root_id)
         if root is None or root.status != "done" or root.status_at is None:
             continue
-        later = [o for o in again if o.created_at > root.status_at]
+        later = _after(again, began, root.status_at)
         if later:
-            first = min(later, key=lambda o: o.created_at)
+            first = min(later, key=lambda o: began[o.pk])
             found.append((first.pk, first.kind, root.pk, root.kind,
                           {"what": "fix_did_not_hold", "fixed_at": root.status_at.isoformat(),
-                           "came_back_at": first.created_at.isoformat(), "recurrences": len(later)}))
+                           "came_back_at": began[first.pk].isoformat(), "recurrences": len(later),
+                           "by": "session_began"}))
     return found
 
 
-def lessons_that_did_not_hold(outs: list[BrainOutput]) -> list[tuple[str, int, str, dict]]:
-    """(agent slug, output pk, kind, reason): an agent `learned` a problem, and it recurred after."""
+def lessons_that_did_not_hold(outs: list[BrainOutput], began: dict | None = None
+                              ) -> list[tuple[str, int, str, dict]]:
+    """(agent slug, output pk, kind, reason): an agent `learned` a problem, and it recurred in a session begun after."""
     recurs = defaultdict(list)
     for o in outs:
         if o.recurs_of_id:
             recurs[o.recurs_of_id].append(o)
     if not recurs:
         return []
+    began = began if began is not None else sessions_began([o.pk for v in recurs.values() for o in v])
     found = []
     learned = (KnowledgeAssertion.objects.filter(predicate="learned", superseded_at__isnull=True,
                                                  state=KnowledgeAssertion.ACTIVE, origin__startswith="learned:")
@@ -113,21 +139,21 @@ def lessons_that_did_not_hold(outs: list[BrainOutput]) -> list[tuple[str, int, s
         _, slug, pk = origin.split(":", 2)
         if not pk.isdecimal() or int(pk) not in recurs or int(pk) not in by_id:
             continue
-        later = [o for o in recurs[int(pk)] if o.created_at > at]
+        later = _after(recurs[int(pk)], began, at)
         if later:
             found.append((slug, int(pk), by_id[int(pk)].kind,
                           {"what": "lesson_did_not_hold", "learned_at": at.isoformat(),
-                           "came_back_at": min(o.created_at for o in later).isoformat(),
-                           "recurrences": len(later)}))
+                           "came_back_at": min(began[o.pk] for o in later).isoformat(),
+                           "recurrences": len(later), "by": "session_began"}))
     return found
 
 
-def _propose(kind: str, workspace: str, subject: int | None, other: int | None, reason: dict) -> bool:
+def _propose(kind: str, workspace: str, subject: int | None, other: int | None, reason: dict) -> int:
     if subject is None:
         return False
     _, made = KnowledgeProposal.objects.get_or_create(kind=kind, subject_id=subject, other_id=other,
                                                       defaults={"workspace_id": workspace, "reason": reason})
-    return made
+    return int(made)
 
 
 def run(workspaces=None) -> dict:
@@ -145,14 +171,21 @@ def run(workspaces=None) -> dict:
         if a is not None and a != b:
             done["merge"] += _propose(KnowledgeProposal.MERGE, newer.workspace_id, a, b, reason)
     ws = {o.pk: o.workspace_id for o in outs}
-    for spk, skind, opk, okind, reason in contradiction_candidates(outs):
-        done["contradiction"] += _propose(KnowledgeProposal.CONTRADICTION, ws[opk],
-                                          STORE.resolve(output_ref(opk, okind)),
-                                          STORE.resolve(output_ref(spk, skind)), reason)
-    for slug, pk, kind, reason in lessons_that_did_not_hold(outs):
-        done["contradiction"] += _propose(KnowledgeProposal.CONTRADICTION, ws[pk],
-                                          STORE.resolve(output_ref(pk, kind)),
-                                          STORE.resolve(Ref(v.AGENT, slug, name=slug)), reason)
+    began = sessions_began([o.pk for o in outs if o.recurs_of_id])
+    standing = set()
+    for spk, skind, opk, okind, reason in contradiction_candidates(outs, began):
+        pair = (STORE.resolve(output_ref(opk, okind)), STORE.resolve(output_ref(spk, skind)))
+        standing.add(pair)
+        done["contradiction"] += _propose(KnowledgeProposal.CONTRADICTION, ws[opk], *pair, reason)
+    for slug, pk, kind, reason in lessons_that_did_not_hold(outs, began):
+        pair = (STORE.resolve(output_ref(pk, kind)), STORE.resolve(Ref(v.AGENT, slug, name=slug)))
+        standing.add(pair)
+        done["contradiction"] += _propose(KnowledgeProposal.CONTRADICTION, ws[pk], *pair, reason)
+    # An undecided contradiction whose ground is gone (a rule made stricter, a finding withdrawn) is no longer asked.
+    stale = KnowledgeProposal.objects.filter(kind=KnowledgeProposal.CONTRADICTION, state=KnowledgeProposal.OPEN)
+    if workspaces is not None:
+        stale = stale.filter(workspace_id__in=sorted(set(workspaces)))
+    done["withdrawn"] = sum(1 for _ in [p.delete() for p in stale if (p.subject_id, p.other_id) not in standing])
     return done
 
 
