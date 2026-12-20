@@ -56,7 +56,7 @@ describe('VaultGrantsPanel', () => {
     api.getMyVaultGrants.mockResolvedValue({ vaults: [row('budgy'), row('neo'), row('rivet')] })
     let answer: (v: unknown) => void = () => {}
     ops.grantPending.mockImplementation(async (slug: string) => {
-      if (slug === 'neo') return new Promise((r) => { answer = r })
+      if (slug === 'neo') return new Promise((r) => { answer = r as (v: unknown) => void })
       if (slug === 'rivet') throw new Error('Could not grant access')
       return { pending: [] }
     })
