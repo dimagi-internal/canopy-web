@@ -60,12 +60,11 @@ export async function endorseQuietly(slug: string, agentId: string, me: Unlocked
   }
 }
 
-/** Vouch, with my own key, that each of `readers` may read the agent. */
-export async function endorseReaders(slug: string, agentId: string, me: Unlocked, readers: Endorsable[],
-                                     workspace?: string): Promise<number> {
+/** My signed vouches, with my own key, that each of `readers` may read the agent. */
+export async function endorsementsFor(agentId: string, me: Unlocked, readers: Endorsable[]): Promise<ZkEndorsementIn[]> {
   if (!me.scalar) throw new Error('Unlock your vault key again to confirm who can read this agent.')
   const seen = new Set<string>()
-  const items = []
+  const items: ZkEndorsementIn[] = []
   for (const r of readers) {
     if (!r.target || seen.has(`${r.kind}:${r.target}`)) continue
     seen.add(`${r.kind}:${r.target}`)
@@ -73,6 +72,13 @@ export async function endorseReaders(slug: string, agentId: string, me: Unlocked
     // A machine's RSA key is vouched for here; a person's is theirs through their own binding.
     if (r.rsa && r.kind === 'device') items.push(await endorseRsa(me, agentId, 'device', r.rsa.kid, r.rsa.kid))
   }
+  return items
+}
+
+/** Vouch, with my own key, that each of `readers` may read the agent. */
+export async function endorseReaders(slug: string, agentId: string, me: Unlocked, readers: Endorsable[],
+                                     workspace?: string): Promise<number> {
+  const items = await endorsementsFor(agentId, me, readers)
   return items.length ? (await addZkEndorsements(slug, items, workspace)).stored : 0
 }
 

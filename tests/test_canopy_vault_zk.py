@@ -2852,3 +2852,58 @@ def test_the_list_reads_the_same_whatever_the_number_of_vaults(fleet):
     assert all(r["can_grant"] and [p["target"] for p in r["pending"]] == [str(fleet.device.pk)]
                for r in rows.values())
     assert len(seven.captured_queries) <= len(one.captured_queries) + 1
+
+
+# ---- a grant's own cost --------------------------------------------------------------
+
+def test_a_grant_carries_its_vouches_in_the_same_request(fleet):
+    assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
+    vouch = _endorse_device(fleet, fleet.device, fleet.ecdh, fleet.member_priv, fleet.user)
+    res = fleet.client.post(f"{ZK}/wraps", content_type="application/json",
+                            data={"kv": 1, "wraps": [device_wrap(fleet)], "endorsements": [vouch]})
+    assert res.status_code == 200, res.content
+    assert AgentVaultEndorsement.objects.filter(agent=fleet.agent, kind="device",
+                                                target=fleet.device.ecdh_jkt).exists()
+
+
+def test_a_vouch_that_does_not_verify_leaves_the_grant_standing(fleet):
+    assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
+    vouch = {**_endorse_device(fleet, fleet.device, fleet.ecdh, fleet.member_priv, fleet.user), "sig": "AAAA"}
+    res = fleet.client.post(f"{ZK}/wraps", content_type="application/json",
+                            data={"kv": 1, "wraps": [device_wrap(fleet)], "endorsements": [vouch]})
+    assert res.status_code == 200, res.content
+    assert AgentVaultWrap.objects.filter(agent=fleet.agent, kind="device", device_key=fleet.device).exists()
+    assert not AgentVaultEndorsement.objects.filter(agent=fleet.agent, kind="device").exists()
+
+
+def test_every_sealed_form_is_listed_for_settling(fleet):
+    from apps.agents.credentials import zk as zk_mod
+
+    assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
+    for name, prefix in (("a", "zks1:"), ("b", "zks2:"), ("c", "zks3:")):
+        AgentCredential.objects.update_or_create(agent=fleet.agent, name=name, defaults={"value_zk": prefix + "x"})
+    assert {"a", "b", "c"} <= set(zk_mod.state(fleet.agent)["sealed"])
+
+
+def test_a_vault_another_write_holds_answers_busy_not_a_wait(monkeypatch):
+    from django.db import OperationalError
+
+    from apps.agents.credentials import vault_engine
+    from apps.agents.credentials.zk import ZkError
+
+    class Busy(Exception):
+        sqlstate = "55P03"
+
+    class Rows:
+        def select_for_update(self):
+            return self
+
+        def get(self, pk):
+            try:
+                raise Busy
+            except Busy as cause:
+                raise OperationalError("canceling statement due to lock timeout") from cause
+
+    with pytest.raises(ZkError) as exc:
+        vault_engine.lock_row(SimpleNamespace(objects=Rows()), 1)
+    assert (exc.value.status, exc.value.code) == (409, "zk_vault_busy")

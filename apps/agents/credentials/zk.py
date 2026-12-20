@@ -456,8 +456,7 @@ def has_recovery_seal(user_id) -> bool:
 
 
 def _locked(agent):
-
-    return Agent.objects.select_for_update().get(pk=agent.pk)
+    return engine.lock_row(Agent, agent.pk)
 
 
 def _store(agent, facts=None) -> engine.Store:
@@ -642,8 +641,7 @@ def state(agent, *, include_values: bool = False, facts=None) -> dict:
         "values": None,
         # Server-minted values sealed to recipients (`zks1`), waiting for a
         # vault-key holder to re-encrypt them as `zk1` — names only.
-        "sealed": sorted(AgentCredential.objects.filter(Q(value_zk__startswith="zks1:")
-                                                        | Q(value_zk__startswith="zks2:"), agent=agent)
+        "sealed": sorted(AgentCredential.objects.filter(_sealed_q(), agent=agent)
                          .exclude(account="delegated").values_list("name", flat=True)),
         # Credentials a person delegated: names only, never ciphertext — no member may
         # read one, and none is under the vault key to settle or rotate (`accounts`).
@@ -654,6 +652,16 @@ def state(agent, *, include_values: bool = False, facts=None) -> dict:
         out["values"] = {c.name: c.value_zk for c in AgentCredential.objects.filter(agent=agent)
                          .exclude(account="delegated")}
     return out
+
+
+def _sealed_q() -> Q:
+    """A value sealed to recipients, in any of its forms (`zk_seal.is_sealed`)."""
+    from .zk_seal import SEALED_PREFIXES  # noqa: PLC0415 — cycle: zk_seal imports zk
+
+    q = Q()
+    for prefix in SEALED_PREFIXES:
+        q |= Q(value_zk__startswith=prefix)
+    return q
 
 
 def needs_wrap(values: dict) -> bool:

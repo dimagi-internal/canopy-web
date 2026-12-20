@@ -55,6 +55,10 @@ class ZkValuesIn(StrictModel):
 class ZkWrapsIn(StrictModel):
     kv: int
     wraps: list[ZkWrapIn]
+    #: The granter's vouches for those it wrapped to (as `POST …/vault/zk/endorsements`),
+    #: stored once the copies are: one request for the whole grant. Best effort: one that
+    #: does not verify is left out and the grant stands.
+    endorsements: list["ZkEndorsementIn"] = []
 
 
 class ZkMyWrapsOut(StrictModel):

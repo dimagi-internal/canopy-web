@@ -37,7 +37,7 @@ import { type Endorsable, endorsableOf, selfReader } from './endorsements'
 import { carryRecord, recordGranted, selfTarget, withMyCharters } from './agentKeyOps'
 import { addPeople } from './record'
 
-import { endorseQuietly } from './endorsements'
+import { endorseQuietly, endorsementsFor } from './endorsements'
 
 type Jwk = { x?: string; y?: string }
 
@@ -238,9 +238,11 @@ export async function prepareTurnOnZk(slug: string, storedNames: string[], unloc
 
 /** Grant: unwrap VK with my keyset, wrap it for every pending target — or, with `only`,
  *  for those of them it picks (one person, on their confirm page). `workspace`: the agent's
- *  own, so every read and write of the grant is pinned to it from a page of any organisation. */
+ *  own, so every read and write of the grant is pinned to it from a page of any organisation.
+ *  The copies and my vouches for them go in one request; `signal` abandons it. */
 export async function grantPending(slug: string, unlock: Unlock,
-                                   only?: (t: ZkTargetOut) => boolean, workspace?: string): Promise<ZkStateOut> {
+                                   only?: (t: ZkTargetOut) => boolean, workspace?: string,
+                                   signal?: AbortSignal): Promise<ZkStateOut> {
   const state = await getZkState(slug, false, workspace)
   const pending = only ? state.pending.filter(only) : state.pending
   const targets = pending.map(targetOf).filter((t): t is Target => t !== null)
@@ -251,9 +253,12 @@ export async function grantPending(slug: string, unlock: Unlock,
   let out = state
   if (targets.length) {
     const wraps = await Promise.all(targets.map((t) => wrapTo(vk, state.agent_id, state.kv, t)))
-    out = await addZkWraps(slug, { kv: state.kv, wraps }, workspace)
-    await endorseQuietly(slug, state.agent_id, me, [selfReader(me.userId, me.publicJwk), ...targets.map(endorsableOf)],
-                         workspace)
+    // What I wrap the vault key to, I vouch for (zk-v1 §7); best effort, as the grant stands either way.
+    const endorsements = await endorsementsFor(state.agent_id, me,
+      [selfReader(me.userId, me.publicJwk), ...targets.map(endorsableOf)]).catch(() => [])
+    out = await addZkWraps(slug, { kv: state.kv, wraps, ...(endorsements.length ? { endorsements } : {}) },
+                           workspace, signal)
+    signal?.throwIfAborted()
     await recordGranted(state, vk, [selfTarget(me), ...pending], (b) => putAgentZkPins(slug, b, workspace),
                         () => getZkState(slug, false, workspace), me)
   }

@@ -74,17 +74,26 @@ export async function freshStepUp(marginMs = STEP_UP_MARGIN_MS): Promise<void> {
 
 class TimedOut extends Error {}
 
-function within<T>(p: Promise<T>, ms: number): Promise<T> {
+/** `run`, given `ms` to finish: past it, its requests are cancelled (`signal`) and it is
+ *  given up as timed out, so a retry never queues behind a request still in flight. */
+function within<T>(run: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
+  const ctl = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new TimedOut()), ms)
+    timer = setTimeout(() => {
+      ctl.abort()
+      reject(new TimedOut())
+    }, ms)
   })
-  return Promise.race([p, late]).finally(() => clearTimeout(timer))
+  return Promise.race([run(ctl.signal), late]).finally(() => clearTimeout(timer))
 }
 
 function failure(e: unknown, ms: number): string {
   if (e instanceof TimedOut) {
     return `No answer within ${Math.round(ms / 1000)} s, so it was left and the rest went on. Retry it.`
+  }
+  if (e instanceof ApiError && e.code === 'zk_vault_busy') {
+    return 'Another change to this vault was in progress, so it was left and the rest went on. Retry it.'
   }
   if (e instanceof ApiError && e.code === STEP_UP_REQUIRED) {
     return 'Your passkey confirmation ran out before this vault. Retry it: it asks once more.'
@@ -150,9 +159,9 @@ export async function grantEveryPending(plans: readonly VaultPlan[], unlockOnce:
       const want = new Set(p.grantable.map(keyOf))
       const only = (t: ZkTargetOut) => want.has(keyOf(t))
       try {
-        const after: ZkStateOut = await within(v.kind === 'agent' && v.agent
-          ? grantPending(v.agent, unlock, only, v.workspace)
-          : grantWorkspaceVaultPending(v.vault_id, me, only, v.workspace), ms)
+        const after: ZkStateOut = await within((signal) => (v.kind === 'agent' && v.agent
+          ? grantPending(v.agent, unlock, only, v.workspace, signal)
+          : grantWorkspaceVaultPending(v.vault_id, me, only, v.workspace, signal)), ms)
         const left = new Set(after.pending.map(keyOf))
         const granted = p.grantable.filter((t) => !left.has(keyOf(t)))
         const waiting = (v.pending ?? []).filter((t) => left.has(keyOf(t)))
