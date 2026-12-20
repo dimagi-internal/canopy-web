@@ -27,6 +27,7 @@ from apps.agents.models import AgentProject
 from apps.common import redact
 
 from . import aggregate, associate, budget, facts, findings, grounding, judgment, learning_reads, reading
+from .knowledge import project as knowledge
 from .eligibility import eligible
 from .models import AGGREGATE, BrainOutput, BrainRun, BrainRunRead, BrainSource, OutputLineage, SourceLink
 
@@ -123,6 +124,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         if repeat is not None:                   # a repeat costs no output of the budget
             out = findings.fold(repeat, run, title=clean_title, body=scrubbed, cited=ids, judged=judged)
             out.folded = True
+            knowledge.after_commit(output_ids=[out.pk])
             return out
         if run.subject_type == "group" and len({p for s in sources for p in reading.tied_to(run, s)}) < 2:
             raise EmitRefusedError("a learning group's finding rests on two or more of its projects: cite a session of "
@@ -140,6 +142,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         write_lineage(run, out, cited=ids)
         if kind == findings.FINDING:
             facts.raised(out)
+        knowledge.after_commit(output_ids=[out.pk])
     out.folded = False
     return out
 

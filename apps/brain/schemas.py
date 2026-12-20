@@ -1181,3 +1181,53 @@ class BrainLevelsOut(StrictModel):
     small: int = Field(description="A count of people below this is null.")
     stale_days: int
     levels: list[BrainLevel]
+
+
+class KnowledgeEntityOut(StrictModel):
+    id: int
+    type: str
+    key: str
+    namespace: str
+    name: str = Field(description="As this reader is shown it: a derived thing by its output's title, a project you "
+                                  "cannot read as such, a person as you or by name")
+
+
+class KnowledgeEvidenceOut(StrictModel):
+    kind: Literal["output", "project", "workspace"]
+    ref: str
+
+
+class KnowledgeFactOut(StrictModel):
+    id: int
+    workspace: str
+    namespace: str
+    subject: int
+    predicate: str
+    object: int | None = None
+    value: dict = Field(default_factory=dict)
+    confidence: float | None = None
+    verification: str
+    valid_from: dt.datetime
+    valid_to: dt.datetime | None = None
+    recorded_at: dt.datetime
+    superseded_at: dt.datetime | None = None
+    evidence: list[KnowledgeEvidenceOut]
+
+
+class KnowledgeAboutOut(StrictModel):
+    entity: KnowledgeEntityOut
+    entities: list[KnowledgeEntityOut]
+    facts: list[KnowledgeFactOut]
+    as_of: dt.datetime | None = None
+    known_at: dt.datetime | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class KnowledgeSearchOut(StrictModel):
+    entities: list[KnowledgeEntityOut]
+
+
+class KnowledgeCountsOut(StrictModel):
+    facts: int
+    by_predicate: dict[str, int]
+    by_subject_type: dict[str, int]

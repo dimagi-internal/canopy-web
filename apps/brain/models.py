@@ -757,3 +757,100 @@ class BrainRunArtifact(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["run", "kind", "ref"], name="brain_artifact_one")]
         indexes = [models.Index(fields=["workspace", "state"], name="brain_artifact_by_ws")]
+
+
+class KnowledgeEntity(models.Model):
+    """A thing canopy knows about: a person, an agent, a project, a repo, a problem, a change (`knowledge.vocabulary`).
+    One row per (namespace, type, key), across workspaces (an agent or a repo is one thing wherever it is seen); `key` is
+    the thing's canonical id (`ada`, `canopy-web`, `output:41`). An entity is never read by itself: it is reached through
+    a fact the reader may see, and the fact carries the workspace. A name is stored only for a thing whose name is a canopy record or an identifier (an agent, a repo, a
+    change's URL); a thing Brain derived (a problem, a practice) has none here, its words are its output's, shown
+    through the output's own rule. `merged_into` says two keys are one thing (entity resolution)."""
+
+    #: `canopy` for what core Brain knows; `agent:<slug>` for an agent's own lessons.
+    namespace = models.CharField(max_length=80, default="canopy", db_default="canopy")
+    type = models.CharField(max_length=24)
+    key = models.CharField(max_length=500)
+    name = models.CharField(max_length=300, blank=True, default="")
+    merged_into = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="aliases")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["namespace", "type", "key"], name="knowledge_entity_one")]
+        indexes = [models.Index(fields=["type", "key"], name="knowledge_entity_by_type")]
+
+
+class KnowledgeAssertion(models.Model):
+    """One typed fact: `subject` `predicate` `object` (another entity) or `value` (a small literal), bitemporal.
+
+    `valid_from`/`valid_to` are when it was true in the world; `recorded_at`/`superseded_at` when canopy believed it. A
+    change in the world closes `valid_to`; a correction (canopy was wrong) sets `superseded_at`. Nothing is overwritten,
+    so "what did canopy know on the 3rd" is a query (`as_of`). Holds no words from a session: who may read it is the
+    union of its evidence's own rules (`KnowledgeEvidence`), checked at every read, and it goes when its evidence goes
+    (`state`, kept by `knowledge.project`)."""
+
+    ACTIVE, WITHDRAWN, STALE = "active", "withdrawn", "stale"
+    UNVERIFIED, CONFIRMED, REFUTED = "unverified", "confirmed", "refuted"
+
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
+    namespace = models.CharField(max_length=80, default="canopy", db_default="canopy")
+    subject = models.ForeignKey(KnowledgeEntity, on_delete=models.CASCADE, related_name="facts")
+    predicate = models.CharField(max_length=32)
+    object = models.ForeignKey(KnowledgeEntity, null=True, blank=True, on_delete=models.CASCADE,
+                               related_name="facts_in")
+    value = models.JSONField(default=dict, blank=True, db_default={})
+    confidence = models.FloatField(null=True, blank=True)
+    #: A person's or an audit's verdict on it (`knowledge.project`: a finding accepted or done is confirmed, dismissed
+    #: refuted; an audit label later).
+    verification = models.CharField(max_length=12, default=UNVERIFIED, db_default=UNVERIFIED)
+    state = models.CharField(max_length=12, default=ACTIVE, db_default=ACTIVE)
+    valid_from = models.DateTimeField()
+    valid_to = models.DateTimeField(null=True, blank=True)
+    recorded_at = models.DateTimeField(default=timezone.now)
+    superseded_at = models.DateTimeField(null=True, blank=True)
+    #: What projected it (`output:41`, `project:7`): reconciling that origin again replaces what it no longer says.
+    origin = models.CharField(max_length=64)
+    #: sha256 of (namespace, subject, predicate, object, value): the identity a reconcile matches on.
+    fingerprint = models.CharField(max_length=64)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["subject", "predicate"], name="knowledge_fact_by_subject",
+                         condition=models.Q(superseded_at__isnull=True)),
+            models.Index(fields=["object", "predicate"], name="knowledge_fact_by_object",
+                         condition=models.Q(superseded_at__isnull=True)),
+            models.Index(fields=["origin"], name="knowledge_fact_by_origin"),
+            models.Index(fields=["workspace", "namespace", "predicate"], name="knowledge_fact_by_ws"),
+        ]
+
+
+class KnowledgeEvidence(models.Model):
+    """Why canopy believes an assertion, and so who may read it: a Brain output (read by `outputs.visible_to`), a
+    project's record (read by whoever may read the project), or a workspace's record (its members). Exactly one."""
+
+    OUTPUT, PROJECT, WORKSPACE = "output", "project", "workspace"
+
+    assertion = models.ForeignKey(KnowledgeAssertion, on_delete=models.CASCADE, related_name="evidence")
+    kind = models.CharField(max_length=12)
+    output = models.ForeignKey(BrainOutput, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    project = models.ForeignKey("agents.AgentProject", null=True, blank=True, on_delete=models.CASCADE,
+                                related_name="+")
+    record_workspace = models.ForeignKey("workspaces.Workspace", null=True, blank=True, on_delete=models.CASCADE,
+                                         related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(kind="output", output__isnull=False, project__isnull=True,
+                                    record_workspace__isnull=True)
+                           | models.Q(kind="project", project__isnull=False, output__isnull=True,
+                                      record_workspace__isnull=True)
+                           | models.Q(kind="workspace", record_workspace__isnull=False, output__isnull=True,
+                                      project__isnull=True)),
+                name="knowledge_evidence_names_one"),
+            models.UniqueConstraint(fields=["assertion", "kind", "output", "project", "record_workspace"],
+                                    name="knowledge_evidence_one", nulls_distinct=False),
+        ]
+        indexes = [models.Index(fields=["output"], name="knowledge_evidence_by_output"),
+                   models.Index(fields=["project"], name="knowledge_evidence_by_project")]
