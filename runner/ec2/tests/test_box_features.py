@@ -134,7 +134,9 @@ def test_hands_off_reads_the_markers_update_runner_reads(cloud_runner, tmp_path)
     (proc / "77").mkdir(parents=True)
     (proc / "77" / "cmdline").write_bytes(b"/usr/bin/python3\x00/opt/canopy-runner/cloud_runner.py\x00")
     runner = {"id": "dimagi", "home": str(home)}
-    now = lambda: 1000.0
+
+    def now():
+        return 1000.0
 
     def mark(**kw):
         (state / "in-flight").write_text(json.dumps({"count": 2, "at": 990.0, "handoff": 1, "pinned": 0, **kw}))
