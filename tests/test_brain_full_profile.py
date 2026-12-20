@@ -82,7 +82,7 @@ def test_the_run_s_turn_is_the_operator_s_whole_profile(w):
 def test_the_learning_system_gives_the_turn_its_context(w):
     env = caller_context.build(w["turn"])["brain_run"]
     assert env["run"] == w["run"].pk and env["learner"] == "system-learning" and env["purpose"] == "improve"
-    assert env["target"] == {"id": w["target"].pk, "kind": "workspace", "workspace": "acme", "project": "",
+    assert env["target"] == {"id": w["target"].pk, "kind": "workspace", "workspace": "acme", "project": "", "agent": "",
                              "group": None, "schedule_id": w["target"].schedule_id}
     assert env["accountable"]["email"] == w["owner"].email
     assert env["sessions_due"] == 1 and env["source_ids_due"] == [w["source"].pk]

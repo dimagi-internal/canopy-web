@@ -24,7 +24,10 @@ Sources are made lazily (`sources.for_session`) and warmed by `manage.py brain_b
 
 `individual` and `memory` learn ABOUT a person from their own words: only that person's consent
 counts. `project` and `system` are SHARED: every human participant must permit the class and none may
-have excluded the source (most restrictive wins). A session is wholly visible for learning if it is visible at all:
+have excluded the source (most restrictive wins). A session no person was in (an agent's own scheduled turn or
+dispatch) is answered for by **its agent's owner**, asked exactly as a participant is: class, workspaces, standing rules,
+membership where it ran (`eligibility._unattended_owner`); a session someone started for themselves has them in it, so it
+needs them. An owner's consent never covers a learner about a person. A session is wholly visible for learning if it is visible at all:
 everyone in it saw it at the time and knew they were talking to canopy's AI, so consent decides WHICH sessions a
 learner reads and never cuts lines out of one. One
 participant's exclusion takes the source out of every shared use for good, whether or not they are
@@ -364,11 +367,16 @@ The Settings page `/settings/learning` shows them beside the class switches.
 ## Where a learner runs: targets and their schedules (`apps/brain/targets.py`)
 
 A learner runs only where it is aimed. A **target** (`BrainTarget`) is a workspace (a run reads eligible sources of it and
-the workspaces below it) or a workspace project (the sessions `core`-tied to it, in its workspace's subtree); a learner
-with no target never runs. A `system` learner takes either; a `project` learner a project or a group (what it makes is for their
-readers); the per-person learners and the built-in project readers take none (`targets.kind_refusal`). Each
-target has its own runs, what they read (`reading.learned`, by the run's subject) and findings: a workspace target's
-run is about `system` and that workspace, a project target's about the project, scoped to its workspace
+the workspaces below it), a workspace project (the sessions `core`-tied to it, in its workspace's subtree), an **agent**
+(that agent's sessions in the workspace's subtree) or a **person** (their own sessions they agreed to); a learner
+with no target never runs. A `system` learner takes a workspace, a project or an agent; a `project` learner a project or a
+group (what it makes is for their readers); a per-person learner (coaching) only a person; the built-in project readers
+none (`targets.kind_refusal`). A person target is added by that person for themselves, or by a manager of the workspace
+for a member there, and only for someone who already agrees to the learner's class there (`api_manage._person_aimed_at`):
+a target never makes anyone learned from, it says whose consenting sessions to read. It is listed as "one person", never
+by name. Each target has its own runs, what they read (`reading.learned`, by the run's subject) and findings: a workspace
+target's run is about `system` and that workspace, a project target's about the project, an agent target's about that
+agent (`agent`, so it runs beside its workspace's), a person target's about that person, each scoped to its workspace
 (`targets.subject_of`, `runs.subject_of`).
 
 **A learning group** (`LearningGroup`, `groups.py`, `api_groups.py`): projects of one workspace learned from together, to

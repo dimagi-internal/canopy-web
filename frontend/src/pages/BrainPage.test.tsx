@@ -445,7 +445,7 @@ describe('BrainPage', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Add target' }))
     await waitFor(() => expect(addTarget).toHaveBeenCalledWith('dimagi', {
       learner: 'system-learning', workspace: 'dimagi', project: 'supply', cron: '0 6 * * *', timezone: 'UTC', operator: '',
-      group: 'labs',
+      group: 'labs', about_agent: '', about_person: '',
     }))
     fireEvent.click(await enabled(within(aimed).getAllByRole('button', { name: 'Remove' })[1]))
     await waitFor(() => expect(removeTarget).toHaveBeenCalledWith('dimagi', 8))

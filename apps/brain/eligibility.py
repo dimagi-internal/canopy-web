@@ -172,11 +172,11 @@ def explain(source=None, capability=None, purpose: str = "", subject=None, *, cl
     else:
         if has_contact:
             return _no("contact_in_source")
-        if not users:
-            return _no("no_human_participant")
         if excluded:             # anyone's removal, permanently: still in it or since taken out
             return _no(f"excluded:{min(excluded)}")
-        needed = users
+        needed = users or _unattended_owner(facts.session)
+        if not needed:
+            return _no("no_human_participant")
     consents = {c.user_id: c for c in LearningConsent.objects.filter(user_id__in=needed, revoked_at__isnull=True)}
     for uid in needed:
         why = _consent_denial(uid, consents.get(uid), facts.workspace, cls, capability=slug, purpose=purpose)
@@ -186,6 +186,18 @@ def explain(source=None, capability=None, purpose: str = "", subject=None, *, cl
         if member is None or not wsvc.is_member(member, facts.workspace):
             return _no(f"not_a_member:{uid}")
     return Eligibility(True)
+
+
+def _unattended_owner(session) -> list[int]:
+    """Who answers for a session no person was in: the owner of the agent that ran it, when that owner is a person.
+    An agent's own work (a scheduled turn, a dispatch no one started) is learned from on its owner's consent, asked
+    exactly as a participant's is (class, workspaces, rules, membership where it ran). A session someone started for
+    them has them in it, so it never comes here."""
+    agent = getattr(session, "agent", None) if session is not None else None
+    owner = getattr(agent, "owner", None)
+    if owner is None or participants.is_agent_login(owner):
+        return []
+    return [owner.pk]
 
 
 def eligible(source: BrainSource, capability, purpose: str, subject=None) -> Eligibility:
@@ -290,7 +302,13 @@ def _sources(cls: str, *, slug: str, purpose: str, kinds, subject=None):
         bad |= Q(source__session__workspace_id=ws, user_id__in=people)
     contacts = SourceParticipant.objects.filter(source=OuterRef("pk"), contact__isnull=False)
     out = SourceExclusion.objects.filter(source=OuterRef("pk"))      # anyone's, member or not, for good
-    qs = qs.filter(Exists(humans), ~Exists(contacts), ~Exists(out), ~Exists(humans.filter(bad)))
+    # No person in it: its agent's owner answers for it (`_unattended_owner`), asked as a participant is.
+    agent_logins = Agent.objects.filter(user__isnull=False).values("user_id")
+    unattended = (~Exists(humans) & Q(session__agent__owner_id__in=sorted(consenting))
+                  & ~Q(session__agent__owner_id__in=agent_logins))
+    for ws, people in bad_in.items():
+        unattended &= ~Q(session__workspace_id=ws, session__agent__owner_id__in=sorted(people))
+    qs = qs.filter(Exists(humans) | unattended, ~Exists(contacts), ~Exists(out), ~Exists(humans.filter(bad)))
     return _live_people_agree(qs, consenting, bad_in)
 
 

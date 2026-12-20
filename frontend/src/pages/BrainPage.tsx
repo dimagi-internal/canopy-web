@@ -625,7 +625,8 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
             e.preventDefault()
             void act(() => addTarget(ws, { learner, workspace: where.trim(), project: project.trim(), cron: cron.trim(),
                                              timezone: tz.trim(), operator: operator.trim(),
-                                             group: group.trim() }), () => 'Target added',
+                                             group: group.trim(), about_agent: '', about_person: '' }),
+                                 () => 'Target added',
                      onChanged)
           }}
         >

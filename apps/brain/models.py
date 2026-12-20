@@ -48,6 +48,11 @@ def project_id(subject_type: str, subject: str) -> int | None:
     return int(subject) if subject_type == "project" and (subject or "").isdecimal() else None
 
 
+def agent_id(subject_type: str, subject: str) -> int | None:
+    """The `Agent` pk a (`subject_type`, `subject`) pair is about, or None: a system learner aimed at one agent."""
+    return int(subject) if subject_type == "agent" and (subject or "").isdecimal() else None
+
+
 def group_id(subject_type: str, subject: str) -> int | None:
     """The `LearningGroup` pk a (`subject_type`, `subject`) pair is about, or None."""
     return int(subject) if subject_type == "group" and (subject or "").isdecimal() else None
@@ -346,6 +351,11 @@ class BrainOutput(models.Model):
         """The learning group it is about (a `LearningGroup` pk), or None (`group_id`)."""
         return group_id(self.subject_type, self.subject)
 
+    @property
+    def subject_agent_id(self) -> int | None:
+        """The agent it is about (an `Agent` pk), or None (`agent_id`)."""
+        return agent_id(self.subject_type, self.subject)
+
     class Meta:
         indexes = [models.Index(fields=["subject_type", "subject", "state"], name="brain_output_by_subject"),
                    models.Index(fields=["capability", "workspace", "key"], name="brain_output_by_key")]
@@ -428,6 +438,11 @@ class BrainRun(models.Model):
         """The learning group it is about (a `LearningGroup` pk), or None (`group_id`)."""
         return group_id(self.subject_type, self.subject)
 
+    @property
+    def subject_agent_id(self) -> int | None:
+        """The agent it is about (an `Agent` pk), or None (`agent_id`)."""
+        return agent_id(self.subject_type, self.subject)
+
     class Meta:
         #: One open run per feature and subject: two workers starting the same run race on this, not on a read.
         constraints = [models.UniqueConstraint(fields=["capability", "subject_type", "subject"],
@@ -475,8 +490,9 @@ class LearningGroupMember(models.Model):
 
 
 class BrainTarget(models.Model):
-    """Where a learner runs: a workspace (its subtree), a workspace project (the sessions `core`-tied to it) or a learning
-    group (the sessions `core`-tied to any of its projects). A learner
+    """Where a learner runs: a workspace (its subtree), a workspace project (the sessions `core`-tied to it), a learning
+    group (the sessions `core`-tied to any of its projects), one person (a per-person learner: their own sessions) or
+    one agent (a system learner: that agent's sessions). A learner
     with no target never runs. Each target has its own runs, what they read (`reading.learned`) and findings, and is
     started by its own `schedule`: a normal canopy schedule on the learner's operator agent (`harness.AgentSchedule`),
     whose fire starts a brain run instead of a plain turn (`targets.announce`, registered in `harness.schedule_hooks`).
@@ -491,6 +507,13 @@ class BrainTarget(models.Model):
                                 related_name="+")
     #: A learning group; null for a workspace or project target.
     group = models.ForeignKey(LearningGroup, null=True, blank=True, on_delete=models.CASCADE, related_name="targets")
+    #: The one person a per-person learner (coaching) learns about: its runs read only their sessions that they agreed
+    #: to, and what it writes is theirs (`ABOUT_A_PERSON`). Only that person aims one at themselves.
+    person = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE,
+                               related_name="+")
+    #: One agent a system learner learns about: its runs read only that agent's sessions in the workspace's subtree,
+    #: and its findings are about that agent (`body.fix_belongs.agent`).
+    agent = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.CASCADE, related_name="+")
     #: Its schedule, on the agent that operates this target: one of its learner's operators, placed here or above.
     schedule = models.OneToOneField("harness.AgentSchedule", on_delete=models.CASCADE, related_name="brain_target")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -521,14 +544,26 @@ class BrainTarget(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["capability", "workspace"], condition=models.Q(project__isnull=True, group__isnull=True),
+            models.UniqueConstraint(fields=["capability", "workspace"],
+                                    condition=models.Q(project__isnull=True, group__isnull=True, person__isnull=True,
+                                                       agent__isnull=True),
                                     name="brain_one_workspace_target"),
+            models.UniqueConstraint(fields=["capability", "person"], condition=models.Q(person__isnull=False),
+                                    name="brain_one_person_target"),
+            models.UniqueConstraint(fields=["capability", "agent"], condition=models.Q(agent__isnull=False),
+                                    name="brain_one_agent_target"),
             models.UniqueConstraint(fields=["capability", "project"], condition=models.Q(project__isnull=False),
                                     name="brain_one_project_target"),
             models.UniqueConstraint(fields=["capability", "group"], condition=models.Q(group__isnull=False),
                                     name="brain_one_group_target"),
             models.CheckConstraint(condition=models.Q(project__isnull=True) | models.Q(group__isnull=True),
                                    name="brain_target_is_one_thing"),
+            models.CheckConstraint(condition=(models.Q(person__isnull=True) | models.Q(project__isnull=True,
+                                                                                   group__isnull=True,
+                                                                                   agent__isnull=True))
+                                   & (models.Q(agent__isnull=True) | models.Q(project__isnull=True,
+                                                                             group__isnull=True)),
+                                   name="brain_target_names_one_subject"),
         ]
 
 

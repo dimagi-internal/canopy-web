@@ -126,6 +126,8 @@ def eligible_for(run: BrainRun):
         qs = qs.filter(pk__in=SourceLink.objects.filter(
             subject_type=SourceLink.PROJECT_SUBJECT, subject__in=[str(p.pk) for p in projects_read(run)],
             tier=SourceLink.CORE).values("source_id"))
+    if run.subject_type == "agent":
+        qs = qs.filter(session__agent_id=run.subject_agent_id)
     if run.subject_type == "project":
         qs = qs.filter(session__workspace__in=AgentProject.objects.filter(pk=run.subject).values("workspace_id"))
     elif run.subject_type == "group":

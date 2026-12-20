@@ -24,7 +24,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.agents.models import AgentProject
+from apps.agents.models import Agent, AgentProject
 from apps.canopy_sessions import control
 from apps.canopy_sessions import services as session_services
 from apps.canopy_sessions.models import BRAIN_RUN_METADATA_KEY, Session
@@ -37,6 +37,7 @@ from .context import document, prompt_lines
 from .eligibility import eligible
 from .models import (
     ABOUT_A_PERSON,
+    CANOPY_WIDE,
     PROJECT,
     BrainCapability,
     BrainRun,
@@ -56,6 +57,10 @@ class StartRefusedError(ValueError):
 
 
 def _subject(cap: BrainCapability, subject, scope: str = "") -> tuple[str, str]:
+    if isinstance(subject, Agent):
+        if cap.purpose_class not in CANOPY_WIDE:
+            raise StartRefusedError("only a system learner is aimed at one agent")
+        return "agent", str(subject.pk)   # that agent's sessions, its own subject: one open run per agent
     if cap.purpose_class in ABOUT_A_PERSON:
         pk = getattr(subject, "pk", subject)
         if pk is None:
@@ -77,7 +82,7 @@ def _subject(cap: BrainCapability, subject, scope: str = "") -> tuple[str, str]:
 
 def subject_of(cap: BrainCapability, subject=None, scope: str = "") -> tuple[str, str]:
     """`(subject_type, subject)` a run of `cap` is about: a person's id, a workspace project's pk, a learning group's
-    pk, or `system` and the workspace it was started for."""
+    pk, an agent's pk (a system learner aimed at one agent), or `system` and the workspace it was started for."""
     return _subject(cap, subject, scope)
 
 
