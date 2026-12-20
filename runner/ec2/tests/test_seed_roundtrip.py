@@ -191,3 +191,19 @@ def test_up_sh_stamps_the_seed_over_the_same_paths_the_deploy_does():
     workflow = (EC2.parent.parent / ".github" / "workflows" / "deploy-labs.yml").read_text()
     deploy = _paths(workflow, r'PATHS="([^"]+)"')
     assert up == deploy, (up, deploy)
+
+
+def test_every_deploy_and_up_sh_publish_the_seed_through_one_script():
+    """Only up.sh published the seed once, and it fell 300 commits behind main: a fleet
+    spare first-booted 12-day-old code. Both paths run publish_seed.sh, and the deploy
+    publishes the sha it stamps as `expected_code_sha`, only after its watch passed."""
+    workflow = (EC2.parent.parent / ".github" / "workflows" / "deploy-labs.yml").read_text()
+    step = workflow[workflow.index("- name: Publish the cloud runner's first-boot seed"):]
+    step = step[:step.index("\n      - name:", 1)]
+    assert "runner/ec2/publish_seed.sh" in step and "needs.build.outputs.cloud_sha" in step
+    assert "steps.watch.outputs.tripped != 'true'" in step and "continue-on-error: true" in step
+    assert "cloud_sha: ${{ steps.cloud_sha.outputs.sha }}" in workflow
+    up = (EC2 / "up.sh").read_text()
+    assert "publish_seed.sh" in up and "put_secret" not in up
+    script = (EC2 / "publish_seed.sh").read_text()
+    assert "seed.py build" in script and '"$SEED_SECRET"' in script
