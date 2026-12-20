@@ -81,11 +81,14 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   event (`device_key_notify`, which mails only a new runner's invitation) and re-confirmed
   while true. A runner with no workspace has its alerts in its owner's
   (`apps/harness/alerts/home.py`).
-- **`vault_grant_waiting` is one alert per wait for a vault's key** (`apps/agents/alerts_vault_grant.py`, the
-  person-side twin of `vault_key_missing`): `zk_notify`'s sweep decides when a wait is due and what to
-  say, raises it at once and keeps what it said on the `ZkGrantNotice` row; holders get grant (a link)
-  or dismiss, a machine its own person can grant is handed to them alone, and it resolves when the
-  row closes. Rows zk_notify mailed itself before are never raised.
+- **`vault_grant_waiting` is one summary per person who can act** (`apps/agents/alerts_vault_grant.py`,
+  the person-side twin of `vault_key_missing`): `zk_notify`'s sweep decides when a wait is due and what
+  to say and keeps it on the `ZkGrantNotice` row; once every due wait is recorded it raises, for each
+  person asked (the vault's holders, or the one person a machine is handed to), ONE alert listing every
+  wait on them across every vault, with one link (`grant_all_url`). It is handed to that person, so it is
+  emailed once when raised and never again by the blocking fan-out; a sweep that adds waits to an open
+  summary emails its person once. Grant (a link) or dismiss; it resolves when every wait it lists closes.
+  Rows zk_notify mailed itself are never raised.
 - **`vault_rotation_dropped` is one alert per rotated vault that left holders out**
   (`apps/agents/alerts_vault_rotation.py` docstring): a rotation campaign's post-rotation step
   (`rotation_campaigns.announce_drops`) raises it at once instead of mailing. Owners and admins get
