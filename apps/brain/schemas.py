@@ -833,9 +833,10 @@ class BrainRunContextGroup(StrictModel):
 
 class BrainRunContextTarget(StrictModel):
     id: int
-    kind: str = Field(description="workspace | project | group")
+    kind: str = Field(description="workspace | project | group | agent | person")
     workspace: str
     project: str = ""
+    agent: str = Field("", description="The agent it learns about, by slug, for an agent target.")
     group: BrainRunContextGroup | None = Field(None, description="The learning group it reads, for a group target.")
     schedule_id: int
 

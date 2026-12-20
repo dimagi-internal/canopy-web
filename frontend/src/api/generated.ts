@@ -65420,7 +65420,7 @@ export interface components {
             readonly id: number;
             /**
              * Kind
-             * @description workspace | project | group
+             * @description workspace | project | group | agent | person
              */
             readonly kind: string;
             /** Workspace */
@@ -65430,6 +65430,12 @@ export interface components {
              * @default
              */
             readonly project: string;
+            /**
+             * Agent
+             * @description The agent it learns about, by slug, for an agent target.
+             * @default
+             */
+            readonly agent: string;
             /** @description The learning group it reads, for a group target. */
             readonly group?: components["schemas"]["BrainRunContextGroup"] | null;
             /** Schedule Id */
