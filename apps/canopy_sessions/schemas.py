@@ -572,7 +572,7 @@ class SessionRunnerFleetOut(Schema):
     tree: str
 
 
-class AttentionOut(Schema):
+class SessionAttentionOut(Schema):
     """Whose move a session is, for one person (canopy_sessions.feed.attention)."""
     #: working | yours | stuck | done.
     move: str
@@ -751,7 +751,7 @@ class SessionOut(Schema):
     feed_status: str = ""
     # Whose move it is, for the caller — `?reply=true` reads only (null otherwise). The ONE
     # status /ide, the session panel, the feed and every push read (canopy_sessions.feed).
-    attention: AttentionOut | None = None
+    attention: SessionAttentionOut | None = None
     # What the agent said when it last handed back (`asks` | `finished` | ""): the raw
     # signal `attention.qualifier` reads, which counts only for the turn it was set in.
     handback: str = ""

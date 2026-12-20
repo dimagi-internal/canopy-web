@@ -57244,33 +57244,14 @@ export interface components {
             /** Updated At */
             readonly updated_at?: string | null;
         };
-        /**
-         * AttentionOut
-         * @description Whose move a session is, for one person (canopy_sessions.feed.attention).
-         */
+        /** AttentionOut */
         readonly AttentionOut: {
-            /** Move */
-            readonly move: string;
-            /**
-             * Why
-             * @default
-             */
-            readonly why: string;
-            /**
-             * Qualifier
-             * @default
-             */
-            readonly qualifier: string;
-            /**
-             * Blocking
-             * @default false
-             */
-            readonly blocking: boolean;
-            /**
-             * Unseen
-             * @default false
-             */
-            readonly unseen: boolean;
+            /** Now */
+            readonly now: readonly components["schemas"]["AttentionRowOut"][];
+            /** Quiet */
+            readonly quiet: readonly components["schemas"]["AttentionRowOut"][];
+            /** Hidden */
+            readonly hidden: readonly components["schemas"]["AttentionRowOut"][];
         };
         /** AttentionRowOut */
         readonly AttentionRowOut: {
@@ -58612,6 +58593,34 @@ export interface components {
              */
             readonly session_id: string;
         };
+        /**
+         * SessionAttentionOut
+         * @description Whose move a session is, for one person (canopy_sessions.feed.attention).
+         */
+        readonly SessionAttentionOut: {
+            /** Move */
+            readonly move: string;
+            /**
+             * Why
+             * @default
+             */
+            readonly why: string;
+            /**
+             * Qualifier
+             * @default
+             */
+            readonly qualifier: string;
+            /**
+             * Blocking
+             * @default false
+             */
+            readonly blocking: boolean;
+            /**
+             * Unseen
+             * @default false
+             */
+            readonly unseen: boolean;
+        };
         /** SessionOut */
         readonly SessionOut: {
             /** Content Deleted At */
@@ -58815,7 +58824,7 @@ export interface components {
              * @default
              */
             readonly feed_status: string;
-            readonly attention?: components["schemas"]["AttentionOut"] | null;
+            readonly attention?: components["schemas"]["SessionAttentionOut"] | null;
             /**
              * Handback
              * @default
@@ -60685,7 +60694,7 @@ export interface components {
              * @default
              */
             readonly feed_status: string;
-            readonly attention?: components["schemas"]["AttentionOut"] | null;
+            readonly attention?: components["schemas"]["SessionAttentionOut"] | null;
             /**
              * Handback
              * @default
