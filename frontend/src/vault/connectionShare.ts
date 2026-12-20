@@ -25,6 +25,12 @@
  * unlock holds (`Unlocked.rsa`); a `zks3` envelope is read under its v3 writer signature. A share
  * is written as v3 when everything it reaches can take it (`shareFormat`), else as v1 exactly as
  * before; once the stored statement is v3 it is always v3, leaving out what cannot read it.
+ *
+ * Fleet charters (v1 only): an agent's machine nobody vouched for is reached when a fleet charter
+ * the owner signed names its exact ECDH key (`state.my_charters`, each checked here against the
+ * owner's own key) and canopy-web says it is for that agent's organisation (`chartered`). The
+ * charter then goes into the statement the owner signs (`charters`), so canopy-web cannot add one,
+ * and only when every machine sealed to reads such a statement (`reads_charters`).
  */
 import type { ShareIn, ShareStateOut } from '@/api/connections'
 import type { ZkRecipientsOut } from '@/api/vault'
@@ -63,6 +69,7 @@ import {
   valueDigest,
   verifySignature,
   bytesToHex,
+  charterMsg,
   type Bytes,
   type PublicJwk,
   type Recipient,
@@ -96,7 +103,15 @@ const ACCESS_KEYS = ['access_token', 'account_id', 'expires_at', 'instance_url',
   'statement_floor', 'v']
 const STATEMENT_KEYS = ['account_id', 'agents', 'connection', 'endorsers', 'my_computers', 'v', 'version']
 /** `canopy_web` is optional: present only when the owner named canopy-web, never null or empty. */
-const STATEMENT_KEYS_WITH_SERVER = [...STATEMENT_KEYS, 'canopy_web'].sort()
+// The optional members (`canopy_web`, `charters`), each present or not.
+const STATEMENT_KEY_SETS = new Set([[], ['canopy_web'], ['charters'], ['canopy_web', 'charters']]
+  .map((extra) => [...STATEMENT_KEYS, ...extra].sort().join()))
+/** A statement's charter, as canopy `connections/wire.py` checks it: these keys and no other. */
+const CHARTER_KEYS = ['aws_account', 'by_jkt', 'ecdh_jkt', 'fleet_id', 'issued_at', 'owner', 'role_arn', 'sig',
+                      'tree_root'] as const
+export const MAX_CHARTERS = 16
+const CHARTER_TEXT = /^[\x21\x23-\x5b\x5d-\x7b\x7d\x7e]{0,255}$/
+const SIG64 = /^[A-Za-z0-9_-]{86}$/
 
 /** This browser will not read or write what it was handed. `code` says why; never a secret. */
 export class ShareRefused extends Error {
@@ -119,6 +134,14 @@ export interface Statement {
   version: number
   /** The thumbprint of the canopy-web key the owner lets use this connection. Absent when none. */
   canopy_web?: string
+  /** Fleet charters the owner signed, whose fleet machines this connection reaches. Absent when none. */
+  charters?: StatementCharter[]
+}
+
+/** A fleet charter as a statement carries it: the charter's fields, its signer's key and signature. */
+export interface StatementCharter {
+  aws_account: string; by_jkt: string; ecdh_jkt: string; fleet_id: string; issued_at: string; owner: string
+  role_arn: string; sig: string; tree_root: string
 }
 
 export type { StatementV3 }
@@ -144,6 +167,9 @@ export interface Trust {
   assessments: Map<string, Assessment>
   /** What a v3 share could seal to, checked once here so choosing stays synchronous. */
   v3: TrustV3
+  /** The owner's own live fleet charters (`state.my_charters`) whose signature this browser checked
+   *  with the owner's key, by the fleet ECDH thumbprint they name. */
+  charters: Map<string, StatementCharter[]>
 }
 
 /** The keys a v3 share needs, each checked by this browser (connections v3). */
@@ -172,10 +198,43 @@ export function sortedUnique(items: unknown, pattern: RegExp, what: string): str
   return want
 }
 
+/** A statement's `charters`, exactly its shape (canopy `wire._charters_shape`), each rebuilt with its
+ *  keys in sorted order so the signed text is Python's. Says nothing of whether one counts. */
+export function checkedCharters(items: unknown): StatementCharter[] {
+  if (!Array.isArray(items) || items.length > MAX_CHARTERS) throw badStatement(`lists more than ${MAX_CHARTERS} charters`)
+  const out = items.map((c): StatementCharter => {
+    const r = c as Json
+    if (!r || typeof r !== 'object' || Array.isArray(r) || Object.keys(r).sort().join() !== CHARTER_KEYS.join()
+        || !CHARTER_KEYS.every((k) => typeof r[k] === 'string')) throw badStatement('has a malformed charter')
+    const f = r as unknown as StatementCharter
+    if (!THUMBPRINT.test(f.ecdh_jkt) || !THUMBPRINT.test(f.by_jkt) || !SIG64.test(f.sig)
+        || !(['aws_account', 'fleet_id', 'issued_at', 'owner', 'role_arn', 'tree_root'] as const)
+          .every((k) => CHARTER_TEXT.test(f[k]))
+        || !f.tree_root || !f.fleet_id || !f.role_arn || !f.issued_at) throw badStatement('has a malformed charter')
+    return { aws_account: f.aws_account, by_jkt: f.by_jkt, ecdh_jkt: f.ecdh_jkt, fleet_id: f.fleet_id,
+             issued_at: f.issued_at, owner: f.owner, role_arn: f.role_arn, sig: f.sig, tree_root: f.tree_root }
+  })
+  const sigs = out.map((c) => c.sig)
+  if (new Set(sigs).size !== sigs.length || sigs.some((x, i) => i > 0 && sigs[i - 1] >= x)) {
+    throw badStatement('must keep its charters sorted by signature, once each')
+  }
+  return out
+}
+
+/** Is `c` a charter the owner's key signed? Never throws. */
+export async function charterSignedBy(c: StatementCharter, owner: { publicJwk: Jwk; jkt: string }): Promise<boolean> {
+  if (c.by_jkt !== owner.jkt) return false
+  try {
+    return await verifySignature(owner.publicJwk, c.sig, charterMsg(c))
+  } catch {
+    return false
+  }
+}
+
 function checkedStatement(st: unknown): Statement {
   const s = st as Json
   const keys = s && typeof s === 'object' ? Object.keys(s).sort().join() : ''
-  if (keys !== STATEMENT_KEYS.join() && keys !== STATEMENT_KEYS_WITH_SERVER.join()) throw badStatement('does not have exactly its fields')
+  if (!STATEMENT_KEY_SETS.has(keys)) throw badStatement('does not have exactly its fields')
   if ('canopy_web' in s && (typeof s.canopy_web !== 'string' || !THUMBPRINT.test(s.canopy_web))) {
     throw badStatement('names a malformed canopy-web key')
   }
@@ -188,6 +247,7 @@ function checkedStatement(st: unknown): Statement {
     agents: sortedUnique(s.agents, DECIMAL_ID, 'agents'),
     // Sorted between `agents` and `connection`, and only when named.
     ...('canopy_web' in s ? { canopy_web: s.canopy_web as string } : {}),
+    ...('charters' in s ? { charters: checkedCharters(s.charters) } : {}),
     connection: s.connection,
     endorsers: sortedUnique(s.endorsers, THUMBPRINT, 'endorsers'),
     my_computers: sortedUnique(s.my_computers, THUMBPRINT, 'computers'),
@@ -331,13 +391,20 @@ async function checkedSig(sig: unknown, entries: SealedEntry[]): Promise<{ by: B
  *  exact key for an agent it lists, by the owner or someone it names. The statement says
  *  who may vouch here, not this browser's pins: this is the check every machine makes.
  *  `stored` has passed `storedStatement`, so it is the owner's own word. */
-async function deviceAllowed(thumb: string, state: ShareStateOut, stored: AnyStatement | null, ownerJkt: string): Promise<boolean> {
+async function deviceAllowed(thumb: string, state: ShareStateOut, stored: AnyStatement | null,
+                             owner: OwnerKey): Promise<boolean> {
   // A v3 statement names machines by the keys v3 writers sign with (`authenticateV3`): a v1 MAC
   // from a machine counts under it only while unshared, as any device writer's does.
   if (!stored || stored.v !== 1) return false
   if (stored.canopy_web === thumb) return true
   if (stored.my_computers.includes(thumb)) return true
-  const vouchers = new Set([ownerJkt, ...stored.endorsers])
+  // A fleet machine a charter in the statement names, signed by the owner's key and still live
+  // (canopy-web lists it among the owner's charters: a withdrawn one is not).
+  const live = new Set((state.my_charters ?? []).map((c) => c.sig))
+  for (const c of stored.charters ?? []) {
+    if (c.ecdh_jkt === thumb && live.has(c.sig) && await charterSignedBy(c, owner)) return true
+  }
+  const vouchers = new Set([owner.jkt, ...stored.endorsers])
   for (const e of state.endorsements ?? []) {
     if (e.kind !== 'device' || e.target !== thumb || e.key_jkt !== thumb || !e.by_public_jwk) continue
     if (!stored.agents.includes(String(e.agent_id))) continue
@@ -369,7 +436,7 @@ async function authenticate(state: ShareStateOut, stored: AnyStatement | null, o
   }
   const allowed = by.kind === 'member'
     ? by.target === owner.userId && thumb === owner.jkt
-    : whileUnshared(state) || await deviceAllowed(thumb, state, stored, owner.jkt)
+    : whileUnshared(state) || await deviceAllowed(thumb, state, stored, owner)
   if (!allowed) throw new ShareRefused('bad-writer', 'This connection’s envelope was written by someone it does not allow.')
 }
 
@@ -631,7 +698,20 @@ export async function trustFor(state: ShareStateOut, me: Unlocked, opts: { pins?
     assessments.set(a.id, await assess(data as unknown as ZkRecipientsOut,
       { self: { userId: owner.userId, publicJwk: owner.publicJwk }, pins, accept: opts.accept }))
   }
-  return { owner, keys, assessments, v3: await trustV3(state, me, owner, assessments) }
+  const charters = new Map<string, StatementCharter[]>()
+  if (state.statement_v !== 3) {
+    let mine: StatementCharter[] = []
+    try {
+      mine = checkedCharters([...(state.my_charters ?? [])].sort((a, b) => (a.sig < b.sig ? -1 : a.sig > b.sig ? 1 : 0)))
+    } catch {
+      mine = []  // a malformed list is canopy-web's mistake: the share then carries none
+    }
+    for (const c of mine) {
+      if (!(await charterSignedBy(c, owner))) continue
+      charters.set(c.ecdh_jkt, [...(charters.get(c.ecdh_jkt) ?? []), c])
+    }
+  }
+  return { owner, keys, assessments, v3: await trustV3(state, me, owner, assessments), charters }
 }
 
 async function rsaMatches(target: string, jwk: unknown): Promise<RsaJwk | null> {
@@ -698,7 +778,15 @@ async function trustV3(state: ShareStateOut, me: Unlocked, owner: OwnerKey,
 /** Why `leftOut` names an agent's machine its owner can vouch for (`ownerShare.vouchForMachines`). */
 export const NOT_VOUCHED = 'not vouched for by anyone you trust'
 
-interface Decision { sealTo: Map<string, Recipient>; computers: string[]; agentDevices: Set<string>; leftOut: Map<string, LeftOut> }
+/** `charters`: the fleet keys a share reaches for an agent only through a charter (the statement
+ *  then carries it, and the share is v1). */
+interface Decision {
+  sealTo: Map<string, Recipient>; computers: string[]; agentDevices: Set<string>; leftOut: Map<string, LeftOut>
+  charters: Set<string>
+}
+
+const chartersTooOld = (state: ShareStateOut) => 'its canopy CLI can’t read a fleet approval in a connection yet'
+  + (state.charters_min_cli ? ` (needs canopy ${state.charters_min_cli} or later)` : '')
 
 function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decision {
   const agents = new Set(choice.agents)
@@ -708,6 +796,10 @@ function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decisi
   const agentDevices = new Set<string>()
   const out = new Map<string, LeftOut>()
   const offered = new Set<string>()
+  // A lent machine nobody vouched for that agent, that a charter of the owner's covers for it: reached
+  // (and the charter signed in) only if every machine sealed to reads a statement with charters. It
+  // may be vouched for another agent too: the charter is what reaches it for this one.
+  const chartered = new Map<string, LeftOut>()
   for (const c of state.candidates) {
     if (c.kind !== 'device') continue
     const own = !c.agent_id && computers.has(c.target)
@@ -720,6 +812,10 @@ function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decisi
       : own && !c.mine ? 'it is not one of your computers'
         : lent && !vouched ? NOT_VOUCHED
           : ''
+    if (key && why === NOT_VOUCHED && c.chartered && trust.charters.has(c.target)) {
+      chartered.set(c.target, { target: c.target, runner_name: c.runner_name, agent_id: c.agent_id, why })
+      continue
+    }
     if (why || !key) {
       out.set(c.target, { target: c.target, runner_name: c.runner_name, agent_id: c.agent_id, why })
       continue
@@ -731,8 +827,28 @@ function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decisi
   for (const target of computers) {
     if (!offered.has(target)) out.set(target, { target, runner_name: '', agent_id: '', why: 'not one of your enrolled computers' })
   }
+  // Every machine the statement reaches must read charters, or an older canopy refuses it whole.
+  const charters = new Set<string>()
+  if (chartered.size) {
+    const all = new Set([...sealTo.keys(), ...chartered.keys()])
+    const reads = (t: string) => {
+      const rows = state.candidates.filter((c) => c.kind === 'device' && c.target === t)
+      return rows.length > 0 && rows.every((c) => c.reads_charters === true)
+    }
+    const old = [...all].filter((t) => !reads(t))
+    for (const [t, left] of chartered) {
+      if (old.length) {
+        out.set(t, { ...left, why: reads(t) ? `${NOT_VOUCHED}, and a machine it would reach with it can’t read a `
+          + `fleet approval yet` : `${NOT_VOUCHED}, and ${chartersTooOld(state)}` })
+        continue
+      }
+      sealTo.set(t, { kind: 'device', target: t, publicJwk: trust.keys.get(t)! })
+      agentDevices.add(t)
+      charters.add(t)
+    }
+  }
   for (const target of sealTo.keys()) out.delete(target)
-  return { sealTo, computers: [...mine], agentDevices, leftOut: out }
+  return { sealTo, computers: [...mine], agentDevices, leftOut: out, charters }
 }
 
 /** Who a share with `choice` is sealed to besides canopy-web: the owner, and each chosen machine
@@ -778,6 +894,8 @@ const cliTooOld = (state: ShareStateOut) => 'its canopy CLI can’t read RSA-409
  *  unless it must be v3 (`mustV3`): then the machines that cannot take it are left out, and a
  *  missing owner or canopy-web key refuses the share. */
 function planV3(state: ShareStateOut, choice: ShareChoice, trust: Trust, d: Decision, mustV3: boolean): Format {
+  // Only a v1 statement carries fleet charters: a share that reaches a machine through one stays v1.
+  if (d.charters.size && !mustV3) return { v: 1, why: 'a fleet approval reaches a machine, and only a v1 share carries it' }
   const owner = trust.v3.owner
   let blocked: { code: string; why: string } | null = 'why' in owner ? owner : null
   if (!blocked && choice.canopyWeb && !trust.v3.server) {
@@ -922,10 +1040,15 @@ export async function buildShare(state: ShareStateOut, me: Unlocked, choice: Sha
   if (recipients.length > MAX_LISTED) throw new ShareRefused('too-many', `A connection can reach at most ${MAX_LISTED} recipients.`)
 
   const version = (stored?.version ?? 0) + 1
+  // The charters that reach a machine here, each one the owner's key signed (`trustFor`), by signature.
+  const charters = [...decision.charters].flatMap((t) => trust.charters.get(t) ?? [])
+    .filter((c, i, all) => all.findIndex((x) => x.sig === c.sig) === i)
+    .sort((a, b) => (a.sig < b.sig ? -1 : a.sig > b.sig ? 1 : 0))
   const statement = checkedStatement({
     account_id: refresh.account_id,
     agents: [...new Set(choice.agents)].sort(),
     ...(server ? { canopy_web: server.target } : {}),
+    ...(charters.length ? { charters } : {}),
     connection: state.id,
     endorsers: trustedEndorsers(choice, trust, agentDevices),
     my_computers: [...computers].sort(),

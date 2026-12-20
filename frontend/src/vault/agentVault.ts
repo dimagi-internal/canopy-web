@@ -178,7 +178,7 @@ export interface PreparedZk {
 }
 
 export async function prepareTurnOnZk(slug: string, storedNames: string[], unlock?: Unlock,
-                                      opts: { personRecovery?: boolean } = {}): Promise<PreparedZk> {
+                                      opts: { personRecovery?: boolean; onlyMe?: boolean } = {}): Promise<PreparedZk> {
   const ks = await getKeyset()
   if (!ks.exists || !ks.public_jwk) throw new Error('Set up your vault key first (Settings → Security).')
   // An agent born zero-knowledge (kv 0) has only sealed values and no vault
@@ -198,14 +198,18 @@ export async function prepareTurnOnZk(slug: string, storedNames: string[], unloc
     values.push({ name, value_zk: await encryptValue(vk, state.agent_id, name, kv, plain) })
   }
   const wraps: ZkWrapIn[] = [await wrapTo(vk, state.agent_id, kv, ownTarget(ks))]
-  for (const p of state.pending) {
+  // `onlyMe`: the key goes to me alone, and I vouch for no one: nobody waiting was looked at here.
+  // Who else may have it is then decided as it always is (a person's confirm, a fleet charter in
+  // the record I start, its keepers).
+  const pending = opts.onlyMe ? [] : state.pending
+  for (const p of pending) {
     const t = targetOf(p)
     if (t && !(t.kind === 'member' && t.target === ks.user_id)) wraps.push(await wrapTo(vk, state.agent_id, kv, t))
   }
   // What I wrap the vault key to, I vouch for (zk-v1 §7) — with the key this
   // flow already opened; giveAccess hands its (memoised) unlock in as well.
   const readers: Endorsable[] = [selfReader(ks.user_id, ks.public_jwk as Jwk),
-    ...state.pending.map(targetOf).filter((t): t is Target => t !== null).map(endorsableOf)]
+    ...pending.map(targetOf).filter((t): t is Target => t !== null).map(endorsableOf)]
   const commit = async () => {
     const out = await enableZk(slug, { kv, wraps, values })
     const signer = me ?? (opts.personRecovery && unlock ? await unlock().catch(() => null) : null)

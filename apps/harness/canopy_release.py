@@ -124,6 +124,19 @@ def reads_connections_v3(health: dict | None) -> bool:
     return bool(have) and have >= parse(CONNECTIONS_V3_MIN_CLI)
 
 
+#: The first canopy CLI that reads a connection statement carrying fleet charters (`charters`,
+#: docs/architecture/vault-connections-sealing.md). An older one refuses such a statement whole, so
+#: a share carries charters only when every machine it reaches is at least this.
+CONNECTION_CHARTERS_MIN_CLI = "0.2.1034"
+
+
+def reads_connection_charters(health: dict | None) -> bool:
+    """Does the box report a canopy CLI that reads a statement with `charters`? One that reports
+    none is not assumed to."""
+    have = parse(reported(health))
+    return bool(have) and have >= parse(CONNECTION_CHARTERS_MIN_CLI)
+
+
 #: The first canopy CLI that writes RSA-4096 (keepers, `canopy vault`). With
 #: `CRYPTO_REFUSE_DOWNGRADE` on, a keeper older than this has every P-256 copy it makes for an
 #: RSA holder refused: the copy waits, nothing breaks, but nothing is granted either.

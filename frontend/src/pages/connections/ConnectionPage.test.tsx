@@ -44,6 +44,12 @@ vi.mock('@/vault/endorsements', async (orig) => ({
   endorseReaders: (...a: unknown[]) => endorseReaders(...a),
 }))
 
+const makeFirstKey = vi.fn()
+vi.mock('@/vault/agentKeyOps', async (orig) => ({
+  ...(await orig<typeof import('@/vault/agentKeyOps')>()),
+  makeFirstKey: (...a: unknown[]) => makeFirstKey(...a),
+}))
+
 const pinPerson = vi.fn()
 vi.mock('@/vault/trust', async (orig) => ({
   ...(await orig<typeof import('@/vault/trust')>()),
@@ -706,5 +712,62 @@ describe("ConnectionPage: an agent it is shared with that can't use it yet", () 
     const panel = await screen.findByTestId('confirm-computers')
     expect(panel.textContent).toContain('board-box')
     expect(unlock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ConnectionPage: agents a fleet the owner approved runs', () => {
+  const BOARD = { slug: 'board-1a2b', name: 'Board', shared: true, tool_classes: ['read'], waiting: [], left: [],
+    agents: [{ id: '50', slug: 'adv-one', name: 'Advisor One' }, { id: '51', slug: 'adv-two', name: 'Advisor Two' }] }
+  const viaBoard = BOARD.agents.map((a) => ({ ...a, via_team: BOARD.slug, tool_classes: ['read'], may_remove: false }))
+  const chartered = () => SHARED([EVA], {
+    teams: [BOARD], agents: [EVA, ...BOARD.agents], granted: [...lentTo(EVA), ...viaBoard],
+    unreachable: [{ agent: 'adv-one', reason: 'share_again' }, { agent: 'adv-two', reason: 'share_again' }],
+    vault_setup: ['adv-one', 'adv-two'],
+  })
+
+  it('asks for one share with the passkey, and never to confirm computers', async () => {
+    getShareState.mockResolvedValue(chartered().state)
+    open()
+    await ready()
+    expect(screen.getByTestId('share-again-prompt').textContent)
+      .toContain("2 agents can't use it yet, and 2 agents’ vaults need setting up. Share again with your passkey to do both.")
+    expect(screen.getAllByText("Can't use it yet: share again with your passkey")).toHaveLength(2)
+    expect(screen.queryByTestId('confirm-prompt')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Confirm computers' })).toBeNull()
+    expect(unlock).not.toHaveBeenCalled()
+  })
+
+  it('one touch shares again and sets up each vault with the same key', async () => {
+    const { state, statement } = chartered()
+    getShareState.mockResolvedValueOnce(state).mockResolvedValueOnce(state)
+      .mockResolvedValue({ ...state, unreachable: [], vault_setup: [] })
+    openForOwner.mockResolvedValue({ account: ACCOUNT, statement })
+    makeFirstKey.mockResolvedValue(true)
+    open()
+    await ready()
+    fireEvent.click(await enabled(within(screen.getByTestId('share-again-prompt')).getByRole('button', { name: 'Share again with your passkey' })))
+    await waitFor(() => expect(putShare).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(makeFirstKey).toHaveBeenCalledTimes(2))
+    expect(makeFirstKey.mock.calls.map((c) => c[0])).toEqual(['adv-one', 'adv-two'])
+    // The key the share unlocked, not a second passkey.
+    expect(await (makeFirstKey.mock.calls[0][1] as () => Promise<unknown>)()).toBe(ME)
+    await waitFor(() => expect(screen.queryByTestId('share-again-prompt')).toBeNull())
+    expect(unlock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a vault it could not set up does not undo the share, and says where to finish', async () => {
+    const { state, statement } = chartered()
+    getShareState.mockResolvedValueOnce(state).mockResolvedValueOnce(state)
+      .mockResolvedValue({ ...state, unreachable: [], vault_setup: ['adv-two'] })
+    openForOwner.mockResolvedValue({ account: ACCOUNT, statement })
+    makeFirstKey.mockImplementation(async (slug: string) => {
+      if (slug === 'adv-two') throw new Error('no')
+      return true
+    })
+    open()
+    await ready()
+    fireEvent.click(await enabled(within(screen.getByTestId('share-again-prompt')).getByRole('button', { name: 'Share again with your passkey' })))
+    await waitFor(() => expect(putShare).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText(/adv-two’s vault could not be set up here/)).toBeTruthy()
   })
 })

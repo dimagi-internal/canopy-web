@@ -137,6 +137,22 @@ export async function giveAccess(slug: string, unlockOnce: Unlock,
   return grantPending(slug, unlock, only)
 }
 
+/**
+ * An agent born zero-knowledge (kv 0) gets its first vault key from me, wrapped to me alone, and
+ * its keepers' record starts with me and my fleet charters (`withMyCharters`), so a fleet I
+ * approved for its organisation is handed the key by its keepers. No one waiting is let in here:
+ * nobody looked at them. Runs inside a passkey touch the person is already making (sharing a
+ * connection: `vault_setup`). My recovery code covers it, so none is shown. False when it already
+ * has a key.
+ */
+export async function makeFirstKey(slug: string, unlock: Unlock): Promise<boolean> {
+  const state = await getZkState(slug, true)
+  if (state.kv !== 0) return false
+  const ready = await prepareTurnOnZk(slug, Object.keys(state.values ?? {}), unlock, { personRecovery: true, onlyMe: true })
+  await ready.commit()
+  return true
+}
+
 /** Encrypt one value under the current VK (Save on a ZK agent). */
 export async function setZkValue(slug: string, name: string, plaintext: string, unlock: Unlock) {
   const state = await getZkState(slug)

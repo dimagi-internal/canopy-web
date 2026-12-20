@@ -295,7 +295,7 @@ def endorse(agent, key, user, priv, **row) -> AgentVaultEndorsement:
 
 
 def browser_share(conn, user, priv, *, agents=(), my_computers=(), endorsers=(), to=None, version=None,
-                  sign_with=None, writer=None, canopy_web=None) -> dict:
+                  sign_with=None, writer=None, canopy_web=None, charters=None) -> dict:
     """The `sharing.share` keyword arguments the owner's browser sends (contract
     §0.3-0.4): a statement lending `conn` to `agents`, its use on `my_computers` (ECDH
     thumbprints), the other people who may vouch for machines (`endorsers`, person key
@@ -310,6 +310,8 @@ def browser_share(conn, user, priv, *, agents=(), my_computers=(), endorsers=(),
           "version": conn.statement_version + 1 if version is None else version}
     if canopy_web is not None:
         st["canopy_web"] = canopy_web
+    if charters is not None:
+        st["charters"] = sorted(charters, key=lambda c: c["sig"])
     if to is None:
         to = [r for r in rcpt.recipients(conn, st) if r[0] == "device"]
     owner = ("member", str(user.pk), zk_ref.jwk(priv.public_key()))
@@ -372,10 +374,11 @@ class ShareWorld:
     def evas(self) -> Connection:
         return sealed_to_owner({"agent": self.eva}, self.person, app=self.app)
 
-    def shared(self, conn, agents=(), my_computers=(), to=None, endorsers=(), canopy_web=None) -> Connection:
+    def shared(self, conn, agents=(), my_computers=(), to=None, endorsers=(), canopy_web=None,
+               charters=None) -> Connection:
         return sharing.share(conn, user=self.person, **browser_share(
             conn, self.person, self.person_priv, agents=agents, my_computers=my_computers, to=to,
-            endorsers=endorsers, canopy_web=canopy_web))
+            endorsers=endorsers, canopy_web=canopy_web, charters=charters))
 
 
 def refused(conn, user, code, **kw):

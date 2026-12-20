@@ -60,9 +60,11 @@ class WaitingOut(StrictModel):
 
 class UnreachableOut(StrictModel):
     agent: str = Field(description="The slug of an agent the statement lends it to.")
-    reason: Literal["unvouched", "no_machine", "lapsed"] = Field(
+    reason: Literal["unvouched", "share_again", "no_machine", "lapsed"] = Field(
         description="Why no machine can receive it for that agent. `unvouched`: machines run it, and nobody the "
-                    "statement names vouches for one yet (re-share, trusting who vouches). `no_machine`: nothing "
+                    "statement names vouches for one yet (re-share, trusting who vouches). `share_again`: a fleet "
+                    "the owner approved for the agent's organisation runs it; sharing again with the passkey signs "
+                    "that approval into the statement, and no machine needs confirming. `no_machine`: nothing "
                     "that may hold it runs the agent. `lapsed`: this grant is no longer in force.")
 
 
@@ -417,6 +419,28 @@ class ShareCandidateOut(StrictModel):
                                    "machines that do.")
     v3_why: str = Field(default="", description="Why a v3 share cannot be sealed to this machine, said to the "
                                                 "owner; empty when `reads_connections_v3`.")
+    reads_charters: bool = Field(
+        default=False, description="A machine whose canopy CLI reads a statement carrying fleet charters "
+                                   "(`charters_min_cli` or later); true for the owner. A statement carries charters "
+                                   "only when every machine it reaches does: an older one refuses it whole.")
+    chartered: bool = Field(
+        default=False, description="An agent's machine a live fleet charter of the owner's covers, for that agent's "
+                                   "organisation (one of `my_charters`): signing that charter into the statement "
+                                   "reaches it with no one vouching for it.")
+
+
+class ShareCharterOut(StrictModel):
+    """One of the signer's own live fleet charters for the connection's organisation, in the shape a
+    statement's `charters` holds it. The browser signs it in only after checking `sig` with its own key."""
+    tree_root: str
+    fleet_id: str
+    ecdh_jkt: str = Field(description="The fleet's ECDH key thumbprint: the machines it covers.")
+    aws_account: str
+    role_arn: str
+    owner: str
+    issued_at: str
+    by_jkt: str = Field(description="The signer's vault key thumbprint.")
+    sig: str = Field(description="The signer's ECDSA P-256 (P1363) signature over the charter message.")
 
 
 class OwnerRsaOut(StrictModel):
@@ -566,6 +590,18 @@ class ShareStateOut(StrictModel):
                                "v3 (409 `statement_downgrade`).")
     connections_v3_min_cli: str = Field(
         default="", description="The first canopy CLI that reads connections v3, to name in what a machine needs.")
+    my_charters: list[ShareCharterOut] = Field(
+        default_factory=list,
+        description="The signer's own live fleet charters for the organisation the connection's app is in, signed "
+                    "with the key the envelope names. A v1 statement may carry those covering a machine it reaches "
+                    "(`charters`), so the fleet's machines need no per-agent confirmation.")
+    charters_min_cli: str = Field(default="", description="The first canopy CLI that reads a statement with "
+                                                          "`charters`, to name in what a machine needs.")
+    vault_setup: list[str] = Field(
+        default_factory=list,
+        description="Slugs of agents the connection is lent to (or may be) whose vault has no key yet and that the "
+                    "signer may set one up for (every stored secret is sealed to them). The share's passkey touch "
+                    "sets it up, so a fleet charter reaches the agent's own secrets too.")
 
 
 class ShareIn(StrictModel):
@@ -674,6 +710,10 @@ class ConnectionMaterialOut(StrictModel):
         description="Who canopy-web lets the envelopes reach now. A machine seals only to those the signed "
                     "statement also allows: this list narrows, never widens.")
     app: MaterialAppOut
+    withdrawn_charters: list[str] | None = Field(
+        default=None,
+        description="Present only when the statement carries `charters`: signatures of fleet charters withdrawn (or "
+                    "whose fleet or tree was retired) in the organisations they are for. A box counts none of them.")
     lease: MaterialLeaseOut | None = Field(default=None,
                                            description="The live refresh lease, if any; null when none is held.")
     rotates_refresh_token: bool = Field(description="A refresh may hand back a new refresh token (write it back "
@@ -691,8 +731,10 @@ class ConnectionMaterialOut(StrictModel):
     def _no_v3_for_v1(self, handler):
         # A v1 connection's answer stays byte for byte what older CLIs read: no `v3` member at all.
         out = handler(self)
-        if isinstance(out, dict) and out.get("v3") is None:
-            out.pop("v3", None)
+        if isinstance(out, dict):
+            for optional in ("v3", "withdrawn_charters"):
+                if out.get(optional) is None:
+                    out.pop(optional, None)
         return out
 
 

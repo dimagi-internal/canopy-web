@@ -23,6 +23,10 @@ a writer MAC per recipient (§0.4). Here canopy-web checks what it can:
   accepts it (`CONNECTIONS_SERVER_STATEMENTS`): the statement then switches `server_use` on, and
   one that omits it switches it off. Naming only canopy-web is a valid first share. A connection
   lent with limits (`Connection.limited`) is never canopy-web's: naming it is refused.
+- `charters` (v1 only) are fleet charters the signer signed with the key `owner_key` names,
+  still live, for the organisation the connection's app is in; and every machine the statement
+  reaches reads them (`canopy_release.reads_connection_charters`), since an older canopy refuses
+  such a statement whole. The statement's signature covers them, so canopy-web cannot add one.
 
 Then the `ConnectionGrant` rows follow the statement, the row is `active`, and
 recipients that no longer qualify are pruned.
@@ -48,7 +52,8 @@ from apps.agents.credentials import vault_engine, zk_endorse, zk_seal
 from apps.agents.credentials.zk import ZkError
 from apps.agents.models import Agent
 from apps.common import crypto_policy, crypto_registry
-from apps.harness import canopy_release, device_keys
+from apps.harness import canopy_release, device_keys, fleet_agents, fleet_charters
+from apps.harness.models import FleetCharter
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces import services as workspaces
 from apps.workspaces.models import Workspace
@@ -234,15 +239,19 @@ def share_state(conn: Connection, user) -> dict:
     ks = _owner_keyset(conn, user)
     agents = _choosable(conn, user)
     person_algs = crypto_policy.policy()["kem"][crypto_policy.PERSON]
+    signable = rcpt.signable_charters(conn, agents) if conn.owner_user_id == str(user.pk) else {}
     candidates = [{"kind": "member", "target": str(user.pk), "public_jwk": ks.public_jwk, "agent_id": "",
-                   "runner_name": "", "mine": True, "kem_algs": person_algs, "reads_connections_v3": True}]
+                   "runner_name": "", "mine": True, "kem_algs": person_algs, "reads_connections_v3": True,
+                   "reads_charters": True}]
     candidates += [{"kind": "device", "target": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk,
                     "agent_id": str(a.pk) if a else "", "runner_name": k.runner.name,
                     "mine": k.runner.owner_id == user.pk,
                     "rsa_kid": k.rsa_kid if k.rsa_ready else "",
                     "rsa_public_jwk": k.rsa_public_jwk if k.rsa_ready else None,
                     "kem_algs": crypto_policy.policy()["kem"][crypto_policy.device_principal(k)],
-                    "reads_connections_v3": takes_v3(k), "v3_why": v3_why(k)}
+                    "reads_connections_v3": takes_v3(k), "v3_why": v3_why(k),
+                    "reads_charters": canopy_release.reads_connection_charters(k.runner.health),
+                    "chartered": a is not None and k.ecdh_jkt in signable.get(a.pk, set())}
                    for k, a in rcpt.candidate_reasons(conn, agents, user)]
     # A machine's endorsements name it by its ECDH thumbprint (v1) or its RSA kid (v3).
     devices = {c["target"] for c in candidates if c["kind"] == "device"} | \
@@ -272,7 +281,33 @@ def share_state(conn: Connection, user) -> dict:
         "expires_at": conn.expires_at, "owner_turns_only": conn.owner_turns_only,
         "owner_rsa": rcpt.owner_rsa(conn), "statement_v": statement_v(conn),
         "connections_v3_min_cli": canopy_release.CONNECTIONS_V3_MIN_CLI,
+        "my_charters": my_charters(conn, user),
+        "charters_min_cli": canopy_release.CONNECTION_CHARTERS_MIN_CLI,
+        "vault_setup": vault_setup(conn, user, agents),
     }
+
+
+def _org_root(conn: Connection) -> str:
+    return workspaces.tree_roots({conn.app.workspace_id}).get(conn.app.workspace_id, conn.app.workspace_id)
+
+
+def my_charters(conn: Connection, user) -> list[dict]:
+    """`user`'s own live fleet charters for the organisation `conn`'s app is in, signed with the key
+    the envelope names (`owner_key`), in a statement's `charters` shape. Only a v1 statement carries
+    them; the browser checks each signature with its own key before signing one in."""
+    if statement_v(conn) == 3 or not conn.owner_key:
+        return []
+    keys = wire.CHARTER_KEYS
+    return [{k: c[k] for k in keys} for c in fleet_charters.mine_for_record(user, _org_root(conn))
+            if c["by_jkt"] == conn.owner_key]
+
+
+def vault_setup(conn: Connection, user, agents) -> list[str]:
+    """The slugs of `agents` and the statement's agents whose vault has no key yet that `user` may
+    make it for (`fleet_agents.may_make_first_key`), so the share's passkey touch does it."""
+    pks = set(rcpt.statement_agent_pks(conn.statement)) - {a.pk for a in agents}
+    every = list(agents) + list(Agent.objects.filter(pk__in=pks, zk_kv=0)) if pks else list(agents)
+    return sorted({a.slug for a in every if a.zk_kv == 0 and fleet_agents.may_make_first_key(a, user)})
 
 
 def statement_v(conn: Connection) -> int:
@@ -510,6 +545,7 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
         owner_rsa = _check_statement(conn, ks, statement, sig)
         v3 = owner_rsa is not None
         named = _check_canopy_web_v3(conn, statement) if v3 else _check_canopy_web(conn, statement)
+        _check_charters(conn, ks, statement)
         agent_pks = [int(a) for a in statement["agents"]]
         readded = _check_removed(conn, agent_pks, add_agents)
         _check_agents(conn, user, agent_pks)
@@ -537,6 +573,8 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
                                    expect=vault_engine.value_digest(conn.access_sealed))
         else:
             allowed = rcpt.targets(rcpt.recipients(conn, statement, cached_only=True))
+            if statement.get("charters"):
+                _check_charters_readable(conn, statement)
             _check_envelope(sealed, sealed_sig, name=wire.REFRESH_NAME, allowed=allowed, user=user, ks=ks,
                             expect=conn.sealed_digest, must_include=[owner])
             if access_sealed:
@@ -576,6 +614,43 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
         _record_switch(subject, conn, user)
     rcpt.prune(conn)
     return conn
+
+
+def _check_charters(conn: Connection, ks: UserVaultKeyset, statement: dict) -> None:
+    """Each of a v1 statement's `charters` (shape: `wire.check_charters_shape`) is one the signer
+    signed with the key the envelope names, is live, and is for the organisation the connection's app
+    is in; 422 `bad_charter` otherwise. Nothing here makes one count: `recipients.statement_charters`
+    and every box decide that again on every read."""
+    charters = statement.get("charters")
+    if not charters:
+        return
+    root = _org_root(conn)
+    live = {c.sig: c for c in fleet_charters.live(FleetCharter.objects.filter(sig__in=[c["sig"] for c in charters]))}
+    for c in charters:
+        row = live.get(c["sig"])
+        if c["by_jkt"] != conn.owner_key or device_keys.thumbprint(ks.public_jwk) != conn.owner_key:
+            raise WireError(422, "bad_charter", "A connection carries only fleet approvals you signed with the "
+                                                "key it is sealed to.")
+        if not rcpt.charter_verifies(conn, c):
+            raise WireError(422, "bad_charter", "A fleet approval's signature does not verify against your key.")
+        if row is None or (row.ecdh_jkt, row.tree_root, row.signer_id) != (c["ecdh_jkt"], c["tree_root"], ks.user_id):
+            raise WireError(422, "bad_charter", "A fleet approval in this share was withdrawn or is not yours; "
+                                                "reload the page and share again.")
+        if c["tree_root"] != root:
+            raise WireError(422, "bad_charter", f"A fleet approval in this share is for {c['tree_root']}, not for "
+                                                f"{root}, whose app made this connection.")
+
+
+def _check_charters_readable(conn: Connection, statement: dict) -> None:
+    """A statement carrying `charters` is refused whole by a canopy older than
+    `canopy_release.CONNECTION_CHARTERS_MIN_CLI`, so every machine it reaches must read it; 422
+    `charters_unreadable`, naming those that cannot."""
+    old = sorted({k.runner.name for k in rcpt.devices(conn, statement)
+                  if not canopy_release.reads_connection_charters(k.runner.health)})
+    if old:
+        raise WireError(422, "charters_unreadable",
+                        f"{', '.join(old[:5])} run a canopy older than {canopy_release.CONNECTION_CHARTERS_MIN_CLI}, "
+                        "which cannot read a fleet approval in a connection; share without it until they update.")
 
 
 def _check_removed(conn: Connection, agent_pks: list[int], add_agents: list[str] | None) -> set[int]:

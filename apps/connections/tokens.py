@@ -191,6 +191,9 @@ def material_fields(conn: Connection, device_key: RunnerDeviceKey, pairs=None, f
         {**e, "agent_id": str(a.pk)} for a in agents.values() for e in rcpt.endorsements_for(a, facts)
         if e["kind"] == "device" and e["target"] in seen])
     extra = {"v3": v3_extra} if v3_extra is not None else {}
+    # Only a statement that carries charters needs the withdrawn list: any other answer stays what it was.
+    if isinstance(conn.statement, dict) and "charters" in conn.statement:
+        extra["withdrawn_charters"] = rcpt.withdrawn_charter_sigs(conn)
     return {
         **extra,
         "id": conn.pk, "provider": conn.provider, "workspace": conn.app.workspace_id, "binding": conn.binding,

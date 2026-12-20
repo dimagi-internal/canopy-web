@@ -32,7 +32,15 @@ STATEMENT_PREFIX = "canopy-connections/v1/grant|"
 
 _STATEMENT_KEYS = {"account_id", "agents", "connection", "endorsers", "my_computers", "v", "version"}
 #: Optional: the thumbprint of the canopy-web instance's key the owner lets serve this connection.
-_OPTIONAL_STATEMENT_KEYS = {"canopy_web"}
+_OPTIONAL_STATEMENT_KEYS = {"canopy_web", "charters"}
+#: Exactly the fields of each fleet charter a statement may carry (`charters`): the charter as
+#: `apps/harness/fleet_charters.py::msg` signs it, its signer's key thumbprint and the signature.
+CHARTER_KEYS = frozenset({"tree_root", "fleet_id", "ecdh_jkt", "aws_account", "role_arn", "owner", "issued_at",
+                          "by_jkt", "sig"})
+MAX_CHARTERS = 16
+#: A charter's text fields: printable ASCII without '"', '\' or '|' (the charter message's separator).
+_CHARTER_TEXT = re.compile(r'^[\x21\x23-\x5b\x5d-\x7b\x7d\x7e]{0,255}$')
+_SIG64 = re.compile(r"^[A-Za-z0-9_-]{86}$")
 #: Printable ASCII without '"' or '\', so the signed message has one spelling everywhere.
 _ACCOUNT_ID = re.compile(r'^[\x21\x23-\x5b\x5d-\x7e]{1,255}$')
 _AGENT_PK = re.compile(r"^[1-9][0-9]*$")
@@ -104,7 +112,30 @@ def check_statement(st: dict, *, connection_id, account_id: str) -> dict:
     _sorted_unique(st["agents"], _AGENT_PK, "agents")
     _sorted_unique(st["my_computers"], _JKT, "my_computers")
     _sorted_unique(st["endorsers"], _JKT, "endorsers", limit=_MAX_ENDORSERS)
+    if "charters" in st:
+        check_charters_shape(st["charters"])
     return st
+
+
+def check_charters_shape(charters) -> None:
+    """The optional `charters` (fleet charters the owner signs into the statement): at most
+    `MAX_CHARTERS`, each exactly `CHARTER_KEYS` of strings, sorted by `sig` with no repeats. The
+    canopy CLI's `connections/wire.py` checks the same shape; whether one counts is
+    `recipients.statement_charters`' to say (and a machine's own)."""
+    if not isinstance(charters, list) or len(charters) > MAX_CHARTERS:
+        raise _bad_statement(f"charters must be a list of at most {MAX_CHARTERS}")
+    for c in charters:
+        if not isinstance(c, dict) or set(c) != CHARTER_KEYS or not all(isinstance(v, str) for v in c.values()):
+            raise _bad_statement(f"each charter must be an object of strings with exactly {sorted(CHARTER_KEYS)}")
+        if not (_JKT.fullmatch(c["ecdh_jkt"]) and _JKT.fullmatch(c["by_jkt"]) and _SIG64.fullmatch(c["sig"])):
+            raise _bad_statement("a charter's ecdh_jkt, by_jkt or sig is of the wrong form")
+        if not all(_CHARTER_TEXT.fullmatch(c[k]) for k in ("tree_root", "fleet_id", "aws_account", "role_arn",
+                                                              "owner", "issued_at")) \
+                or not (c["tree_root"] and c["fleet_id"] and c["role_arn"] and c["issued_at"]):
+            raise _bad_statement("a charter has a field of the wrong form")
+    sigs = [c["sig"] for c in charters]
+    if sigs != sorted(set(sigs)):
+        raise _bad_statement("charters must be sorted by sig with no repeats")
 
 
 def verify_statement(st: dict, sig: str, signer_jwk: dict) -> bool:
