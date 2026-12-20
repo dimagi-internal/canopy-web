@@ -56968,6 +56968,76 @@ export interface components {
             /** Failed Turns */
             readonly failed_turns?: readonly components["schemas"]["FailedTurnOut"][];
         };
+        /** InvestigationAlertActionOut */
+        readonly InvestigationAlertActionOut: {
+            /** Id */
+            readonly id: string;
+            /** Label */
+            readonly label: string;
+            /** Closes */
+            readonly closes: boolean;
+            /**
+             * Href
+             * @default
+             */
+            readonly href: string;
+        };
+        /**
+         * InvestigationAlertEventOut
+         * @description One step of the alert's life (`AlertEvent`): raised, assigned, notified, acted,
+         *     dismissed, reopened, resolved…
+         */
+        readonly InvestigationAlertEventOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            readonly at: string;
+            /** Kind */
+            readonly kind: string;
+            /**
+             * Who
+             * @default
+             */
+            readonly who: string;
+            /**
+             * Action Id
+             * @default
+             */
+            readonly action_id: string;
+            /**
+             * Words
+             * @default
+             */
+            readonly words: string;
+        };
+        /**
+         * InvestigationAlertOut
+         * @description The investigation's `turn_failure` alert: its lifecycle, who has it, and what the
+         *     viewer may do on it (run through `POST /api/me/alerts/{id}/act`).
+         */
+        readonly InvestigationAlertOut: {
+            /** Id */
+            readonly id: number;
+            /** Status */
+            readonly status: string;
+            /**
+             * Handler
+             * @default
+             */
+            readonly handler: string;
+            /**
+             * Resolved Reason
+             * @default
+             */
+            readonly resolved_reason: string;
+            /** Closed At */
+            readonly closed_at?: string | null;
+            /** Actions */
+            readonly actions?: readonly components["schemas"]["InvestigationAlertActionOut"][];
+            /** Events */
+            readonly events?: readonly components["schemas"]["InvestigationAlertEventOut"][];
+        };
         /**
          * InvestigationSessionOut
          * @description One session the investigation is about that the caller may read: where, which agent,
@@ -57096,6 +57166,7 @@ export interface components {
              * @default 0
              */
             readonly other_sessions: number;
+            readonly alert?: components["schemas"]["InvestigationAlertOut"] | null;
         };
         /** ResolveInvestigationIn */
         readonly ResolveInvestigationIn: {

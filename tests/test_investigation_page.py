@@ -137,3 +137,51 @@ def test_the_session_page_and_its_list_row_name_the_same_investigation(world, fa
     assert detail["delayed"]["investigation_id"] == inv.pk and detail["delayed"]["handled_by"] == "Ada"
     assert feed.move_of(feed.facts_for(s, world.jj))["delayed"]["investigation_id"] == inv.pk
     assert faults.investigation_path(s.workspace_id, inv.pk) == f"/w/w1/investigations/{inv.pk}"
+
+
+# --- the page is the face of its turn_failure alert -----------------------------------
+
+def _raise_alert(inv):
+    from apps.attention import alerts
+    from apps.harness.alerts import turn_failure
+
+    return alerts.raise_now(turn_failure.KIND, turn_failure.raise_for(inv))
+
+
+def test_a_handler_sees_the_alert_its_holder_its_trail_and_the_frameworks_actions(world, failed):
+    _s, _turn, inv = failed
+    alert = _raise_alert(inv)
+    body = _view(world.jj, inv.pk).json()   # jj owns the workspace: handles its investigations
+    a = body["alert"]
+    assert a["id"] == alert.pk and a["status"] == "open" and a["handler"] == "Ada"
+    ids = [x["id"] for x in a["actions"]]
+    assert ids == ["turns", "mark_resolved", "dismiss"]   # the link back to this very page is left out
+    assert [e["kind"] for e in a["events"]][:2] == ["raised", "assigned"]
+    assert a["events"][1]["words"] == "Taken by ada"
+
+
+def test_an_action_on_the_page_runs_through_the_alert_framework(world, failed):
+    _s, _turn, inv = failed
+    alert = _raise_alert(inv)
+    r = _client(world.jj).post(f"/api/me/alerts/{alert.pk}/act", {"action": "mark_resolved"},
+                               content_type="application/json")
+    assert r.status_code == 200, r.content
+    inv.refresh_from_db()
+    assert inv.status == FailureInvestigation.RESOLVED
+    a = _view(world.jj, inv.pk).json()["alert"]
+    assert a["status"] == "resolved" and a["actions"] == []
+    assert [e["kind"] for e in a["events"]][-2:] == ["acted", "resolved"]
+    assert a["events"][-1]["who"]   # the handler sees who resolved it
+
+
+def test_a_session_reader_sees_the_lifecycle_but_not_who_did_what_nor_any_action(world, failed):
+    _s, _turn, inv = failed
+    _raise_alert(inv)
+    a = _view(world.mate, inv.pk).json()["alert"]
+    assert a["actions"] == []
+    assert a["events"] and all(e["who"] == "" for e in a["events"])
+
+
+def test_an_investigation_with_no_alert_says_so(world, failed):
+    _s, _turn, inv = failed
+    assert _view(world.jj, inv.pk).json()["alert"] is None

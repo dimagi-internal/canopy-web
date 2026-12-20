@@ -223,12 +223,18 @@ thread's anchor and not the session it works in.
 
 ## A person is told when their message is stuck
 
-`apps/push/stuck.py` (a tick, no agent and no model in the path) emails and pushes the
-sender of a message that waited too long for a runner, or whose run ended with no answer
-and no stop on record. It says `harness.waiting.explain`'s reason and links the
-conversation. Once per run (the `notified` ledger row), at most one per conversation per
-`stuck.PER_CONVERSATION`, and one email however many of a person's messages are stuck. An agent's own work,
-a refusal (admission has its own notices) and anyone outside the workspace are left out.
+The `stuck_message` alert source (`apps/harness/alerts/stuck_message.py`, on the alerts
+tick, no agent and no model in the path) raises an alert for a message that waited 15+
+minutes to start, or whose run ended with no answer and no stop on record. It says, in
+plain words, what happened, who is on it (the session's own `delayed` verdict), what the
+sender needs to do, and links the session. The sender is told through the framework: the
+alert is handed to them when the fix is theirs (their own computer, their unsent text),
+else they are informed once (`Raise.inform`). A message a failure investigation holds is
+that investigation's `turn_failure` alert, which informs its sender instead: one alert,
+not two. Several of a person's messages waiting on one of their own computers are one
+alert. It closes by itself when the message starts, a retry lands, a newer message
+follows it, or an investigation takes it. An agent's own work, a refusal (admission has
+its own notices) and anyone outside the workspace are left out.
 In the lists, a session with a message no runner has taken reads as waiting to start,
 never as idle (`sessionDisplay`).
 

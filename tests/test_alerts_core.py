@@ -399,3 +399,41 @@ def test_every_registered_source_declares_a_closing_action():
         mod = import_module(path)
         assert mod.CLOSING_ACTION_IDS, f"{path} declares no closing action"
         assert mod.SEVERITY in Alert.SEVERITY_RANK, f"{path} has unknown severity {mod.SEVERITY!r}"
+
+
+# --- inform: someone the condition affects, told once, who does not handle it ----------
+
+def test_inform_tells_each_person_once_per_key_in_their_own_words(source, ws, owner, monkeypatch,
+                                                                    django_capture_on_commit_callbacks):
+    pushes = []
+    monkeypatch.setattr(alerts, "send_to_user", lambda user, title, body, url, **kw: pushes.append((title, body, url)))
+    told = alerts.Inform(user=owner.pk, key="turn:1", title="Your message failed", body="Ada is on it.",
+                         url="/w/acme/sessions/1", push="Ada is on it.")
+    t0 = timezone.now()
+    with django_capture_on_commit_callbacks(execute=True):
+        alerts.apply_reconcile(KIND, [_raise(ws, inform=(told,))], t0)
+    with django_capture_on_commit_callbacks(execute=True):
+        alerts.apply_reconcile(KIND, [_raise(ws, inform=(told,))], t0 + dt.timedelta(minutes=1))
+    (sent,) = mail.outbox
+    assert sent.to == ["owner@dimagi.com"] and sent.subject == "Canopy: Your message failed"
+    assert "Ada is on it." in sent.body and "Token hal is signed out" not in sent.body   # their words, not the title
+    assert pushes == [("Your message failed", "Ada is on it.", "/w/acme/sessions/1")]
+    a = Alert.objects.get()
+    assert a.handler_user_id is None   # informed is not handling
+    (event,) = AlertEvent.objects.filter(alert=a, kind=AlertEvent.NOTIFIED)
+    assert event.payload == {"to": [owner.pk], "by": None, "informed": f"turn:1:{owner.pk}"}
+
+    again = alerts.Inform(user=owner.pk, key="turn:2", title="Another failed", body="b", url="/")
+    with django_capture_on_commit_callbacks(execute=True):
+        alerts.apply_reconcile(KIND, [_raise(ws, inform=(told, again))], t0 + dt.timedelta(minutes=2))
+    assert len(mail.outbox) == 2   # a new key is new news; the old one is not said again
+
+
+def test_a_dismissed_alert_informs_nobody(source, ws, owner, django_capture_on_commit_callbacks):
+    t0 = timezone.now()
+    alerts.apply_reconcile(KIND, [_raise(ws)], t0)
+    alerts.dismiss(Alert.objects.get(), owner)
+    told = alerts.Inform(user=owner.pk, key="turn:1", title="t", body="b", url="/")
+    with django_capture_on_commit_callbacks(execute=True):
+        alerts.apply_reconcile(KIND, [_raise(ws, inform=(told,))], t0 + dt.timedelta(minutes=1))
+    assert mail.outbox == []

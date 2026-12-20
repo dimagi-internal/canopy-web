@@ -8,7 +8,10 @@ import { ApiError } from '@/api/problem'
 import { makeWorkspace } from '@/testing/factories'
 
 const getInvestigationView = vi.fn<(id: number) => Promise<InvestigationView>>()
-vi.mock('@/api/investigations', () => ({ getInvestigationView }))
+const handOffInvestigation = vi.fn<(id: number, ask: string, to: string) => Promise<void>>()
+vi.mock('@/api/investigations', () => ({ getInvestigationView, handOffInvestigation }))
+const actOnAlert = vi.fn<(id: number, action: string) => Promise<unknown>>()
+vi.mock('@/api/alerts', () => ({ actOnAlert }))
 
 const { InvestigationPage, NOT_YOURS } = await import('./InvestigationPage')
 const { DelayedMark } = await import('@/components/sessions/DelayedMark')
@@ -22,7 +25,7 @@ function view(over: Partial<InvestigationView> = {}): InvestigationView {
     what_went_wrong: 'A message failed: it ended with an error before the agent answered.',
     first_seen: '2026-12-20T10:00:00Z', last_seen: '2026-12-20T10:05:00Z', occurrences: 3, investigator_runs: 1,
     with_person: '', asked_for: '', resolution_note: '', resolved_at: null, resolved_by: '', fix_pr: '',
-    waiting_for_fix_on: [], can_handle: false, other_sessions: 2,
+    waiting_for_fix_on: [], can_handle: false, other_sessions: 2, alert: null,
     sessions: [{
       id: 's-1', workspace: 'acme', title: 'Ship the release', agent: 'Hal', agent_slug: 'hal',
       sent_at: '2026-12-20T09:59:00Z', ended_at: '2026-12-20T10:00:00Z', outcome: 'failed',
@@ -69,6 +72,49 @@ describe('InvestigationPage', () => {
     getInvestigationView.mockRejectedValue(ApiError.from(404, { detail: 'investigation not found' }, 'x'))
     renderPage()
     expect((await screen.findByTestId('investigation-error')).textContent).toBe(NOT_YOURS)
+  })
+
+  const alert = {
+    id: 41, status: 'open', handler: 'Ada', resolved_reason: '', closed_at: null,
+    actions: [
+      { id: 'turns', label: 'See the failed turns', closes: false, href: '/w/acme/supervisor/turns?inv=7' },
+      { id: 'mark_resolved', label: 'Mark resolved', closes: true, href: '' },
+      { id: 'dismiss', label: 'Dismiss', closes: true, href: '' },
+    ],
+    events: [
+      { at: '2026-12-20T10:00:00Z', kind: 'raised', who: '', action_id: '', words: 'Raised' },
+      { at: '2026-12-20T10:01:00Z', kind: 'assigned', who: '', action_id: '', words: 'Taken by ada' },
+    ],
+  }
+
+  it("shows its alert: status, who has it, the trail, and runs an action through the alert framework", async () => {
+    getInvestigationView.mockResolvedValue(view({ alert } as Partial<InvestigationView>))
+    actOnAlert.mockResolvedValue({})
+    renderPage()
+    expect((await screen.findByTestId('investigation-alert-status')).textContent).toContain('Open')
+    expect(screen.getByTestId('investigation-alert-handler').textContent).toContain('Ada')
+    expect(screen.getByTestId('investigation-alert-events').textContent).toContain('Taken by ada')
+    expect(screen.getByRole('link', { name: 'See the failed turns' }).getAttribute('href'))
+      .toBe('/w/acme/supervisor/turns?inv=7')
+    fireEvent.click(screen.getByRole('button', { name: 'Mark resolved' }))
+    await vi.waitFor(() => expect(actOnAlert).toHaveBeenCalledWith(41, 'mark_resolved'))
+    await vi.waitFor(() => expect(getInvestigationView).toHaveBeenCalledTimes(2))
+  })
+
+  it('offers a hand-off only to someone who handles failures', async () => {
+    getInvestigationView.mockResolvedValue(view({ alert } as Partial<InvestigationView>))
+    renderPage()
+    await screen.findByTestId('investigation-alert')
+    expect(screen.queryByTestId('investigation-hand-off')).toBeNull()
+    cleanup()
+
+    getInvestigationView.mockResolvedValue(view({ alert, can_handle: true } as Partial<InvestigationView>))
+    handOffInvestigation.mockResolvedValue()
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('What you need them for'), { target: { value: 'restart your laptop' } })
+    fireEvent.change(screen.getByLabelText('Their email'), { target: { value: 'jj@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Hand off' }))
+    await vi.waitFor(() => expect(handOffInvestigation).toHaveBeenCalledWith(7, 'restart your laptop', 'jj@example.com'))
   })
 })
 

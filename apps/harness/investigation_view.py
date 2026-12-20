@@ -145,4 +145,66 @@ def view(user, inv: FailureInvestigation) -> dict | None:
         "resolution_note": inv.resolution_note, "resolved_at": inv.resolved_at,
         "resolved_by": _name(inv.resolved_by), "fix_pr": inv.fix_pr, "waiting_for_fix_on": waiting_for,
         "can_handle": handles, "sessions": sessions, "other_sessions": len(session_ids - readable),
+        "alert": alert_of(user, inv),
+    }
+
+
+_EVENT_WORDS = {
+    "raised": "Raised", "changed": "Its facts changed", "dismissed": "Dismissed{by}",
+    "undismissed": "Put back{by}", "resolved": "Resolved{by}", "reopened": "Reopened: it came back",
+}
+
+
+def _event_words(event, *, named: bool, names: dict) -> str:
+    who = _name(event.actor) if named and event.actor_id else ""
+    by = f" by {who}" if who else ""
+    payload = event.payload or {}
+    if event.kind == "notified":
+        to = [names.get(pk, "") for pk in payload.get("to") or []] if named else []
+        to = [n for n in to if n]
+        return f"{', '.join(to) if to else 'Someone'} {'was' if len(to) <= 1 else 'were'} told"
+    if event.kind == "assigned":
+        if payload.get("user"):
+            whom = names.get(payload["user"], "") if named else ""
+            ask = payload.get("ask") or ""
+            return f"Handed to {whom or 'a person'}" + (f": {ask}" if ask and named else "")
+        if payload.get("agent"):
+            return f"Taken by {payload['agent']}"
+        return "Unassigned"
+    if event.kind == "acted":
+        return f"{who or 'Someone'} chose “{event.action_id}”"
+    return _EVENT_WORDS.get(event.kind, event.kind).format(by=by)
+
+
+def alert_of(user, inv: FailureInvestigation) -> dict | None:
+    """The investigation's `turn_failure` alert, as `user` may see it: its status, who has
+    it, what they may do (`alerts.visible_actions`, the framework's own per-viewer list) and
+    its trail. Who did each step is named only when the viewer is offered an action, which
+    is who the framework shows an alert's history to (`alerts_api._history_visible`)."""
+    from django.contrib.auth import get_user_model  # noqa: PLC0415 — keeps this module's top free of auth
+
+    from apps.attention import alerts  # noqa: PLC0415 — attention.alerts loads every source, this one's included
+    from apps.attention.models import Alert, AlertEvent  # noqa: PLC0415 — see above
+
+    from .alerts import turn_failure  # noqa: PLC0415 — the source imports this app's services
+
+    alert = (Alert.objects.select_related("handler_agent", "handler_user")
+             .filter(kind=turn_failure.KIND, subject_key=turn_failure.subject_key(inv)).first())
+    if alert is None:
+        return None
+    page = turn_failure.page_path(inv, alert.workspace_id)
+    offered = [a for a in alerts.visible_actions(alert, user) if a.href != page]   # not a link to this page
+    named = bool(turn_failure.actions(alert, user))
+    events = list(AlertEvent.objects.filter(alert=alert).select_related("actor").order_by("at", "pk"))
+    ids = {pk for e in events for pk in [*((e.payload or {}).get("to") or []), (e.payload or {}).get("user")] if pk}
+    names = {u.pk: _name(u) for u in get_user_model().objects.filter(pk__in=ids)} if named else {}
+    handler = (alert.handler_agent.name or alert.handler_agent.slug) if alert.handler_agent_id else \
+        _name(alert.handler_user) if alert.handler_user_id else ""
+    return {
+        "id": alert.pk, "status": alert.status, "handler": handler, "resolved_reason": alert.resolved_reason,
+        "closed_at": alert.closed_at,
+        "actions": [{"id": a.id, "label": a.label, "closes": a.closes, "href": a.href} for a in offered],
+        "events": [{"at": e.at, "kind": e.kind, "who": _name(e.actor) if named and e.actor_id else "",
+                    "action_id": e.action_id, "words": _event_words(e, named=named, names=names)}
+                   for e in events],
     }

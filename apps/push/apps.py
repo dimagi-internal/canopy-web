@@ -14,20 +14,14 @@ class PushConfig(AppConfig):
 
         access_requests.register_push(_push_to_user)
         ticks.register("push.due_session_pushes", _send_due_session_pushes, 15)
-        # A person whose message never ran is told so, with no agent in the path (stuck.py).
-        ticks.register("push.stuck_notices", _notify_stuck, 60)
+        # A person whose message never ran is told by the `stuck_message` alert source
+        # (apps/harness/alerts/stuck_message.py), on the alerts tick.
 
 
 def _send_due_session_pushes() -> None:
     from .services import send_due_session_pushes
 
     send_due_session_pushes()
-
-
-def _notify_stuck() -> None:
-    from .stuck import notify_stuck  # noqa: PLC0415 — models: the app registry is not ready at module load
-
-    notify_stuck()
 
 
 def _push_to_user(user, title, body, path) -> int:

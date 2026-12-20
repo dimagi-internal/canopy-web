@@ -160,7 +160,7 @@ def sweep(now: dt.datetime | None = None) -> dict:
 def retry_plan(session, turn: Turn | None, kind: str, now: dt.datetime) -> str:
     """How `retry` would queue `turn` again — "retried" (a failed turn whose message never
     reached the transcript) or "reoffered" (a person's turn dropped before any box claimed
-    it) — or "" when it would not. Reads only: `push.stuck` asks it so a person is not told
+    it) — or "" when it would not. Reads only: the `stuck_message` alert source asks it so a person is not told
     about a fault canopy is about to retry."""
     from apps.harness import auto_debug  # noqa: PLC0415 — auto_debug reaches harness services, which import this app
     from apps.harness.services import stop_asked  # noqa: PLC0415 — harness services import this app

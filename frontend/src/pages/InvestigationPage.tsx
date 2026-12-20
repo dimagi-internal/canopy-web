@@ -1,8 +1,15 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
+import { actOnAlert } from '@/api/alerts'
 import { ApiError } from '@/api/problem'
-import { getInvestigationView, type InvestigationSession, type InvestigationView } from '@/api/investigations'
+import {
+  getInvestigationView,
+  handOffInvestigation,
+  type InvestigationAlert,
+  type InvestigationSession,
+  type InvestigationView,
+} from '@/api/investigations'
 import { scopedPath } from '@/lib/scopedLinks'
 
 /**
@@ -12,7 +19,9 @@ import { scopedPath } from '@/lib/scopedLinks'
  *
  * It answers what a person whose message went wrong wants to know: what went wrong and
  * when it started, who has it now, what its status is, what the investigator found once
- * it is fixed, and which of their sessions it is about (with any retry canopy made).
+ * it is fixed, and which of their sessions it is about (with any retry canopy made). It is
+ * also the face of the investigation's `turn_failure` alert: its lifecycle and trail, who it
+ * is assigned to, and the framework's actions on it (resolve, dismiss, hand off).
  *
  * Who sees it: whoever can read one of its sessions, the people who handle failures in its
  * workspace, and the person it was handed to. Sessions you cannot read are only counted.
@@ -61,11 +70,118 @@ function SessionLine({ s }: { s: InvestigationSession }): JSX.Element {
   )
 }
 
+const ALERT_STATUS: Record<string, string> = {
+  open: 'Open',
+  dismissed: 'Dismissed',
+  resolved: 'Closed',
+}
+
+/** The investigation's alert, as the alert framework holds it: its status, who has it, the
+ *  actions the viewer may take on it (the same ones the Supervisor's alert list offers), a
+ *  hand-off for the people who handle failures, and its trail. */
+function AlertSection({ alert, inv, onChanged }: {
+  alert: InvestigationAlert
+  inv: InvestigationView
+  onChanged: () => void
+}): JSX.Element {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [ask, setAsk] = useState('')
+  const [to, setTo] = useState('')
+  const actions = Array.from(alert.actions ?? [])
+  const events = Array.from(alert.events ?? [])
+  const run = (work: () => Promise<unknown>) => {
+    setBusy(true)
+    setErr(null)
+    work()
+      .then(onChanged)
+      .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false))
+  }
+  const btn = 'inline-flex items-center rounded border border-border px-2 py-0.5 text-[12px] text-foreground-secondary hover:bg-muted disabled:opacity-50'
+  return (
+    <section className="space-y-2" data-testid="investigation-alert">
+      <h2 className="text-[13px] font-semibold">Its alert</h2>
+      <dl className="space-y-2">
+        <Row label="Status" testId="investigation-alert-status">
+          {ALERT_STATUS[alert.status] ?? alert.status}
+          {alert.closed_at ? ` · ${when(alert.closed_at)}` : ''}
+          {alert.resolved_reason ? ` · ${alert.resolved_reason}` : ''}
+        </Row>
+        <Row label="Assigned to" testId="investigation-alert-handler">
+          {alert.handler || 'Nobody'}
+        </Row>
+      </dl>
+      {actions.length > 0 && (
+        <div className="flex flex-wrap gap-1.5" data-testid="investigation-alert-actions">
+          {actions.map((a) =>
+            a.href ? (
+              /^https?:\/\//.test(a.href) ? (
+                <a key={a.id} href={a.href} target="_blank" rel="noreferrer" className={btn}>{a.label}</a>
+              ) : (
+                <Link key={a.id} to={a.href} className={btn}>{a.label}</Link>
+              )
+            ) : (
+              <button key={a.id} type="button" disabled={busy} className={btn}
+                onClick={() => run(() => actOnAlert(alert.id, a.id))}>
+                {a.label}
+              </button>
+            ),
+          )}
+        </div>
+      )}
+      {inv.can_handle && alert.status !== 'resolved' && (
+        <form
+          className="flex flex-wrap items-center gap-1.5"
+          data-testid="investigation-hand-off"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!ask.trim()) return
+            run(() => handOffInvestigation(inv.id, ask.trim(), to.trim()).then(() => {
+              setAsk('')
+              setTo('')
+            }))
+          }}
+        >
+          <input
+            aria-label="What you need them for"
+            placeholder="Hand it to a person: what you need them for"
+            value={ask}
+            maxLength={300}
+            onChange={(e) => setAsk(e.target.value)}
+            className="min-w-[16rem] flex-1 rounded border border-border bg-background px-2 py-0.5 text-[12px]"
+          />
+          <input
+            aria-label="Their email"
+            placeholder="Their email (blank: the investigator's owner)"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            className="w-64 rounded border border-border bg-background px-2 py-0.5 text-[12px]"
+          />
+          <button type="submit" disabled={busy || !ask.trim()} className={btn}>Hand off</button>
+        </form>
+      )}
+      {err && <p className="text-[12px] text-destructive" data-testid="investigation-alert-error">{err}</p>}
+      {events.length > 0 && (
+        <ol className="space-y-0.5 text-[12px] text-muted-foreground" data-testid="investigation-alert-events">
+          {events.map((ev, i) => (
+            <li key={i}>
+              {when(ev.at)} · {ev.words || ev.kind}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  )
+}
+
 export function InvestigationPage(): JSX.Element | null {
   const { workspace, id: rawId } = useParams()
   const id = Number(rawId)
   const [inv, setInv] = useState<InvestigationView | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  const [reloads, setReloads] = useState(0)
 
   useEffect(() => {
     if (!Number.isInteger(id) || id <= 0) {
@@ -84,7 +200,7 @@ export function InvestigationPage(): JSX.Element | null {
     return () => {
       cancelled = true
     }
-  }, [id])
+  }, [id, reloads])
 
   if (!workspace) return null
   if (error) {
@@ -152,6 +268,7 @@ export function InvestigationPage(): JSX.Element | null {
           </p>
         )}
       </section>
+      {inv.alert && <AlertSection alert={inv.alert} inv={inv} onChanged={() => setReloads((n) => n + 1)} />}
     </div>
   )
 }

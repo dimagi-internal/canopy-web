@@ -113,7 +113,7 @@ def test_the_runners_owner_gets_the_alert_in_the_runners_workspace(fleet, ada):
     alerts.tick(timezone.now())
     alert = Alert.objects.get(kind=src.KIND)
     assert alert.workspace_id == "commcare" and alert.handler_user_id == owner.pk
-    assert [a.id for a in alerts.visible_actions(alert, owner)] == ["open", "turns", "mark_resolved"]
+    assert [a.id for a in alerts.visible_actions(alert, owner)] == ["open", "turns", "mark_resolved", "dismiss"]
     assert alerts.visible_actions(alert, other) == []
 
 
@@ -226,7 +226,7 @@ def test_mark_resolved_resolves_investigation_and_alert(fleet):
     alerts.tick(timezone.now())
     alert = Alert.objects.get(kind=src.KIND)
     ids = [a.id for a in alerts.visible_actions(alert, fleet["jj"])]
-    assert ids == ["open", "turns", "mark_resolved"]
+    assert ids == ["open", "turns", "mark_resolved", "dismiss"]
     alerts.act(alert, fleet["jj"], "mark_resolved")
     inv.refresh_from_db()
     assert inv.status == FailureInvestigation.RESOLVED
