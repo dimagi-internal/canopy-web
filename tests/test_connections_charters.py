@@ -249,3 +249,27 @@ def test_vault_setup_never_offers_an_agent_the_share_does_not_lend_to(world, mon
     state = sharing.share_state(conn, world.person)
     assert state["vault_setup"] == ["echo"]
     assert sharing.vault_setup(conn, world.person) == ["echo"]
+
+
+def test_vault_setup_on_add_names_the_offered_agents_an_add_would_set_up(world, monkeypatch):
+    """The page names, before the passkey, every vault an add would set up: an offered agent the share
+    does not lend to yet, with no vault key, that the signer may make one for. A lent one is `vault_setup`."""
+    from apps.agents.credentials import zk, zk_seal
+    from apps.agents.models import AgentCredential
+    from apps.passkeys.models import UserVaultKeyset
+
+    ks = UserVaultKeyset.objects.get(user=world.person)
+    me = ("member", str(world.person.pk), ks.public_jwk)
+    bystander = Agent.objects.create(slug="bystander", name="Bystander", workspace=world.ws, owner=world.person)
+    for agent in (world.echo, bystander):
+        AgentCredential.objects.create(agent=agent, name="CANOPY_WEB_PAT", kv=0, value_zk=zk_seal.seal_to(
+            "s3cret", agent_id=agent.pk, name="CANOPY_WEB_PAT", kv=0, recipients=[me]))
+    monkeypatch.setattr(zk, "has_recovery_seal", lambda uid: True)
+    conn = world.shared(world.persons(), agents=[world.echo])
+    agents = sharing._choosable(conn, world.person)
+    offered = {a.slug for a in agents}
+    assert sharing.vault_setup(conn, world.person) == ["echo"]
+    assert sharing.vault_setup_on_add(conn, world.person, agents) == (["bystander"] if "bystander" in offered else [])
+    # An agent with a vault key already gets none.
+    Agent.objects.filter(pk=bystander.pk).update(zk_kv=1)
+    assert sharing.vault_setup_on_add(conn, world.person, sharing._choosable(conn, world.person)) == []

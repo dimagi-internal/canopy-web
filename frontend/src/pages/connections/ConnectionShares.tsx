@@ -8,7 +8,7 @@ import { setGrantTools, setTeamTools, type ShareStateOut } from '@/api/connectio
 import { Section } from '@/components/objectPage/settingsLayout'
 import { SharedWithList, type SharedWithRow } from '@/components/sharing/SharedWithList'
 import { ShareWithPicker, type ShareRecipient } from '@/components/sharing/ShareWithPicker'
-import { CANT_USE, confirmPrompt, confirmWarning, shareAgainPrompt, type UnreachableReason } from '@/connections/reachWords'
+import { agentCantUse, CANT_USE, confirmPrompt, confirmWarning, shareAgainPrompt, vaultSetUpWarning, type UnreachableReason } from '@/connections/reachWords'
 import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
 import { fingerprint } from '@/vault/zk'
 import type { ConnectionShare } from './useConnectionShare'
@@ -140,8 +140,17 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
         )}
         {!reconnected && (shareAgainAgents.length > 0 || vaultSetup.length > 0) && (
           <div data-testid="share-again-prompt" className="flex flex-wrap items-center gap-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
-            <p>{shareAgainPrompt(shareAgainAgents.length, vaultSetup.length)}</p>
-            <Button size="sm" disabled={busy || share.unsafe} onClick={() => void share.apply()}>Share again with your passkey</Button>
+            <p>{shareAgainPrompt(shareAgainAgents.length, vaultSetup)}</p>
+            <Button size="sm" disabled={busy || share.unsafe} onClick={() => void share.apply({}, true)}>Share again with your passkey</Button>
+          </div>
+        )}
+        {share.pendingSetUp && (
+          <div data-testid="vault-setup-confirm" className="space-y-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
+            <p>{vaultSetUpWarning(share.pendingSetUp.slugs)}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={busy} onClick={() => void share.confirmSetUp()}>Continue with your passkey</Button>
+              <Button size="sm" variant="outline" disabled={busy} onClick={share.cancelSetUp}>Cancel</Button>
+            </div>
           </div>
         )}
         {share.confirming ? <ConfirmComputers share={share} />
@@ -179,9 +188,13 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
 function ConfirmComputers({ share }: { share: ConnectionShare }): JSX.Element {
   const { unvouched: machines, busy } = share
   if (machines.length === 0) {
+    const left = (share.state?.unreachable ?? []).map((u) => agentCantUse(u.agent, u.reason as UnreachableReason))
     return (
       <div data-testid="confirm-computers" className="space-y-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
-        <p>There is nothing this browser can confirm for them. See This connection, below, for what is left out.</p>
+        <p>
+          This browser finds no computer it can confirm for them, so nothing was saved.
+          {left.length > 0 && <> {left.join(' ')}</>} See Manage, below, for each computer left out and why.
+        </p>
         <Button size="sm" variant="outline" disabled={busy} onClick={share.stopConfirm}>Close</Button>
       </div>
     )

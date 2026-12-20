@@ -778,6 +778,9 @@ async function trustV3(state: ShareStateOut, me: Unlocked, owner: OwnerKey,
 /** Why `leftOut` names an agent's machine its owner can vouch for (`ownerShare.vouchForMachines`). */
 export const NOT_VOUCHED = 'not vouched for by anyone you trust'
 
+/** Where `decide` files a machine it leaves out: one of the owner's computers by its key, a lent one by agent and key. */
+const leftKey = (l: LeftOut) => (l.agent_id ? `${l.agent_id}:${l.target}` : l.target)
+
 /** `charters`: the fleet keys a share reaches for an agent only through a charter (the statement
  *  then carries it, and the share is v1). */
 interface Decision {
@@ -794,6 +797,9 @@ function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decisi
   const sealTo = new Map<string, Recipient>()
   const mine = new Set<string>()
   const agentDevices = new Set<string>()
+  // Keyed by `leftKey`: a lent machine once per agent, since a box opens it for an agent only by an
+  // endorsement for THAT agent. Several agents (and several runners of one fleet) share one key, and
+  // that key being reached for one agent says nothing about another.
   const out = new Map<string, LeftOut>()
   const offered = new Set<string>()
   // A lent machine nobody vouched for that agent, that a charter of the owner's covers for it: reached
@@ -812,12 +818,13 @@ function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decisi
       : own && !c.mine ? 'it is not one of your computers'
         : lent && !vouched ? NOT_VOUCHED
           : ''
+    const left = { target: c.target, runner_name: c.runner_name, agent_id: c.agent_id, why }
     if (key && why === NOT_VOUCHED && c.chartered && trust.charters.has(c.target)) {
-      chartered.set(c.target, { target: c.target, runner_name: c.runner_name, agent_id: c.agent_id, why })
+      chartered.set(leftKey(left), left)
       continue
     }
     if (why || !key) {
-      out.set(c.target, { target: c.target, runner_name: c.runner_name, agent_id: c.agent_id, why })
+      out.set(leftKey(left), left)
       continue
     }
     sealTo.set(c.target, { kind: 'device', target: c.target, publicJwk: key })
@@ -830,15 +837,16 @@ function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decisi
   // Every machine the statement reaches must read charters, or an older canopy refuses it whole.
   const charters = new Set<string>()
   if (chartered.size) {
-    const all = new Set([...sealTo.keys(), ...chartered.keys()])
+    const all = new Set([...sealTo.keys(), ...[...chartered.values()].map((l) => l.target)])
     const reads = (t: string) => {
       const rows = state.candidates.filter((c) => c.kind === 'device' && c.target === t)
       return rows.length > 0 && rows.every((c) => c.reads_charters === true)
     }
     const old = [...all].filter((t) => !reads(t))
-    for (const [t, left] of chartered) {
+    for (const [k, left] of chartered) {
+      const t = left.target
       if (old.length) {
-        out.set(t, { ...left, why: reads(t) ? `${NOT_VOUCHED}, and a machine it would reach with it can’t read a `
+        out.set(k, { ...left, why: reads(t) ? `${NOT_VOUCHED}, and a machine it would reach with it can’t read a `
           + `fleet approval yet` : `${NOT_VOUCHED}, and ${chartersTooOld(state)}` })
         continue
       }
@@ -847,7 +855,9 @@ function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decisi
       charters.add(t)
     }
   }
-  for (const target of sealTo.keys()) out.delete(target)
+  // One of the owner's own computers left out is reached anyway when it is sealed to for an agent. A lent
+  // machine left out for an agent stays left out for that agent, however many others it is sealed for.
+  for (const [k, left] of out) if (!left.agent_id && sealTo.has(left.target)) out.delete(k)
   return { sealTo, computers: [...mine], agentDevices, leftOut: out, charters }
 }
 
