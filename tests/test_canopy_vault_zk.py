@@ -1701,7 +1701,7 @@ def test_many_waits_are_one_summary_to_each_holder_and_one_email_per_sweep(fleet
     assert [m.to for m in mailoutbox] == [["jj@dimagi.com"]]                       # ...in one email
     body = mailoutbox[0].body
     assert all(e.email in body for e in eds) and "3 people and machines are waiting for eva's key" in body
-    assert body.count("Open it: ") == 1 and "/agents/eva/settings/security#cred-zk" in body
+    assert body.count("Open it: ") == 1 and "/settings/vault-grants" in body
     (a,) = _grant_alerts()
     assert a.handler_user_id == fleet.user.pk and a.subject_key == src.subject_key(fleet.user.pk)
     assert [x.id for x in src.actions(a, fleet.user)] == ["grant", "dismiss"]
@@ -1736,6 +1736,20 @@ def test_the_summary_links_the_grant_everything_page_when_there_is_one(fleet, mo
     (a,) = _grant_alerts()
     assert a.url.endswith("/vault/grant-all")
     assert "/vault/grant-all" in mailoutbox[0].body
+
+
+def test_several_waits_link_the_settings_grant_page_by_default(fleet, mailoutbox, django_capture_on_commit_callbacks):
+    from apps.agents.credentials import grant_waits, zk_notify
+
+    assert _enable(fleet).status_code == 200
+    _editor_with_a_key(fleet, name="gb1")
+    _editor_with_a_key(fleet, name="gb2")
+    t0 = timezone.now()
+    _sweep(django_capture_on_commit_callbacks, t0)
+    _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE)
+    (a,) = _grant_alerts()
+    assert a.url == grant_waits.GRANTS_PATH == "/settings/vault-grants"
+    assert "/settings/vault-grants" in mailoutbox[0].body
 
 
 def test_a_member_who_holds_a_copy_but_cannot_grant_is_never_asked(fleet, mailoutbox, django_capture_on_commit_callbacks):
