@@ -79,9 +79,11 @@ def block(run: BrainRun, *, accountable=None) -> dict:
         "purpose_class": cap.purpose_class, "purpose": run.purpose, "entry": cap.entry,
         "output_kinds": list(cap.output_kinds or []),
         "subject_type": run.subject_type, "subject": run.subject, "scope": run.scope,
-        "target": ({"id": t.pk, "kind": "project" if t.project_id else "group" if t.group_id else "workspace",
+        "target": ({"id": t.pk, "kind": ("project" if t.project_id else "group" if t.group_id else "agent" if t.agent_id
+                                         else "person" if t.person_id else "workspace"),
                     "workspace": t.workspace_id, "group": _group(run, t) if t.group_id else None,
-                    "project": t.project.handle if t.project_id else "", "schedule_id": t.schedule_id}
+                    "project": t.project.handle if t.project_id else "",
+                    "agent": t.agent.slug if t.agent_id else "", "schedule_id": t.schedule_id}
                    if t is not None else None),
         "accountable": ({"email": accountable.email, "name": _name(accountable)} if accountable is not None else None),
         "sessions_due": count, "source_ids_due": ids, "triage": triaged, "lookback_days": budget.lookback_days(t),
@@ -119,7 +121,7 @@ def of_turn(turn) -> dict | None:
     if not access.is_brain_conversation(conversation):
         return None
     run_id = (conversation.metadata or {}).get(BRAIN_RUN_KEY)
-    run = (BrainRun.objects.select_related("capability", "target", "target__project", "target__group").filter(pk=run_id).first()
+    run = (BrainRun.objects.select_related("capability", "target", "target__project", "target__group", "target__agent").filter(pk=run_id).first()
            if str(run_id or "").isdecimal() else None)
     return document(run) if run is not None else None
 
@@ -131,6 +133,9 @@ def prompt_lines(run: BrainRun, *, accountable=None) -> list[str]:
     group = t["group"] if t else None
     where = (f"the project {t['project']} in {t['workspace']}" if t and t["kind"] == "project"
              else f"the learning group {group['handle']} in {t['workspace']}" if group
+             else (f"the agent {t['agent']}'s sessions in {t['workspace']} and below: learn how that agent works, and "
+                   "name it in each finding's fix_belongs") if t and t["kind"] == "agent"
+             else f"one person's own sessions in {t['workspace']} and below" if t and t["kind"] == "person"
              else f"the workspace {t['workspace']} and the workspaces below it" if t else f"scope {run.scope or 'all'}")
     who = b["accountable"]["email"] if b["accountable"] else "nobody named"
     return [f"Learner: {b['learner']} ({b['purpose_class']}, purpose {b['purpose']}); it emits {', '.join(b['output_kinds']) or 'nothing'}.",

@@ -64539,6 +64539,18 @@ export interface components {
              * @default
              */
             readonly group: string;
+            /**
+             * About
+             * @description What it learns about beyond its place: agent, person (never named), or empty.
+             * @default
+             */
+            readonly about: string;
+            /**
+             * About Agent
+             * @description The agent it learns about, by slug, or empty.
+             * @default
+             */
+            readonly about_agent: string;
             /** Label */
             readonly label: string;
             /**
@@ -65060,6 +65072,18 @@ export interface components {
              * @default
              */
             readonly group: string;
+            /**
+             * About
+             * @description What it learns about beyond its place: agent, person (never named), or empty.
+             * @default
+             */
+            readonly about: string;
+            /**
+             * About Agent
+             * @description The agent it learns about, by slug, or empty.
+             * @default
+             */
+            readonly about_agent: string;
             /** Label */
             readonly label: string;
             /**
@@ -65978,6 +66002,18 @@ export interface components {
              * @default
              */
             readonly group: string;
+            /**
+             * About Agent
+             * @description An agent's slug, of that workspace or below it, for a system learner that learns about that one agent (its sessions only).
+             * @default
+             */
+            readonly about_agent: string;
+            /**
+             * About Person
+             * @description A person's email, for a learner about one person (coaching): its runs read only their sessions they agreed to. Yourself, or, for a manager of the workspace, a member there who agreed to that kind of learning.
+             * @default
+             */
+            readonly about_person: string;
         };
         /** BrainTargetOperatorIn */
         readonly BrainTargetOperatorIn: {

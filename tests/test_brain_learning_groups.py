@@ -213,7 +213,7 @@ def test_the_lead_of_any_project_in_it_runs_and_changes_it(w):
 def test_what_may_be_aimed_at_a_group(w):
     _grouped(w)
     assert "takes no learning group" in _aim(w["jj"], learner="project-link-judge", group="kc-and-mbw").json()["detail"]
-    assert "not both" in _aim(w["jj"], group="kc-and-mbw", project="kc").json()["detail"]
+    assert "aim it at one thing" in _aim(w["jj"], group="kc-and-mbw", project="kc").json()["detail"]
     assert "already aimed" in _aim(w["jj"], group="kc-and-mbw").json()["detail"]
     assert _aim(w["jj"], group="nope").status_code == 422
     assert _aim(w["editor"], group="kc-and-mbw").status_code == 403

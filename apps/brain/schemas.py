@@ -672,6 +672,8 @@ class BrainTargetOut(StrictModel):
     workspace: str = Field(description="The workspace it covers, with the ones below it; a project target's own.")
     project: str = Field("", description="A workspace project's handle, or empty for a workspace target.")
     group: str = Field("", description="A learning group's handle, or empty.")
+    about: str = Field("", description="What it learns about beyond its place: agent, person (never named), or empty.")
+    about_agent: str = Field("", description="The agent it learns about, by slug, or empty.")
     label: str
     schedule_id: int = Field(description="Its schedule: a normal canopy schedule on the operator agent.")
     agent: str = Field(description="The operator agent whose schedules list it.")
@@ -965,6 +967,11 @@ class BrainTargetIn(StrictModel):
     operator: str = Field("", description="Which of the learner's operators runs it, by slug: one living in that "
                           "workspace or above. Empty: the nearest such operator (named when several are as near).")
     group: str = Field("", description="A learning group's handle there, for a target that reads every project in it.")
+    about_agent: str = Field("", description="An agent's slug, of that workspace or below it, for a system learner "
+                             "that learns about that one agent (its sessions only).")
+    about_person: str = Field("", description="A person's email, for a learner about one person (coaching): its runs "
+                              "read only their sessions they agreed to. Yourself, or, for a manager of the workspace, "
+                              "a member there who agreed to that kind of learning.")
 
 
 class BrainTargetOperatorIn(StrictModel):

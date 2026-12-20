@@ -58,7 +58,7 @@ from . import (
     targets,
 )
 from .api_admin import _cap_out
-from .models import ABOUT_A_PERSON, BrainCapability, BrainRun, BrainRunArtifact, BrainTarget
+from .models import ABOUT_A_PERSON, BrainCapability, BrainRun, BrainRunArtifact, BrainTarget, agrees
 from .schemas import (
     BrainRunRereadIn,
     BrainRunRereadOut,
@@ -313,6 +313,9 @@ def target_out(t: BrainTarget, *, can_manage: bool, last=None) -> dict:
     return {"budget": budget.out(t), "id": t.pk, "learner": t.capability.slug, "workspace": t.workspace_id,
             "project": t.project.handle if t.project_id else "", "label": targets.label(t),
             "group": t.group.handle if t.group_id else "",
+            # What it learns about, beyond its place: an agent by slug; a person only as "person", never named here.
+            "about": ("agent" if t.agent_id else "person" if t.person_id else ""),
+            "about_agent": t.agent.slug if t.agent_id else "",
             "schedule_id": s.pk, "agent": s.agent.slug, "cron": s.cron, "timezone": s.timezone, "enabled": s.enabled,
             "created_by": getattr(t.created_by, "email", "") or "", "created_at": t.created_at,
             "last_run": ({"id": last.pk, "state": last.state, "created_at": last.created_at} if last else None),
@@ -388,9 +391,16 @@ def add_learning_target(request: HttpRequest, payload: BrainTargetIn) -> dict:
                            f"learner there, from {where} or above", type_=TYPE_FORBIDDEN)
     if where not in _subtree(ws) or not Workspace.objects.filter(slug=where).exists():
         raise refused
-    if not (payload.project.strip() or payload.group.strip()) and not actor.may_manage(where):
+    person = _person_aimed_at(actor, cap, where, payload.about_person) if payload.about_person.strip() else None
+    if not (payload.project.strip() or payload.group.strip() or person is not None) and not actor.may_manage(where):
         raise refused
     workspace = Workspace.objects.get(slug=where)
+    agent = None
+    if payload.about_agent.strip():
+        agent = Agent.objects.filter(slug=payload.about_agent.strip().lower(), workspace_id__in=_subtree(where)).first()
+        if agent is None:
+            raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION,
+                               detail=f"no agent {payload.about_agent!r} in {where} or below it")
     project = None
     if payload.project.strip():
         project = AgentProject.objects.filter(workspace=workspace, handle=payload.project.strip().lower(),
@@ -413,10 +423,34 @@ def add_learning_target(request: HttpRequest, payload: BrainTargetIn) -> dict:
     try:
         actor_mod.note(request, actor)
         t = targets.add(cap, workspace=workspace, project=project, by=actor.user, operator=payload.operator,
-                        cron=payload.cron or targets.DEFAULT_CRON, tz=payload.timezone or targets.DEFAULT_TZ, group=group)
+                        cron=payload.cron or targets.DEFAULT_CRON, tz=payload.timezone or targets.DEFAULT_TZ, group=group,
+                        agent=agent, person=person)
     except targets.TargetRefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return target_out(t, can_manage=True)
+
+
+def _person_aimed_at(actor, cap: BrainCapability, where: str, email: str):
+    """The person a learner about one person is aimed at: the person asking, for themselves, or a member of `where` a
+    manager there names. Either way they must already agree to the learner's class there (`consent`): a target never
+    makes anyone learned from, it only says which consenting person's runs to start. Refused alike when the address is
+    no member, so the route does not tell who is one."""
+    User = get_user_model()
+    person = User.objects.filter(email__iexact=email.strip()).first()
+    themselves = person is not None and not actor.is_agent and person.pk == actor.user.pk
+    no = ProblemError(422, "Invalid request", type_=TYPE_VALIDATION,
+                      detail=f"{email.strip()} is not a member of {where} who agrees to {cap.purpose_class} learning there")
+    if not (themselves or actor.may_manage(where)):
+        raise ProblemError(403, f"Only that person, or the owners and admins of {where}, aim a learner at a person",
+                           type_=TYPE_FORBIDDEN)
+    if person is None:
+        raise no
+    member = WorkspaceMembership.objects.filter(user=person, workspace_id__in=wsvc.with_ancestors({where})).exists()
+    row = consent.live(person)
+    agreed = row is not None and agrees(row.classes, cap.purpose_class) and eligibility.covers(row, where)
+    if not (member and agreed):
+        raise no
+    return person
 
 
 @router.delete("/brain/targets/{target_id}", response={204: None, **refusals(403, 404)},

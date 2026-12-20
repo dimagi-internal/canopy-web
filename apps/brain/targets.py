@@ -26,14 +26,15 @@ from canopy_cron import validate_cron, validate_timezone
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.agents.models import AgentProject
+from apps.agents.models import Agent, AgentProject
 from apps.events import services as events
 from apps.harness import schedule_hooks, schedule_turns, triggers
 from apps.harness.models import AgentSchedule
+from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
 from . import budget, groups, readers, reading, registry, runs
-from .models import CANOPY_WIDE, PROJECT, BrainCapability, BrainRun, BrainTarget, LearningGroup
+from .models import ABOUT_A_PERSON, CANOPY_WIDE, PROJECT, BrainCapability, BrainRun, BrainTarget, LearningGroup
 
 logger = logging.getLogger(__name__)
 
@@ -48,21 +49,45 @@ class TargetRefusedError(ValueError):
     """The target asked for may not be added (a 422 at the route), with the reason in words."""
 
 
+#: What a target is aimed at beyond its workspace: a project, a learning group, an agent or a person (a user).
+Subject = AgentProject | LearningGroup | Agent | object | None
+
+
+def _where(workspace: str, subject) -> str:
+    """A target's place in words that name no one: a person's target is "one person's", never their address."""
+    if subject is None:
+        return workspace
+    if isinstance(subject, AgentProject | LearningGroup):
+        return f"{workspace}/{subject.handle}"
+    if isinstance(subject, Agent):
+        return f"{workspace}, agent {subject.slug}"
+    return f"{workspace}, one person"
+
+
 def label(target: BrainTarget) -> str:
-    what = target.project if target.project_id else target.group if target.group_id else None
-    return f"{target.workspace_id}/{what.handle}" if what is not None else target.workspace_id
+    return _where(target.workspace_id, subject_of(target)[0])
 
 
-def subject_of(target: BrainTarget) -> tuple[AgentProject | LearningGroup | None, str]:
-    """`(subject, scope)` a run for this target is started with: the project or learning group (or None for a workspace
-    target) and the workspace it reads (with the ones below it)."""
-    return (target.project if target.project_id else target.group if target.group_id else None), target.workspace_id
+def subject_of(target: BrainTarget) -> tuple[Subject, str]:
+    """`(subject, scope)` a run for this target is started with: the project, learning group, agent or person (or None
+    for a workspace target) and the workspace it reads (with the ones below it)."""
+    subject = (target.project if target.project_id else target.group if target.group_id
+               else target.agent if target.agent_id else target.person if target.person_id else None)
+    return subject, target.workspace_id
 
 
-def kind_refusal(cap: BrainCapability, subject: AgentProject | LearningGroup | None) -> str:
+def kind_refusal(cap: BrainCapability, subject: Subject) -> str:
     """Why `cap` may not take this kind of target, or ""."""
     if cap.slug == readers.PROJECT_READERS:
         return "the project readers are built in and never run"
+    if cap.purpose_class in ABOUT_A_PERSON:
+        if subject is None or isinstance(subject, AgentProject | LearningGroup | Agent):
+            return f"{cap.slug} learns about one person: aim it at that person"
+        return ""
+    if subject is not None and not isinstance(subject, AgentProject | LearningGroup | Agent):
+        return f"{cap.slug} does not learn about one person"
+    if isinstance(subject, Agent):
+        return "" if cap.purpose_class in CANOPY_WIDE else f"{cap.slug} takes no agent: only a system learner does"
     if isinstance(subject, LearningGroup):
         if cap.purpose_class != PROJECT or (cap.purposes or [""])[0] == reading.JUDGE:
             return f"{cap.slug} takes no learning group: only a learner that learns for a project's readers does"
@@ -71,12 +96,11 @@ def kind_refusal(cap: BrainCapability, subject: AgentProject | LearningGroup | N
         return ""
     if cap.purpose_class == PROJECT:
         return "" if subject is not None else f"{cap.slug} learns for a project's readers: aim it at a project"
-    return f"{cap.slug} learns about one person; it takes no target"
+    return f"{cap.slug} learns about one person: aim it at that person"
 
 
-def _schedule_name(cap: BrainCapability, workspace: Workspace, subject: AgentProject | LearningGroup | None) -> str:
-    where = f"{workspace.slug}/{subject.handle}" if subject is not None else workspace.slug
-    return f"Learning: {cap.name} for {where}"[:200]
+def _schedule_name(cap: BrainCapability, workspace: Workspace, subject: Subject) -> str:
+    return f"Learning: {cap.name} for {_where(workspace.slug, subject)}"[:200]
 
 
 def choose_operator(cap: BrainCapability, workspace: str, slug: str = ""):
@@ -100,14 +124,17 @@ def choose_operator(cap: BrainCapability, workspace: str, slug: str = ""):
 
 
 def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | None = None,
-        group: LearningGroup | None = None, by, cron: str = DEFAULT_CRON, tz: str = DEFAULT_TZ,
-        operator: str = "") -> BrainTarget:
-    """Aim `cap` at `workspace` (or at `project`, a workspace project of it, or `group`, a learning group of it) on a
-    schedule of its own, run by `operator` (a slug; else the nearest operator placed there, `choose_operator`). The caller
-    has already checked `by` may manage learning there (`api_manage`)."""
-    if project is not None and group is not None:
-        raise TargetRefusedError("aim it at a project or a learning group, not both")
-    subject = project if project is not None else group
+        group: LearningGroup | None = None, agent: Agent | None = None, person=None, by, cron: str = DEFAULT_CRON,
+        tz: str = DEFAULT_TZ, operator: str = "") -> BrainTarget:
+    """Aim `cap` at `workspace` (or at one thing in it: `project`, a workspace project of it; `group`, a learning group
+    of it; `agent`, an agent of it or below it, for a system learner; `person`, a user, for a learner about one person)
+    on a schedule of its own, run by `operator` (a slug; else the nearest operator placed there, `choose_operator`). The
+    caller has already checked `by` may manage learning there, and that only a person aims a learner at themselves
+    (`api_manage`)."""
+    named = [x for x in (project, group, agent, person) if x is not None]
+    if len(named) > 1:
+        raise TargetRefusedError("aim it at one thing: a project, a learning group, an agent or a person")
+    subject = named[0] if named else None
     why = kind_refusal(cap, subject)
     if why:
         raise TargetRefusedError(why)
@@ -115,7 +142,9 @@ def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | N
         raise TargetRefusedError("aim it at a learning group of that workspace")
     if project is not None and (project.is_personal or project.workspace_id != workspace.slug):
         raise TargetRefusedError("aim it at a workspace project of that workspace")
-    agent = choose_operator(cap, workspace.slug, operator)
+    if agent is not None and agent.workspace_id not in {workspace.slug} | wsvc.descendant_slugs({workspace.slug}):
+        raise TargetRefusedError("aim it at an agent of that workspace or one below it")
+    runner = choose_operator(cap, workspace.slug, operator)
     owner = registry.accountable(cap)
     if owner is None:
         raise TargetRefusedError(f"nobody active answers for {cap.slug}; enable it first")
@@ -127,10 +156,10 @@ def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | N
     try:
         with transaction.atomic():
             schedule = AgentSchedule.objects.create(
-                agent=agent, created_by=owner, updated_by=by, name=_schedule_name(cap, workspace, subject),
+                agent=runner, created_by=owner, updated_by=by, name=_schedule_name(cap, workspace, subject),
                 prompt=cap.entry, cron=cron, timezone=tz, grace_minutes=GRACE_MINUTES, always_run=True)
             return BrainTarget.objects.create(capability=cap, workspace=workspace, project=project, group=group,
-                                              schedule=schedule, created_by=by)
+                                              agent=agent, person=person, schedule=schedule, created_by=by)
     except IntegrityError as e:
         raise TargetRefusedError(f"{cap.slug} is already aimed there") from e
 
@@ -211,8 +240,10 @@ def why_not(target: BrainTarget, *, accountable=None) -> str:
     if isinstance(subject, LearningGroup):
         if not groups.projects_of(subject):
             return f"{subject.handle} has fewer than {groups.LEAST} active projects to read together"
-    elif subject is not None and (subject.is_personal or subject.status != AgentProject.ACTIVE):
+    elif isinstance(subject, AgentProject) and (subject.is_personal or subject.status != AgentProject.ACTIVE):
         return f"{subject.handle} is not an active workspace project"
+    elif subject is not None and not isinstance(subject, LearningGroup | AgentProject | Agent) and not subject.is_active:
+        return "the person it learns about is no longer active"
     return (kind_refusal(cap, subject) or run_place_refusal(cap, scope, target.operator)
             or runs.refusal(cap, subject, scope=scope, accountable=accountable, operator=target.operator)
             or budget.start_refusal(target))
