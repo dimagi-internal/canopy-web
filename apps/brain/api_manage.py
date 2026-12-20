@@ -513,7 +513,8 @@ def run_learning_target(request: HttpRequest, target_id: int) -> dict:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     actor_mod.event(actor, kind="target.run_now", summary=f"ran {t.capability.slug}'s target {targets.label(t)} now",
                     workspace=t.workspace, payload={"target": t.pk, "run": run.pk})
-    subject = t.project.handle if t.project_id else t.group.handle if t.group_id else "system"
+    subject = (t.project.handle if t.project_id else t.group.handle if t.group_id else t.agent.slug if t.agent_id
+               else "one person" if t.person_id else "system")
     return {"id": run.pk, "learner": t.capability.slug, "purpose": run.purpose, "subject_type": run.subject_type,
             "subject": subject, "scope": run.scope, "state": run.state, "created_at": run.created_at,
             "finished_at": None, "reads": 0, "sessions": [], "hidden": 0}

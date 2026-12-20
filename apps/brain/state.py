@@ -23,7 +23,7 @@ from django.db.models import CharField, Count, Q
 from django.db.models.functions import Cast
 from django.utils import timezone
 
-from apps.agents.models import AgentProject
+from apps.agents.models import Agent, AgentProject
 from apps.agents.services.projects import project_read_q
 from apps.canopy_sessions import access
 from apps.common import redact
@@ -289,6 +289,8 @@ def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
     projects = _projects(user, slugs, {r.subject for r in rows if r.subject_type == "project"})
     groups_named = {str(pk): handle for pk, handle in groups.readable(user).filter(
         pk__in=[r.subject for r in rows if r.subject_type == "group"]).values_list("pk", "handle")}
+    agents_named = {str(pk): slug for pk, slug in Agent.objects.filter(
+        pk__in=[r.subject for r in rows if r.subject_type == "agent" and r.subject.isdecimal()]).values_list("pk", "slug")}
     out = []
     for r in rows:
         got = reads.get(r.pk, [])
@@ -296,7 +298,9 @@ def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
         p = projects.get(r.subject) if r.subject_type == "project" else None
         subject = (p.handle if p is not None else "a project") if r.subject_type == "project" else groups_named.get(
             r.subject, "a learning group") if r.subject_type == "group" else (
-            "you" if r.subject_type == "person" and r.subject == str(user.pk) else r.subject_type)
+            "you" if r.subject_type == "person" and r.subject == str(user.pk) else
+            agents_named.get(r.subject, "an agent") if r.subject_type == "agent" else
+            "one person" if r.subject_type == "person" else r.subject_type)
         out.append({"id": r.pk, "learner": r.capability.slug, "purpose": r.purpose, "subject_type": r.subject_type,
                     "subject": subject, "scope": r.scope, "state": r.state, "created_at": r.created_at, "finished_at": r.finished_at,
                     "reads": len(got), "sessions": [{"session_id": s.pk, "workspace": s.workspace_id,
