@@ -233,6 +233,18 @@ class BrainReadTriage(StrictModel):
     reason: str
 
 
+class BrainReadProvenance(StrictModel):
+    """How the session went, from its turns (`canopy_sessions.provenance`): counts and modes, no words."""
+    first_turn_mode: str = Field(description="The mode its first claimed turn ran in: `auto`, `manual` or empty.")
+    started_on_its_own: bool = Field(description="Started without a person asking: auto, not a person's chat.")
+    first_turn_completed_without_person: bool = Field(
+        description="Started on its own and that first turn finished done, no person in it.")
+    person_turns_after: int = Field(description="Turns a person asked for themselves after the first.")
+    follow_ups_after_asks: int = Field(description="Of those, how many answered a turn that handed back `asks`.")
+    scope_extensions: int = Field(description="Of those, how many came after a turn handed back `finished`: more "
+                                  "work asked for once the agent said it was done.")
+
+
 class BrainReadSource(StrictModel):
     source: int
     kind: str
@@ -249,6 +261,8 @@ class BrainReadSource(StrictModel):
                                 "is tied to, by handle.")
     triage: BrainReadTriage | None = Field(None, description="Why it was served when it was: its triage verdict.")
     whole: bool = Field(False, description="Rows served whole (`whole`), for a closer look at a source already read.")
+    provenance: BrainReadProvenance | None = Field(None, description="How the session went: who started it, in "
+                                                   "what mode, and what its person did after.")
 
 
 class BrainRunBudgetLeft(StrictModel):

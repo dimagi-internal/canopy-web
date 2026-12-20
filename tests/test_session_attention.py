@@ -256,3 +256,28 @@ def test_a_finished_handback_does_not_push_unless_the_session_asked_for_every_co
     Session.objects.filter(pk=s.pk).update(handback="", handback_at=None, notify_every_completion=False)
     s.refresh_from_db()
     assert push_services._worth_a_push(s, world.jj) is True
+
+
+@pytest.mark.django_db
+def test_the_handback_is_kept_on_the_turn_and_provenance_counts_what_the_person_did_after(world):
+    from apps.canopy_sessions import provenance
+    s, reply = _auto_session_the_person_replied_in(world)
+    first = Turn.objects.get(chat_session=s, idempotency_key="sched")
+    Turn.objects.filter(pk=first.pk).update(handback="asks")     # the nightly asked; jj's reply answered it
+    c = Client()
+    c.force_login(world.agent_user)
+    live = Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_API, idempotency_key="live2",
+                               status=Turn.RUNNING, claimed_by=world.cloud, claimed_at=timezone.now(),
+                               turn_mode="auto")
+    Turn.objects.filter(pk=first.pk).update(created_at=timezone.now() - dt.timedelta(hours=2))
+    Turn.objects.filter(pk=reply.pk).update(created_at=timezone.now() - dt.timedelta(minutes=5))
+    assert c.post("/api/canopy-sessions/lineage/handback", {"kind": "finished", "turn_id": str(live.pk)},
+                  content_type="application/json").status_code == 200
+    live.refresh_from_db()
+    assert live.handback == "finished"
+    # jj asks for more after the agent said it was done: a scope extension.
+    Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, idempotency_key="more",
+                        status=Turn.QUEUED, initiator_kind="user", initiator_user=world.jj)
+    assert provenance.of(s) == {
+        "first_turn_mode": "auto", "started_on_its_own": True, "first_turn_completed_without_person": True,
+        "person_turns_after": 2, "follow_ups_after_asks": 1, "scope_extensions": 1}

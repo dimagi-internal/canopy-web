@@ -142,7 +142,13 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
     if session is None:
         session = _session_by(request, turn_id=payload.turn_id, session_id=payload.session_id)
     now = timezone.now() if payload.kind else None
-    Session.objects.filter(pk=session.pk).update(handback=payload.kind, handback_at=now)
+    with transaction.atomic():
+        Session.objects.filter(pk=session.pk).update(handback=payload.kind, handback_at=now)
+        # The turn keeps it too: the session holds only the newest, brain_read counts the history.
+        turns = Turn.objects.filter(chat_session=session)
+        turn = (turns.filter(pk=payload.turn_id) if payload.turn_id
+                else turns.filter(pk__in=turns.order_by("-created_at").values("pk")[:1]))
+        turn.update(handback=payload.kind)
     return {"session_id": session.pk, "handback": payload.kind, "handback_at": now}
 
 

@@ -63504,6 +63504,42 @@ export interface components {
             /** @description What this run may still read and write; when `stopped` is set the run's budget ended the reading. */
             readonly budget?: components["schemas"]["BrainRunBudgetLeft"] | null;
         };
+        /**
+         * BrainReadProvenance
+         * @description How the session went, from its turns (`canopy_sessions.provenance`): counts and modes, no words.
+         */
+        readonly BrainReadProvenance: {
+            /**
+             * First Turn Mode
+             * @description The mode its first claimed turn ran in: `auto`, `manual` or empty.
+             */
+            readonly first_turn_mode: string;
+            /**
+             * Started On Its Own
+             * @description Started without a person asking: auto, not a person's chat.
+             */
+            readonly started_on_its_own: boolean;
+            /**
+             * First Turn Completed Without Person
+             * @description Started on its own and that first turn finished done, no person in it.
+             */
+            readonly first_turn_completed_without_person: boolean;
+            /**
+             * Person Turns After
+             * @description Turns a person asked for themselves after the first.
+             */
+            readonly person_turns_after: number;
+            /**
+             * Follow Ups After Asks
+             * @description Of those, how many answered a turn that handed back `asks`.
+             */
+            readonly follow_ups_after_asks: number;
+            /**
+             * Scope Extensions
+             * @description Of those, how many came after a turn handed back `finished`: more work asked for once the agent said it was done.
+             */
+            readonly scope_extensions: number;
+        };
         /** BrainReadSource */
         readonly BrainReadSource: {
             /** Source */
@@ -63551,6 +63587,8 @@ export interface components {
              * @default false
              */
             readonly whole: boolean;
+            /** @description How the session went: who started it, in what mode, and what its person did after. */
+            readonly provenance?: components["schemas"]["BrainReadProvenance"] | null;
         };
         /** BrainReadTriage */
         readonly BrainReadTriage: {

@@ -238,3 +238,17 @@ def test_the_page_shows_a_read_s_verdict_and_never_the_ids_due(w):
     assert shown["context"]["triage"] == [] and shown["context"]["source_ids_due"] == []
     [read] = shown["sessions"]
     assert read["triage_score"] > 0 and "correction" in read["triage_reason"]
+
+
+# ---- how the session went: provenance, counts and modes only -------------------------------------------------------
+
+def test_a_served_source_says_how_its_session_went(w):
+    from apps.harness.models import Turn
+    s = _chat(w["ws"], w["alice"], "nightly", [("user", "/hal:turn"), ("assistant", "Done; ship it?")])
+    Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_SCHEDULER, idempotency_key="p1",
+                        status=Turn.DONE, turn_mode="auto", handback="asks")
+    run = _start(w)
+    [served] = reading.read_next(run, limit=5)["sources"]
+    assert served["provenance"] == {
+        "first_turn_mode": "auto", "started_on_its_own": True, "first_turn_completed_without_person": True,
+        "person_turns_after": 0, "follow_ups_after_asks": 0, "scope_extensions": 0}
