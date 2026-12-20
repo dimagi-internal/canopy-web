@@ -11,7 +11,8 @@ The rules these hold:
 - removing an agent (`ConnectionGrantRemoval`) still wins (what a viewer outside a team sees is
   `sharing._unreachable`'s, unchanged, and pinned by the team-share tests);
 - a share carrying charters is refused unless each is the signer's own, live and for the app's
-  organisation, and unless every machine it reaches reads them;
+  organisation; a machine whose canopy cannot read them blocks nothing: it stays sealed to and
+  allowed, is named (`needs_update`), is told to update when it asks, and reads it once updated;
 - ending a charter prunes the fleet's machines out of the connections that carried it;
 - `unreachable` says `share_again` while a charter the owner could sign in would reach an agent.
 """
@@ -26,7 +27,7 @@ from apps.connections import recipients as rcpt
 from apps.connections import sharing, tokens
 from apps.connections.models import Connection, ConnectionGrant
 from apps.harness import canopy_release, fleet_charters
-from apps.harness.models import FleetCharter, Runner, RunnerAssignment, RunnerAccountList, RunnerFleet
+from apps.harness.models import FleetCharter, Runner, RunnerAccountList, RunnerAssignment, RunnerFleet
 from apps.workspaces.models import Workspace
 from tests.fixtures.connections import ShareWorld, browser_share, refused, vault_key
 from tests.fixtures.vault_zk import ref as zk_ref
@@ -152,13 +153,70 @@ def test_removing_the_agent_still_wins(world):
     assert not ConnectionGrant.objects.filter(connection=conn, agent=world.echo).exists()
 
 
-def test_a_share_with_charters_is_refused_unless_every_machine_reads_them(world):
+def _old_and_asleep(name: str, version: str | None = "0.2.1025"):
+    """`name`'s runner on a canopy too old for charters (None: one that reports no version), unheard
+    for days, as a laptop that is closed for a week is."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+    Runner.objects.filter(name=name).update(health={"canopy_version": version} if version else {},
+                                            last_heartbeat_at=timezone.now() - timedelta(days=5))
+
+
+def test_an_old_or_offline_holder_blocks_no_share_and_keeps_its_place(world):
+    """A machine on an older canopy, offline for days, does not stop the owner signing a charter in:
+    the share goes ahead, it stays sealed to and allowed, and it is named as needing an update."""
     charter = _charter(world, world.fleet_box)
     conn = world.shared(world.persons(), agents=[world.echo])
-    Runner.objects.filter(name="echo-cloud").update(health={"canopy_version": "0.2.900"})
-    e = refused(conn, world.person, "charters_unreadable",
-                **browser_share(conn, world.person, world.person_priv, agents=[world.echo], charters=[charter]))
-    assert "echo-cloud" in e.detail
+    _old_and_asleep("echo-cloud")
+    assert rcpt.needs_update(conn) == []  # nothing carries a charter yet
+    [before] = rcpt.needs_update(conn, chartering=True)
+    assert (before["runner"], before["version"], before["offline"]) == ("echo-cloud", "0.2.1025", True)
+    conn = world.shared(conn, agents=[world.echo], charters=[charter])
+    assert {world.fleet_box.ecdh_jkt, world.echo_box.ecdh_jkt} <= jkts(conn)
+    assert {world.fleet_box.ecdh_jkt, world.echo_box.ecdh_jkt} <= {k.ecdh_jkt for k in rcpt.holders(conn)}
+    assert [n["runner"] for n in rcpt.needs_update(conn)] == ["echo-cloud"]
+    assert [n["runner"] for n in sharing.share_state(conn, world.person)["needs_update"]] == ["echo-cloud"]
+
+
+def test_a_machine_too_old_for_charters_is_told_to_update_and_reads_it_once_it_has(world):
+    from apps.connections import keeper
+    from apps.connections.wire import WireError
+    from apps.harness.models import RunnerDeviceKey
+
+    charter = _charter(world, world.fleet_box)
+    conn = world.shared(world.persons(), agents=[world.echo])
+    _old_and_asleep("echo-cloud")
+    # Sealed to echo-cloud alone: the fleet machine waits for a keeper's re-seal.
+    echo = RunnerDeviceKey.objects.select_related("runner").get(pk=world.echo_box.pk)
+    conn = world.shared(conn, agents=[world.echo], charters=[charter],
+                        to=[("device", echo.ecdh_jkt, echo.ecdh_public_jwk)])
+    with pytest.raises(WireError) as e:
+        tokens.refuse_too_old(conn, echo)
+    assert (e.value.status, e.value.code) == (409, "needs_update")
+    assert "echo-cloud runs canopy 0.2.1025" in e.value.detail and "Nothing is lost" in e.value.detail
+    with pytest.raises(WireError):
+        tokens.refuse_too_old(conn, echo, "canopy-cli/0.2.1025")
+    # Updated: the request names the new canopy before any health report does, and it reads the same statement.
+    tokens.refuse_too_old(conn, echo, f"canopy-cli/{canopy_release.CONNECTION_CHARTERS_MIN_CLI}")
+    # An old keeper gets no re-seal it would refuse; once updated it does.
+    assert [w["waiting"] for w in keeper.work(echo.runner) if w["id"] == conn.pk] == []
+    Runner.objects.filter(pk=echo.runner_id).update(health=NEW_CLI)
+    echo.runner.refresh_from_db()
+    assert [w["waiting"] for w in keeper.work(echo.runner) if w["id"] == conn.pk] == [[world.fleet_box.ecdh_jkt]]
+
+
+def test_unreachable_offers_share_again_while_an_old_offline_laptop_holds_it(world):
+    """One sleeping laptop on an old canopy (or one that never reported a version) does not take the
+    passkey path away from the online fleet."""
+    nova = Agent.objects.create(slug="nova", name="Nova", workspace=world.ws, owner=world.person)
+    AgentAdmin.objects.create(agent=nova, user=world.op)
+    RunnerAssignment.objects.create(agent=nova, runner=world.fleet_box.runner, rank=0)
+    conn = world.shared(world.persons(), agents=[nova, world.echo], my_computers=[world.computer.ecdh_jkt])
+    _charter(world, world.fleet_box)
+    _old_and_asleep("jj-computer", version=None)
+    _old_and_asleep("echo-cloud")
+    assert rcpt.unreachable(conn) == [{"agent": "nova", "reason": "share_again"}]
 
 
 def test_a_withdrawn_or_someone_elses_charter_is_refused_at_share(world):

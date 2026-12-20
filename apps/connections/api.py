@@ -28,6 +28,7 @@ from apps.agents.models import Agent
 from apps.api.auth import session_auth
 from apps.api.errors import ProblemError
 from apps.api.route_gates import gate
+from apps.common.request_context import CLIENT_HEADER
 from apps.harness.models import RunnerDeviceKey
 from apps.passkeys import stepup
 from apps.tokens import kinds
@@ -37,15 +38,31 @@ from apps.workspaces import teams
 from apps.workspaces.gates import workspace_for
 from apps.workspaces.links import base_url
 
-from . import call_service, choices, declarations, mcp_catalog, proofs, providers, server_key, services, sharing, temporary, tokens
+from . import (
+    call_service,
+    choices,
+    declarations,
+    mcp_catalog,
+    proofs,
+    providers,
+    server_key,
+    services,
+    sharing,
+    temporary,
+    tokens,
+)
 from . import recipients as rcpt
-from .models import (Connection, ConnectionApp, ConnectionGrant, ConnectionSurfaceShare, ConnectionTeamShare,
-                     TemporaryAccess)
+from .models import (
+    Connection,
+    ConnectionApp,
+    ConnectionGrant,
+    ConnectionSurfaceShare,
+    ConnectionTeamShare,
+    TemporaryAccess,
+)
 from .problems import problem_for, problem_for_call, problem_for_wire
 from .schemas import (
     AgentToolsOut,
-    TeamShareOut,
-    ToolClassesIn,
     BrowserSigninOut,
     ConnectionAppIn,
     ConnectionAppOut,
@@ -64,6 +81,7 @@ from .schemas import (
     LeaseIn,
     LeaseOut,
     MyMachineOut,
+    NeedsUpdateOut,
     OptionFieldOut,
     ProviderOut,
     ReconnectRequiredIn,
@@ -75,8 +93,10 @@ from .schemas import (
     SurfaceShareOut,
     SurfaceSharePreviewOut,
     SurfaceSharesOut,
+    TeamShareOut,
     TemporaryAccessOut,
     TemporaryEndedOut,
+    ToolClassesIn,
     UnreachableOut,
     WaitingOut,
     WriteBackIn,
@@ -243,6 +263,7 @@ def _out_raw(conn: Connection, *, usable: bool, granted_from: str | None = None,
         server_use=conn.server_use, server_reachable=rcpt.server_reachable(conn),
         provider_calls=_switch_shown(conn),
         unreachable=[UnreachableOut(**u) for u in rcpt.unreachable(conn, pairs=pairs, facts=facts)],
+        needs_update=[] if lent else [NeedsUpdateOut(**n) for n in rcpt.needs_update(conn, pairs=pairs, facts=facts)],
         my_machines=[] if lent else _my_machines(conn),
         statement_v=sharing.statement_v(conn),
         v3_ready=not lent and sharing.v3_ready(conn, pairs=pairs, facts=facts),
@@ -865,7 +886,7 @@ def my_connection_material(request: HttpRequest, provider: str, workspace: str |
         detail = members.pop("detail", None)
         raise problem_for(exc, title=p.title, owner="Your", detail=detail, **members) from None
     try:
-        return ConnectionMaterialOut(**tokens.material(conn, key))
+        return ConnectionMaterialOut(**tokens.material(conn, key, client=request.headers.get(CLIENT_HEADER, "")))
     except WireError as exc:
         raise problem_for_wire(exc) from None
 

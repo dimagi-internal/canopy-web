@@ -68,6 +68,20 @@ class UnreachableOut(StrictModel):
                     "that may hold it runs the agent. `lapsed`: this grant is no longer in force.")
 
 
+class NeedsUpdateOut(StrictModel):
+    runner: str = Field(description="The runner's name.")
+    version: str = Field(description="The canopy CLI it last reported; empty when it reported none.")
+    needs: str = Field(description="The canopy CLI it needs to read the statement.")
+    last_heard_at: datetime | None = Field(description="When it was last heard from; null if never.")
+    offline: bool = Field(description="Not heard from within a runner's online window.")
+
+
+NEEDS_UPDATE_DOC = ("Machines that keep it but run a canopy too old to read a statement carrying fleet charters "
+                    "(`charters_min_cli`). Nothing is taken from them and they block nobody: each stays sealed to "
+                    "and allowed, is told to update when it asks, and uses it again once it has, with nothing "
+                    "shared again. Empty while the statement carries no charters.")
+
+
 class MyMachineOut(StrictModel):
     jkt: str = Field(description="The machine's key thumbprint, as `statement.my_computers` lists it.")
     name: str = Field(description="Its runner name.")
@@ -105,6 +119,7 @@ class ConnectionOut(StrictModel):
         default_factory=list,
         description="Agents in the statement that no machine can receive it for, so lending to them has reached "
                     "nothing yet. Empty unless `active`.")
+    needs_update: list[NeedsUpdateOut] = Field(default_factory=list, description=NEEDS_UPDATE_DOC)
     my_machines: list[MyMachineOut] = Field(
         default_factory=list,
         description="The owner's own computers the statement lets it be used on (`Use on my computers`), "
@@ -421,8 +436,8 @@ class ShareCandidateOut(StrictModel):
                                                 "owner; empty when `reads_connections_v3`.")
     reads_charters: bool = Field(
         default=False, description="A machine whose canopy CLI reads a statement carrying fleet charters "
-                                   "(`charters_min_cli` or later); true for the owner. A statement carries charters "
-                                   "only when every machine it reaches does: an older one refuses it whole.")
+                                   "(`charters_min_cli` or later); true for the owner. A machine reached only through "
+                                   "a charter must; any other that does not keeps it and reads it once updated.")
     chartered: bool = Field(
         default=False, description="An agent's machine a live fleet charter of the owner's covers, for that agent's "
                                    "organisation (one of `my_charters`): signing that charter into the statement "
@@ -597,6 +612,10 @@ class ShareStateOut(StrictModel):
                     "(`charters`), so the fleet's machines need no per-agent confirmation.")
     charters_min_cli: str = Field(default="", description="The first canopy CLI that reads a statement with "
                                                           "`charters`, to name in what a machine needs.")
+    needs_update: list[NeedsUpdateOut] = Field(
+        default_factory=list,
+        description=NEEDS_UPDATE_DOC[:-len("Empty while the statement carries no charters.")]
+        + "Also listed before a share while one of `my_charters` could be signed in.")
     vault_setup: list[str] = Field(
         default_factory=list,
         description="Slugs of agents the connection is lent to (or may be) whose vault has no key yet and that the "

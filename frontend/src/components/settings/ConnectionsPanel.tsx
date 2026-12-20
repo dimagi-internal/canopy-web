@@ -16,7 +16,7 @@ import {
 } from '@/api/connections'
 import { Badge, Button } from 'canopy-ui/ui'
 import { scopedPath } from '@/lib/scopedLinks'
-import { agentCantUse } from '@/connections/reachWords'
+import { agentCantUse, needsUpdateNote } from '@/connections/reachWords'
 import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
 
 /**
@@ -422,6 +422,9 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
           {agentCantUse(u.agent, u.reason)}{' '}
           {canChange && <Link to={href} className={shareLink}>{u.reason === 'unvouched' ? 'Confirm runners' : u.reason === 'share_again' ? 'Share again' : 'Open it'}</Link>}
         </p>
+      ))}
+      {(c.needs_update ?? []).map((m) => (
+        <p key={m.runner} data-testid="needs-update">{needsUpdateNote(m)}</p>
       ))}
       {waiting.length > 0 && (
         <>

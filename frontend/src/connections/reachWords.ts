@@ -50,3 +50,26 @@ export function agentCantUse(agent: string, reason: UnreachableReason): string {
   if (reason === 'lapsed') return `${agent}: no longer in force.`
   return `${agent} can't use it yet: ${CANT_USE[reason].replace(/^Can't use it yet: /, '')}.`
 }
+
+/** A machine that keeps a connection but whose canopy can't read a fleet approval in it yet (the server's
+ *  `needs_update`). */
+export interface NeedsUpdate { readonly runner: string; readonly version: string; readonly needs: string; readonly offline: boolean }
+
+/** "jj-mbp-cdp is offline, on canopy 0.2.1025: it keeps the account and picks up the change when it updates to
+ *  canopy 0.2.1034 or later.": one such machine, in runner words. Nothing is taken from it and nobody shares again. */
+export function needsUpdateNote(m: NeedsUpdate): string {
+  const where = m.version ? `on canopy ${m.version}` : 'on an older canopy'
+  const state = m.offline ? `is offline, ${where}` : `is ${where}`
+  return `${m.runner} ${state}: it keeps the account and picks up the change when it updates to canopy `
+    + `${m.needs} or later.`
+}
+
+/** What the page says about all of them: a sharing step never waits for them, nothing is lost, nobody shares again.
+ *  `before`: said before the share that signs a fleet approval in. */
+export function needsUpdateLead(n: number, before: boolean): string {
+  const them = n === 1 ? 'it' : 'them'
+  return before
+    ? `Sharing again doesn't wait for ${n === 1 ? 'this runner' : 'these runners'}, and takes nothing from ${them}:`
+    : `${n === 1 ? 'This runner' : 'These runners'} can't use it until updated. Nothing is lost and nobody needs to `
+      + 'share again:'
+}
