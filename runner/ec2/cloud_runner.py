@@ -1999,6 +1999,7 @@ def health_report() -> dict:
         _data_mode_check()
         _claim_check()
         _update_check()
+        _box_check()
         _clones_check()
         if _BOOTSTRAPPED_AT:
             # Before bootstrap the packages are not exposed yet; reporting them
@@ -4052,7 +4053,10 @@ def egress_sync_main() -> int:
     runners = load_runners().get("runners") or []
     if not runners:
         return 0
-    apply_egress(box, runners, boot=False)
+    try:
+        apply_egress(box, runners, boot=False)
+    finally:
+        heal_box()
     return 0
 
 
@@ -4654,7 +4658,11 @@ def install_broker(*, run=subprocess.run) -> bool:
     target = RUNNER_HOME / "kms_broker.py"
     repo = pathlib.Path(CANOPY_WEB_REPO_DIR)
     if not (repo / ".git").is_dir():
-        run(["git", "clone", "--quiet", CANOPY_WEB_REPO_URL, str(repo)], capture_output=True, timeout=600)
+        res = run(["git", "clone", "--quiet", CANOPY_WEB_REPO_URL, str(repo)], capture_output=True,
+                  text=True, timeout=600)
+        if res.returncode != 0:
+            _log(f"warn: could not clone {CANOPY_WEB_REPO_URL} to {repo} "
+                 f"({(res.stderr or '').strip()[-200:] or res.returncode}); `heal_box` retries")
     _git_root("fetch", "--quiet", "origin", MAIN_REFSPEC, run=run)
     for ref in _broker_refs(run):
         res = _git_root("show", f"{ref}:runner/ec2/kms_broker.py", run=run)
@@ -4663,6 +4671,129 @@ def install_broker(*, run=subprocess.run) -> bool:
             os.chmod(target, 0o755)
             return True
     return False
+
+
+# ── root repairs what first boot set up only once ────────────────────────────────
+#
+# cloud-init runs ONCE per instance. Three things a box of runners needs are made there
+# and nowhere else: root's canopy-web clone (the auto-updater's shim reads
+# update_runner.sh from it), kms_broker.py from that clone, and the broker running. A
+# first boot that lost any of them — a clone that failed once, a warm-pool spare stopped
+# before it finished — left a box that never updated and could never open a vault copy
+# (its ECDH key IS the broker), while it reported only "holds no copy of the key". So
+# root checks them every minute (`egress_sync_main`), repairs what is missing (a clone at
+# most every BOX_HEAL_RETRY_SECONDS), and writes what it found to BOX_HEAL_FILE, which
+# every runner reports as its `box` check.
+
+BOX_HEAL_FILE = pathlib.Path(os.environ.get("CANOPY_BOX_HEAL_FILE", str(RUNNER_HOME / "box-heal.json")))
+BOX_HEAL_RETRY_SECONDS = int(os.environ.get("CANOPY_BOX_HEAL_RETRY_SECONDS", "900"))
+KMS_BROKER_UNIT = "canopy-kms-broker.service"
+#: The updater runs every 30 minutes (canopy-runner-update.timer, first 30 min after boot);
+#: no decision for this long after boot means it is not running at all.
+UPDATER_SILENT_SECONDS = int(os.environ.get("CANOPY_UPDATER_SILENT_SECONDS", str(2 * 3600)))
+
+
+def _updater_clone_ok(run) -> bool:
+    """Root's clone holds what the updater's shim runs: origin/main's update_runner.sh."""
+    if not (pathlib.Path(CANOPY_WEB_REPO_DIR) / ".git").is_dir():
+        return False
+    return _git_root("cat-file", "-e", f"{MAIN_REF}:runner/ec2/update_runner.sh", run=run).returncode == 0
+
+
+def _reclone(run) -> str:
+    """Clone canopy-web beside root's clone, then swap it in: '' or why not. The broken
+    one is never touched until a good one exists."""
+    repo = pathlib.Path(CANOPY_WEB_REPO_DIR)
+    fresh, old = repo.with_name(repo.name + ".heal"), repo.with_name(repo.name + ".broken")
+    shutil.rmtree(fresh, ignore_errors=True)
+    res = run(["git", "clone", "--quiet", CANOPY_WEB_REPO_URL, str(fresh)], capture_output=True,
+              text=True, timeout=600)
+    if res.returncode != 0 or not (fresh / ".git").is_dir():
+        shutil.rmtree(fresh, ignore_errors=True)
+        return f"git clone failed ({(res.stderr or '').strip()[-200:] or res.returncode})"
+    shutil.rmtree(old, ignore_errors=True)
+    if repo.exists():
+        repo.rename(old)
+    fresh.rename(repo)
+    shutil.rmtree(old, ignore_errors=True)
+    run(["chown", "-R", "root:root", str(repo)], capture_output=True)
+    run(["chmod", "-R", "go+rX,go-w", str(repo)], capture_output=True)
+    return ""
+
+
+def _unit(verb: str, unit: str, run) -> bool:
+    return run(["systemctl", verb, "--quiet", unit], capture_output=True).returncode == 0
+
+
+def _boot_age(uptime: pathlib.Path = pathlib.Path("/proc/uptime")) -> float:
+    try:
+        return float(uptime.read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 0.0
+
+
+def heal_box(*, run=subprocess.run, now: float | None = None, boot_age: float | None = None) -> dict:
+    """ROOT, every minute: repair the once-only first-boot pieces (above) and record
+    `{at, tried_at, problems, fixed}` in BOX_HEAL_FILE. Never raises."""
+    now = time.time() if now is None else now
+    prev = _read_json(BOX_HEAL_FILE) or {}
+    due = now - float(prev.get("tried_at") or 0) >= BOX_HEAL_RETRY_SECONDS
+    problems: list[str] = []
+    fixed: list[str] = []
+    tried = False
+    try:
+        if not _updater_clone_ok(run):
+            if due:
+                tried = True
+                why = _reclone(run)
+                if not why and _updater_clone_ok(run):
+                    fixed.append(f"re-cloned {CANOPY_WEB_REPO_DIR} (the auto-updater had nothing to run)")
+                else:
+                    problems.append(f"{CANOPY_WEB_REPO_DIR} is not a usable clone, so this box never "
+                                    f"updates: {why or 'update_runner.sh still missing'}")
+            else:
+                problems.append(f"{CANOPY_WEB_REPO_DIR} is not a usable clone, so this box never updates "
+                                "(retrying)")
+        broker = RUNNER_HOME / "kms_broker.py"
+        if _unit("is-enabled", KMS_BROKER_UNIT, run):
+            if not broker.is_file() and due:
+                tried = True
+                if install_broker(run=run):
+                    fixed.append("installed kms_broker.py")
+            if not broker.is_file():
+                problems.append("kms_broker.py is missing: no runner on this box can open a vault copy")
+            elif not _unit("is-active", KMS_BROKER_UNIT, run):
+                if due:
+                    tried = True
+                    run(["systemctl", "restart", KMS_BROKER_UNIT], capture_output=True)
+                if _unit("is-active", KMS_BROKER_UNIT, run):
+                    fixed.append(f"restarted {KMS_BROKER_UNIT}")
+                else:
+                    problems.append(f"{KMS_BROKER_UNIT} is not running: no runner on this box can open "
+                                    "a vault copy (journalctl -u canopy-kms-broker)")
+        age = _boot_age() if boot_age is None else boot_age
+        decided = float((_read_json(UPDATE_DECISION_FILE) or {}).get("at") or 0)
+        if age > UPDATER_SILENT_SECONDS and now - decided > UPDATER_SILENT_SECONDS:
+            last = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(decided)) if decided else "never"
+            problems.append(f"the auto-updater has not decided anything for over "
+                            f"{UPDATER_SILENT_SECONDS // 3600}h (last: {last}); "
+                            "systemctl status canopy-runner-update.timer")
+    except Exception as exc:  # noqa: BLE001 — a repair pass must never cost the egress sync
+        problems.append(f"the repair pass failed: {type(exc).__name__}: {str(exc)[:200]}")
+    report = {"at": now, "tried_at": now if tried else float(prev.get("tried_at") or 0),
+              "problems": problems, "fixed": fixed or list(prev.get("fixed") or [])[-3:]}
+    try:
+        tmp = BOX_HEAL_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(report, sort_keys=True))
+        os.chmod(tmp, 0o644)
+        tmp.replace(BOX_HEAL_FILE)
+    except OSError as exc:
+        _log(f"warn: could not write {BOX_HEAL_FILE}: {exc}")
+    for line in problems:
+        _log(f"box: {line}")
+    for line in fixed:
+        _log(f"box: {line}")
+    return report
 
 
 
@@ -17077,6 +17208,25 @@ def _update_check() -> None:
     if verdict == "deferred" and time.time() - float(at or 0) < 3 * 3600:
         status = "ok"  # waiting on a pinned turn is the updater working, not a fault
     _set_check("update", status, detail)
+
+
+def _box_check() -> None:
+    """The `box` check: what root's repair pass (`heal_box`) last found on this machine.
+    Absent on a box whose root code predates it, or that is not a box of runners."""
+    d = _read_json(BOX_HEAL_FILE)
+    if not isinstance(d, dict) or not d.get("at"):
+        return
+    problems = [str(p) for p in d.get("problems") or []]
+    age = time.time() - float(d.get("at") or 0)
+    if age > 15 * 60:
+        _set_check("box", "warn", f"root's repair pass last ran {int(age // 60)} min ago "
+                                  "(canopy-egress-sync.timer)")
+    elif problems:
+        _set_check("box", "fail", "; ".join(problems))
+    else:
+        fixed = [str(f) for f in d.get("fixed") or []]
+        _set_check("box", "ok", "first-boot pieces in place" + (f" (repaired: {'; '.join(fixed)})"
+                                                                 if fixed else ""))
 
 
 def _run_turn(runner_id: str, turn: dict) -> None:
