@@ -52,6 +52,43 @@ class PulseScopeOut(StrictModel):
     admin_workspaces: int
 
 
+class PulseAreaFlagOut(StrictModel):
+    # The week flagged (its Monday) and how: far above its baseline, rising week on week, or far below it.
+    week: dt.date
+    kind: Literal["spike", "growth", "drop"]
+    value: int
+    # The mean of the weeks before it it was judged against (`areas.BASELINE_WEEKS`).
+    baseline: float
+
+
+class PulseAreaOut(StrictModel):
+    kind: Literal["agent", "tool", "project"]
+    # An agent's slug, a tool family (`areas.tool_family`) or a project's id.
+    key: str
+    label: str
+    # Its page, from the site root (`/w/<ws>/agents/<slug>`); "" when it is gone.
+    href: str
+    # The learners aimed at it (a system learner `about_agent`, a project learner); null for a tool family, which no
+    # learner can be aimed at.
+    learners: list[str] | None
+    # One per shown week, oldest first: runs (calls for a tool), distinct people, failures.
+    work: list[int]
+    people: list[int]
+    failed: list[int]
+    flags: list[PulseAreaFlagOut]
+
+
+class PulseAreasOut(StrictModel):
+    # The rule every flag follows (`apps/pulse/areas.py`), so a screen can say it.
+    baseline_weeks: int
+    spike_ratio: float
+    min_change: int
+    min_people: int
+    growth_weeks: int
+    # Areas flagged in a shown week, the most recently flagged first.
+    areas: list[PulseAreaOut]
+
+
 class WorkspacePulseOut(StrictModel):
     workspace: str
     name: str
@@ -59,6 +96,8 @@ class WorkspacePulseOut(StrictModel):
     lenses: list[PulseLensOut]
     # Per agent and per person for the newest week that is over; only for someone who runs the workspace.
     tables: PulseTablesOut | None = None
+    # Agents, tool families and projects far busier (or quieter) than their recent weeks; with the tables only.
+    areas: PulseAreasOut | None = None
     scope: PulseScopeOut
 
 

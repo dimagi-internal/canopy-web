@@ -90,4 +90,36 @@ describe('the pulse page', () => {
     expect(screen.getByTestId('pulse-scope').textContent).toContain('you run 2')
     expect(screen.getByText('Nobody did anything that week.')).toBeTruthy()
   })
+
+  it('flags busy areas to someone who runs the workspace, and says when no learner is aimed', async () => {
+    getWorkspacePulse.mockResolvedValueOnce({
+      ...MEMBER, scope: { workspaces: 2, admin_workspaces: 2 },
+      areas: {
+        baseline_weeks: 4, spike_ratio: 2, min_change: 30, min_people: 3, growth_weeks: 3,
+        areas: [
+          { kind: 'agent', key: 'labsdata', label: 'Labs data', href: '/w/labs/agents/labsdata', learners: [],
+            work: [25, 142, 11], people: [2, 4, 2], failed: [0, 3, 0],
+            flags: [{ week: '2026-12-07', kind: 'spike', value: 142, baseline: 25 }] },
+          { kind: 'tool', key: 'kb', label: 'kb tools', href: '/w/dimagi/activity', learners: null,
+            work: [10, 60, 0], people: [1, 3, 0], failed: [0, 0, 0],
+            flags: [{ week: '2026-12-07', kind: 'spike', value: 60, baseline: 8 }] },
+        ],
+      },
+    })
+    renderPage()
+    const card = await screen.findByTestId('pulse-areas')
+    expect(within(card).getByText(/at least 2× the mean of the 4 before it/)).toBeTruthy()
+    const row = within(card).getByTestId('pulse-area-agent-labsdata')
+    expect(within(row).getByText('Labs data').closest('a')?.getAttribute('href')).toBe('/w/labs/agents/labsdata')
+    expect(within(row).getByText('142')).toBeTruthy()                    // the flagged week's runs, not this week's
+    expect(within(row).getByText('No learner aimed')).toBeTruthy()
+    expect(within(row).getByText(/Spike/)).toBeTruthy()
+    expect(within(within(card).getByTestId('pulse-area-tool-kb')).getByText('—')).toBeTruthy()
+  })
+
+  it('shows no busy areas to a member', async () => {
+    renderPage()
+    await screen.findByTestId('pulse-lens-org')
+    expect(screen.queryByTestId('pulse-areas')).toBeNull()
+  })
 })

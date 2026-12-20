@@ -13281,8 +13281,10 @@ export interface paths {
          *     shared agents, tasks done, runs that failed), **you** (the caller's own messages, finished runs and
          *     tasks), and — for a caller who runs the workspace (admin and above) — the **platform** (runs, failures,
          *     work no person started, the Brain learning loop, how much rests on one person) with per-agent and
-         *     per-person tables for the newest week that is over. The newest week is `partial`. Counted from the
-         *     analytics fact log, which retention does not purge, so a finished week never changes.
+         *     per-person tables for the newest week that is over, and the **busy areas**: agents, MCP tool families and
+         *     projects whose week was far above (or below) the four weeks before it, each with the learners aimed at it.
+         *     The newest week is `partial`. Counted from the analytics fact log, which retention does not purge, so a finished
+         *     week never changes.
          */
         readonly get: operations["workspace_pulse"];
         readonly put?: never;
@@ -49462,6 +49464,62 @@ export interface components {
             /** Mcp Resource */
             readonly mcp_resource: string;
         };
+        /** PulseAreaFlagOut */
+        readonly PulseAreaFlagOut: {
+            /**
+             * Week
+             * Format: date
+             */
+            readonly week: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "spike" | "growth" | "drop";
+            /** Value */
+            readonly value: number;
+            /** Baseline */
+            readonly baseline: number;
+        };
+        /** PulseAreaOut */
+        readonly PulseAreaOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "agent" | "tool" | "project";
+            /** Key */
+            readonly key: string;
+            /** Label */
+            readonly label: string;
+            /** Href */
+            readonly href: string;
+            /** Learners */
+            readonly learners: readonly string[] | null;
+            /** Work */
+            readonly work: readonly number[];
+            /** People */
+            readonly people: readonly number[];
+            /** Failed */
+            readonly failed: readonly number[];
+            /** Flags */
+            readonly flags: readonly components["schemas"]["PulseAreaFlagOut"][];
+        };
+        /** PulseAreasOut */
+        readonly PulseAreasOut: {
+            /** Baseline Weeks */
+            readonly baseline_weeks: number;
+            /** Spike Ratio */
+            readonly spike_ratio: number;
+            /** Min Change */
+            readonly min_change: number;
+            /** Min People */
+            readonly min_people: number;
+            /** Growth Weeks */
+            readonly growth_weeks: number;
+            /** Areas */
+            readonly areas: readonly components["schemas"]["PulseAreaOut"][];
+        };
         /** PulseLensOut */
         readonly PulseLensOut: {
             /**
@@ -49552,6 +49610,7 @@ export interface components {
             /** Lenses */
             readonly lenses: readonly components["schemas"]["PulseLensOut"][];
             readonly tables?: components["schemas"]["PulseTablesOut"] | null;
+            readonly areas?: components["schemas"]["PulseAreasOut"] | null;
             readonly scope: components["schemas"]["PulseScopeOut"];
         };
         /**
