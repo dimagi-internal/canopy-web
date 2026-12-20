@@ -148,6 +148,25 @@ def _no_key_yet(row: dict, agent, ms: dict, user, manages: bool, has_keyset: boo
     return row
 
 
+def may_make_first_key(agent, user) -> bool:
+    """May `user`'s browser make `agent`'s first vault key now, with no one else's copy: it has none
+    (kv 0) and some stored secret, `user` manages its vault, has a vault key with a recovery code (the
+    new key's way back, so no code is shown mid-touch) and every stored secret is sealed to them
+    (`_opens_every_secret`). What a connection share's passkey touch does on the side
+    (`apps/connections/sharing.py::vault_setup`), so a fleet charter reaches the agent's secrets."""
+    from apps.agents.credentials import vault_members, zk  # noqa: PLC0415 — agents imports harness
+    from apps.agents.models import AgentCredential  # noqa: PLC0415 — as above
+
+    if agent.zk_kv or not user.is_active:
+        return False
+    if not AgentCredential.objects.filter(agent=agent).exclude(value_zk="").exclude(account="delegated").exists():
+        return False
+    vault = vault_members.vault_for_agent(agent)
+    if vault is None or not vault_members.is_admin(vault_members.role_of(vault, user)) or not agent.is_admin(user):
+        return False
+    return zk.has_recovery_seal(user.pk) and user.pk in _opens_every_secret(agent)
+
+
 def _opens_every_secret(agent) -> set[int]:
     """The people every stored (non-delegated) secret of a kv-0 agent is sealed to: who can
     open all of them to make the vault key. Empty when one is not sealed at all."""

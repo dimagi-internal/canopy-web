@@ -16,8 +16,10 @@ never this list; what this module computes can only NARROW it:
   the person's own enrolled computers they listed in `my_computers`;
 - a machine admitted through an agent counts only while the owner's key or a
   person the statement lists in `endorsers` vouches for its exact key for that
-  agent (`_vouched`, contract §0.5): what is listed here is never something a box
-  would refuse;
+  agent (`_vouched`, contract §0.5), or a fleet charter the owner signed into the
+  statement (`charters`) names its exact ECDH key, is still live and is for the
+  agent's organisation (`statement_charters`): what is listed here is never
+  something a box would refuse;
 - plus the owner's member key, the one the envelope names (`owner_member`), and
   canopy-web's own key while the switch is on (`server_recipient`). That one is a `device`
   target with no `RunnerDeviceKey` and no runner: it is never a machine (`device_reasons`,
@@ -39,10 +41,11 @@ from apps.agents import access
 from apps.agents.credentials import accounts, vault_engine, zk, zk_endorse, zk_seal
 from apps.agents.models import Agent, AgentVaultEndorsement
 from apps.common import crypto_registry
-from apps.harness import device_keys
-from apps.harness.models import Runner, RunnerDeviceKey
+from apps.harness import canopy_release, device_keys, fleet_charters
+from apps.harness.models import FleetCharter, Runner, RunnerDeviceKey
 from apps.harness.routing import ServingFacts
 from apps.passkeys.models import UserVaultKeyset
+from apps.workspaces import services as wsvc
 
 from . import server_key, server_key_rsa, wire, wire_v3
 from .models import Connection, ConnectionGrant
@@ -306,6 +309,65 @@ def _vouched_v3(agent: Agent, trusted: set[str], facts: ServingFacts) -> set[str
     return out
 
 
+def charter_verifies(conn: Connection, c: dict) -> bool:
+    """Is `c` (a statement's charter, shape-checked) signed by the owner's own key, the one the
+    envelope names? The check a box makes (canopy `connections/trust.py::_chartered`)."""
+
+    if not conn.owner_key or not conn.owner_public_jwk or c.get("by_jkt") != conn.owner_key:
+        return False
+    try:
+        msg = fleet_charters.msg(tree_root=c["tree_root"], fleet_id=c["fleet_id"], ecdh_jkt=c["ecdh_jkt"],
+                                 aws_account=c["aws_account"], role_arn=c["role_arn"], owner=c["owner"],
+                                 issued_at=c["issued_at"])
+    except (KeyError, TypeError):
+        return False
+    return zk_endorse.verify_p1363(msg.encode(), c.get("sig"), conn.owner_public_jwk)
+
+
+def statement_charters(conn: Connection, statement: dict | None = None, *,
+                       live_only: bool = True) -> dict[str, set[str]]:
+    """`{ECDH thumbprint: {tree root, ...}}` of the fleet charters `statement` (default: the stored
+    one) carries that count: a v1 statement, signed by the owner's key (`charter_verifies`) and,
+    with `live_only`, still live on canopy-web (`fleet_charters.live`: not withdrawn, its fleet and
+    tree not retired, and the row's own fields the signed ones); without it, only not withdrawn
+    (`fleet_charters.withdrawn_sigs`), which is what a box is told and checks. A v3 statement
+    carries none (connections v3 cannot reach a KMS cloud box)."""
+
+    st = (conn.statement or {}) if statement is None else statement
+    rows = st.get("charters") if isinstance(st, dict) and not wire_v3.is_v3_statement(st) else None
+    if not rows or not isinstance(rows, list):
+        return {}
+    good = [c for c in rows if isinstance(c, dict) and charter_verifies(conn, c)]
+    if not good:
+        return {}
+    if live_only:
+        live = {(r.sig, r.ecdh_jkt, r.tree_root)
+                for r in fleet_charters.live(FleetCharter.objects.filter(sig__in=[c["sig"] for c in good]))}
+        good = [c for c in good if (c["sig"], c["ecdh_jkt"], c["tree_root"]) in live]
+    else:
+        ended: dict[str, set[str]] = {}
+        good = [c for c in good if c["sig"] not in ended.setdefault(
+            c["tree_root"], set(fleet_charters.withdrawn_sigs(c["tree_root"])))]
+    out: dict[str, set[str]] = {}
+    for c in good:
+        out.setdefault(c["ecdh_jkt"], set()).add(c["tree_root"])
+    return out
+
+
+def withdrawn_charter_sigs(conn: Connection) -> list[str]:
+    """The withdrawn signatures among the trees the stored statement's charters are for, as a box is
+    handed them (`withdrawn_charters`): it counts none of them."""
+
+    st = conn.statement or {}
+    rows = st.get("charters") if isinstance(st, dict) and isinstance(st.get("charters"), list) else []
+    roots = {c.get("tree_root") for c in rows if isinstance(c, dict) and c.get("tree_root")}
+    return sorted({s for root in roots for s in fleet_charters.withdrawn_sigs(root)})
+
+
+def _tree_roots(agents) -> dict[str, str]:
+    return wsvc.tree_roots({a.workspace_id for a in agents})
+
+
 def device_reasons(conn: Connection, statement: dict | None = None,
                    facts: ServingFacts | None = None) -> list[tuple[RunnerDeviceKey, Agent | None]]:
     """Each device `statement` (default: the stored one, through `grants_in_force`)
@@ -319,13 +381,17 @@ def device_reasons(conn: Connection, statement: dict | None = None,
     trusted = {conn.owner_key, *st.get("endorsers", [])} - {""}
     out: list[tuple[RunnerDeviceKey, Agent | None]] = []
     facts = facts or (device_keys.serving_facts(agents) if agents else None)
+    charters = statement_charters(conn, st) if agents and not v3 else {}
+    roots = _tree_roots(agents) if charters else {}
     for a in agents:
         if v3:
             vouched = _vouched_v3(a, trusted, facts)
             out += [(k, a) for k in _agent_devices(conn, a, facts) if v3_key(k)[0] in vouched]
         else:
             vouched = _vouched(conn, a, trusted, facts)
-            out += [(k, a) for k in _agent_devices(conn, a, facts) if k.ecdh_jkt in vouched]
+            root = roots.get(a.workspace_id, a.workspace_id)
+            out += [(k, a) for k in _agent_devices(conn, a, facts)
+                    if k.ecdh_jkt in vouched or root in charters.get(k.ecdh_jkt, ())]
     if conn.user_id is not None and st.get("my_computers"):
         out += [(k, None) for k in my_machines(conn.user, st["my_computers"], v3=v3)]
     return out
@@ -571,7 +637,10 @@ def unreachable(conn: Connection, *, pairs=None, facts: ServingFacts | None = No
     """The agents the stored statement lends `conn` to that no machine can receive it for
     (`{agent, reason}`, by slug), by the same rule as `device_reasons`. `reason`:
     `lapsed` (its grant is no longer in force), `no_machine` (nothing runs it that may
-    hold it), `unvouched` (something does, and nobody the statement names vouches for it).
+    hold it), `share_again` (a fleet the owner chartered for its organisation runs it, and the
+    owner signing that charter into the statement reaches it: `signable_charters`; only while
+    every machine it reaches now, and that one, reads a statement with charters), `unvouched`
+    (something does, and nobody the statement names vouches for it).
     Empty unless `active`. `pairs`: this connection's `device_reasons`, when already read."""
     if conn.state != Connection.ACTIVE:
         return []
@@ -585,13 +654,39 @@ def unreachable(conn: Connection, *, pairs=None, facts: ServingFacts | None = No
     in_force = {a.pk: a for a in grants_in_force(conn) if a.pk in missing}
     facts = facts or (device_keys.serving_facts(list(in_force.values())) if in_force else None)
     out = []
+    signable = signable_charters(conn, list(in_force.values()))
+    if signable and not all(canopy_release.reads_connection_charters(k.runner.health) for k, _ in pairs):
+        signable = {}  # a share carrying a charter would be refused (`charters_unreadable`)
     for slug, pk in Agent.objects.filter(pk__in=missing).order_by("slug").values_list("slug", "pk"):
         if pk not in in_force:
             out.append({"agent": slug, "reason": "lapsed"})
+            continue
+        machines = _agent_devices(conn, in_force[pk], facts)
+        if not machines:
+            out.append({"agent": slug, "reason": "no_machine"})
+        elif signable.get(pk, set()) & {k.ecdh_jkt for k in machines
+                                        if canopy_release.reads_connection_charters(k.runner.health)}:
+            out.append({"agent": slug, "reason": "share_again"})
         else:
-            out.append({"agent": slug,
-                        "reason": "unvouched" if _agent_devices(conn, in_force[pk], facts) else "no_machine"})
+            out.append({"agent": slug, "reason": "unvouched"})
     return out
+
+
+def signable_charters(conn: Connection, agents) -> dict[int, set[str]]:
+    """`{agent pk: {ECDH thumbprint}}`: the fleet keys the connection's owner has a live charter for,
+    signed with the key the envelope names, for the organisation the connection's app is in, each
+    agent of that organisation. Signing them into the statement ("Share again with your passkey")
+    would reach the agent with no machine step (a share carries only charters for that organisation:
+    `sharing._check_charters`). Empty for a v3 connection, which carries no charters."""
+
+    if not agents or not conn.owner_key or not str(conn.owner_user_id or "").isdecimal() or is_v3(conn):
+        return {}
+    roots = wsvc.tree_roots({a.workspace_id for a in agents} | {conn.app.workspace_id})
+    org = roots.get(conn.app.workspace_id, conn.app.workspace_id)
+    jkts = set(fleet_charters.live(FleetCharter.objects.filter(
+        signer_id=int(conn.owner_user_id), signer_jkt=conn.owner_key, tree_root=org))
+        .values_list("ecdh_jkt", flat=True))
+    return {a.pk: (set(jkts) if roots.get(a.workspace_id, a.workspace_id) == org else set()) for a in agents}
 
 
 def _revokers(jkts, *, up: bool = False) -> list[str]:
@@ -623,6 +718,8 @@ def _writer_provable(conn: Connection, sig: dict | None) -> bool:
         return False
     st = conn.statement or {}
     if target in st.get("my_computers", []) or target == st.get("canopy_web"):
+        return True
+    if target in statement_charters(conn, st, live_only=False):
         return True
     trusted = {conn.owner_key, *st.get("endorsers", [])} - {""}
     for e in as_signed(conn, zk_endorse.endorsements_of_device(statement_agent_pks(st), target)):
@@ -780,3 +877,18 @@ def prune(conn: Connection) -> list[str]:
     jkts = [t for kind, t in gone if kind == "device"]
     names = {t: k.runner.name for k in keys_named(jkts) for t in names_of(k)}
     return sorted({names.get(t, t) for t in jkts} | {f"person {t}" for kind, t in gone if kind == "member"})
+
+
+def charters_ended(sigs) -> list[str]:
+    """Fleet charters with signatures `sigs` ended (`fleet_charters.on_ended`): prune every active
+    connection whose statement carries one, so the fleet's machines lose their copies (`prune`
+    decrypts nothing) unless something else still admits them, and get no new one. A machine that
+    already read the token could have kept it, as with any removal; to retire that, disconnect and
+    connect again. Returns the ids pruned."""
+    sigs = set(sigs)
+    out = []
+    for conn in Connection.objects.filter(state=Connection.ACTIVE, statement__has_key="charters"):
+        carried = {c.get("sig") for c in (conn.statement or {}).get("charters") or [] if isinstance(c, dict)}
+        if carried & sigs and prune(conn):
+            out.append(str(conn.pk))
+    return out

@@ -25948,10 +25948,10 @@ export interface components {
             readonly agent: string;
             /**
              * Reason
-             * @description Why no machine can receive it for that agent. `unvouched`: machines run it, and nobody the statement names vouches for one yet (re-share, trusting who vouches). `no_machine`: nothing that may hold it runs the agent. `lapsed`: this grant is no longer in force.
+             * @description Why no machine can receive it for that agent. `unvouched`: machines run it, and nobody the statement names vouches for one yet (re-share, trusting who vouches). `share_again`: a fleet the owner approved for the agent's organisation runs it; sharing again with the passkey signs that approval into the statement, and no machine needs confirming. `no_machine`: nothing that may hold it runs the agent. `lapsed`: this grant is no longer in force.
              * @enum {string}
              */
-            readonly reason: "unvouched" | "no_machine" | "lapsed";
+            readonly reason: "unvouched" | "share_again" | "no_machine" | "lapsed";
         };
         /** WaitingOut */
         readonly WaitingOut: {
@@ -26423,6 +26423,52 @@ export interface components {
              * @default
              */
             readonly v3_why: string;
+            /**
+             * Reads Charters
+             * @description A machine whose canopy CLI reads a statement carrying fleet charters (`charters_min_cli` or later); true for the owner. A statement carries charters only when every machine it reaches does: an older one refuses it whole.
+             * @default false
+             */
+            readonly reads_charters: boolean;
+            /**
+             * Chartered
+             * @description An agent's machine a live fleet charter of the owner's covers, for that agent's organisation (one of `my_charters`): signing that charter into the statement reaches it with no one vouching for it.
+             * @default false
+             */
+            readonly chartered: boolean;
+        };
+        /**
+         * ShareCharterOut
+         * @description One of the signer's own live fleet charters for the connection's organisation, in the shape a
+         *     statement's `charters` holds it. The browser signs it in only after checking `sig` with its own key.
+         */
+        readonly ShareCharterOut: {
+            /** Tree Root */
+            readonly tree_root: string;
+            /** Fleet Id */
+            readonly fleet_id: string;
+            /**
+             * Ecdh Jkt
+             * @description The fleet's ECDH key thumbprint: the machines it covers.
+             */
+            readonly ecdh_jkt: string;
+            /** Aws Account */
+            readonly aws_account: string;
+            /** Role Arn */
+            readonly role_arn: string;
+            /** Owner */
+            readonly owner: string;
+            /** Issued At */
+            readonly issued_at: string;
+            /**
+             * By Jkt
+             * @description The signer's vault key thumbprint.
+             */
+            readonly by_jkt: string;
+            /**
+             * Sig
+             * @description The signer's ECDSA P-256 (P1363) signature over the charter message.
+             */
+            readonly sig: string;
         };
         /** ShareGrantOut */
         readonly ShareGrantOut: {
@@ -26690,6 +26736,22 @@ export interface components {
              * @default
              */
             readonly connections_v3_min_cli: string;
+            /**
+             * My Charters
+             * @description The signer's own live fleet charters for the organisation the connection's app is in, signed with the key the envelope names. A v1 statement may carry those covering a machine it reaches (`charters`), so the fleet's machines need no per-agent confirmation.
+             */
+            readonly my_charters?: readonly components["schemas"]["ShareCharterOut"][];
+            /**
+             * Charters Min Cli
+             * @description The first canopy CLI that reads a statement with `charters`, to name in what a machine needs.
+             * @default
+             */
+            readonly charters_min_cli: string;
+            /**
+             * Vault Setup
+             * @description Slugs of agents the connection is lent to (or may be) whose vault has no key yet and that the signer may set one up for (every stored secret is sealed to them). The share's passkey touch sets it up, so a fleet charter reaches the agent's own secrets too.
+             */
+            readonly vault_setup?: readonly string[];
         };
         /** ShareTeamOut */
         readonly ShareTeamOut: {
@@ -26941,6 +27003,11 @@ export interface components {
              */
             readonly recipients: readonly components["schemas"]["MaterialRecipientOut"][];
             readonly app: components["schemas"]["MaterialAppOut"];
+            /**
+             * Withdrawn Charters
+             * @description Present only when the statement carries `charters`: signatures of fleet charters withdrawn (or whose fleet or tree was retired) in the organisations they are for. A box counts none of them.
+             */
+            readonly withdrawn_charters?: readonly string[] | null;
             /** @description The live refresh lease, if any; null when none is held. */
             readonly lease?: components["schemas"]["MaterialLeaseOut"] | null;
             /**
@@ -52462,6 +52529,11 @@ export interface components {
              */
             readonly recipients: readonly components["schemas"]["MaterialRecipientOut"][];
             readonly app: components["schemas"]["MaterialAppOut"];
+            /**
+             * Withdrawn Charters
+             * @description Present only when the statement carries `charters`: signatures of fleet charters withdrawn (or whose fleet or tree was retired) in the organisations they are for. A box counts none of them.
+             */
+            readonly withdrawn_charters?: readonly string[] | null;
             /** @description The live refresh lease, if any; null when none is held. */
             readonly lease?: components["schemas"]["MaterialLeaseOut"] | null;
             /**

@@ -8,7 +8,7 @@ import { setGrantTools, setTeamTools, type ShareStateOut } from '@/api/connectio
 import { Section } from '@/components/objectPage/settingsLayout'
 import { SharedWithList, type SharedWithRow } from '@/components/sharing/SharedWithList'
 import { ShareWithPicker, type ShareRecipient } from '@/components/sharing/ShareWithPicker'
-import { CANT_USE, confirmPrompt, confirmWarning, type UnreachableReason } from '@/connections/reachWords'
+import { CANT_USE, confirmPrompt, confirmWarning, shareAgainPrompt, type UnreachableReason } from '@/connections/reachWords'
 import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
 import { fingerprint } from '@/vault/zk'
 import type { ConnectionShare } from './useConnectionShare'
@@ -120,7 +120,11 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
     else void share.remove('agent', bySlug.get(r.key) ?? r.key)
   }
   const reconnected = state.state === 'unshared' && !!state.statement
+  // Only machines no charter covers are asked about ("Confirm computers"); those a charter of the owner's covers,
+  // and agents' vaults with no key yet, need one more share (`share_again`, `vault_setup`).
   const unvouchedAgents = (state.unreachable ?? []).filter((u) => u.reason === 'unvouched')
+  const shareAgainAgents = (state.unreachable ?? []).filter((u) => u.reason === 'share_again')
+  const vaultSetup = state.vault_setup ?? []
   return (
     <Section
       id="connection-shares"
@@ -133,6 +137,12 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
             It was reconnected, so none of these can use it until you share it again.{' '}
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void share.apply()}>Share again</Button>
           </p>
+        )}
+        {!reconnected && (shareAgainAgents.length > 0 || vaultSetup.length > 0) && (
+          <div data-testid="share-again-prompt" className="flex flex-wrap items-center gap-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
+            <p>{shareAgainPrompt(shareAgainAgents.length, vaultSetup.length)}</p>
+            <Button size="sm" disabled={busy || share.unsafe} onClick={() => void share.apply()}>Share again with your passkey</Button>
+          </div>
         )}
         {share.confirming ? <ConfirmComputers share={share} />
           : unvouchedAgents.length > 0 && (

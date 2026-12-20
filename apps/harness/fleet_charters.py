@@ -27,6 +27,11 @@ place serving the tree) is retired. Keepers then stop granting on it (`withdrawn
 and every vault of the tree the fleet holds a copy of is marked for rotation
 (`Vault.keeper_rotate`): the next keeper pass gives it a fresh key without the fleet's
 machines and marks the charter revoked inside the record, so it cannot come back.
+
+A charter may also be signed into a connection's grant statement (`charters`,
+docs/architecture/vault-connections-sealing.md). Ending one tells whoever registered with
+`on_ended` (the connections app, which canopy-web's core never imports), which takes the
+fleet's machines out of every connection that carried it.
 """
 from __future__ import annotations
 
@@ -45,6 +50,23 @@ SIGNED_AGAIN = "signed again"
 
 #: How far a signed `issued_at` may be from now when it is stored (clock skew, a slow touch).
 ISSUED_SKEW = dt.timedelta(minutes=15)
+
+
+_ended_listeners: list = []
+
+
+def on_ended(fn) -> None:
+    """Call `fn(sigs)` with the signatures of charters that just ended (withdrawn, or their fleet
+    or tree retired). A later app registers itself; this module never imports it."""
+    if fn not in _ended_listeners:
+        _ended_listeners.append(fn)
+
+
+def _ended(sigs) -> None:
+    sigs = sorted({s for s in sigs if s})
+    if sigs:
+        for fn in list(_ended_listeners):
+            transaction.on_commit(lambda fn=fn: fn(sigs))
 
 
 class CharterRefused(ValueError):
@@ -182,6 +204,7 @@ def withdraw(c: FleetCharter, *, by=None, why: str = "") -> None:
             withdrawn_at=timezone.now(), withdrawn_by=by, withdrawn_why=why[:200])
         if n:
             rotate_away(c.tree_root, c.ecdh_jkt)
+            _ended([c.sig])
 
 
 def withdraw_all(*, fleet: RunnerFleet | None = None, tree: RunnerFleetTree | None = None, by=None,
@@ -190,9 +213,11 @@ def withdraw_all(*, fleet: RunnerFleet | None = None, tree: RunnerFleetTree | No
     qs = FleetCharter.objects.filter(withdrawn_at__isnull=True)
     qs = qs.filter(fleet=fleet) if fleet is not None else qs.filter(fleet_tree=tree)
     ending = set(qs.values_list("tree_root", "ecdh_jkt"))
+    sigs = list(qs.values_list("sig", flat=True))
     n = qs.update(withdrawn_at=timezone.now(), withdrawn_by=by, withdrawn_why=why[:200])
     for root, jkt in ending:
         rotate_away(root, jkt)
+    _ended(sigs)
     return n
 
 

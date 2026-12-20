@@ -3,6 +3,7 @@ import { getShareState, removeGrant, removeTeam, type ShareStateOut } from '@/ap
 import { ApiError } from '@/api/problem'
 import { changedEndorser, ShareRefused, trustFor, type OpenedAccount, type Trust } from '@/vault/connectionShare'
 import { nextShare, openOwned, putOwnerShare, unvouchedMachines, vouchForMachines, type ShareChange, type Signed, type Unvouched } from '@/vault/ownerShare'
+import { makeFirstKey } from '@/vault/agentKeyOps'
 import { pinPerson, type Endorser } from '@/vault/trust'
 import type { Unlocked } from '@/vault/userKey'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
@@ -165,10 +166,16 @@ export function useConnectionShare(id: string) {
           o = await open(s, got.key)
         }
       }
-      const fresh = await getShareState(s.id)
+      let fresh = await getShareState(s.id)
+      // The same touch makes the first vault key of each agent that has none and that this person
+      // may make it for (`vault_setup`), so a fleet charter reaches its secrets too. Best effort:
+      // the share is stored either way.
+      const failed = await setUpVaults(fresh, got.key)
+      if (fresh.vault_setup?.length) fresh = await getShareState(s.id)
       setState(fresh)
       await open(fresh, got.key)
-      setNotice('')
+      setNotice(failed.length ? `Shared. ${failed.join(', ')}’s vault could not be set up here: open the agent’s `
+        + 'vault settings to set it up.' : '')
       return true
     } catch (e) {
       if (e instanceof ShareRefused && RELOCKS.has(e.code)) {
@@ -179,6 +186,20 @@ export function useConnectionShare(id: string) {
       else setError(e instanceof Error ? e.message : 'Could not share this connection.')
       return false
     }
+  }
+
+  /** Make the first vault key of each of `state.vault_setup`, with the key this share unlocked. The
+   *  slugs it could not set up. */
+  async function setUpVaults(state: ShareStateOut, key: Unlocked): Promise<string[]> {
+    const failed: string[] = []
+    for (const slug of state.vault_setup ?? []) {
+      try {
+        await makeFirstKey(slug, () => Promise.resolve(key))
+      } catch {
+        failed.push(slug)
+      }
+    }
+    return failed
   }
 
   /** Share `change`. An add that leaves an agent it added unable to use it (nobody vouched for the machines it runs

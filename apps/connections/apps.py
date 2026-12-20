@@ -31,3 +31,10 @@ class ConnectionsConfig(AppConfig):
         from apps.agents.credentials import login_test_key  # noqa: PLC0415 - same
 
         login_test_key.on_disable(services.disconnect_owned_by)
+
+        # An ended fleet charter takes its fleet's machines out of every connection that carried it.
+        from apps.harness import fleet_charters  # noqa: PLC0415 - same
+
+        from . import recipients  # noqa: PLC0415 - same
+
+        fleet_charters.on_ended(recipients.charters_ended)
