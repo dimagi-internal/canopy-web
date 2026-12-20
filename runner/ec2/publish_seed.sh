@@ -46,7 +46,7 @@ put_secret "$SEED_SECRET" "$SEED_DIR/manifest.json" "cloud_runner.py seed manife
 # set in Secrets Manager is exactly what the manifest names. By name, the next ones
 # up, not ListSecrets: that action cannot be scoped, and the deploy role may touch the
 # seed's names only (deploy/aws/deploy_roles.py `PublishRunnerSeedOnly`).
-for (( i = PARTS; i < PARTS + 16; i++ )); do
+for (( i = PARTS; i < PARTS + 64; i++ )); do
   old="${SEED_PART_PREFIX}$i"
   "${AWS[@]}" secretsmanager describe-secret --secret-id "$old" >/dev/null 2>&1 || break
   echo "   removing stale $old"
