@@ -268,8 +268,8 @@ def test_consolidation_proposes_a_duplicate_and_accepting_merges_it(w):
     new = _finding(w, title="Two canopy PRs merging collide on version bumps", key="b")
     _finding(w, title="Runner credentials expire overnight", key="c")
     kp.sync()
-    assert consolidate.run() == {"merge": 1, "contradiction": 0}
-    assert consolidate.run() == {"merge": 0, "contradiction": 0}       # once
+    assert consolidate.run() == {"merge": 1, "contradiction": 0, "withdrawn": 0}
+    assert consolidate.run() == {"merge": 0, "contradiction": 0, "withdrawn": 0}       # once
     prop = KnowledgeProposal.objects.get()
     assert TITLE not in str(prop.reason) and prop.reason["what"] == "same_problem"
     listed = _client(w["pat"]).get("/api/w/dimagi/brain/knowledge/proposals").json()["proposals"]
@@ -287,13 +287,28 @@ def test_consolidation_proposes_a_duplicate_and_accepting_merges_it(w):
     assert again.status_code in (404, 409)
 
 
+def _cites(out, began):
+    from apps.brain.models import BrainSource, OutputLineage
+    from apps.canopy_sessions.models import Session
+
+    sess = Session.objects.create(workspace=out.workspace, title="s")
+    Session.objects.filter(pk=sess.pk).update(created_at=began)
+    src = BrainSource.objects.create(ref=str(sess.pk), session=sess, workspace=out.workspace)
+    OutputLineage.objects.create(output_id=str(out.pk), source=src)
+
+
 def test_a_fix_that_did_not_hold_is_a_contradiction_to_decide(w):
     from apps.brain.knowledge import consolidate
     from apps.brain.models import KnowledgeProposal
 
     fixed_at = timezone.now() - dt.timedelta(days=5)
     root = _finding(w, key="a", status="done", status_at=fixed_at)
-    _finding(w, key="b", title="It came back", recurs_of=root)
+    before = _finding(w, key="b", title="Seen in a session that began before the fix", recurs_of=root)
+    _cites(before, fixed_at - dt.timedelta(hours=3))
+    kp.sync()
+    assert consolidate.run()["contradiction"] == 0                      # its last sighting, not its return
+    again = _finding(w, key="c", title="It came back", recurs_of=root)
+    _cites(again, fixed_at + dt.timedelta(days=2))
     kp.sync()
     assert consolidate.run()["contradiction"] == 1
     prop = KnowledgeProposal.objects.get(kind="contradiction")
