@@ -36,6 +36,8 @@ from . import api as session_api
 from .models import Session
 from .schemas import (
     DryRunIn,
+    HandbackIn,
+    HandbackOut,
     LineageStatsOut,
     OwnershipIn,
     ReportBackIn,
@@ -116,6 +118,32 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     return {"status": "sent", "message": "Reported back: the conversation this came from has the outcome.",
             "session_id": child.pk, "parent_session_id": child.parent_session_id,
             "turn_id": report.pk if report is not None else None}
+
+
+@router.post("/lineage/handback", response={200: HandbackOut, **declared_refusals(422)},
+             summary="Say what you are handing back: a question, or finished work")
+@gate("session-acl", "agent-login", kind="conversation")  # write; or the agent's own live turn
+def set_handback(request: HttpRequest, payload: HandbackIn):
+    """Call this as you END a turn that hands the conversation back to its person, to say
+    which kind of handback it is: `asks` — you need an answer or a decision before you can
+    go on; `finished` — the work is done and you need nothing (they glance and close).
+
+    It is how canopy tells "your move: it asks" from "your move: finished" on /ide, the
+    supervisor feed and the phone, without guessing from your prose — so say `asks`
+    whenever your last message holds a question, even alongside a report. Unsaid, the
+    session reads plain "your move", which is safe. It counts only for this turn: the next
+    turn in the session makes it unknown again until you say it again.
+
+    Name your session with your `turn_id` (the caller envelope's) — your agent's own login
+    may do that for a turn it is running — or with `session_id` if you may write in it.
+    `kind: ""` clears it.
+    """
+    session = access.own_turn_session(request.user, payload.turn_id) if payload.turn_id else None
+    if session is None:
+        session = _session_by(request, turn_id=payload.turn_id, session_id=payload.session_id)
+    now = timezone.now() if payload.kind else None
+    Session.objects.filter(pk=session.pk).update(handback=payload.kind, handback_at=now)
+    return {"session_id": session.pk, "handback": payload.kind, "handback_at": now}
 
 
 @router.post("/{session_id}/ownership", response={200: SessionOut, **declared_refusals(422)},

@@ -79,7 +79,9 @@ def test_one_question_of_the_first_turn_answers_as_the_legs_do(world):
 def test_the_open_list_asks_the_first_turn_once(world):
     """Asked leg by leg, `state=active` carried 18 subqueries (each first-turn leg its own,
     ordered and limited again) and the list compiled all of it once per organisation per read;
-    asked once, it carries 6: the first turn, inside it the agent-login check and the idle
-    check, the in-flight check, and the transfer and cloud-holder checks."""
+    asked once, it carries 7: the first turn, inside it the agent-login check, the idle
+    check and the person-since check (a run that started on its own and a person has since
+    written in stays open like their conversation), the in-flight check, and the transfer
+    and cloud-holder checks."""
     sql = str(staleness.active(Session.objects.all()).query)
-    assert sql.count("SELECT") - 1 <= 6, sql
+    assert sql.count("SELECT") - 1 <= 7, sql

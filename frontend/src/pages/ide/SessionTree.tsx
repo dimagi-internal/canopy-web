@@ -25,7 +25,9 @@ import {
   type IdeState,
 } from './ideTree'
 
-export const STATE_LABEL: Record<IdeState, string> = { running: 'running', input: 'input', held: 'held', idle: 'idle' }
+export const STATE_LABEL: Record<IdeState, string> = { working: 'working', yours: 'your move', stuck: 'stuck', done: 'done' }
+
+const STATE_TONE = { working: 'running', yours: 'asking', stuck: 'held', done: 'idle' } as const
 
 export const sessionLabel = (s: ChatSession) => sessionTitle(s)
 
@@ -39,7 +41,7 @@ function dragReference(e: DragEvent<HTMLAnchorElement>, s: ChatSession) {
 }
 
 export function StateDot({ state, testId }: { state: IdeState; testId?: string }) {
-  return <SharedStateDot tone={state === 'input' ? 'asking' : state} testId={testId} />
+  return <SharedStateDot tone={STATE_TONE[state]} testId={testId} />
 }
 
 function ModeTag({ mode }: { mode: IdeMode }) {
@@ -146,22 +148,22 @@ export function IdeTree({
               <span className="truncate">{folder.key || 'No project'}</span>
               {folder.isAgent && <span className="font-normal text-muted-foreground">agent</span>}
               <span className="ml-auto flex shrink-0 items-center gap-2 font-normal text-[11px] text-muted-foreground">
-                {folder.counts.running > 0 && (
-                  <span className="flex items-center gap-1" title="running">
-                    <StateDot state="running" />
-                    {folder.counts.running}
+                {folder.counts.yours > 0 && (
+                  <span className="flex items-center gap-1" title="your move">
+                    <StateDot state="yours" />
+                    {folder.counts.yours}
                   </span>
                 )}
-                {folder.counts.input > 0 && (
-                  <span className="flex items-center gap-1" title="waiting for input">
-                    <StateDot state="input" />
-                    {folder.counts.input}
+                {folder.counts.stuck > 0 && (
+                  <span className="flex items-center gap-1" title="stuck: work is owed and nothing is moving">
+                    <StateDot state="stuck" />
+                    {folder.counts.stuck}
                   </span>
                 )}
-                {folder.counts.held > 0 && (
-                  <span className="flex items-center gap-1" title="waiting for a runner to take it or come back">
-                    <StateDot state="held" />
-                    {folder.counts.held}
+                {folder.counts.working > 0 && (
+                  <span className="flex items-center gap-1" title="working">
+                    <StateDot state="working" />
+                    {folder.counts.working}
                   </span>
                 )}
                 <span title="sessions shown">{folder.sessions.length}</span>
@@ -233,8 +235,11 @@ export function IdeTree({
                     ]
                       .filter(Boolean)
                       .join('\n')}
+                    data-unseen={display.unseen || undefined}
                     className={clsx(
                       'grid grid-cols-[8px_minmax(0,1fr)_auto_auto_minmax(2.25rem,auto)] items-center gap-2 py-1 pr-2',
+                      // Mail-style: something new since you last opened it.
+                      display.unseen && 'font-semibold',
                       s.id === id ? 'bg-primary/10 text-foreground' : 'text-foreground-secondary hover:bg-muted',
                       (s.status === 'archived' || deleting || moving) && 'opacity-60',
                       menuSessionId === s.id && 'ring-1 ring-inset ring-primary/50',
@@ -257,6 +262,21 @@ export function IdeTree({
                       <span className="flex min-w-0 items-center gap-1">
                         {s.sensitive && <PrivateMark />}
                         <span className="truncate">{deleting ? `Deleting… ${title}` : moving ? `Transferring… ${title}` : title}</span>
+                        {(st === 'stuck' || (st === 'yours' && display.label !== 'your move')) && (
+                          <span
+                            className={clsx(
+                              'shrink-0 text-[11px] font-normal',
+                              st === 'stuck' ? 'text-destructive' : 'text-muted-foreground',
+                            )}
+                            data-testid={`ide-why-${s.id}`}
+                          >
+                            {st === 'stuck'
+                              ? display.why || 'stuck'
+                              : display.label === 'waiting on you'
+                                ? 'needs an answer'
+                                : display.label.replace('your move · ', '')}
+                          </span>
+                        )}
                       </span>
                     )}
                     <span

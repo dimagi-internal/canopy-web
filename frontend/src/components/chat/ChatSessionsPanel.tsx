@@ -103,7 +103,8 @@ const listKey = (archived: boolean, workspace?: string, agent?: string) =>
  *  With a workspace, only that workspace's sessions (and those below it); with
  *  an agent, only that agent's (`?agent=<slug>`). */
 function readList(archived: boolean, workspace?: string, agent?: string): Promise<ChatSession[]> {
-  return listSessions(listState(archived), { workspace, agent: agent || undefined }).then((rows) => {
+  // `reply`: the read that carries whose move each row is (`attention`), as /ide and the feed read it.
+  return listSessions(listState(archived), { workspace, agent: agent || undefined, reply: true }).then((rows) => {
     listedBefore.set(listKey(archived, workspace, agent), rows)
     rememberListed(rows)
     return rows
@@ -531,7 +532,9 @@ export function ChatSessionsPanel({
             const label = sessionTargetLabel(agentName(s.agent_slug), s.project ?? '')
             const header = projectHeader(rows, i, sort)
             const display = sessionDisplay(s)
-            const parked = display.tone === 'held'
+            // Behind a paused/offline runner (greyed): a session stuck for another reason
+            // (a failed turn, a message nobody took) needs you, so it is not.
+            const parked = display.tone === 'held' && (display.move === null || display.why.startsWith('runner '))
             const intent = closeIntent(s)
             const closeFailed = closeFailure(s)
             return (
@@ -556,7 +559,7 @@ export function ChatSessionsPanel({
                         few letters, and the meta line ran over itself. */}
                     <div className="min-w-0">
                       <div
-                        className="line-clamp-2 break-words text-sm font-medium text-foreground sm:line-clamp-1"
+                        className={`line-clamp-2 break-words text-sm text-foreground sm:line-clamp-1 ${display.unseen ? 'font-semibold' : 'font-medium'}`}
                         title={s.sensitive ? undefined : s.title?.trim() || undefined}
                       >
                         <SessionTitle s={s} />

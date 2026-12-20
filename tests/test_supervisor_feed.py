@@ -109,19 +109,15 @@ def test_a_paused_runner_parks_it_and_nobody_is_pushed(fleet, monkeypatch):
     assert _pushed_to(monkeypatch, session) == []
 
 
-def test_an_agents_own_auto_run_is_held_and_nobody_is_pushed(fleet, monkeypatch):
+def test_an_agents_own_auto_run_is_not_held_for_being_auto(fleet, monkeypatch):
+    """Auto vs manual is provenance, not a status: a dialog in an auto run is the
+    person's move and reaches them like any other."""
     session = _blocked_session(fleet, on="jj")
     monkeypatch.setattr(feed, "driving_turn", lambda s: ("auto", "canopy_scheduler", False))
-    assert _pushed_to(monkeypatch, session) == []
     assert feed.ran_on_its_own(session)
-    assert feed.held(fleet["jj"], session, auto=True) == feed.AUTO
-    # A chat you are having stays yours even when its turn ran auto.
-    monkeypatch.setattr(feed, "driving_turn", lambda s: ("auto", "canopy_web_chat", False))
-    assert not feed.ran_on_its_own(session)
-    assert feed.held(fleet["jj"], session, auto=False) == ""
-    # ...unless an agent started it: then it ran on its own whatever the channel.
-    monkeypatch.setattr(feed, "driving_turn", lambda s: ("auto", "canopy_web_chat", True))
-    assert feed.ran_on_its_own(session)
+    assert feed.held(fleet["jj"], session) == ""
+    assert _feed_status(fleet["jj"], session) == feed.WAITING
+    assert _pushed_to(monkeypatch, session) == ["jj"]
 
 
 def test_a_slack_thread_is_a_persons_conversation_not_an_auto_run(fleet, monkeypatch):
@@ -201,15 +197,17 @@ def _pause(runner):
 
 
 def test_an_idle_session_on_a_paused_runner_is_not_parked(fleet):
+    """Nothing is held up behind the pause, so it is not stuck: the agent handed back,
+    so it is the person's move like anywhere else — /ide and the feed agree on that."""
     _pause(fleet["runners"]["jj"])
     session = _idle_finished_session(fleet, on="jj")
-    assert _feed_status(fleet["jj"], session) == ""
+    assert _feed_status(fleet["jj"], session) == feed.WAITING
 
 
 def test_an_idle_session_on_an_offline_runner_is_not_parked(fleet):
     Runner.objects.filter(pk=fleet["runners"]["jj"].pk).update(status=Runner.DISCONNECTED)
     session = _idle_finished_session(fleet, on="jj")
-    assert _feed_status(fleet["jj"], session) == ""
+    assert _feed_status(fleet["jj"], session) == feed.WAITING
 
 
 def test_the_same_idle_session_on_a_live_runner_is_on_the_feed(fleet):
@@ -236,7 +234,8 @@ def test_a_finished_turn_is_not_evidence(fleet):
     session = _idle_finished_session(fleet, on="jj")
     Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
                         idempotency_key="d1", status=Turn.DONE)
-    assert _feed_status(fleet["jj"], session) == ""
+    # Not stuck behind the pause (nothing is held up there): just the person's move.
+    assert _feed_status(fleet["jj"], session) == feed.WAITING
 
 
 def test_the_runner_list_counts_open_sessions(fleet):

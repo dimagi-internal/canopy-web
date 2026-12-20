@@ -572,6 +572,22 @@ class SessionRunnerFleetOut(Schema):
     tree: str
 
 
+class SessionAttentionOut(Schema):
+    """Whose move a session is, for one person (canopy_sessions.feed.attention)."""
+    #: working | yours | stuck | done.
+    move: str
+    #: Why, in a few words, when it says more than the move: "runner paused", "last turn
+    #: failed", "your message was never picked up", "ran on its own", …; "" otherwise.
+    why: str = ""
+    #: On `yours`: `asks` (needs an answer or decision) | `finished` (reports work done) | ""
+    #: (unknown — never guessed as finished).
+    qualifier: str = ""
+    #: `yours` because a dialog holds the agent (a permission prompt, a question).
+    blocking: bool = False
+    #: The agent has said something since the caller last opened it.
+    unseen: bool = False
+
+
 class SessionOut(Schema):
     # Set once its person deleted this session's words: the row stays and takes no more.
     content_deleted_at: dt.datetime | None = None
@@ -727,14 +743,18 @@ class SessionOut(Schema):
     # skips record-session so nothing resumes into it), so such a session has no
     # `runner_name`: a list reads this instead of printing a placeholder.
     turn_runner_name: str | None = None
-    # Is this session on the CALLER's supervisor feed — feed-only (`?reply=true`).
-    # "waiting" = it is; "not_yours" / "parked" / "auto" = waiting, but held back
-    # (someone else's runner, a paused/offline runner, an agent's own run); "" =
-    # not waiting on anybody. "parked" needs EVIDENCE: a dialog (`waiting_on_you`)
-    # or a turn queued/in flight that the box cannot take — an idle session on a
-    # paused runner is "", not parked. The same rule decides who is pushed about a session
-    # (canopy_sessions.feed), so the feed and the phone cannot disagree.
+    # Is this session on the CALLER's supervisor feed — `?reply=true` reads only, read off
+    # `attention` (canopy_sessions.feed.on_feed). "waiting" = it is (its move is `yours` or
+    # `stuck`); "parked" = it is `stuck` behind its paused/offline runner (the feed groups
+    # those by runner); "not_yours" = it would be, but the caller may not act in it
+    # (someone else's runner or conversation); "" = neither yours nor stuck.
     feed_status: str = ""
+    # Whose move it is, for the caller — `?reply=true` reads only (null otherwise). The ONE
+    # status /ide, the session panel, the feed and every push read (canopy_sessions.feed).
+    attention: SessionAttentionOut | None = None
+    # What the agent said when it last handed back (`asks` | `finished` | ""): the raw
+    # signal `attention.qualifier` reads, which counts only for the turn it was set in.
+    handback: str = ""
     # What this conversation's host requires of the runner it runs on (e.g.
     # `sensitive_data`), so placement offers only runners whose `flags` include every one.
     # A malformed stored value comes back as an entry no runner can declare.
@@ -1717,6 +1737,22 @@ class ReportBackIn(Schema):
     #: An agent's own live turn in the child session (the caller envelope's `turn_id`). Tried first.
     turn_id: str = ""
     session_id: str = ""
+
+
+class HandbackIn(Schema):
+    """What the agent says as it hands the conversation back to its person."""
+    #: `asks` — it needs an answer or a decision before it can go on; `finished` — it
+    #: reports the work done and needs nothing (glance and close). "" clears it.
+    kind: Literal["asks", "finished", ""]
+    #: An agent's own live turn in the session (the caller envelope's `turn_id`). Tried first.
+    turn_id: str = ""
+    session_id: str = ""
+
+
+class HandbackOut(Schema):
+    session_id: uuid.UUID
+    handback: str
+    handback_at: dt.datetime | None = None
 
 
 class ReportBackOut(Schema):

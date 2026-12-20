@@ -50,7 +50,9 @@ SESSION_LIVE_WINDOW = dt.timedelta(minutes=3)
 # whether the session is done. A session it holds stays open until it is closed or
 # archived or its runner is retired, with three exceptions that retire it once
 # nothing on it is in flight and no dialog is up:
-#   * it ran on its own (`ran_on_its_own`): nobody is waiting on it;
+#   * it ran on its own (`ran_on_its_own`): nobody is waiting on it — unless a person
+#     has written in it within CLOUD_CHAT_IDLE (`person_turn_q`): its first turn says
+#     how it started, not who is in it now;
 #   * it is a person's conversation (a web chat, a Slack thread, mail a member
 #     sent: `person_mail_q`, or an agent's work for a person: `for_a_person_q`)
 #     started in auto mode, and no turn on it was created or
@@ -116,13 +118,25 @@ def driving_turns_of(session):
     return Turn.objects.filter(_driving_q(session.pk, session.agent_id, key))
 
 
+def person_turn_q() -> Q:
+    """For a Turn queryset: a turn a PERSON asked for themselves — a chat message, mail a
+    member sent, an API call on their own login. Not a schedule's, not an agent's own (or
+    its login's: a join, not `started_by_agent_q`'s subquery, so `state=active` pays no
+    extra subquery for it), not a contact's, and not a report-back a child relayed into
+    the conversation (that is the child talking, not the person)."""
+    Turn = apps.get_model("harness", "Turn")
+    return (Q(initiator_kind="user") & Q(initiator_user__agent_identity__isnull=True)
+            & ~Q(origin=Turn.ORIGIN_CANOPY_SCHEDULER) & ~Q(initiator_via__startswith="report_back"))
+
+
 def ran_on_its_own(*, mode: str | None, origin: str | None, slack_thread: bool,
                    started_by_agent: bool) -> bool:
     """Nobody is waiting on this session: its first claimed turn ran in `auto` mode,
     and it is not a person's conversation (a web chat or a Slack thread) — or an
     agent started it, whatever channel it came in on. `ran_on_its_own_q` is the
-    same rule in SQL; the supervisor feed holds such a session back (`feed.AUTO`)
-    and the cloud runner's sessions retire on it (`unseen_q`)."""
+    same rule in SQL. Provenance, not a status: the cloud runner's sessions retire on it
+    (`unseen_q`) and housekeeping settles on it, but whose move a session is
+    (`feed.attention`) never reads it."""
     Turn = apps.get_model("harness", "Turn")
     if mode != "auto":
         return False
@@ -273,13 +287,15 @@ def cloud_finished_by_first_turn(idle_cutoff) -> Q:
     own = ~(web_chat | slack_thread) | by_agent
     ran_on_its_own = own & ~person_mail & ~for_a_person
     conversation = web_chat | slack_thread | person_mail | for_a_person
-    recent = Turn.objects.filter(
-        _driving_q(OuterRef(OuterRef("pk")), OuterRef(OuterRef("agent")),
-                   OuterRef(OuterRef("runner_binding__session_key"))),
-        Q(created_at__gte=idle_cutoff) | Q(finished_at__gte=idle_cutoff))
+    driven = _driving_q(OuterRef(OuterRef("pk")), OuterRef(OuterRef("agent")),
+                        OuterRef(OuterRef("runner_binding__session_key")))
+    recent = Turn.objects.filter(driven, Q(created_at__gte=idle_cutoff) | Q(finished_at__gte=idle_cutoff))
+    # It started on its own, but a person has written in it since: theirs now, so it is
+    # retired like their conversation (`person_turn_q` within CLOUD_CHAT_IDLE).
+    person_since = Turn.objects.filter(driven, person_turn_q(), created_at__gte=idle_cutoff)
     finished = Case(
         When(~Q(turn_mode="auto"), then=Value(False)),
-        When(ran_on_its_own, then=Value(True)),
+        When(ran_on_its_own, then=~Exists(person_since)),
         When(conversation, then=~Exists(recent)),
         default=Value(False), output_field=BooleanField())
     first = driving_turns().exclude(turn_mode="").order_by("created_at").annotate(_finished=finished)
@@ -326,6 +342,9 @@ def _predicates(*, legs: bool = False) -> _Predicates:
     )
     slack_thread = Q(metadata__has_key="slack_thread")
     cloud_finished = cloud_finished_by_first_turn(idle_cutoff) & ~Q(in_flight) & no_dialog
+    # A person has written in it within CLOUD_CHAT_IDLE (what keeps a run that started on
+    # its own open, inside `cloud_finished_by_first_turn`; `open_reason` names it).
+    p.person_joined = Q(Exists(driving_turns().filter(person_turn_q(), created_at__gte=idle_cutoff)))
     cloud_done = cloud_gone | cloud_finished
 
     if legs:
@@ -348,7 +367,7 @@ def _predicates(*, legs: bool = False) -> _Predicates:
         chat_idle = auto & conversation & ~Q(Exists(recent))
         p.first_mode, p.first_origin = first("turn_mode"), first("origin")
         p.person_mail, p.for_a_person = person_mail, for_a_person
-        p.cloud_finished_by_legs = ran_on_its_own | chat_idle
+        p.cloud_finished_by_legs = (ran_on_its_own & ~p.person_joined) | chat_idle
 
     runner_quiet = Q(origin="runner") & ~unobserved & quiet
     cloud_retired = unobserved & cloud_done
@@ -385,6 +404,8 @@ OPEN_REASONS = (
     "manual_turn",        # cloud: its first claimed turn ran in manual mode
     "person_started",     # cloud: a person's chat, Slack thread, member's mail or work for a person; a turn
                           # within CLOUD_CHAT_IDLE
+    "person_joined",      # cloud: it started on its own, a person has written in it since, and a turn
+                          # on it is within CLOUD_CHAT_IDLE
     "no_turn_found",      # cloud: no claimed turn drives it, so nothing can finish it
     "unbound",            # a web chat no runner has picked up yet
     "unobservable",       # held by a box that has never sent a session report
@@ -415,6 +436,7 @@ def open_reason():
         When(cloud & (Q(Exact(p.first_origin, Turn.ORIGIN_CANOPY_WEB_CHAT)) | p.slack_thread
                       | p.person_mail | p.for_a_person),
              then=Value("person_started")),
+        When(cloud & p.person_joined, then=Value("person_joined")),
         When(cloud & Q(Exact(p.first_mode, "")), then=Value("no_turn_found")),
         When(~runner & ~bound, then=Value("unbound")),
         When(~runner & bound & ~reporting & ~p.unobserved, then=Value("unobservable")),

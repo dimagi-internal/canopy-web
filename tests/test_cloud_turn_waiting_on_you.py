@@ -99,13 +99,35 @@ def test_it_leaves_the_feed_once_someone_replies(world):
     session, _turn = _email_turn_finished(agent, cloud, mode="manual")
     Message.objects.create(session=session, turn_index=3, role=Message.USER,
                            plaintext="Send it", content={}, typed=True)
-    assert _row(jj, session)["feed_status"] == ""
+    Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                        idempotency_key="reply-1", status=Turn.QUEUED)
+    row = _row(jj, session)
+    assert row["feed_status"] == ""
+    assert row["attention"]["move"] == feed.WORKING
 
 
-def test_an_auto_cloud_turn_is_never_on_the_feed(world):
+def test_a_reply_nothing_picked_up_is_stuck_not_off_the_feed(world):
+    """The person spoke last and no turn took it: work is owed and nothing moves."""
     jj, agent, cloud = world
+    session, _turn = _email_turn_finished(agent, cloud, mode="manual")
+    Message.objects.create(session=session, turn_index=3, role=Message.USER,
+                           plaintext="Send it", content={}, typed=True)
+    row = _row(jj, session)
+    assert row["attention"]["move"] == feed.STUCK
+    assert row["attention"]["why"] == "your message was never picked up"
+    assert row["feed_status"] == feed.WAITING
+
+
+def test_an_auto_cloud_turn_that_settled_is_done_and_pushes_nobody(world, settings):
+    """An unattended auto run that finished is settled (archived) on its turn's commit, so
+    it is `done` — off the feed — and the "is done" push that drains later finds it so."""
+    jj, agent, cloud = world
+    settings.SESSION_SETTLE_ENABLED = True
     session, turn = _email_turn_finished(agent, cloud, mode="auto", said="Replied to Ali.")
-    # Done and nobody waiting, so it is off the active list too.
-    assert _row(jj, session) is None
-    assert _row(jj, session, state="archived")["feed_status"] == feed.AUTO
-    assert push_services._finish_audience(turn) is None
+    from apps.canopy_sessions import housekeeping
+    housekeeping.settle(dry_run=False, session_ids=[session.pk])
+    session.refresh_from_db()
+    row = _row(jj, session, state="all")
+    assert row["attention"]["move"] == feed.DONE
+    assert row["feed_status"] == ""
+    assert push_services._worth_a_push(session, jj) is False

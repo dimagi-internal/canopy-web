@@ -234,15 +234,18 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
     sees_whose = whose_machine.sees_whose(viewer, session.workspace_id, runner)
     # The supervisor feed's verdict for THIS caller — the one rule, which the
     # pushes ask too (canopy_sessions.feed). Only when the feed asked (`reply`).
-    feed_status = (
-        feed.status(
-            viewer, session, waiting_on_you=waiting_on_you, agent_spoke_last=agent_spoke_last,
-            running=running, auto=feed.ran_on_its_own(session),
-            turn_open=session_state.turn_open(session),
-        )
-        if reply and viewer is not None
-        else ""
+    # Whose move it is, for THIS caller (`feed.attention`) — the one verdict /ide, the
+    # session panel, the supervisor feed and the pushes all read. Only on a list read with
+    # `reply`: it needs who spoke last, which is what that read loads.
+    attention = (
+        feed.attention(feed.facts_of(
+            session, binding, waiting_on_you=waiting_on_you, agent_spoke_last=agent_spoke_last,
+            in_flight=in_flight, engine_running=running and not in_flight,
+        ))
+        if reply
+        else None
     )
+    feed_status = feed.on_feed(viewer, session, attention) if attention and viewer is not None else ""
     # The name a human recognises for a runner-bound session is the emdash
     # task (what they see in emdash), not a thread_key hash a fallback title
     # may have captured. Web chats keep their own title. Web-origin sessions
@@ -356,6 +359,8 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         "turn_origin": turn_origin,
         "turn_runner_name": getattr(session, "_turn_runner_name", None) or None,
         "feed_status": feed_status,
+        "attention": attention,
+        "handback": session.handback,
         "prompt_blocked": bool(getattr(session, "_prompt_blocked", False)),
         "created_by": session.created_by.email if session.created_by_id else None,
         "provenance": provenance.public(session.provenance),

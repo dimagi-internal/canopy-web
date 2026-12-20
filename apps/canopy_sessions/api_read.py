@@ -37,7 +37,7 @@ from . import (
     transcript_ingest,
     transcript_read,
 )
-from . import join_requests
+from . import join_requests, seen
 from .schemas import (
     AskedSessionPageOut,
     SlashCommandOut,
@@ -190,7 +190,7 @@ def _rows_out(rows, viewer, *, reply: bool) -> list[dict]:
     if reply:
         # The feed's verdict asks, per row, whether you may act in it: read once here.
         rows = mark_writable(rows, viewer)
-    rows = transcript_read.prime_page(rows, reply=reply)
+    rows = transcript_read.prime_page(rows, reply=reply, viewer=viewer)
     return [session_out(s, reply=reply, viewer=viewer) for s in mark_transferable(rows, viewer)]
 
 
@@ -370,6 +370,9 @@ def _session_detail(request: HttpRequest, session_id: uuid.UUID, *, full: bool, 
     except Http404:
         session = _session_by_key_or_404(request, session_id, brain=True)
     session._brain_only = brain_only = is_brain_only(session, request.user)
+    # Opening it is seeing it: the list's `attention.unseen` reads this (`feed.unseen`).
+    if not brain_only:
+        seen.mark(session, request.user)
     data = session_out(session, viewer=request.user)
     if data["you_are_in_it"] is False:
         asked = join_requests.latest_of(session, request.user)

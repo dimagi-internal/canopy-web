@@ -154,6 +154,13 @@ class Session(models.Model):
     #: `lineage_api.report_back`). A managed child that reported back after its last turn
     #: started is done, not orphaned (`ownership.orphans`, `ownership.reap`).
     reported_back_at = models.DateTimeField(null=True, blank=True)
+    #: What the agent said when it last handed the conversation back (`feed.attention`'s
+    #: qualifier): `asks` (it needs an answer or a decision) or `finished` (it reports the
+    #: work done), "" when it said nothing. Set by the agent itself (`POST /handback`), never
+    #: parsed from its prose. Counts only for the turn it was set in: a turn that starts
+    #: after `handback_at` makes it unknown again.
+    handback = models.CharField(max_length=16, blank=True, default="", db_default="")
+    handback_at = models.DateTimeField(null=True, blank=True)
     #: What the session DID — repos, cwd, branches, PRs, edited directories and MCP
     #: tools — folded from its transcript rows as they are ingested. Shape, sources
     #: and limits: apps/canopy_sessions/activity.py. Served on SessionOut and
@@ -495,6 +502,20 @@ class SessionParticipant(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"participant:{self.session_id.hex[:8]}:{self.user_id}:{self.role}"
+
+
+class SessionSeen(models.Model):
+    """When a person last opened a session (`feed.attention`'s `unseen`): one row per
+    person and session, stamped by the session's detail read. Not a `SessionParticipant`
+    on purpose: a participant row grants access, and opening a session you may read must
+    not change who may read it."""
+
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="seen_by")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    seen_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["session", "user"], name="one_seen_per_session_user")]
 
 
 class SessionKey(models.Model):

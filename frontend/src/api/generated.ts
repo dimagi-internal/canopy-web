@@ -20119,6 +20119,38 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/lineage/handback": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Say what you are handing back: a question, or finished work
+         * @description Call this as you END a turn that hands the conversation back to its person, to say
+         *     which kind of handback it is: `asks` — you need an answer or a decision before you can
+         *     go on; `finished` — the work is done and you need nothing (they glance and close).
+         *
+         *     It is how canopy tells "your move: it asks" from "your move: finished" on /ide, the
+         *     supervisor feed and the phone, without guessing from your prose — so say `asks`
+         *     whenever your last message holds a question, even alongside a report. Unsaid, the
+         *     session reads plain "your move", which is safe. It counts only for this turn: the next
+         *     turn in the session makes it unknown again until you say it again.
+         *
+         *     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
+         *     may do that for a turn it is running — or with `session_id` if you may write in it.
+         *     `kind: ""` clears it.
+         */
+        readonly post: operations["set_handback"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/{session_id}/ownership": {
         readonly parameters: {
             readonly query?: never;
@@ -58600,6 +58632,67 @@ export interface components {
              */
             readonly session_id: string;
         };
+        /** HandbackOut */
+        readonly HandbackOut: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            readonly session_id: string;
+            /** Handback */
+            readonly handback: string;
+            /** Handback At */
+            readonly handback_at?: string | null;
+        };
+        /**
+         * HandbackIn
+         * @description What the agent says as it hands the conversation back to its person.
+         */
+        readonly HandbackIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "asks" | "finished" | "";
+            /**
+             * Turn Id
+             * @default
+             */
+            readonly turn_id: string;
+            /**
+             * Session Id
+             * @default
+             */
+            readonly session_id: string;
+        };
+        /**
+         * SessionAttentionOut
+         * @description Whose move a session is, for one person (canopy_sessions.feed.attention).
+         */
+        readonly SessionAttentionOut: {
+            /** Move */
+            readonly move: string;
+            /**
+             * Why
+             * @default
+             */
+            readonly why: string;
+            /**
+             * Qualifier
+             * @default
+             */
+            readonly qualifier: string;
+            /**
+             * Blocking
+             * @default false
+             */
+            readonly blocking: boolean;
+            /**
+             * Unseen
+             * @default false
+             */
+            readonly unseen: boolean;
+        };
         /** SessionOut */
         readonly SessionOut: {
             /** Content Deleted At */
@@ -58803,6 +58896,12 @@ export interface components {
              * @default
              */
             readonly feed_status: string;
+            readonly attention?: components["schemas"]["SessionAttentionOut"] | null;
+            /**
+             * Handback
+             * @default
+             */
+            readonly handback: string;
             /**
              * Runner Requirements
              * @default []
@@ -60667,6 +60766,12 @@ export interface components {
              * @default
              */
             readonly feed_status: string;
+            readonly attention?: components["schemas"]["SessionAttentionOut"] | null;
+            /**
+             * Handback
+             * @default
+             */
+            readonly handback: string;
             /**
              * Runner Requirements
              * @default []
@@ -93207,6 +93312,39 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ReportBackOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_handback: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["HandbackIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HandbackOut"];
                 };
             };
             /** @description Unprocessable Content */

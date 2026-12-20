@@ -3,7 +3,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PREFS_KEY, RAIL_DEFAULT, RAIL_MAX, loadPrefs, useIdePrefs } from './useIdePrefs'
-import { DOORBELL_MIN_MS, UNCONFIRMED_DELETE, frameChange, useIdeData, type FrameMemo } from './useIdeData'
+import { DOORBELL_MIN_MS, ERROR_AFTER_FAILURES, UNCONFIRMED_DELETE, frameChange, useIdeData, type FrameMemo } from './useIdeData'
 
 const chat = vi.hoisted(() => ({ listSessions: vi.fn() }))
 const harness = vi.hoisted(() => ({ listRunners: vi.fn() }))
@@ -50,18 +50,19 @@ describe('useIdePrefs', () => {
     const p = loadPrefs()
     expect(p.railWidth).toBe(RAIL_MAX)
     expect(p.filters.archived).toBe(true)
-    expect(p.filters.states.running).toBe(true)
+    expect(p.filters.states.working).toBe(true)
+    expect(p.filters.states.done).toBe(false)
     expect(p.collapsed).toEqual(['a'])
   })
 
-  it('shows held sessions under a state filter saved before held existed', () => {
+  it('drops a state filter saved before the states were whose-move, keeping done hidden', () => {
     window.localStorage.setItem(
       PREFS_KEY,
-      JSON.stringify({ filters: { states: { running: false, input: true, idle: true } } }),
+      JSON.stringify({ filters: { states: { running: false, input: true, idle: true, stuck: false } } }),
     )
     const p = loadPrefs()
-    expect(p.filters.states.held).toBe(true)
-    expect(p.filters.states.running).toBe(false)
+    expect(p.filters.states).toEqual({ yours: true, stuck: false, working: true, done: false })
+    expect('running' in p.filters.states).toBe(false)
   })
 
   it('writes every change back, but never the search text', () => {
@@ -97,10 +98,27 @@ describe('useIdeData', () => {
   it('loads sessions (to the list ceiling), runners and agents', async () => {
     const { result } = renderHook(() => useIdeData('active'))
     await waitFor(() => expect(result.current.loading).toBe(false))
-    expect(chat.listSessions).toHaveBeenCalledWith('active', { limit: 500 })
+    expect(chat.listSessions).toHaveBeenCalledWith('active', { limit: 500, reply: true })
     expect(result.current.sessions.map((s) => s.id)).toEqual(['s1'])
     expect(result.current.runners).toHaveLength(1)
     await waitFor(() => expect(result.current.agents).toHaveLength(1))
+  })
+
+  it('keeps the last good list through one dropped poll, and says so after three in a row', async () => {
+    const { result } = renderHook(() => useIdeData('active'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    chat.listSessions.mockRejectedValue(new Error('Failed to fetch'))
+    for (let i = 1; i < ERROR_AFTER_FAILURES; i++) {
+      await act(async () => {
+        await result.current.refresh()
+      })
+      expect(result.current.error).toBeNull()
+      expect(result.current.sessions.map((s) => s.id)).toEqual(['s1'])
+    }
+    await act(async () => {
+      await result.current.refresh()
+    })
+    expect(result.current.error).toBe('Failed to fetch')
   })
 
   it('reports a failed session read and keeps runners', async () => {

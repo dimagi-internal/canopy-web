@@ -267,7 +267,7 @@ def can_open(user, session) -> bool:
     return can_read(user, session)
 
 
-def _question_audience(session, *, auto: bool):
+def _question_audience(session):
     """Who should be told this session is waiting, or None.
 
     In order: whoever started the chat; the agent's owner; the human who PAIRED
@@ -279,8 +279,9 @@ def _question_audience(session, *, auto: bool):
     (`can_open`; a notification is a link, and one to a chat you cannot read is a
     dead end) and the feed rule does not hold it back (`canopy_sessions.feed`).
     So a session on a colleague's runner skips a workspace owner and reaches the
-    colleague, and an agent's own auto run reaches nobody: you are alerted for
-    what lands on your feed, and only that.
+    colleague: you are alerted for what lands on your feed, and only that. How the
+    session started (auto or manual) is not a hold — whose move it is decides that
+    (`feed.attention`, read by the caller).
 
     Fails closed on None, the same way `runner.owner` gates tenancy: with
     nobody identifiable, we stay silent rather than broadcast a workspace.
@@ -299,7 +300,7 @@ def _question_audience(session, *, auto: bool):
         if (
             user is not None
             and can_open(user, session)
-            and not feed.held(user, session, auto=auto)
+            and not feed.held(user, session)
         ):
             return user
     return None
@@ -337,9 +338,7 @@ def notify_session_question(session, menu: dict) -> int:
     """
     if not menu:
         return 0
-    from apps.canopy_sessions import feed
-
-    user = _question_audience(session, auto=feed.ran_on_its_own(session))
+    user = _question_audience(session)
     if user is None:
         return 0
     question = str(menu.get("question") or "").strip() or "a question"
@@ -390,20 +389,36 @@ def _finish_audience(turn: Turn):
     """Who asked for this turn; else whoever a question on this session would go to.
 
     Only someone the finished session is on the feed for — the same test as
-    `_question_audience`, judged by THIS turn, which is the one that drove it.
+    `_question_audience`.
     """
     from apps.canopy_sessions import feed
 
     session = turn.chat_session
-    auto = feed.turn_ran_on_its_own(session, turn)
     for user in (turn.initiator_user, turn.enqueued_by):
         if (
             user is not None
             and can_open(user, session)
-            and not feed.held(user, session, auto=auto)
+            and not feed.held(user, session)
         ):
             return user
-    return _question_audience(session, auto=auto)
+    return _question_audience(session)
+
+
+def _worth_a_push(session, user) -> bool:
+    """A finished turn pushes only when it left the session the person's move: `yours`
+    (not `finished`, unless the session asked for every completion) or `stuck` — the
+    verdict the feed shows (`feed.attention`). So a run nobody attended that finished on
+    its own (`done`), or one housekeeping settled before this fires, never buzzes a phone.
+    The quiet-timer is what orders this after `housekeeping.settle_after_turn`: the settle
+    runs on the turn's own commit, this minutes later."""
+    from apps.canopy_sessions import feed
+
+    verdict = feed.move_of(feed.facts_for(session, user))
+    if verdict["move"] == feed.STUCK:
+        return True
+    if verdict["move"] != feed.YOURS:
+        return False
+    return verdict["qualifier"] != feed.FINISHED or session.notify_every_completion
 
 
 def _finish_body(session: Session, turn: Turn) -> str:
@@ -499,6 +514,6 @@ def send_due_session_pushes(now=None) -> int:
         if turn is None or turn.status not in _PUSHABLE:
             continue
         user = _finish_audience(turn)
-        if user is not None:
+        if user is not None and _worth_a_push(session, user):
             sent += _send_finish(session, turn, user)
     return sent

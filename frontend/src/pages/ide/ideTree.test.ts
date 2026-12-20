@@ -36,7 +36,7 @@ afterAll(() => {
 })
 
 // Every session, whoever's: the filters with "mine and handed to me" off.
-const ALL: IdeFilters = { ...DEFAULT_FILTERS, mineOnly: false }
+const ALL: IdeFilters = { ...DEFAULT_FILTERS, mineOnly: false, states: { ...DEFAULT_FILTERS.states, done: true } }
 const with_ = (over: Partial<IdeFilters>): IdeFilters => ({ ...ALL, ...over })
 
 describe('sessionBelow', () => {
@@ -58,39 +58,71 @@ describe('sessionBelow', () => {
 })
 
 describe('sessionState', () => {
-  it('reads a pending question as input, even while the runner says running', () => {
-    expect(sessionState(s({ waiting_on_you: true, running: true }))).toBe('input')
-    expect(sessionState(s({ running: true }))).toBe('running')
-    expect(sessionState(s({}))).toBe('idle')
+  it("is the server's verdict when the row carries one", () => {
+    expect(sessionState(s({ attention: { move: 'yours', qualifier: 'asks' } }))).toBe('yours')
+    expect(sessionState(s({ attention: { move: 'stuck', why: 'last turn failed' } }))).toBe('stuck')
+    expect(sessionState(s({ attention: { move: 'working' }, waiting_on_you: true }))).toBe('working')
+    expect(sessionState(s({ attention: { move: 'done' }, running: true }))).toBe('done')
   })
 
-  it('reads a session behind an offline or paused runner as held, never running', () => {
-    expect(sessionState(s({ running: true, runner_online: false, runner_status: 'disconnected' }))).toBe('held')
-    expect(sessionState(s({ waiting_on_you: true, runner_online: false, runner_status: 'paused' }))).toBe('held')
-    // Unbound (no runner yet) is not held.
-    expect(sessionState(s({ running: true, runner_online: null }))).toBe('running')
+  it('maps the reported tone when the row carries no verdict', () => {
+    expect(sessionState(s({ waiting_on_you: true, running: true }))).toBe('yours')
+    expect(sessionState(s({ running: true }))).toBe('working')
+    // Never done (hidden by default) for want of a verdict.
+    expect(sessionState(s({}))).toBe('yours')
+    expect(sessionState(s({ running: true, runner_online: false, runner_status: 'paused' }))).toBe('stuck')
   })
 })
 
-describe('matches — held', () => {
-  const held = s({ running: true, runner_online: false, runner_status: 'paused' })
+describe('matches — states', () => {
+  const stuck = s({ attention: { move: 'stuck', why: 'runner paused' } })
+  const done = s({ attention: { move: 'done', why: 'closed' } })
 
-  it('hides held sessions only when held is switched off', () => {
-    expect(matches(held, ALL)).toBe(true)
-    expect(matches(held, with_({ states: { ...ALL.states, held: false } }))).toBe(false)
-    // Switching running off does not hide it: it is not running.
-    expect(matches(held, with_({ states: { ...ALL.states, running: false } }))).toBe(true)
+  it('hides a state only when it is switched off', () => {
+    expect(matches(stuck, ALL)).toBe(true)
+    expect(matches(stuck, with_({ states: { ...ALL.states, stuck: false } }))).toBe(false)
+    expect(matches(stuck, with_({ states: { ...ALL.states, working: false } }))).toBe(true)
   })
 
-  it('still shows held sessions under a filter saved before held existed', () => {
-    const old = { running: true, input: true, idle: true } as unknown as IdeFilters['states']
-    expect(matches(held, with_({ states: old }))).toBe(true)
+  it('hides done sessions by default', () => {
+    expect(DEFAULT_FILTERS.states.done).toBe(false)
+    expect(matches(done, { ...DEFAULT_FILTERS })).toBe(false)
+    expect(matches(stuck, { ...DEFAULT_FILTERS })).toBe(true)
   })
 
-  it('counts held sessions in their folder', () => {
-    const tree = buildTree([{ ...held, emdash_project: 'p' }], ALL)
-    expect(tree[0].counts.held).toBe(1)
-    expect(tree[0].counts.running).toBe(0)
+  it('shows only unseen sessions when asked', () => {
+    const fresh = s({ attention: { move: 'yours', unseen: true } })
+    const seen = s({ attention: { move: 'yours', unseen: false } })
+    expect(matches(fresh, with_({ unseenOnly: true }))).toBe(true)
+    expect(matches(seen, with_({ unseenOnly: true }))).toBe(false)
+    expect(matches(seen, ALL)).toBe(true)
+  })
+
+  it('counts each state in its folder', () => {
+    const tree = buildTree([{ ...stuck, emdash_project: 'p' }, { ...done, emdash_project: 'p' }], ALL)
+    expect(tree[0].counts.stuck).toBe(1)
+    expect(tree[0].counts.done).toBe(1)
+    expect(tree[0].counts.working).toBe(0)
+  })
+})
+
+describe('buildTree — your move first', () => {
+  const at = (iso: string, move: string, id: string) =>
+    s({ id, emdash_project: 'p', last_activity_at: iso, attention: { move } })
+  const rows = [
+    at('2026-10-16T09:00:00Z', 'working', 'busy'),
+    at('2026-10-16T08:00:00Z', 'yours', 'recent'),
+    at('2026-10-15T08:00:00Z', 'stuck', 'oldest'),
+    at('2026-10-16T08:30:00Z', 'done', 'closed'),
+  ]
+
+  it('puts your move and stuck first, the longest-waiting on top; the rest newest first', () => {
+    const tree = buildTree(rows, with_({ sort: 'yours-first' }))
+    expect(tree[0].sessions.map((r) => r.id)).toEqual(['oldest', 'recent', 'busy', 'closed'])
+  })
+
+  it('keeps plain newest-first by default', () => {
+    expect(buildTree(rows, ALL)[0].sessions.map((r) => r.id)).toEqual(['busy', 'closed', 'recent', 'oldest'])
   })
 })
 
@@ -117,7 +149,7 @@ describe('matches', () => {
   })
 
   it('filters by state and mode independently', () => {
-    const states = { running: true, input: false, held: true, idle: true }
+    const states = { working: true, yours: false, stuck: true, done: true }
     expect(matches(s({ waiting_on_you: true }), with_({ states }))).toBe(false)
     const modes = { manual: true, auto: false, none: true }
     expect(matches(s({ turn_mode: 'auto' }), with_({ modes }))).toBe(false)
@@ -155,7 +187,7 @@ describe('buildTree', () => {
     const tree = buildTree(rows, ALL)
     expect(tree.map((f) => f.key)).toEqual(['alpha', 'zeta', ''])
     expect(tree[0].sessions.map((r) => r.id)).toEqual(['c', 'b'])
-    expect(tree[0].counts).toEqual({ running: 1, input: 1, held: 0, idle: 0 })
+    expect(tree[0].counts).toEqual({ working: 1, yours: 1, stuck: 0, done: 0 })
   })
 
   it('marks agent folders', () => {

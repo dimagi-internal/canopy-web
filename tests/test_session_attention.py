@@ -1,0 +1,258 @@
+"""Whose move a session is — one verdict (`feed.attention`) every list row carries and
+every surface reads: /ide, the session panel, the supervisor feed and the pushes.
+
+Two halves: the precedence table, pinned on `feed.move_of` with plain `Facts`; and the
+list read that stamps it, pinned through the API, with the case that motivated the
+rewrite — an auto-started session a person has since replied in, whose agent asked
+something, is on that person's feed as `yours/asks` (the old rule held it back as
+"auto" forever, judged on its first turn).
+"""
+from __future__ import annotations
+
+import datetime as dt
+from types import SimpleNamespace
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client
+from django.utils import timezone
+
+from apps.agents.models import Agent
+from apps.canopy_sessions import feed
+from apps.canopy_sessions.feed import Facts
+from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionParticipant, SessionSeen
+from apps.harness.models import Runner, Turn
+from apps.harness.testing import enrolled
+from apps.workspaces.models import Workspace, WorkspaceMembership
+
+NOW = dt.datetime(2027, 1, 5, 12, 0, tzinfo=dt.UTC)
+AGO = lambda **kw: NOW - dt.timedelta(**kw)  # noqa: E731
+
+MENU = {"question": "Proceed?", "options": [{"number": 1, "label": "Yes"}], "source": "transcript"}
+
+
+def move(**facts):
+    v = feed.move_of(Facts(**{"last_activity_at": AGO(minutes=1), **facts}), NOW)
+    return v["move"], v["why"], v["qualifier"], v["blocking"]
+
+
+# --- the precedence table ------------------------------------------------------------
+
+@pytest.mark.parametrize(("facts", "expected"), [
+    # 1. a box that cannot move holds up a dialog or a turn
+    ({"runner_status": Runner.PAUSED, "waiting_on_you": True}, ("stuck", "runner paused", "", False)),
+    ({"runner_status": Runner.DISCONNECTED, "turn_open": True}, ("stuck", "runner offline", "", False)),
+    # ...even when the engine claims to run
+    ({"runner_status": Runner.PAUSED, "turn_open": True, "in_flight": True},
+     ("stuck", "runner paused", "", False)),
+    # 2. a prompt collision outranks a dialog
+    ({"prompt_blocked": True, "waiting_on_you": True},
+     ("stuck", "your message is held: the prompt had unsent text", "", False)),
+    # 3. a dialog outranks work in flight
+    ({"waiting_on_you": True, "in_flight": True}, ("yours", "waiting on your answer", "asks", True)),
+    # 4. in flight
+    ({"in_flight": True, "agent_spoke_last": True}, ("working", "", "", False)),
+    # 5. the engine's flag, checked against how long it has been quiet
+    ({"engine_running": True, "last_activity_at": AGO(minutes=5)}, ("working", "", "", False)),
+    ({"engine_running": True, "last_activity_at": AGO(minutes=45)}, ("stuck", "no output for 30+ min", "", False)),
+    ({"engine_running": True, "last_activity_at": AGO(hours=30), "agent_spoke_last": True},
+     ("yours", "", "", False)),
+    # 6. queued on a box that can take it
+    ({"turn_open": True, "person_spoke_last": True}, ("working", "queued", "", False)),
+    ({"turn_open": True, "runner_status": Runner.ONLINE}, ("working", "queued", "", False)),
+    # 7. an explicit close outranks the inferred stuck/yours below it
+    ({"archived": True, "agent_spoke_last": True}, ("done", "closed", "", False)),
+    ({"reap_state": "settled", "agent_spoke_last": True}, ("done", "settled", "", False)),
+    ({"archived": True, "newest_turn_status": "failed"}, ("done", "closed", "", False)),
+    ({"reported_back_at": AGO(minutes=2), "newest_turn_at": AGO(minutes=10), "agent_spoke_last": True},
+     ("done", "reported back", "", False)),
+    # ...but not a report back from before its newest turn started
+    ({"reported_back_at": AGO(hours=2), "newest_turn_at": AGO(minutes=10), "agent_spoke_last": True},
+     ("yours", "", "", False)),
+    # 8. the newest turn failed or was lost
+    ({"newest_turn_status": "failed", "agent_spoke_last": True}, ("stuck", "last turn failed", "", False)),
+    ({"newest_turn_status": "lost"}, ("stuck", "last turn failed", "", False)),
+    # 9. the person spoke last and nothing picked it up
+    ({"person_spoke_last": True}, ("stuck", "your message was never picked up", "", False)),
+    # 10. the agent handed back
+    ({"agent_spoke_last": True}, ("yours", "", "", False)),
+    # ...on a paused box with nothing held up there: still just yours
+    ({"agent_spoke_last": True, "runner_status": Runner.PAUSED}, ("yours", "", "", False)),
+    # 11. nothing said yet
+    ({}, ("done", "nothing said yet", "", False)),
+])
+def test_precedence(facts, expected):
+    assert move(**facts) == expected
+
+
+def test_the_qualifier_is_the_agents_own_signal_for_the_turn_it_was_given_in():
+    base = {"agent_spoke_last": True, "newest_turn_at": AGO(minutes=10)}
+    assert move(**base, handback="asks", handback_at=AGO(minutes=1))[2] == "asks"
+    assert move(**base, handback="finished", handback_at=AGO(minutes=1))[2] == "finished"
+    # Said in an earlier turn: a newer turn has started since, so it is unknown again.
+    assert move(**base, handback="finished", handback_at=AGO(hours=1))[2] == ""
+    # Unknown stays plain yours: never guessed as finished.
+    assert move(**base)[:3] == ("yours", "", "")
+
+
+def test_unseen_is_agent_output_newer_than_the_viewers_last_look():
+    said = {"agent_spoke_last": True, "last_activity_at": AGO(minutes=1)}
+    assert feed.unseen(Facts(**said, seen_at=AGO(minutes=5)))
+    assert not feed.unseen(Facts(**said, seen_at=AGO(seconds=10)))
+    assert feed.unseen(Facts(**said))  # never opened, after tracking began
+    # The person had the last word: nothing new to see.
+    assert not feed.unseen(Facts(person_spoke_last=True, last_activity_at=AGO(minutes=1)))
+    # Activity from before tracking began counts as seen (no bold wall on day one).
+    assert not feed.unseen(Facts(agent_spoke_last=True,
+                                 last_activity_at=feed.SEEN_TRACKING_SINCE - dt.timedelta(days=1)))
+
+
+# --- the list read ------------------------------------------------------------------
+
+
+@pytest.fixture
+def world():
+    jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
+    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=jj)
+    WorkspaceMembership.objects.create(user=jj, workspace=ws, role=WorkspaceMembership.OWNER)
+    agent_user = User.objects.create_user("hal-bot", "hal@dimagi-ai.com", "pw")
+    WorkspaceMembership.objects.create(user=agent_user, workspace=ws, role=WorkspaceMembership.EDITOR)
+    agent = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=jj, user=agent_user)
+    cloud = enrolled(Runner.objects.create(
+        name="cloud-1", workspace=ws, kind=Runner.CLOUD, status=Runner.ONLINE, host="ec2",
+        last_heartbeat_at=timezone.now(), owner=jj, location=Runner.CLOUD))
+    c = Client()
+    c.force_login(jj)
+    return SimpleNamespace(jj=jj, ws=ws, agent=agent, agent_user=agent_user, cloud=cloud, c=c)
+
+
+def _auto_session_the_person_replied_in(w, *, said="Which branch should I ship?"):
+    """Started by a schedule in auto mode (it ran on its own), then jj replied in it from
+    the web chat, and the agent answered with a question."""
+    s = Session.objects.create(workspace=w.ws, agent=w.agent, title="nightly")
+    SessionParticipant.objects.create(session=s, user=w.jj, role=SessionParticipant.EDITOR)
+    RunnerBinding.objects.create(session=s, runner=w.cloud, session_key="uuid-1",
+                                 live_seen_at=timezone.now())
+    t0 = timezone.now() - dt.timedelta(hours=2)
+    Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_SCHEDULER,
+                        idempotency_key="sched", status=Turn.DONE, turn_mode="auto",
+                        claimed_by=w.cloud, claimed_at=t0, finished_at=t0)
+    reply = Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                                idempotency_key="reply", status=Turn.DONE, turn_mode="auto",
+                                claimed_by=w.cloud, claimed_at=timezone.now(), finished_at=timezone.now(),
+                                initiator_kind="user", initiator_user=w.jj)
+    Message.objects.create(session=s, turn_index=0, role=Message.USER, plaintext="/hal:turn")
+    Message.objects.create(session=s, turn_index=1, role=Message.ASSISTANT, plaintext="Ran the nightly.")
+    Message.objects.create(session=s, turn_index=2, role=Message.USER, plaintext="Now ship it", typed=True)
+    Message.objects.create(session=s, turn_index=3, role=Message.ASSISTANT, plaintext=said)
+    return s, reply
+
+
+def _row(w, s, path="/api/canopy-sessions/", **params):
+    rows = w.c.get(path, {"reply": "true", **params}).json()
+    return next((r for r in rows if r["id"] == str(s.id)), None)
+
+
+@pytest.mark.django_db
+def test_an_auto_session_the_person_replied_in_that_asks_is_on_their_feed(world):
+    s, _reply = _auto_session_the_person_replied_in(world)
+    assert feed.ran_on_its_own(s), "precondition: its first turn ran on its own"
+    # The agent says it is asking (its own signal, in the turn it handed back in).
+    r = world.c.post("/api/canopy-sessions/lineage/handback",
+                     {"kind": "asks", "session_id": str(s.id)}, content_type="application/json")
+    assert r.status_code == 200, r.content
+    row = _row(world, s)
+    assert row["attention"]["move"] == "yours"
+    assert row["attention"]["qualifier"] == "asks"
+    assert row["turn_mode"] == "auto"  # a facet, still shown
+    assert row["feed_status"] == feed.WAITING
+
+
+@pytest.mark.django_db
+def test_ide_and_supervisor_read_the_same_verdict(world):
+    """/ide reads `state=active&reply=true`, the feed `/me/sessions/?reply=true`: one row
+    builder, one verdict — they cannot disagree on a session."""
+    s, _ = _auto_session_the_person_replied_in(world)
+    ide = _row(world, s, state="active")
+    sup = _row(world, s, path="/api/me/sessions/", state="active")
+    assert ide["attention"] == sup["attention"]
+    assert ide["feed_status"] == sup["feed_status"] == feed.WAITING
+
+
+@pytest.mark.django_db
+def test_a_new_turn_makes_the_handback_unknown_again(world):
+    s, _ = _auto_session_the_person_replied_in(world)
+    Session.objects.filter(pk=s.pk).update(handback="finished",
+                                           handback_at=timezone.now() - dt.timedelta(hours=1))
+    Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                        idempotency_key="later", status=Turn.DONE, turn_mode="auto",
+                        claimed_by=world.cloud, claimed_at=timezone.now(), finished_at=timezone.now())
+    assert _row(world, s)["attention"]["qualifier"] == ""
+
+
+@pytest.mark.django_db
+def test_opening_a_session_marks_it_seen(world):
+    s, _ = _auto_session_the_person_replied_in(world)
+    assert _row(world, s)["attention"]["unseen"] is True
+    assert world.c.get(f"/api/canopy-sessions/{s.id}").status_code == 200
+    assert SessionSeen.objects.filter(session=s, user=world.jj).exists()
+    assert _row(world, s)["attention"]["unseen"] is False
+
+
+@pytest.mark.django_db
+def test_an_agents_login_reading_it_is_not_a_person_seeing_it(world):
+    from apps.canopy_sessions import seen
+
+    s, _ = _auto_session_the_person_replied_in(world)
+    seen.mark(s, world.agent_user)
+    assert not SessionSeen.objects.filter(session=s).exists()
+
+
+@pytest.mark.django_db
+def test_the_agent_hands_back_through_its_own_live_turn(world):
+    s, _ = _auto_session_the_person_replied_in(world)
+    live = Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_API,
+                               idempotency_key="live", status=Turn.RUNNING, claimed_by=world.cloud,
+                               claimed_at=timezone.now())
+    c = Client()
+    c.force_login(world.agent_user)
+    r = c.post("/api/canopy-sessions/lineage/handback", {"kind": "finished", "turn_id": str(live.pk)},
+               content_type="application/json")
+    assert r.status_code == 200, r.content
+    s.refresh_from_db()
+    assert s.handback == "finished" and s.handback_at is not None
+    # And clears it.
+    c.post("/api/canopy-sessions/lineage/handback", {"kind": "", "turn_id": str(live.pk)},
+           content_type="application/json")
+    s.refresh_from_db()
+    assert s.handback == "" and s.handback_at is None
+
+
+@pytest.mark.django_db
+def test_a_stranger_cannot_hand_back_a_session(world):
+    s, _ = _auto_session_the_person_replied_in(world)
+    other = User.objects.create_user("x", "x@dimagi.com", "pw")
+    c = Client()
+    c.force_login(other)
+    r = c.post("/api/canopy-sessions/lineage/handback", {"kind": "asks", "session_id": str(s.id)},
+               content_type="application/json")
+    assert r.status_code in (403, 404)
+    s.refresh_from_db()
+    assert s.handback == ""
+
+
+@pytest.mark.django_db
+def test_a_finished_handback_does_not_push_unless_the_session_asked_for_every_completion(world):
+    from apps.push import services as push_services
+
+    s, _ = _auto_session_the_person_replied_in(world, said="Shipped: PR merged.")
+    Session.objects.filter(pk=s.pk).update(handback="finished", handback_at=timezone.now())
+    s.refresh_from_db()
+    assert push_services._worth_a_push(s, world.jj) is False
+    Session.objects.filter(pk=s.pk).update(notify_every_completion=True)
+    s.refresh_from_db()
+    assert push_services._worth_a_push(s, world.jj) is True
+    # An unqualified handback (unknown) pushes: never assume it was nothing.
+    Session.objects.filter(pk=s.pk).update(handback="", handback_at=None, notify_every_completion=False)
+    s.refresh_from_db()
+    assert push_services._worth_a_push(s, world.jj) is True
