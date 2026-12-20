@@ -485,8 +485,14 @@ def with_prompt_blocked(sessions):
         _newest_turn_status=Subquery(newest.values("status")[:1]),
         _newest_turn_at=Subquery(newest.values("created_at")[:1]),
     )
-    return sessions.annotate(_prompt_collision=Exists(TurnEvent.objects.filter(
-        turn_id=OuterRef("_newest_turn"), kind="status", payload__status="collision")))
+    return sessions.annotate(
+        _prompt_collision=Exists(TurnEvent.objects.filter(
+            turn_id=OuterRef("_newest_turn"), kind="status", payload__status="collision")),
+        # Somebody pressed stop on the newest turn: `cancel_requested` on a running one, a
+        # status event naming who (`by`) on a queued one (`harness.services.stopped_by`).
+        _newest_turn_stopped=Exists(TurnEvent.objects.filter(turn_id=OuterRef("_newest_turn")).filter(
+            Q(kind="cancel_requested") | Q(kind="status", payload__has_key="by"))),
+    )
 
 
 def prime_page(rows, *, reply: bool, viewer=None) -> list:
@@ -502,7 +508,7 @@ def prime_page(rows, *, reply: bool, viewer=None) -> list:
     if reply:
         qs = with_prompt_blocked(with_last_reply(qs))
         names += ["_last_speaker", "_last_reply", "_newest_turn", "_newest_turn_status", "_newest_turn_at",
-                  "_prompt_collision"]
+                  "_prompt_collision", "_newest_turn_stopped"]
         if getattr(viewer, "pk", None) is not None:
             qs = with_seen_by(qs, viewer)
             names.append("_seen_at")

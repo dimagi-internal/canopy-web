@@ -52,10 +52,12 @@ PRECEDENCE, first match wins (`move_of` is written in this order):
              (past IDLE_AFTER the engine's flag is not believed: it is not running)
   6. working a turn queued (its box is up, or it has none yet)
   7. done    closed: archived, settled/reaped, or reported back final after its newest turn
-  8. working the newest turn failed or was lost, delayed `failed`
-  9. working the person spoke last and nothing picked it up, delayed `unpicked`
- 10. yours   the agent spoke last
- 11. done    nothing has been said in it yet
+  8. yours   a person stopped the newest turn (`stopped`): what they typed was withdrawn
+             with it, so it is not a message nobody picked up
+  9. working the newest turn failed or was lost, delayed `failed`
+ 10. working the person spoke last and nothing picked it up, delayed `unpicked`
+ 11. yours   the agent spoke last
+ 12. done    nothing has been said in it yet
 
 That is yours(blocking) > working > yours > done, with two deliberate refinements: a
 box that cannot move (1) outranks even a blocking `yours`, and an explicit close (7)
@@ -115,6 +117,8 @@ FAULT_WHY = {
 CANOPY = "canopy"
 #: `why` of a session held up behind its paused/offline runner starts with this.
 WAITING_FOR = "waiting for "
+#: `why` of a session whose newest turn a person stopped.
+STOPPED_WHY = "stopped"
 #: `why` of the person's own unsent text blocking their message.
 PROMPT_HELD = "your message is held: send or clear the text in this session's prompt box"
 # What the agent said when it handed back (`Session.handback`).
@@ -132,6 +136,7 @@ IDLE_AFTER = dt.timedelta(hours=24)
 SEEN_TRACKING_SINCE = dt.datetime(2026, 12, 20, tzinfo=dt.UTC)
 
 _TURN_FAILED = ("failed", "lost")  # Turn.FAILED, Turn.LOST
+_CANCELLED = "cancelled"  # Turn.CANCELLED
 
 
 @dataclass(frozen=True)
@@ -151,6 +156,8 @@ class Facts:
     newest_turn_status: str = ""
     newest_turn_at: dt.datetime | None = None
     prompt_blocked: bool = False
+    #: The newest turn ended CANCELLED because somebody pressed stop on it.
+    stopped: bool = False
     archived: bool = False
     reap_state: str = ""
     reported_back_at: dt.datetime | None = None
@@ -218,16 +225,20 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
         return _verdict(DONE, f.reap_state)
     if f.reported_back_at is not None and (f.newest_turn_at is None or f.reported_back_at >= f.newest_turn_at):
         return _verdict(DONE, "reported back")
-    # 8.
+    # 8. Stop cancels every live turn on the session, the queued message behind the
+    # running one too (`control.cancel_session_turns`): the person withdrew it.
+    if f.stopped:
+        return _verdict(YOURS, STOPPED_WHY)
+    # 9.
     if f.newest_turn_status in _TURN_FAILED:
         return _delayed(f, FAILED)
-    # 9.
+    # 10.
     if f.person_spoke_last:
         return _delayed(f, UNPICKED)
-    # 10.
+    # 11.
     if f.agent_spoke_last:
         return _verdict(YOURS, qualifier=qualifier_of(f))
-    # 11.
+    # 12.
     return _verdict(DONE, "nothing said yet")
 
 
@@ -353,6 +364,8 @@ def facts_of(session, binding, *, waiting_on_you: bool, agent_spoke_last: bool, 
         newest_turn_status=getattr(session, "_newest_turn_status", None) or "",
         newest_turn_at=getattr(session, "_newest_turn_at", None),
         prompt_blocked=bool(getattr(session, "_prompt_blocked", False)),
+        stopped=(getattr(session, "_newest_turn_status", None) == _CANCELLED
+                 and bool(getattr(session, "_newest_turn_stopped", False))),
         archived=session.status == session.ARCHIVED,
         reap_state=session.reap_state or "",
         reported_back_at=session.reported_back_at,
