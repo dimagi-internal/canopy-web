@@ -32,14 +32,16 @@ class Recorder:
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
-def _apply(cr, tmp_path, server, *, boot=False, idle=True, hands_off=0, signalled=None):
-    # `hand_off` and `kill` are ALWAYS stubbed: RUNNERS' homes are real paths on a runner box,
-    # and the real ones would find, and signal, that box's own supervisor.
+def _apply(cr, tmp_path, server, *, boot=False, idle=True, hands_off=0, signalled=None, stale=False):
+    # `hand_off`, `kill` and `broker_stale` are ALWAYS stubbed: RUNNERS' homes and the broker's
+    # folder are real paths on a runner box, and the real ones would find, and signal, that
+    # box's own supervisor, or read its installed broker.
     run = Recorder()
     cr.apply_egress(BOX, RUNNERS, boot=boot, run=run, chown=lambda *a: None, etc=tmp_path, systemd=tmp_path,
                     fetch=lambda: server, idle=lambda u: idle,
                     hand_off=lambda u: hands_off if u["id"] == "dimagi" else 0,
-                    kill=lambda pid, sig: (signalled if signalled is not None else []).append((pid, sig)))
+                    kill=lambda pid, sig: (signalled if signalled is not None else []).append((pid, sig)),
+                    broker_stale=lambda: stale)
     return run
 
 
@@ -168,6 +170,27 @@ def test_the_box_wide_pieces_are_installed_when_a_feature_needs_them(cloud_runne
     seen.clear()
     _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}})
     assert seen == []                                                         # unchanged: not again
+    # New code reached the box by handoff, root's setup still owed: the broker follows it.
+    _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}}, stale=True)
+    assert seen == [("tb", "1")]
+    seen.clear()
+    _apply(cloud_runner, tmp_path, {}, stale=True)                           # no turn users: left alone
+    _apply(cloud_runner, tmp_path, {}, stale=True)
+    assert ("tb", "1") not in seen
+
+
+def test_turn_broker_stale_compares_the_installed_copy_with_this_boxs_code(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_runner, "TURN_BROKER_DIR", tmp_path)
+    monkeypatch.setattr(cloud_runner, "_broker_refs", lambda run: ["abc"])
+    monkeypatch.setattr(cloud_runner, "_git_root",
+                        lambda *a, run=None: subprocess.CompletedProcess(a, 0, "new bytes\n", ""))
+    assert cloud_runner.turn_broker_stale() is False                         # not installed: not ours to say
+    (tmp_path / "turn_broker.py").write_text("old bytes\n")
+    assert cloud_runner.turn_broker_stale() is True
+    (tmp_path / "turn_broker.py").write_text("new bytes\n")
+    assert cloud_runner.turn_broker_stale() is False
+    monkeypatch.setattr(cloud_runner, "_git_root", lambda *a, run=None: subprocess.CompletedProcess(a, 128, "", "x"))
+    assert cloud_runner.turn_broker_stale() is False                         # unreadable: leave it
 
 
 def test_switched_off_the_runner_goes_back(cloud_runner, monkeypatch, tmp_path):
