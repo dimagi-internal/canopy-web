@@ -23611,7 +23611,9 @@ export interface paths {
          *     `done` (acted on) or back to `open`. Yours only if you see it and act for its audience: a system finding's
          *     workspace owners and admins (or an ancestor's), a project output's members who may read the project, an output
          *     about you; an admin agent in its own turn, a system or project finding where it and its person manage learning.
-         *     A repeat later folds into it while it is open or accepted. Every change is in its workspace's log.
+         *     A repeat later folds into it while it is open or accepted. Every change is in its workspace's log. With `done`, an
+         *     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
+         *     back from `done` to open or accepted is reopened: its fix did not do it.
          */
         readonly post: operations["set_output_status"];
         readonly delete?: never;
@@ -23632,8 +23634,9 @@ export interface paths {
         /**
          * Add references to what fixed a finding already done
          * @description For a finding already `done`: say what fixed it, each reference a pull request or commit URL, another https
-         *     link, or a canopy task key. They are added to the ones it has (none is taken away, a repeat is not added twice).
-         *     Yours by the rule that sets its status (`set_output_status`); recorded in its workspace's log.
+         *     link, a canopy task key, or a regression test (`test:<owner>/<repo>:<path>[::<test id>]`), and optionally the
+         *     `outcome_signal` its fix should move. They are added to the ones it has (none is taken away, a repeat is not added
+         *     twice). Yours by the rule that sets its status (`set_output_status`); recorded in its workspace's log.
          */
         readonly post: operations["add_output_fix_refs"];
         readonly delete?: never;
@@ -64557,14 +64560,70 @@ export interface components {
         readonly BrainFixRef: {
             /**
              * Kind
-             * @description pr | commit | task | link: what kind of reference it is.
+             * @description pr | commit | task | test | link: what kind of reference it is.
              */
             readonly kind: string;
             /**
              * Url
-             * @description Where it is: the pull request, commit or link, or a task's page (`/w/<ws>/tasks/<key>`).
+             * @description Where it is: the pull request, commit or link, a task's page (`/w/<ws>/tasks/<key>`), or a test's file on its repository's default branch (the test id, when one was named, after `#`).
              */
             readonly url: string;
+        };
+        /**
+         * BrainOutcomeOut
+         * @description Whether the number a done finding names moved after its fix (`apps/brain/outcomes.py`).
+         */
+        readonly BrainOutcomeOut: {
+            /**
+             * Signal
+             * @description agent_failed_runs:<agent> or mcp_tool_errors:<tool, or prefix*>.
+             */
+            readonly signal: string;
+            /**
+             * Derived
+             * @description Read from `fix_belongs.agent`, as the finding names no outcome_signal.
+             * @default false
+             */
+            readonly derived: boolean;
+            /** @description The 14 days before the day it was marked done. */
+            readonly before: components["schemas"]["BrainOutcomeWindow"];
+            /** @description The 14 days starting the day after it was marked done. */
+            readonly after: components["schemas"]["BrainOutcomeWindow"];
+            /**
+             * Verdict
+             * @description improved | no_change | worse | too_few (under 20 in a window) | waiting (the after window has not ended): a two-proportion z-test at the 5% level.
+             */
+            readonly verdict: string;
+        };
+        /** BrainOutcomeWindow */
+        readonly BrainOutcomeWindow: {
+            /**
+             * Bad
+             * @description Failed or lost runs, or MCP calls that came back an error.
+             */
+            readonly bad: number;
+            /**
+             * Total
+             * @description Finished runs, or MCP calls.
+             */
+            readonly total: number;
+            /**
+             * Rate
+             * @description bad / total, or null with none.
+             */
+            readonly rate?: number | null;
+            /**
+             * Start
+             * Format: date
+             * @description Its first UTC day.
+             */
+            readonly start: string;
+            /**
+             * End
+             * Format: date
+             * @description The UTC day after its last.
+             */
+            readonly end: string;
         };
         /** BrainOutputAgent */
         readonly BrainOutputAgent: {
@@ -64702,9 +64761,11 @@ export interface components {
             readonly fix_session?: string | null;
             /**
              * Fix Refs
-             * @description What fixed it, as given when it was marked done or added after (`/refs`): pull requests, commits, tasks, links.
+             * @description What fixed it, as given when it was marked done or added after (`/refs`): pull requests, commits, tasks, regression tests, links.
              */
             readonly fix_refs?: readonly components["schemas"]["BrainFixRef"][];
+            /** @description For a done finding with an outcome signal (its `body.outcome_signal`, else its `fix_belongs.agent`'s failed runs): whether that number moved after the fix. */
+            readonly outcome?: components["schemas"]["BrainOutcomeOut"] | null;
             /**
              * Created At
              * Format: date-time
@@ -64886,17 +64947,27 @@ export interface components {
             readonly status: string;
             /**
              * Refs
-             * @description With `done`: what fixed it, each a pull request or commit URL, another https link, or a canopy task key. An agent marking a finding done gives at least one.
+             * @description With `done`: what fixed it, each a pull request or commit URL, another https link, a canopy task key, or a regression test as `test:<owner>/<repo>:<path>[::<test id>]`. An agent marking a finding done gives at least one.
              */
             readonly refs?: readonly string[];
+            /**
+             * Outcome Signal
+             * @description With `done`: the number the fix should move, put on the finding's body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.
+             */
+            readonly outcome_signal?: string | null;
         };
         /** BrainOutputRefsIn */
         readonly BrainOutputRefsIn: {
             /**
              * Refs
-             * @description What fixed it, each a pull request or commit URL, another https link, or a canopy task key: added to the ones it has.
+             * @description What fixed it, each a pull request or commit URL, another https link, a canopy task key, or a regression test as `test:<owner>/<repo>:<path>[::<test id>]`: added to the ones it has. At least one, or an `outcome_signal`.
              */
-            readonly refs: readonly string[];
+            readonly refs?: readonly string[];
+            /**
+             * Outcome Signal
+             * @description The number the fix should move, put on the finding's body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.
+             */
+            readonly outcome_signal?: string | null;
         };
         /** BrainOutputFixPlanOut */
         readonly BrainOutputFixPlanOut: {

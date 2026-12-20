@@ -1,6 +1,7 @@
 """Seed the analytics fact log from the history that still exists.
 
-    manage.py backfill_activity [--days 365] [--only turns,sessions,settings,mcp,tasks,findings,initiative]
+    manage.py backfill_activity [--days 365] [--only turns,sessions,settings,mcp,tasks,findings,initiative,signals,
+                                                     reopened]
 
 Idempotent: every fact carries the `ref` its live producer uses (a turn, session,
 setting change, MCP call, task history row or finding id), and a (kind, ref) already
@@ -11,7 +12,10 @@ Board tasks done come from their history (`TaskEvent`, the status becoming done)
 findings from the findings themselves: a finding's first decision is not kept apart from its
 latest status, so a decided finding's fact is its status now, at `status_at`. `initiative` puts on
 each decided and done finding fact recorded without one how the change was started (`brain.facts.
-initiative_of`), from the status change its workspace logged, or `unknown` where that does not say.
+initiative_of`), from the status change its workspace logged, or `unknown` where that does not say. `signals` puts
+on each done finding fact recorded without one the outcome signal its finding is checked by (`brain.facts.fix_meta`:
+the one it states, else its `fix_belongs.agent`'s failed runs where that agent exists, `signal_derived`). `reopened`
+writes a reopened fact for every logged status change of a finding from done back to open or accepted.
 Tokens are not here: each box reports them from its own transcripts
 (`harness.usage`). Facts recorded as a person
 whose login turns out to be an agent's are reclassified.
@@ -23,6 +27,7 @@ from collections import defaultdict
 
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
+from django.contrib.auth import get_user_model
 from django.utils.dateparse import parse_datetime
 
 from apps.agents import work
@@ -36,7 +41,7 @@ from apps.harness.models import Turn
 from apps.mcp.models import MCPAuditLog
 
 #: Every source, in the order a full run reads them.
-SOURCES = ("turns", "sessions", "settings", "mcp", "tasks", "findings", "initiative")
+SOURCES = ("turns", "sessions", "settings", "mcp", "tasks", "findings", "initiative", "signals", "reopened")
 #: How far a logged status change may be from the fact it explains (both are written in the same request).
 _SAME_CHANGE = dt.timedelta(minutes=2)
 
@@ -197,6 +202,40 @@ class Command(BaseCommand):
             tally[how] += 1
         for how, n in sorted(tally.items()):
             self.stdout.write(f"initiative {how}: {n} facts")
+
+    def _signals(self, since) -> None:
+        """The outcome signal on every done finding fact without one, where its finding has one (`facts.fix_meta`)."""
+        rows = list(Activity.objects.filter(kind=activity.BRAIN_FINDING_DONE, at__gte=since)
+                    .exclude(meta__has_key="signal").values_list("pk", "meta"))
+        outs = {o.pk: o for o in BrainOutput.objects.filter(
+            pk__in=sorted({m.get("output") for _, m in rows if isinstance(m.get("output"), int)}))}
+        named = derived = 0
+        for pk, meta in rows:
+            out = outs.get(meta.get("output"))
+            got = {k: v for k, v in facts.fix_meta(out).items() if k != "tests"} if out is not None else {}
+            if got:
+                Activity.objects.filter(pk=pk).update(meta={**meta, **got})
+                named += 1
+                derived += bool(got.get("signal_derived"))
+        self.stdout.write(f"signals: {named} done facts given one ({derived} read from fix_belongs.agent)")
+
+    def _reopened(self, since) -> None:
+        """A reopened fact for each logged change of a finding from done back to open or accepted."""
+        rows = (Event.objects.filter(source="brain.output", kind="output.status", first_seen_at__gte=since,
+                                     payload__from=findings.DONE, payload__to__in=list(findings.FOLDS_INTO))
+                .values_list("first_seen_at", "payload"))
+        got = [(at, p) for at, p in rows if isinstance(p, dict) and isinstance(p.get("output"), int)]
+        outs = {o.pk: o for o in BrainOutput.objects.filter(pk__in=sorted({p["output"] for _, p in got}))
+                .select_related("capability")}
+        people = {u.pk: u for u in get_user_model().objects.filter(
+            pk__in=sorted({p["by_id"] for _, p in got if isinstance(p.get("by_id"), int)}))}
+        for at, payload in got:
+            out = outs.get(payload["output"])
+            if out is None:
+                continue
+            ref = f"brain-output:{out.pk}:reopened:{at:%Y%m%dT%H%M%S%f}"
+            self._once(activity.BRAIN_FINDING_REOPENED, ref, lambda: facts.reopened(
+                out, by=people.get(payload.get("by_id")), at=at, to=payload["to"]))
 
     def _fill_repositories(self, since) -> int:
         """Name the repository on facts recorded before facts carried one: repo

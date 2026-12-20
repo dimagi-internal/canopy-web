@@ -11,8 +11,12 @@ word (`budget.finding_type`), statuses, counts, ages — never a finding's title
                            with its age, its `initiative`, and the shadow decision (`autodecide`) and whether the
                            person agreed with it
   brain.finding.done       every time a finding becomes done: what a fix's holding is measured from; with its age, its
-                           `initiative` and how many references to what fixed it it carried (`refs`)
-  brain.finding.evidenced  references to what fixed a done finding were added after (`evidence`): how many it has now
+                           `initiative`, how many references to what fixed it it carried (`refs`), how many of them are
+                           regression tests (`tests`), and its outcome signal (`signal`, `outcomes`; `signal_derived`
+                           when it is read from `fix_belongs.agent`)
+  brain.finding.evidenced  references to what fixed a done finding were added after (`evidence`): how many it has now,
+                           its `tests` and its `signal`, as on done
+  brain.finding.reopened   a done finding was set back to open or accepted: the fix did not do it
   brain.finding.shadowed   the shadow auto-decider proposed a decision for an open finding (nothing changed)
   brain.prediction.checked a finding's prediction was marked held or not, at the confidence it was made with
   brain.run.finished       a learning run ended: how many sessions it read, and whose words were in them (user ids)
@@ -23,11 +27,12 @@ from __future__ import annotations
 
 from django.utils import timezone
 
+from apps.agents.models import Agent
 from apps.events import activity
 from apps.events.models import Activity
 from apps.harness import turn_asker
 
-from . import budget
+from . import budget, evidence, outcomes
 from .models import BrainAudit, BrainOutput, BrainRun, SourceParticipant
 
 #: The shadow proposals, and the statuses that agree with each.
@@ -95,21 +100,48 @@ def decided(out: BrainOutput, *, by, status: str | None = None, at=None, initiat
                                **({"shadow": shadow, "agreed": status in AGREES.get(shadow, ())} if shadow else {})})
 
 
+def fix_meta(out: BrainOutput) -> dict:
+    """What a done or evidenced fact says of a fix: how many of its references are regression tests (`tests`, when
+    any), and the outcome signal it is checked by (`signal`; `signal_derived` when read from `fix_belongs.agent`)."""
+    meta: dict = {}
+    if tests := evidence.proven(out.fix_refs):
+        meta["tests"] = tests
+    slug = "" if outcomes.stated(out.body) else outcomes.named_agent(out.body)
+    agents = set(Agent.objects.filter(slug=slug).values_list("slug", flat=True)) if slug else set()
+    signal, derived = outcomes.signal_of(out.body, agents)
+    if signal:
+        meta["signal"] = signal
+        if derived:
+            meta["signal_derived"] = True
+    return meta
+
+
 def done(out: BrainOutput, *, by, at=None, initiative: str | None = None):
-    """`out` became done: its age, how it was started (`initiative`) and how many references to its fix it carried."""
+    """`out` became done: its age, how it was started (`initiative`), how many references to its fix it carried and
+    what proves it (`fix_meta`)."""
     at = at or out.status_at or timezone.now()
     return activity.emit(activity.BRAIN_FINDING_DONE, workspace=out.workspace_id, actor=by,
                          ref=f"brain-output:{out.pk}:done:{at:%Y%m%dT%H%M%S}", at=at,
                          meta={**meta_of(out), "output": out.pk, "age_days": _age_days(out, at),
-                               "refs": len(out.fix_refs or []), **_initiative(initiative)})
+                               "refs": len(out.fix_refs or []), **fix_meta(out), **_initiative(initiative)})
 
 
 def evidenced(out: BrainOutput, *, by, initiative: str | None = None):
-    """References to what fixed `out` were added after it was done: how many it carries now."""
+    """References to what fixed `out` were added after it was done: how many it carries now, and `fix_meta`."""
     at = timezone.now()
     return activity.emit(activity.BRAIN_FINDING_EVIDENCED, workspace=out.workspace_id, actor=by,
                          ref=f"brain-output:{out.pk}:refs:{at:%Y%m%dT%H%M%S%f}", at=at,
-                         meta={**meta_of(out), "output": out.pk, "refs": len(out.fix_refs or []),
+                         meta={**meta_of(out), "output": out.pk, "refs": len(out.fix_refs or []), **fix_meta(out),
+                               **_initiative(initiative)})
+
+
+def reopened(out: BrainOutput, *, by, was: str = "done", to: str = "", at=None, initiative: str | None = None):
+    """`out`, done, was set back to open or accepted (`to`, default its status now): the people saying its fix did not
+    do it."""
+    at = at or out.status_at or timezone.now()
+    return activity.emit(activity.BRAIN_FINDING_REOPENED, workspace=out.workspace_id, actor=by,
+                         ref=f"brain-output:{out.pk}:reopened:{at:%Y%m%dT%H%M%S%f}", at=at,
+                         meta={**meta_of(out), "output": out.pk, "from": was, "to": to or out.status,
                                **_initiative(initiative)})
 
 

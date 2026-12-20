@@ -30,6 +30,7 @@ from . import (
     findings,
     fixes,
     judgment,
+    outcomes,
     outputs,
     person,
     registry,
@@ -336,6 +337,7 @@ def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     memo: dict = {}
     fades: dict = {}
     reach = findings.breadth(rows)
+    moved = outcomes.checks(rows)
     fixing = fixes.sessions_of(user, rows)
     memo_fixer: dict = {}
     fixer = {}
@@ -365,6 +367,7 @@ def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),
              "fix_session": fixing.get(o.pk),
              "fix_refs": [r for r in (o.fix_refs or []) if isinstance(r, dict)],
+             "outcome": moved.get(o.pk),
              "may_request_fix": as_person and acting is None and fixer[o.pk] is not None and may_set(o),
              "sessions": [named[s] for s in cited.get(str(o.pk), []) if s in named],
              "hidden_sessions": sum(1 for s in cited.get(str(o.pk), []) if s not in named),
@@ -399,17 +402,20 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     `done` (acted on) or back to `open`. Yours only if you see it and act for its audience: a system finding's
     workspace owners and admins (or an ancestor's), a project output's members who may read the project, an output
     about you; an admin agent in its own turn, a system or project finding where it and its person manage learning.
-    A repeat later folds into it while it is open or accepted. Every change is in its workspace's log."""
+    A repeat later folds into it while it is open or accepted. Every change is in its workspace's log. With `done`, an
+    `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
+    back from `done` to open or accepted is reopened: its fix did not do it."""
     actor = actor_mod.of(request)
     user = actor.user
     acting = actor if actor.is_agent else None
     out = _settable_or_refuse(request, actor, output_id)
     try:
         refs = evidence.normalize(payload.refs, user=user)
+        signal = outcomes.check_signal(payload.outcome_signal) if payload.outcome_signal else ""
         if actor.is_agent and payload.status == findings.DONE and not refs and not out.fix_refs:
             raise evidence.RefRefusedError(evidence.AGENT_NEEDS_A_REF)
         out = findings.set_status(out, payload.status, by=user, acting=actor.record() if actor.is_agent else None,
-                                  refs=refs, initiative=actor.initiative)
+                                  refs=refs, initiative=actor.initiative, signal=signal)
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return _outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
@@ -420,13 +426,18 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
 @gate("brain.manage", "self", kind="action")  # its audience's actors, as for its status (findings.actor_may_set)
 def add_output_fix_refs(request: HttpRequest, output_id: int, payload: BrainOutputRefsIn) -> dict:
     """For a finding already `done`: say what fixed it, each reference a pull request or commit URL, another https
-    link, or a canopy task key. They are added to the ones it has (none is taken away, a repeat is not added twice).
-    Yours by the rule that sets its status (`set_output_status`); recorded in its workspace's log."""
+    link, a canopy task key, or a regression test (`test:<owner>/<repo>:<path>[::<test id>]`), and optionally the
+    `outcome_signal` its fix should move. They are added to the ones it has (none is taken away, a repeat is not added
+    twice). Yours by the rule that sets its status (`set_output_status`); recorded in its workspace's log."""
     actor = actor_mod.of(request)
     out = _settable_or_refuse(request, actor, output_id)
     try:
+        if not payload.refs and not payload.outcome_signal:
+            raise ValueError("give at least one reference, or an outcome_signal")
+        signal = outcomes.check_signal(payload.outcome_signal) if payload.outcome_signal else ""
         out = findings.add_refs(out, evidence.normalize(payload.refs, user=actor.user), by=actor.user,
-                                acting=actor.record() if actor.is_agent else None, initiative=actor.initiative)
+                                acting=actor.record() if actor.is_agent else None, initiative=actor.initiative,
+                                signal=signal)
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return _outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]

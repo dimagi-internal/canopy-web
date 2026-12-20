@@ -66,7 +66,10 @@ all three from the history that exists, and the deploy runs it once through a da
 (`apps/pulse/migrations/0001_seed_task_and_finding_facts.py`). A finding's first decision is not kept apart
 from its latest status, so a backfilled decision is the status the finding has now, at `status_at`. A decided or
 done fact recorded before facts carried an initiative gets one from `backfill_activity --only initiative`
-(`apps/pulse/migrations/0003_seed_finding_initiative.py`), `unknown` where the logged change does not say.
+(`apps/pulse/migrations/0003_seed_finding_initiative.py`), `unknown` where the logged change does not say. A done fact
+recorded without an outcome signal gets the one its finding is checked by from `backfill_activity --only signals`
+(`signal_derived` when read from `fix_belongs.agent`), and every logged change of a finding from done back to open or
+accepted gets its reopened fact from `--only reopened` (`apps/pulse/migrations/0004_seed_fix_signals_and_reopened.py`).
 
 ## Is Brain working? (the Learning lens)
 
@@ -82,8 +85,14 @@ fact in one module) through `counts._count_brain`:
   within 30 days, from `brain.finding.done`.
 - **Fixes of the week**, from `brain.finding.done`: those done with no one asking (`initiative` unprompted: is Brain
   improving the system on its own?), the share that say what fixed them (`refs`, or a later
-  `brain.finding.evidenced`), and the median days from raised to done. A reference added later counts for the week
-  the finding was done in, so that share is the one number a finished week can still move.
+  `brain.finding.evidenced`), the share **proven by a test** (`tests` on either fact), and the median days from raised
+  to done. A reference added later counts for the week the finding was done in, so those shares are the numbers a
+  finished week can still move.
+- **Fixes reopened**: findings done that someone set back to open or accepted that week (`brain.finding.reopened`).
+- **Fixes whose numbers improved**: of the findings done 14-21 days before the week began whose done or evidenced fact
+  names an outcome signal (`signal`), the share `improved` among those with enough runs or calls to judge, each checked
+  by `brain.outcomes.check` over the workspaces counted (brain-findings.md § Did the numbers move). Their after window
+  has ended before the week begins, so a finished week keeps its value.
 - **Predictions that held** (`brain.prediction.checked`) and **agreement with the shadow auto-decider** (the
   `shadow`/`agreed` of a decision fact; brain-findings.md § The shadow auto-decider).
 

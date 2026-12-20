@@ -147,7 +147,7 @@ def output_facts(out: BrainOutput, *, first_decided=None, agents: dict | None = 
     if out.status == "done":
         for ref in out.fix_refs or []:
             url = str((ref or {}).get("url") or "")[:500]
-            if url:
+            if url and (ref or {}).get("kind") != "test":            # a test proves the fix; it is not the change
                 facts.append(Desired(me, "fixed_by", object=Ref(v.CHANGE, url, name=url),
                                      valid_from=out.status_at or t0, basis=KnowledgeAssertion.ATTESTED, **common))
     return facts

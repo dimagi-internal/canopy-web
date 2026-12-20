@@ -49,7 +49,7 @@ from apps.events import services as events
 from apps.workspaces import services as wsvc
 
 from . import actor as actor_mod
-from . import budget, evidence, facts, groups, judgment, outputs
+from . import budget, evidence, facts, groups, judgment, outcomes, outputs
 from .knowledge import project as knowledge
 from .models import ABOUT_A_PERSON, CANOPY_WIDE, PROJECT, SYSTEM, BrainOutput, BrainRun, BrainTarget, OutputLineage
 
@@ -338,47 +338,66 @@ def acts_for(user, out: BrainOutput, memo: dict | None = None) -> bool:
     return False
 
 
+def _with_signal(out: BrainOutput, signal: str) -> dict:
+    """The update that names `signal` (`outcomes.check_signal`, already checked) as `out`'s outcome signal, or {} when
+    it names that one already."""
+    if not signal or (out.body or {}).get(outcomes.FIELD) == signal:
+        return {}
+    return {"body": {**(out.body if isinstance(out.body, dict) else {}), outcomes.FIELD: signal}}
+
+
 def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None, refs: list[dict] | None = None,
-               initiative: str | None = None) -> BrainOutput:
+               initiative: str | None = None, signal: str = "") -> BrainOutput:
     """Set `out`'s status as `by`; `acting` (`Actor.record`) names an agent, its turn and its person in the event.
-    `refs` (`evidence.normalize`) are what fixed it, added to the ones it has, only with `done`; `initiative`
-    (`facts.initiative_of`) is how the change was started, on its decided and done facts."""
+    `refs` (`evidence.normalize`) are what fixed it, added to the ones it has, and `signal` (`outcomes.check_signal`)
+    the number that should move, put on its body, only with `done`; `initiative` (`facts.initiative_of`) is how the
+    change was started, on its decided and done facts. A done finding set back to open or accepted is reopened
+    (`facts.reopened`): the people saying a fix did not do it."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
     if out.status == DUPLICATE:
         raise ValueError(f"output {out.pk} was merged into {out.merged_into_id}; set that one's status")
-    if refs and status != DONE:
-        raise ValueError("references to what fixed it go with `done`")
+    if (refs or signal) and status != DONE:
+        raise ValueError("references to what fixed it, and its outcome signal, go with `done`")
     keep = status in FOLDS_INTO and faded(out, fade_days_of(out))
     if status == out.status and not keep:
-        return add_refs(out, refs, by=by, acting=acting, initiative=initiative) if refs else out
+        return add_refs(out, refs or [], by=by, acting=acting, initiative=initiative,
+                        signal=signal) if refs or signal else out
     was, now = out.status, timezone.now()
     extra = {"fix_refs": evidence.merged(out.fix_refs, refs)} if refs else {}
+    extra |= _with_signal(out, signal)
     BrainOutput.objects.filter(pk=out.pk).update(status=status, status_at=now, status_by=by,
                                                  **({"last_seen_at": now} if keep else {}), **extra)
     out.refresh_from_db()
-    _record(out, was, by, {**(acting or {}), **({"refs": len(refs)} if refs else {})})
+    _record(out, was, by, {**(acting or {}), **({"refs": len(refs)} if refs else {}),
+                           **({"signal": signal} if signal else {})})
     if was == OPEN and status != OPEN:
         facts.decided(out, by=by, initiative=initiative)
     if status == DONE and was != DONE:
         facts.done(out, by=by, initiative=initiative)
+    if was == DONE and status in FOLDS_INTO:
+        facts.reopened(out, by=by, was=was, initiative=initiative)
     knowledge.after_commit(output_ids=[out.pk])
     return out
 
 
 def add_refs(out: BrainOutput, refs: list[dict], *, by, acting: dict | None = None,
-             initiative: str | None = None) -> BrainOutput:
-    """Add references to what fixed `out`, a finding already done (`evidence`): only new ones, none taken away."""
+             initiative: str | None = None, signal: str = "") -> BrainOutput:
+    """Add references to what fixed `out`, a finding already done (`evidence`): only new ones, none taken away; and
+    name its outcome signal (`signal`, `outcomes.check_signal`) if given."""
     if out.status != DONE:
         raise ValueError("references are added to a finding that is done; mark it done with them instead")
     have = list(out.fix_refs or [])
     rows = evidence.merged(have, refs)
-    if rows == have:
+    extra = _with_signal(out, signal)
+    if rows == have and not extra:
         return out
-    BrainOutput.objects.filter(pk=out.pk).update(fix_refs=rows)
+    BrainOutput.objects.filter(pk=out.pk).update(fix_refs=rows, **extra)
     out.refresh_from_db()
-    _record(out, out.status, by, {**(acting or {}), "refs": len(rows) - len(have)}, kind="output.refs",
-            summary=f"{out.capability.slug} output {out.pk}: {len(rows) - len(have)} reference(s) to its fix added")
+    _record(out, out.status, by, {**(acting or {}), "refs": len(rows) - len(have),
+                                  **({"signal": signal} if extra else {})}, kind="output.refs",
+            summary=f"{out.capability.slug} output {out.pk}: {len(rows) - len(have)} reference(s) to its fix added"
+            + (", its outcome signal named" if extra else ""))
     facts.evidenced(out, by=by, initiative=initiative)
     knowledge.after_commit(output_ids=[out.pk])
     return out

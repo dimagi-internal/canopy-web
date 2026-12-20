@@ -156,9 +156,28 @@ class BrainOutputFixPlanOut(StrictModel):
 
 
 class BrainFixRef(StrictModel):
-    kind: str = Field(description="pr | commit | task | link: what kind of reference it is.")
-    url: str = Field(description="Where it is: the pull request, commit or link, or a task's page "
-                     "(`/w/<ws>/tasks/<key>`).")
+    kind: str = Field(description="pr | commit | task | test | link: what kind of reference it is.")
+    url: str = Field(description="Where it is: the pull request, commit or link, a task's page "
+                     "(`/w/<ws>/tasks/<key>`), or a test's file on its repository's default branch (the test id, "
+                     "when one was named, after `#`).")
+
+
+class BrainOutcomeWindow(StrictModel):
+    bad: int = Field(description="Failed or lost runs, or MCP calls that came back an error.")
+    total: int = Field(description="Finished runs, or MCP calls.")
+    rate: float | None = Field(None, description="bad / total, or null with none.")
+    start: dt.date = Field(description="Its first UTC day.")
+    end: dt.date = Field(description="The UTC day after its last.")
+
+
+class BrainOutcomeOut(StrictModel):
+    """Whether the number a done finding names moved after its fix (`apps/brain/outcomes.py`)."""
+    signal: str = Field(description="agent_failed_runs:<agent> or mcp_tool_errors:<tool, or prefix*>.")
+    derived: bool = Field(False, description="Read from `fix_belongs.agent`, as the finding names no outcome_signal.")
+    before: BrainOutcomeWindow = Field(description="The 14 days before the day it was marked done.")
+    after: BrainOutcomeWindow = Field(description="The 14 days starting the day after it was marked done.")
+    verdict: str = Field(description="improved | no_change | worse | too_few (under 20 in a window) | waiting (the "
+                         "after window has not ended): a two-proportion z-test at the 5% level.")
 
 
 class BrainOutputOut(StrictModel):
@@ -200,7 +219,11 @@ class BrainOutputOut(StrictModel):
     fix_session: str | None = Field(None, description="The address of a conversation fixing it that you read (`/fix`), "
                                      "if any.")
     fix_refs: list[BrainFixRef] = Field(default_factory=list, description="What fixed it, as given when it was marked "
-                                        "done or added after (`/refs`): pull requests, commits, tasks, links.")
+                                        "done or added after (`/refs`): pull requests, commits, tasks, regression "
+                                        "tests, links.")
+    outcome: BrainOutcomeOut | None = Field(None, description="For a done finding with an outcome signal (its "
+                                            "`body.outcome_signal`, else its `fix_belongs.agent`'s failed runs): "
+                                            "whether that number moved after the fix.")
     created_at: dt.datetime
     sessions: list[BrainOutputSession] = Field(default_factory=list,
                                                description="The sessions it cites that you read yourself.")
@@ -649,15 +672,21 @@ class BrainOutputStatusIn(StrictModel):
     status: str = Field(description="open | accepted | dismissed | done")
     refs: list[str] = Field(default_factory=list, max_length=10,
                             description="With `done`: what fixed it, each a pull request or commit URL, another https "
-                            "link, or a canopy task key. An agent marking a finding done gives at least one.")
+                            "link, a canopy task key, or a regression test as `test:<owner>/<repo>:<path>[::<test "
+                            "id>]`. An agent marking a finding done gives at least one.")
+    outcome_signal: str | None = Field(None, description="With `done`: the number the fix should move, put on the finding's "
+                                "body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.")
 
 
 class BrainOutputRefsIn(StrictModel):
     model_config = ConfigDict(extra="forbid")
 
-    refs: list[str] = Field(min_length=1, max_length=10,
-                            description="What fixed it, each a pull request or commit URL, another https link, or a "
-                            "canopy task key: added to the ones it has.")
+    refs: list[str] = Field(default_factory=list, max_length=10,
+                            description="What fixed it, each a pull request or commit URL, another https link, a "
+                            "canopy task key, or a regression test as `test:<owner>/<repo>:<path>[::<test id>]`: added "
+                            "to the ones it has. At least one, or an `outcome_signal`.")
+    outcome_signal: str | None = Field(None, description="The number the fix should move, put on the finding's body: "
+                                "`agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.")
 
 
 class BrainWhyOut(StrictModel):

@@ -150,6 +150,18 @@ MEASURES: tuple[Measure, ...] = (
             "Of the findings marked done this week, the share carrying a reference to what fixed them (a pull "
             "request, commit or task), given when done or added since. Done without one is a claim nobody can check.",
             lambda c, p: _pct(c.fixed_with_refs, c.fixed), href="brain"),
+    Measure("fixed_with_test_pct", LEARNING, "Fixes proven by a test", PERCENT, UP,
+            "Of the findings marked done this week, the share whose references include a regression test (one that "
+            "failed before the fix and passes after it), given when done or added since.",
+            lambda c, p: _pct(c.fixed_with_test, c.fixed), href="brain"),
+    Measure("fix_improved_pct", LEARNING, "Fixes whose numbers improved", PERCENT, UP,
+            "Of the findings marked done 14 to 21 days before the week began that name an outcome signal (an agent's "
+            "failed runs, or an MCP tool's errors) with enough runs or calls to judge, the share whose rate fell in "
+            "the 14 days after the fix against the 14 before (a two-proportion test at 5%).",
+            lambda c, p: _pct(c.fix_signal_improved, c.fix_signal_judged), href="brain"),
+    Measure("fixes_reopened", LEARNING, "Fixes reopened", COUNT, DOWN,
+            "Findings marked done that someone set back to open or accepted this week: a fix the people said did not "
+            "do it.", lambda c, p: c.reopened, href="brain"),
     Measure("days_to_fix", LEARNING, "Days to fix a finding", DAYS, DOWN,
             "Median days from a finding being raised to it being marked done, over the ones done this week.",
             lambda c, p: statistics.median(c.fix_days) if c.fix_days else None, href="brain"),

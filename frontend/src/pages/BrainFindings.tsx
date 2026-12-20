@@ -349,14 +349,33 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
   )
 }
 
-const FIX_REF_WORD: Record<string, string> = { pr: 'Pull request', commit: 'Commit', task: 'Task', link: 'Link' }
+const FIX_REF_WORD: Record<string, string> = { pr: 'Pull request', commit: 'Commit', task: 'Task', test: 'Test', link: 'Link' }
 
-/** A reference to what fixed a finding, in words: a pull request, a task, or the link. */
+/** A reference to what fixed a finding, in words: a pull request, a task, a regression test, or the link. */
 export function fixRefText(r: { kind: string; url: string }): string {
+  if (r.kind === 'test') {
+    const t = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/blob\/[^/]+\/([^#]+)(?:#(.+))?$/.exec(r.url)
+    if (t) return `Test ${t[1]} ${t[2]}${t[3] ? `::${decodeURIComponent(t[3])}` : ''}`
+  }
   const gh = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(pull|commit)\/([^/?#]+)/.exec(r.url)
   if (gh) return r.kind === 'pr' ? `Pull request ${gh[1]}#${gh[3]}` : `Commit ${gh[1]}@${gh[3].slice(0, 7)}`
   if (r.kind === 'task') return `Task ${r.url.split('/').pop() ?? ''}`
   return `${FIX_REF_WORD[r.kind] ?? 'Link'}: ${r.url}`
+}
+
+const OUTCOME_WORD: Record<string, string> = {
+  improved: 'improved', no_change: 'did not move', worse: 'got worse',
+  too_few: 'too few to tell', waiting: 'still being measured',
+}
+
+/** Whether the number a done finding names moved after its fix, in words. */
+export function outcomeText(oc: NonNullable<BrainOutput['outcome']>): string {
+  const [name, arg] = oc.signal.split(':')
+  const what = name === 'agent_failed_runs' ? `${arg}'s failed runs` : `errors from ${arg}`
+  const pct = (r: number | null | undefined) => (r == null ? 'none' : `${Math.round(r * 1000) / 10}%`)
+  return `${what[0].toUpperCase()}${what.slice(1)}: ${pct(oc.before.rate)} of ${oc.before.total} before, ` +
+    `${pct(oc.after.rate)} of ${oc.after.total} after — ${OUTCOME_WORD[oc.verdict] ?? oc.verdict}` +
+    (oc.derived ? ' (read from the agent it belongs to)' : '') + '.'
 }
 
 /** The one decision a finding asks for, each choice saying what it does. */
@@ -401,6 +420,7 @@ function Decide({ ws, o, onChange, onError }: {
         </p>
       )}
       {status === 'done' && <p className="text-foreground">Done{o.status_by ? `, marked by ${o.status_by}` : ''}.</p>}
+      {status === 'done' && o.outcome && <p className="text-xs text-muted-foreground">{outcomeText(o.outcome)}</p>}
       {status === 'dismissed' && <p className="text-foreground">Dismissed{o.status_by ? ` by ${o.status_by}` : ''}.</p>}
       {!may ? (
         status === 'open' && <p className="text-xs text-muted-foreground">Its workspace's owners and admins decide what happens to it.</p>
