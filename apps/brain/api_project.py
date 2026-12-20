@@ -18,7 +18,7 @@ from apps.events import audit
 from apps.workspaces.gates import membership_or_404
 
 from . import actor as actor_mod
-from . import associate, eligibility, groups, learning_reads, reading, registry, runs, targets
+from . import associate, eligibility, groups, learning_reads, reading, registry, runs, state, targets
 from .api_manage import WHY, may_change_target, may_manage_target, target_out
 from .models import PROJECT, BrainCapability, BrainRun, BrainSource, BrainTarget, ProjectSignature, SourceLink
 from .schemas import ProjectLearningNamesIn, ProjectLearningOut
@@ -52,8 +52,11 @@ def aimed(request: HttpRequest, actor, rows) -> list[dict]:
     return out
 
 
-def readiness(project: AgentProject) -> dict:
-    """What the project has to learn from, and what stops the rest, as counts."""
+def readiness(project: AgentProject, *, reasons: bool) -> dict:
+    """What the project has to learn from, and what stops the rest, as counts. Why sessions are not read is shown
+    only to those who may manage the project's learning (`reasons`), and a reason held by fewer than `state.SMALL`
+    sessions is folded into "other": in a small project "one session: someone took it out" names that someone by
+    elimination, the rule `state` keeps for removal counts."""
     cap = BrainCapability.objects.filter(slug=LEARNER).first()
     purpose = (cap.purposes or [""])[0] if cap is not None else ""
     blocked: Counter = Counter()
@@ -64,10 +67,18 @@ def readiness(project: AgentProject) -> dict:
             ok += 1
         else:
             blocked[verdict.reason if verdict.reason.startswith("sealed") else verdict.reason.partition(":")[0]] += 1
+    shown, other = [], 0
+    for code, n in blocked.most_common():
+        if n >= state.SMALL:
+            shown.append({"reason": code, "sessions": n,
+                          "explanation": WHY.get(code, code).format(who="someone in it")})
+        else:
+            other += n
+    if other >= state.SMALL:
+        shown.append({"reason": "other", "sessions": other, "explanation": "Other reasons, each too few to show"})
     return {"core": _tied(project, SourceLink.CORE).count(), "adjacent": _tied(project, SourceLink.ADJACENT).count(),
             "candidate": _tied(project, SourceLink.CANDIDATE).count(), "eligible": ok,
-            "blocked": [{"reason": code, "sessions": n, "explanation": WHY.get(code, code).format(who="someone in it")}
-                        for code, n in blocked.most_common()]}
+            "blocked": shown if reasons else []}
 
 
 def _project(request: HttpRequest, slug: str, handle: str) -> AgentProject:
@@ -105,7 +116,8 @@ def _out(request: HttpRequest, project: AgentProject) -> dict:
     sig = ProjectSignature.objects.filter(project=project).first()
     return {"workspace": project.workspace_id, "project": project.handle, "learning_reads": reads.on,
             "can_manage": can, "names": list(sig.name_terms) if sig is not None else [],
-            "learners": learners, "targets": aimed(request, actor, rows), "sessions": readiness(project)}
+            "learners": learners, "targets": aimed(request, actor, rows),
+            "sessions": readiness(project, reasons=can)}
 
 
 @router.put("/brain/workspaces/{slug}/projects/{handle}/learning/names",

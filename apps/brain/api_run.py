@@ -79,7 +79,7 @@ def brain_read(request: HttpRequest, after: int = 0, limit: int = 3, index: int 
             if source is None:
                 raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION,
                                    detail="`whole` reads one source this run already read: pass `source`")
-            return reading.read_whole(run, source=source, index=index, turn_id=str(turn.pk))
+            return reading.read_whole(run, source=source, index=index, after=after, turn_id=str(turn.pk))
         return reading.read_next(run, after=max(0, after), limit=max(0, min(limit, 5)), turn_id=str(turn.pk),
                                  index=index, source=source)
     except reading.NotReadingError as e:

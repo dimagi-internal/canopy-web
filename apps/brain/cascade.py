@@ -114,9 +114,10 @@ def removed_reason(source: BrainSource | None, output_class: str, subject_user_i
 
 
 def ever_agreed(user_id, cls: str, memo: dict | None = None) -> bool:
-    """Did this person ever agree to `cls` (now, or before a class removal or a revoke)? Their consent rows (a
-    revoked one keeps its classes) and, for a class since dropped, their `brain.consent` events. `memo` holds the
-    answers for one sweep, so a person is looked up once per class however many rows name them."""
+    """Did this person ever agree to `cls`, or to a class implying it (`agrees`), now or before a class removal or a
+    revoke? Their consent rows (a revoked one keeps its classes) and, for a class since dropped, their
+    `brain.consent` events. `memo` holds the answers for one sweep, so a person is looked up once per class however
+    many rows name them."""
     if user_id is None:
         return False
     memo = {} if memo is None else memo
@@ -125,11 +126,11 @@ def ever_agreed(user_id, cls: str, memo: dict | None = None) -> bool:
         from . import consent  # noqa: PLC0415 — cycle: consent -> cascade
 
         held = LearningConsent.objects.filter(user_id=user_id).values_list("classes", flat=True)
-        found = any(cls in (c or []) for c in held)
+        found = any(agrees(c, cls) for c in held)
         if not found:
             rows = Event.objects.filter(source=consent.SOURCE, payload__user_id=user_id,
                                         kind__in=[consent.CONSENTED, consent.CLASS_ADDED, consent.CLASS_REMOVED])
-            found = any(cls in (p.get("classes") or []) or p.get("class") == cls
+            found = any(agrees(p.get("classes"), cls) or agrees([p.get("class")], cls)
                         for p in rows.values_list("payload", flat=True))
         memo[key] = found
     return memo[key]

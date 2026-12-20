@@ -33,10 +33,10 @@ def monday_of(at: dt.datetime) -> dt.datetime:
     return dt.datetime.combine(day - dt.timedelta(days=day.weekday()), dt.time.min, tzinfo=dt.UTC)
 
 
-def recent(n: int = DEFAULT_WEEKS, *, now: dt.datetime | None = None) -> list[Week]:
-    """The last `n` weeks (1..`MAX_WEEKS`), OLDEST first, ending with the one `now` is in."""
+def recent(n: int = DEFAULT_WEEKS, *, now: dt.datetime | None = None, most: int = MAX_WEEKS) -> list[Week]:
+    """The last `n` weeks (1..`most`), OLDEST first, ending with the one `now` is in."""
     now = now or timezone.now()
-    n = max(1, min(int(n), MAX_WEEKS))
+    n = max(1, min(int(n), most))
     this = monday_of(now)
     out = []
     for back in range(n - 1, -1, -1):

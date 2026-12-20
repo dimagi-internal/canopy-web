@@ -17,6 +17,11 @@ LINE = "the runner lost its delegated github token halfway through the deploy an
 
 @pytest.fixture
 def w():
+    return aggregate_world()
+
+
+def aggregate_world():
+    """Six consenting people in one workspace, each with one session a patterns run read."""
     out = brain_world()
     out["people"] = [user(f"p{i}") for i in range(6)]
     for i, p in enumerate(out["people"]):

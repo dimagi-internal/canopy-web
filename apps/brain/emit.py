@@ -63,6 +63,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
     aggregate_class = cap.purpose_class == AGGREGATE
     if aggregate_class and "evidence" in body:
         raise EmitRefusedError("an aggregate pattern carries no evidence: nothing from a session is quoted or cited")
+    _still_open(run, ids | _evidence_sources(body.get("evidence")))
     if "evidence" in body:
         try:
             evidence, named = grounding.check(run, body["evidence"])
@@ -155,6 +156,30 @@ def write_lineage(run: BrainRun, out: BrainOutput, *, cited) -> None:
             defaults={"participant_scope": people, "cited": s.pk in cited})
         if not made and s.pk in cited and not row.cited:
             OutputLineage.objects.filter(pk=row.pk).update(cited=True)
+
+
+def _evidence_sources(evidence) -> set[int]:
+    """The source ids a piece of evidence names, as given (whether they parse is grounding's to say)."""
+    out: set[int] = set()
+    for row in evidence if isinstance(evidence, list) else []:
+        try:
+            out.add(int(row.get("source")))
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return out
+
+
+def _still_open(run, ids: set[int]) -> None:
+    """Refuse, before any session text is looked at, an emit naming a source this run may no longer learn from:
+    consent revoked, the session taken out of learning or sealed, its link to the project rejected, or moved out of
+    the run's scope since it was read (`reading.eligible_for`, the same rule that decided what the run was served).
+    Checked first so a refusal can never echo the words of a session that is no longer open (grounding quotes the
+    message it compared against)."""
+    if not ids:
+        return
+    open_ids = set(reading.eligible_for(run).filter(pk__in=ids).values_list("pk", flat=True))
+    if closed := sorted(ids - open_ids):
+        raise EmitRefusedError(f"source(s) {closed} are no longer open to this run. Nothing was written")
 
 
 def _emit_link(run: BrainRun, *, body: dict, source_ids):

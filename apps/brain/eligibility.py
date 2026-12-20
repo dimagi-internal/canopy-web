@@ -22,7 +22,6 @@ from apps.canopy_sessions.models import SessionParticipant
 from apps.harness import runner_requirements as rr
 from apps.harness.models import Turn
 from apps.workspaces import services as wsvc
-from apps.workspaces.models import Workspace
 
 from . import learning_reads, participants
 from .models import (
@@ -267,7 +266,7 @@ def _sources(cls: str, *, slug: str, purpose: str, kinds, subject=None):
             return none
     if not consents:
         return none
-    workspaces = set(Workspace.objects.values_list("slug", flat=True))      # a handful of rows: no scan of the sources
+    workspaces = set(on)          # `qs` holds only sources there, so no other workspace's consent is ever asked
     users = list(LearningConsent.objects.filter(pk__in=[c.pk for c in consents]).values_list("user_id", flat=True))
     roles = wsvc.member_roles_of(_users(users))
     bad_in: dict[str, set[int]] = {}      # workspace -> people whose consent does not allow a source there

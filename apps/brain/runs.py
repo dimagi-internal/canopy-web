@@ -256,6 +256,8 @@ def abandon_stale(now=None) -> int:
                  .values_list("pk", "session_id"))
     n = BrainRun.objects.filter(pk__in=[pk for pk, _ in stale], state=BrainRun.OPEN).update(
         state=BrainRun.FAILED, finished_at=now)
+    for run in BrainRun.objects.filter(pk__in=[pk for pk, _ in stale], state=BrainRun.FAILED, finished_at=now):
+        facts.run_finished(run, ok=False)  # as `finish` records it, so Pulse counts a timed-out run as the backfill does
     for turn in Turn.objects.filter(chat_session_id__in=[sid for _, sid in stale if sid],
                                     status__in=list(Turn.NON_TERMINAL)):
         harness.cancel_turn(turn, by="the learning system: the run timed out")

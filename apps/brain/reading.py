@@ -341,10 +341,12 @@ def acknowledge(run: BrainRun, *, after: int | None = None, index: int | None = 
     return qs.update(received=True, received_through=F("through"))
 
 
-def read_whole(run: BrainRun, *, source: int, index: int | None = None, turn_id: str = "") -> dict:
+def read_whole(run: BrainRun, *, source: int, index: int | None = None, after: int = 0, turn_id: str = "") -> dict:
     """A closer look at a source this run already read: its rows after `index`, whole (`whole`), up to a call's
-    worth (`next_index` reads on). It serves nothing new to the run (no source is added, the budget is untouched) but
-    is recorded like any read."""
+    worth (the source's own `next_index` reads on). It serves nothing new to the run (no source is added, the budget
+    is untouched) but is recorded like any read. It leaves the run's reading where it was: `next_after` echoes the
+    caller's `after` and the answer carries no top-level `next_index`, so a run that passes the answer's position
+    back, as the loop does, neither loses its last page nor asks for the wrong source."""
     if (learning_reads.run_refusal(run.capability, run.subject, run.scope) or not run.capability.enabled
             or run.state != BrainRun.OPEN):
         raise NotReadingError("this run may not read")
@@ -360,7 +362,7 @@ def read_whole(run: BrainRun, *, source: int, index: int | None = None, turn_id:
                         sources=[src], turn_id=turn_id)
     left = budget.run_left(run)
     return {"run": run.pk, "learner": run.capability.slug, "purpose": run.purpose, "subject_type": run.subject_type,
-            "subject": run.subject, "view": view, "next_after": 0, "next_index": got.next_after, "done": False,
+            "subject": run.subject, "view": view, "next_after": max(0, after), "next_index": None, "done": False,
             "revoked": [], "budget": _budget(run, left, ""),
             "sources": [{"source": src.pk, "kind": src.kind, "workspace": src.workspace_id,
                          "title": redact.redact_text(src.session.title or "")[0], "started_at": src.session.created_at,

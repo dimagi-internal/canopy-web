@@ -128,3 +128,15 @@ def test_pulse_estimates_precision_recall_incidence_and_calibration_from_weighte
     assert m["audit_recall_pct"].value(c, None) == 50.0               # caught friction, missed wrong_fact
     assert m["audit_incidence"].value(c, None) == 1.0                 # 4 weighted problems over 4 weighted sessions
     assert m["audit_brier"].value(c, None) == round((3 * 0.01 + 1 * 0.64) / 4, 3)
+
+
+def test_a_later_week_draws_only_what_was_never_audited_and_weights_by_that(w):
+    for i in range(12):
+        _finding(w, i)
+    assert audits.draw() == audits.FINDINGS_PER_WEEK
+    later = timezone.now() + dt.timedelta(days=7)
+    assert audits.draw(now=later) == audits.FINDINGS_PER_WEEK
+    second = BrainAudit.objects.filter(week=audits.monday(later), kind="finding")
+    assert {(a.frame, a.drawn) for a in second} == {(12 - audits.FINDINGS_PER_WEEK, audits.FINDINGS_PER_WEEK)}
+    assert BrainAudit.objects.filter(kind="finding").values("output_id").distinct().count() == 2 * audits.FINDINGS_PER_WEEK
+    assert set(second.values_list("target_id", flat=True)) == {w["target"].pk}

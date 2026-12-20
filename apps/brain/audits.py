@@ -92,30 +92,47 @@ def draw(now=None) -> int:
     for target in (BrainTarget.objects.filter(schedule__enabled=True, capability__enabled=True)
                    .select_related("capability")):
         labeller = registry.accountable(target.capability)
-        if labeller is None or BrainAudit.objects.filter(capability=target.capability, workspace_id=target.workspace_id,
-                                                         week=week).exists():
+        if labeller is None or BrainAudit.objects.filter(target=target, week=week).exists():
             continue
-        frame = _finding_frame(target, labeller, now)
-        for out in _rng(week, target, BrainAudit.FINDING).sample(frame, min(FINDINGS_PER_WEEK, len(frame))):
-            made += _make(target, labeller, week, BrainAudit.FINDING, len(frame), min(FINDINGS_PER_WEEK, len(frame)),
-                          output=out, confidence=(out.judgment or {}).get("confidence"))
-        frame = _session_frame(target, labeller, now)
-        for src in _rng(week, target, BrainAudit.SESSION).sample(frame, min(SESSIONS_PER_WEEK, len(frame))):
-            made += _make(target, labeller, week, BrainAudit.SESSION, len(frame), min(SESSIONS_PER_WEEK, len(frame)),
-                          source=src, learner_types=learner_types(target, src))
+        frame = _unaudited(_finding_frame(target, labeller, now), labeller, BrainAudit.FINDING, target)
+        picked = _rng(week, target, BrainAudit.FINDING).sample(frame, min(FINDINGS_PER_WEEK, len(frame)))
+        made += _draw(target, labeller, week, BrainAudit.FINDING, len(frame),
+                      [{"output": o, "confidence": (o.judgment or {}).get("confidence")} for o in picked])
+        frame = _unaudited(_session_frame(target, labeller, now), labeller, BrainAudit.SESSION, target)
+        picked = _rng(week, target, BrainAudit.SESSION).sample(frame, min(SESSIONS_PER_WEEK, len(frame)))
+        made += _draw(target, labeller, week, BrainAudit.SESSION, len(frame),
+                      [{"source": s, "learner_types": learner_types(target, s)} for s in picked])
     return made
 
 
-def _make(target, labeller, week, kind, frame, drawn, **fields) -> int:
-    conf = fields.pop("confidence", None)
-    try:
-        with transaction.atomic():
-            BrainAudit.objects.create(capability=target.capability, workspace_id=target.workspace_id, kind=kind,
-                                      labeller=labeller, week=week, frame=frame, drawn=drawn,
-                                      confidence=conf if isinstance(conf, (int, float)) else None, **fields)
-    except IntegrityError:          # drawn for this labeller already (another target of the same learner)
-        return 0
-    return 1
+def _unaudited(frame: list, labeller, kind: str, target: BrainTarget) -> list:
+    """`frame` without what `labeller` was already given to label (each item is audited once): the draw is uniform
+    over what is left, so `frame` / `drawn` stays each label's weight."""
+    if kind == BrainAudit.FINDING:
+        done = set(BrainAudit.objects.filter(kind=kind, labeller=labeller).values_list("output_id", flat=True))
+    else:
+        done = set(BrainAudit.objects.filter(kind=kind, labeller=labeller, capability=target.capability)
+                   .values_list("source_id", flat=True))
+    return [x for x in frame if x.pk not in done]
+
+
+def _draw(target, labeller, week, kind, frame: int, items: list[dict]) -> int:
+    """Store one target's draw of `kind`; `drawn` is how many were stored, so the weights hold even if one is lost to a
+    concurrent draw."""
+    made = []
+    for fields in items:
+        conf = fields.pop("confidence", None)
+        try:
+            with transaction.atomic():
+                made.append(BrainAudit.objects.create(
+                    capability=target.capability, workspace_id=target.workspace_id, target=target, kind=kind,
+                    labeller=labeller, week=week, frame=frame, drawn=len(items),
+                    confidence=conf if isinstance(conf, (int, float)) else None, **fields).pk)
+        except IntegrityError:      # given to this labeller by a concurrent draw
+            continue
+    if made and len(made) != len(items):
+        BrainAudit.objects.filter(pk__in=made).update(drawn=len(made))
+    return len(made)
 
 
 def pending(user):
