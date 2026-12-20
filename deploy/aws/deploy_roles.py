@@ -111,6 +111,11 @@ APPS = {
         # task role reads them (the bucket policy's GetObject) to presign
         # downloads.
         "runner_releases": "labs-jj-canopy-web-attachments-858923557655/runner-releases/",
+        # The cloud runner's first-boot seed (runner/ec2/publish_seed.sh), which every
+        # deploy now publishes: only up.sh did, and it fell 300 commits behind main, so a
+        # new fleet member booted 12-day-old code. Write-only, its names only: never
+        # GetSecretValue, never another canopy/cloud-runner/* secret.
+        "runner_seed": "canopy/cloud-runner/runner-seed",
         # The stack's own buckets, which drift detection reads (`DriftReadsOwnResources`).
         "drift_buckets": ["labs-jj-canopy-web-attachments-858923557655"],
     },
@@ -365,6 +370,17 @@ def policy_for(app: str, cfg: dict) -> dict:
             "Effect": "Allow",
             "Action": "s3:PutObject",
             "Resource": f"arn:aws:s3:::{cfg['runner_releases']}*",
+        })
+
+    if cfg.get("runner_seed"):
+        # The manifest and its parts (`<seed>` and `<seed>-part-<n>`). CreateSecret is
+        # already granted unscoped (`CreateTimeSecretActionsCannotBeScoped`).
+        st.append({
+            "Sid": "PublishRunnerSeedOnly",
+            "Effect": "Allow",
+            "Action": ["secretsmanager:DescribeSecret", "secretsmanager:PutSecretValue",
+                       "secretsmanager:DeleteSecret"],
+            "Resource": f"arn:aws:secretsmanager:{REGION}:{ACCT}:secret:{cfg['runner_seed']}*",
         })
 
     if cfg["log_groups"]:
