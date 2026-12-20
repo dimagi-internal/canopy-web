@@ -1030,9 +1030,8 @@ def test_approving_a_key_covers_a_born_agent_whose_sealed_values_it_cannot_read(
 # ---- telling vault-key holders a target is waiting (zk_notify) --------------------------
 
 def _sweep(capture, now):
-    """One sweep, then the unified alert's own notice — the only way a wait is told now
-    (`vault_grant_waiting`): a blocking fan-out to the holders, or the one person it was
-    handed to (sent on commit)."""
+    """One sweep, then the blocking fan-out — which never sends a `vault_grant_waiting`
+    summary: each is handed to its person and emailed on commit, once."""
     from apps.agents.credentials import zk_notify
     from apps.attention import alerts
 
@@ -1064,7 +1063,7 @@ def test_a_pending_device_notifies_each_holder_once_after_the_grace_then_clears(
     assert [m.to for m in mailoutbox] == [["jj@dimagi.com"]]
     assert "/agents/eva/settings/security#cred-zk" in mailoutbox[0].body
     assert "box" in mailoutbox[0].subject
-    (a,) = _grant_alerts()  # one unified alert per wait, no mail of zk_notify's own
+    (a,) = _grant_alerts()  # one summary for the holder, no mail of zk_notify's own
     assert a.status == "open" and a.url.endswith("/agents/eva/settings/security#cred-zk")
     assert ZkGrantNotice.objects.get(pk=notice.pk).notified["unified"] == "vault_grant_waiting"
     # Once per target.
@@ -1112,7 +1111,7 @@ def test_only_a_holder_may_grant_or_dismiss_a_wait(fleet, django_capture_on_comm
     other = get_user_model().objects.create_user(username="o2", email="o2@dimagi.com")
     WorkspaceMembership.objects.create(workspace=fleet.ws, user=other, role=WorkspaceMembership.EDITOR)
     assert src.actions(a, other) == []
-    assert len(src.reconcile(t0 + 2 * zk_notify.GRACE)) == 1  # one alert per wait, every tick
+    assert len(src.reconcile(t0 + 2 * zk_notify.GRACE)) == 1  # one summary per holder, every tick
 
 
 def test_a_device_granted_within_the_grace_is_never_mentioned(fleet, mailoutbox, django_capture_on_commit_callbacks):
@@ -1633,9 +1632,11 @@ def test_a_member_waiting_for_a_workspace_vault_is_emailed_to_its_holders(fleet,
     notice = ZkGrantNotice.objects.get(vault_id=vid, kind="member", target=str(ed.pk))
     mailoutbox.clear()
     assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) >= 1
-    [msg] = [m for m in mailoutbox if "Shared" in m.subject]
-    assert msg.to == ["jj@dimagi.com"] and "ed5@dimagi.com" in msg.subject
-    assert f"/vaults/{vid}" in msg.body and "a new admin" not in msg.body
+    # Everything waiting on jj, in eva's vault and the Shared one, is ONE summary.
+    [msg] = [m for m in mailoutbox if "ed5@dimagi.com" in m.body]
+    assert msg.to == ["jj@dimagi.com"] and "the Shared vault" in msg.body and "a new admin" not in msg.body
+    notice.refresh_from_db()
+    assert f"/vaults/{vid}" in notice.notified["url"]
     assert notice.agent_id is None
 
 
@@ -1681,6 +1682,60 @@ def test_someone_joining_for_the_first_time_is_named_as_that_to_the_admins(fleet
     [msg] = [m for m in mailoutbox if "ed8@dimagi.com" in m.subject]
     assert "joining eva's vault for the first time" in msg.subject
     assert "If you expected ed8@dimagi.com to join" in msg.body
+
+
+def test_many_waits_are_one_summary_to_each_holder_and_one_email_per_sweep(fleet, mailoutbox,
+                                                                           django_capture_on_commit_callbacks):
+    """A vault getting its first key leaves every member waiting: its holder hears ONCE, a
+    summary of all of them, never one email per person (nor twice, from the blocking
+    fan-out as well). A later wait adds to that summary with one more email, not a new alert."""
+    from apps.agents import alerts_vault_grant as src
+    from apps.agents.credentials import zk_notify
+    from apps.attention import alerts
+
+    assert _enable(fleet).status_code == 200
+    eds = [_editor_with_a_key(fleet, name=f"many{i}")[0] for i in range(3)]
+    t0 = timezone.now()
+    _sweep(django_capture_on_commit_callbacks, t0)
+    assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) == 3   # three waits told...
+    assert [m.to for m in mailoutbox] == [["jj@dimagi.com"]]                       # ...in one email
+    body = mailoutbox[0].body
+    assert all(e.email in body for e in eds) and "3 people and machines are waiting for eva's key" in body
+    assert body.count("Open it: ") == 1 and "/agents/eva/settings/security#cred-zk" in body
+    (a,) = _grant_alerts()
+    assert a.handler_user_id == fleet.user.pk and a.subject_key == src.subject_key(fleet.user.pk)
+    assert [x.id for x in src.actions(a, fleet.user)] == ["grant", "dismiss"]
+    assert all(src.actions(a, e) == [] for e in eds)       # the people waiting are not asked
+    # The alert tick and its blocking fan-out agree with the sweep: nothing more is sent.
+    alerts.tick(t0 + zk_notify.GRACE)
+    assert len(mailoutbox) == 1 and len(_grant_alerts()) == 1
+    assert _sweep(django_capture_on_commit_callbacks, t0 + 2 * zk_notify.GRACE) == 0
+    assert len(mailoutbox) == 1
+    # Someone new waits: the same summary grows, and jj is emailed once more.
+    late, _ = _editor_with_a_key(fleet, name="late")
+    t1 = t0 + 3 * zk_notify.GRACE
+    _sweep(django_capture_on_commit_callbacks, t1)
+    assert _sweep(django_capture_on_commit_callbacks, t1 + zk_notify.GRACE) == 1
+    assert len(mailoutbox) == 2 and "late@dimagi.com" in mailoutbox[1].body
+    (a,) = _grant_alerts()
+    assert "4 people and machines" in a.title and a.status == "open"
+
+
+def test_the_summary_links_the_grant_everything_page_when_there_is_one(fleet, monkeypatch, mailoutbox,
+                                                                        django_capture_on_commit_callbacks):
+    from apps.agents import alerts_vault_grant as src
+    from apps.agents.credentials import zk_notify
+
+    monkeypatch.setattr(src, "GRANT_ALL_PATH", "/vault/grant-all")
+    assert _enable(fleet).status_code == 200
+    _editor_with_a_key(fleet, name="ga1")
+    _editor_with_a_key(fleet, name="ga2")
+    t0 = timezone.now()
+    _sweep(django_capture_on_commit_callbacks, t0)
+    _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE)
+    (a,) = _grant_alerts()
+    assert a.url.endswith("/vault/grant-all")
+    assert "/vault/grant-all" in mailoutbox[0].body
 
 
 def test_a_member_who_holds_a_copy_but_cannot_grant_is_never_asked(fleet, mailoutbox, django_capture_on_commit_callbacks):

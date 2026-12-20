@@ -7,11 +7,13 @@ when a pending wrap target appears (`zk.pending_targets`: an ACTIVE device key
 on a runner the agent routes to, or an admin with a vault keyset, with no wrap
 at the current kv), every current holder who may grant it — an owner or admin
 of the vault with a member wrap at that kv (a member's copy opens the vault but
-grants nothing) — is told through ONE unified alert per wait, `vault_grant_waiting`
-(`apps/agents/alerts_vault_grant.py`, the person-side twin of `vault_key_missing`),
-deep-linking to the agent's Zero-knowledge section, where granting is one passkey
-touch. This module decides when a wait is due and what to say (`_message`); it sends
-no email of its own (`_tell` raises the alert and keeps what it said on the row).
+grants nothing) — is told through the unified alert `vault_grant_waiting`
+(`apps/agents/alerts_vault_grant.py`, the person-side twin of `vault_key_missing`): ONE
+summary per person who can act, listing every wait on them across every vault, with one
+link (`alerts_vault_grant.grant_all_url`), where granting is one passkey touch. This
+module decides when a wait is due and what to say (`_message`); it sends no email of its
+own (`_tell` keeps what it said on the row, and the sweep raises the summaries once every
+due wait is recorded, so a person hears at most once per sweep).
 
 * It is about a PERSON, never a bare machine: the admin is asked whether they
   would let this person in, which they can answer. Three cases — someone joining
@@ -126,6 +128,7 @@ def sweep(now=None) -> int:
 
     now = now or timezone.now()
     told = 0
+    asked_people: set[int] = set()  # whose summaries this sweep added waits to
     for w in _vaults():
         try:
             pending = {(t["kind"], t["target"]): t for t in w.pending()}
@@ -192,6 +195,7 @@ def sweep(now=None) -> int:
                                             to=[_user(person_id)], fleet=_fleet_name(target))
                     notice.notified_at = now
                     notice.save(update_fields=["notified", "notified_at"])
+                    asked_people |= _asked(w, notice.notified)
                     told += 1
                     asked.add(group)
                     continue
@@ -201,8 +205,32 @@ def sweep(now=None) -> int:
                                     person_id=int(target) if kind == "member" and target.isdecimal() else None)
             notice.notified_at = now
             notice.save(update_fields=["notified", "notified_at"])
+            asked_people |= _asked(w, notice.notified)
             told += 1
+    # Every wait is on its row before any alert is raised, so the alert tick's reconcile and
+    # this raise read the same waits. One summary per person, raised (and emailed) once here.
+    if asked_people:
+        try:
+            from .. import alerts_vault_grant as source  # noqa: PLC0415 — the source imports this module
+
+            source.notify_grown(asked_people)
+        except Exception:  # noqa: BLE001
+            logger.exception("zk grant notify: raising the summaries failed")
     return told
+
+
+def _asked(w: _Waiting, told: dict) -> set[int]:
+    """Who a wait just told is asked: the people it was handed to, else the vault's holders."""
+    if told.get("unified") != "vault_grant_waiting" or told.get("error"):
+        return set()
+    to = told.get("to")
+    if isinstance(to, list):
+        return {int(u) for u in to}
+    try:
+        return {u.pk for u in w.holders()}
+    except Exception:  # noqa: BLE001
+        logger.exception("zk grant notify: holders failed for %s", w.what)
+        return set()
 
 
 def _label(t: dict) -> str:
@@ -329,10 +357,11 @@ def _message(w: _Waiting, why: str, person: str, machine: str, new_key, fleet: s
 
 def _tell(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "", new_key=None,
           to: list | None = None, person_id: int | None = None, fleet: str = "") -> dict:
-    """Tell the people this wait needs through the unified alert `vault_grant_waiting`
-    (`apps/agents/alerts_vault_grant.py`), raised now, never an email of this module's
-    own. Returns what to keep as `notice.notified`: what the alert says (its source
-    reads it back on every tick) and `unified`, its kind. Never raises.
+    """What to keep as `notice.notified` for a wait that is now due: what it says (`title`,
+    `body`, `url`, the vault it is in as `what`, and who and what waits) and `unified`, the
+    alert kind that tells it (`apps/agents/alerts_vault_grant.py`, one summary per person
+    who can act, raised by `sweep` once every due wait is recorded). Never an email of this
+    module's own. Never raises.
 
     `new_key`: when the person started over with a new vault key — the grant is then
     also the confirmation that the new key is theirs, so it links to the person's
@@ -341,8 +370,6 @@ def _tell(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "",
     its own person can grant)."""
     told: dict = {"unified": "", "why": why}
     try:
-        from apps.attention.alerts import raise_now  # noqa: PLC0415 — this app loads before the alert framework
-
         from .. import alerts_vault_grant as source  # noqa: PLC0415 — the source imports this module
 
         setup = ""
@@ -360,12 +387,8 @@ def _tell(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "",
             return {**told, "error": "no workspace"}
         agent = w.where.get("agent")
         told.update(unified=source.KIND, title=subject.removeprefix("Canopy vault · "), body=detail, url=rel,
-                    workspace=workspace, agent=getattr(agent, "slug", ""),
-                    to=[u.pk for u in to if u is not None] if to is not None else None)
-        notice.notified = told
-        raised = source.raise_for(notice)
-        if raised is not None:
-            raise_now(source.KIND, raised)
+                    workspace=workspace, agent=getattr(agent, "slug", ""), what=w.what, person=person,
+                    machine=machine, to=[u.pk for u in to if u is not None] if to is not None else None)
     except Exception:  # noqa: BLE001
         logger.exception("zk grant notice failed for %s", w.what)
         told["error"] = True
