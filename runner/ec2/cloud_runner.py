@@ -3988,7 +3988,7 @@ def _install_unit_file(name: str, *, run, systemd: pathlib.Path | None = None) -
 
 def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.run, chown=os.chown,
                  etc: pathlib.Path | None = None, systemd: pathlib.Path | None = None,
-                 fetch=None, idle=None, hand_off=None, kill=os.kill) -> dict:
+                 fetch=None, idle=None, hand_off=None, kill=os.kill, broker_stale=None) -> dict:
     """ROOT: bring the box to its egress plan (`--setup-runners` at boot, `--egress-sync`
     every minute). Allowlists apply at once; a runner's lock turning on or off rewrites
     its env and restarts it, only while it carries no turn (at boot nothing is
@@ -4063,6 +4063,13 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
     installed = {flag: str(wide.get(flag) or "") for flag in BOX_FEATURE_FLAGS.values()}
     if not boot and installed != (state.get("installed") or {}):
         install_shared_env(wide, run=run)
+        install_turn_broker(wide, run=run)
+    elif (not boot and str(wide.get("RUNNER_TURN_USERS") or "").strip()
+          and (broker_stale or (lambda: turn_broker_stale(run=run)))()):
+        # The box took new code without root's setup (a busy runner hands off): the broker
+        # follows it now. Safe under running turns: each runs in a unit of its own, which a
+        # broker restart does not touch, and a spawn it refuses meanwhile runs as the runner.
+        _log("egress-sync: the turn broker is older than this box's code; reinstalling it")
         install_turn_broker(wide, run=run)
     if str(wide.get("RUNNER_TURN_USERS") or "").strip():
         # The box checks itself (turn_broker.py --self-check-due, a no-op unless due) and its
@@ -4899,6 +4906,26 @@ def install_turn_broker(box: dict, *, run=subprocess.run) -> bool:
                 return res.returncode == 0
     except Exception as exc:  # noqa: BLE001 — never block a box's setup on the broker
         _log(f"turn broker: not installed ({exc})")
+    return False
+
+
+def turn_broker_stale(*, run=subprocess.run) -> bool:
+    """Is the installed turn broker other than the one at this box's code (`_broker_refs`)?
+    Root's setup installs it, and on a box of several runners that setup waits for EVERY runner
+    to be idle (`update_runner.sh`), while a busy runner takes new code by handoff: the broker,
+    and the self check it runs, stayed on old code under new runners. False when it is not
+    installed (`install_turn_broker` decides that) or nothing can be read."""
+    try:
+        have = (TURN_BROKER_DIR / "turn_broker.py").read_text()
+    except OSError:
+        return False
+    try:
+        for ref in _broker_refs(run):
+            got = _git_root("show", f"{ref}:runner/ec2/turn_broker.py", run=run)
+            if got.returncode == 0 and got.stdout.strip():
+                return got.stdout != have
+    except Exception:  # noqa: BLE001 — unknown: leave it as it is
+        pass
     return False
 
 
