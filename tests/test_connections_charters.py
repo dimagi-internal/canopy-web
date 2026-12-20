@@ -232,8 +232,8 @@ def test_a_fleet_machine_that_wrote_the_envelope_stays_provable_under_its_charte
 
 
 def test_vault_setup_never_offers_an_agent_the_share_does_not_lend_to(world, monkeypatch):
-    """Regression (2026-12-20): the share made a first vault key for every agent the signer
-    administers, not only those it lends to, and every member of those vaults was then asked for."""
+    """A share makes a first vault key only for the agents it lends to, never for every agent the
+    signer administers: each vault key made pulls every member of that vault into waiting."""
     from apps.agents.credentials import zk, zk_seal
     from apps.agents.models import AgentCredential
     from apps.passkeys.models import UserVaultKeyset
