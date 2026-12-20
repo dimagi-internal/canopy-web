@@ -157,7 +157,7 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
           : unvouchedAgents.length > 0 && (
             <div data-testid="confirm-prompt" className="flex flex-wrap items-center gap-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
               <p>{confirmPrompt(unvouchedAgents.length)}</p>
-              <Button size="sm" disabled={busy || share.unsafe} onClick={() => void share.startConfirm()}>Confirm computers</Button>
+              <Button size="sm" disabled={busy || share.unsafe} onClick={() => void share.startConfirm()}>Confirm runners</Button>
             </div>
           )}
         <SharedWithList rows={rows} onRemove={remove} disabled={busy} empty="No agent can use it yet." />
@@ -192,8 +192,8 @@ function ConfirmComputers({ share }: { share: ConnectionShare }): JSX.Element {
     return (
       <div data-testid="confirm-computers" className="space-y-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
         <p>
-          This browser finds no computer it can confirm for them, so nothing was saved.
-          {left.length > 0 && <> {left.join(' ')}</>} See Manage, below, for each computer left out and why.
+          This browser finds no runner it can confirm for them, so nothing was saved.
+          {left.length > 0 && <> {left.join(' ')}</>} See Manage, below, for each runner left out and why.
         </p>
         <Button size="sm" variant="outline" disabled={busy} onClick={share.stopConfirm}>Close</Button>
       </div>
@@ -201,11 +201,11 @@ function ConfirmComputers({ share }: { share: ConnectionShare }): JSX.Element {
   }
   return (
     <div data-testid="confirm-computers" className="space-y-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
-      <p className="font-medium">Confirm the computers these agents run on</p>
+      <p className="font-medium">Confirm the runners these agents run on</p>
       <ul className="space-y-1">
         {machines.map((m) => (
           <li key={`${m.agentId}:${m.target}`}>
-            {m.runnerName || 'A computer'}{' '}
+            {m.runnerName || 'A runner'}{' '}
             <span className="font-mono text-[12px] text-muted-foreground">{fingerprint(m.target)}</span>{' '}
             runs {m.agentName || 'an agent'}
           </li>
@@ -214,7 +214,7 @@ function ConfirmComputers({ share }: { share: ConnectionShare }): JSX.Element {
       <p className="text-muted-foreground">{confirmWarning(machines.map((m) => m.agentName))}</p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={busy} onClick={() => void share.vouch(machines)}>
-          Confirm {machines.length === 1 ? 'this computer' : `these ${machines.length} computers`}
+          Confirm {machines.length === 1 ? 'this runner' : `these ${machines.length} runners`}
         </Button>
         <Button size="sm" variant="outline" disabled={busy} onClick={share.stopConfirm}>Not now</Button>
       </div>

@@ -45,11 +45,11 @@ export function copyFor(s: ShareStateOut): Copy {
   return { ...base, extra: '', text: `Connected as ${account} and stored in your vault. Nothing uses it yet.` }
 }
 
-/** "a, b and c" for a few; "18 of Eva's computers" past that, where a list stops being read. */
+/** "a, b and c" for a few; "18 of Eva's runners" past that, where a list stops being read. */
 export function computersLine(agent: string, names: string[]): string {
   if (!names.length) return ''
-  if (names.length > 3) return `It's on ${names.length} of ${agent}'s computers.`
-  return `It's on ${agent}'s ${names.length === 1 ? 'computer' : 'computers'}: ${names.join(', ')}.`
+  if (names.length > 3) return `It's on ${names.length} of ${agent}'s runners.`
+  return `It's on ${agent}'s ${names.length === 1 ? 'runner' : 'runners'}: ${names.join(', ')}.`
 }
 
 /**
@@ -176,7 +176,7 @@ export function ConnectedPage(): JSX.Element | null {
     case 'storing':
       return (
         <Frame heading="Connecting" tone="ok" text={`Signed in as ${account}. Finishing the connection for ${agent}…`} element={element}
-          detail={<p className="text-muted-foreground">Your passkey locks it in your vault so only {agent}'s computers can open it.</p>} />
+          detail={<p className="text-muted-foreground">Your passkey locks it in your vault so only {agent}'s runners can open it.</p>} />
       )
     case 'tap':
       return (
@@ -188,14 +188,14 @@ export function ConnectedPage(): JSX.Element | null {
     case 'confirm':
       return (
         <Frame heading="One step left" tone="warn" error={now.error} element={element}
-          text={`Signed in as ${account}. Confirm the computers ${agent} runs on, so ${agent} can use it there. You do this once per computer.`}
+          text={`Signed in as ${account}. Confirm the runners ${agent} runs on, so ${agent} can use it there. You do this once per runner.`}
           detail={
             <details data-testid="unvouched" className="text-[13px]">
-              <summary className="cursor-pointer text-muted-foreground">Which computers?</summary>
+              <summary className="cursor-pointer text-muted-foreground">Which runners?</summary>
               <ul className="mt-1 space-y-1 pl-1">
                 {now.machines.map((m) => (
                   <li key={`${m.agentId}:${m.target}`}>
-                    {m.runnerName || 'A computer'} <span className="font-mono text-[12px] text-muted-foreground">{fingerprint(m.target)}</span>
+                    {m.runnerName || 'A runner'} <span className="font-mono text-[12px] text-muted-foreground">{fingerprint(m.target)}</span>
                   </li>
                 ))}
               </ul>
@@ -228,7 +228,7 @@ export function ConnectedPage(): JSX.Element | null {
       )
     case 'none':
       return (
-        <Frame heading="Not connected" tone="bad" text={`${notConnected} None of ${agent}'s computers are ready. Try again once one is online.`} element={element}>
+        <Frame heading="Not connected" tone="bad" text={`${notConnected} None of ${agent}'s runners are ready. Try again once one is online.`} element={element}>
           {retry}{cancel}
         </Frame>
       )

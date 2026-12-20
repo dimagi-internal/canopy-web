@@ -5,17 +5,17 @@ export type UnreachableReason = 'unvouched' | 'share_again' | 'no_machine' | 'la
 
 /** One agent's reason, as a short note beside its name. */
 export const CANT_USE: Record<UnreachableReason, string> = {
-  unvouched: "Can't use it yet: confirm the computers it runs on",
+  unvouched: "Can't use it yet: confirm the runners it runs on",
   share_again: "Can't use it yet: share again with your passkey",
-  no_machine: "Can't use it yet: no computer that may hold it runs this agent",
+  no_machine: "Can't use it yet: no runner that may hold it runs this agent",
   lapsed: 'No longer in force',
 }
 
-/** "2 agents can't use it yet. Confirm the computers they run on.": the prompt above who has it. */
+/** "2 agents can't use it yet. Confirm the runners they run on.": the prompt above who has it. */
 export function confirmPrompt(n: number): string {
   return n === 1
-    ? "1 agent can't use it yet. Confirm the computers it runs on."
-    : `${n} agents can't use it yet. Confirm the computers they run on.`
+    ? "1 agent can't use it yet. Confirm the runners it runs on."
+    : `${n} agents can't use it yet. Confirm the runners they run on.`
 }
 
 /** The one step left when a fleet the owner approved runs the agents (`share_again`), and/or agents' vaults
@@ -34,8 +34,8 @@ export function shareAgainPrompt(agents: number, vaults: readonly string[]): str
 export function vaultSetUpWarning(slugs: readonly string[]): string {
   const which = slugs.length === 1 ? `${slugs[0]}’s vault` : `the vaults of ${slugs.join(', ')}`
   return `This share also sets up ${which}: ${slugs.length === 1 ? 'it gets its' : 'each gets its'} first key, `
-    + 'held by you alone, and its stored secrets are moved under it. The computers it runs on get that key only '
-    + 'once someone you trust confirms them.'
+    + 'and its stored secrets are moved under it. Everyone who could read them before (you, its other admins, the '
+    + 'runners it runs on) gets that key in the same step.'
 }
 
 /** What confirming a machine means, said before the owner confirms one. */

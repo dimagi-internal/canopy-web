@@ -105,9 +105,9 @@ describe('ConnectionsPanel', () => {
       unreachable: [{ agent: 'eva', reason: 'unvouched' }],
     })] })
     at('/settings')
-    const line = (await screen.findByText(/eva can't use it yet: confirm the computers it runs on\./))
+    const line = (await screen.findByText(/eva can't use it yet: confirm the runners it runs on\./))
     const link = line.querySelector('a')
-    expect(link?.textContent).toBe('Confirm computers')
+    expect(link?.textContent).toBe('Confirm runners')
     expect(link?.getAttribute('href')).toContain('/connections/c1?')
   })
 
