@@ -47,7 +47,7 @@ function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>
 }
 
-async function open(path: string) {
+async function open(path: string, ready: () => Promise<unknown> = () => screen.findByTestId('ide-row-a')) {
   renderWithRouter(
     <>
       <Routes>
@@ -58,8 +58,11 @@ async function open(path: string) {
     </>,
     { at: path },
   )
-  await screen.findByTestId('ide-row-a')
+  await ready()
 }
+
+// A phone with a session open shows its chat, not the list: ready once the bar counts the sessions.
+const phoneReady = () => waitFor(() => expect(screen.getByTestId('ide-phone-bar').textContent).toContain('3'))
 
 async function deleteRow(id: string) {
   fireEvent.contextMenu(screen.getByTestId(`ide-row-${id}`))
@@ -103,9 +106,58 @@ describe('/ide closing the open session', () => {
     expect(screen.queryByTestId('ide-rail')).toBeNull()
     expect(screen.getByTestId('pane')).toBeTruthy()
     expect(JSON.parse(store.get('canopy.ide.v1') ?? '{}').railHidden).toBe(true)
-    expect(screen.getByTestId('ide-rail-show').textContent).toContain('Sessions')
+    expect(screen.getByTestId('ide-rail-show').getAttribute('aria-label')).toBe('Show the session list')
     fireEvent.click(screen.getByTestId('ide-rail-show'))
     expect(screen.getByTestId('ide-row-a')).toBeTruthy()
+  })
+
+  describe('on a phone', () => {
+    beforeEach(() => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query.includes('max-width'),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }))
+    })
+
+    it('gives the list the whole screen until a session is picked, then the chat', async () => {
+      await open('/ide')
+      expect(screen.queryByTestId('ide-phone-bar')).toBeNull()
+      // Nothing open: no way "back to the chat", and no chat pane in view.
+      expect(screen.queryByTestId('ide-rail-hide')).toBeNull()
+      fireEvent.click(screen.getByTestId('ide-row-b'))
+      await waitFor(() => expect(where()).toBe('/ide/b'))
+      expect(screen.queryByTestId('ide-rail')).toBeNull()
+      expect(screen.getByTestId('ide-phone-bar').textContent).toContain('Sessions')
+      expect(screen.getByTestId('pane')).toBeTruthy()
+    })
+
+    it('opens the list over the chat, keeps the chat mounted, and folds it on the next pick', async () => {
+      await open('/ide/a', phoneReady)
+      expect(screen.queryByTestId('ide-rail')).toBeNull()
+      fireEvent.click(screen.getByTestId('ide-rail-show'))
+      expect(screen.getByTestId('ide-rail')).toBeTruthy()
+      expect(screen.getByTestId('pane')).toBeTruthy()
+      // "Back to the chat" folds it without moving, and saves nothing for the desktop rail.
+      fireEvent.click(screen.getByTestId('ide-rail-hide'))
+      expect(screen.queryByTestId('ide-rail')).toBeNull()
+      expect(JSON.parse(store.get('canopy.ide.v1') ?? '{}').railHidden).not.toBe(true)
+      fireEvent.click(screen.getByTestId('ide-rail-show'))
+      fireEvent.click(screen.getByTestId('ide-row-c'))
+      await waitFor(() => expect(where()).toBe('/ide/c'))
+      expect(screen.queryByTestId('ide-rail')).toBeNull()
+    })
+
+    it('folds the app bar from the bar over the chat', async () => {
+      await open('/ide/a', phoneReady)
+      fireEvent.click(screen.getByTestId('ide-rail-show'))
+      fireEvent.click(screen.getByTestId('ide-rail-hide'))
+      const toggle = screen.getByTestId('ide-phone-appbar')
+      fireEvent.click(toggle)
+      expect(store.get('canopy.appbar.hidden')).toBe('1')
+      fireEvent.click(toggle)
+      expect(store.get('canopy.appbar.hidden')).toBe('0')
+    })
   })
 
   it('opens the session below when the delete finishes on the server', async () => {

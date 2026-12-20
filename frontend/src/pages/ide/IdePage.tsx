@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { ChevronDown, ChevronUp, Menu, MoreHorizontal } from 'lucide-react'
 import { WorkbenchRail, WorkbenchShell } from 'canopy-ui'
@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from 'canopy-ui/ui'
 import { setAppBarHidden, useAppBarHidden } from '@/components/AppLayout/appBarStore'
+import { useIsPhone } from '@/hooks/useIsPhone'
 import {
   archiveSession,
   closeSession,
@@ -91,6 +92,16 @@ export function IdePage() {
   } = useIdeData(state)
   const appBarHidden = useAppBarHidden()
   const me = useAuth().user?.email ?? null
+  // A phone shows the list OR the chat, each on the whole screen: the list until a
+  // session is picked, then the chat, with a bar at the top to open the list again.
+  // Every pick (the open session again included) folds the list. Not a saved
+  // preference: the desktop rail's `railHidden` is.
+  const phone = useIsPhone()
+  // The list is open for the navigation it was opened on; the next one closes it.
+  const locationKey = useLocation().key
+  const [listOpenAt, setListOpenAt] = useState<string | null>(null)
+  const setPhoneList = (open: boolean) => setListOpenAt(open ? locationKey : null)
+  const listShown = phone ? !id || listOpenAt === locationKey : !railHidden
   const searchRef = useRef<HTMLInputElement>(null)
   const [menu, setMenu] = useState<{ session: ChatSession; x: number; y: number } | null>(null)
 
@@ -438,17 +449,19 @@ export function IdePage() {
         >
           {live ? '●' : '○'}
         </span>
-        {/* Phones stack the list above the chat; folding it gives the chat the screen. */}
+        {/* A phone's list covers the open chat; this goes back to it. */}
+        {(id || !phone) && (
         <button
           type="button"
-          onClick={() => setRailHidden(true)}
-          title="Hide the session list"
-          aria-label="Hide the session list"
+          onClick={() => (phone ? setPhoneList(false) : setRailHidden(true))}
+          title={phone ? 'Back to the chat' : 'Hide the session list'}
+          aria-label={phone ? 'Back to the chat' : 'Hide the session list'}
           data-testid="ide-rail-hide"
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
         >
-          <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+          <ChevronUp className="h-4 w-4" aria-hidden />
         </button>
+        )}
       </div>
 
       <SessionFilterBar
@@ -508,14 +521,14 @@ export function IdePage() {
 
   return (
     <WorkbenchShell>
-      {!railHidden && (
+      {listShown && (
       <div
-        // The dragged width is the desktop rail's; on a phone the list spans the screen.
-        className="relative flex min-h-0 w-full shrink-0 md:w-[var(--ide-rail-w)]"
+        // The dragged width is the desktop rail's; on a phone the list takes the screen.
+        className="relative flex min-h-0 w-full flex-1 md:w-[var(--ide-rail-w)] md:flex-none md:shrink-0"
         style={{ '--ide-rail-w': `${railWidth}px` } as CSSProperties}
         data-testid="ide-rail"
       >
-      <WorkbenchRail width="md:w-full" className="min-w-0 flex-1" header={header}>
+      <WorkbenchRail width="md:w-full" className="min-w-0 flex-1 max-h-none border-b-0" header={header}>
         <IdeTree
           id={id}
           tree={tree}
@@ -556,23 +569,47 @@ export function IdePage() {
       />
       </div>
       )}
-      {railHidden && (
+      {!listShown && !phone && (
         <button
           type="button"
           onClick={() => setRailHidden(false)}
           title="Show the session list (⌘B)"
           aria-label="Show the session list"
           data-testid="ide-rail-show"
-          className="flex w-full shrink-0 items-center gap-1.5 border-b border-border px-2 py-1.5 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground md:w-5 md:items-start md:justify-center md:border-b-0 md:border-r md:px-0 md:pb-0 md:pt-2 md:text-[11px]"
+          className="flex w-5 shrink-0 items-start justify-center border-r border-border pt-2 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
         >
-          <span className="hidden md:inline">›</span>
-          {/* Phone: a bar across the top of the chat, where the list was. */}
-          <ChevronDown className="h-3.5 w-3.5 md:hidden" aria-hidden />
-          <span className="font-semibold text-foreground md:hidden">Sessions</span>
-          <span className="tabular-nums md:hidden">{shown.length}</span>
+          ›
         </button>
       )}
-      <div className="ide-dense min-h-0 min-w-0 flex-1">
+      {!listShown && phone && (
+        // Phone: a bar across the top of the chat, where the list was.
+        <div className="flex shrink-0 items-center gap-1 border-b border-border px-1" data-testid="ide-phone-bar">
+          <button
+            type="button"
+            onClick={() => setAppBarHidden(!appBarHidden)}
+            aria-pressed={appBarHidden}
+            aria-label={appBarHidden ? 'Show the app bar' : 'Hide the app bar'}
+            title={appBarHidden ? 'Show the app bar' : 'Hide the app bar for more room'}
+            data-testid="ide-phone-appbar"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <Menu className="h-4 w-4" aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={() => setPhoneList(true)}
+            aria-label="Show the session list"
+            data-testid="ide-rail-show"
+            className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded px-1 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <ChevronDown className="h-4 w-4" aria-hidden />
+            <span className="font-semibold text-foreground">Sessions</span>
+            <span className="tabular-nums">{shown.length}</span>
+          </button>
+        </div>
+      )}
+      {/* Under a phone's open list the chat stays mounted, its draft and place kept. */}
+      <div className={clsx('ide-dense min-h-0 min-w-0 flex-1', phone && listShown && 'hidden')}>
         {id ? (
           <ChatPage
             key={id}

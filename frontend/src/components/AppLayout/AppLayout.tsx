@@ -29,6 +29,7 @@ import { KeyboardHelp } from '@/components/work/KeyboardHelp'
 import { ACCOUNT_ITEMS, HELP_ITEMS, activeHref, guestNav, isNavEntryActive, menuSections, resolveNav, switchWorkspacePath, type ResolvedNavEntry, type ResolvedNavItem } from './nav'
 import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import { useAppBarHidden } from './appBarStore'
+import { useIsPhone } from '@/hooks/useIsPhone'
 import { isAppPagePath, useAppChrome } from '@/workspaceApps/appChrome'
 
 /**
@@ -581,8 +582,12 @@ function AppShell() {
     // the composer must sit at the viewport bottom with the list scrolling
     // above it, not flow inside the padded max-w container.
     /\/sessions\/[^/]+/.test(location.pathname)
-  // /ide can fold the app bar away for vertical room; its own ☰ brings it back.
-  const appBarHidden = useAppBarHidden() && location.pathname.startsWith('/ide')
+  // /ide can fold the app bar away for vertical room; its own ☰ brings it back. On a
+  // phone the standalone chat can too (`PhoneChatNav`); from md up its bar always shows.
+  const phone = useIsPhone()
+  const appBarHidden = useAppBarHidden() && (
+    location.pathname.startsWith('/ide') || (phone && /^\/w\/[^/]+\/sessions\/[^/]+/.test(location.pathname))
+  )
   // An installed app's page takes the whole width, unpadded: its own header and frame lay it out
   // (`WorkspaceAppPage`). One whose page asks for it lets this bar fold away (`appChrome.ts`): sticky,
   // sliding up while the person scrolls down, gone while the app's toggle has folded it.
