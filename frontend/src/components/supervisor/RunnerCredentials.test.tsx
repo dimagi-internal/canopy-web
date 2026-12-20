@@ -349,9 +349,9 @@ describe('a shared credential list', () => {
       ],
       runners: [{ id: 'r1', name: 'cloud-ec2-2-marsh', workspace: 'marsh' }, { id: 'r2', name: 'dimagi-0abc', workspace: 'dimagi' }],
       vaults: [
-        { vault_id: 'vd', name: 'jj credentials', workspace: 'dimagi', root: 'dimagi', kv: 1, missing: [],
+        { vault_id: 'vd', name: 'jj credentials', workspace: 'dimagi', root: 'dimagi', kv: 1, missing: [], stale: [],
           can_read: false, can_write: false },
-        { ...marshVault, workspace: 'marsh', root: 'marsh', missing: ['claude-token:tt'],
+        { ...marshVault, workspace: 'marsh', root: 'marsh', missing: ['claude-token:tt'], stale: [],
           can_read: false, can_write: false },
       ],
     },
