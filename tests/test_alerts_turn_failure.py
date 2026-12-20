@@ -71,7 +71,8 @@ def test_the_agent_stages_are_alerts_the_debugger_holds(fleet, ada, status):
     assert r.title == (f"{lead} for ace on cloud-ec2-2, ghost-box: "
                        "Couldn't confirm your message was delivered to the session.")
     assert r.scopes == ("workspace:dimagi", f"runner:{runner.pk}", "agent:ace")  # unknown runner skipped
-    assert r.url == "/w/dimagi/agents/ace/turns"
+    assert r.url == f"/w/dimagi/investigations/{inv.pk}"   # its own page
+    assert src.failed_turns_path(inv) == "/w/dimagi/agents/ace/turns"
     assert (r.handler_agent, r.handler_user) == (ada.pk, None)
     assert r.fingerprint == f"{status}:{ada.pk}:"
     assert src.SEVERITY == "action" and src.CONFIRM_WITHIN is None
@@ -112,7 +113,7 @@ def test_the_runners_owner_gets_the_alert_in_the_runners_workspace(fleet, ada):
     alerts.tick(timezone.now())
     alert = Alert.objects.get(kind=src.KIND)
     assert alert.workspace_id == "commcare" and alert.handler_user_id == owner.pk
-    assert [a.id for a in alerts.visible_actions(alert, owner)] == ["open", "mark_resolved"]
+    assert [a.id for a in alerts.visible_actions(alert, owner)] == ["open", "turns", "mark_resolved"]
     assert alerts.visible_actions(alert, other) == []
 
 
@@ -160,7 +161,7 @@ def test_title_is_capped_and_url_falls_back(fleet):
     (r,) = src.reconcile(timezone.now())
     assert len(r.title.split(": ", 1)[1]) <= 120
     assert r.title.startswith("Turns keep failing on ")
-    assert r.url == "/w/dimagi/activity?status=failed"
+    assert src.failed_turns_path(inv) == "/w/dimagi/activity?status=failed"
 
 
 def test_url_opens_an_agent_in_a_child_workspace_on_its_own_turns_tab(fleet):
@@ -168,17 +169,15 @@ def test_url_opens_an_agent_in_a_child_workspace_on_its_own_turns_tab(fleet):
     child = Workspace.objects.create(slug="connect", display_name="Connect", created_by=fleet["jj"],
                                      parent=fleet["ws"])
     Agent.objects.create(slug="otto", name="otto", workspace=child, owner=fleet["jj"])
-    _inv(fleet, agents=["otto"])
-    (r,) = src.reconcile(timezone.now())
-    assert r.url == "/w/connect/agents/otto/turns"
+    inv = _inv(fleet, agents=["otto"])
+    assert src.failed_turns_path(inv) == "/w/connect/agents/otto/turns"
 
 
 def test_url_does_not_open_an_agent_outside_the_tree(fleet):
     other = Workspace.objects.create(slug="elsewhere", display_name="Elsewhere", created_by=fleet["jj"])
     Agent.objects.create(slug="stray", name="stray", workspace=other, owner=fleet["jj"])
-    _inv(fleet, agents=["stray"])
-    (r,) = src.reconcile(timezone.now())
-    assert r.url == "/w/dimagi/activity?status=failed&agent=stray"
+    inv = _inv(fleet, agents=["stray"])
+    assert src.failed_turns_path(inv) == "/w/dimagi/activity?status=failed&agent=stray"
 
 
 SF_ABORT = ("Aborted by canopy: the turn could not do its work in mcp__plugin_chrome-sales_salesforce__sf_query. "
@@ -199,7 +198,7 @@ def test_a_credential_abort_names_whose_login_and_the_service_and_links_the_late
     (r,) = src.reconcile(timezone.now())
     assert r.title == ("Needs you — turns keep failing for budgy, ace on cloud-ec2-live: "
                        "their salesforce login was refused (Error: Not authenticated)")
-    assert r.url == "/w/dimagi/agents/ace/turns"
+    assert src.failed_turns_path(inv) == "/w/dimagi/agents/ace/turns"
 
 
 def test_a_credential_abort_in_a_non_mcp_tool_names_the_tool(fleet, ada):
@@ -227,7 +226,7 @@ def test_mark_resolved_resolves_investigation_and_alert(fleet):
     alerts.tick(timezone.now())
     alert = Alert.objects.get(kind=src.KIND)
     ids = [a.id for a in alerts.visible_actions(alert, fleet["jj"])]
-    assert ids == ["open", "mark_resolved"]
+    assert ids == ["open", "turns", "mark_resolved"]
     alerts.act(alert, fleet["jj"], "mark_resolved")
     inv.refresh_from_db()
     assert inv.status == FailureInvestigation.RESOLVED

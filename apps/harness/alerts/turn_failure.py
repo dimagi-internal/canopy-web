@@ -136,10 +136,15 @@ def title_for(inv) -> str:
     return f"{lead}: {_what_failed(inv)}"
 
 
-def investigation_path(inv) -> str:
-    """No page shows one investigation; the failed turns live on the agent's
-    Turns tab, else the workspace's activity log, opened on its failed turns
-    (of that agent, when there is one). App-relative.
+def page_path(inv, workspace: str) -> str:
+    """The investigation's own page, in the alert's workspace — where the alert opens."""
+    return f"/w/{workspace}/investigations/{inv.pk}"
+
+
+def failed_turns_path(inv) -> str:
+    """Where its failed turns are listed: the agent's Turns tab, else the workspace's
+    activity log, opened on its failed turns (of that agent, when there is one).
+    App-relative.
 
     The agent may live in a workspace BELOW the investigation's: link to its
     Turns tab in its own workspace, because the investigation's workspace's
@@ -194,7 +199,7 @@ def raise_for(inv) -> Raise:
         subject_key=subject_key(inv),
         workspace=workspace,
         title=title_for(inv),
-        url=investigation_path(inv),
+        url=page_path(inv, workspace),
         scopes=_scopes(inv),
         body=body,
         # Not occurrences: a repeat is not a new fact. Who has it is.
@@ -223,7 +228,8 @@ def actions(alert, user) -> list[Action]:
     theirs = alert.handler_user_id is not None and alert.handler_user_id == user.pk
     if inv is None or not (theirs or auto_debug.can_handle(user, alert.workspace_id)):
         return []
-    return [Action("open", "See failed turns", False, href=investigation_path(inv)),
+    return [Action("open", "Open the investigation", False, href=page_path(inv, alert.workspace_id)),
+            Action("turns", "See failed turns", False, href=failed_turns_path(inv)),
             Action("mark_resolved", "Mark resolved", True)]
 
 

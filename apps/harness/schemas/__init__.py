@@ -109,7 +109,9 @@ from .investigations import (  # noqa: F401
     FailureInvestigationDetailOut,
     FailureInvestigationOut,
     HandOffInvestigationIn,
+    InvestigationSessionOut,
     InvestigationStatus,
+    InvestigationViewOut,
     ResolveInvestigationIn,
 )
 from .invitations import (  # noqa: F401

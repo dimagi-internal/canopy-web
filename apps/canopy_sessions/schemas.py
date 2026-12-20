@@ -583,7 +583,8 @@ class SessionDelayOut(Schema):
     #: Who holds its failure investigation (the debugger agent's name, or the person it was
     #: handed to); "canopy" when none could be opened.
     handled_by: str
-    #: That investigation (`/api/harness/investigations/{id}`), or null.
+    #: That investigation, or null. A person opens it at `/w/<workspace>/investigations/<id>`
+    #: (`GET /api/harness/failure-investigations/{id}/view`).
     investigation_id: int | None = None
 
 
@@ -828,6 +829,10 @@ class SessionAudienceOut(Schema):
 
 class SessionDetailOut(SessionOut):
     messages: list[MessageOut]
+    # A fault the fleet owns on this session, for the caller (`feed.move_of`'s `delayed`,
+    # the same fact the list row's `attention.delayed` and the /ide marker show), or null.
+    # The session page links its investigation from here.
+    delayed: SessionDelayOut | None = None
     # The dialog itself, when `waiting_on_you`. Same payload shape whichever
     # half found it (transcript or screen read), so a client never grows two
     # readers — see canopy_transcript.questions.

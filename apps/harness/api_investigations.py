@@ -30,12 +30,14 @@ from apps.canopy_sessions.models import Session
 from apps.workspaces import services as wsvc
 
 from . import auto_debug
+from . import investigation_view as investigation_view_mod
 from .models import FailureInvestigation, Turn
 from .schemas import (
     FailureInvestigationDetailOut,
     FailureInvestigationOut,
     HandOffInvestigationIn,
     InvestigationStatus,
+    InvestigationViewOut,
     ResolveInvestigationIn,
 )
 
@@ -88,6 +90,25 @@ def get_failure_investigation(request: HttpRequest, investigation_id: int):
     inv = _investigation_or_404(request, investigation_id)
     inv.failed_turns = _failed_turns(inv)
     return inv
+
+
+@router.get("/{investigation_id}/view", response=InvestigationViewOut,
+            summary="Read a failure investigation as a person")
+@gate("session-acl", "logs.read", "agent-admin")  # a reader of one of its sessions, or whoever handles it
+def investigation_view(request: HttpRequest, investigation_id: int):
+    """One investigation in words, for its page (`/w/<workspace>/investigations/<id>`): what
+    went wrong, when it started, how often it happened, who holds it, its status, the
+    investigator's notes once resolved, and the sessions it is about that you may read
+    (each with when its message was sent, how it ended and whether canopy retried it).
+
+    Whoever can read one of its sessions sees it, as do the people who handle
+    investigations in its workspace and the person it was handed to. Sessions you cannot
+    read are only counted (`other_sessions`). Anyone else gets the uniform 404."""
+    inv = FailureInvestigation.objects.select_related("handler", "resolved_by").filter(pk=investigation_id).first()
+    out = investigation_view_mod.view(request.user, inv) if inv is not None else None
+    if out is None:
+        raise HttpError(404, "investigation not found")
+    return out
 
 
 def _failed_turns(inv: FailureInvestigation) -> list[dict]:

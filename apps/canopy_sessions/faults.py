@@ -157,33 +157,51 @@ def sweep(now: dt.datetime | None = None) -> dict:
     return {"retried": retried, "opened": opened}
 
 
-def retry(session, turn: Turn | None, kind: str, now: dt.datetime) -> bool:
-    """Queue `turn` again, as itself, when nothing of it ran: a failed turn whose message
-    never reached the transcript, or a person's turn dropped before any box claimed it.
-    Once only (`RETRIED`), soon after it ended, never a job, a debug turn, a drill, a
-    rider or a turn somebody asked to stop."""
+def retry_plan(session, turn: Turn | None, kind: str, now: dt.datetime) -> str:
+    """How `retry` would queue `turn` again — "retried" (a failed turn whose message never
+    reached the transcript) or "reoffered" (a person's turn dropped before any box claimed
+    it) — or "" when it would not. Reads only: `push.stuck` asks it so a person is not told
+    about a fault canopy is about to retry."""
     from apps.harness import auto_debug  # noqa: PLC0415 — auto_debug reaches harness services, which import this app
-    from apps.harness.ledger import append_events  # noqa: PLC0415 — ledger imports the services stack
     from apps.harness.services import stop_asked  # noqa: PLC0415 — harness services import this app
 
     if turn is None or turn.job or turn.rides_turn_id or turn.finished_at is None:
-        return False
+        return ""
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     if ref.get(RETRIED) or now - turn.finished_at > RETRY_WITHIN:
-        return False
+        return ""
     if kind == feed.FAILED and turn.status == Turn.FAILED:
         if auto_debug.landed(turn) != "no" or getattr(session, "_prompt_blocked", False):
-            return False
+            return ""
         how = "retried"
     elif kind == feed.UNPICKED and turn.status == Turn.MISSED and turn.claimed_at is None:
         if not Turn.objects.filter(pk=turn.pk).filter(staleness.person_turn_q()).exists():
-            return False   # a schedule's missed tick is not re-run: the next one comes
+            return ""   # a schedule's missed tick is not re-run: the next one comes
         how = "reoffered"
     else:
-        return False
+        return ""
     if (auto_debug.is_debug_turn(turn) or stop_asked(turn)
             or RunnerDrill.objects.filter(turn=turn).exists()):
+        return ""
+    return how
+
+
+def retried_how(turn: Turn) -> str:
+    """"retried" / "reoffered" when `retry` already queued `turn` again, else ""."""
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    return str(ref.get(RETRIED) or "")
+
+
+def retry(session, turn: Turn | None, kind: str, now: dt.datetime) -> bool:
+    """Queue `turn` again, as itself, when nothing of it ran (`retry_plan`). Once only
+    (`RETRIED`), soon after it ended, never a job, a debug turn, a drill, a rider or a turn
+    somebody asked to stop."""
+    from apps.harness.ledger import append_events  # noqa: PLC0415 — ledger imports the services stack
+
+    how = retry_plan(session, turn, kind, now)
+    if not how:
         return False
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     with transaction.atomic():
         moved = Turn.objects.filter(pk=turn.pk, status=turn.status, finished_at=turn.finished_at).update(
             status=Turn.QUEUED, attempts=F("attempts") + 1, claimed_by=None, claimed_at=None,
@@ -226,3 +244,10 @@ def _note(session, turn: Turn, kind: str) -> str:
     return (f"Session {session.pk} is delayed: {what}. Its newest turn is {turn.pk} "
             f"({turn.origin}, {turn.status}, on {runner}). Nobody is told to act on it: the fleet owns this. "
             f"{ask[0].upper()}{ask[1:]}.")
+
+
+def investigation_path(workspace_slug: str, investigation_id: int) -> str:
+    """The page a person opens for an investigation (`/w/<ws>/investigations/<id>`), in the
+    workspace of the session it is about: the page's read rule is the session's
+    (`harness.api_investigations.investigation_view`), not the debugger's workspace."""
+    return f"/w/{workspace_slug}/investigations/{investigation_id}"

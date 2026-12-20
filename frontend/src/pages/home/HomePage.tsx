@@ -14,7 +14,8 @@ import { useAuth } from '@/auth/AuthProvider'
 import { usePolled } from '@/hooks/usePolled'
 import { relativeAge } from '@/lib/relativeAge'
 import { StateDot } from '@/components/sessions/StateDot'
-import { delayedWords, sessionDisplay } from '@/components/sessions/sessionDisplay'
+import { DelayedMark } from '@/components/sessions/DelayedMark'
+import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { SessionActivity } from '@/components/sessions/SessionActivity'
 import { DEFAULT_FILTERS, folderKey, matches, sessionState, shortAge, type IdeFilters } from '@/pages/ide/ideTree'
 import { sessionLabel } from '@/pages/ide/SessionTree'
@@ -576,7 +577,8 @@ function SessionRow({ s, workspaceName, showAgent = true }: {
         {label}
         {s.waiting_on_you && state === 'yours' && <span className="ml-2 text-[11px] text-warning">needs an answer</span>}
         {sessionDisplay(s).delayed && (
-          <span className="ml-2 text-[11px] italic text-muted-foreground">{delayedWords(sessionDisplay(s).delayed!)}</span>
+          <DelayedMark id={s.id} workspace={s.workspace} delayed={sessionDisplay(s).delayed!} testPrefix="home-delayed"
+            className="ml-2" />
         )}
       </Link>
       <span className="hidden max-w-[160px] truncate text-[11px] sm:inline">

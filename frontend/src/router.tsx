@@ -99,6 +99,7 @@ import NarrativeReviewPage from './pages/NarrativeReviewPage'
 import { PublicLayout } from './components/PublicLayout'
 import { AboutPage } from './pages/AboutPage'
 import SupervisorPage from '@/pages/SupervisorPage'
+import { InvestigationPage } from '@/pages/InvestigationPage'
 import { BrainPage } from '@/pages/BrainPage'
 import ActivityPage from '@/pages/ActivityPage'
 import SchedulesPage from './pages/SchedulesPage'
@@ -486,6 +487,9 @@ export const routeTable: RouteObject[] = [
           </LazySection>
         ),
       },
+      // One failure investigation, in words: the /ide delayed marker, the session page,
+      // the Supervisor's failure alert and a stuck-message email open it.
+      { path: '/w/:workspace/investigations/:id', element: <InvestigationPage /> },
       // The page's old address: Slack threads, pushes and mail already carry it.
       { path: '/w/:workspace/chat', element: <SessionsRedirect /> },
       { path: '/w/:workspace/chat/:id', element: <SessionsRedirect /> },
