@@ -106,22 +106,31 @@ describe('born zero-knowledge (kv 0)', () => {
     expect(await zk.decryptValue(vk, AGENT_ID, 'kindora', 1, body.values[0].value_zk)).toBe('kin')
   })
 
-  it('makeFirstKey, inside a connection share’s touch, wraps the new key to me alone', async () => {
+  it('makeFirstKey wraps the new key to everyone who read the kv-0 values, so nobody is locked out', async () => {
     const me = await principal(), device = await principal()
-    const stored = await zk.sealValue('kin', AGENT_ID, 'kindora', 0, [{ kind: 'member', target: USER, publicJwk: me.publicJwk }])
+    const stored = await zk.sealValue('kin', AGENT_ID, 'kindora', 0, [
+      { kind: 'member', target: USER, publicJwk: me.publicJwk },
+      { kind: 'device', target: device.jkt, publicJwk: device.publicJwk }])
     api.getKeyset.mockResolvedValue({ user_id: USER, exists: true, public_jwk: me.publicJwk, seals: [], passkeys: [] })
     api.getZkState.mockResolvedValue(baseState({ kv: 0, values: { kindora: stored }, sealed: ['kindora'],
       pending: [{ kind: 'device', target: 'dk1', public_jwk: device.publicJwk, ecdh_jkt: device.jkt },
                 { kind: 'member', target: USER, public_jwk: me.publicJwk }] }))
     api.enableZk.mockResolvedValue(baseState())
-    expect(await ops.makeFirstKey('eva', unlocked(me))).toBe(true)
+    api.addZkEndorsements.mockResolvedValue({ stored: 2 })
+    const withScalar = async () => ({ ...(await unlocked(me)()), scalar: me.scalar })
+    expect(await ops.makeFirstKey('eva', withScalar)).toBe(true)
     const body = api.enableZk.mock.calls[0][1]
-    // Nobody waiting was looked at here: no device wrap, no recovery code shown (mine covers it).
-    expect(body.wraps.map((w: { kind: string; target?: string }) => `${w.kind}:${w.target ?? ''}`)).toEqual([`member:${USER}`])
-    for (const call of api.addZkEndorsements.mock.calls) {
-      expect(JSON.stringify(call)).not.toContain(device.jkt)
-    }
-    const vk = await ops.openVk({ ...baseState(), wraps: [{ ...body.wraps[0], kv: 1, current: true }] } as never,
+    // Me and the machine that read the kv-0 value; no recovery code shown (mine covers it).
+    expect(body.wraps.map((w: { kind: string; target?: string }) => `${w.kind}:${w.target ?? ''}`).sort())
+      .toEqual(['device:dk1', `member:${USER}`])
+    // The machine opens the new key with its own key, and reads the value under it.
+    const devWrap = body.wraps.find((w: { kind: string }) => w.kind === 'device').wrap
+    const vkDevice = await zk.unwrapEcdhEs(devWrap, device.privateKey, device.publicJwk, zk.deviceInfo(AGENT_ID, 1, device.jkt))
+    expect(await zk.decryptValue(vkDevice, AGENT_ID, 'kindora', 1, body.values[0].value_zk)).toBe('kin')
+    // What I wrapped to, I vouch for (zk-v1 §7), as Grant pending does.
+    expect(JSON.stringify(api.addZkEndorsements.mock.calls)).toContain(device.jkt)
+    const mine = body.wraps.find((w: { kind: string }) => w.kind === 'member')
+    const vk = await ops.openVk({ ...baseState(), wraps: [{ ...mine, kv: 1, current: true }] } as never,
       await unlocked(me)() as never)
     expect(await zk.decryptValue(vk, AGENT_ID, 'kindora', 1, body.values[0].value_zk)).toBe('kin')
   })
