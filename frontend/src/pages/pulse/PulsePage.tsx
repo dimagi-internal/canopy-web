@@ -6,6 +6,7 @@ import { getWorkspacePulse, type WorkspacePulseOut } from '@/api/pulse'
 import { Td, Th } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
 import { toneText } from 'canopy-ui/lib'
+import { BusyAreas } from './BusyAreas'
 import { MeasureName, PulseLens } from './PulseLens'
 import { formatChange, formatValue, headlineIndex, movers, weekLabel, type Mover } from './pulseMath'
 
@@ -55,6 +56,7 @@ function Pulse({ p }: { p: WorkspacePulseOut }): JSX.Element {
       </p>
       <WhatMoved p={p} />
       {p.lenses.map((lens) => <PulseLens key={lens.key} lens={lens} weeks={p.weeks} workspace={p.workspace} />)}
+      {p.areas && <BusyAreas areas={p.areas} weeks={p.weeks} />}
       {p.tables && <Tables t={p.tables} />}
     </>
   )

@@ -91,3 +91,34 @@ fact in one module) through `counts._count_brain`:
   uniform sample of everything raised (unbiased precision), problems Brain caught among those a person named in
   randomly drawn sessions it read (recall, matched by type), problems per audited session (incidence, the outcome), and
   the Brier score of stated confidence (calibration). These lead the lens.
+
+## Busy areas
+
+Whoever sees the `builder` lens also gets `areas` (`apps/pulse/areas.py::busy`), over the same workspaces: the parts
+of the system whose week was far busier, or far quieter, than the weeks before it. Nothing else in canopy notices an
+agent that goes from 25 runs a week to 142 from four people. An area is:
+
+- an **agent**: its runs (`turn.enqueued`, by `agent_slug`) and its failed or lost runs (`turn.finished`);
+- an **MCP tool family**: canopy's own MCP tool calls (`mcp.call`) folded by `areas.tool_family`. It drops a client's
+  `mcp__<server>__` prefix, then takes the first match of `FAMILY_PREFIXES` (the first word: `kb`, `brain`,
+  `knowledge`, …), `FAMILY_PAIRS` (`workspace_app`, `dynamic_view`, `act_as`, …) or `FAMILY_NOUNS` (`session`, `turn`,
+  `task`, `project`, …, the first in that order winning), else the first word that is not a verb (`VERBS`), singular;
+- a **project**: the runs in sessions tied to a workspace project by a `core` or `adjacent` source link
+  (`brain.SourceLink`, matched on the run's `meta.thread`).
+
+Per area and week it counts the work, the distinct people who started it, and the failures. `areas.judge` then
+compares each week with its trailing baseline, the mean of the `BASELINE_WEEKS` (4) weeks before it, so the read
+counts four weeks more than it shows:
+
+| Flag | When |
+|---|---|
+| `spike` | at least `SPIKE_RATIO` (2) times the baseline, at least `MIN_CHANGE` (30) more, from at least `MIN_PEOPLE` (3) people |
+| `growth` | `GROWTH_WEEKS` (3) rises in a row adding up to at least `MIN_CHANGE`, from at least `MIN_PEOPLE` people |
+| `drop` | a week that is over, at most half the baseline and at least `MIN_CHANGE` below it |
+
+A week carries one flag at most, spike before growth before drop. The page lists every area flagged in a shown week
+(at most `MOST_AREAS`, the most recently flagged first), links each to its page, and says which learners are aimed
+at it (`brain.BrainTarget`: a system learner aimed at the agent, or a learner aimed at the project); a tool family
+has none to aim. Ada reads the block on her weekly review and aims the system learner at a spiking agent nobody
+watches, for as long as it stays busy. The rule's numbers come back with the areas, so the card states them; the
+tests pin each rule and the motivating case (`apps/pulse/tests/test_areas.py`).

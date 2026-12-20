@@ -7,6 +7,8 @@ export type SystemPulseOut = components['schemas']['SystemPulseOut']
 export type PulseLensOut = components['schemas']['PulseLensOut']
 export type PulseMeasureOut = components['schemas']['PulseMeasureOut']
 export type PulseWeekOut = components['schemas']['PulseWeekOut']
+export type PulseAreasOut = components['schemas']['PulseAreasOut']
+export type PulseAreaOut = components['schemas']['PulseAreaOut']
 
 /** A workspace week by week. What comes back depends on the caller: every member gets the
  *  adoption and "you" lenses, whoever runs the workspace the platform lens and its tables too. */

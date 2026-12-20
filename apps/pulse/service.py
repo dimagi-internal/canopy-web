@@ -5,8 +5,8 @@ past their tier can leak through a field someone forgets to drop.
 
   workspace(user, root)  a workspace page: the ORG lens over every workspace in its tree the viewer is a
                          member of; the YOU lens, the same scope, only the viewer's own facts; the
-                         BUILDER lens and the tables only when the viewer runs the root (`logs.read`),
-                         over the tree below it where they do.
+                         BUILDER lens, the tables and the busy areas (`areas.busy`) only when the
+                         viewer runs the root (`logs.read`), over the tree below it where they do.
   system()               the superuser page: every organisation (a workspace with no parent) and its
                          tree, ORG and BUILDER lenses, totals only — no person, no table.
 """
@@ -17,7 +17,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import measures
+from . import areas, measures
 from .counts import Counts, count
 from .weeks import MAX_WEEKS, Week, recent
 
@@ -71,7 +71,7 @@ def workspace(user, root: Workspace, *, weeks: int, now=None) -> dict:
     lenses = _lenses([measures.ORG], org, shown, org_before)
     runs_it = perms.can(user, root, perms.LOGS_READ)
     admins: list[str] = []
-    tables = None
+    tables = busy = None
     if runs_it:
         admins = _readable(user, root, perms.LOGS_READ)
         built, built_before = _counted(admins, counted)
@@ -79,9 +79,10 @@ def workspace(user, root: Workspace, *, weeks: int, now=None) -> dict:
         week = last_complete(shown)
         t = analytics.tables(admins, since=week.start, until=week.end)
         tables = {"week": week.start.date(), "agents": t["agents"][:TABLE_ROWS], "people": t["users"][:TABLE_ROWS]}
+        busy = areas.busy(admins, shown, root_slug=root.slug)
     lenses += _lenses([measures.YOU], mine, shown, mine_before)
     return {"workspace": root.slug, "name": root.display_name or root.slug,
-            "weeks": [_week_out(w) for w in shown], "lenses": lenses, "tables": tables,
+            "weeks": [_week_out(w) for w in shown], "lenses": lenses, "tables": tables, "areas": busy,
             "scope": {"workspaces": len(members), "admin_workspaces": len(admins)}}
 
 

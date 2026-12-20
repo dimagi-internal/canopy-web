@@ -28,8 +28,10 @@ def workspace_pulse(request: HttpRequest, slug: str, weeks: int = DEFAULT_WEEKS)
     shared agents, tasks done, runs that failed), **you** (the caller's own messages, finished runs and
     tasks), and — for a caller who runs the workspace (admin and above) — the **platform** (runs, failures,
     work no person started, the Brain learning loop, how much rests on one person) with per-agent and
-    per-person tables for the newest week that is over. The newest week is `partial`. Counted from the
-    analytics fact log, which retention does not purge, so a finished week never changes."""
+    per-person tables for the newest week that is over, and the **busy areas**: agents, MCP tool families and
+    projects whose week was far above (or below) the four weeks before it, each with the learners aimed at it.
+    The newest week is `partial`. Counted from the analytics fact log, which retention does not purge, so a finished
+    week never changes."""
     root = workspace_for(request.user, slug, perms.READ)
     return service.workspace(request.user, root, weeks=weeks)
 
