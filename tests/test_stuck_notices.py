@@ -1,4 +1,6 @@
-"""A person whose message never ran, or died without an answer, is told by canopy itself."""
+"""A person whose message never ran, or died without an answer, is told by canopy itself:
+the `stuck_message` alert source (apps/harness/alerts/stuck_message.py), through the alert
+framework's one notification path."""
 from __future__ import annotations
 
 import datetime as dt
@@ -6,15 +8,19 @@ import datetime as dt
 import pytest
 from django.contrib.auth.models import User
 from django.core import mail
+from django.test import TestCase
 from django.utils import timezone
 
 from apps.agents.models import Agent
+from apps.attention import alerts
+from apps.attention.models import Alert
 from apps.canopy_sessions import access, control, lifecycle, transcript_read
 from apps.canopy_sessions.consumers import SessionConsumer
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.events.models import Event
 from apps.harness.models import Runner, RunnerAssignment, Turn
-from apps.push import stuck
+from apps.harness.alerts import stuck_message as stuck
+from apps.harness.alerts import turn_failure
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 pytestmark = pytest.mark.django_db
@@ -33,8 +39,23 @@ def w(monkeypatch):
     RunnerAssignment.objects.create(agent=agent, runner=box, rank=0)
     anchor = Session.objects.create(agent=agent, workspace=ws, origin=Session.ORIGIN_RUNNER, title="Runner set up")
     pushes = []
-    monkeypatch.setattr(stuck, "send_to_user", lambda user, title, body, url, **kw: pushes.append((title, url)) or 1)
+    monkeypatch.setattr(alerts, "send_to_user", lambda user, title, body, url, **kw: pushes.append((title, url)) or 1)
     return {"jj": jj, "ws": ws, "agent": agent, "box": box, "anchor": anchor, "pushes": pushes}
+
+
+def tick(now=None) -> int:
+    """One alerts tick for this source, its sends run (they wait for the commit). Returns
+    how many emails it sent."""
+    before = len(mail.outbox)
+    now = now or timezone.now()
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        for source in (stuck, turn_failure):   # a message an investigation holds is turn_failure's
+            alerts.apply_reconcile(source.KIND, source.reconcile(now), now)
+    return len(mail.outbox) - before
+
+
+def open_alerts():
+    return list(Alert.objects.filter(kind=stuck.KIND, status=Alert.OPEN))
 
 
 def _mail(w, *, age=20, key="m1", **fields):
@@ -54,7 +75,7 @@ def _over(w, status, **fields):
 
 def test_a_message_nobody_picked_up_is_told_to_its_sender_once(w):
     _mail(w)
-    assert stuck.notify_stuck() == 1
+    assert tick() == 1
     (sent,) = mail.outbox
     assert sent.to == ["jj@dimagi.com"]
     assert "Waiting 15+ min: Trellis hasn't started on your message “Runner set up”" in sent.subject
@@ -63,34 +84,53 @@ def test_a_message_nobody_picked_up_is_told_to_its_sender_once(w):
     assert "What you need to do: Nothing" in sent.body and "no need to send it again" in sent.body
     assert f"/w/dimagi/sessions/{w['anchor'].pk}" in sent.body
     assert len(w["pushes"]) == 1
-    assert stuck.notify_stuck() == 0
+    assert tick() == 0
     assert len(mail.outbox) == 1
 
 
 def test_a_fresh_message_is_not_stuck(w):
     _mail(w, age=10)
-    assert stuck.notify_stuck() == 0
+    assert tick() == 0
 
 
 def test_a_message_behind_a_running_one_is_not_stuck_and_its_wait_starts_when_that_ends(w):
     ahead = _mail(w, age=90, key="ahead", status=Turn.RUNNING, claimed_by=w["box"], claimed_at=timezone.now() - 80 * M)
     _mail(w, age=60)
-    assert stuck.notify_stuck() == 0
+    assert tick() == 0
     Turn.objects.filter(pk=ahead.pk).update(status=Turn.DONE, finished_at=timezone.now() - 2 * M)
-    assert stuck.notify_stuck() == 0
+    assert tick() == 0
     Turn.objects.filter(pk=ahead.pk).update(finished_at=timezone.now() - 16 * M)
-    assert stuck.notify_stuck() == 1
+    assert tick() == 1
 
 
-def test_several_stuck_messages_make_one_email_and_one_conversation_one_line(w):
+def test_each_stuck_conversation_is_one_alert_and_a_second_message_in_it_adds_none(w):
     _mail(w)
-    _mail(w, key="again")
+    _mail(w, key="again")   # behind the first, in the same conversation
     other = Session.objects.create(agent=w["agent"], workspace=w["ws"], origin=Session.ORIGIN_RUNNER, title="Other")
     _mail(w, key="other", chat_session=other, origin_ref={"subject": "Other"})
-    assert stuck.notify_stuck() == 1
-    (sent,) = mail.outbox
-    assert "2 of your messages" in sent.subject
-    assert sent.body.count("Open the session:") == 2
+    assert tick() == 2
+    assert len(open_alerts()) == 2
+    assert tick() == 0   # still stuck: still the same two alerts, nobody told again
+
+
+def test_the_alert_closes_by_itself_once_the_message_starts(w):
+    turn = _mail(w)
+    tick()
+    (alert,) = open_alerts()
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, claimed_by=w["box"], claimed_at=timezone.now())
+    tick()
+    alert.refresh_from_db()
+    assert alert.status == Alert.RESOLVED and alert.resolved_reason == Alert.REASON_SOURCE
+
+
+def test_the_alert_closes_once_the_message_is_answered_by_a_newer_one(w):
+    _over(w, Turn.FAILED)
+    tick()
+    (alert,) = open_alerts()
+    _mail(w, age=1, key="resent")
+    tick()
+    alert.refresh_from_db()
+    assert alert.status == Alert.RESOLVED
 
 
 @pytest.mark.parametrize("fields", [
@@ -98,18 +138,18 @@ def test_several_stuck_messages_make_one_email_and_one_conversation_one_line(w):
 ])
 def test_work_no_person_sent_tells_nobody(w, fields):
     _mail(w, **fields)
-    assert stuck.notify_stuck() == 0
+    assert tick() == 0
 
 
 def test_someone_outside_the_workspace_is_not_written_to(w):
     _mail(w, initiator_user=User.objects.create_user("out", "out@example.com", "pw"))
-    assert stuck.notify_stuck() == 0
+    assert tick() == 0
 
 
 @pytest.mark.parametrize("status", [Turn.FAILED, Turn.LOST, Turn.CANCELLED])
 def test_a_message_that_died_without_an_answer_is_told(w, status):
     _over(w, status, result_note="the box went away")
-    assert stuck.notify_stuck() == 1
+    assert tick() == 1
     assert "Trellis couldn't finish" in mail.outbox[0].subject or "cut off" in mail.outbox[0].subject
     assert "What canopy recorded: the box went away" in mail.outbox[0].body
 
@@ -117,19 +157,19 @@ def test_a_message_that_died_without_an_answer_is_told(w, status):
 def test_a_stop_somebody_made_is_not_news(w):
     turn = _over(w, Turn.CANCELLED)
     turn.events.create(seq=1, kind="cancel_requested", payload={"by": "JJ"})
-    assert stuck.notify_stuck() == 0
+    assert tick() == 0
 
 
 def test_a_message_already_resent_is_not_news(w):
     _over(w, Turn.LOST)
     _mail(w, age=1, key="resent")
-    assert stuck.notify_stuck() == 0
+    assert tick() == 0
 
 
 def test_a_private_conversation_is_never_named(w, monkeypatch):
     monkeypatch.setattr(stuck.sensitivity, "is_sensitive", lambda _t: True)
     _mail(w)
-    stuck.notify_stuck()
+    tick()
     assert "Runner set up" not in mail.outbox[0].subject + mail.outbox[0].body
 
 
@@ -184,3 +224,33 @@ def test_mail_you_sent_is_started_by_you_and_its_thread_is_as_recent_as_its_last
     assert access.started_by_you_among(bo, [w["anchor"], work]) == set()
     row = transcript_read.with_activity(Session.objects.filter(pk=w["anchor"].pk)).get()
     assert row._activity == turn.created_at == transcript_read.last_activity_at(row, None)
+
+
+# --- one alert per fault, in the framework ----------------------------------------------
+
+def test_the_sender_sees_their_stuck_alert_in_their_alert_list_and_may_dismiss_it(w, client):
+    _mail(w)
+    tick()
+    (alert,) = open_alerts()
+    client.force_login(w["jj"])
+    (row,) = [r for r in client.get("/api/me/alerts/").json() if r["kind"] == stuck.KIND]
+    assert [a["id"] for a in row["actions"]] == ["open", "dismiss"]
+    assert row["actions"][0]["href"] == f"/w/dimagi/sessions/{w['anchor'].pk}"
+    bo = User.objects.create_user("bo", "bo@dimagi.com", "pw")
+    WorkspaceMembership.objects.create(user=bo, workspace=w["ws"], role=WorkspaceMembership.OWNER)
+    client.force_login(bo)
+    assert [r for r in client.get("/api/me/alerts/").json() if r["kind"] == stuck.KIND] == []   # not theirs
+    client.force_login(w["jj"])
+    assert client.post(f"/api/me/alerts/{alert.pk}/act", {"action": "dismiss"},
+                       content_type="application/json").status_code == 200
+    alert.refresh_from_db()
+    assert alert.status == Alert.DISMISSED
+    assert tick() == 0   # still stuck, dismissed: it stays off their list and nobody is told again
+
+
+def test_nobody_on_it_is_unassigned_and_the_sender_is_informed(w):
+    _over(w, Turn.FAILED)
+    tick()
+    (alert,) = open_alerts()
+    assert alert.handler_user_id is None and alert.handler_agent_id is None
+    assert alert.events.filter(kind="notified", payload__informed__startswith="turn:").count() == 1

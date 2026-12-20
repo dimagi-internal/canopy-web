@@ -108,6 +108,43 @@ class InvestigationSessionOut(Schema):
     attempts: int = 0
 
 
+class InvestigationAlertActionOut(Schema):
+    id: str
+    label: str
+    closes: bool
+    #: Set → a link: the fix is done on that page.
+    href: str = ""
+
+
+class InvestigationAlertEventOut(Schema):
+    """One step of the alert's life (`AlertEvent`): raised, assigned, notified, acted,
+    dismissed, reopened, resolved…"""
+
+    at: dt.datetime
+    kind: str
+    #: Who did it ("" for canopy). Named only to viewers offered an action on the alert, the
+    #: framework's own rule for its history.
+    who: str = ""
+    action_id: str = ""
+    #: In words: "Raised", "Handed to Bo: …", "Bo was told", "Resolved by Ann"…
+    words: str = ""
+
+
+class InvestigationAlertOut(Schema):
+    """The investigation's `turn_failure` alert: its lifecycle, who has it, and what the
+    viewer may do on it (run through `POST /api/me/alerts/{id}/act`)."""
+
+    id: int
+    #: open | dismissed | resolved.
+    status: str
+    #: Who has it: the debugger agent's name, the person it was handed to, or "" for nobody.
+    handler: str = ""
+    resolved_reason: str = ""
+    closed_at: dt.datetime | None = None
+    actions: list[InvestigationAlertActionOut] = Field(default_factory=list)
+    events: list[InvestigationAlertEventOut] = Field(default_factory=list)
+
+
 class InvestigationViewOut(Schema):
     """A failure investigation as a person reads it (`/w/<ws>/investigations/<id>`): what went
     wrong, who has it, and what came of it — in words, with the sessions the caller may read.
@@ -150,6 +187,9 @@ class InvestigationViewOut(Schema):
     sessions: list[InvestigationSessionOut] = Field(default_factory=list)
     #: Sessions it names that the caller may not read: counted, never shown.
     other_sessions: int = 0
+    #: Its alert (the face of the investigation in canopy's one alert system), or null when
+    #: none was ever raised for it.
+    alert: InvestigationAlertOut | None = None
 
 
 class ResolveInvestigationIn(Schema):

@@ -61,16 +61,17 @@ from __future__ import annotations
 import re
 
 from apps.agents.models import Agent
-from apps.attention.alerts import Action, Raise
+from apps.attention.alerts import DISMISS, Action, Raise
 from apps.workspaces import services as wsvc
 
 from .. import auto_debug
 from ..models import FailureInvestigation, Runner
+from . import stuck_message
 
 KIND = "turn_failure"
 SEVERITY = "action"
 CONFIRM_WITHIN = None
-CLOSING_ACTION_IDS = ("mark_resolved",)
+CLOSING_ACTION_IDS = ("mark_resolved", DISMISS.id)
 
 #: Every status but resolved is an open alert.
 RAISING_STATUSES = (
@@ -207,6 +208,9 @@ def raise_for(inv) -> Raise:
         handler_agent=agent_id,
         handler_user=user_id,
         ask=inv.ask if user_id else "",
+        # The people whose stuck messages it holds: told once each, in their words
+        # (`stuck_message.informs_for`), so the message gets this one alert, not a second.
+        inform=stuck_message.informs_for(inv),
     )
 
 
@@ -230,7 +234,8 @@ def actions(alert, user) -> list[Action]:
         return []
     return [Action("open", "Open the investigation", False, href=page_path(inv, alert.workspace_id)),
             Action("turns", "See failed turns", False, href=failed_turns_path(inv)),
-            Action("mark_resolved", "Mark resolved", True)]
+            Action("mark_resolved", "Mark resolved", True),
+            DISMISS]
 
 
 def perform(alert, user, action_id) -> None:

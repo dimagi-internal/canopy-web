@@ -51,6 +51,7 @@ logger = logging.getLogger(__name__)
 SOURCES: list[str] = [
     "apps.harness.alerts.runner_credential",
     "apps.harness.alerts.turn_failure",
+    "apps.harness.alerts.stuck_message",
     "apps.harness.alerts.team_turn",
     "apps.harness.alerts.unclaimable",
     "apps.harness.alerts.device_key",
@@ -80,6 +81,23 @@ TITLE_MAX = Alert._meta.get_field("title").max_length
 
 
 @dataclass(frozen=True)
+class Inform:
+    """One person to TELL about an alert they do not handle: someone the condition
+    affects (the sender of a message a failure investigation holds) while an agent, or
+    nobody, has it. Told once per `key` per alert (a `notified` event records it, under the
+    alert's row lock, before the send), in their own words: `title`, `body` and `url` are
+    written for them, not for whoever handles it. `push` is the lock-screen line ("" →
+    the title)."""
+
+    user: int
+    key: str
+    title: str
+    body: str
+    url: str
+    push: str = ""
+
+
+@dataclass(frozen=True)
 class Raise:
     """One currently-true condition, as a source reports it.
 
@@ -91,6 +109,9 @@ class Raise:
     `Alert.handler_agent`. Neither is the old "a person must look" alert. A
     change of handler is an `assigned` event, and a change TO a person notifies
     that person once, with `ask` as the first line of what they are sent.
+
+    `inform` names people who are told but do not handle it (`Inform`): the
+    framework's one notification path, for someone the condition affects.
     """
 
     subject_key: str
@@ -103,6 +124,7 @@ class Raise:
     handler_agent: int | None = None
     handler_user: int | None = None
     ask: str = ""
+    inform: tuple[Inform, ...] = ()
 
     def __post_init__(self):
         if self.handler_agent is not None and self.handler_user is not None:
@@ -297,6 +319,7 @@ def _upsert(kind: str, severity: str, r: Raise, now) -> None:
                                                  last_seen_at=now, **fields)
                     _log(alert, AlertEvent.RAISED, at=now)
                     _assign(alert, r, now, created=True)
+                    _inform(alert, r.inform, now)
                 return
             except IntegrityError:
                 alert = Alert.objects.select_for_update().get(kind=kind, subject_key=r.subject_key)
@@ -327,6 +350,46 @@ def _upsert(kind: str, severity: str, r: Raise, now) -> None:
         if alert.status == Alert.OPEN:
             # A dismissed alert keeps whoever had it; it is re-handed when it reopens.
             _assign(alert, r, now, created=event == AlertEvent.REOPENED)
+            _inform(alert, r.inform, now)
+
+
+def _informed_key(inform: Inform) -> str:
+    return f"{inform.key}:{inform.user}"
+
+
+def _inform(alert: Alert, informs: tuple[Inform, ...], at) -> None:
+    """Tell each of `informs` not yet told on this alert, after the commit. The `notified`
+    event is written first, under the row lock the caller holds, so two ticks cannot both
+    send; a send that then fails is logged and not retried (as for any notification)."""
+    if not informs:
+        return
+    told = set(AlertEvent.objects.filter(alert=alert, kind=AlertEvent.NOTIFIED, payload__has_key="informed")
+               .values_list("payload__informed", flat=True))
+    for inform in informs:
+        key = _informed_key(inform)
+        if key in told:
+            continue
+        told.add(key)
+        _log(alert, AlertEvent.NOTIFIED, at=at, payload={"to": [inform.user], "by": None, "informed": key})
+        transaction.on_commit(lambda i=inform: _send_inform(i))
+
+
+def _send_inform(inform: Inform) -> None:
+    user = get_user_model().objects.filter(pk=inform.user, is_active=True).first()
+    if user is None:
+        return
+    link = _absolute(inform.url) if inform.url else base_url()
+    try:
+        if user.email:
+            html = (f"<p><strong>{escape(inform.title)}</strong></p>"
+                    f"<p>{escape(inform.body).replace(chr(10), '<br>')}</p>" + _button(link, "Open in Canopy")
+                    + "<p>Canopy sent this automatically; no agent wrote it.</p>")
+            opens = "" if link in inform.body else f"Open it: {link}\n\n"
+            _send(f"Canopy: {inform.title}", f"{inform.title}\n\n{inform.body}\n\n{opens}"
+                  "Canopy sent this automatically; no agent wrote it.\n", html, user.email)
+        send_to_user(user, inform.title, inform.push or inform.title, inform.url or "/")
+    except Exception:  # noqa: BLE001 — the alert stands; a send must not undo it
+        logger.exception("alerts: could not inform user %s (%s)", inform.user, inform.key)
 
 
 # --- state changes ----------------------------------------------------------
