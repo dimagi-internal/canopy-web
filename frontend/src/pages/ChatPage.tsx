@@ -34,6 +34,7 @@ import { SlackThreadChip } from '@/components/chat/SlackThreadChip'
 import { MessageContextMenu } from '@/components/chat/MessageContextMenu'
 import { useSessionMemory } from '@/components/chat/SessionMemoryToggles'
 import { TitleInput } from '@/components/chat/TitleInput'
+import { PhoneChatNav } from '@/components/chat/PhoneChatNav'
 import { SessionStatusChip } from '@/components/chat/SessionStatusChip'
 import { runsInLabel } from '@/lib/vocabulary'
 import { sessionTargetLabel } from '@/components/chat/sessionTargetLabel'
@@ -468,6 +469,7 @@ function ChatPageInner({
           compact ? 'px-3 py-1' : 'px-4 py-2',
         )}
       >
+        {!compact && <PhoneChatNav />}
         <div className={clsx('min-w-0', compact && 'flex items-baseline gap-1.5')}>
           {actions.renaming && meta && canRename ? (
             <TitleInput
