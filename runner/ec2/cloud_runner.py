@@ -3949,6 +3949,27 @@ def runner_idle(runner: dict, *, now=time.time) -> bool:
     return int(doc.get("count") or 0) == 0 or now() - float(doc.get("at") or 0) > 120
 
 
+def runner_hands_off(runner: dict, *, now=time.time, proc: pathlib.Path = pathlib.Path("/proc")) -> int:
+    """The supervisor pid of a busy runner whose every turn a handoff carries (its daemon is
+    supervised and pins none), or 0. Such a runner takes a box feature at once, the way it takes
+    new code (`update_runner.sh`'s `hands_off`, which reads the same two files): its turns keep
+    running and the next daemon starts with the rewritten env. A busy fleet member is idle
+    rarely, so "only while idle" let a switch wait for hours. Anything unknown is 0: wait."""
+    state = pathlib.Path(runner["home"]) / ".canopy-runner"
+    doc = _read_json(state / "in-flight")
+    sup = _read_json(state / SUPERVISOR_FILE.name)
+    try:
+        if (not doc or now() - float(doc.get("at") or 0) > 120 or not doc.get("handoff")
+                or int(doc.get("pinned") or 0) != 0 or not sup.get("handoff")):
+            return 0
+        pid = int(sup.get("pid") or 0)
+        if pid <= 0 or b"cloud_runner.py" not in (proc / str(pid) / "cmdline").read_bytes():
+            return 0
+        return pid
+    except (OSError, ValueError, TypeError):
+        return 0
+
+
 def _install_unit_file(name: str, *, run, systemd: pathlib.Path | None = None) -> bool:
     """Write one of SYSTEMD_UNITS if it differs; True when it changed."""
     path = (systemd or SYSTEMD_DIR) / name
@@ -3965,11 +3986,13 @@ def _install_unit_file(name: str, *, run, systemd: pathlib.Path | None = None) -
 
 def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.run, chown=os.chown,
                  etc: pathlib.Path | None = None, systemd: pathlib.Path | None = None,
-                 fetch=None, idle=None) -> dict:
+                 fetch=None, idle=None, hand_off=None, kill=os.kill) -> dict:
     """ROOT: bring the box to its egress plan (`--setup-runners` at boot, `--egress-sync`
     every minute). Allowlists apply at once; a runner's lock turning on or off rewrites
     its env and restarts it, only while it carries no turn (at boot nothing is
-    running yet). Returns {runner id: locked} as applied."""
+    running yet). A change of its box features alone also reaches a BUSY runner whose
+    turns a handoff carries (`runner_hands_off`): its env is rewritten and its supervisor
+    hands off, the turns running on. Returns {runner id: locked} as applied."""
     etc = etc or RUNNER_ETC
     state = _read_json(etc / EGRESS_STATE_FILE.name)
     said = (fetch or (lambda: fetch_box_egress(box.get("CANOPY_BASE_URL", ""))))()
@@ -3981,20 +4004,27 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
     boxes = {r["id"]: box_for_runner(box, server.get(r["name"])) for r in runners}
     features = dict(state.get("features") or {})
     restart = []
+    handoffs: list[tuple[dict, int]] = []
     for runner in runners:
         want = plan[runner["id"]]["locked"]
         feat = runner_feature_env(boxes[runner["id"]])
         if boot or runner["id"] not in applied:
             applied[runner["id"]] = want
             features[runner["id"]] = feat
-        elif ((applied[runner["id"]] != want or features.get(runner["id"]) != feat)
-              and (idle or runner_idle)(runner)):
-            applied[runner["id"]] = want
-            features[runner["id"]] = feat
-            restart.append(runner)
+        elif applied[runner["id"]] != want or features.get(runner["id"]) != feat:
+            if (idle or runner_idle)(runner):
+                applied[runner["id"]] = want
+                features[runner["id"]] = feat
+                restart.append(runner)
+            elif applied[runner["id"]] == want and (pid := (hand_off or runner_hands_off)(runner)):
+                # Only its features changed: they decide what NEW turns run with, so the
+                # running ones are carried over unchanged. A lock change still waits for
+                # idle: its rules would cut a running turn off.
+                features[runner["id"]] = feat
+                handoffs.append((runner, pid))
         _write_owned(egress_allow_file(runner["id"], etc), ("\n".join(plan[runner["id"]]["allow"]) + "\n").encode(),
                      uid=0, gid=0, mode=0o644, chown=chown)
-    for runner in (runners if boot else restart):
+    for runner in (runners if boot else restart + [r for r, _ in handoffs]):
         mine = {**box, **(features.get(runner["id"]) or {})}
         env = runner_env(runner, runners, mine, uid=runner["uid"], locked=applied[runner["id"]])
         _write_owned(etc / f"{runner['id']}.env", _env_text(env).encode(), uid=runner["uid"], gid=runner["gid"],
@@ -4040,6 +4070,14 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
         _log(f"egress-sync: {runner['id']} {'locked' if applied[runner['id']] else 'unlocked'}, "
              f"features {features.get(runner['id'])}; restarting it")
         run(["systemctl", "restart", "--no-block", f"canopy-runner@{runner['id']}.service"], capture_output=True)
+    for runner, pid in handoffs:
+        _log(f"egress-sync: {runner['id']} busy, features {features.get(runner['id'])}; handing it off "
+             f"(supervisor pid {pid}; its turns keep running)")
+        try:
+            kill(pid, signal.SIGHUP)
+        except OSError as exc:
+            # Gone between the read and now: its unit restarts it onto the rewritten env anyway.
+            _log(f"egress-sync: {runner['id']}: could not signal its supervisor ({exc})")
     _write_owned(etc / EGRESS_STATE_FILE.name,
                  json.dumps({"server": server, "applied": applied, "features": features,
                              "installed": installed}, indent=1).encode(),
@@ -16714,6 +16752,12 @@ def supervise_main(*, popen=subprocess.Popen, sleep=time.sleep, clock=time.monot
     signal.signal(signal.SIGHUP, _on_hup)
     exits: list[float] = []
     env = {**os.environ, "CANOPY_RUNNER_SUPERVISED": "1"}
+    # A runner of a machine of several reads its env from root's file at the unit's start. A
+    # handoff starts the next daemon with that file AS IT NOW STANDS, as a restart would: root
+    # rewrites it to switch a box feature on (`apply_egress`) and hands off a busy runner
+    # instead of waiting for it to be idle. Unreadable: the env this unit started with.
+    env_file = RUNNER_ETC / f"{RUNNER_INSTANCE}.env" if RUNNER_INSTANCE else None
+    from_file = read_env_file(env_file) if env_file else {}
     last_code = 0
     while True:
         state["handoff"] = False
@@ -16754,6 +16798,14 @@ def supervise_main(*, popen=subprocess.Popen, sleep=time.sleep, clock=time.monot
             return code if code and code > 0 else 0
         if state["handoff"]:
             _log_s(f"daemon {child.pid} handed off (exit {code}); starting the installed bytes")
+            now_file = read_env_file(env_file) if env_file else {}
+            if now_file and now_file != from_file:
+                for key in set(from_file) - set(now_file):
+                    env.pop(key, None)
+                env.update(now_file)
+                changed = sorted(k for k in set(from_file) | set(now_file) if from_file.get(k) != now_file.get(k))
+                _log_s(f"its env file changed ({', '.join(changed)}): the next daemon takes it")
+                from_file = now_file
             continue
         if code == REFRESH_EXIT_CODE:
             # A self-refresh (`_exit_for_refresh`): a new daemon re-runs the bootstrap.
