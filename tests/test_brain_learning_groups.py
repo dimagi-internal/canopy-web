@@ -289,3 +289,10 @@ def test_who_may_name_a_project_and_what_marks_one(w):
     assert _name(user("stranger"), "kc").status_code == 404
     assert _name(w["lead"], "app").status_code == 422
     assert _name(w["jj"], "kc").status_code == 200
+
+
+def test_a_reader_who_may_not_manage_is_not_told_why_sessions_are_not_read(w):
+    _session(w, w["alice"], w["kc"])
+    _session(w, w["quiet"], w["kc"])
+    got = _ready(w["editor"]).json()
+    assert got["can_manage"] is False and got["sessions"]["core"] == 2 and got["sessions"]["blocked"] == []
