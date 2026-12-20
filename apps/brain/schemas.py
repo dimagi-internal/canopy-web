@@ -240,7 +240,7 @@ class BrainReadProvenance(StrictModel):
     first_turn_completed_without_person: bool = Field(
         description="Started on its own and that first turn finished done, no person in it.")
     person_turns_after: int = Field(description="Turns a person asked for themselves after the first.")
-    follow_ups_after_asks: int = Field(description="Of those, how many answered a turn that handed back `asks`.")
+    follow_ups_after_questions: int = Field(description="Of those, how many answered a turn that handed back `asks`.")
     scope_extensions: int = Field(description="Of those, how many came after a turn handed back `finished`: more "
                                   "work asked for once the agent said it was done.")
 

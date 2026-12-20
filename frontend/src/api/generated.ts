@@ -63530,10 +63530,10 @@ export interface components {
              */
             readonly person_turns_after: number;
             /**
-             * Follow Ups After Asks
+             * Follow Ups After Questions
              * @description Of those, how many answered a turn that handed back `asks`.
              */
-            readonly follow_ups_after_asks: number;
+            readonly follow_ups_after_questions: number;
             /**
              * Scope Extensions
              * @description Of those, how many came after a turn handed back `finished`: more work asked for once the agent said it was done.

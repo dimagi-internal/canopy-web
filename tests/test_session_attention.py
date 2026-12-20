@@ -280,4 +280,4 @@ def test_the_handback_is_kept_on_the_turn_and_provenance_counts_what_the_person_
                         status=Turn.QUEUED, initiator_kind="user", initiator_user=world.jj)
     assert provenance.of(s) == {
         "first_turn_mode": "auto", "started_on_its_own": True, "first_turn_completed_without_person": True,
-        "person_turns_after": 2, "follow_ups_after_asks": 1, "scope_extensions": 1}
+        "person_turns_after": 2, "follow_ups_after_questions": 1, "scope_extensions": 1}
