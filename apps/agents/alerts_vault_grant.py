@@ -34,9 +34,8 @@ from collections import defaultdict
 from django.contrib.auth import get_user_model
 
 from apps.attention.alerts import DISMISS, Action, Raise
-from apps.workspaces import links as wslinks
 
-from .credentials import zk_notify
+from .credentials import grant_waits, zk_notify
 from .models import ZkGrantNotice
 
 KIND = "vault_grant_waiting"
@@ -47,9 +46,9 @@ CLOSING_ACTION_IDS = ("grant", "dismiss")
 SUBJECT_PREFIX = "vault_grant:user:"
 
 #: The one page where a person grants every wait on them, across all their vaults, with one
-#: passkey touch: a workspace-relative path (`/w/<ws>` is added). None: no such page, and
-#: `grant_all_url` links the per-vault place instead.
-GRANT_ALL_PATH: str | None = None
+#: passkey touch (Settings → Vault access waiting, `grant_waits.GRANTS_PATH`). It is not under a
+#: workspace. None: `grant_all_url` links the per-vault place instead.
+GRANT_ALL_PATH: str | None = grant_waits.GRANTS_PATH
 
 
 def subject_key(user_id: int) -> str:
@@ -57,13 +56,11 @@ def subject_key(user_id: int) -> str:
 
 
 def grant_all_url(items: list[dict], workspace=None) -> str:
-    """The ONE link a person's summary carries: the grant-everything page when there is one
-    (`GRANT_ALL_PATH`, under `workspace`), else the per-vault place of the first wait listed
-    (a single wait's own link, which for a person with a new key is their confirm page)."""
-    if GRANT_ALL_PATH:
-        scoped = wslinks.scoped_path_or_none(workspace, GRANT_ALL_PATH)
-        if scoped:
-            return scoped
+    """The ONE link a person's summary carries: for several waits the grant-everything page
+    (`GRANT_ALL_PATH`), where one passkey touch grants them all; for one wait, or with no such
+    page, that wait's own place (for a person with a new key, their confirm page)."""
+    if GRANT_ALL_PATH and len(items) > 1:
+        return GRANT_ALL_PATH
     return next((i["url"] for i in items if i.get("url")), "") or "/"
 
 
