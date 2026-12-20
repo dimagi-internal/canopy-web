@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from datetime import datetime
 from typing import Any, Literal
 
@@ -44,6 +45,11 @@ class ZkEnableIn(StrictModel):
 class ZkValuesIn(StrictModel):
     kv: int
     values: list[ZkValueIn]
+    #: Workspace vaults only: these values are copies of the same names in that vault
+    #: (a credential set's other tree), re-sealed in the caller's browser. They keep the
+    #: source's "set at" time, so the copy reads as the same value, not a newer one.
+    #: The caller must manage it too, and it must hold every name.
+    copied_from: uuid.UUID | None = None
 
 
 class ZkWrapsIn(StrictModel):

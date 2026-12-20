@@ -40714,6 +40714,8 @@ export interface components {
             readonly kv: number;
             /** Values */
             readonly values: readonly components["schemas"]["ZkValueIn"][];
+            /** Copied From */
+            readonly copied_from?: string | null;
         };
         /** ZkWrapsIn */
         readonly ZkWrapsIn: {
@@ -51061,6 +51063,11 @@ export interface components {
              * @default []
              */
             readonly missing: readonly string[];
+            /**
+             * Stale
+             * @default []
+             */
+            readonly stale: readonly string[];
             /**
              * Can Read
              * @default false

@@ -597,8 +597,19 @@ def enable(vault: Vault, *, kv: int, wraps: list, values: list, user) -> None:
                       already=f"{vault.name} already has a vault key")
 
 
-def set_values(vault: Vault, *, kv: int, values: list, user) -> list[str]:
-    return engine.set_values(_store(vault), kv=kv, values=values, user=user)
+def set_values(vault: Vault, *, kv: int, values: list, user, copied_from: Vault | None = None) -> list[str]:
+    """`copied_from`: the values are copies of that vault's, and keep when it set them
+    (`VaultSecret.value_set_at`). 422 `zk_copy_source` when it lacks one of the names."""
+    set_at = None
+    if copied_from is not None:
+        names = {(v.name or "").strip() for v in values}
+        src = {s.name: s.value_set_at or s.updated_at
+               for s in VaultSecret.objects.filter(vault=copied_from, name__in=names)}
+        if set(src) != names:
+            raise ZkError(422, "zk_copy_source", f"{copied_from.name} holds no value for: "
+                          + ", ".join(sorted(names - set(src))))
+        set_at = src
+    return engine.set_values(_store(vault), kv=kv, values=values, user=user, set_at=set_at)
 
 
 def set_runner_values(vault: Vault, *, kv: int, values: dict[str, str], user) -> list[str]:

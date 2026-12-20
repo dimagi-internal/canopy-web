@@ -25,6 +25,9 @@ class RunnerCredentialSetVaultOut(Schema):
     kv: int = 0
     #: The list's entries (`vault_secret`) with no value in this vault yet.
     missing: list[str] = []
+    #: Entries this vault holds a value for, but another tree's vault was given a newer
+    #: one since (a token replaced there): this tree still has the old one.
+    stale: list[str] = []
     #: You could open this vault's values in your browser: you manage it and hold a copy of its key.
     can_read: bool = False
     #: You could seal a value into this vault in your browser: you manage it and hold a copy of its key.

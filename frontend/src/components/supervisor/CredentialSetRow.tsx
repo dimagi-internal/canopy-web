@@ -8,21 +8,24 @@ import {
   type RunnerCredentialSet,
 } from '@/api/harness'
 import { Link } from 'react-router-dom'
-import { smallButton } from '@/components/supervisor/CredentialKeyForms'
+import { saveClass, smallButton } from '@/components/supervisor/CredentialKeyForms'
 import { vaultHref } from '@/lib/scopedLinks'
 import { revealWorkspaceVaultValue, sealWorkspaceVaultValue, type Unlocked } from '@/vault/operations'
 
 type SetVault = RunnerCredentialSet['vaults'][number]
 
-/** For each value `here` lacks, another tree's vault of the set to copy it from: one
- *  that holds it, when you could open that vault's values (`can_read`) and seal into
+/** For each value `here` lacks, or holds an older copy of (`stale`: another tree was
+ *  given a newer one since), another tree's vault of the set to copy it from: one that
+ *  holds the newest, when you could open that vault's values (`can_read`) and seal into
  *  `here` (`can_write`) — both halves you could do by hand. Empty for anyone else. */
-export function copySources(cset: RunnerCredentialSet, here: SetVault | undefined): { name: string; from: SetVault }[] {
+export function copySources(cset: RunnerCredentialSet, here: SetVault | undefined): { name: string; from: SetVault; stale: boolean }[] {
   if (!here?.can_write || here.kv === 0) return []
-  const out: { name: string; from: SetVault }[] = []
-  for (const name of here.missing) {
-    const from = cset.vaults.find((v) => v.vault_id !== here.vault_id && v.can_read && v.kv > 0 && !v.missing.includes(name))
-    if (from) out.push({ name, from })
+  const out: { name: string; from: SetVault; stale: boolean }[] = []
+  const stale = here.stale ?? []
+  for (const name of [...here.missing, ...stale]) {
+    const from = cset.vaults.find((v) => v.vault_id !== here.vault_id && v.can_read && v.kv > 0
+      && !v.missing.includes(name) && !(v.stale ?? []).includes(name))
+    if (from) out.push({ name, from, stale: stale.includes(name) })
   }
   return out
 }
@@ -70,7 +73,8 @@ export function CredentialSetRow({ runnerId, status, busy, write, unlock }: {
     // the browser: canopy-web stores and hands out ciphertext only, never the value.
     const copy = (name: string, from: SetVault) => here && write(async () => {
       const me = await unlock()
-      await sealWorkspaceVaultValue(here.vault_id, name, await revealWorkspaceVaultValue(from.vault_id, name, me), me)
+      await sealWorkspaceVaultValue(here.vault_id, name, await revealWorkspaceVaultValue(from.vault_id, name, me), me,
+        from.vault_id)
       return getRunnerCredentialStatus(runnerId)
     }, `Failed to copy the value from ${from.root}`)
     const add = (id: string) => write(async () => {
@@ -113,24 +117,32 @@ export function CredentialSetRow({ runnerId, status, busy, write, unlock }: {
             <span className="text-[11px] text-foreground-subtle">your cloud runners; a runner on the set reads this list instead of its own</span>
           </div>
         )}
-        <span className="text-[11px] text-foreground-subtle">
-          Changes to the list reach every runner on it. Values are kept in one vault per workspace tree: this
+        <span className="text-[11px] text-foreground-subtle" data-testid="cred-set-explain">
+          The list — which logins, in what order — is shared by every runner on it. The values are not: each
+          workspace tree keeps its own copy in its own vault, even when it is the same subscription. This
           runner reads{' '}
           {here
             ? <Link to={vaultHref(here.workspace, here.vault_id)} className="text-primary hover:underline" data-testid="cred-set-vault">{here.name}</Link>
-            : 'its tree’s vault'}.
+            : 'its tree’s vault'}
+          {elsewhere.length ? '; a token replaced in another tree is not replaced here until you copy it across.' : '.'}
         </span>
         {here && here.missing.length > 0 && (
           <span className="text-[11px] text-warning" data-testid="cred-set-missing">
             {here.missing.length === 1 ? '1 entry has' : `${here.missing.length} entries have`} no value in
-            this tree yet: {copies.length ? 'copy it from another tree, or ' : ''}get a token or add the key below.
+            this tree yet: {copies.some((c) => !c.stale) ? 'copy it from another tree with the button below, or ' : ''}get a token or add the key below.
           </span>
         )}
-        {copies.map(({ name, from }) => (
+        {here && (here.stale ?? []).length > 0 && (
+          <span className="text-[11px] text-warning" data-testid="cred-set-stale">
+            {(here.stale ?? []).map(label).join(', ')}: another tree was given a newer value since this one was
+            set, so this tree still has the old one{copies.some((c) => c.stale) ? ' — copy the newer one below' : ''}.
+          </span>
+        )}
+        {copies.map(({ name, from, stale }) => (
           <div key={name} className="flex flex-wrap items-center gap-2" data-testid={`cred-set-copy-row-${name}`}>
             <button type="button" onClick={() => void copy(name, from)} disabled={busy}
-              data-testid={`cred-set-copy-${name}`} className={smallButton}>
-              Copy {label(name)} from {from.root}
+              data-testid={`cred-set-copy-${name}`} className={saveClass}>
+              {stale ? `Copy the newer ${label(name).replace(/^the /, '')} from ${from.root}` : `Copy ${label(name)} from ${from.root}`}
             </button>
             <span className="text-[11px] text-foreground-subtle">
               opened and sealed again in this browser; canopy-web never sees the value
@@ -141,7 +153,10 @@ export function CredentialSetRow({ runnerId, status, busy, write, unlock }: {
           <span key={v.vault_id} className="text-[11px] text-foreground-subtle" data-testid={`cred-set-tree-${v.root}`}>
             Runners in {v.root} read{' '}
             <Link to={vaultHref(v.workspace, v.vault_id)} className="hover:text-foreground hover:underline">{v.name}</Link>:{' '}
-            {v.kv === 0 ? 'no key yet' : v.missing.length ? `${v.missing.length} missing` : 'every value set'}
+            {v.kv === 0 ? 'no key yet'
+              : [v.missing.length ? `${v.missing.length} missing` : '',
+                (v.stale ?? []).length ? `${(v.stale ?? []).length} out of date` : ''].filter(Boolean).join(', ')
+                || 'every value set'}
           </span>
         ))}
       </div>
