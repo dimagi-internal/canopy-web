@@ -163,7 +163,7 @@ class RunnerFleet(models.Model):
     EC2 that the instance carries the group's reserved `aws:autoscaling:groupName`
     tag. Each member is its own runner with its own device key (role + instance id);
     all of them open vaults with the fleet's one KMS ECDH key, which only the role
-    can use, and read the fleet's credential set.
+    can use, and read the fleet's account list.
     """
 
     PENDING, ACTIVE, RETIRED = "pending", "active", "retired"
@@ -195,7 +195,7 @@ class RunnerFleet(models.Model):
     max_members = models.PositiveSmallIntegerField(default=4)
     #: Turns one member runs at once — how many waiting turns one more member absorbs.
     member_turns = models.PositiveSmallIntegerField(default=2)
-    credential_set = models.ForeignKey(RunnerAccountList, on_delete=models.PROTECT, related_name="fleets")
+    account_list = models.ForeignKey(RunnerAccountList, on_delete=models.PROTECT, related_name="fleets")
     #: The fleet's own copy of each vault key wrapped to its ECDH key,
     #: `{vault_id: {"kv": n, "wrap": …}}`: what a new member is given (`fleets.join`).
     #: Ciphertext for a key only the fleet's role can use; canopy-web opens none of it.
@@ -349,8 +349,8 @@ class RunnerFleetTree(models.Model):
     approved_at = models.DateTimeField(null=True, blank=True)
     #: The list its runners read: one of the tree owner's sets (its vault for this
     #: tree, `account_lists.vault_in_tree`). Set on approval.
-    credential_set = models.ForeignKey(RunnerAccountList, on_delete=models.PROTECT, null=True, blank=True,
-                                       related_name="fleet_trees")
+    account_list = models.ForeignKey(RunnerAccountList, on_delete=models.PROTECT, null=True, blank=True,
+                                     related_name="fleet_trees")
     #: As `RunnerFleet.vault_wraps`, wrapped to THIS tree's key.
     vault_wraps = models.JSONField(default=dict, blank=True)
     #: As `RunnerFleet.routing`, for this tree's runners only.

@@ -1102,7 +1102,7 @@ esac
 #
 # Code is not the only thing that goes stale. bootstrap_agents.sh runs on service
 # START, and the only thing that starts the service is this script installing new
-# code — so a CONFIG change (a credential set in canopy-web, a vault rotation, a
+# code — so a CONFIG change (an account list in canopy-web, a vault rotation, a
 # vault grant that was missing) had no path to the box at all. It would sit
 # unread until someone happened to ship unrelated code, which is not a mechanism.
 #

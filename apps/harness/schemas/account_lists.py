@@ -1,4 +1,4 @@
-"""Runner credential set schemas."""
+"""Runner account list schemas."""
 from __future__ import annotations
 
 import uuid
@@ -7,14 +7,14 @@ from ninja import Schema
 from pydantic import Field
 
 
-class RunnerCredentialSetRunnerOut(Schema):
+class RunnerAccountListRunnerOut(Schema):
     id: uuid.UUID
     name: str
     workspace: str | None = None
 
 
-class RunnerCredentialSetVaultOut(Schema):
-    """The set's vault for one workspace tree: its values for the runners in that tree."""
+class RunnerAccountListVaultOut(Schema):
+    """The list's vault for one workspace tree: its values for the runners in that tree."""
 
     vault_id: str
     name: str
@@ -34,49 +34,49 @@ class RunnerCredentialSetVaultOut(Schema):
     can_write: bool = False
 
 
-class RunnerCredentialSetEntryOut(Schema):
-    """One entry of the set's list, in order."""
+class RunnerAccountListEntryOut(Schema):
+    """One entry of the list, in order."""
 
     name: str = ""
     #: login / token / api_key
     kind: str
 
 
-class RunnerCredentialSetCandidateOut(Schema):
-    """One of the owner's other cloud runners, as a runner the set could be given to."""
+class RunnerAccountListCandidateOut(Schema):
+    """One of the owner's other cloud runners, as a runner the list could be given to."""
 
     id: uuid.UUID
     name: str
     workspace: str | None = None
     root: str = ""
-    #: In a tree the set has no vault for yet: its values are then sealed there anew.
+    #: In a tree the list has no vault for yet: its values are then sealed there anew.
     new_tree: bool = False
-    #: Why it cannot read the set now; null when it can.
+    #: Why it cannot read the list now; null when it can.
     refusal: str | None = None
 
 
-class RunnerCredentialSetOut(Schema):
-    """A credential set: one ordered list of Claude credentials that every runner on
+class RunnerAccountListOut(Schema):
+    """An account list: one ordered list of Claude credentials that every runner on
     it reads, with a vault per workspace tree for the values."""
 
     id: uuid.UUID
     name: str
     workspace: str
-    entries: list[RunnerCredentialSetEntryOut] = []
-    runners: list[RunnerCredentialSetRunnerOut] = []
-    #: The owner's other cloud runners, for adding one to the set.
-    candidates: list[RunnerCredentialSetCandidateOut] = []
-    vaults: list[RunnerCredentialSetVaultOut] = []
+    entries: list[RunnerAccountListEntryOut] = []
+    runners: list[RunnerAccountListRunnerOut] = []
+    #: The owner's other cloud runners, for adding one to the list.
+    candidates: list[RunnerAccountListCandidateOut] = []
+    vaults: list[RunnerAccountListVaultOut] = []
 
 
-class RunnerCredentialSetIn(Schema):
+class RunnerAccountListIn(Schema):
     """Share a cloud runner's own credential list as a new set."""
 
     runner: uuid.UUID
     name: str = Field(..., min_length=1, max_length=100)
 
 
-class RunnerCredentialSetChoiceIn(Schema):
-    """Which set a runner reads: a set's id, or null for its own list again."""
+class RunnerAccountListChoiceIn(Schema):
+    """Which set a runner reads: a list's id, or null for its own list again."""
 
-    credential_set: uuid.UUID | None = None
+    account_list: uuid.UUID | None = None

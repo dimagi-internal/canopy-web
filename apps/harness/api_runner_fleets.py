@@ -94,7 +94,7 @@ router = Router(auth=session_auth, tags=["harness"])
 
 
 def _own_fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
-    fleet = (RunnerFleet.objects.select_related("owner", "credential_set")
+    fleet = (RunnerFleet.objects.select_related("owner", "account_list")
              .filter(pk=fleet_id, owner=request.user).first())
     if fleet is None:  # someone else's is "not found", as an invitation is
         raise HttpError(404, "fleet not found")
@@ -118,18 +118,18 @@ def create_runner_fleet(request: HttpRequest, payload: RunnerFleetIn):
     slug = _may_invite_into(request, payload.workspace)
     if payload.min_members > payload.max_members:
         raise HttpError(422, "min_members must not be more than max_members")
-    cset = None
-    if payload.credential_set is not None:
+    alist = None
+    if payload.account_list is not None:
         # Someone else's set is "not found", as their fleet is.
-        cset = RunnerAccountList.objects.filter(pk=payload.credential_set, owner=request.user).first()
-        if cset is None:
-            raise HttpError(404, "credential set not found")
+        alist = RunnerAccountList.objects.filter(pk=payload.account_list, owner=request.user).first()
+        if alist is None:
+            raise HttpError(404, "account list not found")
     try:
         invitation = fleets.create(
             user=request.user, name=payload.name, workspace=slug, role_arn=payload.role_arn,
             ecdh_public_jwk=payload.ecdh_public_jwk, region=payload.region, group_name=payload.group_name,
             min_members=payload.min_members, max_members=payload.max_members,
-            member_turns=payload.member_turns, credential_set=cset, rsa_public_jwk=payload.rsa_public_jwk)
+            member_turns=payload.member_turns, account_list=alist, rsa_public_jwk=payload.rsa_public_jwk)
     except (fleets.FleetRefused, aws_iam_proof.AwsProofError, device_keys.KeyError_, fleet_rsa.RsaRefused) as exc:
         raise HttpError(422, str(exc)) from exc
     activity.emit(activity.RUNNER_INVITED, workspace=slug, actor=request.user, surface="runner",
@@ -142,7 +142,7 @@ def create_runner_fleet(request: HttpRequest, payload: RunnerFleetIn):
 @gate("self")  # the fleets the caller owns
 def list_runner_fleets(request: HttpRequest):
     """Every fleet you own, with its live members and where the scaler has each."""
-    return [fleet_out(f) for f in RunnerFleet.objects.select_related("owner", "credential_set")
+    return [fleet_out(f) for f in RunnerFleet.objects.select_related("owner", "account_list")
             .filter(owner=request.user)]
 
 
@@ -153,7 +153,7 @@ def _tree_or_404(request: HttpRequest, tree_id: uuid.UUID) -> RunnerFleetTree:
     """A tree its caller may see: the fleet's owner, the tree's (who owns its runners),
     or a person who may run work in the tree. Anyone else gets "not found", as for
     someone else's fleet."""
-    tree = (RunnerFleetTree.objects.select_related("fleet__owner", "owner", "credential_set")
+    tree = (RunnerFleetTree.objects.select_related("fleet__owner", "owner", "account_list")
             .filter(pk=tree_id).first())
     if tree is None or not (request.user.pk in (tree.fleet.owner_id, tree.owner_id)
                             or perms.can(request.user, tree.workspace_id, perms.AGENT_WORK)
@@ -201,7 +201,7 @@ def get_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID):
 @gate("runners.route", kind="action", step_up=True)
 def approve_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID, payload: RunnerFleetTreeApproveIn):
     """Let the fleet's members each run a runner for this workspace tree: yours, in this
-    workspace, reading `credential_set` (one of yours; omitted, the fleet's when you
+    workspace, reading `account_list` (one of yours; omitted, the fleet's when you
     own it, else a new one). The machines are the fleet owner's: they hold root on
     every member, as on any machine of several runners. Only a person who may run
     work in this tree; approving twice is a no-op."""
@@ -209,14 +209,14 @@ def approve_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID, payload:
     if not fleets.may_approve_tree(tree, request.user):
         raise HttpError(403, "approving needs to be an admin of this workspace tree's root")
     stepup.require_recent_step_up(request)
-    cset = None
-    if payload.credential_set is not None:
-        cset = RunnerAccountList.objects.filter(pk=payload.credential_set, owner=request.user).first()
-        if cset is None:
-            raise HttpError(404, "credential set not found")
+    alist = None
+    if payload.account_list is not None:
+        alist = RunnerAccountList.objects.filter(pk=payload.account_list, owner=request.user).first()
+        if alist is None:
+            raise HttpError(404, "account list not found")
     was = tree.status
     try:
-        fleets.approve_tree(tree, request.user, credential_set=cset)
+        fleets.approve_tree(tree, request.user, account_list=alist)
     except fleets.FleetRefused as exc:
         raise HttpError(409, str(exc)) from exc
     if was != RunnerFleetTree.ACTIVE:
@@ -288,7 +288,7 @@ def approve_runner_fleet_tree_rsa_key(request: HttpRequest, tree_id: uuid.UUID):
 @router.get("/{fleet_id}", response=RunnerFleetOut, summary="A runner fleet and its members")
 @gate("self")  # its owner only
 def get_runner_fleet(request: HttpRequest, fleet_id: uuid.UUID):
-    """The fleet, its bounds, its credential set and its live members."""
+    """The fleet, its bounds, its account list and its live members."""
     return fleet_out(_own_fleet_or_404(request, fleet_id))
 
 
@@ -312,7 +312,7 @@ def request_runner_fleet_tree(request: HttpRequest, fleet_id: uuid.UUID, payload
         raise HttpError(422, str(exc)) from exc
     activity.emit(activity.RUNNER_INVITED, workspace=slug, actor=request.user, surface="runner",
                   ref=str(tree.pk), meta={"name": fleet.name, "fleet": fleet.name, "tree": slug})
-    tree = RunnerFleetTree.objects.select_related("fleet__owner", "owner", "credential_set").get(pk=tree.pk)
+    tree = RunnerFleetTree.objects.select_related("fleet__owner", "owner", "account_list").get(pk=tree.pk)
     return Status(201, fleet_tree_out(tree))
 
 

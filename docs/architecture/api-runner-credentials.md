@@ -11,13 +11,13 @@ Gate names are `route_gates.py`'s: `runner-admin` is `can_administer_runner` (a 
 ## Reading credentials back
 - `GET …/credential/resolve` and `PUT …/vault/values` are the box only: the box's own runner token (403 `runner_only` for a person's token or session) with a device proof of an active key on that runner (401 `device_proof_required`). Values are `zk1:` ciphertext; each value handed out is logged as a `RunnerCredentialRead`. Not an MCP tool (`runner_vault_resolve.py`).
 - `GET …/credential` returns the list the box uses with no value (`cascade`, `logins`, `vault_open`).
-- `POST …/vault` (`runner-admin`, step-up from a browser, a token allowed) makes and attaches the runner's own vault ([vault.md § A runner's own vault](vault.md#a-runners-own-vault)); a runner on a credential set is attached to the set's vault instead.
+- `POST …/vault` (`runner-admin`, step-up from a browser, a token allowed) makes and attaches the runner's own vault ([vault.md § A runner's own vault](vault.md#a-runners-own-vault)); a runner on an account list is attached to the list's vault instead.
 
 ## The ordered list
 `PUT …/credentials/order` must name every entry exactly once, else 422 and nothing is applied (`runners.py::order_runner_credentials`). `DELETE …/credentials/{key}` is refused (422) for the last token or API key. The box uses the first entry that works. The `…/logins*` and `…/credential/swap` routes are the older spellings of the same list. All writes are `runner-admin` settings changes.
 
 ## Browser sign-in relay (`api_runners_mints.py`)
-- canopy-web only relays: it never holds the PKCE verifier and is never the OAuth client. Starting supersedes any unfinished attempt (a stalled sign-in must not block later ones); a `box` sign-in is refused (409) for a runner on a credential set; an unknown `login_key` is 404.
+- canopy-web only relays: it never holds the PKCE verifier and is never the OAuth client. Starting supersedes any unfinished attempt (a stalled sign-in must not block later ones); a `box` sign-in is refused (409) for a runner on an account list; an unknown `login_key` is 404.
 - `mint/claim` is polled by the box and returns work only when the box owes it; reading a code consumes it (a spent code is never redelivered). `mint/code` (`runner-admin`) is 409 unless the runner is waiting for one, 422 if empty. `mint/url`, `mint/entry`, `mint/result` are 409 when no sign-in is in progress.
 - Google sign-in for an agent (`…/google-mint/…`): the box keeps the verifier and sends ciphertext only; a value sealed to someone who may not read the agent, or for another Google account than the agent's, is refused.
 - **Device-code sign-ins** (`POST …/sign-in-request`, `sign_in_requests.py`): the push goes only to the runner's owner and only for an AWS device-authorization host, because approving a device code grants access to whoever started it. `reason` is required. The first reported outcome wins.

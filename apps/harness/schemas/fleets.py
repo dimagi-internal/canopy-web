@@ -42,9 +42,9 @@ class RunnerFleetOut(Schema):
     drain_minutes: int = 30
     #: What stops any machine being replaced or removed; "" when nothing does.
     group_problem: str = ""
-    #: The credential set every member reads, and the vault its values are in
+    #: The account list every member reads, and the vault its values are in
     #: (made with the first member).
-    credential_set_id: uuid.UUID
+    account_list_id: uuid.UUID
     credential_vault_id: uuid.UUID | None = None
     has_ecdh_key: bool = False
     #: Its KMS RSA-4096 key beside the ECDH key, and that key's fingerprint (compare it with
@@ -77,9 +77,9 @@ class RunnerFleetIn(Schema):
     min_members: int = Field(1, ge=1, le=50)
     max_members: int = Field(4, ge=1, le=50)
     member_turns: int = Field(2, ge=1, le=32)
-    #: One of your credential sets for the members to read (other runners may read it
+    #: One of your account lists for the members to read (other runners may read it
     #: too, in this tree or another); omitted, the fleet gets a new one.
-    credential_set: uuid.UUID | None = None
+    account_list: uuid.UUID | None = None
 
 
 class RunnerFleetSizeIn(Schema):
@@ -243,7 +243,7 @@ class RunnerFleetTreeOut(Schema):
     held_since: dt.datetime | None = None
     held_until: dt.datetime | None = None
     held_reason: str = ""
-    credential_set_id: uuid.UUID | None = None
+    account_list_id: uuid.UUID | None = None
     credential_vault_id: uuid.UUID | None = None
     #: The page an admin of the tree's root approves it on.
     approve_url: str
@@ -277,10 +277,10 @@ class RunnerFleetTreeNameIn(Schema):
 
 
 class RunnerFleetTreeApproveIn(Schema):
-    """Optional: one of your credential sets for the tree's runners to read. Omitted,
+    """Optional: one of your account lists for the tree's runners to read. Omitted,
     they read the fleet's when you own the fleet, else a new set of yours."""
 
-    credential_set: uuid.UUID | None = None
+    account_list: uuid.UUID | None = None
 
 
 class RunnerFleetAgentOut(Schema):

@@ -105,12 +105,12 @@ def pair_runner(request: HttpRequest, payload: RunnerIn):
 
 def _list_admin_or_404(request: HttpRequest, runner_id: uuid.UUID) -> Runner:
     """`runner_admin_or_404`, for a route that changes the runner's credential list —
-    which, for a runner on a credential set, is every runner on the set: then only the
-    set's owner changes it, since administering one of its runners administers none of
+    which, for a runner on an account list, is every runner on the list: then only the
+    list's owner changes it, since administering one of its runners administers none of
     the others."""
     runner = runner_admin_or_404(request, runner_id)
-    if runner.credential_set_id and runner.credential_set.owner_id != request.user.pk:
-        raise HttpError(403, f"{runner.name} reads the shared list {runner.credential_set.name}; "
+    if runner.account_list_id and runner.account_list.owner_id != request.user.pk:
+        raise HttpError(403, f"{runner.name} reads the shared list {runner.account_list.name}; "
                              "only its owner changes it")
     return runner
 

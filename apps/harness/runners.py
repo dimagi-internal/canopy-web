@@ -61,18 +61,18 @@ VALUE_KINDS = (RunnerLogin.TOKEN, RunnerLogin.API_KEY)
 
 def list_owner(runner) -> dict:
     """Whose credential list `runner` reads, as filter/create kwargs: its credential
-    set's (every member of a fleet reads its fleet's, `RunnerAccountList`), else
+    list's (every member of a fleet reads its fleet's, `RunnerAccountList`), else
     its own."""
-    if runner.credential_set_id:
-        return {"credential_set_id": runner.credential_set_id}
+    if runner.account_list_id:
+        return {"account_list_id": runner.account_list_id}
     return {"runner": runner}
 
 
 def list_readers(runner) -> list:
-    """Every runner reading `runner`'s list: the live runners on its set, or itself."""
-    if not runner.credential_set_id:
+    """Every runner reading `runner`'s list: the live runners on its list, or itself."""
+    if not runner.account_list_id:
         return [runner]
-    return list(Runner.objects.filter(credential_set_id=runner.credential_set_id)
+    return list(Runner.objects.filter(account_list_id=runner.account_list_id)
                 .exclude(status=Runner.RETIRED))
 
 
@@ -82,16 +82,16 @@ def _entries(runner, kind: str | None = None):
 
 
 def _lock_list(runner) -> None:
-    """Serialize changes to `runner`'s list: its set's row, or its own."""
-    if runner.credential_set_id:
-        RunnerAccountList.objects.select_for_update().filter(pk=runner.credential_set_id).first()
+    """Serialize changes to `runner`'s list: its list's row, or its own."""
+    if runner.account_list_id:
+        RunnerAccountList.objects.select_for_update().filter(pk=runner.account_list_id).first()
     else:
         Runner.objects.select_for_update().filter(pk=runner.pk).first()
 
 
 def _touch(runner, by=None) -> None:
     """Move the bundle's stamp: a box that sees it move proves its credentials again.
-    Every runner reading the list sees it move: a set's change reaches each member."""
+    Every runner reading the list sees it move: a list's change reaches each member."""
     for r in list_readers(runner):
         cred, _ = RunnerCredential.objects.get_or_create(runner=r)
         if by is not None:
@@ -153,7 +153,7 @@ def add_runner_credential(runner, *, kind: str, name: str = "", by=None, key: st
     return entry
 
 
-SET_LOGIN_REFUSAL = ("this runner reads a credential set, which holds tokens and API keys only: "
+SET_LOGIN_REFUSAL = ("this runner reads an account list, which holds tokens and API keys only: "
                      "a full login's refresh token rotates, so it cannot be shared")
 
 #: An entry key: what `add_runner_credential` makes, and all a box may name.
@@ -289,7 +289,7 @@ def vault_values_written(vault, names) -> None:
 
 
 def _forget_vault_secrets(runner, names: list[str]) -> None:
-    """Delete these secrets from every vault serving `runner` (every vault of its set),
+    """Delete these secrets from every vault serving `runner` (every vault of its list),
     unless another runner that vault serves still lists one (a shared vault keeps what
     anyone uses)."""
     if not names:
@@ -298,11 +298,11 @@ def _forget_vault_secrets(runner, names: list[str]) -> None:
     from apps.agents.models import VaultSecret  # noqa: PLC0415 — with the module above
 
     mine = list_owner(runner)
-    # A set's entry has a value in each tree's vault, not only this runner's.
-    vaults = (list(runner.credential_set.vaults.all()) if runner.credential_set_id
+    # A list's entry has a value in each tree's vault, not only this runner's.
+    vaults = (list(runner.account_list.vaults.all()) if runner.account_list_id
               else workspace_vaults.runner_vaults(runner))
     for v in vaults:
-        # Any OTHER list a runner the vault serves reads (the runners on one set
+        # Any OTHER list a runner the vault serves reads (the runners on one list
         # read one list, so they are not "others" to each other).
         others: set[str] = set()
         for r in workspace_vaults.serving_runners(v):
@@ -322,15 +322,15 @@ def entries_by_secret(runners) -> dict[str, list[dict]]:
         if tuple(owner.items()) in seen:
             continue
         seen.add(tuple(owner.items()))
-        rows = list(_entries(runner).select_related("credential_set"))
+        rows = list(_entries(runner).select_related("account_list"))
         for i, e in enumerate(rows, start=1):
             if e.kind not in VALUE_KINDS or not e.vault_secret_name:
                 continue
-            on_set = e.credential_set_id is not None
+            on_set = e.account_list_id is not None
             out.setdefault(e.vault_secret_name, []).append({
                 "name": e.name, "kind": e.kind, "cli": e.cli, "position": i,
-                "list_name": e.credential_set.name if on_set else runner.name,
-                "credential_set": on_set, "runner": str(runner.pk), "runner_workspace": runner.workspace_id})
+                "list_name": e.account_list.name if on_set else runner.name,
+                "account_list": on_set, "runner": str(runner.pk), "runner_workspace": runner.workspace_id})
     return out
 
 
@@ -349,7 +349,7 @@ def _held(entry, held: set[str]) -> bool:
 
 def runner_credential_status(runner, user=None) -> dict:
     """Masked view — which credentials are held, never their values. Names are
-    not secrets, so they ride along. `user` is who asks: their set's vaults say
+    not secrets, so they ride along. `user` is who asks: their list's vaults say
     whether they could copy a value between trees (`account_lists.your_access`)."""
     from apps.agents.credentials import workspace_vaults  # noqa: PLC0415 — cycle: it imports this module
 
@@ -369,8 +369,8 @@ def runner_credential_status(runner, user=None) -> dict:
                          "vault_secret": e.vault_secret_name,
                          "reported_at": e.reported_at} for e in entries],
         "vaults": [{"vault_id": str(v.pk), "name": v.name, "kv": v.kv} for v in vaults],
-        "credential_set": (account_lists.summary(runner.credential_set, user)
-                           if runner.credential_set_id else None),
+        "account_list": (account_lists.summary(runner.account_list, user)
+                           if runner.account_list_id else None),
         "logins": [{"key": e.key, "account": e.account, "signed_in": e.signed_in, "cli": e.cli,
                     "reported_at": e.reported_at} for e in entries if e.kind == RunnerLogin.LOGIN],
         "has_claude_token": _held(slots["claude_token"], held),
@@ -427,7 +427,7 @@ def recheck_credentials(runner, *, by=None) -> dict:
     list's stamp. A box that sees the stamp move with the same values forgets what
     every credential proved and asks each again (`cloud_runner._reprobe`), within
     one re-read (`CLOUD_RECHECK_WITHIN_SECONDS`), and then lifts its own pause if
-    one answers. On a credential set the stamp moves for every runner reading it
+    one answers. On an account list the stamp moves for every runner reading it
     (`_touch`): N runners on one token share one cap, so all of them ask.
 
     A LAPTOP has one login and no probe for a cap: it parks itself until the reset
@@ -460,10 +460,10 @@ def add_runner_login(runner, *, by=None):
     abandoned leaves a row saying "not signed in", with Sign in and Remove next
     to it, instead of a login that silently never appeared.
 
-    Refused for a runner on a credential set (a fleet member): a login's refresh
+    Refused for a runner on an account list (a fleet member): a login's refresh
     token rotates, so it cannot be shared, and it would be state on one box.
     """
-    if runner.credential_set_id:
+    if runner.account_list_id:
         raise CredentialRefused(SET_LOGIN_REFUSAL)
 
     with transaction.atomic():
@@ -500,8 +500,8 @@ def report_runner_logins(runner, reports: list[dict], *, adopt_default: bool = F
     list has never held — one signed in before there was a list, or by hand on
     the box. It goes FIRST, where that login always was.
     """
-    if runner.credential_set_id:
-        # A member reads its set's tokens and keys; a login found on its disk is
+    if runner.account_list_id:
+        # A member reads its list's tokens and keys; a login found on its disk is
         # not one of them, and is never adopted onto the shared list.
         return
     now = timezone.now()

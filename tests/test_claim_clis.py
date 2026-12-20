@@ -236,9 +236,9 @@ def test_a_fleet_member_signed_in_to_codex_is_still_wakeable():
     from apps.harness.models import RunnerAccountList, RunnerFleet
 
     agent, session, runner = _ctx(report={"codex": CONFINING, "claude-code": {"signed_in": False}})
-    cset = RunnerAccountList.objects.create(name="s", workspace=agent.workspace, owner=runner.owner)
+    alist = RunnerAccountList.objects.create(name="s", workspace=agent.workspace, owner=runner.owner)
     fleet = RunnerFleet.objects.create(name="f", workspace=agent.workspace, owner=runner.owner,
-                                       credential_set=cset,
+                                       account_list=alist,
                                        role_arn="arn:x", role_jkt="j", region="us-east-1",
                                        group_name="g", status=RunnerFleet.ACTIVE)
     Runner.objects.filter(pk=runner.pk).update(fleet=fleet, ready=False, ready_note=SIGNED_OUT_NOTE,

@@ -6,7 +6,7 @@ subject: [runner-routing.md](runner-routing.md) (the ordered runner lists and ru
 the CLI, the claim, turn mode), [runner-flags-and-schedules.md](runner-flags-and-schedules.md)
 (host-required runner flags, scheduled turns), [runner-credentials.md](runner-credentials.md) (the
 identity and credentials a turn is handed, keyless sign-in, the runner software) and
-[runner-fleets.md](runner-fleets.md) (fleets, credential sets, readiness). Who may *edit* each of these is in
+[runner-fleets.md](runner-fleets.md) (fleets, account lists, readiness). Who may *edit* each of these is in
 [`access.md`](access.md) (→ "Runner roles", "Turn mode"); the routes are in
 [`api-runners.md`](api-runners.md), [`api-turns-and-routing.md`](api-turns-and-routing.md) and [`api-agents.md`](api-agents.md).
 

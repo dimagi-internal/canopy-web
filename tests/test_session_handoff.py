@@ -281,7 +281,7 @@ def test_the_person_reads_one_line_and_the_agent_answers_in_one(ctx):
 
     creds = RunnerAccountList.objects.create(name="s", workspace=ctx.ws, owner=ctx.user)
     fleet = RunnerFleet.objects.create(name="dimagi-fleet-1", workspace=ctx.ws, owner=ctx.user,
-                                       region="us-east-1", group_name="g", credential_set=creds,
+                                       region="us-east-1", group_name="g", account_list=creds,
                                        status=RunnerFleet.ACTIVE)
     Runner.objects.filter(pk=ctx.source.pk).update(fleet=fleet, instance_id="i-045459acadd351330",
                                                     name="dimagi-fleet-1-045459acadd351330")

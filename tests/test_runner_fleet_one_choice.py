@@ -55,7 +55,7 @@ def _member(fleet, instance, *, power=Runner.POWER_ON, online=True):
     now = timezone.now()
     return Runner.objects.create(
         name=fleets.member_name(fleet, instance), kind=Runner.CLOUD, owner=fleet.owner,
-        workspace=fleet.workspace, fleet=fleet, instance_id=instance, credential_set=fleet.credential_set,
+        workspace=fleet.workspace, fleet=fleet, instance_id=instance, account_list=fleet.account_list,
         power=power, power_changed_at=now - dt.timedelta(hours=2),
         status=Runner.ONLINE if online else Runner.DISCONNECTED,
         last_heartbeat_at=now if online else now - dt.timedelta(hours=1),

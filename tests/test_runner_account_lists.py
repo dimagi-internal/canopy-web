@@ -1,8 +1,8 @@
-"""A credential set is one list that runners in several workspace trees read, with a
+"""An account list is one list that runners in several workspace trees read, with a
 vault PER TREE for its values (`apps/harness/account_lists.py`).
 
 The list (names, kinds, order) is shared; the values are not: a vault never serves two
-isolation boundaries, so a runner in another tree reads the set's entries and its own
+isolation boundaries, so a runner in another tree reads the list's entries and its own
 tree's vault, and an entry with no value there is one it skips until someone seals it.
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 
 pytestmark = [pytest.mark.django_db]
 
-SETS = "/api/harness/runner-credential-sets/"
+SETS = "/api/harness/runner-account-lists/"
 ZK = "zk1:" + "A" * 60   # shape-valid ciphertext; canopy-web never opens it
 
 
@@ -56,9 +56,9 @@ def _share(fleet, runner, name="jj credentials"):
     return RunnerAccountList.objects.get(pk=res.json()["id"])
 
 
-def _choose(fleet, runner, cset):
+def _choose(fleet, runner, alist):
     return fleet["client"].put(f"{SETS}runners/{runner.pk}",
-                               data={"credential_set": str(cset.pk) if cset else None},
+                               data={"account_list": str(alist.pk) if alist else None},
                                content_type="application/json")
 
 
@@ -71,16 +71,16 @@ def _status(fleet, runner) -> dict:
 def test_sharing_a_list_moves_its_entries_and_vault_and_changes_nothing_it_reads(fleet):
     box = fleet["runner"]
     vault = _with_token(box)
-    cset = _share(fleet, box)
+    alist = _share(fleet, box)
     box.refresh_from_db()
-    assert box.credential_set_id == cset.pk
-    assert list(cset.entries.values_list("key", flat=True)) == ["aaaa0001"]
+    assert box.account_list_id == alist.pk
+    assert list(alist.entries.values_list("key", flat=True)) == ["aaaa0001"]
     assert not RunnerLogin.objects.filter(runner=box).exists()
-    assert list(cset.vaults.all()) == [vault]
+    assert list(alist.vaults.all()) == [vault]
     status = _status(fleet, box)
     assert [(e["key"], e["has_value"]) for e in status["credentials"]] == [("aaaa0001", True)]
-    assert status["credential_set"]["name"] == "jj credentials"
-    assert [r["name"] for r in status["credential_set"]["runners"]] == ["ec2-box"]
+    assert status["account_list"]["name"] == "jj credentials"
+    assert [r["name"] for r in status["account_list"]["runners"]] == ["ec2-box"]
 
 
 def test_a_list_holding_a_full_login_is_not_shared(fleet):
@@ -95,20 +95,20 @@ def test_a_list_holding_a_full_login_is_not_shared(fleet):
 
 def test_a_runner_in_the_same_tree_reads_the_same_vault(fleet):
     vault = _with_token(fleet["runner"])
-    cset = _share(fleet, fleet["runner"])
+    alist = _share(fleet, fleet["runner"])
     second = _runner(fleet, name="ec2-box-2")
-    assert _choose(fleet, second, cset).status_code == 200
+    assert _choose(fleet, second, alist).status_code == 200
     assert workspace_vaults.runner_vaults(second) == [vault]
     assert [e["has_value"] for e in _status(fleet, second)["credentials"]] == [True]
 
 
 def test_a_runner_in_another_tree_gets_that_trees_own_vault(fleet):
     dimagi_vault = _with_token(fleet["runner"])
-    cset = _share(fleet, fleet["runner"])
+    alist = _share(fleet, fleet["runner"])
     marsh = _runner(fleet, name="cloud-ec2-2-marsh", ws=_family(fleet),
                     capabilities={"serves": {"kind": "tree", "root": "marsh"}})
 
-    res = _choose(fleet, marsh, cset)
+    res = _choose(fleet, marsh, alist)
     assert res.status_code == 200, res.content
     body = res.json()
     # The same list…
@@ -119,8 +119,8 @@ def test_a_runner_in_another_tree_gets_that_trees_own_vault(fleet):
     assert marsh_vault.name == "jj credentials"
     assert [e["has_value"] for e in body["credentials"]] == [False]
     assert marsh.pk not in {r.pk for r in workspace_vaults.serving_runners(dimagi_vault)}
-    assert set(cset.vaults.all()) == {dimagi_vault, marsh_vault}
-    by_root = {v["root"]: v for v in body["credential_set"]["vaults"]}
+    assert set(alist.vaults.all()) == {dimagi_vault, marsh_vault}
+    by_root = {v["root"]: v for v in body["account_list"]["vaults"]}
     assert by_root["connect"]["missing"] == [] and by_root["marsh"]["missing"] == ["claude-token:aaaa0001"]
 
     # Its own tree's value, sealed there (by its box after a sign-in, or a browser), is its alone.
@@ -134,19 +134,19 @@ def test_a_runner_in_another_tree_gets_that_trees_own_vault(fleet):
     # A second runner of that tree joins the tree's vault, not a third one.
     marsh2 = _runner(fleet, name="cloud-ec2-3-marsh", ws=marsh.workspace,
                      capabilities={"serves": {"kind": "tree", "root": "marsh"}})
-    assert _choose(fleet, marsh2, cset).status_code == 200
+    assert _choose(fleet, marsh2, alist).status_code == 200
     assert workspace_vaults.runner_vaults(marsh2) == [marsh_vault]
-    assert cset.vaults.count() == 2
+    assert alist.vaults.count() == 2
 
 
 def test_an_entry_removed_from_the_set_leaves_every_trees_vault(fleet):
     dimagi_vault = _with_token(fleet["runner"])
-    cset = _share(fleet, fleet["runner"])
+    alist = _share(fleet, fleet["runner"])
     marsh = _runner(fleet, name="cloud-ec2-2-marsh", ws=_family(fleet))
-    _choose(fleet, marsh, cset)
+    _choose(fleet, marsh, alist)
     [marsh_vault] = workspace_vaults.runner_vaults(marsh)
     VaultSecret.objects.create(vault=marsh_vault, name="claude-token:aaaa0001", value_zk="zk1:m", kv=1)
-    RunnerLogin.objects.create(credential_set=cset, kind=RunnerLogin.API_KEY, key="bbbb0002", position=1)
+    RunnerLogin.objects.create(account_list=alist, kind=RunnerLogin.API_KEY, key="bbbb0002", position=1)
     for v in (dimagi_vault, marsh_vault):
         VaultSecret.objects.create(vault=v, name="anthropic-api-key:bbbb0002", value_zk="zk1:k", kv=1)
 
@@ -159,23 +159,23 @@ def test_an_entry_removed_from_the_set_leaves_every_trees_vault(fleet):
 
 def test_a_tree_vault_serves_only_one_isolation_boundary(fleet):
     _with_token(fleet["runner"])
-    cset = _share(fleet, fleet["runner"])
+    alist = _share(fleet, fleet["runner"])
     # Same tree, but one agent's runner: it may not share the tree's vault.
     eva_runner = _runner(fleet, name="ec2-box-eva", capabilities={"serves": {"kind": "agent", "slug": "eva"}})
-    res = _choose(fleet, eva_runner, cset)
+    res = _choose(fleet, eva_runner, alist)
     assert res.status_code == 422 and res.json()["error"] == "vault_crosses_isolation"
     eva_runner.refresh_from_db()
-    assert eva_runner.credential_set_id is None and not VaultAttachment.objects.filter(runner=eva_runner).exists()
+    assert eva_runner.account_list_id is None and not VaultAttachment.objects.filter(runner=eva_runner).exists()
 
 
 # ── what a join refuses ───────────────────────────────────────────────────────
 
 def test_a_runner_with_credentials_of_its_own_does_not_join(fleet):
     _with_token(fleet["runner"])
-    cset = _share(fleet, fleet["runner"])
+    alist = _share(fleet, fleet["runner"])
     other = _runner(fleet, name="ec2-box-2")
     RunnerLogin.objects.create(runner=other, kind=RunnerLogin.API_KEY, key="cccc0003", position=0)
-    res = _choose(fleet, other, cset)
+    res = _choose(fleet, other, alist)
     assert res.status_code == 409 and "of its own" in res.json()["detail"]
 
 
@@ -185,7 +185,7 @@ def test_someone_elses_set_is_not_found(fleet):
     theirs = RunnerAccountList.objects.create(name="sam's", workspace=fleet["ws"], owner=sam)
     assert _choose(fleet, fleet["runner"], theirs).status_code == 404
     assert fleet["client"].get(SETS).json() == []
-    with pytest.raises(account_lists.SetRefused):
+    with pytest.raises(account_lists.AccountListError):
         account_lists.join(fleet["runner"], theirs, by=fleet["user"])
 
 
@@ -195,21 +195,21 @@ def test_only_the_runners_owner_puts_it_on_a_set(fleet):
     harness_runners.grant_runner_admin(fleet["runner"], fleet["user"])
     samsbox = _runner(fleet, name="sams-box", owner=sam)
     harness_runners.grant_runner_admin(samsbox, fleet["user"])
-    cset = RunnerAccountList.objects.create(name="jj", workspace=fleet["ws"], owner=fleet["user"])
-    assert _choose(fleet, samsbox, cset).status_code == 403
+    alist = RunnerAccountList.objects.create(name="jj", workspace=fleet["ws"], owner=fleet["user"])
+    assert _choose(fleet, samsbox, alist).status_code == 403
 
 
 # ── leaving ───────────────────────────────────────────────────────────────────
 
 def test_leaving_a_set_stops_its_vault_serving_the_runner(fleet):
     vault = _with_token(fleet["runner"])
-    cset = _share(fleet, fleet["runner"])
+    alist = _share(fleet, fleet["runner"])
     second = _runner(fleet, name="ec2-box-2")
-    _choose(fleet, second, cset)
+    _choose(fleet, second, alist)
     res = _choose(fleet, second, None)
     assert res.status_code == 200, res.content
     second.refresh_from_db()
-    assert second.credential_set_id is None and res.json()["credentials"] == []
+    assert second.account_list_id is None and res.json()["credentials"] == []
     assert workspace_vaults.runner_vaults(second) == []
     assert {r.pk for r in workspace_vaults.serving_runners(vault)} == {fleet["runner"].pk}
 
@@ -218,19 +218,19 @@ def test_leaving_a_set_stops_its_vault_serving_the_runner(fleet):
 
 def test_a_fleet_can_read_an_existing_set(fleet):
     _with_token(fleet["runner"])
-    cset = _share(fleet, fleet["runner"])
+    alist = _share(fleet, fleet["runner"])
     invitation = fleets.create(
         user=fleet["user"], name="dimagi", workspace="connect",
         role_arn="arn:aws:iam::123456789012:role/canopy-fleet-dimagi", ecdh_public_jwk=None,
         region="us-east-1", group_name="canopy-fleet-dimagi", min_members=1, max_members=2,
-        member_turns=2, credential_set=cset)
-    assert invitation.fleet.credential_set_id == cset.pk
+        member_turns=2, account_list=alist)
+    assert invitation.fleet.account_list_id == alist.pk
     sam = get_user_model().objects.create_user(username="sam", email="sam@dimagi.com")
     with pytest.raises(fleets.FleetRefused):
         fleets.create(user=sam, name="sams", workspace="connect",
                       role_arn="arn:aws:iam::123456789012:role/canopy-fleet-sams", ecdh_public_jwk=None,
                       region="us-east-1", group_name="canopy-fleet-sams", min_members=1, max_members=2,
-                      member_turns=2, credential_set=cset)
+                      member_turns=2, account_list=alist)
 
 
 def test_only_the_sets_owner_changes_a_shared_list(fleet):
@@ -242,7 +242,7 @@ def test_only_the_sets_owner_changes_a_shared_list(fleet):
     client = Client()
     client.force_login(sam)
     grant_step_up(client)
-    # An administrator of one runner on the set reads its list, but changes no one else's.
+    # An administrator of one runner on the list reads its list, but changes no one else's.
     assert client.get(f"/api/harness/runners/{fleet['runner'].pk}/credential/status").status_code == 200
     res = client.delete(f"/api/harness/runners/{fleet['runner'].pk}/credentials/aaaa0001")
     assert res.status_code == 403 and "only its owner" in res.json()["detail"]
@@ -250,12 +250,12 @@ def test_only_the_sets_owner_changes_a_shared_list(fleet):
                        data={"kind": "api_key"}, content_type="application/json").status_code == 403
 
 
-# ── what a set shows: its list, and the runners it could be given to ─────────
+# ── what a shared list shows: its list, and the runners it could be given to ─────────
 
 def test_a_set_names_its_entries_and_the_runners_you_could_add(fleet):
     box = fleet["runner"]
     _with_token(box)
-    cset = _share(fleet, box)
+    alist = _share(fleet, box)
     free = _runner(fleet, name="free-box", ws=_family(fleet))
     busy = _runner(fleet, name="busy-box")
     RunnerLogin.objects.create(runner=busy, kind=RunnerLogin.TOKEN, key="bbbb0001", position=0)
@@ -268,28 +268,28 @@ def test_a_set_names_its_entries_and_the_runners_you_could_add(fleet):
     assert by_name["free-box"]["refusal"] is None and by_name["free-box"]["new_tree"] is True
     assert by_name["busy-box"]["refusal"].startswith("has accounts of its own")
 
-    assert _choose(fleet, free, cset).status_code == 200
+    assert _choose(fleet, free, alist).status_code == 200
     again = {c["name"] for c in fleet["client"].get(SETS).json()[0]["candidates"]}
     assert "free-box" not in again
 
 
 # ── copying a value from one tree's vault into another's ──────────────────────
 # The browser opens the value with the person's own copy of the source vault's key and
-# seals it for the target's; canopy-web sees ciphertext only. The set says, per vault,
+# seals it for the target's; canopy-web sees ciphertext only. The list says, per vault,
 # whether the asker could do each half by hand, and the vault routes still check both.
 
 def _two_trees(fleet):
-    """A set whose dimagi-tree vault holds the token's value and whose marsh-tree vault
+    """A shared list whose dimagi-tree vault holds the token's value and whose marsh-tree vault
     does not, both keyed (kv 1)."""
     dimagi_vault = _with_token(fleet["runner"])
-    cset = _share(fleet, fleet["runner"])
+    alist = _share(fleet, fleet["runner"])
     marsh = _runner(fleet, name="cloud-ec2-2-marsh", ws=_family(fleet),
                     capabilities={"serves": {"kind": "tree", "root": "marsh"}})
-    assert _choose(fleet, marsh, cset).status_code == 200
+    assert _choose(fleet, marsh, alist).status_code == 200
     [marsh_vault] = workspace_vaults.runner_vaults(marsh)
     Vault.objects.filter(pk=marsh_vault.pk).update(kv=1)
     marsh_vault.refresh_from_db()
-    return cset, marsh, dimagi_vault, marsh_vault
+    return alist, marsh, dimagi_vault, marsh_vault
 
 
 def _copy_for(user, *vaults):
@@ -298,11 +298,11 @@ def _copy_for(user, *vaults):
 
 
 def _access(body) -> dict:
-    return {v["root"]: (v["can_read"], v["can_write"]) for v in body["credential_set"]["vaults"]}
+    return {v["root"]: (v["can_read"], v["can_write"]) for v in body["account_list"]["vaults"]}
 
 
 def test_a_set_says_where_you_could_open_and_seal_its_values(fleet):
-    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    alist, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
     # You manage both vaults, but hold a copy of neither key: a browser could do neither half.
     assert _access(_status(fleet, marsh)) == {"connect": (False, False), "marsh": (False, False)}
 
@@ -312,9 +312,9 @@ def test_a_set_says_where_you_could_open_and_seal_its_values(fleet):
     _copy_for(fleet["user"], marsh_vault)
     body = _status(fleet, marsh)
     assert _access(body) == {"connect": (True, True), "marsh": (True, True)}
-    by_root = {v["root"]: v for v in body["credential_set"]["vaults"]}
+    by_root = {v["root"]: v for v in body["account_list"]["vaults"]}
     assert by_root["marsh"]["missing"] == ["claude-token:aaaa0001"] and by_root["connect"]["missing"] == []
-    # The list of your sets says the same.
+    # The list of your lists says the same.
     assert {v["root"]: v["can_read"] for v in fleet["client"].get(SETS).json()[0]["vaults"]} == \
         {"connect": True, "marsh": True}
 
@@ -324,7 +324,7 @@ def test_a_set_says_where_you_could_open_and_seal_its_values(fleet):
 
 
 def test_holding_a_copy_is_not_enough_without_managing_the_vault(fleet):
-    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    alist, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
     sam = get_user_model().objects.create_user(username="sam", email="sam@dimagi.com")
     for ws in (fleet["ws"], marsh.workspace):
         WorkspaceMembership.objects.create(workspace=ws, user=sam, role=WorkspaceMembership.EDITOR)
@@ -338,7 +338,7 @@ def test_holding_a_copy_is_not_enough_without_managing_the_vault(fleet):
 
 
 def test_the_vault_routes_still_check_both_halves_of_a_copy(fleet):
-    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    alist, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
     sam = get_user_model().objects.create_user(username="sam", email="sam@dimagi.com")
     for ws in (fleet["ws"], marsh.workspace):
         WorkspaceMembership.objects.create(workspace=ws, user=sam, role=WorkspaceMembership.EDITOR)
@@ -364,7 +364,7 @@ def test_the_vault_routes_still_check_both_halves_of_a_copy(fleet):
 
 
 def test_sealing_from_a_browser_still_needs_a_passkey_step_up(fleet):
-    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    alist, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
     client = Client()
     client.force_login(fleet["user"])  # no step-up
     res = client.put(f"/api/vaults/{marsh_vault.pk}/zk/values",
@@ -375,14 +375,14 @@ def test_sealing_from_a_browser_still_needs_a_passkey_step_up(fleet):
 
 
 def _stale(fleet, runner) -> dict:
-    return {v["root"]: v["stale"] for v in _status(fleet, runner)["credential_set"]["vaults"]}
+    return {v["root"]: v["stale"] for v in _status(fleet, runner)["account_list"]["vaults"]}
 
 
 def test_a_token_replaced_in_one_tree_shows_the_other_trees_copy_is_old(fleet):
     """The bug that left a marshellis fleet on a capped token: dimagi's value was replaced,
     marshellis kept the old one, and nothing said so. A copy keeps its source's "set at",
     so copying never makes the SOURCE look old in turn."""
-    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    alist, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
     name = "claude-token:aaaa0001"
 
     def put(vault, **extra):
@@ -406,7 +406,7 @@ def test_a_token_replaced_in_one_tree_shows_the_other_trees_copy_is_old(fleet):
 
 
 def test_a_copy_names_a_source_you_manage_that_holds_the_value(fleet):
-    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    alist, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
     seal = {"kv": 1, "values": [{"name": "claude-token:other", "value_zk": ZK}],
             "copied_from": str(dimagi_vault.pk)}
     res = fleet["client"].put(f"/api/vaults/{marsh_vault.pk}/zk/values", data=seal,
@@ -424,7 +424,7 @@ def test_a_copy_names_a_source_you_manage_that_holds_the_value(fleet):
     assert res.status_code in (403, 404)
 
 
-# ── naming: the vault says whose each value is, and takes the set's name ──────
+# ── naming: the vault says whose each value is, and takes the list's name ──────
 
 def test_a_runners_own_vault_takes_the_sets_name_once_the_set_reads_it(fleet):
     vault = _with_token(fleet["runner"])
@@ -449,8 +449,8 @@ def test_a_vault_secret_names_the_entry_it_is_the_value_of(fleet):
     second = _runner(fleet, name="ec2-box-2")
     assert _choose(fleet, second, account_lists.RunnerAccountList.objects.get()).status_code == 200
     rows = {r["name"]: r for r in fleet["client"].get(f"/api/vaults/{vault.pk}").json()["secret_rows"]}
-    # One entry, though two runners on the set read it.
+    # One entry, though two runners on the list read it.
     assert rows["claude-token:3374cda1"]["used_by"] == [{
         "name": "ace", "kind": "token", "cli": "claude-code", "position": 1, "list_name": "dimagi credentials",
-        "credential_set": True, "runner": str(fleet["runner"].pk), "runner_workspace": fleet["ws"].slug}]
+        "account_list": True, "runner": str(fleet["runner"].pk), "runner_workspace": fleet["ws"].slug}]
     assert rows["by-hand"]["used_by"] == []

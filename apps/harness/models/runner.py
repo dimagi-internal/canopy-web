@@ -189,9 +189,9 @@ class Runner(models.Model):
                                    related_name="members")
     #: The one credential list this runner reads instead of its own
     #: (`RunnerAccountList`): every member of a fleet reads its fleet's, and any
-    #: other cloud runner of the set's owner may join one (`account_lists.join`).
-    credential_set = models.ForeignKey("RunnerAccountList", on_delete=models.SET_NULL,
-                                       null=True, blank=True, related_name="runners")
+    #: other cloud runner of the list's owner may join one (`account_lists.join`).
+    account_list = models.ForeignKey("RunnerAccountList", on_delete=models.SET_NULL,
+                                     null=True, blank=True, related_name="runners")
     # Where the fleet scaler has a member, not whether it heartbeats: `live_status`
     # still answers that. ON (in service), STOPPED (a spare in the group's warm
     # pool, or a machine being deleted), WAKING (coming into service). One being

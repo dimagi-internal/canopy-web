@@ -28,7 +28,7 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 
 const fleet = (over: Partial<RunnerFleetOut> = {}) => ({
   id: 'f1', name: 'dimagi', workspace: 'dimagi', status: 'active', role_arn: '', region: '', group_name: '', min_members: 1,
-  max_members: 4, member_turns: 8, rotate_after_hours: null, drain_minutes: 30, group_problem: '', credential_set_id: 'c',
+  max_members: 4, member_turns: 8, rotate_after_hours: null, drain_minutes: 30, group_problem: '', account_list_id: 'c',
   members: [], trees: [], ...over,
 }) as RunnerFleetOut
 

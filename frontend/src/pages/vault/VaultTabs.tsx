@@ -362,7 +362,7 @@ export function machineCount(v: WorkspaceVaultOut): number {
 export function usedByNote(uses: readonly VaultSecretUseOut[]): VaultEntry['note'] {
   if (!uses.length) return undefined
   const text = uses.map((u) => {
-    const what = `${u.kind === 'api_key' ? 'API key' : 'token'} ${u.position} in ${u.credential_set ? `the shared account list ${u.list_name}` : u.list_name}`
+    const what = `${u.kind === 'api_key' ? 'API key' : 'token'} ${u.position} in ${u.account_list ? `the shared account list ${u.list_name}` : u.list_name}`
     return u.name ? `${u.name} · ${what}` : `unnamed ${what}`
   }).join('; ')
   const first = uses[0]

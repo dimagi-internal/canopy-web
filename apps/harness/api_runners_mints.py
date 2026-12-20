@@ -65,7 +65,7 @@ def start_runner_mint(request: HttpRequest, runner_id: uuid.UUID,
     slot = payload.slot if payload else "box"
     login_key = (payload.login_key if payload else "") if slot in ("box", "token") else ""
     kind = "login" if slot == "box" else "token"
-    if slot == "box" and runner.credential_set_id:
+    if slot == "box" and runner.account_list_id:
         raise HttpError(409, harness_runners.SET_LOGIN_REFUSAL)
     if login_key and not harness_runners._entries(runner).filter(key=login_key, kind=kind).exists():
         raise HttpError(404, f"no such {kind} on this runner")

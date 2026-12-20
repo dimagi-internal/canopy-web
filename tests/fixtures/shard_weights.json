@@ -751,7 +751,7 @@
 "tests/test_runner_code_paths.py": 0.0,
 "tests/test_runner_credential.py": 0.8,
 "tests/test_runner_credential_recheck.py": 0.3,
-"tests/test_runner_credential_sets.py": 3.6,
+"tests/test_runner_account_lists.py": 3.6,
 "tests/test_runner_device_key_requests.py": 0.4,
 "tests/test_runner_drills.py": 1.1,
 "tests/test_runner_egress_api.py": 0.5,

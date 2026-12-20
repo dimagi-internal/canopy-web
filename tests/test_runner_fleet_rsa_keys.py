@@ -201,7 +201,7 @@ def test_a_new_rsa_key_replaces_the_old_and_drops_the_copies_to_it(org, sts, aws
     fleet = _approved(org, rsa_public_jwk=rsa_keys[0])
     aws.add(I1)
     key = _join(sts, I1)
-    vault = fleet.credential_set.vaults.get()
+    vault = fleet.account_list.vaults.get()
     type(vault).objects.filter(pk=vault.pk).update(kv=1)
     VaultKeyWrap.objects.create(vault=vault, kv=1, kind=VaultKeyWrap.DEVICE, device_key=key,
                                 wrap={"alg": "rsa-oaep-4096", "kid": _kid(rsa_keys[0]), "wk": "x"})
@@ -288,7 +288,7 @@ def test_an_rsa_copy_goes_only_to_a_member_that_can_open_it(org, sts, aws, rsa_k
     fleet = _approved(org)
     aws.add(I1)
     _join(sts, I1)
-    vault = fleet.credential_set.vaults.get()
+    vault = fleet.account_list.vaults.get()
     type(vault).objects.filter(pk=vault.pk).update(kv=1)
     rsa_copy = {"alg": "rsa-oaep-4096", "kid": _kid(rsa_keys[0]), "wk": "x"}
     RunnerFleet.objects.filter(pk=fleet.pk).update(vault_wraps={str(vault.pk): {"kv": 1, "wrap": rsa_copy}})

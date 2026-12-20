@@ -14211,7 +14211,7 @@ export interface paths {
         /**
          * Approve a runner fleet serving your workspace tree (browser session + passkey step-up)
          * @description Let the fleet's members each run a runner for this workspace tree: yours, in this
-         *     workspace, reading `credential_set` (one of yours; omitted, the fleet's when you
+         *     workspace, reading `account_list` (one of yours; omitted, the fleet's when you
          *     own it, else a new one). The machines are the fleet owner's: they hold root on
          *     every member, as on any machine of several runners. Only a person who may run
          *     work in this tree; approving twice is a no-op.
@@ -14300,7 +14300,7 @@ export interface paths {
         };
         /**
          * A runner fleet and its members
-         * @description The fleet, its bounds, its credential set and its live members.
+         * @description The fleet, its bounds, its account list and its live members.
          */
         readonly get: operations["get_runner_fleet"];
         readonly put?: never;
@@ -14635,7 +14635,7 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
-    readonly "/api/harness/runner-credential-sets/": {
+    readonly "/api/harness/runner-account-lists/": {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
@@ -14643,29 +14643,29 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * Your runner credential sets
-         * @description Every credential set you own: the runners reading it, and the vault each
+         * Your runner account lists
+         * @description Every account list you own: the runners reading it, and the vault each
          *     workspace tree's runners read its values from, with the entries that vault has no
          *     value for yet.
          */
-        readonly get: operations["list_runner_credential_sets"];
+        readonly get: operations["list_runner_account_lists"];
         readonly put?: never;
         /**
-         * Share a runner's credential list as a set other runners can read
-         * @description The runner's own tokens and API keys become a set named `name`, in the same
-         *     order, and its vault the set's vault for its workspace tree — nothing it reads
+         * Share a runner's credential list as a shared list other runners can read
+         * @description The runner's own tokens and API keys become a shared list named `name`, in the same
+         *     order, and its vault the list's vault for its workspace tree — nothing it reads
          *     changes. Your other cloud runners then read the same list (`PUT …/runners/{id}`);
          *     one in another workspace tree gets that tree's own vault, whose values someone
          *     seals there. 409 while the list holds a full login, which cannot be shared.
          */
-        readonly post: operations["create_runner_credential_set"];
+        readonly post: operations["create_runner_account_list"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
         readonly trace?: never;
     };
-    readonly "/api/harness/runner-credential-sets/runners/{runner_id}": {
+    readonly "/api/harness/runner-account-lists/runners/{runner_id}": {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
@@ -14674,16 +14674,16 @@ export interface paths {
         };
         readonly get?: never;
         /**
-         * Choose which credential set a runner reads
-         * @description `credential_set`: one of your sets — the runner reads its list, and its values
-         *     from the set's vault for the runner's workspace tree (made now if it is the set's
+         * Choose which account list a runner reads
+         * @description `account_list`: one of your lists — the runner reads its list, and its values
+         *     from the list's vault for the runner's workspace tree (made now if it is the list's
          *     first runner there: make its key and seal the values on this runner's Credentials
-         *     tab). `null`: the runner reads its own list again, and the set's vault stops
+         *     tab). `null`: the runner reads its own list again, and the list's vault stops
          *     serving it. 409 for a fleet member, or a runner with credentials of its own;
          *     422 `vault_crosses_isolation` when the tree's vault serves runners of another
          *     isolation boundary.
          */
-        readonly put: operations["set_runner_credential_set"];
+        readonly put: operations["set_runner_account_list"];
         readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
@@ -16182,7 +16182,7 @@ export interface paths {
          * Have a runner test its Claude credentials again now
          * @description For after a person reset or raised a Claude subscription's usage: the runner
          *     stops waiting for the reset it recorded and tests its credentials again. A cloud
-         *     runner (and every runner on its credential set) asks each credential within
+         *     runner (and every runner on its account list) asks each credential within
          *     `within_seconds` and lifts its own cap pause if one answers; a laptop's
          *     usage-cap pause is lifted. A person's own pause is never lifted. Each test spends
          *     a little usage.
@@ -50371,10 +50371,10 @@ export interface components {
              */
             readonly group_problem: string;
             /**
-             * Credential Set Id
+             * Account List Id
              * Format: uuid
              */
-            readonly credential_set_id: string;
+            readonly account_list_id: string;
             /** Credential Vault Id */
             readonly credential_vault_id?: string | null;
             /**
@@ -50492,8 +50492,8 @@ export interface components {
              * @default
              */
             readonly held_reason: string;
-            /** Credential Set Id */
-            readonly credential_set_id?: string | null;
+            /** Account List Id */
+            readonly account_list_id?: string | null;
             /** Credential Vault Id */
             readonly credential_vault_id?: string | null;
             /** Approve Url */
@@ -50667,8 +50667,8 @@ export interface components {
              * @default 2
              */
             readonly member_turns: number;
-            /** Credential Set */
-            readonly credential_set?: string | null;
+            /** Account List */
+            readonly account_list?: string | null;
         };
         /**
          * FleetCharterRecordOut
@@ -50709,12 +50709,12 @@ export interface components {
         };
         /**
          * RunnerFleetTreeApproveIn
-         * @description Optional: one of your credential sets for the tree's runners to read. Omitted,
+         * @description Optional: one of your account lists for the tree's runners to read. Omitted,
          *     they read the fleet's when you own the fleet, else a new set of yours.
          */
         readonly RunnerFleetTreeApproveIn: {
-            /** Credential Set */
-            readonly credential_set?: string | null;
+            /** Account List */
+            readonly account_list?: string | null;
         };
         /**
          * RunnerFleetTreeNameIn
@@ -51167,10 +51167,10 @@ export interface components {
             readonly title: string;
         };
         /**
-         * RunnerCredentialSetCandidateOut
-         * @description One of the owner's other cloud runners, as a runner the set could be given to.
+         * RunnerAccountListCandidateOut
+         * @description One of the owner's other cloud runners, as a runner the list could be given to.
          */
-        readonly RunnerCredentialSetCandidateOut: {
+        readonly RunnerAccountListCandidateOut: {
             /**
              * Id
              * Format: uuid
@@ -51194,10 +51194,10 @@ export interface components {
             readonly refusal?: string | null;
         };
         /**
-         * RunnerCredentialSetEntryOut
-         * @description One entry of the set's list, in order.
+         * RunnerAccountListEntryOut
+         * @description One entry of the list, in order.
          */
-        readonly RunnerCredentialSetEntryOut: {
+        readonly RunnerAccountListEntryOut: {
             /**
              * Name
              * @default
@@ -51207,11 +51207,11 @@ export interface components {
             readonly kind: string;
         };
         /**
-         * RunnerCredentialSetOut
-         * @description A credential set: one ordered list of Claude credentials that every runner on
+         * RunnerAccountListOut
+         * @description An account list: one ordered list of Claude credentials that every runner on
          *     it reads, with a vault per workspace tree for the values.
          */
-        readonly RunnerCredentialSetOut: {
+        readonly RunnerAccountListOut: {
             /**
              * Id
              * Format: uuid
@@ -51225,25 +51225,25 @@ export interface components {
              * Entries
              * @default []
              */
-            readonly entries: readonly components["schemas"]["RunnerCredentialSetEntryOut"][];
+            readonly entries: readonly components["schemas"]["RunnerAccountListEntryOut"][];
             /**
              * Runners
              * @default []
              */
-            readonly runners: readonly components["schemas"]["RunnerCredentialSetRunnerOut"][];
+            readonly runners: readonly components["schemas"]["RunnerAccountListRunnerOut"][];
             /**
              * Candidates
              * @default []
              */
-            readonly candidates: readonly components["schemas"]["RunnerCredentialSetCandidateOut"][];
+            readonly candidates: readonly components["schemas"]["RunnerAccountListCandidateOut"][];
             /**
              * Vaults
              * @default []
              */
-            readonly vaults: readonly components["schemas"]["RunnerCredentialSetVaultOut"][];
+            readonly vaults: readonly components["schemas"]["RunnerAccountListVaultOut"][];
         };
-        /** RunnerCredentialSetRunnerOut */
-        readonly RunnerCredentialSetRunnerOut: {
+        /** RunnerAccountListRunnerOut */
+        readonly RunnerAccountListRunnerOut: {
             /**
              * Id
              * Format: uuid
@@ -51255,10 +51255,10 @@ export interface components {
             readonly workspace?: string | null;
         };
         /**
-         * RunnerCredentialSetVaultOut
-         * @description The set's vault for one workspace tree: its values for the runners in that tree.
+         * RunnerAccountListVaultOut
+         * @description The list's vault for one workspace tree: its values for the runners in that tree.
          */
-        readonly RunnerCredentialSetVaultOut: {
+        readonly RunnerAccountListVaultOut: {
             /** Vault Id */
             readonly vault_id: string;
             /** Name */
@@ -51294,10 +51294,10 @@ export interface components {
             readonly can_write: boolean;
         };
         /**
-         * RunnerCredentialSetIn
+         * RunnerAccountListIn
          * @description Share a cloud runner's own credential list as a new set.
          */
-        readonly RunnerCredentialSetIn: {
+        readonly RunnerAccountListIn: {
             /**
              * Runner
              * Format: uuid
@@ -51401,7 +51401,7 @@ export interface components {
              * @default []
              */
             readonly vaults: readonly components["schemas"]["RunnerVaultOut"][];
-            readonly credential_set?: components["schemas"]["RunnerCredentialSetOut"] | null;
+            readonly account_list?: components["schemas"]["RunnerAccountListOut"] | null;
             /** Updated At */
             readonly updated_at?: string | null;
         };
@@ -51446,12 +51446,12 @@ export interface components {
             readonly kv: number;
         };
         /**
-         * RunnerCredentialSetChoiceIn
-         * @description Which set a runner reads: a set's id, or null for its own list again.
+         * RunnerAccountListChoiceIn
+         * @description Which set a runner reads: a list's id, or null for its own list again.
          */
-        readonly RunnerCredentialSetChoiceIn: {
-            /** Credential Set */
-            readonly credential_set?: string | null;
+        readonly RunnerAccountListChoiceIn: {
+            /** Account List */
+            readonly account_list?: string | null;
         };
         /**
          * RunnerPairByRoleOut
@@ -52077,8 +52077,8 @@ export interface components {
             readonly position: number;
             /** List Name */
             readonly list_name: string;
-            /** Credential Set */
-            readonly credential_set: boolean;
+            /** Account List */
+            readonly account_list: boolean;
             /** Runner */
             readonly runner: string;
             /** Runner Workspace */
@@ -87990,7 +87990,7 @@ export interface operations {
             };
         };
     };
-    readonly list_runner_credential_sets: {
+    readonly list_runner_account_lists: {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
@@ -88005,12 +88005,12 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": readonly components["schemas"]["RunnerCredentialSetOut"][];
+                    readonly "application/json": readonly components["schemas"]["RunnerAccountListOut"][];
                 };
             };
         };
     };
-    readonly create_runner_credential_set: {
+    readonly create_runner_account_list: {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
@@ -88019,7 +88019,7 @@ export interface operations {
         };
         readonly requestBody: {
             readonly content: {
-                readonly "application/json": components["schemas"]["RunnerCredentialSetIn"];
+                readonly "application/json": components["schemas"]["RunnerAccountListIn"];
             };
         };
         readonly responses: {
@@ -88029,12 +88029,12 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["RunnerCredentialSetOut"];
+                    readonly "application/json": components["schemas"]["RunnerAccountListOut"];
                 };
             };
         };
     };
-    readonly set_runner_credential_set: {
+    readonly set_runner_account_list: {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
@@ -88045,7 +88045,7 @@ export interface operations {
         };
         readonly requestBody: {
             readonly content: {
-                readonly "application/json": components["schemas"]["RunnerCredentialSetChoiceIn"];
+                readonly "application/json": components["schemas"]["RunnerAccountListChoiceIn"];
             };
         };
         readonly responses: {

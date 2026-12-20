@@ -145,9 +145,9 @@ def _fleet(box):
     from apps.harness.models import RunnerAccountList, RunnerFleet
 
     n = uuid.uuid4().hex[:8]
-    cset = RunnerAccountList.objects.create(name=f"s-{n}", workspace=box["ws"], owner=box["jj"])
+    alist = RunnerAccountList.objects.create(name=f"s-{n}", workspace=box["ws"], owner=box["jj"])
     return RunnerFleet.objects.create(name=f"fleet-{n}", workspace=box["ws"], owner=box["jj"],
-                                      credential_set=cset, role_arn=f"arn:{n}", role_jkt=f"j-{n}",
+                                      account_list=alist, role_arn=f"arn:{n}", role_jkt=f"j-{n}",
                                       group_name=f"g-{n}", region="us-east-1", status=RunnerFleet.ACTIVE)
 
 

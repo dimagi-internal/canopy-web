@@ -80,12 +80,12 @@ class RunnerLogin(models.Model):
     API_KEY = "api_key"
     KIND_CHOICES = [(LOGIN, "login"), (TOKEN, "token"), (API_KEY, "API key")]
 
-    #: Whose list this entry is on: ONE runner's, or a credential set's (which every
-    #: runner on the set reads as its own, `runners.list_owner`). Exactly one.
+    #: Whose list this entry is on: ONE runner's, or an account list's (which every
+    #: runner on the list reads as its own, `runners.list_owner`). Exactly one.
     runner = models.ForeignKey(Runner, on_delete=models.CASCADE, related_name="logins",
                                null=True, blank=True)
-    credential_set = models.ForeignKey("RunnerAccountList", on_delete=models.CASCADE,
-                                       related_name="entries", null=True, blank=True)
+    account_list = models.ForeignKey("RunnerAccountList", on_delete=models.CASCADE,
+                                     related_name="entries", null=True, blank=True)
     #: Names the entry (and a login's directory on the box). Short, opaque, never reused.
     key = models.CharField(max_length=32)
     # db_default as well: code from before the list, still serving mid-deploy,
@@ -111,15 +111,15 @@ class RunnerLogin(models.Model):
         ordering = ["position", "created_at"]
         constraints = [
             models.UniqueConstraint(fields=["runner", "key"], name="uniq_runner_login_key"),
-            models.UniqueConstraint(fields=["credential_set", "key"], name="uniq_credential_set_entry_key"),
+            models.UniqueConstraint(fields=["account_list", "key"], name="uniq_account_list_entry_key"),
             models.CheckConstraint(
-                condition=(models.Q(runner__isnull=False, credential_set__isnull=True)
-                           | models.Q(runner__isnull=True, credential_set__isnull=False)),
-                name="runner_login_one_list"),
+                condition=(models.Q(runner__isnull=False, account_list__isnull=True)
+                           | models.Q(runner__isnull=True, account_list__isnull=False)),
+                name="runner_login_runner_or_account_list"),
         ]
 
     def __str__(self) -> str:
-        return f"login:{self.runner_id or self.credential_set_id}:{self.key}"
+        return f"login:{self.runner_id or self.account_list_id}:{self.key}"
 
     #: The vault secret that holds a token's or API key's value, by kind. Derived
     #: from `key`, so an entry and its secret can never name different things.
@@ -464,17 +464,17 @@ class RunnerAccessToken(models.Model):
 
 class RunnerAccountList(models.Model):
     """One ordered list of Claude credentials that several cloud runners read as their
-    own: every member of a fleet (`RunnerFleet.credential_set`), however many there are
-    and however often they come and go, and any other cloud runner of the set's owner
+    own: every member of a fleet (`RunnerFleet.account_list`), however many there are
+    and however often they come and go, and any other cloud runner of the list's owner
     that joins it (`apps/harness/account_lists.py`).
 
-    The entries are `RunnerLogin` rows on the set (tokens and API keys only — a full
+    The entries are `RunnerLogin` rows on the list (tokens and API keys only — a full
     login's refresh token rotates, so it cannot be shared and would be state on one
-    box). Their VALUES live in the set's vaults, ONE PER WORKSPACE TREE its runners are
+    box). Their VALUES live in the list's vaults, ONE PER WORKSPACE TREE its runners are
     in: a vault never serves two isolation boundaries (docs/architecture/vault.md § A
     runner's own vault), so the list is shared across trees and the values are not —
     each tree's vault holds its own copy, sealed by a person or a box of that tree.
-    Usage caps are per Claude account: runners on one token share one cap, so a set
+    Usage caps are per Claude account: runners on one token share one cap, so a shared list
     holds tokens from several accounts.
     """
 
@@ -484,29 +484,12 @@ class RunnerAccountList(models.Model):
                                   related_name="runner_account_lists")
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     #: Where the entries' values are sealed: at most one vault per workspace tree, each
-    #: made (or adopted) with the set's first runner in that tree
+    #: made (or adopted) with the list's first runner in that tree
     #: (`account_lists.attach_member`), which a vault for runners needs to be attached to.
-    vaults = models.ManyToManyField("agents.Vault", related_name="+", blank=True, through="RunnerAccountListVault")
+    vaults = models.ManyToManyField("agents.Vault", related_name="+", blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        # Its name until migration 0168: the tables keep it, so the release still serving
-        # during a deploy reads the same rows (a rename in Django's state only).
-        db_table = "harness_runnercredentialset"
 
     def __str__(self) -> str:  # pragma: no cover
         return f"account-list:{self.name}"
 
-
-class RunnerAccountListVault(models.Model):
-    """`RunnerAccountList.vaults`, spelled out only to keep the table and column the list
-    had as `RunnerCredentialSet` (see its `Meta`). Nothing reads it directly."""
-
-    account_list = models.ForeignKey(RunnerAccountList, on_delete=models.CASCADE,
-                                     db_column="runnercredentialset_id")
-    vault = models.ForeignKey("agents.Vault", on_delete=models.CASCADE)
-
-    class Meta:
-        db_table = "harness_runnercredentialset_vaults"
-        unique_together = [("account_list", "vault")]
