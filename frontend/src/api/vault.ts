@@ -363,3 +363,12 @@ export async function getPersonVaultWaits(workspace: string, userId: number): Pr
 export async function getMyVaultWaits(): Promise<PersonVaultWaitsOut> {
   return need<PersonVaultWaitsOut>(await apiV2.GET('/api/vault-waits/mine'), 'Could not load the vaults you wait in')
 }
+
+export type MyVaultGrantsOut = Schemas['MyVaultGrantsOut']
+export type MyVaultGrantOut = Schemas['MyVaultGrantOut']
+
+/** Every vault I manage where someone or some machine waits for a copy of its key, in every
+ *  organisation I am in: each with exactly what its Grant pending would wrap to. */
+export async function getMyVaultGrants(): Promise<MyVaultGrantsOut> {
+  return need<MyVaultGrantsOut>(await apiV2.GET('/api/vault-grants/mine'), 'Could not load the vaults waiting on you')
+}

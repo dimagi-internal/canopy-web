@@ -63,3 +63,8 @@ export function vaultHref(workspace: string, vaultId: string): string {
 export function confirmVaultKeyHref(workspace: string, userId: number | string): string {
   return scopedPath(workspace, `/people/${userId}/confirm-vault-key`)
 }
+
+/** The one page where a person who holds vault keys grants every pending copy, across every
+ *  vault they manage, with one passkey unlock. Personal (not under a workspace), so one link
+ *  serves every organisation; the server builds the same address (`grant_waits.grants_url`). */
+export const VAULT_GRANTS_PATH = '/settings/vault-grants'

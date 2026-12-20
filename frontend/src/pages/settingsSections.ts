@@ -7,13 +7,14 @@
 // in runner output and in bookmarks; they keep working by forwarding to the
 // section that now holds the anchor, and the page scrolls to it there.
 
-export type SettingsSection = 'profile' | 'account' | 'menu' | 'security' | 'agents' | 'runners' | 'connections' | 'learning'
+export type SettingsSection = 'profile' | 'account' | 'menu' | 'security' | 'vault-grants' | 'agents' | 'runners' | 'connections' | 'learning'
 
 export const SETTINGS_SECTIONS: { section: SettingsSection; label: string }[] = [
   { section: 'profile', label: 'Profile' },
   { section: 'account', label: 'Account' },
   { section: 'menu', label: 'Personal menu' },
   { section: 'security', label: 'Security' },
+  { section: 'vault-grants', label: 'Vault access waiting' },
   { section: 'agents', label: 'Agents acting for you' },
   { section: 'runners', label: 'Runners' },
   { section: 'connections', label: 'Connectors' },
@@ -33,6 +34,7 @@ const ANCHORS: Record<string, SettingsSection> = {
   'your-machines': 'security',
   'your-agents': 'security',
   'canopy-projects': 'runners',
+  'vault-grants': 'vault-grants',
 }
 
 // A query parameter a link carries to the panel that reads it.
