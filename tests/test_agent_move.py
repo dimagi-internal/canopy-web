@@ -260,6 +260,9 @@ def test_an_agent_session_points_at_the_agent_move(m):
 #: does not report, each with its reason. Everything else such must appear in
 #: the plan, moved or left behind.
 _NOT_THE_AGENTS = {
+    "brain.BrainTarget": "`agent` is who a system learner learns ABOUT, not whose the target is: it stays in the "
+                         "workspace it was aimed at, and reads that agent's sessions there only, so a moved agent's "
+                         "new home is never read by the old one's learner",
     "connections.ConnectionGrant": "`via_team` is the team a lend came through, not the agent's home: the move "
                                    "ends grants made outside the destination (`apps/connections/agent_move.py`), "
                                    "and a lend through a team the agent leaves stops by that field",
