@@ -14,7 +14,9 @@ are scrubbed like every learning read, keys as well as values. Emitting the same
 
 Every piece of evidence (`body.evidence`, `{source, index, quote}`) must be a quote of a row this run read
 (`grounding.check`): one that is not is refused whole, naming the item and why, so the run fixes it and emits again.
-The sources evidence names are cited with the ones in `source_ids`. A finding carries its `judgment` (`judgment`)."""
+The sources evidence names are cited with the ones in `source_ids`. A finding carries its `judgment` (`judgment`).
+A finding's `body.outcome_signal`, the number its fix should move, is one of a closed list, checked here
+(`outcomes.check_signal`): one that is not refuses the emit whole."""
 from __future__ import annotations
 
 import hashlib
@@ -27,7 +29,7 @@ from apps.agents.models import AgentProject
 from apps.common import redact
 from apps.workspaces import services as wsvc
 
-from . import aggregate, associate, budget, facts, findings, grounding, judgment, learning_reads, reading
+from . import aggregate, associate, budget, facts, findings, grounding, judgment, learning_reads, outcomes, reading
 from .eligibility import eligible
 from .knowledge import project as knowledge
 from .models import AGGREGATE, BrainOutput, BrainRun, BrainRunRead, BrainSource, OutputLineage, SourceLink
@@ -67,6 +69,8 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         raise EmitRefusedError("an aggregate pattern carries no evidence: nothing from a session is quoted or cited")
     if aggregate_class and "facts" in body:
         raise EmitRefusedError("an aggregate pattern states no facts: it names no agent, repo or project")
+    if aggregate_class and outcomes.FIELD in body:
+        raise EmitRefusedError(f"an aggregate pattern names no {outcomes.FIELD}: it names no agent or tool")
     _still_open(run, ids | _evidence_sources(body.get("evidence")))
     if "evidence" in body:
         try:
@@ -106,6 +110,11 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
     if "facts" in body:
         try:
             knowledge.check_stated(body, workspaces={workspace} | wsvc.descendant_slugs({workspace}))
+        except ValueError as e:
+            raise EmitRefusedError(f"{e}. Nothing was written") from e
+    if outcomes.FIELD in body:
+        try:
+            scrubbed = {**scrubbed, outcomes.FIELD: outcomes.check_signal(body[outcomes.FIELD])}
         except ValueError as e:
             raise EmitRefusedError(f"{e}. Nothing was written") from e
     fingerprint = hashlib.sha256(json.dumps([kind, clean_title, scrubbed, ids], sort_keys=True,

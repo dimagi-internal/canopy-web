@@ -20,7 +20,7 @@ from apps.harness.models import Turn
 from apps.workspaces import permissions as perms
 from apps.workspaces.links import scoped_path
 
-from . import facts, findings, registry
+from . import evidence, facts, findings, outcomes, registry
 from .models import BrainOutput
 
 #: The session metadata key naming the finding a conversation is fixing.
@@ -123,10 +123,14 @@ def brief(out: BrainOutput, user) -> str:
         "How to work:\n"
         "- Check it is still true on main first. If it is already fixed, say so here and set the finding done "
         f"(`set_output_status`, output {out.pk}, `done`, with `refs`: the pull request or commit that fixed it).\n"
+        "- When the problem is in code or tooling, first write a regression test that fails because of it, then "
+        "make it pass.\n"
         "- Make the fix where it belongs: a branch and a pull request in that repo, merged by that repo's rules. "
         "If it belongs to another agent's repo, dispatch it there and follow it until it merges.\n"
-        f"- When the fix has shipped, set finding {out.pk} to `done` with the pull request link in `refs`, and tell "
-        f"{person} here what changed, with the same link.\n"
+        f"- When the fix has shipped, set finding {out.pk} to `done` with the pull request link in `refs`, the "
+        f"regression test beside it as `{evidence.TEST_FORM}`, and the number that should move as "
+        f"`outcome_signal` ({' or '.join(f'`{n}:...`' for n in outcomes.SIGNALS)}); then tell {person} here what "
+        "changed, with the same link.\n"
         f"- If you conclude it should not be fixed, tell {person} why here and leave the finding as it is.",
     ])
 

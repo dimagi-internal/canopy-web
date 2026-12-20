@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from django.db.models import Count, Min
 from django.db.models.functions import TruncDate
 
+from apps.brain import outcomes
 from apps.events import activity
 from apps.events.models import Activity
 
@@ -68,7 +69,18 @@ class Counts:
     fixed: int = 0
     fixed_unprompted: int = 0
     fixed_with_refs: int = 0
+    #: ... and how many carry a regression test among those references (`brain.evidence.TEST`)
+    fixed_with_test: int = 0
     fix_days: list[int] = field(default_factory=list)
+    #: findings done that were set back to open or accepted this week: fixes the people said did not do it
+    reopened: int = 0
+    #: findings done in the cohort week 14-21 days before this one began that have an outcome signal
+    #: (`brain.outcomes`), how many of those had enough runs or calls for a verdict, and of them how many improved and
+    #: how many got worse
+    fix_signal_cohort: int = 0
+    fix_signal_judged: int = 0
+    fix_signal_improved: int = 0
+    fix_signal_worse: int = 0
     # ---- random audits (`apps/brain/audits.py`), each label weighted by frame / drawn ----------------------------
     #: findings judged right and wrong (a "can't tell" counts in neither)
     audit_right: float = 0.0
@@ -224,22 +236,35 @@ def _count_brain(out: dict[str, Counts], slugs: list[str], weeks: list[Week], of
         if (k := of(at)) is not None and meta.get("shadow"):
             out[k].shadow_decided += 1
             out[k].shadow_agreed += bool(meta.get("agreed"))
-    done, evidenced = [], set()
-    for kind, meta, at in (brain.filter(kind__in=(activity.BRAIN_FINDING_DONE, activity.BRAIN_FINDING_EVIDENCED),
-                                        at__lt=weeks[-1].end).values_list("kind", "meta", "at")):
+    done, evidenced, tested, named = [], set(), set(), {}
+    fix_kinds = (activity.BRAIN_FINDING_DONE, activity.BRAIN_FINDING_EVIDENCED, activity.BRAIN_FINDING_REOPENED)
+    for kind, meta, at in (brain.filter(kind__in=fix_kinds, at__lt=weeks[-1].end).order_by("at")
+                           .values_list("kind", "meta", "at")):
         if kind == activity.BRAIN_FINDING_DONE:
             done.append((meta, at))
-        elif (meta.get("refs") or 0) > 0:
-            # a reference added after a finding was done counts for the week it was done in, whenever it was added
+            continue
+        if kind == activity.BRAIN_FINDING_REOPENED:
+            if (k := of(at)) is not None:
+                out[k].reopened += 1
+            continue
+        # a reference, test or signal added after a finding was done counts for the week it was done in, whenever
+        # it was added
+        if (meta.get("refs") or 0) > 0:
             evidenced.add(meta.get("output"))
+        if (meta.get("tests") or 0) > 0:
+            tested.add(meta.get("output"))
+        if meta.get("signal"):
+            named[meta.get("output")] = meta["signal"]
     for meta, at in done:
         if (k := of(at)) is not None:
             c = out[k]
             c.fixed += 1
             c.fixed_unprompted += meta.get("initiative") == "unprompted"
             c.fixed_with_refs += (meta.get("refs") or 0) > 0 or meta.get("output") in evidenced
+            c.fixed_with_test += (meta.get("tests") or 0) > 0 or meta.get("output") in tested
             if isinstance(meta.get("age_days"), int):
                 c.fix_days.append(meta["age_days"])
+    _count_outcomes(out, slugs, weeks, done, named)
 
     for w in weeks:
         c, end = out[w.key], w.end
@@ -256,6 +281,36 @@ def _count_brain(out: dict[str, Counts], slugs: list[str], weeks: list[Week], of
                 c.fix_cohort += 1
                 held_until = at + dt.timedelta(days=HOLD_DAYS)
                 c.fix_held += not any(at < back <= held_until for back in came_back.get(pk, ()))
+
+
+#: An outcome is checked over the fixes done 14-21 days before a week began: their after window
+#: (`brain.outcomes.windows`) has ended by then.
+OUTCOME_COHORT_DAYS = (21, 14)
+
+
+def _count_outcomes(out: dict[str, Counts], slugs: list[str], weeks: list[Week], done, named: dict) -> None:
+    """Did the numbers move: for each week, the fixes of its cohort that name an outcome signal (on the done fact, or
+    added after it), each checked by `brain.outcomes.check` over the workspaces counted. Two grouped reads at most, and
+    none when no fix in any cohort names a signal."""
+    cohorts = []
+    for w in weeks:
+        start, end = (w.start - dt.timedelta(days=d) for d in OUTCOME_COHORT_DAYS)
+        for meta, at in done:
+            signal = meta.get("signal") or named.get(meta.get("output"))
+            if signal and start <= at < end:
+                cohorts.append((w.key, signal, at))
+    if not cohorts:
+        return
+    spans = [outcomes.windows(at) for _, _, at in cohorts]
+    got = outcomes.tally(slugs, {s for _, s, _ in cohorts}, min(s[0] for s in spans), max(s[3] for s in spans))
+    for (key, signal, at), span in zip(cohorts, spans, strict=True):
+        c = out[key]
+        word = outcomes.check(signal, at, got.get(signal, {}), now=weeks[-1].end)["verdict"]
+        c.fix_signal_cohort += 1
+        if word in (outcomes.IMPROVED, outcomes.NO_CHANGE, outcomes.WORSE):
+            c.fix_signal_judged += 1
+            c.fix_signal_improved += word == outcomes.IMPROVED
+            c.fix_signal_worse += word == outcomes.WORSE
 
 
 def _count_audit(c: Counts, meta: dict) -> None:

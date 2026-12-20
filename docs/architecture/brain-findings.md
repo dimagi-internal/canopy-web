@@ -17,6 +17,26 @@ workspace of), stored as `{kind, url}`. **An agent marking a finding done must g
 unless the finding carries one already); a person may omit it. References are added to a finding already done by the
 same people (`POST /api/w/<ws>/brain/outputs/{id}/refs`, `findings.add_refs`): only added, never taken away, each once.
 The Learning page shows them on the finding as links. The fix brief (`fixes.brief`) asks the fixer for them.
+A **regression test** is a reference too, given as `test:<owner>/<repo>:<path>[::<test id>]` (`evidence.TEST_FORM`) and
+stored as kind `test` with a `url` to the file on the repository's default branch (the test id after `#`): the test that
+failed before the fix and passes after it. The done and evidenced facts count them (`tests`, `evidence.proven`); the
+knowledge graph's `fixed_by` takes no test, as a test proves the change rather than being it.
+
+**Did the numbers move** (`apps/brain/outcomes.py`). A finding may name one outcome signal from a closed list in
+`body.outcome_signal` (`outcomes.SIGNALS`): `agent_failed_runs:<agent slug>` (that agent's failed or lost runs over its
+finished ones, from `turn.finished`) or `mcp_tool_errors:<tool>` (MCP calls to that tool that came back an error over
+all of them, from `mcp.call`; `<prefix>*` takes every tool starting with the prefix). It is checked at emit and at a
+restatement (`outcomes.check_signal`: an unknown name, or an agent that does not exist, refuses it), and a fixer may
+name it when marking the finding done or after (`outcome_signal` on the status and refs routes). A done finding that
+names none, whose `fix_belongs.agent` is an agent that exists, is read as that agent's failed runs (`derived`). The
+check (`outcomes.check`) compares the rate in the 14 whole UTC days before the day it was marked done with the 14
+starting the day after it: `waiting` until the after window ends, `too_few` under 20 runs or calls in either window,
+else `improved` or `worse` by a pooled two-proportion z-test at |z| >= 1.96, otherwise `no_change`. Counted in the
+finding's workspace and the ones below it, it is `outcome` on each done finding the outputs routes return
+(`outcomes.checks`, two grouped reads per workspace), shown on the Learning page beside the finding's status.
+
+**Reopened.** A done finding set back to `open` or `accepted` (`findings.set_status`) records `brain.finding.reopened`
+(`facts.reopened`): the people saying its fix did not do it.
 
 **How the change was started** (`facts.initiative_of`), on the decided and done facts: `unprompted` (an agent in a
 turn no person asked for: a schedule, a learning run, its own work), `asked` (an agent in a turn a person asked for:

@@ -18,7 +18,7 @@ import datetime as dt
 from django.db import transaction
 from django.utils import timezone
 
-from . import facts
+from . import facts, outcomes
 from .knowledge import project as knowledge
 from .models import BrainOutput, BrainRun
 
@@ -75,6 +75,11 @@ def restate(out: BrainOutput, data: dict, *, title: str = "", body: dict | None 
     touched = sorted(set(body or {}) & set(KEPT_IN_BODY))
     if touched:
         raise JudgmentError(f"{', '.join(touched)} is what was read or merged and is not restated")
+    if (body or {}).get(outcomes.FIELD) is not None:
+        try:
+            body = {**body, outcomes.FIELD: outcomes.check_signal(body[outcomes.FIELD])}
+        except ValueError as e:
+            raise JudgmentError(str(e)) from e
     with transaction.atomic():
         o = BrainOutput.objects.select_for_update().get(pk=out.pk)
         if o.state != BrainOutput.ACTIVE or o.status not in findings.FOLDS_INTO:
