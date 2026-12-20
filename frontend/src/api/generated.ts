@@ -15454,6 +15454,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/vault-grants/mine": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Every vault I manage where someone or some machine waits for its key
+         * @description Each agent vault and workspace vault with a key that you own or administer and
+         *     whose pending targets are not empty, in every organisation you are in. `pending` is
+         *     exactly what that vault's Grant pending wraps to. `can_grant` is true when you hold a
+         *     copy of its current key and may write it; otherwise `reason` says why ("no_copy",
+         *     "not_agent_admin") and `granters` who can.
+         */
+        readonly get: operations["my_vault_grants"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/vault-keeper": {
         readonly parameters: {
             readonly query?: never;
@@ -52173,6 +52197,52 @@ export interface components {
              */
             readonly granters: readonly string[];
         };
+        /**
+         * MyVaultGrantOut
+         * @description One vault you manage with someone or some machine waiting for a copy of its key.
+         */
+        readonly MyVaultGrantOut: {
+            /** Kind */
+            readonly kind: string;
+            /** Vault Id */
+            readonly vault_id: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Agent */
+            readonly agent?: string | null;
+            /** Name */
+            readonly name: string;
+            /** Kv */
+            readonly kv: number;
+            /** Can Grant */
+            readonly can_grant: boolean;
+            /**
+             * Reason
+             * @default
+             */
+            readonly reason: string;
+            /**
+             * Granters
+             * @default []
+             */
+            readonly granters: readonly string[];
+            /**
+             * Pending
+             * @default []
+             */
+            readonly pending: readonly components["schemas"]["ZkTargetOut"][];
+        };
+        /**
+         * MyVaultGrantsOut
+         * @description Every vault you manage where someone or some machine waits for its key.
+         */
+        readonly MyVaultGrantsOut: {
+            /**
+             * Vaults
+             * @default []
+             */
+            readonly vaults: readonly components["schemas"]["MyVaultGrantOut"][];
+        };
         /** VaultKeeperAgentOut */
         readonly VaultKeeperAgentOut: {
             /** Agent */
@@ -88759,6 +88829,26 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["PersonVaultWaitsOut"];
+                };
+            };
+        };
+    };
+    readonly my_vault_grants: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MyVaultGrantsOut"];
                 };
             };
         };

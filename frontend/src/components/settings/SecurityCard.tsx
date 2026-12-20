@@ -3,6 +3,7 @@ import { AuthContext } from '@/auth/AuthProvider'
 import { PasskeysPanel } from './PasskeysPanel'
 import { RecoveryRow } from './RecoveryRow'
 import { ZkAgentsPanel } from './ZkAgentsPanel'
+import { VaultGrantsNotice } from './VaultGrantsPanel'
 
 /**
  * Security — one card for everything that keeps agents' secrets safe:
@@ -42,6 +43,7 @@ export function SecurityCard({ machines, runnersWaiting = 0 }: {
             {runnersWaiting === 1 ? '1 runner waits' : `${runnersWaiting} runners wait`} on you — see Your runners
           </button>
         )}
+        <div className="mt-2 empty:hidden"><VaultGrantsNotice /></div>
       </div>
 
       <Row id="you" title="You">

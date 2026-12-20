@@ -768,6 +768,37 @@ class VaultWaitOut(StrictModel):
     granters: list[str] = []
 
 
+class MyVaultGrantOut(StrictModel):
+    """One vault you manage with someone or some machine waiting for a copy of its key."""
+
+    #: "agent" or "workspace".
+    kind: str
+    vault_id: str
+    #: The vault's workspace.
+    workspace: str
+    #: An agent's vault: the agent's slug.
+    agent: str | None = None
+    #: The agent's slug, or the workspace vault's name.
+    name: str
+    kv: int
+    #: You can grant them now: you manage the vault (and, for an agent's vault, the agent)
+    #: and hold a copy of its current key.
+    can_grant: bool
+    #: Why you cannot, when you cannot: "no_copy" (you hold no copy of its current key)
+    #: or "not_agent_admin" (you manage the vault but not the agent). "" when you can.
+    reason: str = ""
+    #: Who can grant it now: its owners and admins holding a copy of its current key.
+    granters: list[str] = []
+    #: Exactly what Grant pending on the vault's page would wrap to.
+    pending: list[ZkTargetOut] = []
+
+
+class MyVaultGrantsOut(StrictModel):
+    """Every vault you manage where someone or some machine waits for its key."""
+
+    vaults: list[MyVaultGrantOut] = []
+
+
 class PersonVaultWaitsOut(StrictModel):
     """A person whose vault key changed, and every vault you can see them wait in."""
 
