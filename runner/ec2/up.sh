@@ -345,39 +345,12 @@ MYIP=$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')
 echo ">> SSH allowed from ${MYIP}/32"
 
 # ── publish the first-boot seed (manifest + parts) ──────────────────────────────
-# Secrets Manager caps a value at 65536 bytes and cloud_runner.py outgrows one
-# gzip+base64 secret (91 KB), so a single value would make up.sh die on PutSecretValue.
-# See seed.py. Parts first, manifest last; the box verifies the sha256 either way.
-# The legacy single-value canopy/cloud-runner/runner-code is deliberately NOT
-# touched: stacks created before this format still read it.
-put_secret() {  # <id> <file> <description>
-  if "${AWS[@]}" secretsmanager describe-secret --secret-id "$1" >/dev/null 2>&1; then
-    "${AWS[@]}" secretsmanager put-secret-value --secret-id "$1" \
-      --secret-string "file://$2" >/dev/null
-  else
-    "${AWS[@]}" secretsmanager create-secret --name "$1" --description "$3" \
-      --secret-string "file://$2" >/dev/null
-  fi
-}
+# publish_seed.sh, which deploy-labs.yml also runs after every deploy.
+AWS_PROFILE="$PROFILE" AWS_REGION="$REGION" \
+  bash "$(dirname "${BASH_SOURCE[0]}")/publish_seed.sh" "$CODE_SHA" "${CODE_AT:-0}"
+# Scratch for the change-set reads below.
 SEED_DIR="$(mktemp -d)"
 trap 'rm -rf "$SEED_DIR" "$TMPC"' EXIT
-PARTS=$(python3 seed.py build cloud_runner.py "$SEED_DIR" --sha "$CODE_SHA" --committed-at "${CODE_AT:-0}")
-echo ">> publishing cloud_runner.py seed ${CODE_SHA:0:12} -> $SEED_SECRET ($PARTS part(s))"
-for (( i = 0; i < PARTS; i++ )); do
-  put_secret "${SEED_PART_PREFIX}$i" "$SEED_DIR/part-$i" "cloud_runner.py seed part $i — published by up.sh"
-done
-put_secret "$SEED_SECRET" "$SEED_DIR/manifest.json" "cloud_runner.py seed manifest — published by up.sh"
-# Parts past the new count belong to an older, larger publish: remove them so the
-# set in Secrets Manager is exactly what the manifest names.
-"${AWS[@]}" secretsmanager list-secrets --filters "Key=name,Values=$SEED_PART_PREFIX" \
-  --query 'SecretList[].Name' --output text | tr '\t' '\n' | while read -r old; do
-  [[ -n "$old" ]] || continue
-  idx="${old#"$SEED_PART_PREFIX"}"
-  if [[ "$idx" =~ ^[0-9]+$ ]] && (( idx >= PARTS )); then
-    echo "   removing stale $old"
-    "${AWS[@]}" secretsmanager delete-secret --secret-id "$old" --force-delete-without-recovery >/dev/null
-  fi
-done
 
 # ── deploy ───────────────────────────────────────────────────────────────────────
 echo ">> validating template"

@@ -209,6 +209,8 @@ jobs:
     if: ${{ needs.guard.outputs.already_live != 'true' }}
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      cloud_sha: ${{ steps.cloud_sha.outputs.sha }}
+      cloud_committed_at: ${{ steps.cloud_sha.outputs.committed_at }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -672,6 +674,21 @@ jobs:
           elif [ $RC -ne 0 ]; then
             echo "::warning::Post-deploy watch could not run (exit $RC); not rolling back."
           fi
+
+      # The cloud_runner.py a NEW box or fleet member first boots (runner/ec2/publish_seed.sh).
+      # Only up.sh published it before, so it fell 300 commits behind and a fleet spare
+      # started on 12-day-old code. After the watch, so a release that trips is never what
+      # new boxes start from. Never fails the deploy: a stale seed is a warning, and every
+      # box updates itself from there anyway.
+      - name: Publish the cloud runner's first-boot seed
+        if: ${{ steps.watch.outputs.tripped != 'true' && needs.build.outputs.cloud_sha != '' }}
+        continue-on-error: true
+        env:
+          CLOUD_SHA: ${{ needs.build.outputs.cloud_sha }}
+          CLOUD_AT: ${{ needs.build.outputs.cloud_committed_at }}
+        run: |
+          bash runner/ec2/publish_seed.sh "$CLOUD_SHA" "${CLOUD_AT:-0}" \
+            || echo "::warning::Could not publish the cloud runner seed; new boxes start on the previous one."
 
       # Before the rollback, so a rollback that hangs or fails still leaves the hold;
       # never in its way.
