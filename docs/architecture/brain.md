@@ -478,7 +478,10 @@ count. `tests/test_brain_workspace_scope.py` pins each role's slice.
 "By level" (`?tab=levels`, `frontend/src/pages/BrainLevels.tsx`) answers, for learning's managers, whether anything
 learns at each level and how well: system (the `system` and `aggregate` learners), each workspace, each project target,
 the agents and repos system findings name (`body.fix_belongs`, folded by `levels.agent_of` and `levels.repo_of`; an odd
-name is `other`), the per-person learners, and teams. `GET /api/w/<ws>/brain/levels` is gated like the consent list
+name is `other`; a finding of a target aimed at one agent is that agent's), the per-person learners with their person
+targets, and teams: projects first, a row per project target of the `team-learning` learner (`levels.TEAM`, a `project`
+learner with purpose `team`: how a project's people and agents work together), never also a project row. Named canopy
+Teams are not learned about yet. `GET /api/w/<ws>/brain/levels` is gated like the consent list
 (`actor.of`, `Actor.may_manage` at the pin); its scope is the pin and the workspaces below it the caller manages, decided
 before anything is counted, and outputs are only those `outputs.visible_to` gives the caller, so a sub-workspace's owner
 counts only their subtree and system findings count only through the system leg. Per row: its learners (on or off,
@@ -507,7 +510,7 @@ zeros. A fixed handful of grouped reads answers it whatever the number of worksp
 
 ## Every reader is placed
 
-Every learner is registered, dark, by `registry.LEARNERS` (migration `0007` seeds the same rows): it reads nothing until
+Every learner is registered, dark, by `registry.LEARNERS` (migrations `0007`, `0038` and `0042` seed the same rows): it reads nothing until
 someone gives it an operator and enables it, and coaching reads through its own leg (§ Coaching is `individual`). `tests/test_message_readers_are_registered.py` lists every server
 module that reads a session's transcript rows and why it may (the chat itself, ingest, plumbing, a person sharing their own
 session, a notification); a new reader fails it until it is placed (calling the core read

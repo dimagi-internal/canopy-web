@@ -85,7 +85,7 @@ LEVELS = (
     ("agent", "Agent", "Which agents do system findings say a fix belongs to, and do those get fixed?"),
     ("app", "App / repo", "Which repos do system findings say a fix belongs to, and do those get fixed?"),
     ("person", "Person", "Does Brain learn about individuals (coaching, personal memory)?"),
-    ("team", "Team", "Does Brain learn about teams?"),
+    ("team", "Team", "Does Brain learn how a project's people and agents work together?"),
 )
 
 _SLUG = re.compile(r"[a-z0-9][a-z0-9._-]*")
@@ -195,7 +195,7 @@ def _read(user, scope: set[str], *, as_person: bool, acting, days: int, now) -> 
                parents={s: p for s, _n, p in rows}, caps=caps, shown=shown,
                operators={c.pk: registry.operators_shown(user, c) if c.pk in shown else [] for c in caps},
                targets=list(BrainTarget.objects.filter(workspace_id__in=scope)
-                            .select_related("project", "group", "schedule__agent").order_by("workspace_id", "pk")),
+                            .select_related("project", "group", "agent", "schedule__agent").order_by("workspace_id", "pk")),
                on=learning_reads.on_slugs() & scope)
 
     for pk, cap_id, target_id in (BrainRun.objects.filter(state=BrainRun.DONE, finished_at__gte=since)
@@ -407,10 +407,23 @@ def _workspace(w: _World) -> list[dict]:
     return out
 
 
+#: The team level's learner: a `project` learner whose purpose is how a project's people and agents work together.
+TEAM = "team"
+
+
+def _is_team(cap: BrainCapability) -> bool:
+    return cap.purpose_class == PROJECT and TEAM in (cap.purposes or [])
+
+
 def _project(w: _World) -> list[dict]:
-    caps = [c for c in w.caps if c.purpose_class == PROJECT]
+    caps = [c for c in w.caps if c.purpose_class == PROJECT and not _is_team(c)]
     if not caps:
         return [_row("project", "Project learning", gap=GAP_NO_LEARNER)]
+    return _aimed_at_projects(w, caps, others=True)
+
+
+def _aimed_at_projects(w: _World, caps: list[BrainCapability], *, others: bool) -> list[dict]:
+    """One row per project (or group) target of each learner in `caps`; `others` adds the projects none is aimed at."""
     out, learning_projects = [], set()
     for cap in caps:
         aimed = [t for t in w.targets if t.capability_id == cap.pk]
@@ -447,7 +460,7 @@ def _project(w: _World) -> list[dict]:
             out.append(_row(key, label, learners=learners, note=note,
                             coverage=_coverage(w, _runs_of(w, cap, [t]), cls=PROJECT, consent_in=consent_in),
                             output=output, loop=loop, quality=_quality(w, cap, rows)))
-    rest = sorted(p.handle for k, p in w.projects.items() if k not in learning_projects)
+    rest = sorted(p.handle for k, p in w.projects.items() if k not in learning_projects) if others else []
     if rest:
         shown = ", ".join(rest[:12]) + (f" and {len(rest) - 12} more" if len(rest) > 12 else "")
         out.append(_row("unaimed", f"{len(rest)} other project{'s' if len(rest) != 1 else ''}",
@@ -479,24 +492,46 @@ def _grouped(w: _World, key_of, names: list[str]) -> list[dict]:
     return out
 
 
+def _agent_key(w: _World):
+    """Which agent a finding is about: the agent a target learned about directly (`subject_type` agent), else the one
+    its fix belongs to."""
+    aimed = {str(t.agent_id): t.agent.slug for t in w.targets if t.agent_id}
+
+    def key(o: _Out) -> str:
+        if o.subject_type == "agent" and o.subject in aimed:
+            return aimed[o.subject]
+        return agent_of(o.fix_belongs.get("agent"))
+    return key
+
+
 def _person(w: _World) -> list[dict]:
     caps = [c for c in w.caps if c.purpose_class in (INDIVIDUAL, MEMORY)]
     if not caps:
         return [_row("person", "Learning about a person", gap=GAP_NO_LEARNER)]
     out = []
     for cap in caps:
-        gap = "" if cap.enabled else GAP_OFF
+        aimed = [t for t in w.targets if t.capability_id == cap.pk]
+        gap = _gap_of(w, cap, aimed)
         rows = _of(w, [cap])
-        out.append(_row(cap.slug, cap.name, gap=gap, learners=[_learner(w, cap, [])],
-                        coverage=_consent_only(w, cap.purpose_class, w.scope),
-                        output=None if gap else _output(w, rows), loop=None if gap else _loop(w, rows),
-                        note="" if gap else "It takes no target: it learns through each person's own consent; "
-                                            "outputs are counted only where you may read them"))
+        note = "" if gap else (f"Aimed at {len(aimed)} {'person' if len(aimed) == 1 else 'people'}, each on their own "
+                               "consent; outputs are counted only where you may read them")
+        out.append(_row(cap.slug, cap.name, gap=gap, learners=[_learner(w, cap, aimed)],
+                        coverage=(_consent_only(w, cap.purpose_class, w.scope) if gap else
+                                  _coverage(w, _runs_of(w, cap, aimed), cls=cap.purpose_class, consent_in=w.scope)),
+                        output=None if gap else _output(w, rows), loop=None if gap else _loop(w, rows), note=note))
     return out
 
 
-def _team() -> list[dict]:
-    return [_row("team", "Teams", gap=GAP_NO_LEARNER)]
+def _team(w: _World) -> list[dict]:
+    """Teams, projects first: how a project's people and agents work together (`team-learning`, aimed at projects).
+    Named canopy Teams are not learned about yet."""
+    caps = [c for c in w.caps if _is_team(c)]
+    if not caps:
+        return [_row("team", "Teams", gap=GAP_NO_LEARNER)]
+    if not any(t.capability_id in {c.pk for c in caps} for t in w.targets):
+        return [_row(c.slug, c.name, gap=GAP_OFF if not c.enabled else GAP_NO_TARGET, learners=[_learner(w, c, [])],
+                     coverage=_consent_only(w, PROJECT, w.scope)) for c in caps]
+    return _aimed_at_projects(w, caps, others=False)
 
 
 def levels(user, scope, pin: str, *, as_person: bool, acting=None, days: int = WINDOW_DAYS, now=None) -> dict:
@@ -505,9 +540,9 @@ def levels(user, scope, pin: str, *, as_person: bool, acting=None, days: int = W
     days = max(1, min(int(days), MAX_WINDOW_DAYS))
     w = _read(user, set(scope), as_person=as_person, acting=acting, days=days, now=now)
     rows = {"system": _system(w), "workspace": _workspace(w), "project": _project(w),
-            "agent": _grouped(w, lambda o: agent_of(o.fix_belongs.get("agent")), w.agents),
+            "agent": _grouped(w, _agent_key(w), w.agents),
             "app": _grouped(w, lambda o: repo_of(o.fix_belongs.get("repo")), []),
-            "person": _person(w), "team": _team()}
+            "person": _person(w), "team": _team(w)}
     return {"workspace": pin, "workspaces": w.scope, "days": days, "since": w.since, "small": SMALL,
             "stale_days": STALE_DAYS,
             "levels": [{"level": key, "title": title, "question": question, "rows": rows[key],

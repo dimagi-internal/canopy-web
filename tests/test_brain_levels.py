@@ -180,8 +180,44 @@ def test_person_and_team_levels_say_why_nothing_learns(w):
     assert person["coaching"]["gap"] == levels.GAP_OFF and person["agent-memory"]["gap"] == levels.GAP_OFF
     assert person["coaching"]["coverage"]["consent_class"] == "individual"
     assert person["coaching"]["coverage"]["consented"] is None              # nobody agreed: fewer than 3 is null
-    assert _level(body, "team")["team"]["gap"] == levels.GAP_NO_LEARNER
+    assert _level(body, "team")["team-learning"]["gap"] == levels.GAP_OFF       # registered dark, like coaching
     assert not next(lv for lv in body["levels"] if lv["level"] == "team")["learning"]
+
+
+def test_the_team_level_is_a_project_s_team_learner_and_not_a_project_row(w):
+    team = BrainCapability.objects.get(slug="team-learning")
+    ada = Agent.objects.get(slug="ada")
+    registry.update(team, by=w["jj"], operators=[ada], entry="/canopy:brain-learn", enabled=True)
+    team.refresh_from_db()
+    assert _level(_levels(w["jj"]).json(), "team")["team-learning"]["gap"] == levels.GAP_NO_TARGET
+    aim(team, Workspace.objects.get(slug="connect"), project=w["supply"], by=w["jj"])
+    _finding(team, "connect", "handoffs wait a day", kind="pattern", subject_type="project", subject=str(w["supply"].pk))
+    body = _levels(w["jj"]).json()
+    rows = _level(body, "team")
+    assert set(rows) == {"team-learning:connect/supply"}
+    row = rows["team-learning:connect/supply"]
+    assert row["learning"] and row["output"]["by_kind"] == {"pattern": 1}
+    assert not any(k.startswith("team-learning") for k in _level(body, "project"))
+
+
+def test_a_person_target_turns_the_person_level_on(w):
+    coaching = BrainCapability.objects.get(slug="coaching")
+    ada = Agent.objects.get(slug="ada")
+    registry.update(coaching, by=w["jj"], operators=[ada], entry="/canopy:brain-learn", enabled=True)
+    coaching.refresh_from_db()
+    assert _level(_levels(w["jj"]).json(), "person")["coaching"]["gap"] == levels.GAP_NO_TARGET
+    LearningConsent.objects.filter(user=w["jj"]).update(classes=["system", "project", "individual"])
+    aim(coaching, Workspace.objects.get(slug="dimagi"), person=w["jj"], by=w["jj"])
+    row = _level(_levels(w["jj"]).json(), "person")["coaching"]
+    assert row["learning"] and "1 person" in row["note"]
+
+
+def test_an_agent_target_s_findings_are_that_agent_s(w):
+    hal = Agent.objects.get(slug="hal")
+    aim(w["system"], Workspace.objects.get(slug="dimagi"), agent=hal, by=w["jj"])
+    _finding(w["system"], "dimagi", "hal waits on CI", subject_type="agent", subject=str(hal.pk))
+    rows = _level(_levels(w["jj"]).json(), "agent")
+    assert rows["hal"]["output"]["raised"] == 1
 
 
 def test_only_learning_managers_ask_and_a_sub_owner_sees_their_subtree(w):
