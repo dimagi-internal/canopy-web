@@ -77,7 +77,7 @@ person would be proposed to that person through HCP, never written into their en
 
 ## Consolidation
 
-`knowledge.consolidate.run` (after each sync tick) proposes, and never acts:
+`consolidate.run` in `apps/brain/knowledge/consolidate.py` (after each sync tick) proposes, and never acts:
 
 * **merge**: two open findings of one learner, workspace and subject, affecting the same agent or repo, with the same
   issue type and titles sharing most of their words (token Jaccard at least 0.5). Accepting one folds the newer into
