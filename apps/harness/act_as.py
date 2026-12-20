@@ -124,7 +124,7 @@ EXCLUDED_PREFIXES: dict[str, str] = {
     "/api/runner-device-key-requests/": _RUNNER,
     "/api/harness/runner-pairings/": _RUNNER,
     "/api/harness/runner-invitations/": _RUNNER,
-    "/api/harness/runner-credential-sets/": "runner credentials",
+    "/api/harness/runner-account-lists/": "runner credentials",
     "/api/workspaces/invites/": "accepting an invitation into a workspace",
 }
 

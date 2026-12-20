@@ -340,7 +340,7 @@ describe('vault page', () => {
       secrets: ['claude-token:3374cda1', 'gog-oauth-client'],
       secret_rows: [
         { name: 'claude-token:3374cda1', used_by: [{ name: 'ace', kind: 'token', cli: 'claude-code', position: 2,
-          list_name: 'dimagi credentials', credential_set: true, runner: 'r1', runner_workspace: 'dimagi' }] },
+          list_name: 'dimagi credentials', account_list: true, runner: 'r1', runner_workspace: 'dimagi' }] },
         { name: 'gog-oauth-client', used_by: [] },
       ],
     })} />)

@@ -46,7 +46,7 @@ class ZkValuesIn(StrictModel):
     kv: int
     values: list[ZkValueIn]
     #: Workspace vaults only: these values are copies of the same names in that vault
-    #: (a credential set's other tree), re-sealed in the caller's browser. They keep the
+    #: (an account list's other tree), re-sealed in the caller's browser. They keep the
     #: source's "set at" time, so the copy reads as the same value, not a newer one.
     #: The caller must manage it too, and it must hold every name.
     copied_from: uuid.UUID | None = None
@@ -231,9 +231,9 @@ class VaultSecretUseOut(StrictModel):
     cli: str
     #: Its place in the list, from 1: the runner tries them in this order.
     position: int
-    #: The credential set's name, or the runner's when the list is its own.
+    #: The account list's name, or the runner's when the list is its own.
     list_name: str
-    credential_set: bool
+    account_list: bool
     #: A runner reading that list (and its workspace): its Credentials tab is where the entry is changed.
     runner: str
     runner_workspace: str

@@ -83,11 +83,11 @@ def _set(ctx) -> RunnerAccountList:
     return RunnerAccountList.objects.create(owner=ctx["user"], workspace=ctx["ws"], name="jj credentials")
 
 
-def test_every_runner_on_a_credential_set_tests_again(ctx):
-    cset = _set(ctx)
-    a = _runner(ctx, "fleet-a", credential_set=cset)
-    b = _runner(ctx, "fleet-b", credential_set=cset)
-    RunnerLogin.objects.create(credential_set=cset, kind=RunnerLogin.TOKEN, key="aaaa0001", position=0)
+def test_every_runner_on_a_account_list_tests_again(ctx):
+    alist = _set(ctx)
+    a = _runner(ctx, "fleet-a", account_list=alist)
+    b = _runner(ctx, "fleet-b", account_list=alist)
+    RunnerLogin.objects.create(account_list=alist, kind=RunnerLogin.TOKEN, key="aaaa0001", position=0)
     for r in (a, b):
         RunnerCredential.objects.create(runner=r)
     before = {r.pk: _stamp(r) for r in (a, b)}
@@ -98,8 +98,8 @@ def test_every_runner_on_a_credential_set_tests_again(ctx):
 
 
 def test_only_the_sets_owner_rechecks_a_shared_list(ctx):
-    cset = _set(ctx)
-    runner = _runner(ctx, "fleet-a", credential_set=cset)
+    alist = _set(ctx)
+    runner = _runner(ctx, "fleet-a", account_list=alist)
     sam = User.objects.create_user("sam", "sam@dimagi.com", "pw")
     WorkspaceMembership.objects.create(workspace=ctx["ws"], user=sam, role=WorkspaceMembership.OWNER)
     harness_runners.grant_runner_admin(runner, sam)

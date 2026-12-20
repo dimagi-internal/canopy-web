@@ -7,7 +7,7 @@ The rules these hold:
   work IN that tree, from a browser behind a passkey; a token cannot, a person of
   another tree cannot, and the fleet's owner must be able to run work there too;
 - each tree's runner on a member is its own runner (its own name, key, owner,
-  workspace, credential set), and signs in only as itself;
+  workspace, account list), and signs in only as itself;
 - each tree has its own ECDH key: a tree's vault copies go only to that tree's
   runners, and a member whose runners bring another tree's key is refused whole;
 - routing and fail-over stay inside a tree;
@@ -209,7 +209,7 @@ def test_a_person_of_the_tree_approves_it_and_owns_its_runners(world):
     tree = _tree(world)
     assert tree.status == RunnerFleetTree.ACTIVE and tree.owner == world["mo"]
     # Not the fleet's set: a set has one owner, and mo is not jj.
-    assert tree.credential_set.owner == world["mo"] and tree.credential_set != world["fleet"].credential_set
+    assert tree.account_list.owner == world["mo"] and tree.account_list != world["fleet"].account_list
 
 
 def test_the_fleets_owner_who_administers_the_tree_may_approve_it_alone(world):
@@ -217,7 +217,7 @@ def test_the_fleets_owner_who_administers_the_tree_may_approve_it_alone(world):
     WorkspaceMembership.objects.filter(workspace=world["m"], user=world["jj"]).update(
         role=WorkspaceMembership.ADMIN)
     tree = _tree(world, by="jj")
-    assert tree.owner == world["jj"] and tree.credential_set == world["fleet"].credential_set
+    assert tree.owner == world["jj"] and tree.account_list == world["fleet"].account_list
 
 
 def test_a_person_of_another_tree_cannot_see_or_approve_it(world):
@@ -278,10 +278,10 @@ def test_approving_needs_a_fresh_passkey(world):
     assert RunnerFleetTree.objects.get(pk=tree_id).status == RunnerFleetTree.PENDING
 
 
-def test_someone_elses_credential_set_is_not_found(world):
+def test_someone_elses_account_list_is_not_found(world):
     tree_id = _ask_tree(world).json()["id"]
     assert _approve(world["mo_browser"], tree_id,
-                    credential_set=str(world["fleet"].credential_set_id)).status_code == 404
+                    account_list=str(world["fleet"].account_list_id)).status_code == 404
 
 
 # ---- a member joins with one runner per tree --------------------------------------------
@@ -310,7 +310,7 @@ def test_after_its_approval_each_trees_runner_is_its_own(world, sts, aws):
     assert home.owner == world["jj"] and home.workspace_id == "connect" and home.fleet_tree is None
     assert mine.owner == world["mo"] and mine.workspace_id == "marshellis" and mine.fleet_tree == tree
     assert mine.capabilities["serves"] == {"kind": "tree", "root": "marshellis"}
-    assert mine.credential_set == tree.credential_set and mine.machine_id == home.machine_id
+    assert mine.account_list == tree.account_list and mine.machine_id == home.machine_id
     assert set(mine.enrollments.values_list("workspace_id", flat=True)) == {"marshellis"}
     key = RunnerDeviceKey.objects.get(pk=body["device_keys"][mine.name])
     # Its ECDH key is the TREE's, approved by the person who approved the tree.
@@ -386,7 +386,7 @@ def test_a_trees_vault_copies_go_to_its_runners_only(world, sts, aws):
     ids = one.join(sts).json()["runners"]
     mine = Runner.objects.get(pk=ids[f"{one.home}-marshellis"])
     home = Runner.objects.get(pk=ids[one.home])
-    vault = tree.credential_set.vaults.get()
+    vault = tree.account_list.vaults.get()
     assert vault.workspace_id == "marshellis"
     type(vault).objects.filter(pk=vault.pk).update(kv=1)
     VaultKeyWrap.objects.create(vault=vault, kv=1, kind=VaultKeyWrap.DEVICE,
@@ -420,7 +420,7 @@ def _member(world, instance, tree=None, *, online=True):
     return Runner.objects.create(
         name=name, kind=Runner.CLOUD, owner=tree.owner if tree else fleet.owner,
         workspace_id=tree.workspace_id if tree else fleet.workspace_id, fleet=fleet, fleet_tree=tree,
-        instance_id=instance, credential_set=(tree or fleet).credential_set, power=Runner.POWER_ON,
+        instance_id=instance, account_list=(tree or fleet).account_list, power=Runner.POWER_ON,
         power_changed_at=now - dt.timedelta(hours=2),
         status=Runner.ONLINE if online else Runner.DISCONNECTED,
         last_heartbeat_at=now if online else now - dt.timedelta(hours=1), capabilities={"sessions": True})
@@ -587,7 +587,7 @@ def test_a_retired_tree_is_asked_for_and_approved_from_the_start(two_trees, sts,
     res = _ask_tree(w)
     assert res.status_code == 201 and res.json()["status"] == "pending" and res.json()["owner_email"] == ""
     tree = RunnerFleetTree.objects.get(pk=w["tree"].pk)
-    assert tree.vault_wraps == {} and tree.routing == {} and tree.credential_set is None
+    assert tree.vault_wraps == {} and tree.routing == {} and tree.account_list is None
 
 
 def test_the_fleet_lists_its_trees_and_their_runners(two_trees):
@@ -650,7 +650,7 @@ def test_a_new_approver_never_receives_an_earlier_approvers_vault_copies(world, 
     aws.add(I2)
     one = Machine(I1)
     mine = Runner.objects.get(pk=one.join(sts).json()["runners"][f"{one.home}-marshellis"])
-    vault = tree.credential_set.vaults.get()
+    vault = tree.account_list.vaults.get()
     type(vault).objects.filter(pk=vault.pk).update(kv=1)
     VaultKeyWrap.objects.create(vault=vault, kv=1, kind=VaultKeyWrap.DEVICE,
                                 device_key=mine.device_keys.get(), wrap={"ct": "p1"})
@@ -679,7 +679,7 @@ def test_copies_are_read_only_from_the_trees_current_owners_live_runners(world, 
     aws.add(I1)
     box = Machine(I1)
     box.join(sts)
-    vault = tree.credential_set.vaults.get()
+    vault = tree.account_list.vaults.get()
     type(vault).objects.filter(pk=vault.pk).update(kv=1)
     # A runner of the tree that is not its owner's (or retired) holds a copy: never read.
     stray = _member(world, I2, tree)

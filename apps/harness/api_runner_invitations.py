@@ -118,8 +118,8 @@ def _rsa_out(holder) -> dict:
 
 def fleet_tree_out(tree) -> RunnerFleetTreeOut:
     fleet = tree.fleet
-    vault = (account_lists.vault_in_tree(tree.credential_set, tree.workspace_id)
-             if tree.credential_set_id else None)
+    vault = (account_lists.vault_in_tree(tree.account_list, tree.workspace_id)
+             if tree.account_list_id else None)
     return RunnerFleetTreeOut(
         id=tree.pk, fleet_id=fleet.pk, fleet_name=fleet.name, name=machine_names.tree_name(tree),
         workspace=tree.workspace_id, status=tree.status,
@@ -129,22 +129,22 @@ def fleet_tree_out(tree) -> RunnerFleetTreeOut:
         owner_email=(tree.owner.email or "") if tree.owner_id else "", approved_at=tree.approved_at,
         held_since=tree.lost_since, held_reason=tree.lost_reason,
         held_until=(tree.lost_since + fleets.tree_grace()) if tree.lost_since else None,
-        credential_set_id=tree.credential_set_id, credential_vault_id=getattr(vault, "pk", None),
+        account_list_id=tree.account_list_id, credential_vault_id=getattr(vault, "pk", None),
         approve_url=fleet_tree_approve_url(tree), created_at=tree.created_at,
         members=_members_out(tree.members.all()),
     )
 
 
 def fleet_out(fleet) -> RunnerFleetOut:
-    trees = list(fleet.trees.select_related("fleet__owner", "owner", "credential_set").order_by("created_at"))
+    trees = list(fleet.trees.select_related("fleet__owner", "owner", "account_list").order_by("created_at"))
     return RunnerFleetOut(
         id=fleet.pk, name=fleet.name, workspace=fleet.workspace_id, status=fleet.status,
         role_arn=fleet.role_arn, region=fleet.region, group_name=fleet.group_name,
         min_members=fleet.min_members, max_members=fleet.max_members, member_turns=fleet.member_turns,
         rotate_after_hours=fleet.rotate_after_hours, drain_minutes=fleet.drain_minutes,
         group_problem=fleet.group_problem,
-        credential_set_id=fleet.credential_set_id,
-        credential_vault_id=getattr(account_lists.vault_in_tree(fleet.credential_set, fleet.workspace_id), "pk", None),
+        account_list_id=fleet.account_list_id,
+        credential_vault_id=getattr(account_lists.vault_in_tree(fleet.account_list, fleet.workspace_id), "pk", None),
         has_ecdh_key=bool(fleet.ecdh_public_jwk), **_rsa_out(fleet), approved_at=fleet.approved_at,
         owner_email=fleet.owner.email or "",
         members=_members_out(fleet.members.filter(fleet_tree__isnull=True)),

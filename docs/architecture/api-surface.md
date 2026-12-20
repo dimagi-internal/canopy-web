@@ -15,7 +15,7 @@ The canonical tenant URL is `/api/w/{ws}/…`: `apps/api/tenancy.py::WorkspaceRe
 - [api-agent-projects-and-tasks.md](api-agent-projects-and-tasks.md) — Routes for projects and tasks by address, knowledge-base versions, proposals, backings, contributors and the workspace task list.
 - [api-turns-and-routing.md](api-turns-and-routing.md) — Routes that start and run turns: triggers, schedules, routing, claiming turns, reported sessions, readiness drills, auto-debug, recurring turns and direct use.
 - [api-runners.md](api-runners.md) — Routes for the runner registry: gates, device keys, machine and laptop pairing, releases, the runners list and capability leases.
-- [api-runner-credentials.md](api-runner-credentials.md) — Routes for how a cloud runner signs in and gets its credentials, and the credential sets several runners read.
+- [api-runner-credentials.md](api-runner-credentials.md) — Routes for how a cloud runner signs in and gets its credentials, and the account lists several runners read.
 - [api-people-and-attention.md](api-people-and-attention.md) — Routes for people and contacts, the HCP service, asks, attention and alerts, user-level views, huddles, engagement and project check-ins.
 - [api-chat-and-sessions.md](api-chat-and-sessions.md) — Routes for multiplayer chat sessions (the live entry point) and shared Claude Code transcripts.
 - [api-channels.md](api-channels.md) — Routes for the channels people reach agents on: Slack, workspace mail, inbound push, Web Push and the embedded widget.

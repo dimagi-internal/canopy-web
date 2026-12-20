@@ -48,13 +48,13 @@ class World:
                            for s in ("dimagi", "marshellis"))
         for w in (self.ws, self.m):
             WorkspaceMembership.objects.create(user=self.jj, workspace=w, role=WorkspaceMembership.OWNER)
-        self.cset = RunnerAccountList.objects.create(name="s", workspace=self.ws, owner=self.jj)
+        self.alist = RunnerAccountList.objects.create(name="s", workspace=self.ws, owner=self.jj)
         self.fleet = RunnerFleet.objects.create(
             name="dimagi-fleet-1", workspace=self.ws, owner=self.jj, role_arn=ROLE, role_jkt="r",
-            region="us-east-1", group_name=GROUP, credential_set=self.cset, status=RunnerFleet.ACTIVE)
+            region="us-east-1", group_name=GROUP, account_list=self.alist, status=RunnerFleet.ACTIVE)
         self.tree = RunnerFleetTree.objects.create(
             fleet=self.fleet, workspace=self.m, owner=self.jj, requested_by=self.jj,
-            credential_set=self.cset, status=RunnerFleetTree.ACTIVE)
+            account_list=self.alist, status=RunnerFleetTree.ACTIVE)
         self.a, self.am = self.member(A), self.member(A, self.tree)
         self.b = self.member(B)
         now = timezone.now()
@@ -74,7 +74,7 @@ class World:
         r = Runner.objects.create(
             name=fleets.tree_member_name(self.fleet, iid, tree) if tree else fleets.member_name(self.fleet, iid),
             kind=Runner.CLOUD, owner=self.jj, workspace=self.m if tree else self.ws, fleet=self.fleet,
-            fleet_tree=tree, instance_id=iid, credential_set=self.cset, power_changed_at=now,
+            fleet_tree=tree, instance_id=iid, account_list=self.alist, power_changed_at=now,
             status=Runner.ONLINE, last_heartbeat_at=now, capabilities={"sessions": True})
         return enrolled(r, self.m if tree else self.ws)
 

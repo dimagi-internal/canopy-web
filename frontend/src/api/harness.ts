@@ -89,7 +89,7 @@ export type CredentialRecheck = components['schemas']['RunnerCredentialRecheckOu
 
 /** "Check again": after a subscription's usage was reset, the runner tests its Claude
  *  credentials now instead of waiting for the reset it recorded. A cloud runner (and
- *  every runner on its credential set) asks within `within_seconds` and lifts its own
+ *  every runner on its account list) asks within `within_seconds` and lifts its own
  *  cap pause if one answers; a laptop's usage-cap pause is lifted. */
 export async function recheckRunnerCredentials(runnerId: string): Promise<CredentialRecheck> {
   const res = await apiV2.POST('/api/harness/runners/{runner_id}/credentials/recheck', {
@@ -297,30 +297,30 @@ export async function createRunnerVault(runnerId: string): Promise<RunnerVault> 
   return unwrap(res, 'createRunnerVault') as unknown as RunnerVault
 }
 
-/** A credential set: one list several cloud runners read, with a vault per workspace tree. */
-export type RunnerCredentialSet = components['schemas']['RunnerCredentialSetOut']
+/** An account list: one list several cloud runners read, with a vault per workspace tree. */
+export type RunnerAccountList = components['schemas']['RunnerAccountListOut']
 
-/** The credential sets you own. */
-export async function listRunnerCredentialSets(): Promise<RunnerCredentialSet[]> {
-  const res = await apiV2.GET('/api/harness/runner-credential-sets/')
-  return unwrap(res, 'listRunnerCredentialSets') as unknown as RunnerCredentialSet[]
+/** The account lists you own. */
+export async function listRunnerAccountLists(): Promise<RunnerAccountList[]> {
+  const res = await apiV2.GET('/api/harness/runner-account-lists/')
+  return unwrap(res, 'listRunnerAccountLists') as unknown as RunnerAccountList[]
 }
 
 /** Share a runner's own list as a new set: its entries and vault move onto it. */
-export async function shareRunnerCredentials(runnerId: string, name: string): Promise<RunnerCredentialSet> {
-  const res = await apiV2.POST('/api/harness/runner-credential-sets/', {
+export async function shareRunnerCredentials(runnerId: string, name: string): Promise<RunnerAccountList> {
+  const res = await apiV2.POST('/api/harness/runner-account-lists/', {
     body: { runner: runnerId, name },
   })
-  return unwrap(res, 'shareRunnerCredentials') as unknown as RunnerCredentialSet
+  return unwrap(res, 'shareRunnerCredentials') as unknown as RunnerAccountList
 }
 
-/** Which set a runner reads: a set's id, or null for its own list again. */
-export async function setRunnerCredentialSet(runnerId: string, setId: string | null): Promise<CredentialStatus> {
-  const res = await apiV2.PUT('/api/harness/runner-credential-sets/runners/{runner_id}', {
+/** Which set a runner reads: a list's id, or null for its own list again. */
+export async function setRunnerAccountList(runnerId: string, setId: string | null): Promise<CredentialStatus> {
+  const res = await apiV2.PUT('/api/harness/runner-account-lists/runners/{runner_id}', {
     params: { path: { runner_id: runnerId } },
-    body: { credential_set: setId },
+    body: { account_list: setId },
   })
-  return unwrap(res, 'setRunnerCredentialSet') as unknown as CredentialStatus
+  return unwrap(res, 'setRunnerAccountList') as unknown as CredentialStatus
 }
 
 /** A token or API key whose value the caller seals into the runner's vault: the entry

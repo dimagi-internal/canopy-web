@@ -16,7 +16,7 @@ import { sealWorkspaceVaultValue } from '@/vault/operations'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
 import { RunnerReauth } from './RunnerReauth'
 import { RunnerVaultRow } from '@/components/supervisor/RunnerVaultRow'
-import { CredentialSetRow } from '@/components/supervisor/CredentialSetRow'
+import { AccountListRow } from '@/components/supervisor/AccountListRow'
 import { CredentialName, NewApiKey, ReplaceKey, smallButton } from '@/components/supervisor/CredentialKeyForms'
 
 export type { CredentialStatus }
@@ -40,7 +40,7 @@ export const KIND_LABEL: Record<CredentialKind, string> = {
 }
 
 /** What each kind is for, in the order the chooser offers them: a token first, as it is
- *  the one that suits a cloud runner (it lasts a year and every runner on a set can use it). */
+ *  the one that suits a cloud runner (it lasts a year and every runner on a shared list can use it). */
 const KIND_HINT: Record<CredentialKind, string> = {
   token: 'Sign in to a Claude subscription in your browser; the runner keeps a token for a year.',
   api_key: 'Paste an Anthropic API key. Billed per use.',
@@ -206,7 +206,7 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
       'Failed to seal the key into the vault')
     : Promise.resolve(false)
   const refusal = (kind: CredentialKind) =>
-    addRefusal(kind, { onSet: Boolean(status?.credential_set), hasVaultKey: Boolean(openVault) })
+    addRefusal(kind, { onSet: Boolean(status?.account_list), hasVaultKey: Boolean(openVault) })
 
   const reorder = (key: string, to: number) => {
     const next = moved(keys, key, to)
@@ -261,7 +261,7 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
       )}
 
       {status && (
-        <CredentialSetRow
+        <AccountListRow
           runnerId={runnerId}
           status={status}
           busy={busy}

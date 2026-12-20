@@ -25,9 +25,9 @@ const api = vi.hoisted(() => ({
   submitRunnerMintCode: vi.fn(),
   createRunnerVault: vi.fn(),
   addVaultedRunnerCredential: vi.fn(),
-  listRunnerCredentialSets: vi.fn(),
+  listRunnerAccountLists: vi.fn(),
   shareRunnerCredentials: vi.fn(),
-  setRunnerCredentialSet: vi.fn(),
+  setRunnerAccountList: vi.fn(),
 }))
 vi.mock('@/api/harness', () => api)
 const vaultApi = vi.hoisted(() => ({ getKeyset: vi.fn(), getWorkspaceVaultZk: vi.fn() }))
@@ -193,10 +193,10 @@ describe('RunnerCredentials', () => {
     expect((screen.getByTestId('cred-add-login') as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('offers no login to a runner on a credential set, saying why, before the server has to refuse it', async () => {
+  it('offers no login to a runner on an account list, saying why, before the server has to refuse it', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue({
       ...status([]), vaults: [{ vault_id: 'v1', name: 'v', kv: 1 }],
-      credential_set: { id: 's1', name: 'jj credentials', workspace: 'dimagi', entries: [], candidates: [], runners: [], vaults: [] },
+      account_list: { id: 's1', name: 'jj credentials', workspace: 'dimagi', entries: [], candidates: [], runners: [], vaults: [] },
     })
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('cred-add'))
@@ -340,7 +340,7 @@ describe('a shared credential list', () => {
   const onSet = (): CredentialStatus => ({
     ...status([missingToken]),
     vaults: [marshVault],
-    credential_set: {
+    account_list: {
       id: 's1', name: 'jj credentials', workspace: 'dimagi',
       entries: [{ name: 'jj max', kind: 'token' }],
       candidates: [
@@ -360,48 +360,48 @@ describe('a shared credential list', () => {
   const withAccess = (dimagi: Partial<{ can_read: boolean; can_write: boolean; missing: string[]; stale: string[] }>,
     marsh: Partial<{ can_read: boolean; can_write: boolean; kv: number; missing: string[]; stale: string[] }>): CredentialStatus => {
     const s = onSet()
-    const [d, m] = s.credential_set!.vaults
-    return { ...s, credential_set: { ...s.credential_set!, vaults: [{ ...d, ...dimagi }, { ...m, ...marsh }] } }
+    const [d, m] = s.account_list!.vaults
+    return { ...s, account_list: { ...s.account_list!, vaults: [{ ...d, ...dimagi }, { ...m, ...marsh }] } }
   }
 
-  it('names the set, its list, who reads it, and what this tree has no value for yet', async () => {
+  it('names the list, its list, who reads it, and what this tree has no value for yet', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(onSet())
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
     // A count, with the machines' names one click away: a fleet makes the list long.
-    const others = await screen.findByTestId('cred-set-others')
+    const others = await screen.findByTestId('account-list-others')
     expect(others.querySelector('summary')?.textContent).toBe('Read by this runner and 1 other')
     expect(others.textContent).toContain('dimagi-0abc')
-    expect(screen.getByTestId('cred-set-missing').textContent).toContain('The token: no secret in this workspace’s vault yet')
+    expect(screen.getByTestId('account-list-missing').textContent).toContain('The token: no secret in this workspace’s vault yet')
     // Each tree's vault is named and linked, this runner's first.
-    expect(screen.getByTestId('cred-set-vault').getAttribute('href')).toBe(`/w/marsh/vaults/${marshVault.vault_id}`)
-    const dimagi = screen.getByTestId('cred-set-tree-dimagi')
+    expect(screen.getByTestId('account-list-vault').getAttribute('href')).toBe(`/w/marsh/vaults/${marshVault.vault_id}`)
+    const dimagi = screen.getByTestId('account-list-tree-dimagi')
     expect(dimagi.textContent).toContain('Runners in dimagi use jj credentials: every secret set')
     expect(dimagi.querySelector('a')?.getAttribute('href')).toBe('/w/dimagi/vaults/vd')
     // A token with no value in this tree is one to get, not to replace.
     screen.getByText('Get a token')
   })
 
-  it('reads one of your sets', async () => {
+  it('reads one of your lists', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(status([]))
-    api.listRunnerCredentialSets.mockResolvedValue([onSet().credential_set])
-    api.setRunnerCredentialSet.mockResolvedValue(onSet())
+    api.listRunnerAccountLists.mockResolvedValue([onSet().account_list])
+    api.setRunnerAccountList.mockResolvedValue(onSet())
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
-    fireEvent.click(await screen.findByTestId('cred-set-use'))
-    fireEvent.change(await screen.findByTestId('cred-set-pick'), { target: { value: 's1' } })
-    await waitFor(() => expect(api.setRunnerCredentialSet).toHaveBeenCalledWith('r1', 's1'))
-    await screen.findByTestId('cred-set')
+    fireEvent.click(await screen.findByTestId('account-list-use'))
+    fireEvent.change(await screen.findByTestId('account-list-pick'), { target: { value: 's1' } })
+    await waitFor(() => expect(api.setRunnerAccountList).toHaveBeenCalledWith('r1', 's1'))
+    await screen.findByTestId('account-list')
   })
 
-  it('adds another runner to the set, and says why one cannot be added', async () => {
+  it('adds another runner to the list, and says why one cannot be added', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(onSet())
-    api.setRunnerCredentialSet.mockResolvedValue(onSet())
+    api.setRunnerAccountList.mockResolvedValue(onSet())
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
-    const pick = await screen.findByTestId('cred-set-add')
+    const pick = await screen.findByTestId('account-list-add')
     const busy = [...pick.querySelectorAll('option')].find((o) => o.value === 'r4')!
     expect(busy.disabled).toBe(true)
     expect(busy.textContent).toContain('has accounts of its own')
     fireEvent.change(pick, { target: { value: 'r3' } })
-    await waitFor(() => expect(api.setRunnerCredentialSet).toHaveBeenCalledWith('r3', 's1'))
+    await waitFor(() => expect(api.setRunnerAccountList).toHaveBeenCalledWith('r3', 's1'))
   })
 
   describe('copying a value this tree lacks from another tree', () => {
@@ -416,9 +416,9 @@ describe('a shared credential list', () => {
     it('opens it from the tree that has it and seals it into this one, in the browser', async () => {
       api.getRunnerCredentialStatus.mockResolvedValue(withAccess({ can_read: true }, { can_write: true }))
       renderWithRouter(<RunnerCredentials runnerId="r1" />)
-      const button = await screen.findByTestId('cred-set-copy-claude-token:tt')
+      const button = await screen.findByTestId('account-list-copy-claude-token:tt')
       expect(button.textContent).toBe('Copy the token from dimagi')
-      expect(screen.getByTestId('cred-set-missing').textContent).toContain('Copy it from another workspace below')
+      expect(screen.getByTestId('account-list-missing').textContent).toContain('Copy it from another workspace below')
       fireEvent.click(button)
       // Sealed as a copy of dimagi's, so it keeps dimagi's "set at" and neither tree looks old after.
       await waitFor(() => expect(ops.sealWorkspaceVaultValue)
@@ -432,10 +432,10 @@ describe('a shared credential list', () => {
       api.getRunnerCredentialStatus.mockResolvedValue(
         withAccess({ can_read: true }, { can_write: true, missing: [], stale: ['claude-token:tt'] }))
       renderWithRouter(<RunnerCredentials runnerId="r1" />)
-      const button = await screen.findByTestId('cred-set-copy-claude-token:tt')
+      const button = await screen.findByTestId('account-list-copy-claude-token:tt')
       expect(button.textContent).toBe('Copy the newer token from dimagi')
-      expect(screen.getByTestId('cred-set-stale').textContent).toContain('this workspace still has the old one')
-      expect(screen.queryByTestId('cred-set-missing')).toBeNull()
+      expect(screen.getByTestId('account-list-stale').textContent).toContain('this workspace still has the old one')
+      expect(screen.queryByTestId('account-list-missing')).toBeNull()
       fireEvent.click(button)
       await waitFor(() => expect(ops.sealWorkspaceVaultValue)
         .toHaveBeenCalledWith('vm', 'claude-token:tt', 'opened-in-browser', ME, 'vd'))
@@ -446,9 +446,9 @@ describe('a shared credential list', () => {
       api.getRunnerCredentialStatus.mockResolvedValue(
         withAccess({ can_read: true, stale: ['claude-token:tt'] }, { can_write: true, missing: [] }))
       renderWithRouter(<RunnerCredentials runnerId="r1" />)
-      await screen.findByTestId('cred-set')
-      expect(screen.queryByTestId('cred-set-copy-claude-token:tt')).toBeNull()
-      expect(screen.getByTestId('cred-set-tree-dimagi').textContent).toContain('1 out of date')
+      await screen.findByTestId('account-list')
+      expect(screen.queryByTestId('account-list-copy-claude-token:tt')).toBeNull()
+      expect(screen.getByTestId('account-list-tree-dimagi').textContent).toContain('1 out of date')
     })
 
     it.each([
@@ -459,18 +459,18 @@ describe('a shared credential list', () => {
     ])('offers no copy when %s', async (_why, s) => {
       api.getRunnerCredentialStatus.mockResolvedValue(s)
       renderWithRouter(<RunnerCredentials runnerId="r1" />)
-      await screen.findByTestId('cred-set')
-      expect(screen.queryByTestId('cred-set-copy-claude-token:tt')).toBeNull()
+      await screen.findByTestId('account-list')
+      expect(screen.queryByTestId('account-list-copy-claude-token:tt')).toBeNull()
       expect(ops.revealWorkspaceVaultValue).not.toHaveBeenCalled()
     })
   })
 
   it('stops reading it after asking', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(onSet())
-    api.setRunnerCredentialSet.mockResolvedValue(status([]))
+    api.setRunnerAccountList.mockResolvedValue(status([]))
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
-    fireEvent.click(await screen.findByTestId('cred-set-leave'))
-    await waitFor(() => expect(api.setRunnerCredentialSet).toHaveBeenCalledWith('r1', null))
+    fireEvent.click(await screen.findByTestId('account-list-leave'))
+    await waitFor(() => expect(api.setRunnerAccountList).toHaveBeenCalledWith('r1', null))
   })
 })

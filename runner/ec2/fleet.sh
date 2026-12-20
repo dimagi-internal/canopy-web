@@ -5,7 +5,7 @@
 #   aws sso login --profile labs
 #   ./fleet.sh up   --name dimagi --workspace dimagi [--instance-type m7i.xlarge]
 #                   [--min 1] [--max 4] [--warm 1] [--agents ace,eva] [--projects canopy-web]
-#                   [--credential-set "jj credentials"] [--volume-size 60]
+#                   [--account-list "jj credentials"] [--volume-size 60]
 #                   [--runners tree:dimagi,tree:marshellis [--remove-tree <ws>]]
 #   ./fleet.sh keys --name dimagi
 #   ./fleet.sh down --name dimagi
@@ -22,7 +22,7 @@
 # joins by itself — AWS vouches for it — and canopy-web sizes the group. Re-running
 # `up` on an approved fleet updates the stack and the bounds; it asks nothing.
 #
-# `--credential-set`: the members read one of your existing credential sets (by name or
+# `--account-list`: the members read one of your existing account lists (by name or
 # id) — a list other runners of yours already read, in this workspace tree or another;
 # without it the fleet gets a new set of its own. Only asked when the fleet is created.
 #
@@ -50,7 +50,7 @@ AWS=(aws --profile "$PROFILE" --region "$REGION")
 BASE_URL="${CANOPY_BASE_URL:-https://canopy.dimagi.com}"
 TOKEN_FILE="$HOME/.claude/canopy/workbench-token"
 CMD="${1:-}"; shift || true
-NAME="" WORKSPACE="" INSTANCE_TYPE="" MIN=1 MAX=4 WARM=1 AGENTS="" PROJECTS="" APPROVE_MINUTES=30 CREDENTIAL_SET=""
+NAME="" WORKSPACE="" INSTANCE_TYPE="" MIN=1 MAX=4 WARM=1 AGENTS="" PROJECTS="" APPROVE_MINUTES=30 ACCOUNT_LIST=""
 RUNNERS="" REMOVE_TREES="" VOLUME_SIZE=""
 
 usage() {
@@ -70,7 +70,7 @@ while [[ $# -gt 0 ]]; do
     --agents) AGENTS="$2"; shift 2 ;;
     --projects) PROJECTS="$2"; shift 2 ;;
     --approve-minutes) APPROVE_MINUTES="$2"; shift 2 ;;
-    --credential-set) CREDENTIAL_SET="$2"; shift 2 ;;
+    --account-list) ACCOUNT_LIST="$2"; shift 2 ;;
     --runners) RUNNERS="$2"; shift 2 ;;
     --volume-size) VOLUME_SIZE="$2"; shift 2 ;;
     --remove-tree) REMOVE_TREES="${REMOVE_TREES:+$REMOVE_TREES,}$2"; shift 2 ;;
@@ -81,7 +81,7 @@ done
 [[ "$CMD" == "up" || "$CMD" == "down" || "$CMD" == "keys" ]] || usage
 if [[ "$CMD" == "keys" ]]; then
   # Everything but the name comes from the live stacks: there is nothing to restate.
-  [[ -z "$WORKSPACE$INSTANCE_TYPE$AGENTS$PROJECTS$CREDENTIAL_SET$RUNNERS$REMOVE_TREES$VOLUME_SIZE" ]] \
+  [[ -z "$WORKSPACE$INSTANCE_TYPE$AGENTS$PROJECTS$ACCOUNT_LIST$RUNNERS$REMOVE_TREES$VOLUME_SIZE" ]] \
     || die "keys takes --name only: it reads everything else from the fleet's stacks"
 fi
 [[ "$NAME" =~ ^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$ ]] || die "--name: a lowercase slug of at most 40 characters"
@@ -425,13 +425,13 @@ if [[ -n "$FLEET_ID" ]]; then
 fi
 
 SET_ID=""
-if [[ -n "$CREDENTIAL_SET" ]]; then
-  canopy GET /api/harness/runner-credential-sets/ > "$TMPC/sets.json"
-  [[ "$(cat "$TMPC/code")" == "200" ]] || die "could not list your credential sets (HTTP $(cat "$TMPC/code"))"
-  SET_ID=$(WANT="$CREDENTIAL_SET" python3 -c 'import json,os,sys
+if [[ -n "$ACCOUNT_LIST" ]]; then
+  canopy GET /api/harness/runner-account-lists/ > "$TMPC/sets.json"
+  [[ "$(cat "$TMPC/code")" == "200" ]] || die "could not list your account lists (HTTP $(cat "$TMPC/code"))"
+  SET_ID=$(WANT="$ACCOUNT_LIST" python3 -c 'import json,os,sys
 want = os.environ["WANT"]
 print(next((s["id"] for s in json.load(open(sys.argv[1])) if want in (s["id"], s["name"])), ""))' "$TMPC/sets.json")
-  [[ -n "$SET_ID" ]] || die "no credential set of yours is called '$CREDENTIAL_SET'"
+  [[ -n "$SET_ID" ]] || die "no account list of yours is called '$ACCOUNT_LIST'"
 fi
 
 BODY=$(NAME="$NAME" WS="$WORKSPACE" ROLE="$ROLE_ARN" DER="$ECDH_DER" REGION="$REGION" GROUP="$STACK" \
@@ -448,7 +448,7 @@ print(json.dumps({
     "region": os.environ["REGION"], "group_name": os.environ["GROUP"],
     "min_members": int(os.environ["MIN"]), "max_members": int(os.environ["MAX"]),
     "member_turns": int(os.environ["TURNS"]),
-    "credential_set": os.environ["SET_ID"] or None,
+    "account_list": os.environ["SET_ID"] or None,
     # Its RSA-4096 key beside the ECDH key, approved with the fleet; omitted when none.
     **({"rsa_public_jwk": rsa} if rsa else {}),
 }))

@@ -17,7 +17,7 @@ Each member is its own runner: its own device key (role + instance,
 (`<fleet>-<instance id>`). They share what makes them interchangeable: the
 fleet's KMS ECDH key (only the role can use it), so canopy-web hands a new
 member the fleet's copy of each vault key, ciphertext it cannot open
-(`_give_wraps`); and the fleet's credential set, which every member reads as its
+(`_give_wraps`); and the fleet's account list, which every member reads as its
 own list (`runners.list_owner`).
 
 One job on the off-request clock (`apps/common/ticks.py`), `tick`, every
@@ -52,7 +52,7 @@ may serve more: then every member is a machine of several runners (one Unix user
 one runner, one KMS ECDH key per tree, as `runner.cfn.yaml` builds such a machine),
 and everything above is per tree — a tree's own approval (by an admin of the tree's
 root workspace, who owns its runners; `approve_tree`), its own key and copies,
-its own credential set, its own routing, fail-over only to its own runners. A
+its own account list, its own routing, fail-over only to its own runners. A
 fleet's own tree is the fleet row; another is a `RunnerFleetTree` row; code that
 treats both alike calls either a *holder* (`holder_of`). The scaler sizes ONE
 group for every tree's work and counts INSTANCES: a member is idle, emptied and
@@ -214,7 +214,7 @@ def name_for(fleet: RunnerFleet, workspace: str) -> str:
 def holder_of(runner: Runner):
     """What a member runner is a runner OF: its `RunnerFleetTree`, else its fleet (the
     fleet's own tree). Both carry the fields a tree has: owner, approval, ECDH key,
-    vault copies, routing, credential set."""
+    vault copies, routing, account list."""
     return runner.fleet_tree if runner.fleet_tree_id else runner.fleet
 
 
@@ -322,10 +322,10 @@ class FleetRefused(ValueError):
 
 def create(*, user, name: str, workspace: str, role_arn: str, ecdh_public_jwk: dict | None, region: str,
            group_name: str, min_members: int, max_members: int, member_turns: int,
-           credential_set: RunnerAccountList | None = None,
+           account_list: RunnerAccountList | None = None,
            rsa_public_jwk: dict | None = None) -> RunnerInvitation:
-    """A PENDING fleet, its credential set, and the invitation its creator approves
-    (the existing approve page). Nothing joins until that approval. `credential_set`:
+    """A PENDING fleet, its account list, and the invitation its creator approves
+    (the existing approve page). Nothing joins until that approval. `account_list`:
     one of the creator's existing sets for its members to read (others' runners may
     already read it, in this tree or another); else a new one, `<name> credentials`.
     `rsa_public_jwk`: the fleet's KMS RSA-4096 key, approved with the fleet (`fleet_rsa`)."""
@@ -342,8 +342,8 @@ def create(*, user, name: str, workspace: str, role_arn: str, ecdh_public_jwk: d
         raise FleetRefused(f"{role} already belongs to a runner; a fleet needs a role of its own")
     ecdh = device_keys.normalize_public_jwk(ecdh_public_jwk) if ecdh_public_jwk else {}
     rsa_jwk = fleet_rsa.checked(rsa_public_jwk) if rsa_public_jwk else None
-    if credential_set is not None and credential_set.owner_id != user.pk:
-        raise FleetRefused("a fleet reads only a credential set its creator owns")
+    if account_list is not None and account_list.owner_id != user.pk:
+        raise FleetRefused("a fleet reads only an account list its creator owns")
     with transaction.atomic():
         existing = RunnerFleet.objects.select_for_update().filter(name=name).first()
         if existing is not None:
@@ -354,14 +354,14 @@ def create(*, user, name: str, workspace: str, role_arn: str, ecdh_public_jwk: d
             if fleet.role_jkt != jkt and RunnerFleet.objects.filter(role_jkt=jkt).exists():
                 raise FleetRefused(f"{role} is another fleet's role")
             fleet.invitations.all().delete()
-            if credential_set is not None:
-                fleet.credential_set = credential_set
+            if account_list is not None:
+                fleet.account_list = account_list
         elif RunnerFleet.objects.filter(role_jkt=jkt).exists():
             raise FleetRefused(f"{role} is another fleet's role")
         else:
-            cset = credential_set or RunnerAccountList.objects.create(
+            alist = account_list or RunnerAccountList.objects.create(
                 name=f"{name} credentials", workspace_id=workspace, owner=user)
-            fleet = RunnerFleet(name=name, owner=user, credential_set=cset)
+            fleet = RunnerFleet(name=name, owner=user, account_list=alist)
         fleet.workspace_id, fleet.role_arn, fleet.role_jkt = workspace, role, jkt
         fleet.ecdh_public_jwk, fleet.region, fleet.group_name = ecdh, region, group_name
         fleet_rsa.offered(fleet, rsa_jwk)
@@ -527,7 +527,7 @@ def request_tree(fleet: RunnerFleet, *, user, workspace: str, ecdh_public_jwk: d
         # approval carries over — a new one may be another person's.
         tree.status, tree.requested_by, tree.ecdh_public_jwk = RunnerFleetTree.PENDING, user, ecdh
         fleet_rsa.offered(tree, rsa_jwk)
-        tree.owner, tree.approved_at, tree.credential_set = None, None, None
+        tree.owner, tree.approved_at, tree.account_list = None, None, None
         tree.vault_wraps, tree.routing = {}, {}
         tree.save()
         return tree
@@ -541,15 +541,15 @@ def may_approve_tree(tree: RunnerFleetTree, user) -> bool:
     return is_tree_admin(user, tree)
 
 
-def approve_tree(tree: RunnerFleetTree, user, *, credential_set: RunnerAccountList | None = None) -> None:
+def approve_tree(tree: RunnerFleetTree, user, *, account_list: RunnerAccountList | None = None) -> None:
     """An admin of the tree's root approved it (behind the passkey the route asked for): its
-    runners join every member from now on, owned by them. `credential_set`: one of
+    runners join every member from now on, owned by them. `account_list`: one of
     theirs for its runners to read; else the fleet's when they own the fleet (the
     list is shared, each tree keeps its own vault), else a new one of theirs."""
     if not may_approve_tree(tree, user):
         raise FleetRefused("approving a tree needs to be an admin of its root workspace")
-    if credential_set is not None and credential_set.owner_id != user.pk:
-        raise FleetRefused("a tree's runners read only a credential set their owner owns")
+    if account_list is not None and account_list.owner_id != user.pk:
+        raise FleetRefused("a tree's runners read only an account list their owner owns")
     with transaction.atomic():
         # The fleet first (as request_tree does): it must not be retired under the approval.
         RunnerFleet.objects.select_for_update().filter(pk=tree.fleet_id).first()
@@ -559,13 +559,13 @@ def approve_tree(tree: RunnerFleetTree, user, *, credential_set: RunnerAccountLi
         if locked.status != RunnerFleetTree.PENDING or locked.fleet.status == RunnerFleet.RETIRED:
             raise FleetRefused("this tree is not waiting for approval")
         fleet = locked.fleet
-        cset = credential_set or (fleet.credential_set if fleet.owner_id == user.pk else None) or \
+        alist = account_list or (fleet.account_list if fleet.owner_id == user.pk else None) or \
             RunnerAccountList.objects.create(name=f"{fleet.name} {locked.workspace_id} credentials"[:100],
                                                workspace_id=locked.workspace_id, owner=user)
         locked.status, locked.owner, locked.approved_at = RunnerFleetTree.ACTIVE, user, timezone.now()
-        locked.credential_set = cset
+        locked.account_list = alist
         more = fleet_rsa.approve_with(locked, user, locked.approved_at)
-        locked.save(update_fields=["status", "owner", "approved_at", "credential_set", "updated_at", *more])
+        locked.save(update_fields=["status", "owner", "approved_at", "account_list", "updated_at", *more])
     tree.refresh_from_db()
 
 
@@ -702,7 +702,7 @@ def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilit
             runner = Runner.objects.create(
                 name=name, kind=Runner.CLOUD, host=host, capabilities=caps,
                 owner=owner, workspace_id=fleet.workspace_id, machine_id=f"{role}/{instance}",
-                fleet=fleet, instance_id=instance, credential_set=fleet.credential_set,
+                fleet=fleet, instance_id=instance, account_list=fleet.account_list,
                 power=power, power_changed_at=timezone.now())
             key = RunnerDeviceKey.objects.create(
                 runner=runner, kind=RunnerDeviceKey.AWS_IAM, role_arn=role, jkt=jkt,
@@ -769,7 +769,7 @@ def join_runners(*, fleet: RunnerFleet, caller_arn: str, entries: list, refuse) 
     the trees apart on the machine is the machine (a Unix user and a KMS key per
     runner, the broker deriving for that uid only); what keeps them apart here is
     that each runner gets ONLY its own tree's approval, owner, ECDH key, vault copies,
-    credential set and routing. So the call is refused whole when a runner brings
+    account list and routing. So the call is refused whole when a runner brings
     another tree's ECDH key (its broker would serve one tree's key to another's
     runner), two runners bring one key, or a name is no tree's of this fleet."""
     instance = aws_iam_proof.session_name(caller_arn)
@@ -881,7 +881,7 @@ def check_trees(fleet: RunnerFleet, now: dt.datetime) -> tuple[set, list[str]]:
 def _join_tree(tree: RunnerFleetTree, *, name: str, entry, vouched: tuple[str, str, str],
                refuse) -> tuple[Runner, RunnerDeviceKey, bool] | None:
     """One member's runner for `tree`: made (owned by the tree's owner, in its
-    workspace, reading its credential set, routed as its other runners) or re-attached.
+    workspace, reading its account list, routed as its other runners) or re-attached.
     None — it waits — while the tree is not approved, or its owner or the fleet's may
     no longer run work in it (the fleet's owner holds root on every member)."""
     from .api import declared_capabilities  # noqa: PLC0415 — the api module imports this one
@@ -919,7 +919,7 @@ def _join_tree(tree: RunnerFleetTree, *, name: str, entry, vouched: tuple[str, s
             runner = Runner.objects.create(
                 name=name, kind=Runner.CLOUD, host=entry.host or name, capabilities=caps,
                 owner=tree.owner, workspace_id=tree.workspace_id, machine_id=f"{role}/{instance}",
-                fleet=fleet, fleet_tree=tree, instance_id=instance, credential_set=tree.credential_set,
+                fleet=fleet, fleet_tree=tree, instance_id=instance, account_list=tree.account_list,
                 power=power, power_changed_at=timezone.now())
             key = _runner_key(tree, runner, jwk, name, entry.ecdh_public_jwk)
     except IntegrityError:
@@ -967,15 +967,15 @@ def _runner_key(holder, runner: Runner, jwk: dict, name: str, ecdh_public_jwk: d
 
 
 def _attach_vault(holder, runner: Runner) -> None:
-    """Serve a new member runner from its tree's credential set's vault for that tree —
+    """Serve a new member runner from its tree's account list's vault for that tree —
     made with the tree's first runner there, since a vault for runners is made attached
     to one (`account_lists.attach_member`)."""
     from apps.agents.credentials.zk import ZkError  # noqa: PLC0415 — agents imports harness
 
-    if holder.credential_set is None:
+    if holder.account_list is None:
         return
     try:
-        account_lists.attach_member(holder.credential_set, runner, by=holder.owner)
+        account_lists.attach_member(holder.account_list, runner, by=holder.owner)
     except ZkError as exc:
         # The member still runs; it reads no credentials until this is fixed, and
         # its health says so (`claude.credentials`).
@@ -1052,7 +1052,7 @@ def _give_wraps(holder, key: RunnerDeviceKey) -> int:
 
 def _give(holder, keys) -> int:
     """Hand member runners their tree's copy of each vault key: a workspace vault's
-    (the credential set's) and an agent's. The copy is wrapped to the tree's ECDH key,
+    (the account list's) and an agent's. The copy is wrapped to the tree's ECDH key,
     which each runner's key IS (and only the fleet's role can use, and the member's
     broker serves to this tree's runner only), so it opens there: ciphertext copied from
     one row to another, never opened here. Only to runners of THAT tree. A copy for an

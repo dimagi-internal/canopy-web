@@ -1,5 +1,5 @@
 """Runner fleets (`apps/harness/fleets.py`): interchangeable cloud runners that join
-on AWS's word under a fleet a person approved once, read one credential set, and
+on AWS's word under a fleet a person approved once, read one account list, and
 that canopy-web grows, shrinks and fails over.
 
 The rules these hold:
@@ -93,7 +93,7 @@ def test_asking_for_a_fleet_makes_it_pending_with_an_invitation_to_approve(org):
     body = res.json()
     fleet = RunnerFleet.objects.get(name="dimagi")
     assert fleet.status == RunnerFleet.PENDING and fleet.owner == org["user"]
-    assert fleet.credential_set.name == "dimagi credentials"
+    assert fleet.account_list.name == "dimagi credentials"
     assert body["fleet"]["name"] == "dimagi" and body["fleet"]["status"] == "pending"
     assert body["approve_url"].endswith(f"/w/connect/runner-invitations/{body['id']}")
 
@@ -143,7 +143,7 @@ def test_an_instance_of_the_group_joins_as_its_own_runner(org, sts, aws):
     member = Runner.objects.get(pk=res.json()["runner_id"])
     assert member.name == "dimagi-0123456789abcdef0" and member.fleet == fleet
     assert member.instance_id == I1 and member.owner == org["user"] and member.workspace_id == "connect"
-    assert member.credential_set == fleet.credential_set and member.power == Runner.POWER_ON
+    assert member.account_list == fleet.account_list and member.power == Runner.POWER_ON
     assert member.machine_id == f"{ROLE}/{I1}"
     key = member.device_keys.get()
     assert key.jkt == aws_iam_proof.member_jkt(ROLE, I1) and key.status == RunnerDeviceKey.ACTIVE
@@ -240,13 +240,13 @@ def test_a_fleets_role_cannot_enroll_a_device_key(org, sts, aws, monkeypatch):
     assert res.status_code == 422
 
 
-# ---- the credential set ---------------------------------------------------------------
+# ---- the account list ---------------------------------------------------------------
 
 def _member(fleet, instance, *, power=Runner.POWER_ON, online=True, **kw):
     now = timezone.now()
     return Runner.objects.create(
         name=fleets.member_name(fleet, instance), kind=Runner.CLOUD, owner=fleet.owner,
-        workspace=fleet.workspace, fleet=fleet, instance_id=instance, credential_set=fleet.credential_set,
+        workspace=fleet.workspace, fleet=fleet, instance_id=instance, account_list=fleet.account_list,
         power=power, power_changed_at=now - dt.timedelta(hours=2),
         status=Runner.ONLINE if online else Runner.DISCONNECTED,
         last_heartbeat_at=now if online else now - dt.timedelta(hours=1),
@@ -256,7 +256,7 @@ def _member(fleet, instance, *, power=Runner.POWER_ON, online=True, **kw):
 def test_every_member_reads_the_fleets_one_list(org):
     fleet = _approved_fleet(org)
     one, two = _member(fleet, I1), _member(fleet, I2)
-    RunnerLogin.objects.create(credential_set=fleet.credential_set, key="aaaa1111", kind=RunnerLogin.TOKEN,
+    RunnerLogin.objects.create(account_list=fleet.account_list, key="aaaa1111", kind=RunnerLogin.TOKEN,
                                name="jj@dimagi.com")
     assert [e.key for e in harness_runners._entries(one)] == ["aaaa1111"]
     assert [e.key for e in harness_runners._entries(two)] == ["aaaa1111"]
@@ -289,7 +289,7 @@ def test_the_first_members_owner_is_told_the_key_is_theirs_to_give(org, sts, aws
     aws.add(I1)
     one = Runner.objects.get(pk=_join(sts, I1).json()["runner_id"])
     fleet.refresh_from_db()
-    vault = fleet.credential_set.vaults.get()
+    vault = fleet.account_list.vaults.get()
     type(vault).objects.filter(pk=vault.pk).update(kv=1)
     VaultKeyWrap.objects.create(vault=vault, kv=1, kind=VaultKeyWrap.MEMBER, user=fleet.owner, wrap={"ct": "x"})
     from apps.attention import alerts
@@ -322,7 +322,7 @@ def test_a_fleets_waiting_machines_are_one_question_not_one_each(org, sts, aws):
     cache.clear()
     _join(sts, I2)
     fleet.refresh_from_db()
-    vault = fleet.credential_set.vaults.get()
+    vault = fleet.account_list.vaults.get()
     type(vault).objects.filter(pk=vault.pk).update(kv=1)
     VaultKeyWrap.objects.create(vault=vault, kv=1, kind=VaultKeyWrap.MEMBER, user=fleet.owner, wrap={"ct": "x"})
 
@@ -349,7 +349,7 @@ def test_a_new_member_is_given_the_fleets_copy_of_the_vault_key(org, sts, aws):
     aws.add(I1)
     one = Runner.objects.get(pk=_join(sts, I1).json()["runner_id"])
     fleet.refresh_from_db()
-    vault = fleet.credential_set.vaults.get()
+    vault = fleet.account_list.vaults.get()
     # The set's vault is made with the first member, and serves it.
     assert vault is not None and [r.pk for r in workspace_vaults.serving_runners(vault)] == [one.pk]
     # The owner's browser grants the first member (a person, once per fleet)…
@@ -749,7 +749,7 @@ def test_a_key_rotated_onto_a_member_that_then_left_is_kept_for_the_next(org, st
     fleet = _approved_fleet(org)
     aws.add(I1)
     one = Runner.objects.get(pk=_join(sts, I1).json()["runner_id"])
-    vault = RunnerFleet.objects.get(pk=fleet.pk).credential_set.vaults.get()
+    vault = RunnerFleet.objects.get(pk=fleet.pk).account_list.vaults.get()
     type(vault).objects.filter(pk=vault.pk).update(kv=2)
     VaultKeyWrap.objects.create(vault=vault, kv=2, kind=VaultKeyWrap.DEVICE,
                                 device_key=one.device_keys.get(), wrap={"ct": "v2"})

@@ -9,7 +9,7 @@ from ninja import Schema
 from pydantic import ConfigDict, Field
 
 from .. import clis as cli_vocab
-from .credential_sets import RunnerCredentialSetOut
+from .account_lists import RunnerAccountListOut
 
 # ---- Runner credentials (per-runner, cloud-only; laptop uses emdash) ----
 CredentialKind = Literal["login", "token", "api_key"]
@@ -418,8 +418,8 @@ class RunnerCredentialStatusOut(Schema):
     logins: list[RunnerLoginOut] = []
     #: The vaults that hold this runner's tokens and API keys, oldest first.
     vaults: list[RunnerVaultOut] = []
-    #: The credential set whose list this is, when the runner reads one.
-    credential_set: RunnerCredentialSetOut | None = None
+    #: The account list whose list this is, when the runner reads one.
+    account_list: RunnerAccountListOut | None = None
     updated_at: dt.datetime | None = None
 
 
@@ -427,7 +427,7 @@ class RunnerCredentialRecheckOut(Schema):
     """What "check again" set going (`runners.recheck_credentials`)."""
 
     #: The runners that will test their credentials again: a cloud runner and every
-    #: other runner on its credential set; a laptop only when its cap pause was lifted.
+    #: other runner on its account list; a laptop only when its cap pause was lifted.
     rechecking: list[str] = []
     #: A laptop's usage-cap pause was lifted.
     unpaused: bool = False
@@ -490,5 +490,5 @@ class RunnerGitHubReadinessOut(Schema):
 # ---------------------------------------------------------------------------
 
 
-# Declared before the set schemas it names.
+# Declared before the list schemas it names.
 RunnerCredentialStatusOut.model_rebuild()

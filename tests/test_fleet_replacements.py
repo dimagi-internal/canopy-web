@@ -67,10 +67,10 @@ class World:
         self.set = RunnerAccountList.objects.create(name="s", workspace=self.ws, owner=self.jj)
         self.fleet = RunnerFleet.objects.create(
             name="dimagi", workspace=self.ws, owner=self.jj, role_arn=ROLE, role_jkt="r", region="us-east-1",
-            group_name=GROUP, min_members=1, max_members=3, member_turns=2, credential_set=self.set,
+            group_name=GROUP, min_members=1, max_members=3, member_turns=2, account_list=self.set,
             status=RunnerFleet.ACTIVE)
         self.tree = RunnerFleetTree.objects.create(
-            fleet=self.fleet, workspace=self.m, owner=self.jj, requested_by=self.jj, credential_set=self.set,
+            fleet=self.fleet, workspace=self.m, owner=self.jj, requested_by=self.jj, account_list=self.set,
             status=RunnerFleetTree.ACTIVE)
         self.old = self.machine(OLD, joined=dt.timedelta(hours=30))
         self.echo = Agent.objects.create(slug="echo", name="Echo", workspace=self.ws, owner=self.jj)
@@ -83,7 +83,7 @@ class World:
         r = Runner.objects.create(
             name=fleets.tree_member_name(self.fleet, iid, tree) if tree else fleets.member_name(self.fleet, iid),
             kind=Runner.CLOUD, owner=self.jj, workspace=self.m if tree else self.ws, fleet=self.fleet,
-            fleet_tree=tree, instance_id=iid, credential_set=self.set, power_changed_at=now,
+            fleet_tree=tree, instance_id=iid, account_list=self.set, power_changed_at=now,
             status=Runner.ONLINE, last_heartbeat_at=now, capabilities={"sessions": True})
         Runner.objects.filter(pk=r.pk).update(paired_at=now - joined)
         return r

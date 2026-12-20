@@ -1173,7 +1173,7 @@ shrinks with the work waiting (`docs/architecture/runner-fleets.md` § Runner fl
 fleet needs:
 - their identity is their instance, proven to AWS;
 - their vault key is the fleet's KMS key;
-- their Claude credentials are the fleet's credential set;
+- their Claude credentials are the fleet's account list;
 - a member that goes away has its chats moved to another.
 
 ```bash
@@ -1185,8 +1185,8 @@ aws sso login --profile labs
 #   (a shared set that already has a key shows "Give the one waiting a copy" instead)
 # route work to it: add any one member to the workspace runner order / agents' runners —
 #   every member, and every member it adds later, is routed the same (the fleet's routing)
-# or read a list your other runners already share (Credentials tab → Make a credential set from this list):
-#   ./fleet.sh up --name dimagi --workspace dimagi --credential-set "jj credentials"
+# or read a list your other runners already share (Credentials tab → Make an account list from this list):
+#   ./fleet.sh up --name dimagi --workspace dimagi --account-list "jj credentials"
 ./fleet.sh up --name dimagi --max 6     # later: update the stack and the bounds; asks nothing
 ./fleet.sh keys --name dimagi           # add RSA keys to a fleet made before them; changes nothing else
 ./fleet.sh down --name dimagi           # retire, empty the group (chats move), delete both stacks
@@ -1207,7 +1207,7 @@ runners on one machine"):
 
 - **One approval per tree.** You hold root on every member, so you must be able to run work at the root
   of each tree you list. Each other tree is approved, with a passkey, by an admin of its root workspace
-  (you, only if you are one), and its runners are theirs (owner, credential set, routing). Until then
+  (you, only if you are one), and its runners are theirs (owner, account list, routing). Until then
   members join with the runners that are approved; `canopy-pair` asks for the rest every five minutes.
   The tree leaves the fleet as soon as its approver stops being such an admin or you lose your right
   to run work there; any admin of its root can withdraw it.

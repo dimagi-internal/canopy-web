@@ -36,7 +36,7 @@ function tree(over: Partial<RunnerFleetTreeOut> = {}): RunnerFleetTreeOut {
     held_since: null,
     held_until: null,
     held_reason: '',
-    credential_set_id: null,
+    account_list_id: null,
     credential_vault_id: null,
     approve_url: `https://canopy.dimagi.com/w/marshellis/runner-fleet-trees/${ID}`,
     created_at: '2026-12-02T10:00:00Z',

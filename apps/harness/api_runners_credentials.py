@@ -75,7 +75,7 @@ def order_runner_credentials(request: HttpRequest, runner_id: uuid.UUID, payload
 def recheck_runner_credentials(request: HttpRequest, runner_id: uuid.UUID):
     """For after a person reset or raised a Claude subscription's usage: the runner
     stops waiting for the reset it recorded and tests its credentials again. A cloud
-    runner (and every runner on its credential set) asks each credential within
+    runner (and every runner on its account list) asks each credential within
     `within_seconds` and lifts its own cap pause if one answers; a laptop's
     usage-cap pause is lifted. A person's own pause is never lifted. Each test spends
     a little usage."""
@@ -299,9 +299,9 @@ def create_runner_vault(request: HttpRequest, runner_id: uuid.UUID) -> RunnerVau
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
     try:
-        # A runner on a credential set is served by the set's vault for its tree.
-        v = (account_lists.attach_member(runner.credential_set, runner, by=request.user)
-             if runner.credential_set_id else workspace_vaults.create_for_runner(runner, by=request.user))
+        # A runner on an account list is served by the list's vault for its tree.
+        v = (account_lists.attach_member(runner.account_list, runner, by=request.user)
+             if runner.account_list_id else workspace_vaults.create_for_runner(runner, by=request.user))
     except ZkError as exc:
         raise zk_problem(exc) from exc
     return RunnerVaultOut(vault_id=str(v.pk), name=v.name, kv=v.kv)

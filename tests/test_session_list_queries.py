@@ -162,7 +162,7 @@ def test_a_list_row_reads_no_column_the_list_leaves_behind(world, monkeypatch):
 
     creds = RunnerAccountList.objects.create(name="s", workspace=world["ws"], owner=world["jj"])
     fleet = RunnerFleet.objects.create(name="dimagi-fleet-1", workspace=world["ws"], owner=world["jj"],
-                                       region="us-east-1", group_name="g", credential_set=creds,
+                                       region="us-east-1", group_name="g", account_list=creds,
                                        status=RunnerFleet.ACTIVE, vault_wraps={"k": "w" * 500})
     Runner.objects.filter(pk=world["live"].pk).update(fleet=fleet, instance_id="i-0ae8", health={"h": "x" * 500})
     Agent.objects.filter(pk=world["agent"].pk).update(persona="p" * 5000, runtime_sources={"k": "v"})
