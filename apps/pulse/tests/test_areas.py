@@ -21,7 +21,7 @@ from tests.fixtures.brain_world import aim
 
 User = get_user_model()
 
-# A Thursday afternoon, three days into the week of 2026-12-14.
+# A Thursday afternoon, three days into its week.
 NOW = dt.datetime(2026, 12, 17, 15, 0, tzinfo=dt.UTC)
 P = [False] * 8
 
@@ -113,18 +113,22 @@ def _runs(ws, agent, monday: str, n: int, people, *, thread="", failed=0):
 
 
 def _labsdata_history(w):
-    """About 25 runs a week from one or two people through November, 142 from four in the week of 2026-12-07, and 11
-    so far in the week of 2026-12-14."""
+    """About 25 runs a week from one or two people for six weeks, 142 from four in the last whole week, and 11 so far
+    in the current one."""
     for monday in ("2026-10-26", "2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"):
         _runs(w["lab"], w["data"], monday, 25, w["people"][:2])
     _runs(w["lab"], w["data"], "2026-12-07", 142, w["people"], failed=3)
     _runs(w["lab"], w["data"], "2026-12-14", 11, w["people"][:2])
 
 
+def _busy(w, n: int, viewer=None) -> dict:
+    return areas.busy(["acme", "acme-lab"], weeks.recent(n, now=NOW), root_slug="acme", viewer=viewer or w["owner"])
+
+
 @pytest.mark.django_db
 def test_the_labsdata_week_is_flagged_and_says_no_learner_is_aimed_at_it(world):
     _labsdata_history(world)
-    out = areas.busy(["acme", "acme-lab"], weeks.recent(6, now=NOW), root_slug="acme")
+    out = _busy(world, 6)
     [area] = out["areas"]
     assert (area["kind"], area["key"], area["label"]) == ("agent", "labsdata", "Labs data")
     assert area["href"] == "/w/acme-lab/agents/labsdata" and area["learners"] == []
@@ -137,7 +141,7 @@ def test_the_labsdata_week_is_flagged_and_says_no_learner_is_aimed_at_it(world):
 def test_a_learner_aimed_at_the_agent_is_named(world):
     _labsdata_history(world)
     aim(world["system"], world["root"], agent=world["data"], by=world["owner"])
-    [area] = areas.busy(["acme", "acme-lab"], weeks.recent(3, now=NOW), root_slug="acme")["areas"]
+    [area] = _busy(world, 3)["areas"]
     assert area["learners"] == ["system-learning"]
 
 
@@ -160,12 +164,15 @@ def test_a_project_is_busy_through_the_sessions_tied_to_it_and_a_tool_family_thr
         activity.emit(activity.MCP_CALL, workspace="acme", actor=world["people"][i % 3], at=at,
                       meta={"tool": "kb_search" if i % 2 else "kb_read", "ok": i != 0})
     found = {(a["kind"], a["key"]): a for a in
-             areas.busy(["acme", "acme-lab"], weeks.recent(2, now=NOW), root_slug="acme")["areas"]}
+             _busy(world, 2)["areas"]}
     supply = found[("project", str(project.pk))]
     assert supply["work"] == [40, 0] and supply["href"] == "/w/acme/projects/supply" and supply["learners"] == []
     kb = found[("tool", "kb")]
     assert kb["work"] == [36, 0] and kb["people"] == [3, 0] and kb["failed"] == [1, 0] and kb["learners"] is None
     assert ("agent", "op") in found                                       # 80 runs against a baseline of 2
+    AgentProject.objects.filter(pk=project.pk).update(visibility=AgentProject.PERSONAL)
+    hidden = {(a["kind"], a["key"]) for a in _busy(world, 2)["areas"]}
+    assert ("project", str(project.pk)) not in hidden and ("tool", "kb") in hidden   # not theirs to read
 
 
 @pytest.mark.django_db
@@ -189,7 +196,7 @@ def test_counting_areas_costs_the_same_queries_however_many_weeks(world):
 
     def queries(n):
         with CaptureQueriesContext(connection) as ctx:
-            areas.busy(["acme", "acme-lab"], weeks.recent(n, now=NOW), root_slug="acme")
+            _busy(world, n)
         return len(ctx.captured_queries)
 
     assert queries(2) == queries(8) <= 8

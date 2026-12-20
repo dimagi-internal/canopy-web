@@ -79,7 +79,7 @@ def workspace(user, root: Workspace, *, weeks: int, now=None) -> dict:
         week = last_complete(shown)
         t = analytics.tables(admins, since=week.start, until=week.end)
         tables = {"week": week.start.date(), "agents": t["agents"][:TABLE_ROWS], "people": t["users"][:TABLE_ROWS]}
-        busy = areas.busy(admins, shown, root_slug=root.slug)
+        busy = areas.busy(admins, shown, root_slug=root.slug, viewer=user)
     lenses += _lenses([measures.YOU], mine, shown, mine_before)
     return {"workspace": root.slug, "name": root.display_name or root.slug,
             "weeks": [_week_out(w) for w in shown], "lenses": lenses, "tables": tables, "areas": busy,

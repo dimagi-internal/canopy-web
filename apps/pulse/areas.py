@@ -30,6 +30,7 @@ from django.db.models import Count, Q
 from django.db.models.functions import TruncDate
 
 from apps.agents.models import Agent, AgentProject
+from apps.agents.services.projects import project_read_q
 from apps.brain.models import BrainSource, BrainTarget, SourceLink
 from apps.events import activity
 from apps.events.models import Activity
@@ -203,8 +204,9 @@ def count_areas(slugs: list[str], weeks: list[Week]) -> dict[tuple[str, str], Ar
 
 # ---- what a page shows -----------------------------------------------------------------------------------------
 
-def _names(flagged: list[Area], root_slug: str) -> dict[tuple[str, str], tuple[str, str, list[str] | None]]:
-    """(label, href, learners aimed at it) per flagged area. A tool family has no learner to aim (None)."""
+def _names(flagged: list[Area], root_slug: str, viewer) -> dict[tuple[str, str], tuple[str, str, list[str] | None]]:
+    """(label, href, learners aimed at it) per flagged area. A tool family has no learner to aim (None). A project
+    `viewer` may not read (a personal one), or one since deleted, gets no entry: the caller drops it."""
     out: dict[tuple[str, str], tuple[str, str, list[str] | None]] = {}
     agents = {a.key for a in flagged if a.kind == AGENT}
     projects = {int(a.key) for a in flagged if a.kind == PROJECT and a.key.isdecimal()}
@@ -218,20 +220,21 @@ def _names(flagged: list[Area], root_slug: str) -> dict[tuple[str, str], tuple[s
                 aimed[(PROJECT, str(pk))].append(learner)
     for slug, name, ws in Agent.objects.filter(slug__in=agents).values_list("slug", "name", "workspace_id"):
         out[(AGENT, slug)] = (name or slug, f"/w/{ws}/agents/{slug}", sorted(set(aimed[(AGENT, slug)])))
-    for pk, handle, name, ws in AgentProject.objects.filter(pk__in=projects).values_list(
+    for pk, handle, name, ws in AgentProject.objects.filter(project_read_q(viewer), pk__in=projects).values_list(
             "pk", "handle", "name", "workspace_id"):
         out[(PROJECT, str(pk))] = (name or handle, f"/w/{ws}/projects/{handle}", sorted(set(aimed[(PROJECT, str(pk))])))
     for a in flagged:
         if a.kind == TOOL:
             out[(TOOL, a.key)] = (f"{a.key} tools", f"/w/{root_slug}/activity", None)
-        elif (a.kind, a.key) not in out:  # an agent or project since deleted: the fact log still names it
+        elif a.kind == AGENT and (a.kind, a.key) not in out:  # since deleted: the fact log still names it
             out[(a.kind, a.key)] = (a.key, "", sorted(set(aimed[(a.kind, a.key)])))
     return out
 
 
-def busy(slugs: list[str], shown: list[Week], *, root_slug: str) -> dict:
+def busy(slugs: list[str], shown: list[Week], *, root_slug: str, viewer) -> dict:
     """The busy-areas block of a workspace's pulse: every area flagged in a shown week, with its numbers for the
-    shown weeks and its flags, the most recently flagged first."""
+    shown weeks and its flags, the most recently flagged first. A project is shown only to a `viewer` who may read
+    it."""
     weeks = with_baseline(shown)
     keys = [w.key for w in weeks]
     partial = [w.partial for w in weeks]
@@ -241,8 +244,8 @@ def busy(slugs: list[str], shown: list[Week], *, root_slug: str) -> dict:
         if flags:
             flagged.append((a, flags))
     flagged.sort(key=lambda af: (-af[1][-1].index, -af[1][-1].value, af[0].kind, af[0].key))
-    flagged = flagged[:MOST_AREAS]
-    names = _names([a for a, _ in flagged], root_slug)
+    names = _names([a for a, _ in flagged], root_slug, viewer)
+    flagged = [(a, f) for a, f in flagged if (a.kind, a.key) in names][:MOST_AREAS]
     shown_keys = keys[BASELINE_WEEKS:]
     return {
         "baseline_weeks": BASELINE_WEEKS, "spike_ratio": SPIKE_RATIO, "min_change": MIN_CHANGE,
