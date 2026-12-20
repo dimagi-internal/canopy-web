@@ -28,6 +28,7 @@ from django.utils import timezone
 from apps.canopy_sessions import access
 
 from . import budget, facts, findings, outputs, participants, registry
+from .knowledge import project as knowledge
 from .models import BrainAudit, BrainOutput, BrainRunRead, BrainTarget, OutputLineage
 
 FINDINGS_PER_WEEK = 5
@@ -161,4 +162,6 @@ def label(audit: BrainAudit, *, by, verdict: str, issue_types=()) -> BrainAudit:
     BrainAudit.objects.filter(pk=audit.pk).update(verdict=verdict, issue_types=kinds, labelled_at=timezone.now())
     audit.refresh_from_db()
     facts.audit_labelled(audit)
+    if audit.output_id:                            # a blind label verifies the finding's facts (`knowledge.project`)
+        knowledge.after_commit(output_ids=[audit.output_id])
     return audit

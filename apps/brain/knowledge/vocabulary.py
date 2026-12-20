@@ -30,9 +30,14 @@ PREDICATES: dict[str, tuple[frozenset, frozenset | None]] = {
     "issue_type": (DERIVED, None),
     "works_on": (ACTORS, frozenset({PROJECT})),
     "part_of": (frozenset({PROJECT}), frozenset({WORKSPACE})),
-    # An agent's own lesson about a thing it works with (`namespace` agent:<slug>).
-    "learned": (frozenset({AGENT}), frozenset({PROBLEM, PRACTICE, REPO, PROJECT, AGENT, WORKSPACE})),
+    # An agent took up what Brain found (a problem it now guards against, a practice it now follows), in its own
+    # namespace (agent:<slug>): which lessons reached which agents, and whether they held, is then a query.
+    "learned": (frozenset({AGENT}), DERIVED),
 }
+#: What a learner may state about its own output in `body.facts` (`emit`): what the finding touches. Never a person:
+#: what is learned about a person is an output about them, under their own class.
+LEARNER_STATED = frozenset({"about", "affects", "belongs_to"})
+MAX_STATED = 10
 #: A thing has one of these at a time: a new one closes the old one's `valid_to` (a change in the world).
 FUNCTIONAL = frozenset({"status"})
 
@@ -60,3 +65,11 @@ def normal_repo(text: str) -> str:
     """`dimagi-internal/canopy-web.git`, `Canopy-Web` -> `canopy-web`: one repo, one key."""
     name = (text or "").strip().lower().removesuffix(".git").rstrip("/")
     return name.rsplit("/", 1)[-1].split()[0] if name else ""
+
+
+def parse(text: str) -> tuple[str, str]:
+    """`agent:hal` -> ("agent", "hal"); a repo's key normalised. ValueError if it is not `type:key`."""
+    typ, _, key = (text or "").strip().partition(":")
+    if typ not in ENTITY_TYPES or not key.strip():
+        raise ValueError(f"name a thing as type:key, not {text!r}")
+    return typ, normal_repo(key) if typ == REPO else key.strip()

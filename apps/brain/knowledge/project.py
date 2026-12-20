@@ -20,7 +20,7 @@ from apps.agents.models import Agent, AgentProject
 from apps.events import activity
 from apps.events.models import Activity
 
-from ..models import BrainOutput, KnowledgeAssertion, KnowledgeEvidence, LearningGroup
+from ..models import BrainAudit, BrainOutput, KnowledgeAssertion, KnowledgeEvidence, LearningGroup
 from . import vocabulary as v
 from .postgres import PostgresGraphStore
 from .store import Desired, Evidence, GraphStore, Ref, signature_of
@@ -56,17 +56,44 @@ def _confidence(out: BrainOutput) -> float | None:
     return float(c) if isinstance(c, (int, float)) and 0 <= c <= 1 else None
 
 
+def _verification(out: BrainOutput, audited: str | None) -> str:
+    """A blind random audit's label outranks a decision: it was drawn without choosing and labelled without seeing the
+    learner's confidence (`audits`). Then a person's decision: accepted or done confirms, dismissed refutes."""
+    if audited == BrainAudit.RIGHT:
+        return KnowledgeAssertion.CONFIRMED
+    if audited == BrainAudit.WRONG:
+        return KnowledgeAssertion.REFUTED
+    return _VERIFIED.get(out.status, KnowledgeAssertion.UNVERIFIED)
+
+
+def stated(out: BrainOutput, agents: dict, names: dict) -> list[tuple[str, Ref]]:
+    """The learner's own `body.facts` (checked at emit, `check_stated`): (predicate, object) for what the output
+    touches. One that no longer resolves (an agent removed) is left out."""
+    rows = (out.body or {}).get("facts") if isinstance(out.body, dict) else None
+    got = []
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            typ, key = v.parse(str((row or {}).get("object") or ""))
+        except ValueError:
+            continue
+        pred = (row or {}).get("predicate")
+        if pred not in v.LEARNER_STATED or typ == v.PERSON or (typ == v.AGENT and key not in agents):
+            continue
+        got.append((pred, Ref(typ, key, name=names.get((typ, key), key if typ in (v.AGENT, v.REPO) else ""))))
+    return got
+
+
 def output_facts(out: BrainOutput, *, first_decided=None, agents: dict | None = None, names: dict | None = None,
-                 roots: dict | None = None) -> list[Desired]:
+                 roots: dict | None = None, audited: str | None = None) -> list[Desired]:
     """The facts output `out` states now. `first_decided` is when it first left `open`; `agents` slug -> exists;
-    `names` (type, key) -> name for records; `roots` output pk -> the output it was merged into, all prefetched by
-    `sync`."""
+    `names` (type, key) -> name for records; `roots` output pk -> the output it was merged into; `audited` its latest
+    audit label; all prefetched by `sync`."""
     if out.kind not in v.OUTPUT_TYPES or out.merged_into_id:
         return []
     agents, names, roots = agents or {}, names or {}, roots or {}
     me = output_ref(out.pk, out.kind)
     ev = (Evidence(KnowledgeEvidence.OUTPUT, out.pk),)
-    common = {"evidence": ev, "confidence": _confidence(out), "verification": _VERIFIED.get(out.status, "unverified"),
+    common = {"evidence": ev, "confidence": _confidence(out), "verification": _verification(out, audited),
               "state": _STATE.get(out.state, KnowledgeAssertion.WITHDRAWN)}
     t0 = out.created_at
     facts = [Desired(me, "observed_in", object=Ref(v.WORKSPACE, out.workspace_id, name=out.workspace_id),
@@ -102,6 +129,11 @@ def output_facts(out: BrainOutput, *, first_decided=None, agents: dict | None = 
         facts.append(Desired(me, "affects", object=Ref(v.AGENT, slug, name=slug), valid_from=t0, **common))
     if repo := v.normal_repo(str(belongs.get("repo") or "")):
         facts.append(Desired(me, "belongs_to", object=Ref(v.REPO, repo, name=repo), valid_from=t0, **common))
+    have = {(d.predicate, d.object) for d in facts if d.object is not None}
+    for pred, obj in stated(out, agents, names):
+        if (pred, obj) not in have and v.PREDICATES[pred][1] and obj.type in v.PREDICATES[pred][1]:
+            facts.append(Desired(me, pred, object=obj, valid_from=t0, **common))
+            have.add((pred, obj))
     if out.recurs_of_id and out.kind == "finding":
         root = roots.get(out.recurs_of_id, out.recurs_of_id)
         facts.append(Desired(me, "recurs_of", object=Ref(v.PROBLEM, f"output:{root}"), valid_from=t0, **common))
@@ -126,6 +158,42 @@ def project_facts(p: AgentProject) -> list[Desired]:
     for m in p.people.all():
         facts.append(Desired(Ref(v.PERSON, str(m.user_id)), "works_on", object=me, valid_from=m.added_at, evidence=ev))
     return facts
+
+
+def _stated_raw(out: BrainOutput):
+    rows = (out.body or {}).get("facts") if isinstance(out.body, dict) else None
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            yield (row or {}).get("predicate"), v.parse(str((row or {}).get("object") or ""))
+        except ValueError:
+            continue
+
+
+def check_stated(body: dict, *, workspaces: set[str]) -> None:
+    """What a learner states about its output (`body.facts`), checked at emit: at most `MAX_STATED`, each
+    `{predicate, object}` with a predicate of `LEARNER_STATED`, an object of the type it takes, never a person; an
+    agent that exists; a project of the run's workspaces. ValueError, saying which, otherwise."""
+    rows = body.get("facts")
+    if not isinstance(rows, list) or len(rows) > v.MAX_STATED:
+        raise ValueError(f"facts is a list of at most {v.MAX_STATED} {{predicate, object}}")
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict) or set(row) - {"predicate", "object"}:
+            raise ValueError(f"facts[{i}] is {{predicate, object}} and nothing else")
+        pred = row.get("predicate")
+        if pred not in v.LEARNER_STATED:
+            raise ValueError(f"facts[{i}].predicate is one of {', '.join(sorted(v.LEARNER_STATED))}")
+        typ, key = v.parse(str(row.get("object") or ""))
+        allowed = v.PREDICATES[pred][1] or frozenset()
+        if typ == v.PERSON or typ not in allowed:
+            raise ValueError(f"facts[{i}]: {pred} takes an object of {sorted(allowed - {v.PERSON})}, not {typ}")
+        if typ == v.AGENT and not Agent.objects.filter(slug=key).exists():
+            raise ValueError(f"facts[{i}]: no agent {key!r}")
+        if typ == v.PROJECT and not (key.isdigit() and AgentProject.objects.filter(
+                pk=int(key), workspace_id__in=sorted(workspaces)).exists()):
+            raise ValueError(f"facts[{i}]: project {key!r} is not one of this run's workspaces (name it by its id)")
+        if typ == v.GROUP and not (key.isdigit() and LearningGroup.objects.filter(
+                pk=int(key), workspace_id__in=sorted(workspaces)).exists()):
+            raise ValueError(f"facts[{i}]: learning group {key!r} is not one of this run's workspaces")
 
 
 def _first_decisions(ids) -> dict[int, object]:
@@ -161,11 +229,20 @@ def _origins(output_ids=None, project_ids=None) -> dict[str, tuple[str, list[Des
     names.update({(v.PROJECT, str(pk)): n for pk, n in AgentProject.objects.filter(
         pk__in=[int(o.subject) for o in outs if o.subject_type == "project" and o.subject.isdigit()])
         .values_list("pk", "name")})
+    stated_projects = {key for o in outs for pred, (typ, key) in _stated_raw(o) if typ == v.PROJECT}
+    names.update({(v.PROJECT, str(pk)): n for pk, n in AgentProject.objects.filter(
+        pk__in=[int(k) for k in stated_projects if k.isdigit()]).values_list("pk", "name")})
+    audited = {}
+    for oid, verdict in (BrainAudit.objects.filter(kind=BrainAudit.FINDING, output__in=[o.pk for o in outs])
+                         .exclude(verdict__in=["", BrainAudit.UNSURE]).order_by("labelled_at")
+                         .values_list("output_id", "verdict")):
+        audited[oid] = verdict                     # the latest label wins
     names.update({(v.GROUP, str(pk)): n for pk, n in LearningGroup.objects.filter(
         pk__in=[int(o.subject) for o in outs if o.subject_type == "group" and o.subject.isdigit()])
         .values_list("pk", "name")})
     origins = {f"output:{o.pk}": (o.workspace_id, output_facts(o, first_decided=decided.get(o.pk), agents=agents,
-                                                                names=names, roots=roots)) for o in outs}
+                                                                names=names, roots=roots, audited=audited.get(o.pk)))
+               for o in outs}
     projects = AgentProject.objects.prefetch_related("member_agents", "people")
     if project_ids is not None:
         projects = projects.filter(pk__in=sorted(set(project_ids)))
@@ -192,7 +269,7 @@ def sync(*, output_ids=None, project_ids=None, store: GraphStore | None = None) 
     stored = store.signatures(origins.keys() if (output_ids is not None or project_ids is not None) else None)
     done = {"origins": len(origins), "written": 0, "added": 0, "closed": 0, "superseded": 0, "kept": 0}
     for origin in set(stored) - set(origins):       # an origin that is gone states nothing now
-        if output_ids is None and project_ids is None:
+        if output_ids is None and project_ids is None and origin.startswith(("output:", "project:")):
             origins[origin] = ("", [])
     for origin, (workspace, desired) in origins.items():
         namespace = v.CANOPY
@@ -210,6 +287,26 @@ def sync(*, output_ids=None, project_ids=None, store: GraphStore | None = None) 
     if output_ids is None or output_ids:
         _merges(output_ids)
     return done
+
+
+def learned(agent: Agent, out: BrainOutput, *, taken: bool = True,
+            store: GraphStore | None = None) -> tuple[BrainOutput, bool]:
+    """`agent learned out` (the output it was merged into, if any), in the agent's own namespace, resting on the output;
+    `taken=False` takes it back. Returns (the output it is about, whether anything changed). The caller checked the agent
+    may read the output."""
+    store = store or STORE
+    root = out
+    while root.merged_into_id:
+        root = BrainOutput.objects.get(pk=root.merged_into_id)
+    origin = f"learned:{agent.slug}:{root.pk}"
+    have = bool(store.signatures([origin]).get(origin))
+    if have == taken:
+        return root, False
+    now = timezone.now()
+    desired = [Desired(Ref(v.AGENT, agent.slug, name=agent.slug), "learned", object=output_ref(root.pk, root.kind),
+                       valid_from=now, evidence=(Evidence(KnowledgeEvidence.OUTPUT, root.pk),))] if taken else []
+    store.reconcile(root.workspace_id, v.agent_namespace(agent.slug), origin, desired, now=now)
+    return root, True
 
 
 def after_commit(*, output_ids=None, project_ids=None) -> None:

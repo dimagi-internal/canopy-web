@@ -1231,3 +1231,15 @@ class KnowledgeCountsOut(StrictModel):
     facts: int
     by_predicate: dict[str, int]
     by_subject_type: dict[str, int]
+
+
+class KnowledgeLearnedIn(StrictModel):
+    output: int = Field(description="The Brain output (finding, practice, pattern or risk) your agent took up")
+    taken: bool = Field(default=True, description="false takes it back")
+
+
+class KnowledgeLearnedOut(StrictModel):
+    agent: str
+    output: int
+    taken: bool
+    changed: bool

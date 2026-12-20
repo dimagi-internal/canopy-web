@@ -88,14 +88,22 @@ than 3 hops or graph algorithms (centrality, communities over people and agents)
 * `GET /api/w/<ws>/brain/knowledge/search?q=&type=` (MCP `knowledge_search`)
 * `GET /api/w/<ws>/brain/knowledge/counts` (MCP `knowledge_counts`)
 
+## Writing it beyond projection
+
+* **Learners state what a finding touches** in `body.facts` (`[{predicate, object}]`, at most 10): `about`, `affects`
+  or `belongs_to` an agent, repo, project or learning group, checked at emit (`project.check_stated`): the agent must
+  exist, the project be in the run's workspaces, and never a person (what is learned about a person is an output about
+  them, under their own class). An aggregate pattern states none.
+* **Agents record what they took up**: `POST /api/w/<ws>/brain/knowledge/learned {output, taken}` (MCP
+  `knowledge_learned`), from an agent's own login in its own turn, for an output it may read: `agent:<slug> learned
+  <problem|practice|pattern|risk>` in the agent's namespace, read by the agent and its owner while they may read the
+  output. Which lessons reached which agents, and whether the problem came back after, is then a query.
+* **Audits verify**: a blind random audit's label (right/wrong) outranks a person's decision as a fact's verification.
+
 ## What comes next
 
-1. **Learners state facts.** `brain_emit` takes typed facts alongside a finding (subject, predicate, object), checked
-   against the vocabulary and grounded like evidence.
-2. **Agents read it at turn start.** The turn procedure asks `knowledge_about` for the agent and the project it works
-   on before it acts.
-3. **Agents' own lessons in their namespace** (`agent:<slug>`): the agent and its owner read them; never facts about a
-   person.
-4. **Consolidation and verification.** Periodic passes propose merges (entity resolution), flag contradictions, and
-   take audit labels as verification; calibration per predicate.
-5. **More origins.** Session-to-project links, task and PR records, meetings, as each gets a rule for who reads it.
+1. **Agents read it in turns**, behind the same randomised on/off gate as playbook delivery: measured before it is
+   injected by default.
+2. **Consolidation.** A periodic pass proposes merges (entity resolution) and flags contradictions (a problem fixed
+   that recurs; two facts that cannot both hold); a person confirms a merge. Calibration per predicate from audits.
+3. **More origins.** Session-to-project links, task and PR records, meetings, as each gets a rule for who reads it.

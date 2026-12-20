@@ -23965,6 +23965,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/knowledge/learned": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Record that your agent took up a finding or practice (in its own namespace)
+         * @description Say this agent now acts on Brain output `output` (a finding it guards against, a practice it follows, a pattern or
+         *     risk it watches), as `agent:<slug> learned <it>` in the agent's own namespace: read by the agent and its owner, and
+         *     only while they may read the output. Which lessons reached which agents, and whether the problem came back, is then a
+         *     query. `taken: false` takes it back. Words stay the output's: nothing is copied.
+         */
+        readonly post: operations["knowledge_learned"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/learning-reads": {
         readonly parameters: {
             readonly query?: never;
@@ -66134,6 +66157,31 @@ export interface components {
                 readonly [key: string]: number;
             };
         };
+        /** KnowledgeLearnedOut */
+        readonly KnowledgeLearnedOut: {
+            /** Agent */
+            readonly agent: string;
+            /** Output */
+            readonly output: number;
+            /** Taken */
+            readonly taken: boolean;
+            /** Changed */
+            readonly changed: boolean;
+        };
+        /** KnowledgeLearnedIn */
+        readonly KnowledgeLearnedIn: {
+            /**
+             * Output
+             * @description The Brain output (finding, practice, pattern or risk) your agent took up
+             */
+            readonly output: number;
+            /**
+             * Taken
+             * @description false takes it back
+             * @default true
+             */
+            readonly taken: boolean;
+        };
         /** LearningReadsIn */
         readonly LearningReadsIn: {
             /**
@@ -99143,6 +99191,57 @@ export interface operations {
             };
             /** @description Forbidden */
             readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly knowledge_learned: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["KnowledgeLearnedIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["KnowledgeLearnedOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

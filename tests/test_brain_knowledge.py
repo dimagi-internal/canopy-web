@@ -157,3 +157,50 @@ def test_the_vocabulary_refuses_a_fact_it_does_not_hold(w):
         kp.STORE.reconcile("dimagi", v.CANOPY, "test:1", [kp.Desired(
             Ref(v.REPO, "canopy"), "affects", object=Ref(v.AGENT, "ada"), valid_from=timezone.now(),
             evidence=(kp.Evidence("workspace", "dimagi"),))], now=timezone.now())
+
+
+# ---- phase 2: what learners state, what agents took up, what audits verified -------------------------------
+
+def test_a_learner_states_what_its_finding_touches_and_never_a_person(w):
+    from apps.brain.knowledge.project import check_stated
+
+    check_stated({"facts": [{"predicate": "affects", "object": "agent:ada"},
+                            {"predicate": "belongs_to", "object": "repo:dimagi-internal/hal"}]}, workspaces={"dimagi"})
+    for bad in ({"predicate": "about", "object": f"person:{w['jj'].pk}"},
+                {"predicate": "affects", "object": "agent:nobody"},
+                {"predicate": "status", "object": "repo:x"},
+                {"predicate": "affects", "object": "repo:x"}):
+        with pytest.raises(ValueError):
+            check_stated({"facts": [bad]}, workspaces={"dimagi"})
+    out = _finding(w, body={"facts": [{"predicate": "belongs_to", "object": "repo:hal"}]})
+    kp.sync()
+    repos = set(KnowledgeAssertion.objects.filter(origin=f"output:{out.pk}", predicate="belongs_to",
+                                                  superseded_at__isnull=True).values_list("object__key", flat=True))
+    assert repos == {"canopy", "hal"}
+
+
+def test_an_agent_s_lesson_is_its_own_and_its_owner_s(w):
+    out = _finding(w)
+    kp.sync()
+    assert kp.learned(w["ada"], out)[1] is True
+    assert kp.learned(w["ada"], out)[1] is False                # once
+    fact = KnowledgeAssertion.objects.get(predicate="learned", superseded_at__isnull=True)
+    assert fact.namespace == "agent:ada"
+    assert "learned" in _preds(_about(_client(w["jj"]), "agent:ada").json())       # its owner
+    kp.learned(w["ada"], out, taken=False)
+    assert "learned" not in _preds(_about(_client(w["jj"]), "agent:ada").json())
+    r = _client(w["jj"]).post("/api/w/dimagi/brain/knowledge/learned", {"output": out.pk},
+                              content_type="application/json")
+    assert r.status_code == 403                                 # a person records no agent's lesson for it
+
+
+def test_a_blind_audit_outranks_a_decision(w):
+    from apps.brain.models import BrainAudit
+
+    out = _finding(w, status="accepted")
+    BrainAudit.objects.create(capability=w["system"], workspace=w["dimagi"], kind=BrainAudit.FINDING, output=out,
+                              labeller=w["jj"], week=timezone.now().date(), frame=1, drawn=1,
+                              verdict=BrainAudit.WRONG, labelled_at=timezone.now())
+    kp.sync()
+    assert set(KnowledgeAssertion.objects.filter(origin=f"output:{out.pk}", superseded_at__isnull=True)
+               .values_list("verification", flat=True)) == {"refuted"}

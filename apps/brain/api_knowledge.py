@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 
 from django.http import HttpRequest
+from apps.agents.models import Agent
 from ninja import Router
 
 from apps.api.auth import session_auth
@@ -18,13 +19,14 @@ from apps.api.route_gates import gate
 from apps.workspaces import services as wsvc
 
 from . import actor as actor_mod
-from . import person
+from . import outputs, person
 from .knowledge import project as kproject
 from .knowledge import read as kread
 from .knowledge import visibility
 from .knowledge import vocabulary as v
 from .knowledge.store import Entity, Fact
-from .schemas import KnowledgeAboutOut, KnowledgeCountsOut, KnowledgeSearchOut
+from .models import BrainOutput
+from .schemas import KnowledgeAboutOut, KnowledgeCountsOut, KnowledgeLearnedIn, KnowledgeLearnedOut, KnowledgeSearchOut
 
 router = Router(auth=session_auth, tags=["brain"])
 
@@ -112,3 +114,30 @@ def knowledge_search(request: HttpRequest, q: str = "", type: str = "", limit: i
 def knowledge_counts(request: HttpRequest) -> dict:
     """Current facts you may see here and below, by predicate and by the type of thing they are about."""
     return kproject.STORE.counts(_vis(request))
+
+
+def _the_agent(request: HttpRequest):
+    actor, why = actor_mod.resolve(request)
+    if actor is None or not actor.is_agent:
+        detail = ("a learning run's own turn records nothing it took up" if why == "brain_run"
+                  else "an agent records what it took up from its own login, in its own turn a person answers for")
+        raise ProblemError(403, "Only an agent in its own turn may do this", type_=TYPE_FORBIDDEN, detail=detail)
+    return actor
+
+
+@router.post("/brain/knowledge/learned", response={200: KnowledgeLearnedOut, **refusals(403, 404, 422)},
+             summary="Record that your agent took up a finding or practice (in its own namespace)")
+@gate("agent-login", kind="content")  # an agent's own login in its own turn; the output by outputs.visible_to
+def knowledge_learned(request: HttpRequest, payload: KnowledgeLearnedIn) -> dict:
+    """Say this agent now acts on Brain output `output` (a finding it guards against, a practice it follows, a pattern or
+    risk it watches), as `agent:<slug> learned <it>` in the agent's own namespace: read by the agent and its owner, and
+    only while they may read the output. Which lessons reached which agents, and whether the problem came back, is then a
+    query. `taken: false` takes it back. Words stay the output's: nothing is copied."""
+    actor = _the_agent(request)
+    agent: Agent = actor.agent
+    out = BrainOutput.objects.filter(pk=payload.output, kind__in=list(v.OUTPUT_TYPES)).first()
+    if out is None or not outputs.visible_to(actor.user, acting=actor).filter(pk=out.pk).exists():
+        raise ProblemError(404, "No such finding, practice, pattern or risk that your agent may read",
+                           type_=TYPE_NOT_FOUND)
+    root, changed = kproject.learned(agent, out, taken=payload.taken)
+    return {"agent": agent.slug, "output": root.pk, "taken": payload.taken, "changed": changed}

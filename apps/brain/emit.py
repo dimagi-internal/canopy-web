@@ -25,10 +25,11 @@ from django.utils import timezone
 
 from apps.agents.models import AgentProject
 from apps.common import redact
+from apps.workspaces import services as wsvc
 
 from . import aggregate, associate, budget, facts, findings, grounding, judgment, learning_reads, reading
-from .knowledge import project as knowledge
 from .eligibility import eligible
+from .knowledge import project as knowledge
 from .models import AGGREGATE, BrainOutput, BrainRun, BrainRunRead, BrainSource, OutputLineage, SourceLink
 
 MAX_BODY_CHARS, MAX_SOURCES = 20_000, 50
@@ -64,6 +65,8 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
     aggregate_class = cap.purpose_class == AGGREGATE
     if aggregate_class and "evidence" in body:
         raise EmitRefusedError("an aggregate pattern carries no evidence: nothing from a session is quoted or cited")
+    if aggregate_class and "facts" in body:
+        raise EmitRefusedError("an aggregate pattern states no facts: it names no agent, repo or project")
     _still_open(run, ids | _evidence_sources(body.get("evidence")))
     if "evidence" in body:
         try:
@@ -100,6 +103,11 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
     clean_title = redact.redact_text(title or "")[0][:300]
     clean_key = redact.redact_text((key or "").strip())[0][:200]
     workspace = workspaces.pop()
+    if "facts" in body:
+        try:
+            knowledge.check_stated(body, workspaces={workspace} | wsvc.descendant_slugs({workspace}))
+        except ValueError as e:
+            raise EmitRefusedError(f"{e}. Nothing was written") from e
     fingerprint = hashlib.sha256(json.dumps([kind, clean_title, scrubbed, ids], sort_keys=True,
                                             default=str).encode()).hexdigest()
     try:
