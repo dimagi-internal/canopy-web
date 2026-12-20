@@ -57,6 +57,7 @@ export function RunnerVaultRow({ runnerId, workspace, vaults, busy, run, create,
   return (
     <div className="flex flex-wrap items-center gap-2 text-[12px]" data-testid="runner-vault">
       <span className="text-success">●</span>
+      <span className="text-foreground-secondary">Secrets kept in</span>
       {workspace
         ? <Link to={vaultHref(workspace, vault.vault_id)} className="text-primary hover:underline" data-testid="runner-vault-link">{vault.name}</Link>
         : <span className="text-foreground">{vault.name}</span>}

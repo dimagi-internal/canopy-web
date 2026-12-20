@@ -141,7 +141,7 @@ export async function revealWorkspaceVaultValue(vaultId: string, name: string, m
 }
 
 /** Seal one value into a workspace vault, in this browser: canopy-web stores ciphertext only.
- *  `copiedFrom`: the vault it was opened from (another tree's copy of a credential set), so
+ *  `copiedFrom`: the vault it was opened from (another workspace tree's vault for the same shared account list), so
  *  the copy keeps that value's "set at" time instead of reading as a newer one. */
 export async function sealWorkspaceVaultValue(vaultId: string, name: string, plaintext: string, me: Unlocked,
   copiedFrom?: string) {

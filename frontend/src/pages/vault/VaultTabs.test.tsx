@@ -345,7 +345,7 @@ describe('vault page', () => {
       ],
     })} />)
     const note = screen.getByTestId('vault-note-claude-token:3374cda1')
-    expect(note.textContent).toBe('ace · token 2 in dimagi credentials')
+    expect(note.textContent).toBe('ace · token 2 in the shared account list dimagi credentials')
     expect(note.querySelector('a')?.getAttribute('href')).toBe('/w/dimagi/runners/r1/credentials')
     expect(screen.queryByTestId('vault-note-gog-oauth-client')).toBeNull()
     fireEvent.change(screen.getByLabelText('Search secrets'), { target: { value: 'ace' } })
