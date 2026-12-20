@@ -185,7 +185,7 @@ describe('ConnectedPage, an agent’s connection', () => {
   it('names the machines once it has finished, and asks for nothing else', async () => {
     getShareState.mockResolvedValue(AGENT_STATE)
     arrive()
-    expect(await screen.findByText("It's on Eva's computer: eva-cloud.")).toBeTruthy()
+    expect(await screen.findByText("It's on Eva's runner: eva-cloud.")).toBeTruthy()
     expect(screen.getByRole('heading').textContent).toBe('Connected')
     expect(unlock).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('link', { name: /Share/ })).toBeNull()
@@ -322,7 +322,7 @@ describe('ConnectedPage, an agent’s connection', () => {
     arrive()
     expect(await screen.findByRole('heading', { name: 'One step left' })).toBeTruthy()
     expect(screen.getByRole('status').textContent).toBe(
-      'Signed in as jj@dimagi.com. Confirm the computers Eva runs on, so Eva can use it there. You do this once per computer.')
+      'Signed in as jj@dimagi.com. Confirm the runners Eva runs on, so Eva can use it there. You do this once per runner.')
     expect(screen.getByTestId('unvouched').textContent).toContain('eva-cloud')
     expect(reportConnect).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'needs_vouch', machines: ['eva-cloud'] }))
     expect(putShare).not.toHaveBeenCalled()
@@ -360,7 +360,7 @@ describe('ConnectedPage, an agent’s connection', () => {
     getShareState.mockResolvedValue({ ...AGENT_STATE, candidates: [] })
     trustFor.mockResolvedValue({ ...READY_TRUST, assessments: new Map([['12', { endorsers: [], sealTo: [] }]]) })
     arrive()
-    expect(await screen.findByText("Connecting Eva didn't finish, so Eva can't use jj@dimagi.com. None of Eva's computers are ready. Try again once one is online.")).toBeTruthy()
+    expect(await screen.findByText("Connecting Eva didn't finish, so Eva can't use jj@dimagi.com. None of Eva's runners are ready. Try again once one is online.")).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
     expect(href('Cancel')).toBe('/settings/connections')
     expect(buildShare).not.toHaveBeenCalled()
@@ -480,8 +480,8 @@ describe('ConnectedPage, an agent’s connection', () => {
   })
 
   it('past three computers it counts them instead of listing', async () => {
-    expect(computersLine('Eva', ['a', 'b', 'c', 'd'])).toBe("It's on 4 of Eva's computers.")
-    expect(computersLine('Eva', ['a', 'b'])).toBe("It's on Eva's computers: a, b.")
+    expect(computersLine('Eva', ['a', 'b', 'c', 'd'])).toBe("It's on 4 of Eva's runners.")
+    expect(computersLine('Eva', ['a', 'b'])).toBe("It's on Eva's runners: a, b.")
     expect(computersLine('Eva', [])).toBe('')
   })
 })

@@ -106,7 +106,7 @@ test('connecting Eva: the tap opens the vault key, Salesforce signs her in, and 
   const connected = page.getByTestId('connected')
   await expect(connected.getByRole('status')).toHaveText(
     `Connected Eva as ${eva}@dimagi-ai.com. Eva can use it now.`, { timeout: 30_000 })
-  await expect(connected).toContainText(`It's on Eva's computer: ${eva}-cloud.`)
+  await expect(connected).toContainText(`It's on Eva's runner: ${eva}-cloud.`)
   await expect(connected.getByRole('heading')).toHaveText('Connected')
   await expect(page.getByRole('alert')).toHaveCount(0)
   // `just_connected` is read once and taken off the address, so a reload never prompts.

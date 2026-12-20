@@ -420,7 +420,7 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
       {(c.unreachable ?? []).map((u) => (
         <p key={u.agent} className="text-warning" data-testid="cant-use">
           {agentCantUse(u.agent, u.reason)}{' '}
-          {canChange && <Link to={href} className={shareLink}>{u.reason === 'unvouched' ? 'Confirm computers' : u.reason === 'share_again' ? 'Share again' : 'Open it'}</Link>}
+          {canChange && <Link to={href} className={shareLink}>{u.reason === 'unvouched' ? 'Confirm runners' : u.reason === 'share_again' ? 'Share again' : 'Open it'}</Link>}
         </p>
       ))}
       {waiting.length > 0 && (
