@@ -953,16 +953,51 @@ class TurnBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         return {"ok": res.returncode == 0}
 
     def _op_clear(self, req, body, runner) -> dict:
-        base = turn_dir(self.root, runner["id"], req["turn"])
-        if not base.is_dir():
-            return {"ok": True}
-        for a in base.glob("attempt-*"):
-            n = a.name.partition("-")[2]
-            if n.isdigit():
-                self.run(["systemctl", "kill", "--signal=KILL", "--kill-whom=all",
-                          unit_name(req["turn"], int(n))], capture_output=True)
-        shutil.rmtree(base, ignore_errors=True)
-        return {"ok": not base.exists()}
+        return {"ok": clear_turn(self.root, runner["id"], req["turn"], run=self.run)}
+
+
+def clear_turn(root: pathlib.Path, runner_id: str, turn: str, *, run=subprocess.run) -> bool:
+    """Stop every attempt of a turn run as its agent's own user, and remove its folder."""
+    base = turn_dir(root, runner_id, turn)
+    if not base.is_dir():
+        return True
+    for a in base.glob("attempt-*"):
+        n = a.name.partition("-")[2]
+        if n.isdigit():
+            run(["systemctl", "kill", "--signal=KILL", "--kill-whom=all", unit_name(turn, int(n))],
+                capture_output=True)
+    shutil.rmtree(base, ignore_errors=True)
+    return not base.exists()
+
+
+#: How long a turn user's attempt may go with no turn of the runner's behind it before root stops it.
+ORPHAN_GRACE_SECONDS = 15 * 60
+
+
+def reap_orphans(root: pathlib.Path, runner: dict, *, now: float | None = None,
+                 run=subprocess.run) -> list[str]:
+    """Stop the turn-user attempts whose turn the runner no longer tracks (its own state for the
+    turn, ~/.canopy-runner/turns/<turn>, is gone: the turn finished or was given up). A runner
+    that gave up on an attempt without clearing it would otherwise leave the CLI running as the
+    agent's own user for as long as the box lives. -> the turns reaped."""
+    now = time.time() if now is None else now
+    turns = runner_root(root, runner["id"]) / "turns"
+    state = pathlib.Path(runner.get("home") or "/nonexistent") / ".canopy-runner" / "turns"
+    if not turns.is_dir() or not state.is_dir():
+        return []   # a runner with no turn state yet: nothing to compare against
+    reaped = []
+    for d in sorted(turns.iterdir()):
+        if not (d.is_dir() and _TURN.fullmatch(d.name)) or os.path.lexists(state / d.name):
+            continue
+        try:
+            if now - d.stat().st_mtime < ORPHAN_GRACE_SECONDS:
+                continue
+        except OSError:
+            continue
+        if clear_turn(root, runner["id"], d.name, run=run):
+            _log(f"runner {runner['id']}: stopped turn {d.name[:8]}'s turn user (no turn of the runner's behind it)")
+            reaped.append(d.name)
+    return reaped
 
 
 def _read_head(sock, deadline: float) -> tuple:
@@ -1178,6 +1213,42 @@ print(json.dumps(out))
 '''
 
 
+#: Sent by the self check to the runner's side of a turn's stdin, as the runner.
+_STDIN_SEND = (
+    "import os, socket, sys\n"
+    "os.chdir(sys.argv[1])\n"
+    "s = socket.socket(socket.AF_UNIX)\n"
+    "s.connect('in.sock')\n"
+    "s.sendall(b'ping\\n\\x00close\\n')\n"
+    "s.close()\n")
+
+
+def _stdin_round_trip(broker, runner, turn, slug, cwd, env, as_runner, wait) -> tuple[bool, str]:
+    """Start a CLI that echoes one line of stdin, send it a line through in.sock as the runner,
+    and see it come back on the wire. -> (ok, why not)."""
+    body = json.dumps(env).encode()
+    try:
+        reply = broker._op_spawn({"turn": turn, "slug": slug, "cwd": cwd, "stdin": True, "size": len(body),
+                                  "argv": ["/usr/bin/python3", "-I", "-c",
+                                           "import sys; print('echo:' + sys.stdin.readline().strip())"]},
+                                 body, runner)
+    except Refused as exc:
+        return False, f"(spawn: {exc})"
+    attempt = pathlib.Path(reply["attempt"])
+    deadline = time.monotonic() + wait
+    while not (attempt / "in.sock").exists() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    sent = as_runner(["/usr/bin/python3", "-I", "-c", _STDIN_SEND, str(attempt)])
+    if sent.returncode != 0:
+        return False, f"(in.sock: {(sent.stderr or '').strip()[-160:]})"
+    while not (attempt / "exit.json").exists() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    wire = (attempt / "wire.log").read_text(errors="replace") if (attempt / "wire.log").exists() else ""
+    if "o\techo:ping" not in wire:
+        return False, "(the line did not come back)"
+    return True, ""
+
+
 def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float = 90.0) -> int:
     runners = {r["id"]: r for r in load_runners().values()}
     runner = runners.get(runner_id)
@@ -1208,6 +1279,7 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
     broker.share, broker.overlay, broker.egress, broker.adopt_fn = plugin_share, shared_overlay, sync_turn_egress, adopt
     broker._lock = threading.Lock()
     turn = "00000000-0000-4000-8000-" + f"{int(time.time()) % 10**12:012d}"
+    stdin_turn = "00000000-0000-4000-8001-" + turn[-12:]
     try:
         as_runner(["mkdir", "-p", str(agent), str(home / "work" / "sessions" / session)])
         as_runner(["git", "init", "-q", str(agent)])
@@ -1270,7 +1342,18 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
             print(f"INFO  runner {runner_id} is not egress-locked: direct internet {direct}")
         back = as_runner(["cat", f"{cwd}/probe.txt"])
         check(back.returncode == 0 and back.stdout == "probe", "the runner reads what the turn wrote")
+        # What the daemon reads, read as the daemon: root reads anything, so only this catches a
+        # relay file the runner is locked out of (a 0600 host.json had every real turn fall back).
+        for name, key in (("host.json", "child_pid"), ("exit.json", "code")):
+            seen = as_runner(["cat", str(attempt / name)])
+            check(seen.returncode == 0 and f'"{key}"' in seen.stdout,
+                  f"the runner reads the relay's {name} {(seen.stderr or '').strip()[:120]}".rstrip())
+        # An ACP turn's stdin: the daemon writes to the relay's in.sock, as the runner.
+        stdin_ok, why = _stdin_round_trip(broker, runner, stdin_turn, slug, cwd, env, as_runner, wait)
+        check(stdin_ok, f"the runner reaches the turn's stdin (an ACP turn) {why}".rstrip())
     finally:
+        with contextlib.suppress(Exception):
+            broker._op_clear({"turn": stdin_turn}, b"", runner)
         with contextlib.suppress(Exception):
             broker._op_clear({"turn": turn}, b"", runner)
         with contextlib.suppress(Exception):
@@ -1323,16 +1406,20 @@ def self_check_key(runner_id: str) -> str:
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
-def self_check_due(*, now: float | None = None, check=None) -> int:
-    """Run the self check for every runner that has turn users on and is due. -> how many ran."""
+def self_check_due(*, now: float | None = None, check=None, reap=None) -> int:
+    """Reap orphaned turn-user attempts, then run the self check for every runner that has turn
+    users on and is due. -> how many self checks ran."""
     import io  # noqa: PLC0415
 
     now = now or time.time()
     check = check or self_check
+    reap = reap or reap_orphans
     REPORT_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
     ran = 0
     for runner in load_runners().values():
         rid = runner["id"]
+        with contextlib.suppress(Exception):   # a sweep that fails never stops the self check
+            reap(TURNS_ROOT, runner)
         flag = _env_flags(RUNNER_ETC / f"{rid}.env").get("RUNNER_TURN_USERS", "")
         if flag.strip().lower() in ("", "0", "false", "no"):
             continue

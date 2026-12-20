@@ -275,7 +275,10 @@ def test_the_self_check_runs_when_due_and_reports(tb, monkeypatch, tmp_path):
         print("PASS  runs as its own user")
         print("FAIL  cannot see /etc/canopy-runner")
         return 1
-    assert tb.self_check_due(now=1000.0, check=check) == 1 and ran == ["dimagi"]    # only where it is on
+    reaped = []
+    assert tb.self_check_due(now=1000.0, check=check, reap=lambda root, r: reaped.append(r["id"])) == 1
+    assert ran == ["dimagi"]                             # only where it is on
+    assert reaped == ["dimagi", "marshellis"]            # the sweep runs for every runner
     rep = json.loads((tmp_path / "reports" / "dimagi.json").read_text())
     assert rep["ok"] is False and rep["passed"] == 1 and rep["failed"] == ["cannot see /etc/canopy-runner"]
     assert (os.stat(tmp_path / "reports" / "dimagi.json").st_mode & 0o777) == 0o644
@@ -306,3 +309,43 @@ def test_install_writes_the_self_check_unit(tb, tmp_path):
                unit_path=tmp_path / "canopy-turn-broker.service")
     assert "--self-check-due" in (tmp_path / "canopy-turn-self-check.service").read_text()
     assert ["systemctl", "daemon-reload"] in ran
+
+
+T1 = "0f3c2a1e-1111-4222-8333-444455556661"
+T2 = "0f3c2a1e-1111-4222-8333-444455556662"
+T3 = "0f3c2a1e-1111-4222-8333-444455556663"
+
+
+def test_root_stops_a_turn_user_attempt_no_turn_of_the_runners_is_behind(tb, tmp_path):
+    """A runner that gave up on an attempt (or died) left its CLI running as the agent's own user:
+    root's minute job stops it once the runner holds no state for that turn, and only then."""
+    root, home = tmp_path / "turns-root", tmp_path / "home"
+    runner = {"id": "dimagi", "home": str(home)}
+    state = home / ".canopy-runner" / "turns"
+    state.mkdir(parents=True)
+    for t in (T1, T2, T3):
+        (root / "dimagi" / "turns" / t / "attempt-1").mkdir(parents=True)
+    (state / T2).mkdir()                                     # T2: the runner's turn, still running
+    old = 1_000_000.0
+    for t in (T1, T2):
+        os.utime(root / "dimagi" / "turns" / t, (old, old))
+    killed = []
+
+    def run(argv, **kw):
+        killed.append(argv[-1])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    now = old + tb.ORPHAN_GRACE_SECONDS + 1
+    os.utime(root / "dimagi" / "turns" / T3, (now - 60, now - 60))   # T3: just started
+    assert tb.reap_orphans(root, runner, now=now, run=run) == [T1]
+    assert killed == [tb.unit_name(T1, 1)]
+    assert not (root / "dimagi" / "turns" / T1).exists()
+    assert (root / "dimagi" / "turns" / T2).exists() and (root / "dimagi" / "turns" / T3).exists()
+
+
+def test_the_sweep_does_nothing_for_a_runner_without_turn_state(tb, tmp_path):
+    root = tmp_path / "turns-root"
+    (root / "dimagi" / "turns" / T1).mkdir(parents=True)
+    os.utime(root / "dimagi" / "turns" / T1, (1.0, 1.0))
+    assert tb.reap_orphans(root, {"id": "dimagi", "home": str(tmp_path / "nohome")}, now=10.0**7,
+                           run=lambda *a, **k: pytest.fail("killed with nothing to compare against")) == []
+    assert (root / "dimagi" / "turns" / T1).exists()

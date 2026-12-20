@@ -13,6 +13,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 
 import pytest
 
@@ -394,3 +395,60 @@ def test_install_puts_setfacl_on_a_box_without_it(tb):
     assert ran == [["apt-get", "install", "-y", "-qq", "acl"]]
     ran.clear()
     assert tb.ensure_acl_tools(run=run, which=lambda name: "/usr/bin/setfacl") is True and ran == []
+
+
+def test_a_turn_users_relay_leaves_its_state_readable_by_the_runner(cloud_runner, tmp_path):
+    """The daemon (the runner's user) reads host.json to see the CLI start and exit.json to see it
+    end, through the folder's ACL. A 0600 file masks that ACL: every real turn waited out its start
+    and ran as the runner, while root's self check (which reads anything) still passed."""
+    attempt = pathlib.Path(tempfile.mkdtemp(prefix="tu-", dir="/tmp")) / "attempt-1"
+    attempt.mkdir()
+    (attempt / "spawn.json").write_text(json.dumps(
+        {"argv": [sys.executable, "-c", "import sys; print('echo:' + sys.stdin.readline().strip())"],
+         "cwd": str(tmp_path), "stdin": True, "turn_user": True}))
+    (attempt / "env.json").write_text(json.dumps({"PATH": os.environ.get("PATH", "/usr/bin:/bin")}))
+    host = subprocess.Popen([sys.executable, str(EC2 / "cloud_runner.py"), "--turn-host", str(attempt)])
+    try:
+        deadline = time.monotonic() + 20
+        while not (attempt / "in.sock").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert (attempt / "host.json").stat().st_mode & 0o777 == 0o660
+        import socket  # noqa: PLC0415
+        s = socket.socket(socket.AF_UNIX)
+        s.connect(str(attempt / "in.sock"))
+        s.sendall(b"ping\n\x00close\n")
+        s.close()
+        assert host.wait(timeout=20) == 0
+    finally:
+        if host.poll() is None:
+            host.kill()
+    assert (attempt / "exit.json").stat().st_mode & 0o777 == 0o660
+    assert "o\techo:ping" in (attempt / "wire.log").read_text()
+    assert not (attempt / "env.json").exists()
+
+
+def test_a_turn_user_relay_that_never_starts_is_stopped_and_relayed_as_the_runner(cloud_runner, monkeypatch, tmp_path):
+    """The broker started the attempt but the runner never saw its CLI start: the attempt is
+    cleared (so no copy of the turn lives on as the agent's own user) and the turn is relayed as the
+    runner, still adoptable."""
+    turn3 = "0f3c2a1e-1111-4222-8333-444455556668"
+    monkeypatch.setattr(cloud_runner, "TURN_USERS", True)
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_AGENTS", frozenset())
+    monkeypatch.setattr(cloud_runner, "RELAY_START_TIMEOUT", 0.5)
+    monkeypatch.setattr(cloud_runner, "TURN_STATE_ROOT", pathlib.Path(tempfile.mkdtemp(dir="/tmp")) / "turns")
+    silent = tmp_path / "broker-attempt"
+    silent.mkdir()                                     # no host.json the runner can read, ever
+    monkeypatch.setattr(cloud_runner, "_turn_user_attempt", lambda *a, **k: silent)
+    asked = []
+    monkeypatch.setattr(cloud_runner, "_turn_broker", lambda op, body=b"", **f: asked.append((op, f)) or {"ok": True})
+    cloud_runner._TURN_ENV.relay_turn = turn3
+    cloud_runner._TURN_ENV.relay_slug = "hal"
+    try:
+        proc = cloud_runner.RelayProc.spawn(turn3, [sys.executable, "-c", "print('hi')"], cwd=tmp_path,
+                                            env=dict(os.environ), stdin=False, executor="acp")
+        assert isinstance(proc, cloud_runner.RelayProc) and not proc.turn_user
+        assert proc.wait(timeout=30) == 0
+    finally:
+        cloud_runner._TURN_ENV.relay_turn = ""
+        cloud_runner._TURN_ENV.relay_slug = ""
+    assert asked == [("clear", {"turn": turn3})]
