@@ -12,7 +12,8 @@ from apps.canopy_sessions.models import Message
 from apps.events import activity
 from apps.events.models import Activity
 from apps.pulse import service, weeks
-from tests.test_brain_aggregate import _emit, aggregate_world
+from tests.fixtures.brain_aggregate import aggregate_world
+from tests.fixtures.brain_aggregate import emit_pattern as _emit
 
 pytestmark = pytest.mark.django_db
 
