@@ -7,10 +7,10 @@ store in the middle — and pin each endpoint's rules.
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import os
 import uuid
-import datetime as dt
 from types import SimpleNamespace
 
 import pytest
@@ -2662,7 +2662,8 @@ def _new_key(fleet, *, signer=None, issued_at=None, agent="Mozilla/5.0 (Macintos
 
 
 def test_a_new_key_the_old_one_signed_for_is_a_succession_not_a_fresh_start(fleet):
-    from apps.agents.credentials import vault_keeper as cw_keeper, vault_members
+    from apps.agents.credentials import vault_keeper as cw_keeper
+    from apps.agents.credentials import vault_members
 
     old_jwk = dict(fleet.keyset.public_jwk)
     _, out = _new_key(fleet, signer=fleet.member_priv)

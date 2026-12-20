@@ -35,8 +35,7 @@ from django.contrib.auth import get_user_model
 
 from apps.attention.alerts import DISMISS, Action, Raise
 
-from .credentials import zk_notify
-from .credentials import grant_waits
+from .credentials import grant_waits, zk_notify
 from .models import ZkGrantNotice
 
 KIND = "vault_grant_waiting"
