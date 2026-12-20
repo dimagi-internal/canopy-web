@@ -32,10 +32,14 @@ class Recorder:
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
-def _apply(cr, tmp_path, server, *, boot=False, idle=True):
+def _apply(cr, tmp_path, server, *, boot=False, idle=True, hands_off=0, signalled=None):
+    # `hand_off` and `kill` are ALWAYS stubbed: RUNNERS' homes are real paths on a runner box,
+    # and the real ones would find, and signal, that box's own supervisor.
     run = Recorder()
     cr.apply_egress(BOX, RUNNERS, boot=boot, run=run, chown=lambda *a: None, etc=tmp_path, systemd=tmp_path,
-                    fetch=lambda: server, idle=lambda u: idle)
+                    fetch=lambda: server, idle=lambda u: idle,
+                    hand_off=lambda u: hands_off if u["id"] == "dimagi" else 0,
+                    kill=lambda pid, sig: (signalled if signalled is not None else []).append((pid, sig)))
     return run
 
 
@@ -96,6 +100,57 @@ def test_switched_on_it_waits_for_an_idle_runner_then_restarts_only_it(cloud_run
     assert ["systemctl", "restart", "--no-block", "canopy-runner@marshellis.service"] not in run.calls
     # The box checks itself once turn users are on anywhere on it.
     assert ["systemctl", "start", "--no-block", "canopy-turn-self-check.service"] in run.calls
+
+
+def test_a_busy_runner_that_can_hand_off_takes_a_feature_at_once(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: None)
+    _apply(cloud_runner, tmp_path, {}, boot=True)
+    signalled: list = []
+    run = _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}}, idle=False, hands_off=4242,
+                 signalled=signalled)
+    assert _env(tmp_path, "dimagi")["RUNNER_TURN_USERS"] == "1"            # rewritten before the signal
+    assert signalled == [(4242, cloud_runner.signal.SIGHUP)]               # a handoff: its turns run on
+    assert not any("canopy-runner@" in " ".join(c) for c in run.calls)      # never a restart of a busy one
+    assert ["systemctl", "start", "--no-block", "canopy-turn-self-check.service"] in run.calls
+    again: list = []
+    _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}}, idle=False, hands_off=4242, signalled=again)
+    assert again == []                                                     # applied: not handed off again
+
+
+def test_a_lock_change_on_a_busy_runner_still_waits_even_if_it_could_hand_off(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: None)
+    _apply(cloud_runner, tmp_path, {}, boot=True)
+    signalled: list = []
+    locked = {"fleet-1-a": {"locked": True, "allow": [], "features": ON}}
+    _apply(cloud_runner, tmp_path, locked, idle=False, hands_off=4242, signalled=signalled)
+    assert signalled == [] and "RUNNER_TURN_USERS" not in _env(tmp_path, "dimagi")
+
+
+def test_hands_off_reads_the_markers_update_runner_reads(cloud_runner, tmp_path):
+    home = tmp_path / "home"
+    state = home / ".canopy-runner"
+    state.mkdir(parents=True)
+    proc = tmp_path / "proc"
+    (proc / "77").mkdir(parents=True)
+    (proc / "77" / "cmdline").write_bytes(b"/usr/bin/python3\x00/opt/canopy-runner/cloud_runner.py\x00")
+    runner = {"id": "dimagi", "home": str(home)}
+    now = lambda: 1000.0
+
+    def mark(**kw):
+        (state / "in-flight").write_text(json.dumps({"count": 2, "at": 990.0, "handoff": 1, "pinned": 0, **kw}))
+
+    (state / "supervisor.json").write_text(json.dumps({"pid": 77, "handoff": 1}))
+    mark()
+    assert cloud_runner.runner_hands_off(runner, now=now, proc=proc) == 77
+    mark(pinned=1)                                       # a turn a handoff cannot carry
+    assert cloud_runner.runner_hands_off(runner, now=now, proc=proc) == 0
+    mark(at=100.0)                                       # a stale marker: unknown, wait
+    assert cloud_runner.runner_hands_off(runner, now=now, proc=proc) == 0
+    mark(handoff=0)                                      # a daemon that cannot hand off
+    assert cloud_runner.runner_hands_off(runner, now=now, proc=proc) == 0
+    mark()
+    (proc / "77" / "cmdline").write_bytes(b"/usr/bin/sleep\x00")   # a reused pid
+    assert cloud_runner.runner_hands_off(runner, now=now, proc=proc) == 0
 
 
 def test_the_box_wide_pieces_are_installed_when_a_feature_needs_them(cloud_runner, monkeypatch, tmp_path):

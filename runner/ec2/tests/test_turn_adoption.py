@@ -283,6 +283,46 @@ def test_the_supervisor_swaps_the_daemon_on_sighup_and_stops_on_sigterm(cr, tmp_
     assert children[1].signals == [signal.SIGTERM]
 
 
+def test_a_handoff_starts_the_next_daemon_with_the_env_file_as_it_now_stands(cr, tmp_path, monkeypatch):
+    """Root switches a box feature on for a busy runner by rewriting its env file and handing
+    it off (`apply_egress`): the next daemon must see the new file, as a restart would."""
+    monkeypatch.setattr(cr, "SUPERVISOR_FILE", tmp_path / "supervisor.json")
+    monkeypatch.setattr(cr, "RUNNER_ETC", tmp_path)
+    monkeypatch.setattr(cr, "RUNNER_INSTANCE", "dimagi")
+    env_file = tmp_path / "dimagi.env"
+    env_file.write_text("RUNNER_TURN_USERS_AGENTS=old\nGONE_LATER=1\n")
+    monkeypatch.setenv("RUNNER_TURN_USERS_AGENTS", "old")
+    monkeypatch.setenv("GONE_LATER", "1")
+    children: list[_Child] = []
+    envs: list[dict] = []
+
+    def popen(argv, env):
+        envs.append(dict(env))
+        children.append(_Child(len(children)))
+        return children[-1]
+
+    ticks = {"n": 0}
+
+    def sleep(_s):
+        ticks["n"] += 1
+        if ticks["n"] == 2:
+            env_file.write_text("RUNNER_TURN_USERS=1\nRUNNER_TURN_USERS_AGENTS=hal\n")
+            signal.getsignal(signal.SIGHUP)(signal.SIGHUP, None)
+        if ticks["n"] == 6:
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+
+    saved = {s: signal.getsignal(s) for s in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)}
+    try:
+        assert cr.supervise_main(popen=popen, sleep=sleep) == 0
+    finally:
+        for s, h in saved.items():
+            signal.signal(s, h)
+    assert envs[0]["RUNNER_TURN_USERS_AGENTS"] == "old" and "RUNNER_TURN_USERS" not in envs[0]
+    assert envs[1]["RUNNER_TURN_USERS"] == "1" and envs[1]["RUNNER_TURN_USERS_AGENTS"] == "hal"
+    assert "GONE_LATER" not in envs[1]                         # a line root dropped is gone, as on a restart
+    assert envs[1]["CANOPY_RUNNER_SUPERVISED"] == "1"
+
+
 def _fake_adapter(tmp_path: pathlib.Path, gate: pathlib.Path) -> list[str]:
     """A claude-agent-acp stand-in speaking JSON-RPC on its stdio."""
     script = tmp_path / "fake_acp.py"
