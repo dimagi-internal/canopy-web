@@ -14,7 +14,7 @@ from . import vocabulary as v
 from .store import Desired, Entity, Evidence, Fact, Ref, Visibility, fingerprint, signature
 
 _EVIDENCE_FIELD = {KnowledgeEvidence.OUTPUT: "output_id", KnowledgeEvidence.PROJECT: "project_id",
-                   KnowledgeEvidence.WORKSPACE: "record_workspace_id"}
+                   KnowledgeEvidence.WORKSPACE: "record_workspace_id", KnowledgeEvidence.HCP_ENTRY: "hcp_entry_id"}
 
 
 def _entity(row: KnowledgeEntity) -> Entity:
@@ -52,7 +52,7 @@ class PostgresGraphStore:
             ev = [Evidence(e.kind, getattr(e, _EVIDENCE_FIELD[e.kind])) for e in r.evidence.all()]
             out.setdefault(r.origin, set()).add(signature(
                 r.fingerprint, r.workspace_id, valid_from=r.valid_from, valid_to=r.valid_to, confidence=r.confidence,
-                verification=r.verification, state=r.state, evidence=ev))
+                verification=r.verification, state=r.state, evidence=ev, basis=r.basis))
         return out
 
     def resolve(self, ref: Ref) -> int | None:
@@ -110,7 +110,7 @@ class PostgresGraphStore:
             if row is not None:
                 same = (row.workspace_id == workspace and row.valid_from == d.valid_from
                         and row.valid_to == d.valid_to and row.confidence == d.confidence
-                        and row.verification == d.verification
+                        and row.verification == d.verification and row.basis == d.basis
                         and {(e.kind, getattr(e, _EVIDENCE_FIELD[e.kind])) for e in row.evidence.all()} == evidence)
                 if same:
                     if row.state != d.state:            # visibility hygiene, not a belief: kept in place
@@ -122,7 +122,7 @@ class PostgresGraphStore:
                 done["superseded"] += 1
             new = KnowledgeAssertion.objects.create(
                 workspace_id=workspace, namespace=namespace, subject=subject, predicate=d.predicate, object=obj,
-                value=d.value, confidence=d.confidence, verification=d.verification, state=d.state,
+                value=d.value, confidence=d.confidence, verification=d.verification, state=d.state, basis=d.basis,
                 valid_from=d.valid_from, valid_to=d.valid_to, recorded_at=now, origin=origin, fingerprint=fp)
             self._evidence(new, d.evidence)
             done["added"] += 1
@@ -133,7 +133,8 @@ class PostgresGraphStore:
         new = KnowledgeAssertion.objects.create(
             workspace_id=row.workspace_id, namespace=row.namespace, subject_id=row.subject_id,
             predicate=row.predicate, object_id=row.object_id, value=row.value, confidence=row.confidence,
-            verification=row.verification, state=row.state, valid_from=row.valid_from, valid_to=valid_to,
+            verification=row.verification, state=row.state, basis=row.basis, valid_from=row.valid_from,
+            valid_to=valid_to,
             recorded_at=now, origin=f"{row.origin}#closed", fingerprint=row.fingerprint)
         self._evidence(new, ev)
 
@@ -145,10 +146,17 @@ class PostgresGraphStore:
     # -- reading ------------------------------------------------------------------------------------------------
     @staticmethod
     def _seen(vis: Visibility) -> Q:
-        """The evidence `vis` may read: each kind by its own rule."""
-        return (Q(kind=KnowledgeEvidence.OUTPUT, output_id__in=vis.outputs)
+        """The evidence `vis` may read: each kind by its own rule. An HCP entry only by its own person, and only while
+        that version is live and served (not superseded, retracted or under a contradiction): withdrawal is at read,
+        not at the next sync."""
+        seen = (Q(kind=KnowledgeEvidence.OUTPUT, output_id__in=vis.outputs)
                 | Q(kind=KnowledgeEvidence.PROJECT, project_id__in=vis.projects)
                 | Q(kind=KnowledgeEvidence.WORKSPACE, record_workspace_id__in=sorted(vis.workspaces)))
+        if vis.person is not None:
+            seen |= Q(kind=KnowledgeEvidence.HCP_ENTRY, hcp_entry__person_id=vis.person,
+                      hcp_entry__superseded_at__isnull=True, hcp_entry__retracted_at__isnull=True,
+                      hcp_entry__status="active")
+        return seen
 
     def _readable(self, vis: Visibility):
         ev = KnowledgeEvidence.objects.filter(self._seen(vis), assertion=OuterRef("pk"))
@@ -185,7 +193,7 @@ class PostgresGraphStore:
     def _fact(r: KnowledgeAssertion) -> Fact:
         shown = [Evidence(e.kind, getattr(e, _EVIDENCE_FIELD[e.kind])) for e in r.seen]
         return Fact(r.pk, r.workspace_id, r.namespace, r.subject_id, r.predicate, r.object_id, r.value, r.confidence,
-                    r.verification, r.valid_from, r.valid_to, r.recorded_at, r.superseded_at, tuple(shown))
+                    r.verification, r.valid_from, r.valid_to, r.recorded_at, r.superseded_at, tuple(shown), r.basis)
 
     def entities(self, vis: Visibility, *, ids=None, refs=None, q: str = "", types=None,
                  limit: int = 50) -> list[Entity]:
@@ -208,5 +216,16 @@ class PostgresGraphStore:
     def counts(self, vis: Visibility) -> dict:
         current = self._at(self._readable(vis))
         return {"by_predicate": dict(current.values_list("predicate").annotate(n=Count("pk")).order_by()),
+                "by_basis": dict(current.values_list("basis").annotate(n=Count("pk")).order_by()),
+                "by_verification": dict(current.values_list("verification").annotate(n=Count("pk")).order_by()),
                 "by_subject_type": dict(current.values_list("subject__type").annotate(n=Count("pk")).order_by()),
+                "by_origin": self._by_origin(current),
                 "facts": current.count()}
+
+    @staticmethod
+    def _by_origin(current) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for origin, n in current.values_list("origin").annotate(n=Count("pk")).order_by():
+            key = origin.split(":", 1)[0]
+            out[key] = out.get(key, 0) + n
+        return out

@@ -1,6 +1,7 @@
 """What canopy's records and Brain's outputs say, as graph facts (`store.Desired`), and keeping the store in step.
 
-Each origin states its facts whole: a Brain output (`output:<pk>`) and a project's record (`project:<pk>`). `sync`
+Each origin states its facts whole: a Brain output (`output:<pk>`), a project's record (`project:<pk>`) and a live
+version of a person's HCP entry naming a project (`hcp:<entry_id>`). `sync`
 compares what each says now with what is stored (`store.signatures`) and reconciles only the origins that differ, so a
 pass over everything is a handful of queries when nothing changed. Nothing here copies a word: a derived thing (a
 problem) is the output's own entity, named through the output at read (`read`); evidence carries the output's or the
@@ -8,7 +9,10 @@ project's rule for who reads it (`visibility`); a withdrawn or stale output's fa
 
 Status history: a finding was `open` from when it was raised until its first decision (`brain.finding.decided`, its
 time from `facts`), then has its status from `status_at`. A change seen live closes the old status at the new one's
-start (`postgres.reconcile`), so later statuses keep their own time too."""
+start (`postgres.reconcile`), so later statuses keep their own time too.
+
+Basis, in HCP's words: what a learner concluded is `inferred`; a status a person or agent decided, and a project's
+record, are `attested`; what an agent says it took up is `declared`; an HCP entry keeps its own."""
 from __future__ import annotations
 
 import logging
@@ -17,6 +21,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject
+from apps.contacts.models import PersonFact
 from apps.events import activity
 from apps.events.models import Activity
 
@@ -101,10 +106,12 @@ def output_facts(out: BrainOutput, *, first_decided=None, agents: dict | None = 
     if out.status != "open" and first_decided is not None and first_decided > t0:
         facts.append(Desired(me, "status", value={"status": "open"}, valid_from=t0, valid_to=first_decided, **common))
         facts.append(Desired(me, "status", value={"status": out.status}, valid_from=out.status_at or first_decided,
-                             **common))
+                             basis=KnowledgeAssertion.ATTESTED, **common))
     else:
         facts.append(Desired(me, "status", value={"status": out.status},
-                             valid_from=(out.status_at if out.status != "open" and out.status_at else t0), **common))
+                             valid_from=(out.status_at if out.status != "open" and out.status_at else t0),
+                             basis=(KnowledgeAssertion.INFERRED if out.status == "open"
+                                    else KnowledgeAssertion.ATTESTED), **common))
     body = out.body if isinstance(out.body, dict) else {}
     if isinstance(body.get("type"), str) and body["type"].strip():
         facts.append(Desired(me, "issue_type", value={"type": body["type"].strip()[:40]}, valid_from=t0, **common))
@@ -142,7 +149,7 @@ def output_facts(out: BrainOutput, *, first_decided=None, agents: dict | None = 
             url = str((ref or {}).get("url") or "")[:500]
             if url:
                 facts.append(Desired(me, "fixed_by", object=Ref(v.CHANGE, url, name=url),
-                                     valid_from=out.status_at or t0, **common))
+                                     valid_from=out.status_at or t0, basis=KnowledgeAssertion.ATTESTED, **common))
     return facts
 
 
@@ -150,14 +157,31 @@ def project_facts(p: AgentProject) -> list[Desired]:
     """A project's record: the workspace it is part of and who works on it (its member agents and people)."""
     me = Ref(v.PROJECT, str(p.pk), name=p.name)
     ev = (Evidence(KnowledgeEvidence.PROJECT, p.pk),)
+    rec = {"evidence": ev, "basis": KnowledgeAssertion.ATTESTED}
     facts = [Desired(me, "part_of", object=Ref(v.WORKSPACE, p.workspace_id, name=p.workspace_id),
-                     valid_from=p.created_at, evidence=ev)]
+                     valid_from=p.created_at, **rec)]
     for a in p.member_agents.all():
-        facts.append(Desired(Ref(v.AGENT, a.slug, name=a.slug), "works_on", object=me, valid_from=p.created_at,
-                             evidence=ev))
+        facts.append(Desired(Ref(v.AGENT, a.slug, name=a.slug), "works_on", object=me, valid_from=p.created_at, **rec))
     for m in p.people.all():
-        facts.append(Desired(Ref(v.PERSON, str(m.user_id)), "works_on", object=me, valid_from=m.added_at, evidence=ev))
+        facts.append(Desired(Ref(v.PERSON, str(m.user_id)), "works_on", object=me, valid_from=m.added_at, **rec))
     return facts
+
+
+def _live_hcp():
+    """HCP entries the graph may join: the live, served version of a `project` entry that names a workspace project,
+    of a person who is a canopy user (the graph names a person by their user)."""
+    return (PersonFact.objects.filter(kind="project", project__isnull=False, superseded_at__isnull=True,
+                                      retracted_at__isnull=True, status=PersonFact.ACTIVE, person__user__isnull=False)
+            .exclude(project__visibility=AgentProject.PERSONAL).select_related("person", "project"))
+
+
+def hcp_facts(e: PersonFact) -> list[Desired]:
+    """`person works_on project` from the person's own HCP entry, with the entry's basis. Shown only to that person,
+    while the entry is live (`postgres._seen`); its words are never copied."""
+    basis = e.basis if e.basis in KnowledgeAssertion.BASES else KnowledgeAssertion.DECLARED
+    return [Desired(Ref(v.PERSON, str(e.person.user_id)), "works_on",
+                    object=Ref(v.PROJECT, str(e.project_id), name=e.project.name), valid_from=e.created_at,
+                    evidence=(Evidence(KnowledgeEvidence.HCP_ENTRY, e.pk),), basis=basis)]
 
 
 def _stated_raw(out: BrainOutput):
@@ -212,7 +236,7 @@ def _first_decisions(ids) -> dict[int, object]:
     return out
 
 
-def _origins(output_ids=None, project_ids=None) -> dict[str, tuple[str, list[Desired]]]:
+def _origins(output_ids=None, project_ids=None, hcp_ids=None) -> dict[str, tuple[str, list[Desired]]]:
     """origin -> (workspace, the facts it states now)."""
     outs = BrainOutput.objects.select_related("capability")
     if output_ids is not None:
@@ -247,8 +271,14 @@ def _origins(output_ids=None, project_ids=None) -> dict[str, tuple[str, list[Des
     projects = AgentProject.objects.prefetch_related("member_agents", "people")
     if project_ids is not None:
         projects = projects.filter(pk__in=sorted(set(project_ids)))
-    if project_ids is not None or output_ids is None:
+    whole = output_ids is None and project_ids is None and hcp_ids is None
+    if project_ids is not None or whole:
         origins.update({f"project:{p.pk}": (p.workspace_id, project_facts(p)) for p in projects})
+    if hcp_ids is not None or whole:
+        entries = _live_hcp() if hcp_ids is None else _live_hcp().filter(entry_id__in=sorted(set(hcp_ids)))
+        origins.update({f"hcp:{e.entry_id}": (e.project.workspace_id, hcp_facts(e)) for e in entries})
+        for eid in set(hcp_ids or ()) - {e.entry_id for e in entries}:
+            origins[f"hcp:{eid}"] = ("", [])          # no live version now: it states nothing
     return origins
 
 
@@ -261,16 +291,17 @@ def _merges(output_ids=None) -> None:
             STORE.merge(output_ref(dup.pk, dup.kind), output_ref(dup.merged_into_id, dup.merged_into.kind))
 
 
-def sync(*, output_ids=None, project_ids=None, store: GraphStore | None = None) -> dict:
-    """Bring the graph in step with what its origins say now: all of them, or the outputs and projects named. Only an
-    origin whose facts differ from what is stored is written. Returns counts."""
+def sync(*, output_ids=None, project_ids=None, hcp_ids=None, store: GraphStore | None = None) -> dict:
+    """Bring the graph in step with what its origins say now: all of them, or the outputs, projects and HCP entries
+    named. Only an origin whose facts differ from what is stored is written. Returns counts."""
     store = store or STORE
     now = timezone.now()
-    origins = _origins(output_ids, project_ids)
-    stored = store.signatures(origins.keys() if (output_ids is not None or project_ids is not None) else None)
+    whole = output_ids is None and project_ids is None and hcp_ids is None
+    origins = _origins(output_ids, project_ids, hcp_ids)
+    stored = store.signatures(None if whole else origins.keys())
     done = {"origins": len(origins), "written": 0, "added": 0, "closed": 0, "superseded": 0, "kept": 0}
     for origin in set(stored) - set(origins):       # an origin that is gone states nothing now
-        if output_ids is None and project_ids is None and origin.startswith(("output:", "project:")):
+        if whole and origin.startswith(("output:", "project:", "hcp:")):
             origins[origin] = ("", [])
     for origin, (workspace, desired) in origins.items():
         namespace = v.CANOPY
@@ -285,7 +316,7 @@ def sync(*, output_ids=None, project_ids=None, store: GraphStore | None = None) 
         done["written"] += 1
         for k in ("added", "closed", "superseded", "kept"):
             done[k] += counts.get(k, 0)
-    if output_ids is None or output_ids:
+    if output_ids is None and whole or output_ids:
         _merges(output_ids)
     return done
 
@@ -305,7 +336,8 @@ def learned(agent: Agent, out: BrainOutput, *, taken: bool = True,
         return root, False
     now = timezone.now()
     desired = [Desired(Ref(v.AGENT, agent.slug, name=agent.slug), "learned", object=output_ref(root.pk, root.kind),
-                       valid_from=now, evidence=(Evidence(KnowledgeEvidence.OUTPUT, root.pk),))] if taken else []
+                       valid_from=now, evidence=(Evidence(KnowledgeEvidence.OUTPUT, root.pk),),
+                       basis=KnowledgeAssertion.DECLARED)] if taken else []
     store.reconcile(root.workspace_id, v.agent_namespace(agent.slug), origin, desired, now=now)
     return root, True
 

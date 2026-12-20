@@ -1193,7 +1193,7 @@ class KnowledgeEntityOut(StrictModel):
 
 
 class KnowledgeEvidenceOut(StrictModel):
-    kind: Literal["output", "project", "workspace"]
+    kind: Literal["output", "project", "workspace", "hcp_entry"]
     ref: str
 
 
@@ -1212,6 +1212,10 @@ class KnowledgeFactOut(StrictModel):
     recorded_at: dt.datetime
     superseded_at: dt.datetime | None = None
     evidence: list[KnowledgeEvidenceOut]
+    basis: Literal["declared", "inferred", "attested"] = Field(
+        default="inferred", description="How it was made, in HCP's words: declared by its subject, inferred by a "
+                                        "model, attested by a record or someone other than its subject")
+    cite: str = Field(default="", description="How an answer names this fact (`fact:<id>`), so a reader can check it")
 
 
 class KnowledgeAboutOut(StrictModel):
@@ -1231,6 +1235,45 @@ class KnowledgeCountsOut(StrictModel):
     facts: int
     by_predicate: dict[str, int]
     by_subject_type: dict[str, int]
+    by_basis: dict[str, int] = Field(default_factory=dict)
+    by_verification: dict[str, int] = Field(default_factory=dict)
+    by_origin: dict[str, int] = Field(default_factory=dict)
+
+
+class KnowledgeHealthOut(StrictModel):
+    facts: int = Field(description="Current facts you may see here and below")
+    unverified_share: float | None = Field(description="Of them, the share neither a person nor a blind audit has "
+                                                       "confirmed or refuted")
+    by_basis: dict[str, int]
+    by_verification: dict[str, int]
+    by_origin: dict[str, int] = Field(description="By where they come from: output, project, hcp, learned")
+    learner_stated: int = Field(description="Findings whose learner stated what they touch (`body.facts`); checked "
+                                            "by the finding's own blind audit")
+    proposals_open: dict[str, int] = Field(description="Open consolidation proposals you may see, by kind")
+    proposals_decided: dict[str, int] = Field(description="Decided ones you may see, by state")
+
+
+class KnowledgeProposalOut(StrictModel):
+    id: int
+    kind: Literal["merge", "contradiction"]
+    workspace: str
+    subject: KnowledgeEntityOut
+    other: KnowledgeEntityOut | None = None
+    reason: dict
+    state: str
+    created_at: dt.datetime
+    decided_at: dt.datetime | None = None
+
+
+class KnowledgeProposalsOut(StrictModel):
+    proposals: list[KnowledgeProposalOut]
+
+
+class KnowledgeDecideIn(StrictModel):
+    decision: Literal["accept", "reject"] = Field(
+        description="merge: accept folds the newer finding into the older (as `merge_outputs`). contradiction: "
+                    "accept agrees the fix or lesson did not hold and sets the fixed finding back to accepted; "
+                    "reject keeps it done. Either way it is never proposed again.")
 
 
 class KnowledgeLearnedIn(StrictModel):

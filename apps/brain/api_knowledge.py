@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import datetime as dt
 
+from django.db import transaction
 from django.http import HttpRequest
-from apps.agents.models import Agent
+from django.utils import timezone
 from ninja import Router
+
+from apps.agents.models import Agent
 
 from apps.api.auth import session_auth
 from apps.api.errors import TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
@@ -25,8 +28,12 @@ from .knowledge import read as kread
 from .knowledge import visibility
 from .knowledge import vocabulary as v
 from .knowledge.store import Entity, Fact
-from .models import BrainOutput
-from .schemas import KnowledgeAboutOut, KnowledgeCountsOut, KnowledgeLearnedIn, KnowledgeLearnedOut, KnowledgeSearchOut
+from . import findings
+from .knowledge import consolidate
+from .models import BrainOutput, KnowledgeAssertion, KnowledgeEntity, KnowledgeProposal
+from .schemas import (KnowledgeAboutOut, KnowledgeCountsOut, KnowledgeDecideIn, KnowledgeHealthOut,
+                      KnowledgeLearnedIn, KnowledgeLearnedOut, KnowledgeProposalOut, KnowledgeProposalsOut,
+                      KnowledgeSearchOut)
 
 router = Router(auth=session_auth, tags=["brain"])
 
@@ -57,7 +64,7 @@ def _fact(f: Fact) -> dict:
             "predicate": f.predicate, "object": f.object, "value": f.value, "confidence": f.confidence,
             "verification": f.verification, "valid_from": f.valid_from, "valid_to": f.valid_to,
             "recorded_at": f.recorded_at, "superseded_at": f.superseded_at,
-            "evidence": [{"kind": e.kind, "ref": str(e.ref)} for e in f.evidence]}
+            "evidence": [{"kind": e.kind, "ref": str(e.ref)} for e in f.evidence], "basis": f.basis, "cite": f.cite}
 
 
 @router.get("/brain/knowledge/about", response={200: KnowledgeAboutOut, **refusals(403, 404, 422)},
@@ -141,3 +148,108 @@ def knowledge_learned(request: HttpRequest, payload: KnowledgeLearnedIn) -> dict
                            type_=TYPE_NOT_FOUND)
     root, changed = kproject.learned(agent, out, taken=payload.taken)
     return {"agent": agent.slug, "output": root.pk, "taken": payload.taken, "changed": changed}
+
+
+def _proposals_seen(vis):
+    """Proposals in the reader's workspaces whose every output the reader may read."""
+    seen = set(BrainOutput.objects.filter(pk__in=vis.outputs).values_list("pk", flat=True))
+    rows = list(KnowledgeProposal.objects.filter(workspace_id__in=sorted(vis.workspaces))
+                .select_related("subject", "other").order_by("-created_at"))
+    shown = []
+    for p in rows:
+        named = [consolidate.output_of(e) for e in (p.subject, p.other) if e is not None and e.type in v.DERIVED]
+        if named and all(pk is not None and pk in seen for pk in named):
+            shown.append(p)
+    return shown
+
+
+@router.get("/brain/knowledge/health", response={200: KnowledgeHealthOut, **refusals(403, 422)},
+            summary="How healthy the knowledge you may see is: basis, verification, origins, open proposals")
+@gate("member")  # counts over the facts and proposals you may see
+def knowledge_health(request: HttpRequest) -> dict:
+    """The graph's own health, over what you may see here and below: how its facts were made (`by_basis`), how many a
+    person or a blind audit has checked (`by_verification`, `unverified_share`), where they come from (`by_origin`),
+    how many findings state what they touch, and the consolidation proposals waiting and decided."""
+    vis = _vis(request)
+    c = kproject.STORE.counts(vis)
+    stated = (BrainOutput.objects.filter(pk__in=vis.outputs, kind="finding", body__has_key="facts").count())
+    props = _proposals_seen(vis)
+    unverified = c.get("by_verification", {}).get(KnowledgeAssertion.UNVERIFIED, 0)
+    return {"facts": c["facts"], "unverified_share": round(unverified / c["facts"], 3) if c["facts"] else None,
+            "by_basis": c.get("by_basis", {}), "by_verification": c.get("by_verification", {}),
+            "by_origin": c.get("by_origin", {}),
+            "learner_stated": stated,
+            "proposals_open": _tally(p.kind for p in props if p.state == KnowledgeProposal.OPEN),
+            "proposals_decided": _tally(p.state for p in props if p.state != KnowledgeProposal.OPEN)}
+
+
+def _tally(items) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for i in items:
+        out[i] = out.get(i, 0) + 1
+    return out
+
+
+def _proposal(p: KnowledgeProposal, vis, user) -> dict:
+    ents = [e for e in (p.subject, p.other) if e is not None]
+    shown = {e["id"]: e for e in _entities([_entity(e) for e in ents], vis, user)}
+    return {"id": p.pk, "kind": p.kind, "workspace": p.workspace_id, "subject": shown[p.subject_id],
+            "other": shown.get(p.other_id) if p.other_id else None, "reason": p.reason, "state": p.state,
+            "created_at": p.created_at, "decided_at": p.decided_at}
+
+
+def _entity(e: KnowledgeEntity) -> Entity:
+    return Entity(e.pk, e.type, e.key, e.namespace, e.name, e.merged_into_id)
+
+
+@router.get("/brain/knowledge/proposals", response={200: KnowledgeProposalsOut, **refusals(403, 422)},
+            summary="What the consolidation pass asks a person to decide: likely duplicates and contradictions")
+@gate("member")  # a proposal only when you may read every output it names
+def knowledge_proposals(request: HttpRequest, state: str = "open") -> dict:
+    """Likely duplicate findings (`merge`) and facts that cannot both hold (`contradiction`: a fix or a lesson that did
+    not hold), each with its reason as ids and scores. `state` open (default), accepted, rejected or all. Decide one
+    with `decide_knowledge_proposal`."""
+    vis = _vis(request)
+    props = [p for p in _proposals_seen(vis) if state == "all" or p.state == state]
+    return {"proposals": [_proposal(p, vis, request.user) for p in props[:200]]}
+
+
+@router.post("/brain/knowledge/proposals/{proposal_id}", response={200: KnowledgeProposalOut,
+                                                                   **refusals(403, 404, 409, 422)},
+             summary="Decide a consolidation proposal: merge the duplicate, or agree a fix did not hold")
+@gate("brain.manage", "self", kind="action")  # every output it names, by the rule that sets a status
+def decide_knowledge_proposal(request: HttpRequest, proposal_id: int, payload: KnowledgeDecideIn) -> dict:
+    """Accept or reject one proposal (`knowledge_proposals`). A merge accepted folds the newer finding into the older,
+    exactly as `merge_outputs`; a contradiction accepted sets the finding that was marked done back to accepted, so it
+    is worked again. Rejected, it stays as it is. Either way it is recorded and never proposed again. Yours only if you
+    may set the status of every finding it names (`set_output_status`)."""
+    actor = actor_mod.of(request)
+    user = actor.user
+    vis = _vis(request)
+    p = next((x for x in _proposals_seen(vis) if x.pk == proposal_id), None)
+    if p is None:
+        raise ProblemError(404, "No such proposal that you may see", type_=TYPE_NOT_FOUND)
+    if p.state != KnowledgeProposal.OPEN:
+        raise ProblemError(409, "That proposal is already decided", type_=TYPE_VALIDATION)
+    pks = [consolidate.output_of(e) for e in (p.subject, p.other) if e is not None and e.type in v.DERIVED]
+    outs = {o.pk: o for o in BrainOutput.objects.select_related("capability").filter(pk__in=pks)}
+    if len(outs) != len(pks) or not all(findings.actor_may_set(actor, o) for o in outs.values()):
+        raise ProblemError(403, "Only the people who act for its audience decide it", type_=TYPE_FORBIDDEN)
+    record = actor.record() if actor.is_agent else None
+    with transaction.atomic():
+        if payload.decision == "accept":
+            try:
+                if p.kind == KnowledgeProposal.MERGE:
+                    newer, older = outs[pks[0]], outs[pks[1]]
+                    findings.merge(older, newer, by=user, acting=record, initiative=actor.initiative)
+                else:
+                    fixed = outs[pks[0]]
+                    if fixed.status == "done":
+                        findings.set_status(fixed, "accepted", by=user, acting=record, initiative=actor.initiative)
+            except (findings.MergeRefusedError, ValueError) as e:
+                raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
+        p.state = KnowledgeProposal.ACCEPTED if payload.decision == "accept" else KnowledgeProposal.REJECTED
+        p.decided_by, p.decided_at = user, timezone.now()
+        p.save(update_fields=["state", "decided_by", "decided_at"])
+    kproject.after_commit(output_ids=pks)
+    return _proposal(p, vis, user)

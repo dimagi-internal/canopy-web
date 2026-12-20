@@ -25,8 +25,8 @@ class Ref:
 
 @dataclass(frozen=True)
 class Evidence:
-    """Why a fact is believed: `kind` output (a Brain output's pk), project (an AgentProject pk) or workspace (a
-    slug)."""
+    """Why a fact is believed: `kind` output (a Brain output's pk), project (an AgentProject pk), workspace (a slug) or
+    hcp_entry (one version of a person's HCP entry, a PersonFact pk)."""
 
     kind: str
     ref: Any
@@ -46,6 +46,9 @@ class Desired:
     confidence: float | None = None
     verification: str = "unverified"
     state: str = "active"
+    #: How it was made, in HCP's words (`declarationType`): declared by its subject, inferred by a model, attested by
+    #: a record or someone else.
+    basis: str = "inferred"
 
 
 @dataclass(frozen=True)
@@ -74,18 +77,26 @@ class Fact:
     recorded_at: dt.datetime
     superseded_at: dt.datetime | None
     evidence: tuple[Evidence, ...]
+    basis: str = "inferred"
+
+    @property
+    def cite(self) -> str:
+        """How an answer names this fact, so a reader can check it (`knowledge_about` with the fact's subject)."""
+        return f"fact:{self.id}"
 
 
 @dataclass(frozen=True)
 class Visibility:
     """What one reader may see, computed by core Brain (`knowledge.visibility.of`). `outputs` and `projects` are the
     pks the reader may read (a lazy queryset or a list); `workspaces` the slugs whose records and facts they may see;
-    `namespaces` the namespaces open to them."""
+    `namespaces` the namespaces open to them; `person` the reader's own Person pk, for what rests on their own HCP
+    entries (None: none is shown)."""
 
     workspaces: frozenset[str]
     outputs: Any
     projects: Any
     namespaces: frozenset[str]
+    person: int | None = None
 
 
 def fingerprint(namespace: str, d: Desired, functional: bool) -> str:
@@ -99,15 +110,17 @@ def fingerprint(namespace: str, d: Desired, functional: bool) -> str:
     return hashlib.sha256(json.dumps(raw, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def signature(fp: str, workspace: str, *, valid_from, valid_to, confidence, verification, state, evidence) -> tuple:
+def signature(fp: str, workspace: str, *, valid_from, valid_to, confidence, verification, state, evidence,
+              basis: str = "inferred") -> tuple:
     """Everything a reconcile compares: two equal signatures mean nothing to write."""
     return (fp, workspace, valid_from.isoformat(), valid_to.isoformat() if valid_to else None, confidence,
-            verification, state, tuple(sorted((e.kind, str(e.ref)) for e in evidence)))
+            verification, state, basis, tuple(sorted((e.kind, str(e.ref)) for e in evidence)))
 
 
 def signature_of(namespace: str, workspace: str, d: Desired, functional: bool) -> tuple:
     return signature(fingerprint(namespace, d, functional), workspace, valid_from=d.valid_from, valid_to=d.valid_to,
-                     confidence=d.confidence, verification=d.verification, state=d.state, evidence=d.evidence)
+                     confidence=d.confidence, verification=d.verification, state=d.state, evidence=d.evidence,
+                     basis=d.basis)
 
 
 class GraphStore(Protocol):
