@@ -1,5 +1,6 @@
 import { parkedReason, type SessionRunnerLiveness } from '@/components/chat/runnerEligibility'
 import type { DotTone } from './StateDot'
+import { scopedPath } from '@/lib/scopedLinks'
 
 // The one place a session's status and runner are put into words. Every list
 // of sessions (the session panel, /ide, the supervisor feed) reads this, so a session
@@ -83,10 +84,17 @@ export type SessionDisplay = {
   detail: string
 }
 
-/** A delayed marker in words: "delayed: last turn failed — Ada is on it". */
+/** A delayed marker in words: "delayed: last turn failed — Ada is on it". With no
+ *  investigation holding it, "nobody is on it yet": the stuck-message email says the same. */
 export function delayedWords(d: Delay): string {
-  const who = !d.handled_by || d.handled_by === 'canopy' ? 'canopy has it' : `${d.handled_by} is on it`
+  const who = !d.handled_by || d.handled_by === 'canopy' ? 'nobody is on it yet' : `${d.handled_by} is on it`
   return `delayed: ${d.why} — ${who}`
+}
+
+/** Where a delayed marker leads: its investigation's page, in the session's workspace
+ *  (the page's read rule is the session's). Null when no investigation holds it. */
+export function investigationPath(workspace: string, d: Delay | null | undefined): string | null {
+  return d?.investigation_id ? scopedPath(workspace, `/investigations/${d.investigation_id}`) : null
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`

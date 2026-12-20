@@ -430,8 +430,9 @@ def _tell(user, items: list[dict]) -> int:
     for item in items:
         link = f"{base_url()}{item['url']}"
         lines = _lines(item)
-        links = [f"Open the session: {link}"]
-        buttons = _button(link, "Open the session")
+        what = "the session" if "/sessions/" in item["url"] else "it in Canopy"   # `_url`'s fallback
+        links = [f"Open {what}: {link}"]
+        buttons = _button(link, f"Open {what}")
         if item["investigation_url"]:
             inv = f"{base_url()}{item['investigation_url']}"
             links.append(f"See the investigation: {inv}")

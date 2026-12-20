@@ -655,6 +655,12 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you talk with an agent.',
   },
   {
+    path: '/w/:workspace/investigations/:id',
+    home: '/w/:workspace/sessions',
+    title: 'One failure investigation',
+    use: 'When a message of yours failed or waited, and you want to know what went wrong and who is fixing it.',
+  },
+  {
     path: '/w/:workspace/activity',
     title: 'Activity',
     use: 'When you want to check whether a triggered run in this workspace happened.',

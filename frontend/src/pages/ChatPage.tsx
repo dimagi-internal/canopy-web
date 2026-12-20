@@ -42,6 +42,7 @@ import { menuBlocksComposer, restToKitMessage, sendBlockReason, shouldShowLoadFu
 import { PRIVATE_NO_KEY, useAttachments, type PrivateFiles } from './chat/useAttachments'
 import { sealedAttachmentHost, useSealedAttachments } from '@/components/chat/SealedAttachments'
 import { SealedConversationBanner, sealedAppHost } from '@/components/chat/SealedConversationBanner'
+import { DelayedMark } from '@/components/sessions/DelayedMark'
 import { PrivateConversationNote } from '@/components/chat/PrivateConversationNote'
 import { PrivateConversationGate } from '@/components/chat/PrivateConversationGate'
 import { JoinRequests, joinRequestsFrame, type JoinRequestActions } from '@/components/chat/JoinRequests'
@@ -509,6 +510,10 @@ function ChatPageInner({
           runsIn={runsInLabel(meta?.runner_location, meta?.runner_owner_name)}
           fleet={meta?.runner_fleet}
         />
+        {/* A fault the fleet owns, as the /ide marker says it; it opens its investigation. */}
+        {id && meta?.delayed && (
+          <DelayedMark id={id} workspace={meta.workspace} delayed={meta.delayed} testPrefix="session-delayed" />
+        )}
         {metaError && <span className="text-xs text-muted-foreground">· {metaError}</span>}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {actions.closeNote && <span className="text-[12px] text-muted-foreground">{actions.closeNote}</span>}

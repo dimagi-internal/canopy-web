@@ -137,7 +137,7 @@ class InvestigationViewOut(Schema):
     investigator_runs: int
     #: Handed to a person: who, and the one line they were asked.
     with_person: str = ""
-    ask: str = ""
+    asked_for: str = ""
     #: The investigator's notes: what was wrong and what changed, once resolved.
     resolution_note: str = ""
     resolved_at: dt.datetime | None = None

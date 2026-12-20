@@ -18953,6 +18953,33 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/failure-investigations/{investigation_id}/view": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Read a failure investigation as a person
+         * @description One investigation in words, for its page (`/w/<workspace>/investigations/<id>`): what
+         *     went wrong, when it started, how often it happened, who holds it, its status, the
+         *     investigator's notes once resolved, and the sessions it is about that you may read
+         *     (each with when its message was sent, how it ended and whether canopy retried it).
+         *
+         *     Whoever can read one of its sessions sees it, as do the people who handle
+         *     investigations in its workspace and the person it was handed to. Sessions you cannot
+         *     read are only counted (`other_sessions`). Anyone else gets the uniform 404.
+         */
+        readonly get: operations["investigation_view"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/failure-investigations/{investigation_id}/resolve": {
         readonly parameters: {
             readonly query?: never;
@@ -56845,6 +56872,135 @@ export interface components {
             /** Failed Turns */
             readonly failed_turns?: readonly components["schemas"]["FailedTurnOut"][];
         };
+        /**
+         * InvestigationSessionOut
+         * @description One session the investigation is about that the caller may read: where, which agent,
+         *     the message that went wrong and whether canopy retried it.
+         */
+        readonly InvestigationSessionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Title */
+            readonly title: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /**
+             * Agent Slug
+             * @default
+             */
+            readonly agent_slug: string;
+            /** Sent At */
+            readonly sent_at?: string | null;
+            /** Ended At */
+            readonly ended_at?: string | null;
+            /**
+             * Outcome
+             * @default
+             */
+            readonly outcome: string;
+            /**
+             * Recorded
+             * @default
+             */
+            readonly recorded: string;
+            /**
+             * Retried
+             * @default
+             */
+            readonly retried: string;
+            /**
+             * Attempts
+             * @default 0
+             */
+            readonly attempts: number;
+        };
+        /**
+         * InvestigationViewOut
+         * @description A failure investigation as a person reads it (`/w/<ws>/investigations/<id>`): what went
+         *     wrong, who has it, and what came of it — in words, with the sessions the caller may read.
+         *
+         *     Anyone who can read one of its sessions sees this; so do the people who handle
+         *     investigations in its workspace and the person it was handed to (`can_handle`: they
+         *     also get its raw note and fingerprint through `get_failure_investigation`). Anyone else
+         *     gets the uniform 404.
+         */
+        readonly InvestigationViewOut: {
+            /** Id */
+            readonly id: number;
+            /** Status */
+            readonly status: string;
+            /** Status Words */
+            readonly status_words: string;
+            /** Handled By */
+            readonly handled_by: string;
+            /** Kind */
+            readonly kind: string;
+            /** What Went Wrong */
+            readonly what_went_wrong: string;
+            /**
+             * First Seen
+             * Format: date-time
+             */
+            readonly first_seen: string;
+            /**
+             * Last Seen
+             * Format: date-time
+             */
+            readonly last_seen: string;
+            /** Occurrences */
+            readonly occurrences: number;
+            /** Investigator Runs */
+            readonly investigator_runs: number;
+            /**
+             * With Person
+             * @default
+             */
+            readonly with_person: string;
+            /**
+             * Asked For
+             * @default
+             */
+            readonly asked_for: string;
+            /**
+             * Resolution Note
+             * @default
+             */
+            readonly resolution_note: string;
+            /** Resolved At */
+            readonly resolved_at?: string | null;
+            /**
+             * Resolved By
+             * @default
+             */
+            readonly resolved_by: string;
+            /**
+             * Fix Pr
+             * @default
+             */
+            readonly fix_pr: string;
+            /** Waiting For Fix On */
+            readonly waiting_for_fix_on?: readonly string[];
+            /**
+             * Can Handle
+             * @default false
+             */
+            readonly can_handle: boolean;
+            /** Sessions */
+            readonly sessions?: readonly components["schemas"]["InvestigationSessionOut"][];
+            /**
+             * Other Sessions
+             * @default 0
+             */
+            readonly other_sessions: number;
+        };
         /** ResolveInvestigationIn */
         readonly ResolveInvestigationIn: {
             /**
@@ -60859,6 +61015,7 @@ export interface components {
             readonly slack?: components["schemas"]["SlackBindingOut"] | null;
             /** Messages */
             readonly messages: readonly components["schemas"]["MessageOut"][];
+            readonly delayed?: components["schemas"]["SessionDelayOut"] | null;
             /** Menu */
             readonly menu?: {
                 readonly [key: string]: unknown;
@@ -92140,6 +92297,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["FailureInvestigationDetailOut"];
+                };
+            };
+        };
+    };
+    readonly investigation_view: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly investigation_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["InvestigationViewOut"];
                 };
             };
         };

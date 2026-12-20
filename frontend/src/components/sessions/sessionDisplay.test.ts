@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sessionDisplay, delayedWords } from './sessionDisplay'
+import { sessionDisplay, delayedWords, investigationPath } from './sessionDisplay'
 
 describe('sessionDisplay — status', () => {
   it('puts a parked runner first, naming why', () => {
@@ -112,7 +112,9 @@ describe("sessionDisplay — the server's whose-move verdict", () => {
     const d = at({ move: 'working', delayed })
     expect(d).toMatchObject({ tone: 'running', label: 'working', move: 'working', delayed })
     expect(delayedWords(delayed)).toBe('delayed: last turn failed — Ada is on it')
-    expect(delayedWords({ ...delayed, handled_by: 'canopy' })).toBe('delayed: last turn failed — canopy has it')
+    expect(delayedWords({ ...delayed, handled_by: 'canopy' })).toBe('delayed: last turn failed — nobody is on it yet')
+    expect(investigationPath('connect', delayed)).toBe('/w/connect/investigations/7')
+    expect(investigationPath('connect', { ...delayed, investigation_id: null })).toBeNull()
   })
 
   it('says what a working session waits for, and what to clear for a held prompt', () => {

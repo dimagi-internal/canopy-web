@@ -141,7 +141,7 @@ def view(user, inv: FailureInvestigation) -> dict | None:
         "first_seen": inv.first_seen, "last_seen": inv.last_seen, "occurrences": inv.occurrences,
         "investigator_runs": inv.triggers,
         "with_person": _name(inv.handler) if inv.status == FailureInvestigation.ESCALATED else "",
-        "ask": inv.ask if inv.status == FailureInvestigation.ESCALATED else "",
+        "asked_for": inv.ask if inv.status == FailureInvestigation.ESCALATED else "",
         "resolution_note": inv.resolution_note, "resolved_at": inv.resolved_at,
         "resolved_by": _name(inv.resolved_by), "fix_pr": inv.fix_pr, "waiting_for_fix_on": waiting_for,
         "can_handle": handles, "sessions": sessions, "other_sessions": len(session_ids - readable),
