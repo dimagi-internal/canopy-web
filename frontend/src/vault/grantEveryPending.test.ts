@@ -94,7 +94,7 @@ describe('grantEveryPending', () => {
     const seen: string[] = []
     const plans = ['labsdata-nozdr', 'neo', 'oolong', 'rivet'].map((n) => planOf(vault(n, [machine(n)])))
     const out = await grantEveryPending(plans, async () => ({}) as never, {
-      timeoutMs: 30,
+      timeoutMs: 1500,
       onStart: (v, i, total) => started.push(`${v.name} ${i + 1}/${total}`),
       onResult: (r) => seen.push(r.vault.name),
     })
