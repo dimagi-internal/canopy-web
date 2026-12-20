@@ -2,44 +2,35 @@ import type { ChatSession } from '@/api/chat'
 import { collapsedWhere } from '@/pages/ide/ideTree'
 
 /**
- * The supervisor feed: sessions waiting on the person, NEWEST first — the
+ * The supervisor feed: sessions that are the person's move, NEWEST first — the
  * session that just finished its turn is the one the person usually came to
  * answer, so it is at the top. Blocked-on-a-dialog gets no separate jump; the
  * card's "needs an answer" badge marks it.
  *
- * WHICH sessions is not decided here. The server stamps each row with its
- * `feed_status` for the caller (`apps/canopy_sessions/feed.py`), and the same
- * rule decides who is pushed about a session — so the feed and the phone cannot
- * disagree. This only sorts and counts:
- *   - `waiting` is on the feed;
- *   - `auto` (an agent's own run) is held back unless `showAuto`, and counted;
- *   - `parked` (paused/offline runner) is held back and COUNTED, not shown —
- *     a reply would queue until that box returns. The server stamps it only
- *     with EVIDENCE that something is held up there: a dialog
- *     (`waiting_on_you`) or a turn queued/in flight for the session. An idle
- *     session on a paused box is not parked (it is `''`, off the feed) — the
- *     runner's row in Supervisor → Runners counts those instead;
- *   - `not_yours` (someone else's runner) is not yours to answer, so it is
- *     neither shown nor counted: its owner has it on their own feed.
+ * WHICH sessions is not decided here. The server stamps each row with whose move
+ * it is (`attention`) and whether that puts it on the caller's feed (`feed_status`,
+ * apps/canopy_sessions/feed.py), and the same verdict decides who is pushed about a
+ * session and what /ide shows — so the feed, /ide and the phone cannot disagree.
+ * This only sorts and counts:
+ *   - `waiting` is on the feed: its move is `yours` (it handed back, or a dialog
+ *     waits) or `stuck` (a failed turn, a message nobody picked up, a stalled run);
+ *   - `parked` is `stuck` behind a paused/offline runner: held back and COUNTED by
+ *     runner (`parkedByRunner`), since the one thing to do is fix that box;
+ *   - `not_yours` (someone else's runner or conversation) is not yours to answer,
+ *     so it is neither shown nor counted: its owner has it on their own feed.
+ * How a session started (auto or manual) is not a hold: it is the card's mode chip.
  */
-export function feedSessions(
-  sessions: readonly ChatSession[],
-  { showAuto = false }: { showAuto?: boolean } = {},
-): {
+export function feedSessions(sessions: readonly ChatSession[]): {
   feed: ChatSession[]
   parked: number
-  auto: number
 } {
-  const shown = sessions.filter(
-    (s) => s.feed_status === 'waiting' || (showAuto && s.feed_status === 'auto'),
-  )
+  const shown = sessions.filter((s) => s.feed_status === 'waiting')
   const feed = [...shown].sort(
     (a, b) => Date.parse(b.last_activity_at) - Date.parse(a.last_activity_at),
   )
   return {
     feed,
     parked: sessions.filter((s) => s.feed_status === 'parked').length,
-    auto: sessions.filter((s) => s.feed_status === 'auto').length,
   }
 }
 

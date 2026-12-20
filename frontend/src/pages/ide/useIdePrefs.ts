@@ -65,9 +65,9 @@ export function useIdePrefs() {
   const [railHidden, setRailHidden] = useState(initial.railHidden)
 
   useEffect(() => {
-    const { hiddenRunners, hiddenSources, states, modes, archived, mineOnly } = filters
+    const { hiddenRunners, hiddenSources, states, modes, archived, mineOnly, unseenOnly, sort } = filters
     savePrefs({
-      filters: { hiddenRunners, hiddenSources, states, modes, archived, mineOnly },
+      filters: { hiddenRunners, hiddenSources, states, modes, archived, mineOnly, unseenOnly, sort },
       collapsed: [...collapsed],
       collapsedLinks: [...collapsedLinks],
       railWidth,

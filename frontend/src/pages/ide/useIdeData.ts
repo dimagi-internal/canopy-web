@@ -18,6 +18,9 @@ export const RUNNERS_MAX_AGE_MS = 60_000
 // The list endpoint's ceiling (no paging). Asked for in full so archived
 // sessions are not silently cut at the default 200; hitting it is said aloud.
 export const LIST_LIMIT = 500
+/** Background list reads that must fail in a row before /ide says so (the first load
+ *  failing says so at once). */
+export const ERROR_AFTER_FAILURES = 3
 // A frame that changes something refetches at most once per window.
 export const DOORBELL_MIN_MS = 5_000
 export const UNCONFIRMED_DELETE = 'A delete was not confirmed by its runner — try again, or delete it in emdash.'
@@ -103,6 +106,11 @@ export function useIdeData(state: 'all' | 'active') {
 
   const lastRunners = useRef(0)
   const wantRunners = useRef(false)
+  // List reads that failed in a row. One dropped background poll (a deploy restarting
+  // the server) is not news: the last good list stays and nothing is said until the
+  // FIRST load fails or ERROR_AFTER_FAILURES polls in a row do.
+  const failures = useRef(0)
+  const loadedOnce = useRef(false)
 
   // `runners`: 'always', 'stale' (only when the last read is older than
   // RUNNERS_MAX_AGE_MS) or 'never'.
@@ -111,8 +119,12 @@ export function useIdeData(state: 'all' | 'active') {
     lastFetch.current = now
     const fleet = runners === 'always' || (runners === 'stale' && now - lastRunners.current >= RUNNERS_MAX_AGE_MS)
     if (fleet) lastRunners.current = now
-    return Promise.allSettled([listSessions(state, { limit: LIST_LIMIT }), fleet ? listRunners() : Promise.resolve(null)]).then(([s, r]) => {
+    // `reply`: the read that carries each row's whose-move verdict (`attention`) — the
+    // same read the supervisor feed makes, so the two cannot disagree on a session.
+    return Promise.allSettled([listSessions(state, { limit: LIST_LIMIT, reply: true }), fleet ? listRunners() : Promise.resolve(null)]).then(([s, r]) => {
       if (s.status === 'fulfilled') {
+        failures.current = 0
+        loadedOnce.current = true
         // Which rows are private, so a click opens an ordinary chat without the
         // gate's read first (PrivateConversationGate).
         rememberListed(s.value)
@@ -138,7 +150,10 @@ export function useIdeData(state: 'all' | 'active') {
           }
         }
       } else {
-        setError(s.reason instanceof Error ? s.reason.message : 'failed to load sessions')
+        failures.current += 1
+        if (!loadedOnce.current || failures.current >= ERROR_AFTER_FAILURES) {
+          setError(s.reason instanceof Error ? s.reason.message : 'failed to load sessions')
+        }
       }
       if (r.status === 'fulfilled' && r.value !== null) setRunners(r.value)
       setNow(new Date())

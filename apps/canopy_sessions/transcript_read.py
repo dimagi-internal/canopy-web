@@ -24,7 +24,7 @@ from apps.harness.models import Turn, TurnEvent
 from apps.mcp_apps_host import mcp_apps_views
 
 from . import authorship, staleness, transcript_ingest
-from .models import Message, Session
+from .models import Message, Session, SessionSeen
 from .transcript_noise import is_system_noise
 
 logger = logging.getLogger(__name__)
@@ -468,6 +468,12 @@ def with_driving_turn(sessions):
     )
 
 
+def with_seen_by(sessions, viewer):
+    """`sessions` annotated `_seen_at`: when `viewer` last opened each (`SessionSeen`)."""
+    return sessions.annotate(_seen_at=Subquery(
+        SessionSeen.objects.filter(session=OuterRef("pk"), user=viewer).values("seen_at")[:1]))
+
+
 def with_prompt_blocked(sessions):
     """`sessions` annotated with `_prompt_blocked`: its newest turn FAILED because the
     emdash session's prompt held unsent text (the runner posts a `collision` status
@@ -477,15 +483,17 @@ def with_prompt_blocked(sessions):
     sessions = sessions.annotate(
         _newest_turn=Subquery(newest.values("pk")[:1]),
         _newest_turn_status=Subquery(newest.values("status")[:1]),
+        _newest_turn_at=Subquery(newest.values("created_at")[:1]),
     )
     return sessions.annotate(_prompt_collision=Exists(TurnEvent.objects.filter(
         turn_id=OuterRef("_newest_turn"), kind="status", payload__status="collision")))
 
 
-def prime_page(rows, *, reply: bool) -> list:
+def prime_page(rows, *, reply: bool, viewer=None) -> list:
     """A ranked, clamped page of sessions given `with_driving_turn`'s annotations (and,
-    for the feed, `with_last_reply`'s) in ONE query over the page: correlated subqueries
-    asked of the rows the list SHOWS, not of every row it ranked."""
+    for the feed, `with_last_reply`'s and what `feed.attention` reads) in ONE query over
+    the page: correlated subqueries asked of the rows the list SHOWS, not of every row it
+    ranked. `viewer`: whose `SessionSeen` the rows carry (`_seen_at`)."""
     rows = list(rows)
     if not rows:
         return rows
@@ -493,7 +501,11 @@ def prime_page(rows, *, reply: bool) -> list:
     qs = with_driving_turn(Session.objects.filter(pk__in=[s.pk for s in rows]))
     if reply:
         qs = with_prompt_blocked(with_last_reply(qs))
-        names += ["_last_speaker", "_last_reply", "_newest_turn_status", "_prompt_collision"]
+        names += ["_last_speaker", "_last_reply", "_newest_turn_status", "_newest_turn_at",
+                  "_prompt_collision"]
+        if getattr(viewer, "pk", None) is not None:
+            qs = with_seen_by(qs, viewer)
+            names.append("_seen_at")
     got = {r["pk"]: r for r in qs.values("pk", *names)}
     for s in rows:
         row = got.get(s.pk, {})

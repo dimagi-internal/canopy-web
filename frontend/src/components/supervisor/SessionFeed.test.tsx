@@ -297,31 +297,19 @@ describe('SessionFeed', () => {
     expect(screen.getByTestId('new-chat').textContent).toContain('New session')
   })
 
-  it('holds back sessions an agent ran on its own until you show them', async () => {
+  it('shows what is your move however it started: auto is a chip, not a hold', async () => {
     listSessions.mockResolvedValue([
       s('chat', { turn_mode: 'auto', turn_origin: 'canopy_web_chat' }),
-      s('cron', { turn_mode: 'auto', turn_origin: 'canopy_scheduler', feed_status: 'auto' }),
-      s('mail', { turn_mode: 'manual', turn_origin: 'email' }),
+      s('cron', { turn_mode: 'auto', turn_origin: 'canopy_scheduler',
+                  attention: { move: 'yours', why: '', qualifier: 'asks', blocking: false, unseen: true } }),
+      s('settled', { turn_mode: 'auto', feed_status: '',
+                     attention: { move: 'done', why: 'settled', qualifier: '', blocking: false, unseen: false } }),
     ])
     renderFeed()
-    // A chat you are having stays even when its turn ran auto.
     expect(await screen.findByTestId('feed-card-chat')).toBeTruthy()
-    expect(screen.getByTestId('feed-card-mail')).toBeTruthy()
-    expect(screen.queryByTestId('feed-card-cron')).toBeNull()
-    await openMenu(screen.getByTestId('feed-filters'))
-    expect(screen.getByText('Show auto sessions (1)')).toBeTruthy()
-
-    fireEvent.click(screen.getByTestId('feed-show-auto'))
-    await waitFor(() => expect(screen.getByTestId('feed-card-cron')).toBeTruthy())
-    // Remembered for this viewer.
-    expect(store.get('canopy.supervisor.feed.showAuto')).toBe('1')
-  })
-
-  it('says when the only sessions waiting are hidden auto ones', async () => {
-    listSessions.mockResolvedValue([s('cron', { turn_mode: 'auto', turn_origin: 'email', feed_status: 'auto' })])
-    renderFeed()
-    expect(await screen.findByTestId('feed-empty')).toBeTruthy()
-    expect(screen.getByText(/1 session an agent ran on its own is hidden/)).toBeTruthy()
+    expect(screen.getByTestId('feed-card-cron')).toBeTruthy()
+    expect(screen.queryByTestId('feed-card-settled')).toBeNull()
+    expect(screen.queryByTestId('feed-show-auto')).toBeNull()
   })
 })
 

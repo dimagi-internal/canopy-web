@@ -29,6 +29,17 @@ const RUN: Record<string, StatusWord> = {
 /** A session, keyed by `sessionDisplay(...).label` (components/sessions/sessionDisplay.ts
  *  decides which; this only words it). */
 const SESSION: Record<string, StatusWord> = {
+  // Whose move it is (the server's verdict, `SessionOut.attention`).
+  working: { label: 'Working', tone: 'info' },
+  queued: { label: 'Queued', tone: 'info' },
+  'your move': { label: 'Your move', tone: 'warning' },
+  // The agent said it needs an answer or a decision.
+  'your move · asks': { label: 'Your move · asks', tone: 'warning' },
+  // The agent said the work is done: glance and close.
+  'your move · finished': { label: 'Your move · finished', tone: 'success' },
+  // Work is owed and nothing moves: the row's `why` says what to fix.
+  stuck: { label: 'Stuck', tone: 'destructive' },
+  done: { label: 'Done', tone: 'neutral' },
   'waiting on you': { label: 'Waiting on you', tone: 'warning' },
   running: { label: 'Running', tone: 'info' },
   // Says it is running but has written nothing for half an hour.

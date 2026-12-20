@@ -2,11 +2,11 @@
  * The /ide session tree: filter the session list by what the viewer has toggled
  * on, then fold it into one folder per emdash project.
  *
- * Deliberately objective. Every filter and count reads a field the server
- * reports (running, a pending question, the mode, the runner) — nothing here
- * ranks a session as more urgent than another or calls it "stuck". Order is
- * stable: folders alphabetically, sessions by last activity, so rows do not
- * jump around because one of them was judged important.
+ * Nothing here judges a session. Its state is the server's verdict on whose move
+ * it is (`SessionOut.attention`, apps/canopy_sessions/feed.py — the same verdict the
+ * supervisor feed and the pushes read): working, yours, stuck or done. Order is
+ * stable by default: folders alphabetically, sessions by last activity. The
+ * "your move first" sort is opt-in (`IdeFilters.sort`).
  *
  * Every session sits in its own place. A session another one was started from
  * (forked, Slack-branched, dispatched) also carries a LINK to it underneath —
@@ -18,7 +18,7 @@
  */
 
 import { scopedPath } from '@/lib/scopedLinks'
-import { sessionDisplay } from '@/components/sessions/sessionDisplay'
+import { sessionDisplay, type Attention } from '@/components/sessions/sessionDisplay'
 
 export type IdeSession = {
   id: string
@@ -55,16 +55,23 @@ export type IdeSession = {
   handoff_to?: string | null
   handoff_reason?: string
   reap_state?: string
+  /** Whose move it is, for the viewer (`?reply=true` reads). */
+  attention?: Attention | null
   last_activity_at: string
 }
 
-/** What a session is doing right now, as reported, never inferred: `held`
- *  behind an offline or paused runner or with a message no runner has taken,
- *  waiting for `input`, `running`, `idle`. */
-export type IdeState = 'held' | 'running' | 'input' | 'idle'
+/** Whose move a session is (`SessionOut.attention.move`): `working` on it,
+ *  `yours` (it handed back, or a dialog waits on you), `stuck` (work is owed and
+ *  nothing moves: a paused runner, a failed turn, a message nobody picked up),
+ *  `done` (closed, settled, or reported back). */
+export type IdeState = 'working' | 'yours' | 'stuck' | 'done'
 
 /** Every state, in the order the state filters show them. */
-export const IDE_STATES: readonly IdeState[] = ['running', 'input', 'held', 'idle']
+export const IDE_STATES: readonly IdeState[] = ['yours', 'stuck', 'working', 'done']
+
+/** How the rows of a folder are ordered: newest activity first (stable), or the ones
+ *  that are your move (and stuck ones) first, the longest-waiting at the top. */
+export type IdeSort = 'activity' | 'yours-first'
 
 /** The mode its driving turn ran in; `none` when no turn has been claimed yet
  *  (a session started by hand in emdash has no canopy turn behind it). */
@@ -86,24 +93,39 @@ export type IdeFilters = {
   archived: boolean
   /** Show only your own sessions (`started_by_you`) and those handed to you. */
   mineOnly: boolean
+  /** Show only sessions with agent output you have not opened yet. */
+  unseenOnly?: boolean
+  sort?: IdeSort
   query: string
 }
 
 export const DEFAULT_FILTERS: IdeFilters = {
   hiddenRunners: [],
   hiddenSources: [],
-  states: { running: true, input: true, held: true, idle: true },
+  // Done is hidden until asked for: the list is what still needs somebody.
+  states: { yours: true, stuck: true, working: true, done: false },
   modes: { manual: true, auto: true, none: true },
   archived: false,
   mineOnly: false,
+  unseenOnly: false,
+  sort: 'activity',
   query: '',
 }
 
-/** The session's state in the shared precedence (`sessionDisplay`): held by a
- *  parked runner, then a pending question, then running, then idle. */
+/** The session's state: the server's verdict (`sessionDisplay(...).move`). A row
+ *  without one (never on /ide, which reads `?reply=true`; a read mid-deploy could be)
+ *  maps the reported tone: running → working, held → stuck, and anything else → yours.
+ *  Never `done`: Done is hidden by default, and a row must not vanish for want of a
+ *  verdict — "idle" there could be anybody's move. */
 export function sessionState(s: IdeSession): IdeState {
-  const { tone } = sessionDisplay(s)
-  return tone === 'asking' ? 'input' : tone
+  const d = sessionDisplay(s)
+  if (d.move) return d.move
+  return d.tone === 'running' ? 'working' : d.tone === 'held' ? 'stuck' : 'yours'
+}
+
+/** New agent output since the viewer last opened it (`attention.unseen`). */
+export function isUnseen(s: IdeSession): boolean {
+  return Boolean(s.attention?.unseen)
 }
 
 export function sessionMode(s: IdeSession): IdeMode {
@@ -188,6 +210,7 @@ export function matches(s: IdeSession, f: IdeFilters, me?: string | null): boole
   // existed still shows it.
   if (f.states[sessionState(s)] === false) return false
   if (!f.modes[sessionMode(s)]) return false
+  if (f.unseenOnly && !isUnseen(s)) return false
   const q = f.query.trim().toLowerCase()
   if (q && !`${s.title} ${folderKey(s)} ${s.runner_name ?? ''}`.toLowerCase().includes(q)) return false
   return true
@@ -204,9 +227,20 @@ export type IdeFolder<T extends IdeSession = IdeSession> = {
 
 const activity = (s: IdeSession) => Date.parse(s.last_activity_at) || 0
 const byNewest = (a: IdeSession, b: IdeSession) => activity(b) - activity(a)
+const waitingOnYou = (s: IdeSession) => {
+  const st = sessionState(s)
+  return st === 'yours' || st === 'stuck'
+}
+/** Your move (and stuck) first, the one waiting longest at the top; the rest newest first. */
+export const yoursFirst = (a: IdeSession, b: IdeSession) => {
+  const wa = waitingOnYou(a)
+  const wb = waitingOnYou(b)
+  if (wa !== wb) return wa ? -1 : 1
+  return wa ? activity(a) - activity(b) : byNewest(a, b)
+}
 
 /** Filtered sessions, one folder per emdash project, folders A→Z with the
- *  unfiled ("") folder last, sessions newest-activity first. */
+ *  unfiled ("") folder last, sessions newest-activity first (or `yoursFirst`). */
 export function buildTree<T extends IdeSession>(
   sessions: readonly T[],
   filters: IdeFilters,
@@ -224,8 +258,8 @@ export function buildTree<T extends IdeSession>(
     else byKey.set(key, [s])
   }
   const folders = [...byKey.entries()].map(([key, list]) => {
-    const rows = [...list].sort(byNewest)
-    const counts: Record<IdeState, number> = { running: 0, input: 0, held: 0, idle: 0 }
+    const rows = [...list].sort(filters.sort === 'yours-first' ? yoursFirst : byNewest)
+    const counts: Record<IdeState, number> = { working: 0, yours: 0, stuck: 0, done: 0 }
     for (const r of rows) counts[sessionState(r)] += 1
     return {
       key,

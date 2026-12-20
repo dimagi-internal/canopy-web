@@ -547,8 +547,8 @@ function groupSessions(rows: ChatSession[]) {
     g.rows.push(s)
     g.isAgent ||= s.agent_slug === key
     const state = sessionState(s)
-    if (state === 'input') g.asking += 1
-    if (state === 'running') g.running += 1
+    if (sessionDisplay(s).tone === 'asking') g.asking += 1
+    if (state === 'working') g.running += 1
     groups.set(key, g)
   }
   return [...groups.values()]
@@ -571,12 +571,12 @@ function SessionRow({ s, workspaceName, showAgent = true }: {
       className="grid grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-2 border-t border-border py-1.5 pl-5 pr-3 text-[13px] hover:bg-muted sm:grid-cols-[8px_minmax(0,1fr)_auto_auto_minmax(2.25rem,auto)]"
       data-testid="session-row"
     >
-      <StateDot tone={state === 'input' ? 'asking' : state} />
+      <StateDot tone={sessionDisplay(s).tone} />
       <Link to={to} title={label} className="truncate text-foreground hover:text-primary">
         {s.sensitive && <PrivateMark className="mr-1" />}
         {label}
-        {state === 'input' && <span className="ml-2 text-[11px] text-warning">needs an answer</span>}
-        {state === 'held' && <span className="ml-2 text-[11px] text-muted-foreground">{statusWord('session', sessionDisplay(s).label).label}</span>}
+        {s.waiting_on_you && state === 'yours' && <span className="ml-2 text-[11px] text-warning">needs an answer</span>}
+        {state === 'stuck' && <span className="ml-2 text-[11px] text-muted-foreground">{statusWord('session', sessionDisplay(s).label).label}</span>}
       </Link>
       <span className="hidden max-w-[160px] truncate text-[11px] sm:inline">
         {showAgent && s.agent_slug ? <ActorChip actor={{ kind: 'agent', slug: s.agent_slug }} workspace={s.workspace} /> : ''}

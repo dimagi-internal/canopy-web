@@ -11,7 +11,6 @@ import { CloseFailedNote } from '@/components/chat/CloseFailedNote'
 import { SessionTitle, sessionTitle } from '@/components/chat/privateConversation'
 import { NewChatMenu } from '@/components/chat/NewChatMenu'
 import { TurnModeBadge } from '@/components/chat/TurnModeBadge'
-import { DropdownMenuCheckboxItem, DropdownMenuSeparator } from 'canopy-ui/ui'
 import { useAuth } from '@/auth/AuthProvider'
 import { SessionFilterBar, sourceChips } from '@/components/sessions/SessionFilterBar'
 import { useStoredFilters } from '@/components/sessions/useStoredFilters'
@@ -29,18 +28,8 @@ import { runnerHref, scopedPath } from '../../lib/scopedLinks'
 const POLL_MS = 20_000
 // The feed card's one chip style: source, approval mode and status alike.
 const CHIP = 'rounded px-1.5 py-0.5 text-[11px] leading-4 font-medium'
-// Per-viewer and best-effort: storage can be missing or throw (private window).
-const SHOW_AUTO_KEY = 'canopy.supervisor.feed.showAuto'
 // The feed's filters: the same model and menu as /ide's, kept apart from them.
 const FILTERS_KEY = 'canopy.supervisor.feed.filters.v1'
-
-function readShowAuto(): boolean {
-  try {
-    return window.localStorage.getItem(SHOW_AUTO_KEY) === '1'
-  } catch {
-    return false
-  }
-}
 
 /**
  * The supervisor's main screen: every session that finished a turn (or is
@@ -79,17 +68,7 @@ export function SessionFeed({
   // the delete failed.
   const [closing, setClosing] = useState<Record<string, number>>({})
   const [stuck, setStuck] = useState<Set<string>>(() => new Set())
-  // Sessions an agent drove on its own (auto mode) are held back unless shown.
-  const [showAuto, setShowAuto] = useState(readShowAuto)
   const [newChatError, setNewChatError] = useState<string | null>(null)
-  const toggleAuto = useCallback(() => {
-    setShowAuto((v) => {
-      try {
-        window.localStorage.setItem(SHOW_AUTO_KEY, v ? '0' : '1')
-      } catch { /* the toggle still works for this visit */ }
-      return !v
-    })
-  }, [])
 
   const reload = useCallback(() => {
     return listSessions('active', { reply: true })
@@ -164,7 +143,7 @@ export function SessionFeed({
 
   const sourceLabel = (s: ChatSession) => agentName(s.agent_slug) ?? (s.project || 'no agent')
   const unhandled = sessions.filter((s) => handled.get(s.id) !== s.last_activity_at)
-  const { feed: pending, auto: autoCount } = feedSessions(unhandled, { showAuto })
+  const { feed: pending } = feedSessions(unhandled)
   const parkedGroups = parkedByRunner(unhandled, runners)
   // The facets list what is on the feed now, counted before filtering, so a
   // row switched off stays in the menu to switch back on.
@@ -194,23 +173,6 @@ export function SessionFeed({
           sources={sources}
           placeholder="Filter by title, agent or runner"
           testIdPrefix="feed"
-          extraActive={showAuto}
-          extra={
-            autoCount > 0 || showAuto ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuCheckboxItem
-                  checked={showAuto}
-                  onClick={toggleAuto}
-                  data-testid="feed-show-auto"
-                  title="Sessions an agent ran on its own, acting without asking first — from a schedule, an email, Slack or a dispatch"
-                  className="min-h-9 text-[13px] md:min-h-0 md:text-[12px]"
-                >
-                  Show auto sessions{autoCount > 0 ? ` (${autoCount})` : ''}
-                </DropdownMenuCheckboxItem>
-              </>
-            ) : null
-          }
         >
           <NewChatMenu agents={agents ?? []} onError={setNewChatError} iconOnPhone />
         </SessionFilterBar>
@@ -227,11 +189,9 @@ export function SessionFeed({
         <div className="rounded-lg border border-border bg-card p-4 text-center" data-testid="feed-empty">
           <p className="text-sm font-medium text-foreground">You're all caught up</p>
           <p className="mt-1 text-[12px] text-muted-foreground">
-            When a session finishes a turn and needs your next prompt, it shows up here.
+            When a session is your move — it finished a turn and handed back, or it is stuck — it shows up here.
             {filteredOut > 0 &&
               ` ${filteredOut} session${filteredOut === 1 ? ' is' : 's are'} hidden by your filters.`}
-            {!showAuto && autoCount > 0 &&
-              ` ${autoCount} session${autoCount === 1 ? '' : 's'} an agent ran on its own ${autoCount === 1 ? 'is' : 'are'} hidden.`}
           </p>
         </div>
       ) : (

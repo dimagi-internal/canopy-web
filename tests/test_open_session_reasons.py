@@ -104,6 +104,12 @@ def _fleet():
     _driven(cloud, agent, "person_started", Turn.DONE, mode="auto",
             origin=Turn.ORIGIN_CANOPY_WEB_CHAT)
 
+    _recorded(agent, cloud, "person_joined", seen_ago=dt.timedelta(days=1))
+    _driven(cloud, agent, "person_joined", Turn.DONE, mode="auto")
+    Turn.objects.create(agent=agent, session_key="person_joined", origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                        idempotency_key="person_joined-reply", status=Turn.DONE, turn_mode="auto",
+                        claimed_by=cloud, initiator_kind="user", initiator_user=user)
+
     _recorded(agent, cloud, "no_turn_found", seen_ago=dt.timedelta(days=3))
 
     _web_chat(user, agent, "unbound")
@@ -131,7 +137,7 @@ def test_the_runner_breakdown_sums_to_its_open_count():
 
     cloud_row = rows[cloud.name]
     assert {k: v["count"] for k, v in cloud_row["open_sessions_by_reason"].items()} == {
-        "dialog_up": 1, "manual_turn": 1, "no_turn_found": 1, "person_started": 1,
+        "dialog_up": 1, "manual_turn": 1, "no_turn_found": 1, "person_joined": 1, "person_started": 1,
         "transferring": 1, "turn_running": 1,
     }
     assert rows[laptop.name]["open_sessions_by_reason"]["reported_recently"]["count"] == 1

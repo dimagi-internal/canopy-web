@@ -93,3 +93,34 @@ describe('sessionDisplay — what kind of running', () => {
     expect(sessionDisplay({ running: true, runner_online: true }).detail).toBe('running')
   })
 })
+
+describe("sessionDisplay — the server's whose-move verdict", () => {
+  const at = (attention: Record<string, unknown>) => sessionDisplay({ attention: attention as never })
+
+  it('words each move, and never guesses "finished"', () => {
+    expect(at({ move: 'yours', qualifier: 'asks' })).toMatchObject({ tone: 'asking', label: 'your move · asks', move: 'yours' })
+    expect(at({ move: 'yours', qualifier: 'finished' }).label).toBe('your move · finished')
+    expect(at({ move: 'yours', qualifier: '' }).label).toBe('your move')
+    expect(at({ move: 'yours', blocking: true, qualifier: 'asks' }).label).toBe('waiting on you')
+    expect(at({ move: 'working' })).toMatchObject({ tone: 'running', label: 'working' })
+    expect(at({ move: 'working', why: 'queued' }).label).toBe('queued')
+    expect(at({ move: 'done', why: 'closed' })).toMatchObject({ tone: 'idle', label: 'done' })
+  })
+
+  it('says why a session is stuck', () => {
+    const d = at({ move: 'stuck', why: 'last turn failed' })
+    expect(d).toMatchObject({ tone: 'held', label: 'stuck', why: 'last turn failed' })
+    expect(d.detail).toBe('stuck · last turn failed')
+  })
+
+  it('outranks the runner-and-dialog reading', () => {
+    // A paused runner with nothing held up there: the server says it is just your move.
+    expect(sessionDisplay({ runner_online: false, runner_status: 'paused', attention: { move: 'yours' } }).label).toBe('your move')
+  })
+
+  it('carries unseen through', () => {
+    expect(at({ move: 'yours', unseen: true }).unseen).toBe(true)
+    expect(sessionDisplay({}).unseen).toBe(false)
+    expect(sessionDisplay({}).move).toBeNull()
+  })
+})

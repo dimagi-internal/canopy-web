@@ -180,7 +180,7 @@ export function IdePage() {
   // The agent panel's close review reads what is on screen, as you.
   useCloseReview(shown, state)
   const totals = useMemo(() => {
-    const t: Record<IdeState, number> = { running: 0, input: 0, held: 0, idle: 0 }
+    const t: Record<IdeState, number> = { working: 0, yours: 0, stuck: 0, done: 0 }
     for (const f of tree) for (const k of IDE_STATES) t[k] += f.counts[k]
     return t
   }, [tree])
@@ -384,6 +384,36 @@ export function IdePage() {
               {totals[k]} {STATE_LABEL[k]}
             </button>
           ))}
+          <button
+            type="button"
+            aria-pressed={Boolean(filters.unseenOnly)}
+            onClick={() => setFilters((f) => ({ ...f, unseenOnly: !f.unseenOnly }))}
+            data-testid="ide-unseen-only"
+            title={filters.unseenOnly ? 'Show every session' : 'Show only sessions with something new since you last opened them'}
+            className={clsx(
+              'whitespace-nowrap rounded px-1 py-0.5 text-[11px] hover:bg-muted',
+              filters.unseenOnly ? 'bg-primary/10 font-semibold text-foreground' : 'text-muted-foreground',
+            )}
+          >
+            Unseen only
+          </button>
+          <button
+            type="button"
+            aria-pressed={filters.sort === 'yours-first'}
+            onClick={() => setFilters((f) => ({ ...f, sort: f.sort === 'yours-first' ? 'activity' : 'yours-first' }))}
+            data-testid="ide-sort-yours-first"
+            title={
+              filters.sort === 'yours-first'
+                ? 'Sort by latest activity'
+                : 'Your move first, the one waiting longest at the top'
+            }
+            className={clsx(
+              'whitespace-nowrap rounded px-1 py-0.5 text-[11px] hover:bg-muted',
+              filters.sort === 'yours-first' ? 'bg-primary/10 font-semibold text-foreground' : 'text-muted-foreground',
+            )}
+          >
+            Your move first
+          </button>
         </div>
         {sessions.length >= LIST_LIMIT && (
           <span

@@ -32,16 +32,14 @@ describe('feedSessions', () => {
   })
 
   it("drops someone else's runner sessions without counting them", () => {
-    const { feed, parked, auto } = feedSessions([s('mine'), s('sarvesh', { feed_status: 'not_yours' })])
+    const { feed, parked } = feedSessions([s('mine'), s('sarvesh', { feed_status: 'not_yours' })])
     expect(feed.map((x) => x.id)).toEqual(['mine'])
-    expect([parked, auto]).toEqual([0, 0])
+    expect(parked).toBe(0)
   })
 
-  it("holds an agent's own runs back unless asked, and counts them", () => {
-    const rows = [s('chat'), s('cron', { feed_status: 'auto' })]
-    expect(feedSessions(rows).feed.map((x) => x.id)).toEqual(['chat'])
-    expect(feedSessions(rows).auto).toBe(1)
-    expect(feedSessions(rows, { showAuto: true }).feed.map((x) => x.id)).toEqual(['chat', 'cron'])
+  it('shows what the server put on the feed, however the session started', () => {
+    const rows = [s('chat'), s('cron', { turn_mode: 'auto' }), s('done', { feed_status: '' })]
+    expect(feedSessions(rows).feed.map((x) => x.id).sort()).toEqual(['chat', 'cron'])
   })
 })
 
