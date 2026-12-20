@@ -486,9 +486,27 @@ class RunnerAccountList(models.Model):
     #: Where the entries' values are sealed: at most one vault per workspace tree, each
     #: made (or adopted) with the set's first runner in that tree
     #: (`account_lists.attach_member`), which a vault for runners needs to be attached to.
-    vaults = models.ManyToManyField("agents.Vault", related_name="+", blank=True)
+    vaults = models.ManyToManyField("agents.Vault", related_name="+", blank=True, through="RunnerAccountListVault")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    class Meta:
+        # Its name until migration 0168: the tables keep it, so the release still serving
+        # during a deploy reads the same rows (a rename in Django's state only).
+        db_table = "harness_runnercredentialset"
+
     def __str__(self) -> str:  # pragma: no cover
-        return f"credential-set:{self.name}"
+        return f"account-list:{self.name}"
+
+
+class RunnerAccountListVault(models.Model):
+    """`RunnerAccountList.vaults`, spelled out only to keep the table and column the list
+    had as `RunnerCredentialSet` (see its `Meta`). Nothing reads it directly."""
+
+    account_list = models.ForeignKey(RunnerAccountList, on_delete=models.CASCADE,
+                                     db_column="runnercredentialset_id")
+    vault = models.ForeignKey("agents.Vault", on_delete=models.CASCADE)
+
+    class Meta:
+        db_table = "harness_runnercredentialset_vaults"
+        unique_together = [("account_list", "vault")]
