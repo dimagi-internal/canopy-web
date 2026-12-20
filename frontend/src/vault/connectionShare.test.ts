@@ -30,6 +30,7 @@ import {
   type Trust,
 } from './connectionShare'
 import type { Pins } from './trust'
+import { unvouchedMachines } from './ownerShare'
 import type { Unlocked } from './userKey'
 import {
   b64u,
@@ -663,6 +664,23 @@ describe('chooseRecipients', () => {
     const choice = { agents: [EVA], myComputers: [] }
     expect(chooseRecipients(s, choice, t).map((r) => r.kind)).toEqual(['member'])
     expect(changedEndorser(t, choice)).toMatchObject({ by: ADA, status: 'changed' })
+  })
+
+  it('leaves out, for each agent, a machine vouched for another agent only: one fleet key runs many agents', async () => {
+    // One fleet key runs Eva and Echo on three runners; the owner vouched for it for Eva alone. A box opens it for
+    // Echo only by an endorsement for Echo, so Echo's runs of it are left out (once) and can be confirmed.
+    const s = await unshared({
+      candidates: [device(evaBox, EVA, 'fleet-1'), device(evaBox, EVA, 'fleet-2'),
+                   device(evaBox, ECHO, 'fleet-1'), device(evaBox, ECHO, 'fleet-2'), device(evaBox, ECHO, 'fleet-3')],
+      endorsements: [await vouch(owner, OWNER, EVA, evaBox)],
+    })
+    const t = await trustFor(s, me, { pins: PINS() })
+    const choice = { agents: [ECHO, EVA], myComputers: [] }
+    expect(chooseRecipients(s, choice, t).map((r) => r.target)).toEqual([OWNER, evaBox.jkt])
+    expect(leftOut(s, choice, t)).toEqual([
+      { target: evaBox.jkt, runner_name: 'fleet-3', agent_id: ECHO, why: 'not vouched for by anyone you trust' }])
+    expect(unvouchedMachines(s, choice, t).map((m) => [m.agentId, m.target])).toEqual([[ECHO, evaBox.jkt]])
+    expect(leftOut(s, { agents: [EVA], myComputers: [] }, t)).toEqual([])
   })
 
   it('does not take the owner’s id with another key', async () => {

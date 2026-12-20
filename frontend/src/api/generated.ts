@@ -26811,6 +26811,11 @@ export interface components {
              * @description Slugs of agents the connection is lent to (or may be) whose vault has no key yet and that the signer may set one up for (every stored secret is sealed to them). The share's passkey touch sets it up, so a fleet charter reaches the agent's own secrets too.
              */
             readonly vault_setup?: readonly string[];
+            /**
+             * Vault Setup On Add
+             * @description Slugs of agents the page offers (on their own or in a team) that the connection is not lent to yet, whose vault has no key and that the signer may set one up for: adding one sets its vault up in the same passkey touch, so the page names them before it.
+             */
+            readonly vault_setup_on_add?: readonly string[];
         };
         /** ShareTeamOut */
         readonly ShareTeamOut: {

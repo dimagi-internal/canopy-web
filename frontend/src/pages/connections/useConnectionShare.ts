@@ -4,6 +4,7 @@ import { ApiError } from '@/api/problem'
 import { changedEndorser, ShareRefused, trustFor, type OpenedAccount, type Trust } from '@/vault/connectionShare'
 import { nextShare, openOwned, putOwnerShare, unvouchedMachines, vouchForMachines, type ShareChange, type Signed, type Unvouched } from '@/vault/ownerShare'
 import { makeFirstKey } from '@/vault/agentKeyOps'
+import { agentCantUse, type UnreachableReason } from '@/connections/reachWords'
 import { pinPerson, type Endorser } from '@/vault/trust'
 import type { Unlocked } from '@/vault/userKey'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
@@ -35,6 +36,26 @@ function addedSlugs(state: ShareStateOut, change: ShareChange): Set<string> {
     ...state.agents.filter((a) => ids.has(a.id)).map((a) => a.slug),
     ...(team?.agents ?? []).map((a) => a.slug),
   ])
+}
+
+/** The agents whose vault `change` would give a first key in its passkey touch: those the connection is lent to
+ *  already (`vault_setup`), and those it lends it to now (`vault_setup_on_add`: an agent it adds, every agent of a
+ *  team it adds, and a shared team's agents waiting to be let in). The page names them before that touch. */
+export function vaultsSetUpBy(state: ShareStateOut, change: ShareChange = {}): string[] {
+  const coming = addedSlugs(state, change)
+  for (const t of state.teams ?? []) {
+    if (!t.shared) continue
+    const waiting = new Set(t.waiting ?? [])
+    for (const a of t.agents) if (waiting.has(a.id)) coming.add(a.slug)
+  }
+  const onAdd = (state.vault_setup_on_add ?? []).filter((slug) => coming.has(slug))
+  return [...new Set([...(state.vault_setup ?? []), ...onAdd])].sort()
+}
+
+/** "ben can't use it yet: confirm the computers it runs on." for each agent the server still can't reach. */
+export function stillUnreachable(state: ShareStateOut | null): string {
+  const left = state?.unreachable ?? []
+  return left.map((u) => agentCantUse(u.agent, u.reason as UnreachableReason)).join(' ')
 }
 
 /**
@@ -69,6 +90,8 @@ export function useConnectionShare(id: string) {
   const [dropped, setDropped] = useState<string[]>([])
   // "Confirm computers" is open: the key is unlocked and the page lists the machines to confirm.
   const [confirming, setConfirming] = useState(false)
+  // A change that would set up agents' vaults, held until the owner has read which (`confirmSetUp`).
+  const [pendingSetUp, setPendingSetUp] = useState<{ change: ShareChange; slugs: string[] } | null>(null)
   // The machines left out only because nobody vouched for them; known once the connection is opened.
   const unvouched = useMemo(
     () => (state && opened ? unvouchedMachines(state, nextShare(state, opened.statement).choice, opened.trust) : []),
@@ -136,8 +159,9 @@ export function useConnectionShare(id: string) {
   }
 
   /** Sign and seal `change` now, with the passkey the first time. A stale read is read again and tried once more,
-   *  with the key in hand. True once it is stored. */
-  async function share(change: ShareChange): Promise<boolean> {
+   *  with the key in hand. `setUp`: the agents whose vault the owner was shown it sets up; no other vault is set
+   *  up here. True once it is stored. */
+  async function share(change: ShareChange, setUp: readonly string[] = []): Promise<boolean> {
     const state = latest.current.state
     if (!state) return false
     try {
@@ -167,15 +191,17 @@ export function useConnectionShare(id: string) {
         }
       }
       let fresh = await getShareState(s.id)
-      // The same touch makes the first vault key of each agent that has none and that this person
-      // may make it for (`vault_setup`), so a fleet charter reaches its secrets too. Best effort:
-      // the share is stored either way.
-      const failed = await setUpVaults(fresh, got.key)
-      if (fresh.vault_setup?.length) fresh = await getShareState(s.id)
+      // The same touch makes the first vault key of each agent the owner was shown (`setUp`) that still has
+      // none and that this person may make it for (`vault_setup`), so a fleet charter reaches its secrets too.
+      // The share is stored either way; a vault that could not be set up is said, with why.
+      const allowed = new Set(setUp)
+      const todo = (fresh.vault_setup ?? []).filter((slug) => allowed.has(slug))
+      const failed = await setUpVaults(todo, got.key)
+      if (todo.length) fresh = await getShareState(s.id)
       setState(fresh)
       await open(fresh, got.key)
-      setNotice(failed.length ? `Shared. ${failed.join(', ')}’s vault could not be set up here: open the agent’s `
-        + 'vault settings to set it up.' : '')
+      setNotice(failed.length ? `Shared. ${failed.map((f) => `${f.slug}’s vault could not be set up (${f.why})`)
+        .join('; ')}: open the agent’s vault settings to set it up.` : '')
       return true
     } catch (e) {
       if (e instanceof ShareRefused && RELOCKS.has(e.code)) {
@@ -188,25 +214,33 @@ export function useConnectionShare(id: string) {
     }
   }
 
-  /** Make the first vault key of each of `state.vault_setup`, with the key this share unlocked. The
-   *  slugs it could not set up. */
-  async function setUpVaults(state: ShareStateOut, key: Unlocked): Promise<string[]> {
-    const failed: string[] = []
-    for (const slug of state.vault_setup ?? []) {
+  /** Make the first vault key of each of `slugs`, with the key this share unlocked. Those it could not set up,
+   *  each with why. */
+  async function setUpVaults(slugs: readonly string[], key: Unlocked): Promise<{ slug: string; why: string }[]> {
+    const failed: { slug: string; why: string }[] = []
+    for (const slug of slugs) {
       try {
         await makeFirstKey(slug, () => Promise.resolve(key))
-      } catch {
-        failed.push(slug)
+      } catch (e) {
+        failed.push({ slug, why: e instanceof Error && e.message ? e.message : 'it failed' })
       }
     }
     return failed
   }
 
-  /** Share `change`. An add that leaves an agent it added unable to use it (nobody vouched for the machines it runs
-   *  on) goes straight on to confirming them, with the key already unlocked: the list must not look done. */
-  const apply = (change: ShareChange = {}) => run(async () => {
+  /** Share `change`. One that would set up agents' vaults waits, before any passkey, until the owner has read
+   *  which (`pendingSetUp`, then `confirmSetUp`); `shown`: the page already named them beside the button. An add
+   *  that leaves an agent it added unable to use it (nobody vouched for the machines it runs on) goes straight on
+   *  to confirming them, with the key already unlocked: the list must not look done. */
+  const apply = (change: ShareChange = {}, shown = false) => run(async () => {
     const before = latest.current.state
-    const ok = await share(change)
+    const setUp = before ? vaultsSetUpBy(before, change) : []
+    if (setUp.length && !shown) {
+      setPendingSetUp({ change, slugs: setUp })
+      return false
+    }
+    setPendingSetUp(null)
+    const ok = await share(change, setUp)
     if (ok && before && (change.addAgents?.length || change.addTeam)) {
       const added = addedSlugs(before, change)
       if ((latest.current.state?.unreachable ?? []).some((u) => u.reason === 'unvouched' && added.has(u.agent))) {
@@ -223,6 +257,10 @@ export function useConnectionShare(id: string) {
     if (s && await unlocked(s)) setConfirming(true)
   }, undefined)
   const stopConfirm = () => setConfirming(false)
+
+  /** The owner read which vaults the held change sets up: go on with it (the passkey). */
+  const confirmSetUp = () => (pendingSetUp ? apply(pendingSetUp.change, true) : Promise.resolve(false))
+  const cancelSetUp = () => setPendingSetUp(null)
 
   /** Read the connection again after a change the server made; the opened statement still holds. */
   async function reread(): Promise<ShareStateOut> {
@@ -265,10 +303,13 @@ export function useConnectionShare(id: string) {
       return
     }
     await share({})
+    const left = stillUnreachable(latest.current.state)
+    if (left) setError(`Shared, but not everyone can use it yet. ${left}`)
   }, undefined)
 
   /** The owner confirms the left-out machines are those agents': vouch with the key this page already opened,
-   *  read the connection again, and share again so they receive it. */
+   *  read the connection again, and share again so they receive it. It closes only once the server reaches every
+   *  agent it is lent to; otherwise it stays open and says who is still left out, and why. */
   const vouch = (machines: Unvouched[]) => run(async () => {
     const state = latest.current.state
     if (!state) return
@@ -281,12 +322,16 @@ export function useConnectionShare(id: string) {
       setError(e instanceof Error ? e.message : 'Could not vouch for these machines.')
       return
     }
-    if (await share({})) setConfirming(false)
+    if (!await share({})) return
+    const left = stillUnreachable(latest.current.state)
+    if (left) setError(`Your confirmation was saved, but not everyone can use it yet. ${left}`)
+    else setConfirming(false)
   }, undefined)
 
   return {
     state, opened, loadError, notYours, notOwnerKey, unsafe, busy, error, notice, dropped, confirming, unvouched,
-    apply, remove, changeTools, trustVoucher, vouch, startConfirm, stopConfirm, element: vault.element,
+    pendingSetUp, apply, remove, changeTools, trustVoucher, vouch, startConfirm, stopConfirm, confirmSetUp, cancelSetUp,
+    element: vault.element,
   }
 }
 

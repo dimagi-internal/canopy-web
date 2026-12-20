@@ -284,6 +284,7 @@ def share_state(conn: Connection, user) -> dict:
         "my_charters": my_charters(conn, user),
         "charters_min_cli": canopy_release.CONNECTION_CHARTERS_MIN_CLI,
         "vault_setup": vault_setup(conn, user, agents),
+        "vault_setup_on_add": vault_setup_on_add(conn, user, agents),
     }
 
 
@@ -313,6 +314,19 @@ def vault_setup(conn: Connection, user, agents=None) -> list[str]:
         return []
     every = Agent.objects.filter(pk__in=pks, zk_kv=0)
     return sorted({a.slug for a in every if fleet_agents.may_make_first_key(a, user)})
+
+
+def vault_setup_on_add(conn: Connection, user, agents) -> list[str]:
+    """The slugs of the agents the page offers (`agents`, and every agent of a team `user` may share with)
+    that the stored statement does not lend `conn` to yet, whose vault would get its first key from the
+    passkey touch that adds them (`vault_setup` once they are lent it). The page names them before that
+    touch."""
+    named = set(rcpt.statement_agent_pks(conn.statement)) | {conn.agent_id}
+    offered = {a.pk: a for a in agents}
+    for t in _choosable_teams(conn, user):
+        offered.update({a.pk: a for a in _team_agents(t.slug)})
+    return sorted({a.slug for pk, a in offered.items()
+                   if pk not in named and not a.zk_kv and fleet_agents.may_make_first_key(a, user)})
 
 
 def statement_v(conn: Connection) -> int:

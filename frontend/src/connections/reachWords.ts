@@ -19,13 +19,23 @@ export function confirmPrompt(n: number): string {
 }
 
 /** The one step left when a fleet the owner approved runs the agents (`share_again`), and/or agents' vaults
- *  have no key yet that this share can make (`vault_setup`): one passkey touch does both. */
-export function shareAgainPrompt(agents: number, vaults: number): string {
+ *  have no key yet that this share can make (`vault_setup`, by slug): one passkey touch does both. The vaults are
+ *  named, since setting one up changes who can read it. */
+export function shareAgainPrompt(agents: number, vaults: readonly string[]): string {
   const who = agents === 1 ? "1 agent can't use it yet" : `${agents} agents can't use it yet`
-  const keys = vaults === 1 ? '1 agent’s vault' : `${vaults} agents’ vaults`
-  if (agents && vaults) return `${who}, and ${keys} need setting up. Share again with your passkey to do both.`
+  const keys = vaults.length === 1 ? `the vault of ${vaults[0]}` : `the vaults of ${vaults.join(', ')}`
+  const need = vaults.length === 1 ? 'needs' : 'need'
+  if (agents && vaults.length) return `${who}, and ${keys} ${need} setting up. Share again with your passkey to do both.`
   if (agents) return `${who}. A fleet you approved runs ${agents === 1 ? 'it' : 'them'}: share again with your passkey.`
-  return `${keys} ${vaults === 1 ? 'needs' : 'need'} setting up. Share again with your passkey to do it.`
+  return `T${keys.slice(1)} ${need} setting up. Share again with your passkey to do it.`
+}
+
+/** What a share that sets up agents' vaults says before the passkey: which, and what that does. */
+export function vaultSetUpWarning(slugs: readonly string[]): string {
+  const which = slugs.length === 1 ? `${slugs[0]}’s vault` : `the vaults of ${slugs.join(', ')}`
+  return `This share also sets up ${which}: ${slugs.length === 1 ? 'it gets its' : 'each gets its'} first key, `
+    + 'held by you alone, and its stored secrets are moved under it. The computers it runs on get that key only '
+    + 'once someone you trust confirms them.'
 }
 
 /** What confirming a machine means, said before the owner confirms one. */
