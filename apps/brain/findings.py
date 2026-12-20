@@ -50,6 +50,7 @@ from apps.workspaces import services as wsvc
 
 from . import actor as actor_mod
 from . import budget, evidence, facts, groups, judgment, outputs
+from .knowledge import project as knowledge
 from .models import ABOUT_A_PERSON, CANOPY_WIDE, PROJECT, SYSTEM, BrainOutput, BrainRun, BrainTarget, OutputLineage
 
 logger = logging.getLogger(__name__)
@@ -361,6 +362,7 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
         facts.decided(out, by=by, initiative=initiative)
     if status == DONE and was != DONE:
         facts.done(out, by=by, initiative=initiative)
+    knowledge.after_commit(output_ids=[out.pk])
     return out
 
 
@@ -378,6 +380,7 @@ def add_refs(out: BrainOutput, refs: list[dict], *, by, acting: dict | None = No
     _record(out, out.status, by, {**(acting or {}), "refs": len(rows) - len(have)}, kind="output.refs",
             summary=f"{out.capability.slug} output {out.pk}: {len(rows) - len(have)} reference(s) to its fix added")
     facts.evidenced(out, by=by, initiative=initiative)
+    knowledge.after_commit(output_ids=[out.pk])
     return out
 
 
@@ -450,4 +453,5 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
     if was == OPEN:
         # merging an open finding is its decision: the same problem as another
         facts.decided(b, by=by, initiative=initiative)
+    knowledge.after_commit(output_ids=[a.pk, b.pk])
     return a

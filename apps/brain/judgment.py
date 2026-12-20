@@ -19,6 +19,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from . import facts
+from .knowledge import project as knowledge
 from .models import BrainOutput, BrainRun
 
 ACT, DIGEST, HOLD, OWNER = "act", "digest", "hold", "owner"
@@ -85,6 +86,7 @@ def restate(out: BrainOutput, data: dict, *, title: str = "", body: dict | None 
         o.title = _scrub(title.strip())[:300] or o.title
         o.judgment = over(stated(data), o.judgment)
         o.save(update_fields=["title", "body", "judgment", "updated_at"])
+    knowledge.after_commit(output_ids=[o.pk])
     return o
 
 

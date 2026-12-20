@@ -492,6 +492,13 @@ audit precision). A row where nothing learns says why in words (`levels.GAP_OFF`
 zeros. A fixed handful of grouped reads answers it whatever the number of workspaces or agents
 (`tests/test_brain_levels.py`).
 
+## What canopy knows: the knowledge graph (`apps/brain/knowledge/`, `api_knowledge.py`)
+
+Every finding, practice, pattern and risk, and every project's record, is also a set of typed, bitemporal facts with
+provenance (`KnowledgeEntity`, `KnowledgeAssertion`, `KnowledgeEvidence`), kept in step on each change and read by the
+rule of each fact's evidence (`outputs.visible_to`, `project_read_q`). It holds no words; a learning run may not read
+it. See `docs/architecture/brain-knowledge-graph.md`.
+
 ## Managing a workspace's learning (`apps/brain/api_manage.py`, `learning_reads.py`)
 
 - **"Learning reads"** (`WorkspaceLearningReads`, `PUT /api/w/<ws>/brain/learning-reads`): on, off, or unset to inherit

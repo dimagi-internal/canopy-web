@@ -22,6 +22,8 @@ class BrainConfig(AppConfig):
         ticks.register("brain.autodecide.shadow", _shadow, 60 * 60)
         # Each week's random audits are drawn once per target (`audits.draw`; a later call that week draws nothing).
         ticks.register("brain.audits.draw", _draw_audits, 6 * 60 * 60)
+        # The knowledge graph follows its origins (outputs, projects); only an origin that changed is written.
+        ticks.register("brain.knowledge", _knowledge, 15 * 60)
         # A learner runs where it is aimed, on each target's own canopy schedule: its fire starts a brain run.
         targets.register()
         # A person's record of what was read of their words, and of what they agreed to, outlives the event log's
@@ -62,3 +64,9 @@ def _draw_audits() -> None:
     from . import audits  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     audits.draw()
+
+
+def _knowledge() -> None:
+    from .knowledge import project  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    project.sync()

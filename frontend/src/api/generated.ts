@@ -23924,6 +23924,97 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/knowledge/about": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * What canopy knows about one thing that you may see, with where each fact came from
+         * @description The facts about `entity` (`type:key`: `agent:ada`, `repo:canopy-web`, `project:7`, `problem:output:41`,
+         *     `workspace:dimagi`, `person:12`; or an entity id) and, with `depth` 2 or 3, about the things those facts reach.
+         *     Each fact is typed (`predicate`: observed_in, about, affects, belongs_to, recurs_of, fixed_by, status, issue_type,
+         *     works_on, part_of), bitemporal (`valid_from`/`valid_to` in the world, `recorded_at`/`superseded_at` in canopy) and
+         *     names its evidence (a Brain output or a project's record). `as_of` answers what was true then, as canopy believes
+         *     now; `known_at` what canopy itself believed then (with `as_of`, both). `predicate`
+         *     narrows to one (comma-separated for several). Only what you may see; capped, `notes` says what was left out.
+         */
+        readonly get: operations["knowledge_about"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/knowledge/search": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Find things canopy knows about, by name or key, that you may see
+         * @description Things (people, agents, projects, repos, workspaces, problems, practices, patterns, risks, changes) whose key or
+         *     name matches `q`, or a problem whose finding's title does; `type` narrows to one or more (comma-separated). Ask
+         *     `knowledge_about` with one's `type:key` for what canopy knows about it.
+         */
+        readonly get: operations["knowledge_search"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/knowledge/counts": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * How much canopy knows here that you may see, by kind of fact
+         * @description Current facts you may see here and below, by predicate and by the type of thing they are about.
+         */
+        readonly get: operations["knowledge_counts"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/knowledge/learned": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Record that your agent took up a finding or practice (in its own namespace)
+         * @description Say this agent now acts on Brain output `output` (a finding it guards against, a practice it follows, a pattern or
+         *     risk it watches), as `agent:<slug> learned <it>` in the agent's own namespace: read by the agent and its owner, and
+         *     only while they may read the output. Which lessons reached which agents, and whether the problem came back, is then a
+         *     query. `taken: false` takes it back. Words stay the output's: nothing is copied.
+         */
+        readonly post: operations["knowledge_learned"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/learning-reads": {
         readonly parameters: {
             readonly query?: never;
@@ -66131,6 +66222,128 @@ export interface components {
             /** Levels */
             readonly levels: readonly components["schemas"]["BrainLevel"][];
         };
+        /** KnowledgeAboutOut */
+        readonly KnowledgeAboutOut: {
+            readonly entity: components["schemas"]["KnowledgeEntityOut"];
+            /** Entities */
+            readonly entities: readonly components["schemas"]["KnowledgeEntityOut"][];
+            /** Facts */
+            readonly facts: readonly components["schemas"]["KnowledgeFactOut"][];
+            /** As Of */
+            readonly as_of?: string | null;
+            /** Known At */
+            readonly known_at?: string | null;
+            /** Notes */
+            readonly notes?: readonly string[];
+        };
+        /** KnowledgeEntityOut */
+        readonly KnowledgeEntityOut: {
+            /** Id */
+            readonly id: number;
+            /** Type */
+            readonly type: string;
+            /** Key */
+            readonly key: string;
+            /** Namespace */
+            readonly namespace: string;
+            /**
+             * Name
+             * @description As this reader is shown it: a derived thing by its output's title, a project you cannot read as such, a person as you or by name
+             */
+            readonly name: string;
+        };
+        /** KnowledgeEvidenceOut */
+        readonly KnowledgeEvidenceOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "output" | "project" | "workspace";
+            /** Ref */
+            readonly ref: string;
+        };
+        /** KnowledgeFactOut */
+        readonly KnowledgeFactOut: {
+            /** Id */
+            readonly id: number;
+            /** Workspace */
+            readonly workspace: string;
+            /** Namespace */
+            readonly namespace: string;
+            /** Subject */
+            readonly subject: number;
+            /** Predicate */
+            readonly predicate: string;
+            /** Object */
+            readonly object?: number | null;
+            /** Value */
+            readonly value?: {
+                readonly [key: string]: unknown;
+            };
+            /** Confidence */
+            readonly confidence?: number | null;
+            /** Verification */
+            readonly verification: string;
+            /**
+             * Valid From
+             * Format: date-time
+             */
+            readonly valid_from: string;
+            /** Valid To */
+            readonly valid_to?: string | null;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            readonly recorded_at: string;
+            /** Superseded At */
+            readonly superseded_at?: string | null;
+            /** Evidence */
+            readonly evidence: readonly components["schemas"]["KnowledgeEvidenceOut"][];
+        };
+        /** KnowledgeSearchOut */
+        readonly KnowledgeSearchOut: {
+            /** Entities */
+            readonly entities: readonly components["schemas"]["KnowledgeEntityOut"][];
+        };
+        /** KnowledgeCountsOut */
+        readonly KnowledgeCountsOut: {
+            /** Facts */
+            readonly facts: number;
+            /** By Predicate */
+            readonly by_predicate: {
+                readonly [key: string]: number;
+            };
+            /** By Subject Type */
+            readonly by_subject_type: {
+                readonly [key: string]: number;
+            };
+        };
+        /** KnowledgeLearnedOut */
+        readonly KnowledgeLearnedOut: {
+            /** Agent */
+            readonly agent: string;
+            /** Output */
+            readonly output: number;
+            /** Taken */
+            readonly taken: boolean;
+            /** Changed */
+            readonly changed: boolean;
+        };
+        /** KnowledgeLearnedIn */
+        readonly KnowledgeLearnedIn: {
+            /**
+             * Output
+             * @description The Brain output (finding, practice, pattern or risk) your agent took up
+             */
+            readonly output: number;
+            /**
+             * Taken
+             * @description false takes it back
+             * @default true
+             */
+            readonly taken: boolean;
+        };
         /** LearningReadsIn */
         readonly LearningReadsIn: {
             /**
@@ -99029,6 +99242,190 @@ export interface operations {
             };
             /** @description Forbidden */
             readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly knowledge_about: {
+        readonly parameters: {
+            readonly query: {
+                readonly entity: string;
+                readonly depth?: number;
+                readonly as_of?: string | null;
+                readonly known_at?: string | null;
+                readonly predicate?: string;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["KnowledgeAboutOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly knowledge_search: {
+        readonly parameters: {
+            readonly query?: {
+                readonly q?: string;
+                readonly type?: string;
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["KnowledgeSearchOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly knowledge_counts: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["KnowledgeCountsOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly knowledge_learned: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["KnowledgeLearnedIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["KnowledgeLearnedOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

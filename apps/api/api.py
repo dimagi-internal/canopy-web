@@ -349,6 +349,7 @@ from apps.brain.api import router as brain_router  # noqa: E402
 from apps.brain.api_admin import router as brain_admin_router  # noqa: E402
 from apps.brain.api_graph import router as brain_graph_router  # noqa: E402
 from apps.brain.api_levels import router as brain_levels_router  # noqa: E402
+from apps.brain.api_knowledge import router as brain_knowledge_router  # noqa: E402
 from apps.brain.api_groups import router as brain_groups_router  # noqa: E402
 from apps.brain.api_manage import router as brain_manage_router  # noqa: E402
 from apps.brain.api_project import router as brain_project_router
@@ -707,6 +708,7 @@ api.add_router("", brain_groups_router)  # /api/brain/workspaces/…/groups/: pr
 api.add_router("", brain_graph_router)  # /api/workspaces/{slug}/graph: how work, people and projects relate
 api.add_router("", brain_state_router)  # /api/brain/state: the brain as it stands, for the /brain page
 api.add_router("", brain_levels_router)  # /api/brain/levels: how Brain is doing at each level, for its managers
+api.add_router("", brain_knowledge_router)  # /api/brain/knowledge/*: what canopy knows, fact by fact, as you may see it
 api.add_router("", brain_manage_router)  # /api/brain/learning-reads, /learners/…: a workspace manages its learning
 api.add_router("", brain_router)  # /api/me/learning/: a person's consent to canopy learning
 api.add_router("/hcp", hcp_router)  # Human Context Protocol v1 over the people brain
