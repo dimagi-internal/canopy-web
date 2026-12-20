@@ -189,6 +189,10 @@ class Turn(models.Model):
     lease_expires_at = models.DateTimeField(null=True, blank=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    #: What this turn handed back to its person, in the agent's own word (`POST
+    #: /lineage/handback`): "asks" or "finished", "" when it said nothing. The session
+    #: keeps only its newest; this is the history, which brain_read's provenance counts.
+    handback = models.CharField(max_length=16, blank=True, default="", db_default="")
     session_id = models.CharField(max_length=64, blank=True, default="")
     result_note = models.TextField(blank=True, default="")
     # How many times this turn has been handed to a runner. Incremented ONLY by the

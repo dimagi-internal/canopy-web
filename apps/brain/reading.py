@@ -33,7 +33,7 @@ from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 
 from apps.agents.models import AgentProject, AgentTask
-from apps.canopy_sessions import transcript_read
+from apps.canopy_sessions import provenance, transcript_read
 from apps.canopy_sessions.models import Message
 from apps.common import redact
 from apps.workspaces import services as wsvc
@@ -368,7 +368,7 @@ def read_whole(run: BrainRun, *, source: int, index: int | None = None, after: i
                          "title": redact.redact_text(src.session.title or "")[0], "started_at": src.session.created_at,
                          "messages": got.messages, "truncated": got.truncated, "next_index": got.next_after,
                          "whole": True, "directives": _directives(src, run.capability.purpose_class),
-                         "projects": tied_to(run, src)}]}
+                         "projects": tied_to(run, src), "provenance": provenance.of(src.session)}]}
 
 
 def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_id: str = "",
@@ -436,7 +436,7 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
                            "read_before": start if index is None else None,
                            "triage": ({"score": verdict.score, "reason": verdict.reason} if verdict is not None
                                       else None),
-                           "projects": tied_to(run, source),
+                           "projects": tied_to(run, source), "provenance": provenance.of(source.session),
                            "directives": _directives(source, run.capability.purpose_class)})
             if got.truncated:                           # larger than a call: the rest of it comes next call
                 next_index = got.next_after
