@@ -47,6 +47,7 @@ from .routing_orders import (  # noqa: F401
     agent_tenant_q,
     agents_following_runner,
     agents_following_runners,
+    agent_held_session_ids,
     agents_with_own_order,
     assignment_allows,
     assignment_allows_for_agent,
