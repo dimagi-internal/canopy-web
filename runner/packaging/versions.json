@@ -1,39 +1,39 @@
 {
   "_comment": "Pinned third-party runtimes bundled into the runner installers. build_payload.py refuses any download whose sha256 differs. To bump: change the version/tag, then copy each sha256 from the upstream checksum file (python-build-standalone: the release's SHA256SUMS; Node: https://nodejs.org/dist/<version>/SHASUMS256.txt).",
   "python": {
-    "version": "3.13.16",
-    "release": "20261003",
+    "version": "3.13.18",
+    "release": "20261215",
     "url": "https://github.com/astral-sh/python-build-standalone/releases/download/{release}/{file}",
     "files": {
       "macos-arm64": {
-        "file": "cpython-3.13.16+20261003-aarch64-apple-darwin-install_only_stripped.tar.gz",
-        "sha256": "9e01f63bbb08576cd9c8bc2d0564d098cb30c8453a0cd4bcf6aef458f6d2a147"
+        "file": "cpython-3.13.18+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz",
+        "sha256": "d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8"
       },
       "macos-x86_64": {
-        "file": "cpython-3.13.16+20261003-x86_64-apple-darwin-install_only_stripped.tar.gz",
-        "sha256": "b4dad38ba6a344555ccb71a1b08caad0a6c0dda88c5803658bc95bd7f04e9f5c"
+        "file": "cpython-3.13.18+20261215-x86_64-apple-darwin-install_only_stripped.tar.gz",
+        "sha256": "f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0"
       },
       "windows-x86_64": {
-        "file": "cpython-3.13.16+20261003-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-        "sha256": "ec43f1a85c29f147d7ae2d13218c52c70b24a983a82ab22d6c607c0593060e10"
+        "file": "cpython-3.13.18+20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "sha256": "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932"
       }
     }
   },
   "node": {
-    "version": "v24.22.0",
+    "version": "v24.24.0",
     "url": "https://nodejs.org/dist/{version}/{file}",
     "files": {
       "macos-arm64": {
-        "file": "node-v24.22.0-darwin-arm64.tar.gz",
-        "sha256": "6a9724d9b50a5f22b4816cded441b5a8d9ddae546191a5e5b7efa5a5e2ee26d5"
+        "file": "node-v24.24.0-darwin-arm64.tar.gz",
+        "sha256": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
       },
       "macos-x86_64": {
-        "file": "node-v24.22.0-darwin-x64.tar.gz",
-        "sha256": "495e3f273c645f3c4677d438304cdfc701729ea5dec5728f5c8e76a2dece4b91"
+        "file": "node-v24.24.0-darwin-x64.tar.gz",
+        "sha256": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272"
       },
       "windows-x86_64": {
-        "file": "node-v24.22.0-win-x64.zip",
-        "sha256": "f9683a19877e12a9b167305c8db71040d812876359de21f0d2e97c3f321f80c3"
+        "file": "node-v24.24.0-win-x64.zip",
+        "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
       }
     }
   },
