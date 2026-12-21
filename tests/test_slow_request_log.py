@@ -59,10 +59,16 @@ def test_names_the_query_it_repeated(monkeypatch, caplog):
     assert "secret" not in caplog.text  # a value never reaches the line
 
 
-def test_names_the_code_that_ran_the_repeated_query(monkeypatch, caplog):
-    """`@` names where the repeat came from: app file and line, innermost first."""
+@pytest.mark.parametrize("memo_outside", [False, True])
+def test_names_the_code_that_ran_the_repeated_query(monkeypatch, caplog, memo_outside):
+    """`@` names where the repeat came from: app file and line, innermost first. Another
+    statement wrapper around the timing one (a memo scope opened first) is not the
+    code that ran it."""
+    from contextlib import nullcontext
+
     from django.contrib.auth import get_user_model
 
+    from apps.workspaces import request_memo
     from apps.workspaces import services as wsvc
 
     user = get_user_model().objects.create_user(username="u", email="u@example.com")
@@ -76,7 +82,8 @@ def test_names_the_code_that_ran_the_repeated_query(monkeypatch, caplog):
     monkeypatch.setattr(request_timing, "THRESHOLD_MS", 1)
     times = iter([0.0] + [0.0, 0.001] * request_timing.SITE_AT + [2.5])
     monkeypatch.setattr(request_timing.time, "perf_counter", lambda: next(times))
-    with caplog.at_level(logging.WARNING, logger="canopy.slow_requests"):
+    with caplog.at_level(logging.WARNING, logger="canopy.slow_requests"), \
+            (request_memo.scope() if memo_outside else nullcontext()):
         mw(RequestFactory().get("/api/me/"))
     assert "workspacemembership[role,user_id]@workspaces/services.py:" in caplog.text
     assert "u@example.com" not in caplog.text
