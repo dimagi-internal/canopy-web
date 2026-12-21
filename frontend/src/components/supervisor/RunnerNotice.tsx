@@ -11,7 +11,23 @@ import type { ParkedGroup } from './feedRules'
  * a cloud box included, never shows here. A pause is somebody's decision (resume it);
  * offline is a box to go and fix. Shown at the top of the supervisor feed and in the
  * /ide header; the sessions themselves stay `working`, never a card.
+ *
+ * Offline also says whose move it is, because "Open the runner" alone left a person
+ * on a page with nothing to press: a machine of a cloud fleet is canopy's to bring
+ * back (its sessions move to another member after `fleets.failover_after`, or the
+ * machine is replaced), so nothing is asked of you unless it stays down; a laptop
+ * needs somebody to wake it.
  */
+export function offlineAdvice(runner: ParkedGroup['runner']): string {
+  if (runner?.fleet_name) {
+    return `It is a cloud machine of ${runner.fleet_name}: canopy moves these sessions to another of its machines within a few minutes, or replaces it. Nothing for you to do unless it is still offline in 15 minutes; then tell the fleet's owner.`
+  }
+  if (runner?.kind && runner.kind !== 'cloud') {
+    return 'It is a laptop: wake it, or start its runner, and these sessions carry on.'
+  }
+  return ''
+}
+
 export function RunnerNotice({ groups, testId = 'feed-parked' }: { groups: ParkedGroup[]; testId?: string }): JSX.Element {
   return (
     <div
@@ -35,8 +51,9 @@ export function RunnerNotice({ groups, testId = 'feed-parked' }: { groups: Parke
               ''
             )}
             .{' '}
+            {g.reason === 'offline' && offlineAdvice(g.runner) ? <>{offlineAdvice(g.runner)} </> : null}
             <Link to={href} className="font-medium text-foreground underline underline-offset-2">
-              {g.reason === 'paused' ? 'Resume it from the runner →' : 'Open the runner →'}
+              {g.reason === 'paused' ? 'Resume it from the runner →' : g.runner?.fleet_name ? 'See the machine →' : 'Open the runner →'}
             </Link>
           </p>
         )
