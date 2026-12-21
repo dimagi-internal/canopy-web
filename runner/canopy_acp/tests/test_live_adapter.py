@@ -118,6 +118,28 @@ def test_steering_lands_mid_turn(agent):
     assert "BANANA" in reducer.assistant_text
 
 
+def test_a_steer_is_injected_and_answered_inside_the_running_turn(agent):
+    """`steer` (the adapter's `_session/steering`), as the cloud runner delivers a
+    follow-up claimed to ride a running turn: injected, and answered before the
+    FIRST prompt's reply, which waits for it. With no turn running it is handed back."""
+    import time
+    reducer = UpdateReducer()
+    agent.new_session()
+    assert agent.supports_steering
+    first = agent.prompt(
+        "Run `sleep 3 && echo one`, then `sleep 3 && echo two`, each as a separate Bash call."
+    )
+    time.sleep(3)
+    assert agent.steer("Also: end your reply with the word BANANA.").result(timeout=60) == {
+        "outcome": "injected"}
+    first.result(timeout=180)
+    for update in agent.updates:
+        reducer.apply(update)
+    assert "BANANA" in reducer.assistant_text
+    idle = agent.steer("Reply with only: late.").result(timeout=60)
+    assert idle == {"outcome": "promptRequired", "reason": "noRunningTurn"}
+
+
 def test_a_loaded_session_keeps_its_context_and_its_transcript(tmp_path):
     """`session/load` is the ACP form of `--resume`: same conversation, same
     transcript file, so the durable record stays one file per session."""

@@ -44,6 +44,12 @@ STDERR_TAIL_LINES = 50
 #: process tree is killed (`AcpAgent.close`).
 CLOSE_GRACE_SECONDS = 5
 
+#: claude-agent-acp's steering extension: a request that injects a message into
+#: the turn that is running, rather than queueing it as a separate
+#: `session/prompt`. The adapter advertises it in `initialize`'s top-level
+#: `_meta.steering.supported` (since 0.10x).
+STEER_METHOD = "_session/steering"
+
 #: Windows exit codes are NTSTATUS values read unsigned, so a crash or a closed
 #: console reads as a ten-digit number. The ones a dying adapter shows, in words.
 NTSTATUS_WORDS = {
@@ -605,6 +611,8 @@ class AcpAgent:
         self._permission_policy = permission_policy
         self._confine_fs = confine_fs
         self.session_id = ""
+        #: The adapter's `initialize` result, once started (`supports_steering` reads it).
+        self.init_result: dict = {}
         #: Whether `cancel` was ever sent: by the turn's own poll or by a runner thread that
         #: reached in (the cloud runner's `stop_turn` on a person's Stop). The turn's note
         #: reads it to say who ended a cancelled turn (`turn.stop_origin`).
@@ -643,7 +651,8 @@ class AcpAgent:
             fs_root=self.cwd if self._confine_fs else None, ask_human=self._ask_human,
         )
         self.conn.start()
-        return self.conn.request("initialize", self.initialize_params()).result(timeout=60)
+        self.init_result = self.conn.request("initialize", self.initialize_params()).result(timeout=60)
+        return self.init_result
 
     @classmethod
     def attach(cls, proc, *, cwd, session_id: str, prompt_id, next_id: int, answered=(),
@@ -666,6 +675,9 @@ class AcpAgent:
         agent._permission_policy = permission_policy
         agent._confine_fs = confine_fs
         agent.session_id = session_id
+        # Not known: the adapter was initialized by the process that started it.
+        agent.init_result = {}
+        agent.cancel_sent = False
         agent._stderr_tail = collections.deque(maxlen=STDERR_TAIL_LINES)
         agent._session_meta = None
         if getattr(proc, "stderr", None) is not None:
@@ -748,6 +760,27 @@ class AcpAgent:
         return self.conn.request("session/prompt", {
             "sessionId": self.session_id,
             "prompt": [{"type": "text", "text": text}],
+        })
+
+    @property
+    def supports_steering(self) -> bool:
+        """The adapter said, in `initialize`, that it takes `steer`. False for an
+        adapter attached after a restart: its `initialize` was another process's."""
+        meta = (getattr(self, "init_result", None) or {}).get("_meta") or {}
+        return bool(isinstance(meta, dict) and (meta.get("steering") or {}).get("supported"))
+
+    def steer(self, text: str) -> Pending:
+        """Deliver `text` INTO the turn that is running, as a person typing while
+        the agent works: the adapter injects it at the model's next step and holds
+        the turn's `session/prompt` reply until the injected message has been
+        answered too. Its result's `outcome` is `injected`, or `promptRequired`
+        when no turn is running, in which case nothing was delivered: the caller
+        sends it as an ordinary prompt (`idleBehavior: promptRequired`; without it
+        the adapter would start that turn itself, detached from any reply)."""
+        return self.conn.request(STEER_METHOD, {
+            "sessionId": self.session_id,
+            "prompt": [{"type": "text", "text": text}],
+            "_meta": {"steering": {"idleBehavior": "promptRequired"}},
         })
 
     def cancel(self) -> None:

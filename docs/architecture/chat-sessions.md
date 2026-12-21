@@ -42,7 +42,11 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   holder-side half of `routing.may_ride`; the composer words it
   (`turnStatus.ts::composerPlaceholder`). A send that waits instead says so in its answer
   (`SendOut.queued_behind` and `note`, from `routing_orders.blocking_turn`), so an agent
-  steering another session knows its message is not read until that turn ends.
+  steering another session knows its message is not read until that turn ends. Both
+  runners deliver a rider: the laptop types it into the live session, the cloud runner
+  sends it through the ACP adapter's steering request (`cloud_runner.deliver_rider`;
+  `midturn` only on an ACP box whose adapter advertises steering). One it cannot
+  deliver is finished `failed` with no session, which queues it again behind the turn.
 - **Context meter.** The window size is inferred, not reported: the transcript's model
   id never carries `[1m]`, so the bound runner's model setting
   (`SessionOut.runner_model`) decides, with a reading past 200k proving 1M
