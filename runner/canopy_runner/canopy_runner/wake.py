@@ -34,8 +34,9 @@ logger = logging.getLogger(__name__)
 
 
 #: Frames that ring for something `/sync` does not hold: a queued turn (the claim),
-#: a mailbox (the inbox), a release (the updater).
-NOT_SYNC_DOORBELLS = frozenset({"wake", "check_inbox", "update_available"})
+#: a mailbox (the inbox), a release (the updater), an agent's new Google token
+#: (cred_sync).
+NOT_SYNC_DOORBELLS = frozenset({"wake", "check_inbox", "update_available", "credentials_changed"})
 
 
 def ws_url(base_url: str, runner_id: str) -> str:
