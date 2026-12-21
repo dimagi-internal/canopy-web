@@ -338,6 +338,18 @@ def _shard_plan(root) -> dict[str, float]:
     return files
 
 
+def pytest_collection_modifyitems(config, items):
+    """A `needs_migrations` test without migrations (the default, `--nomigrations` in
+    addopts) is skipped, saying how to run it, rather than failing on a schema built
+    from the models."""
+    if not config.getoption("nomigrations", default=False):
+        return
+    skip = pytest.mark.skip(reason="walks the migration graph: run with --migrations")
+    for item in items:
+        if item.get_closest_marker("needs_migrations"):
+            item.add_marker(skip)
+
+
 def pytest_ignore_collect(collection_path, config):
     """`PYTEST_SHARD=i/N` (CI's `Backend pytest` matrix) collects only shard i of N.
 

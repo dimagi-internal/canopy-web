@@ -44,14 +44,14 @@ gh workflow run "Deploy to Labs (AWS)" --ref main -f reason="<what ships>" -f se
 ## Testing and shipping
 
 ```bash
-uv run pytest -n 4 --nomigrations tests/test_agents.py   # the files you touched; seconds, not minutes
-uv run pytest -n 4 --nomigrations -m guard               # the structural guards, once before a PR
-uv run pytest -m needs_migrations <file>                 # only a test that walks the migrations
+uv run pytest -n 4 tests/test_agents.py                 # the files you touched; seconds, not minutes
+uv run pytest -n 4 -m guard                             # the structural guards, once before a PR
+uv run pytest --migrations -m needs_migrations <file>   # only a test that walks the migrations
 cd frontend && npm run build                     # frontend type check + build
 cd frontend && npm run gen:api                   # regenerate TS types (backend on :8000), or gen:api:local
 ```
 
-- **Always pass `--nomigrations` locally** (as CI does), or every worker replays the migration history first. Leave the whole suite to CI, which splits it across machines.
+- **`--nomigrations` is the default** (addopts); a `needs_migrations` test is skipped without `--migrations`. Leave the whole suite to CI, which splits it across machines.
 - **Changed an `apps/**/schemas.py` or `api.py` — a route docstring included (it is the OpenAPI description) — regenerate and commit `generated.ts`**; the required `Backend tests` check fails on a stale one. Maintainer rationale goes in `#` comments.
 - **Frontend tests (vitest, Node 22):** wait for what the person sees, never only a mock call; poll with fake timers; shared helpers in `frontend/src/testing/`; check new interaction tests under `VITEST_SLOW_MOCKS_MS=300` → `docs/architecture/testing.md` § Frontend tests.
 - **Every PR: `gh pr merge <n> --auto`, with NO strategy flag** (the merge queue owns it; `--squash` leaves auto-merge unarmed). Confirm with `gh pr view <n> --json autoMergeRequest`.

@@ -73,13 +73,14 @@ Declared in `pyproject.toml`:
 ### Running locally
 
 ```bash
-uv run pytest -n 4 --nomigrations tests/test_agents.py           # the files you touched
-uv run pytest -n 4 --nomigrations -m guard                        # the guards
-uv run pytest -n 4 --nomigrations -p randomly tests/test_x.py     # in a random order, as CI runs it
-PYTEST_SHARD=2/3 uv run pytest -n 4 --nomigrations -p randomly --randomly-seed=<seed>  # replay a CI shard
+uv run pytest -n 4 tests/test_agents.py           # the files you touched
+uv run pytest -n 4 -m guard                        # the guards
+uv run pytest -n 4 -p randomly tests/test_x.py     # in a random order, as CI runs it
+PYTEST_SHARD=2/3 uv run pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
 ```
 
-Always pass `--nomigrations`: without it every worker replays the migration history first.
+`--nomigrations` is the default (`addopts`): without it every worker would replay the migration
+history first. A `needs_migrations` test is skipped then; run it with `--migrations`.
 Leave the whole suite to CI.
 
 ### CI
