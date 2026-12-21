@@ -557,7 +557,15 @@ def test_reading_a_stored_ref_the_agent_does_not_declare_raises_no_alert(proven_
     assert _alerts("undeclared-ref") == []
 
 
-def test_a_burst_of_reads_alerts_once(proven_box, fleet, settings):
+def test_a_burst_of_reads_alerts_once(proven_box, fleet, settings, monkeypatch):
+    from types import SimpleNamespace
+
+    from apps.agents.credentials import vault_alerts
+
+    # The count is per 5-minute window on the wall clock: six reads that straddle a
+    # window boundary would restart it. One instant for the alert code alone.
+    frozen = timezone.now()
+    monkeypatch.setattr(vault_alerts, "timezone", SimpleNamespace(now=lambda: frozen))
     settings.CANOPY_VAULT_READ_BURST_LIMIT = 3
     for _ in range(6):
         assert _resolve(fleet).status_code == 200
