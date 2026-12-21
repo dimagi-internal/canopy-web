@@ -23754,9 +23754,9 @@ export interface paths {
         /**
          * Name the words that mark a session as this project's (its lead and admins)
          * @description How a project with no linked sessions yet finds them: the words its work goes by (`MBW`, `mother baby wellness`),
-         *     the whole list each time. A session whose title, branch or working folder has one as whole words, and which everyone
-         *     in it agreed to for project learning, becomes a candidate of the project within minutes; a run of
-         *     `project-link-judge` aimed at the project then rules on it. Nothing a session says is looked at.
+         *     the whole list each time. A session whose title, branch or working folder has one as whole words becomes a
+         *     candidate of the project within minutes; a run of `project-link-judge` aimed at the project then rules on the ones
+         *     everyone in agreed to for project learning. Nothing a session says is looked at.
          */
         readonly put: operations["set_project_names"];
         readonly post?: never;

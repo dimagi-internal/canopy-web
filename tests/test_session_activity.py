@@ -55,6 +55,30 @@ def test_counts_mcp_tools_and_edited_dirs_per_repo():
     assert d["repos"] == ["connect-labs", "hal"]
 
 
+def _mcp(name, args):
+    return {"role": "tool_use", "text": "", "content": {"id": "m", "name": name, "input": args}}
+
+
+def test_canopy_objects_a_session_operated_on_are_ids_from_canopy_s_own_tools_only():
+    web = "mcp__plugin_canopy_canopy-web__"
+    d = _fold([
+        _mcp(web + "get_task_by_key", {"key": "ACME-12"}),
+        _mcp(web + "patch_task_by_key", {"key": "acme-12", "notes": "the secret plan", "title": "Ship it"}),
+        _mcp(web + "get_task_by_key", {"key": "not a key"}),
+        _mcp(web + "create_task", {"title": "x", "project": "supply", "workspace": "acme"}),
+        _mcp(web + "get_workspace_project", {"workspace": "acme", "handle": "Other"}),
+        _mcp("mcp__plugin_canopy_projects__kb_search", {"project": "connect/givewell-kb", "query": "who funds"}),
+        _mcp(web + "query_workspace_app", {"workspace": "acme", "key": "stock", "collection": "c", "where": "{}"}),
+        _mcp(web + "create_task", {"title": "y", "project": "a sentence, not a handle"}),
+        _mcp("mcp__connect_labs__pipeline_sql", {"project": "acme/zzz", "key": "ZZ-1"}),     # not canopy's
+    ])
+    assert d["canopy"] == {
+        "tasks": {"ACME-12": "write"},                            # a write wins over an earlier read
+        "projects": {"acme/supply": "write", "acme/other": "read", "connect/givewell-kb": "read"},
+        "apps": {"acme/stock": "read"}}
+    assert "secret" not in repr(d) and "who funds" not in repr(d) and "Ship" not in repr(d)
+
+
 def test_every_branch_and_cwd_seen_not_just_the_first():
     d = _fold([
         {"role": "assistant", "text": "a", "cwd": WT, "git_branch": "main"},

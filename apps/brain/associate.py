@@ -3,20 +3,24 @@
 1. **Dispatched** (certain): a turn raised from a task of the project ran in this session
    (`Turn.raised_from_task`, the session from `Turn.canopy_session` or `chat_session`: what
    `contacts.hcp.consent.project_of` reads).
-2. **Signals**: the project's `ProjectSignature` matched against the session's recorded activity
-   (`canopy_sessions.activity`: repos, edited paths, PRs, MCP tool calls, branches). `classify` is
-   the classifier of `project_history` in the canopy repo, ported: strong signals make `core` (a
-   lone owned PR makes `adjacent`), weak ones make a `candidate`.
-3. **Judged**: a model's ruling on candidates, made by a judge run (`schedule.py`, `emit._emit_link`).
+2. **Signals**: the session's recorded activity (`canopy_sessions.activity`) against the project: its
+   `ProjectSignature` (repos, edited paths, PRs, MCP tool calls, branches; `classify` is the classifier of
+   `project_history` in the canopy repo, ported: strong signals make `core`, a lone owned PR makes `adjacent`,
+   weak ones a `candidate`), and the canopy objects the session operated on through canopy's own tools
+   (`operated`: a task of the project or the project itself, written to, is `core`; read, `adjacent`).
+3. **Judged**: a model's ruling on candidates, made by a judge run (`schedule.py`, `emit._emit_link`). The judge is
+   a learning run, so it reads only sessions its learner may (`eligibility.eligible_sources`).
 4. **Declared**: an agent at close-out or a person. Overrides all; a PERSON's rejection sticks.
 
-Everything here reads stored metadata, never a message. A sealed source (sensitive, a contact's,
-deleted words) is not looked at, and neither is one not everyone in agreed to `project`
-(`eligibility.everyone_agreed`): layers 1 and 2 and the signature seed skip it; a declaration
-stands. A link is metadata and confers no read by itself.
+Linking is how canopy works, not a learning use: layers 1 and 2 and the signature seeds look at every session that
+is not shut to them (`may_look`: sealed, withdrawn, or taken out of learning by someone in it), whether or not the
+people in it agreed to learning. Everything here reads stored metadata, never a message. A link is metadata and
+confers no read by itself: every USE of a link (the project read leg, a project run's sources, the judge) asks
+learning consent itself (`readers.project_q`, `reading.eligible_for`).
 
 `run_due` is the one worker: the off-request tick (`apps/common/ticks.py`) calls it, and an
-activity fold only marks the source due (`schedule`), debounced, so a burst of folds is one look."""
+activity fold only marks the source due (`schedule`), debounced, so a burst of folds is one look. It also seeds a
+signature for projects that have none (`seed_missing`), a few per pass."""
 from __future__ import annotations
 
 import datetime as dt
@@ -30,13 +34,13 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.agents.models import AgentProject
+from apps.agents.models import AgentProject, AgentTask
+from apps.canopy_sessions import activity as session_activity
 from apps.canopy_sessions.models import Session
 from apps.harness.models import Turn
 
 from . import participants, sources
-from .eligibility import agreed_sources, everyone_agreed
-from .models import BRAIN_RUN_KEY, PROJECT, BrainSource, ProjectSignature, SourceLink
+from .models import BRAIN_RUN_KEY, BrainSource, ProjectSignature, SourceExclusion, SourceLink
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +48,13 @@ logger = logging.getLogger(__name__)
 DEBOUNCE = dt.timedelta(minutes=5)
 #: Sources one `run_due` pass takes, and sessions it makes a source for.
 BATCH = 200
+#: Projects with no signature one `run_due` pass seeds (`seed_missing`).
+SEED_BATCH = 20
+#: A session that wrote to more of a workspace's projects than this was sweeping the board, not working on one:
+#: its writes make `adjacent` and its reads nothing (`operated`).
+SPREAD = 3
+#: Tiers by strength, for merging what two signals say about one project.
+_STRENGTH = {SourceLink.CORE: 3, SourceLink.ADJACENT: 2, SourceLink.CANDIDATE: 1, "": 0}
 
 
 # ---- the classifier (ported from canopy's project_history) ---------------------------------------
@@ -287,26 +298,99 @@ def propose_dispatched(session, workspace_id) -> list[Proposal]:
     return out
 
 
-def propose_signals(session, workspace_id) -> list[Proposal]:
-    """Layer 2, computed: every project of the workspace that has a signature, judged on `session`'s activity."""
+def _signature_proposals(session, sigs) -> list[Proposal]:
     out = []
-    for sig in ProjectSignature.objects.filter(project__in=_candidate_projects(workspace_id)).select_related("project"):
+    for sig in sigs:
         tier, evidence = evaluate(session, sig)
         out.append(Proposal(sig.project, SourceLink.SIGNALS, tier, tuple(evidence)))
     return out
 
 
+def operated(sessions) -> dict:
+    """The canopy objects each session operated on (`Session.activity["canopy"]`, ids its calls to canopy's own tools
+    named), as `{session id: [Proposal]}` of the projects they belong to: a task of the project, or the project
+    itself (by address, or a bare handle of the session's workspace). Written to makes `core`, read makes `adjacent`;
+    a session that wrote to more than `SPREAD` projects makes `adjacent` of its writes and nothing of its reads. Only
+    workspace projects of the session's own workspace. Two queries whatever the number of sessions."""
+    sessions = list(sessions)
+    acts = {s.pk: (s.activity or {}).get("canopy") or {} for s in sessions}
+    keys = {k for a in acts.values() for k in (a.get("tasks") or {})}
+    tasks = {t.key: t.project for t in AgentTask.objects.filter(key__in=keys, project__isnull=False)
+             .select_related("project")} if keys else {}
+    wanted: set = set()
+    for s in sessions:
+        for ref in acts[s.pk].get("projects") or {}:
+            ws, _, handle = ref.rpartition("/")
+            wanted.add((ws or s.workspace_id, handle))
+    projects = {}
+    if wanted:
+        q = Q()
+        for ws, handle in wanted:
+            q |= Q(workspace_id=ws, handle=handle)
+        projects = {(p.workspace_id, p.handle): p for p in AgentProject.objects.filter(q)}
+    out: dict = {}
+    for s in sessions:
+        seen: dict = {}                                     # project pk -> (project, mode, evidence)
+        act = acts[s.pk]
+
+        def note(project, mode, why, *, s=s, seen=seen):
+            if project is None or project.visibility != AgentProject.WORKSPACE or project.workspace_id != s.workspace_id:
+                return
+            _p, was, ev = seen.get(project.pk, (project, session_activity.READ, []))
+            seen[project.pk] = (project, session_activity.WRITE if session_activity.WRITE in (mode, was) else was,
+                                [*ev, why])
+        for key, mode in sorted((act.get("tasks") or {}).items()):
+            note(tasks.get(key), mode, f"{'changed' if mode == session_activity.WRITE else 'read'} task {key}")
+        for ref, mode in sorted((act.get("projects") or {}).items()):
+            ws, _, handle = ref.rpartition("/")
+            note(projects.get((ws or s.workspace_id, handle)), mode,
+                 f"{'changed' if mode == session_activity.WRITE else 'read'} the project through canopy")
+        written = sum(1 for _p, mode, _e in seen.values() if mode == session_activity.WRITE)
+        props = []
+        for pk in sorted(seen):
+            project, mode, evidence = seen[pk]
+            if mode == session_activity.WRITE:
+                tier = SourceLink.CORE if written <= SPREAD else SourceLink.ADJACENT
+            else:
+                tier = SourceLink.ADJACENT if written <= SPREAD and len(seen) <= SPREAD else ""
+            if tier:
+                props.append(Proposal(project, SourceLink.SIGNALS, tier, tuple(evidence)))
+        out[s.pk] = props
+    return out
+
+
+def _merge(by_signature: list[Proposal], by_operating: list[Proposal]) -> list[Proposal]:
+    """One signals proposal per project: the stronger tier of the two, with the evidence of both."""
+    by = {p.project.pk: p for p in by_signature}
+    for o in by_operating:
+        p = by.get(o.project.pk)
+        if p is None:
+            by[o.project.pk] = o
+            continue
+        tier = o.tier if _STRENGTH[o.tier] > _STRENGTH[p.tier] else p.tier
+        by[o.project.pk] = Proposal(p.project, SourceLink.SIGNALS, tier, tuple(p.evidence) + tuple(o.evidence))
+    return list(by.values())
+
+
+def propose_signals(session, workspace_id) -> list[Proposal]:
+    """Layer 2, computed: every project of the workspace that has a signature, judged on `session`'s activity, and the
+    projects whose canopy objects it operated on (`operated`)."""
+    sigs = ProjectSignature.objects.filter(project__in=_candidate_projects(workspace_id)).select_related("project")
+    return _merge(_signature_proposals(session, sigs), operated([session]).get(session.pk, []))
+
+
 def propose(session, workspace_id) -> list[Proposal]:
     """What layers 1 and 2 would make for `session` (a `tier` of "" proposes nothing), stored nowhere: what
-    `associate` writes and the graph's proposed links show. It asks no consent: the writer asks that first."""
+    `associate` writes and the graph's proposed links show. It asks nothing of who may be looked at: the writer asks
+    that first (`may_look`)."""
     return propose_dispatched(session, workspace_id) + propose_signals(session, workspace_id)
 
 
 def propose_many(sessions) -> dict:
-    """`propose` for many sessions at once, each in its own workspace: `{session id: [Proposal]}`, in two
-    queries whatever their number (the turns raised from tasks, the signatures of their workspaces). The same
-    rules as `propose_dispatched` and `propose_signals`, which `tests/test_brain_graph.py` holds equal. Reads
-    only."""
+    """`propose` for many sessions at once, each in its own workspace: `{session id: [Proposal]}`, in a few
+    queries whatever their number (the turns raised from tasks, the signatures of their workspaces, the canopy objects
+    they operated on). The same rules as `propose_dispatched` and `propose_signals`, which `tests/test_brain_graph.py`
+    holds equal. Reads only."""
     sessions = list(sessions)
     out: dict = {s.pk: [] for s in sessions}
     if not sessions:
@@ -328,10 +412,9 @@ def propose_many(sessions) -> dict:
     for sig in ProjectSignature.objects.filter(project__workspace_id__in=set(home.values()),
                                                project__visibility=AgentProject.WORKSPACE).select_related("project"):
         sigs.setdefault(sig.project.workspace_id, []).append(sig)
+    ops = operated(sessions)
     for s in sessions:
-        for sig in sigs.get(s.workspace_id, ()):
-            tier, evidence = evaluate(s, sig)
-            out[s.pk].append(Proposal(sig.project, SourceLink.SIGNALS, tier, tuple(evidence)))
+        out[s.pk] += _merge(_signature_proposals(s, sigs.get(s.workspace_id, ())), ops.get(s.pk, []))
     return out
 
 
@@ -356,32 +439,49 @@ def link_signals(source: BrainSource, session) -> int:
     return n
 
 
+def shut_reason(source: BrainSource | None, session) -> str:
+    """Why the automatic layers may not look at this session at all, or "": it has no source or no session, is sealed
+    (sensitive, a contact's, words deleted, a Brain run's own conversation: `participants.sealed_reason`), its source
+    is withdrawn, or someone in it took it out of learning (`consent.exclude`). Learning consent is not asked: a link
+    is not a learning use."""
+    if source is None or session is None:
+        return "no source"
+    sealed = participants.sealed_reason(session)
+    if sealed:
+        return f"sealed:{sealed}"
+    if source.state != BrainSource.OPEN:
+        return "withdrawn"
+    if SourceExclusion.objects.filter(source=source).exists():
+        return "excluded"
+    return ""
+
+
 def may_look(source: BrainSource | None, session) -> bool:
-    """May the automatic layers look at this session at all: it has a source and a session, is not sealed, and
-    everyone in it agreed to `project` where "Learning reads" is on (`everyone_agreed`). What `associate` asks before
-    it writes and what the graph's proposed links ask before showing one (`proposals_for`)."""
-    return (source is not None and session is not None and not participants.sealed_reason(session)
-            and everyone_agreed(source, PROJECT))
+    """May the automatic layers look at this session (`shut_reason` is empty)? What `associate` asks before it writes,
+    what a signature seed asks of each session it reads, and what the graph's proposed links ask (`proposals_for`)."""
+    return not shut_reason(source, session)
 
 
 def proposals_for(sessions) -> dict:
     """What `associate` would make for these sessions, stored nowhere: `propose_many` over the ones it may look at
-    (`may_look`, asked for all of them at once through `eligibility.agreed_sources`); the rest propose nothing, and
-    so does a session with no source yet (`run_due` makes it first; this writes nothing). The graph's would-be links
-    are this."""
+    (`may_look`, asked for all of them at once: open sources nobody took out, unsealed sessions); the rest propose
+    nothing, and so does a session with no source yet (`run_due` makes it first; this writes nothing). The graph's
+    would-be links are this."""
     sessions = list(sessions)
-    agreed = set(agreed_sources(PROJECT).filter(session_id__in=[s.pk for s in sessions])
-                 .values_list("session_id", flat=True))                  # `may_look` for the lot, in one query
-    looked = [s for s in sessions if s.pk in agreed and not participants.sealed_reason(s)]
+    lookable = set(BrainSource.objects.filter(kind=BrainSource.SESSION, state=BrainSource.OPEN,
+                                              session_id__in=[s.pk for s in sessions])
+                   .exclude(pk__in=SourceExclusion.objects.values("source_id"))
+                   .values_list("session_id", flat=True))                  # `may_look` for the lot, in one query
+    looked = [s for s in sessions if s.pk in lookable and not participants.sealed_reason(s)]
     out = {s.pk: [] for s in sessions}
     out.update(propose_many(looked))
     return out
 
 
 def associate(source: BrainSource) -> bool:
-    """Look at one source: refresh who is in it, then layer 1, then layer 2. False when it is sealed, has
-    no session, or not everyone in it agreed to `project`: the automatic layers never judge a session
-    unless everyone in it agreed (a person's own declaration still works)."""
+    """Look at one source: refresh who is in it, then layer 1, then layer 2. False when the layers may not look at
+    it (`shut_reason`: sealed, withdrawn, taken out of learning, no session); a person's own declaration still works
+    there."""
     session = source.session
     now = timezone.now()
     if session is not None:
@@ -396,8 +496,8 @@ def associate(source: BrainSource) -> bool:
 
 
 def due_again(**where) -> int:
-    """Look again at the open sources matching `where`: what made the automatic layers skip them may have changed
-    (reads turned on, a person agreed to project learning or let a session back in)."""
+    """Look again at the open sources matching `where`: what the automatic layers look for changed (a signature
+    seeded or named), or what made them skip a source did (a person let a session back in)."""
     return (BrainSource.objects.filter(kind=BrainSource.SESSION, state=BrainSource.OPEN, **where)
             .filter(Q(associate_due_at__isnull=True) | Q(associate_due_at__gt=timezone.now()))
             .update(associate_due_at=timezone.now()))
@@ -433,7 +533,7 @@ def run_due(limit: int = BATCH) -> dict:
             looked += associate(source)
         except Exception:  # noqa: BLE001 — one bad session must not stop the pass; it is looked at again
             logger.exception("could not associate source %s", source.pk)
-    return {"made": made, "looked": looked}
+    return {"made": made, "looked": looked, "seeded": seed_missing()}
 
 
 # ---- seeding a signature from the sessions certainly on the project ------------------------------
@@ -441,6 +541,9 @@ def run_due(limit: int = BATCH) -> dict:
 #: Servers whose tools every session calls: no signal about any one project.
 _GENERIC_SERVERS = ("canopy",)
 _STOP_TERMS = frozenset({"project", "the", "and", "for", "new", "test", "app", "web", "data"})
+#: Names of the product and its home workspaces: in nearly every session's title or folder, so a project named after
+#: one is never marked by its name alone (a person may still name it so, `set_names`).
+_SEED_STOP = frozenset({"canopy", "canopy-web", "dimagi", "connect", "commcare"})
 
 
 def _mcp_prefix(tool: str) -> str:
@@ -468,9 +571,8 @@ def seed_signature(project: AgentProject, *, min_sessions: int = 2) -> ProjectSi
     certain = (SourceLink.objects.filter(subject_type=SourceLink.PROJECT_SUBJECT, subject=str(project.pk),
                                          tier=SourceLink.CORE, how__in=[SourceLink.DISPATCHED, SourceLink.DECLARED])
                .values_list("source__session_id", flat=True))
-    # Only sessions everyone in agreed to `project`: a signature is an automatic layer too.
-    sessions = [s for s in Session.objects.filter(pk__in=list(certain))
-                if (src := sources.existing(s)) is not None and everyone_agreed(src, PROJECT)]
+    # Only sessions the automatic layers may look at (`may_look`): a signature is an automatic layer too.
+    sessions = [s for s in Session.objects.filter(pk__in=list(certain)) if may_look(sources.existing(s), s)]
     sig, _ = ProjectSignature.objects.get_or_create(project=project)
     need = max(min_sessions, -(-len(sessions) * 2 // 5))  # a directory or tool in two of five at least
     repos, remotes, dirs, prefixes = Counter(), Counter(), Counter(), Counter()
@@ -490,14 +592,111 @@ def seed_signature(project: AgentProject, *, min_sessions: int = 2) -> ProjectSi
             sig.repo = repos.most_common(1)[0][0]
         if not sig.remote and remotes:
             sig.remote = remotes.most_common(1)[0][0]
-    terms = {project.handle.lower(), (project.name or "").lower()} - {""}
+    terms = set(_names(project))
     sig.paths = sorted({*(sig.paths or []), *(d for d, n in dirs.items() if n >= need)})
     sig.mcp_prefixes = sorted({*(sig.mcp_prefixes or []), *(p for p, n in prefixes.items() if n >= need)})
-    sig.name_terms = sorted({*(sig.name_terms or []), *(t for t in terms if t not in _STOP_TERMS)})
+    sig.name_terms = sorted({*(sig.name_terms or []), *terms})
     sig.prs = prs
     sig.seeded_at = timezone.now()
     sig.save()
     return sig
+
+
+def _names(project: AgentProject) -> list[str]:
+    """The project's handle and name, lower case, as weak name terms: never a stop word, the product's own name
+    (`_SEED_STOP`) or one under three letters."""
+    terms = {" ".join((t or "").lower().split()) for t in (project.handle, project.name)}
+    return sorted(t for t in terms if len(t) >= 3 and t not in _STOP_TERMS and t not in _SEED_STOP)
+
+
+_GITHUB_REPO = re.compile(r"github\.com/(?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?(?:/|$|[?#])")
+_GITHUB_PR = re.compile(r"github\.com/(?P<owner>[\w.-]+)/(?P<name>[\w.-]+)/pull/(?P<num>\d+)")
+
+
+def repo_of(project: AgentProject) -> tuple[str, str]:
+    """`(repo, remote)` the project names: its `repo_slug` (`owner/name` or a bare name), else the one GitHub repo its
+    links point at. `("", "")` when it names none, or several."""
+    slug = (project.repo_slug or "").strip().lower().removesuffix(".git")
+    if "/" in slug:
+        owner, _, name = slug.partition("/")
+        if owner and name and "/" not in name:
+            return name, slug
+    elif slug:
+        return slug, ""
+    found = {f"{m.group('owner')}/{m.group('name')}".lower()
+             for link in (project.links or []) if isinstance(link, dict)
+             if (m := _GITHUB_REPO.search(str(link.get("url") or "")))}
+    if len(found) == 1:
+        remote = found.pop()
+        return remote.split("/", 1)[1], remote
+    return "", ""
+
+
+def _created_prs(session) -> set[str]:
+    return {f"{pr.get('repo') or ''}#{pr.get('number')}" for pr in (session.activity or {}).get("prs") or []
+            if "created" in (pr.get("actions") or []) and pr.get("repo") and pr.get("number")}
+
+
+def own_prs(project: AgentProject, repo: str, remote: str) -> set[str]:
+    """The project's own PRs, as `<owner/name>#<number>`: those its tasks' links point at, those created in sessions a
+    turn raised from one of its tasks ran in, and, in the project's own repo (one no other project of its workspace
+    names), those its member agents' sessions created there. Sessions the automatic layers may not look at are
+    skipped."""
+    out = {f"{m.group('owner')}/{m.group('name')}#{m.group('num')}".lower()
+           for links in project.tasks.exclude(links=[]).values_list("links", flat=True)[:500]
+           for link in links or [] if isinstance(link, dict)
+           if (m := _GITHUB_PR.search(str(link.get("url") or "")))}
+    turns = Turn.objects.filter(raised_from_task__project=project).values_list("canopy_session_id", "chat_session_id")
+    ids = {sid for pair in turns[:1000] for sid in pair if sid is not None}
+    for s in Session.objects.filter(pk__in=ids, workspace_id=project.workspace_id):
+        if may_look(sources.existing(s), s):
+            out |= _created_prs(s)
+    others = AgentProject.objects.filter(workspace_id=project.workspace_id).exclude(pk=project.pk)
+    shared = any(repo_of(p)[0] == repo for p in others.exclude(repo_slug="", links=[]).only("repo_slug", "links"))
+    if repo and not shared:
+        agents = project.member_agents.values("pk")
+        for s in (Session.objects.filter(agent__in=agents, workspace_id=project.workspace_id,
+                                         activity_keys__contains=f"\nrepo:{repo}\n").order_by("-updated_at")[:500]):
+            if may_look(sources.existing(s), s):
+                out |= {k for k in _created_prs(s)
+                        if k.split("#", 1)[0] == remote or k.split("#", 1)[0].split("/")[-1] == repo}
+    return out
+
+
+def seed_from_project(project: AgentProject) -> ProjectSignature:
+    """A signature for a project from what the project itself names, deterministically: its repo and remote
+    (`repo_of`), its own PRs (`own_prs`), its handle and name as weak name terms, then whatever its certain sessions
+    show (`seed_signature`: directories, MCP prefixes). Only ever adds: a value a person set is kept. Then the
+    sessions of its workspace are looked at again (`due_again`)."""
+    sig, _ = ProjectSignature.objects.get_or_create(project=project)
+    repo, remote = repo_of(project)
+    if not sig.repo and repo:
+        sig.repo = repo
+    if not sig.remote and remote:
+        sig.remote = remote
+    prs = dict(sig.prs or {})
+    for key in sorted(own_prs(project, sig.repo, sig.remote)):
+        prs.setdefault(key, {"cross_cutting": False})
+    sig.prs = prs
+    sig.save()
+    sig = seed_signature(project, min_sessions=2)
+    due_again(session__workspace_id=project.workspace_id)
+    return sig
+
+
+def seed_missing(limit: int = SEED_BATCH) -> int:
+    """Seed a signature for up to `limit` workspace projects that have none (`seed_from_project`), most recently
+    changed first. Each runs once: afterwards the project has a signature, which only its people and its certain
+    sessions widen."""
+    n = 0
+    for project in (AgentProject.objects.filter(visibility=AgentProject.WORKSPACE, brain_signature__isnull=True)
+                    .order_by("-updated_at", "pk")[:limit]):
+        try:
+            seed_from_project(project)
+            n += 1
+        except Exception:  # noqa: BLE001 — one bad project must not stop the pass
+            logger.exception("could not seed a signature for project %s", project.pk)
+    return n
 
 
 def compare(project: AgentProject, truth, *, tiers=(SourceLink.CORE,), how: str = "") -> dict:

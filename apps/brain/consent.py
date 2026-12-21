@@ -29,7 +29,7 @@ from apps.workspaces.models import Workspace
 
 from . import cascade
 from .associate import due_again
-from .models import CLASSES, INDIVIDUAL, PROJECT, BrainSource, LearningConsent, SourceExclusion
+from .models import CLASSES, INDIVIDUAL, BrainSource, LearningConsent, SourceExclusion
 
 logger = logging.getLogger(__name__)
 
@@ -203,8 +203,6 @@ def set_consent(user, *, classes, workspaces=None, include_new: bool | None = No
                     ids={"class": cls})
     if before - set(classes) or (before and _narrows(was, _state(row))):
         cascade.after_commit(cascade.sources_of(user))
-    if PROJECT in classes:
-        _look_again(user)
     _sync_coaching(user, on=INDIVIDUAL in classes)
     return row
 
@@ -251,8 +249,6 @@ def admin_opt_in(user, *, classes, managed: set[str], by: str, by_user=None) -> 
         for cls in added:
             _record(user, CLASS_ADDED, purpose=f"opted in to canopy learning for {cls} by {by}", detail=cls,
                     ids={"class": cls, "by": by})
-    if PROJECT in row.classes:
-        _look_again(user)
     _sync_coaching(user, on=INDIVIDUAL in row.classes, by=by_user)
     return row, added
 
@@ -270,12 +266,6 @@ def revoke(user) -> bool:
     cascade.after_commit(cascade.sources_of(user))
     _sync_coaching(user, on=False)
     return True
-
-
-def _look_again(user) -> None:
-    """The associator skips a session until everyone in it agreed to project learning: once this person does (or
-    widens it), their sessions are looked at again."""
-    due_again(pk__in=cascade.sources_of(user))
 
 
 def _sync_coaching(user, *, on: bool, by=None) -> None:

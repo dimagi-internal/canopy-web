@@ -19,6 +19,9 @@ The shape (all keys optional; an empty dict is a session nothing is known about)
                     "actions": ["created", "merge"]}],
       "paths":    {"connect-labs:connect_labs/supply_chain": 14},   # edits per dir
       "mcp_tools": {"mcp__connect_labs__pipeline_sql": 3},           # calls per tool
+      "canopy":   {"tasks": {"ACME-12": "write"},                    # canopy objects it operated on
+                   "projects": {"acme/supply": "read"},
+                   "apps": {"acme/stock-board": "read"}},
       "pending":  {...}    # internal: tool calls awaiting their result; not served
     }
 
@@ -42,6 +45,12 @@ Where each signal comes from — the limits are part of the contract:
 - `paths`: Edit / Write / MultiEdit / NotebookEdit targets, as `<repo>:<first two
   directories>` relative to the repo root (or the cwd, or `~`).
 - `mcp_tools`: every `mcp__*` tool call, counted.
+- `canopy`: the canopy objects the session's calls to canopy's OWN MCP servers named in
+  their arguments (the `tool_use` row's `input`): task keys, project addresses (or a bare
+  handle of the session's workspace), workspace app keys. Ids only, never a field value
+  or a word, and each marked `write` when any call on it changes something (its tool is
+  not one of `_READ_VERBS`), else `read`. A row whose input was not stored (a sealed
+  sensitive row keeps metadata only) contributes nothing.
 
 Counts are folded from NEW rows only (`persist_transcript_rows` passes the rows it
 actually inserted), so the runner's routine re-ships never double-count. The few
@@ -66,6 +75,14 @@ MAX_COUNTED = 80     # distinct keys in paths / mcp_tools
 MAX_PENDING = 50
 
 _LISTS = ("cwds", "repos", "remotes", "branches")
+#: Kinds of canopy object a session operated on (`Activity._canopy`).
+CANOPY_KINDS = ("tasks", "projects", "apps")
+READ, WRITE = "read", "write"
+#: A canopy tool whose name starts with one of these reads; any other writes.
+_READ_VERBS = ("get_", "list_", "query_", "read_", "kb_", "open_", "count_", "search_", "preview_", "why_",
+               "who_", "project_file", "project_skill", "projects", "detail", "explain_")
+_TASK_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,15}-\d{1,9}$")
+_ID_OK = re.compile(r"^[a-z0-9][a-z0-9._-]{0,99}$")
 _COUNTERS = ("paths", "mcp_tools")
 _EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
@@ -238,6 +255,7 @@ class Activity:
         tool_input = content.get("input") if isinstance(content.get("input"), dict) else {}
         if name.startswith("mcp__"):
             self._count("mcp_tools", name)
+            self._canopy(name, tool_input)
         elif name in _EDIT_TOOLS:
             path = tool_input.get("file_path") or tool_input.get("notebook_path")
             if isinstance(path, str) and path:
@@ -246,6 +264,36 @@ class Activity:
             command = tool_input.get("command")
             if isinstance(command, str) and command:
                 self._bash(str(content.get("id") or ""), command)
+
+    def _mark(self, kind: str, ident: str, mode: str) -> None:
+        objs = self.d.setdefault("canopy", {}).setdefault(kind, {})
+        if ident in objs or len(objs) < MAX_COUNTED:
+            objs[ident] = WRITE if WRITE in (mode, objs.get(ident)) else READ
+
+    def _canopy(self, name: str, args: dict) -> None:
+        """The canopy objects one call to canopy's own MCP tools names: ids from its arguments, nothing else."""
+        parts = name.split("__", 2)
+        if len(parts) < 3 or "canopy" not in parts[1].lower() or not args:
+            return
+        verb = parts[2]
+        mode = READ if verb.startswith(_READ_VERBS) else WRITE
+        ws = _ident(args.get("workspace"))
+        if "task" in verb:
+            for value in (args.get("key"), args.get("ref")):
+                if isinstance(value, str) and _TASK_KEY.match(value.strip()):
+                    self._mark("tasks", value.strip().upper(), mode)
+        if "workspace_app" in verb:
+            key = _ident(args.get("key"))
+            if ws and key:
+                self._mark("apps", f"{ws}/{key}", mode)
+        named = [args.get("project")]
+        named += [t.get("project") for t in (args.get("tasks") or []) if isinstance(t, dict)][:MAX_VALUES]
+        if "project" in verb and "handle" in args:
+            named.append(f"{ws}/{args.get('handle')}" if ws else args.get("handle"))
+        for ref in named:
+            ref = _project_ref(ref, ws)
+            if ref:
+                self._mark("projects", ref, mode)
 
     def _edited(self, path: str) -> None:
         repo, rel = locate(path)
@@ -366,6 +414,24 @@ def _merge_selector(args: str) -> dict:
     return {}
 
 
+def _ident(value) -> str:
+    """A slug, key or handle as canopy names one, lower case; "" for anything else (a value, a sentence)."""
+    value = value.strip().lower() if isinstance(value, str) else ""
+    return value if _ID_OK.match(value) else ""
+
+
+def _project_ref(value, workspace: str) -> str:
+    """A project's address `<ws>/<handle>`, or a bare handle when no workspace was named; "" for anything else."""
+    if not isinstance(value, str):
+        return ""
+    ws, sep, handle = value.strip().lower().partition("/")
+    if not sep:
+        ws, handle = workspace, ws
+    if not _ident(handle) or (ws and not _ident(ws)):
+        return ""
+    return f"{ws}/{handle}" if ws else handle
+
+
 # --- persistence --------------------------------------------------------------
 
 def fold_rows(act: Activity, rows) -> None:
@@ -378,7 +444,7 @@ def fold_rows(act: Activity, rows) -> None:
 #: scratch. That is also how a rebuild sheds values an older extractor got
 #: wrong. The runner-only context (cwd, cwds, branches) is not in the rows, so
 #: it is kept, cleaned by `normalize`.
-_ROW_DERIVED = ("remotes", "repos", "prs")
+_ROW_DERIVED = ("remotes", "repos", "prs", "canopy")
 
 
 def rebuild(session, *, save: bool = True) -> Activity:

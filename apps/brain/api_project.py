@@ -119,9 +119,9 @@ def _out(request: HttpRequest, project: AgentProject) -> dict:
 @gate("brain.manage", setting=True)  # a manager of its workspace or above, or the project's (may_manage_target)
 def set_project_names(request: HttpRequest, slug: str, handle: str, payload: ProjectLearningNamesIn) -> dict:
     """How a project with no linked sessions yet finds them: the words its work goes by (`MBW`, `mother baby wellness`),
-    the whole list each time. A session whose title, branch or working folder has one as whole words, and which everyone
-    in it agreed to for project learning, becomes a candidate of the project within minutes; a run of
-    `project-link-judge` aimed at the project then rules on it. Nothing a session says is looked at."""
+    the whole list each time. A session whose title, branch or working folder has one as whole words becomes a
+    candidate of the project within minutes; a run of `project-link-judge` aimed at the project then rules on the ones
+    everyone in agreed to for project learning. Nothing a session says is looked at."""
     project = _project(request, slug, handle)
     actor = actor_mod.of(request)
     if not may_manage_target(actor, project.workspace_id, project):

@@ -56,8 +56,8 @@ same way (`tests/test_brain_participants_live.py`). `tests/test_brain_eligibilit
 (`learning_reads.is_on`; `eligible_sources` filters by `learning_reads.on_slugs`, the same answer for a listing): a
 per-workspace setting, off unless set, a workspace with no setting of its own inheriting the nearest ancestor's that
 has one (`learning_reads.effective`). Because the check is in `explain`, every learning read follows it without one of
-its own: a run's `brain_read` and `brain_emit`, the project readers' leg, the automatic association layers and the
-graph's would-be links (`everyone_agreed`, and `agreed_sources` for a listing). Coaching does not go through `explain` (`coaching_allows`), so the setting
+its own: a run's `brain_read` and `brain_emit`, the project readers' leg and the link judge. Linking a session to a
+project is not a learning use and asks neither (`associate.may_look`). Coaching does not go through `explain` (`coaching_allows`), so the setting
 does not stop coaching. Nothing is cached; a change is the next request's answer.
 
 A source is judged where its session is NOW: the session's workspace is read live (`_facts`, and the listing's SQL),
@@ -136,44 +136,8 @@ the learning routes writes the opt-in (`consent._sync_coaching`).
 
 ## Which project a source belongs to (`apps/brain/associate.py`)
 
-`SourceLink` ties a source to a subject (a project), one row per pair, in four layers where the
-strongest wins (`associate.rank`): **dispatched** (a turn raised from a task of the project ran in the
-session: certain), **signals** (the project's `ProjectSignature` matched against the session's recorded
-`activity`; `associate.classify` applies the same rules as canopy's `project_history.classify`), **judged** (a judge
-run's ruling, below) and **declared** (an agent at close-out, or a person). A link is metadata and
-confers no read by itself; only a `core` link opens the project leg.
-
-- **Signals, not words.** Layer 2 reads `Session.activity` and the title; it never reads a message. How strong a
-  signal makes which tier is `associate.classify`.
-- **A signature is seeded from certain sessions only** (`associate.seed_signature`): from `core` links
-  that were dispatched or declared, never from a signals link, so a guess cannot feed itself. It only
-  widens; nothing a person added is removed.
-- **A person's rejection sticks.** A person's `rejected` declaration outranks every automatic layer and
-  every agent; only that same person undoes it (`undeclare`). Another person rejecting it too is recorded
-  (`SourceLink.rejected_by`), so when the first takes theirs back the next one's holds it; another person's
-  `core` against a rejection is a 409. An agent's declaration outranks the automatic layers but never a person's.
-- **Never across a workspace, never a personal project.** Automatic layers link only workspace-visible
-  projects of the source's own workspace, and neither a person nor an agent can declare a personal one.
-- **Only sessions everyone in agreed to `project`.** The dispatched and signals layers and the
-  signature seed skip a source unless every human in it agreed to `project` for its workspace, none
-  excluded it and no contact is in it (`associate.may_look`, `eligibility.everyone_agreed`). A declaration still
-  stands. A source skipped is looked at again when what skipped it changes (`associate.due_again`): "Learning reads"
-  turning on there, a person in it agreeing to `project`, a removal undone.
-- **A moved session leaves its links behind.** When a session moves to another workspace its source follows
-  (`signals._a_moved_session`, `sources.refresh`) and its links to projects of the workspace it left go
-  (`sources.drop_foreign_links`); the project leg and a project run also read only links to a project of the
-  session's own workspace.
-- **Computed, then written.** `associate.propose` computes what layers 1 and 2 would make, reading only; writing goes
-  through `put`, whose `outranks` decides whether a stored link keeps its place. The relations graph's would-be links
-  are `associate.proposals_for`: the same compute over the sessions the associator may look at (`may_look`).
-- **Off-request and debounced.** An activity fold only marks its source due (`associate.schedule`); the tick
-  `brain.associate` (`associate.run_due`) looks at what is due. A sealed source is never looked at.
-- **Declaring.** A person: `PUT /api/me/learning/sessions/{id}/projects/{handle}/` (`core` or
-  `rejected`), person-only and off MCP like the rest of `/api/me/learning/`. An agent:
-  `PUT /api/brain/sessions/{id}/projects/{handle}/` from its own login inside its running turn, for that
-  turn's own conversation only (`core` or `adjacent`).
-- **Validating a signature.** `manage.py brain_validate_links` (`associate.compare`) measures stored links against a
-  hand-checked list.
+Links between sessions and projects (the four layers, what a session operated on, signatures and their seeding, and
+why a link is not a learning use) → [brain-links.md](brain-links.md).
 
 ## What learns (`apps/brain/registry.py`)
 

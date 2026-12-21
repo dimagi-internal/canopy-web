@@ -7,8 +7,8 @@ cannot place, a rule it cannot read, a participant it cannot find is a no.
 About a person (`individual`, `memory`): only the subject's consent counts, and the subject
 must be a participant. Shared (`project`, `system`): every human participant must permit the
 class and none may have excluded the source; a contact in it is a no.
-`eligible` is `explain`, which names the reason, and also judges a purpose class with no capability (what canopy's
-automatic layers ask, `everyone_agreed`).
+`eligible` is `explain`, which names the reason, and also judges a purpose class with no capability (what
+`everyone_agreed` asks).
 `docs/architecture/brain.md` has the table; `tests/test_brain_eligibility.py` is it, row by row."""
 from __future__ import annotations
 
@@ -133,8 +133,8 @@ def _facts(source) -> _Facts | None:
 
 def explain(source=None, capability=None, purpose: str = "", subject=None, *, cls: str = "") -> Eligibility:
     """THE judgement, with its reason: may `capability` learn from this source for `purpose`, about `subject`?
-    `eligible` is this. With no `capability`, the same question for a purpose CLASS (`cls`): what canopy's
-    automatic layers ask (`everyone_agreed`); only a standing rule naming nothing but the class or workspace counts
+    `eligible` is this. With no `capability`, the same question for a purpose CLASS (`cls`): what
+    `everyone_agreed` asks; only a standing rule naming nothing but the class or workspace counts
     then. Fails closed."""
     facts = _facts(source)
     if facts is None:
@@ -219,11 +219,11 @@ def _people(facts: _Facts) -> tuple[list[int], bool]:
 
 
 def everyone_agreed(source: BrainSource, cls: str) -> bool:
-    """May canopy's AUTOMATIC layers even look at this source for a shared class (`associate`'s dispatched
-    and signals layers, a signature's seed)? Only when it is open and unsealed, no contact is in it, no one
-    ever excluded it, and every human in it agreed to `cls` for its workspace and is a member there. No
-    capability is involved, so only a standing rule that names nothing but the class or workspace counts.
-    `explain` for the class. Fails closed."""
+    """Did everyone in this source agree to a shared class, with no learner named: it is open and unsealed, no
+    contact is in it, no one ever excluded it, and every human in it agreed to `cls` for its workspace and is a
+    member there. No capability is involved, so only a standing rule that names nothing but the class or workspace
+    counts. `explain` for the class. Fails closed. (Linking a session to a project does not ask this: a link is not
+    a learning use, `associate.may_look`.)"""
     if getattr(source, "pk", None) is None or cls not in SHARED:
         return False
     return bool(explain(source, cls=cls))
@@ -249,9 +249,9 @@ def eligible_sources(capability, purpose: str, subject=None):
 
 
 def agreed_sources(cls: str):
-    """`everyone_agreed` for a whole listing, as ONE queryset: the sources canopy's automatic layers may look at for a
+    """`everyone_agreed` for a whole listing, as ONE queryset: the sources everyone in agreed to a
     shared class (no capability, so only a standing rule naming nothing but the class or workspace counts, as
-    `explain` judges a class). What the graph's proposed links ask (`associate.proposals_for`)."""
+    `explain` judges a class)."""
     if cls not in SHARED:
         return BrainSource.objects.none()
     return _sources(cls, slug="", purpose="", kinds=[k for k, _ in BrainSource.KIND_CHOICES])
