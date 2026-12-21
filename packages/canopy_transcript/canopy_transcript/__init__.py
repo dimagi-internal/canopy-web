@@ -7,6 +7,7 @@ into a submodule.
 from .batching import TRANSCRIPT_BATCH_MAX_BYTES, chunk_raw_lines, chunk_rows
 from .hooks import (
     ACTIVITY_EVENTS,
+    TURN_END_EVENTS,
     FORWARDED_EVENTS,
     STATUS_COMPLETE,
     STATUS_PENDING,
@@ -79,7 +80,7 @@ __all__ = [
     "repo_for_cwd", "scan_usage", "send_usage_report", "session_usage",
     "record_usage",
     "record_window",
-    "ACTIVITY_EVENTS", "ASK_TOOL", "BLOCK_STRIDE", "FORWARDED_EVENTS",
+    "ACTIVITY_EVENTS", "TURN_END_EVENTS", "ASK_TOOL", "BLOCK_STRIDE", "FORWARDED_EVENTS",
     "STATUS_COMPLETE", "STATUS_PENDING", "pending_question", "hook_retires_menu",
     "PERMISSION_YES", "menu_from_hook", "menu_from_permission_request", "hook_settles_permission",
     "marker_from_hook", "stamp_observed",

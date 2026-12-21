@@ -51,8 +51,13 @@ logger = logging.getLogger("canopy_runner.hooks")
 # lets canopy-web offer Yes on it. Safe for the same reason as PreToolUse: the
 # listener answers with an empty body, so this hook never returns a decision.
 # PostToolUseFailure tells a menu that its call failed rather than leaving it up.
+#
+# StopFailure is how a turn ends on an API error — a usage cap, a dead login, a 500:
+# Claude Code fires it INSTEAD of Stop. Without it the box never learned its login
+# was capped (nothing paused it) and the session sat "working" until the feed
+# called it stalled.
 HOOK_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop",
-               "Notification", "PermissionRequest")
+               "StopFailure", "Notification", "PermissionRequest")
 # Marks the entry as ours so install/remove are idempotent and we never touch
 # a hook somebody else put there.
 MARKER = "canopy-hook-listener"

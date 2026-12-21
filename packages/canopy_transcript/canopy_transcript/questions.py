@@ -55,6 +55,7 @@ import hashlib
 import json
 import time
 
+from .hooks import TURN_END_EVENTS
 from .noise import INTERRUPT_MARKER
 from .records import read_tail_records
 
@@ -490,7 +491,7 @@ def hook_retires_menu(payload) -> bool:
     if not isinstance(payload, dict):
         return False
     event = payload.get("hook_event_name")
-    if event in ("Stop", "UserPromptSubmit"):
+    if event in (*TURN_END_EVENTS, "UserPromptSubmit"):
         return True
     return event in ("PostToolUse", "PostToolUseFailure") and payload.get("tool_name") == ASK_TOOL
 
