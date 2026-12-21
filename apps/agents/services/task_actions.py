@@ -179,10 +179,12 @@ def act(task: AgentTask, *, action: str, comment: str = "", by: str, by_user=Non
         # whole of it. Approving a person's task moves it to In progress.
         follow_up = False
     elif (action in (AgentTaskAction.DONE, AgentTaskAction.DECLINE) and not by_agent_itself
-          and getattr(by_user, "is_authenticated", False)):
+          and may_start_turns and getattr(by_user, "is_authenticated", False)):
         # A person ending an agent's card: the row waits on the agent's queue, so
         # the agent learns its card closed instead of finding out from the board.
-        # canopy's own closes (a schedule's nag) say nothing the agent must hear.
+        # canopy's own closes (a schedule's nag) say nothing the agent must hear, and
+        # a screen's tick (a workspace app, a dynamic view: may_start_turns=False)
+        # never queues the agent.
         follow_up = True
 
     row = AgentTaskAction(
