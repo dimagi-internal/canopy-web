@@ -12,7 +12,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces.gates import workspace_for
 
 from . import service
-from .schemas import SystemPulseOut, WorkspacePulseOut
+from .schemas import PulseProductsOut, SystemPulseOut, WorkspacePulseOut
 from .weeks import DEFAULT_WEEKS
 
 workspace_router = Router(auth=session_auth, tags=["pulse"])
@@ -34,6 +34,18 @@ def workspace_pulse(request: HttpRequest, slug: str, weeks: int = DEFAULT_WEEKS)
     week never changes."""
     root = workspace_for(request.user, slug, perms.READ)
     return service.workspace(request.user, root, weeks=weeks)
+
+
+@workspace_router.get("/{slug}/pulse/products", response=PulseProductsOut,
+                      summary="The products this workspace's tree owns, their areas and each area's weeks")
+@gate("member")  # any member: the products of the workspaces in the tree they are a member of; counts only
+def workspace_pulse_products(request: HttpRequest, slug: str, weeks: int = DEFAULT_WEEKS) -> dict:
+    """Every product owned by this workspace or one below it the caller is a member of, with its areas (status,
+    description, evidence, any proposal waiting for an owner) and each area's last `weeks` (1-26) weeks: its requests,
+    actions or views, people, errors, the busiest person's share (never who) and error classes, flagged spike, growth
+    or drop by the busy-areas rule. Counts only."""
+    root = workspace_for(request.user, slug, perms.READ)
+    return service.products(request, root, weeks=weeks)
 
 
 @system_router.get("/pulse", response=SystemPulseOut,

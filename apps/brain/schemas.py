@@ -163,16 +163,20 @@ class BrainFixRef(StrictModel):
 
 
 class BrainOutcomeWindow(StrictModel):
-    bad: int = Field(description="Failed or lost runs, or MCP calls that came back an error.")
-    total: int = Field(description="Finished runs, or MCP calls.")
-    rate: float | None = Field(None, description="bad / total, or null with none.")
+    bad: int = Field(description="Failed or lost runs, or MCP calls that came back an error; for an area metric, its "
+                     "sum over the window's whole weeks.")
+    total: int = Field(description="Finished runs, or MCP calls; for an area metric, the whole weeks counted (its "
+                       "requests, for errors as a share of them).")
+    rate: float | None = Field(None, description="bad / total, or null with none: for an area metric, its mean per "
+                               "week (or its error rate).")
     start: dt.date = Field(description="Its first UTC day.")
     end: dt.date = Field(description="The UTC day after its last.")
 
 
 class BrainOutcomeOut(StrictModel):
     """Whether the number a done finding names moved after its fix (`apps/brain/outcomes.py`)."""
-    signal: str = Field(description="agent_failed_runs:<agent> or mcp_tool_errors:<tool, or prefix*>.")
+    signal: str = Field(description="agent_failed_runs:<agent>, mcp_tool_errors:<tool, or prefix*> or "
+                        "area_metric:<product>/<area>:<metric>.")
     derived: bool = Field(False, description="Read from `fix_belongs.agent`, as the finding names no outcome_signal.")
     before: BrainOutcomeWindow = Field(description="The 14 days before the day it was marked done.")
     after: BrainOutcomeWindow = Field(description="The 14 days starting the day after it was marked done.")
@@ -686,7 +690,8 @@ class BrainOutputRefsIn(StrictModel):
                             "canopy task key, or a regression test as `test:<owner>/<repo>:<path>[::<test id>]`: added "
                             "to the ones it has. At least one, or an `outcome_signal`.")
     outcome_signal: str | None = Field(None, description="The number the fix should move, put on the finding's body: "
-                                "`agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.")
+                                "`agent_failed_runs:<agent slug>`, `mcp_tool_errors:<tool, or prefix*>` or "
+                                "`area_metric:<product>/<area>:<metric>`.")
 
 
 class BrainWhyOut(StrictModel):

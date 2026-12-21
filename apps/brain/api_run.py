@@ -13,6 +13,9 @@ from apps.api.errors import TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, Pro
 from apps.api.route_gates import gate
 from apps.canopy_sessions import access
 from apps.harness.models import Turn
+from apps.products import services as products_services
+from apps.products.usage import product_usage
+from apps.products.schemas import ProductUsageOut
 from apps.tokens import kinds
 
 from . import emit as emit_mod
@@ -86,6 +89,19 @@ def brain_read(request: HttpRequest, after: int = 0, limit: int = 3, index: int 
         raise ProblemError(403, str(e), type_=TYPE_FORBIDDEN) from e
     except reading.NotDueError as e:
         raise ProblemError(404, str(e), type_=TYPE_NOT_FOUND) from e
+
+
+@router.get("/brain/run/area-usage", response={200: list[ProductUsageOut], **refusals(403, 404)},
+            summary="The weekly area numbers of the products this run's workspace owns")
+@gate("caller-token")  # the caller token of a turn in a brain run only; counts, never a person
+def brain_run_area_usage(request: HttpRequest, weeks: int = 8) -> list[dict]:
+    """For a turn in a learning run: the products owned by the workspace the run was started for, or by one above it,
+    with each area's numbers for the last `weeks` (1-26) Monday weeks (requests, actions, people, sessions, errors,
+    error classes, p95, views, the busiest person's share). Counts only: no person, no id, no words. Read them with
+    the sessions: a finding may say it is `about` an area (`area:<product>/<key>`) and name the number its fix should
+    move (`outcome_signal` `area_metric:<product>/<key>:<metric>`)."""
+    run, _turn = _run_of(request)
+    return [product_usage(p, weeks) for p in products_services.owned_by_tree(run.scope)] if run.scope else []
 
 
 @router.post("/brain/run/emit", response={200: BrainEmitOut, **refusals(403, 404, 422)}, summary="Write what this run learned")

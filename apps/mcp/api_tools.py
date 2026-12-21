@@ -200,6 +200,7 @@ EXCLUDED: dict[str, str] = {
     "declare_run_input": _BROWSER,
     "vapid_public_key": _BROWSER,
     "subscribe": _BROWSER,
+    "record_page_views": _BROWSER,
     "unsubscribe": _BROWSER,
     "attachment_content": _BYTES,
     # MCP Apps: a rendered View's plumbing. NOT noise here —

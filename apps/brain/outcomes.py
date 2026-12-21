@@ -7,6 +7,10 @@ A finding may name ONE outcome signal from a closed list (`body.outcome_signal`,
                                    that failed or were lost
   mcp_tool_errors:<tool>           of the MCP calls to that tool (`mcp.call`), the share that came back an error;
                                    `<prefix>*` takes every tool whose name starts with the prefix
+  area_metric:<product>/<area>:<metric>
+                                   one weekly number of a product's area (`products.AreaWeek`: requests, actions,
+                                   people, sessions, errors, p95_ms, views), read in the direction that is better for
+                                   it (`products.vocabulary.BETTER`: errors and slowness down, use up)
 
 A finding that names none, done, whose `body.fix_belongs.agent` is an agent that exists, is read as that agent's
 `agent_failed_runs` (`signal_of`, `derived`). Both rates are counted from the analytics fact log alone (`Activity`),
@@ -20,6 +24,11 @@ AFTER the `WINDOW_DAYS` days starting the day after it (the day of the fix is in
   improved   the after rate is lower, by a two-proportion z-test at |z| >= `Z` (pooled, two-sided 5%)
   worse      the after rate is higher, by the same test
   no_change  anything else, both rates zero included
+
+An area metric is weekly, so its windows hold the whole weeks (Monday to Monday) inside them, and its verdict compares
+the mean per week: `errors` as a share of `requests` by the same two-proportion test when the area reports both with
+`MIN_N` requests a side; otherwise the counts by a Poisson test (|z| >= `Z`), `too_few` under `MIN_N` in all. Its
+numbers are the product's (every workspace's use of it), not the finding's workspace's.
 
 The rates are a few counts, never a word of what was said, so a finding's reader sees them (`checks`)."""
 from __future__ import annotations
@@ -36,10 +45,15 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.events import activity
 from apps.events.models import Activity
+from apps.products import vocabulary as pv
+from apps.products.models import AreaWeek, ProductArea
 from apps.workspaces import services as wsvc
 
-AGENT_FAILED_RUNS, MCP_TOOL_ERRORS = "agent_failed_runs", "mcp_tool_errors"
-SIGNALS = (AGENT_FAILED_RUNS, MCP_TOOL_ERRORS)
+AGENT_FAILED_RUNS, MCP_TOOL_ERRORS, AREA_METRIC = "agent_failed_runs", "mcp_tool_errors", "area_metric"
+SIGNALS = (AGENT_FAILED_RUNS, MCP_TOOL_ERRORS, AREA_METRIC)
+#: The area metrics a signal may name: the ones a week sums (`top_share_pct` and error classes are not outcomes).
+AREA_METRICS = (pv.REQUESTS, pv.ACTIONS, pv.PEOPLE, pv.SESSIONS, pv.ERRORS, pv.P95_MS, pv.VIEWS)
+_AREA_ARG = re.compile(r"^([a-z][a-z0-9-]{0,63})/([a-z][a-z0-9-]{0,63}):([a-z0-9_]{1,16})$")
 #: The body field a learner or fixer names it in (`body.signal` is the problem's category word, a different thing).
 FIELD = "outcome_signal"
 WINDOW_DAYS = 14
@@ -58,6 +72,9 @@ def parse(value) -> tuple[str, str] | None:
     """`(name, arg)` of a signal written `<name>:<arg>`, or None if it is not one of `SIGNALS` in that form. An agent
     slug is folded to lower case."""
     name, _, arg = str(value or "").strip().partition(":")
+    if name == AREA_METRIC:
+        m = _AREA_ARG.match(arg)
+        return (name, arg) if m and m.group(3) in AREA_METRICS else None
     if name not in SIGNALS or not _ARG.match(arg) or (name == AGENT_FAILED_RUNS and arg.endswith("*")):
         return None
     return name, arg.lower() if name == AGENT_FAILED_RUNS else arg
@@ -67,11 +84,17 @@ def check_signal(value) -> str:
     """`value` as a stored signal; ValueError, saying what is allowed, if it is not one (or names no agent)."""
     got = parse(value)
     if got is None:
-        raise ValueError(f"{FIELD} is one of {AGENT_FAILED_RUNS}:<agent slug> or {MCP_TOOL_ERRORS}:<tool name, or a "
-                         f"prefix ending in *>, not {str(value)[:80]!r}")
+        raise ValueError(f"{FIELD} is one of {AGENT_FAILED_RUNS}:<agent slug>, {MCP_TOOL_ERRORS}:<tool name, or a "
+                         f"prefix ending in *> or {AREA_METRIC}:<product>/<area>:<{'|'.join(AREA_METRICS)}>, not "
+                         f"{str(value)[:80]!r}")
     name, arg = got
     if name == AGENT_FAILED_RUNS and not Agent.objects.filter(slug=arg).exists():
         raise ValueError(f"{FIELD}: no agent {arg!r}")
+    if name == AREA_METRIC:
+        product, key, _metric = _area_parts(arg)
+        if not ProductArea.objects.filter(product__slug=product, key=key).exclude(
+                status=ProductArea.RETIRED).exists():
+            raise ValueError(f"{FIELD}: no product area {product}/{key}")
     return f"{name}:{arg}"
 
 
@@ -102,6 +125,11 @@ def signal_of(body, agents: set[str]) -> tuple[str, bool]:
         return got, False
     got = derived(body, agents)
     return got, bool(got)
+
+
+def _area_parts(arg: str) -> tuple[str, str, str]:
+    m = _AREA_ARG.match(arg)
+    return (m.group(1), m.group(2), m.group(3)) if m else ("", "", "")
 
 
 def windows(at: dt.datetime) -> tuple[dt.date, dt.date, dt.date, dt.date]:
@@ -147,6 +175,9 @@ def tally(workspaces, signals, since: dt.date, until: dt.date) -> dict[str, dict
             cell = out[agents[row["agent_slug"]]][row["day"]]
             cell[1] += row["n"]
             cell[0] += row["n"] if row["meta__status"] in _FAILED else 0
+    areas = {s: _area_parts(arg) for s, (name, arg) in parsed.items() if name == AREA_METRIC}
+    if areas:
+        _tally_areas(out, areas, since, until)
     tools = {s: arg for s, (name, arg) in parsed.items() if name == MCP_TOOL_ERRORS}
     if tools:
         which = Q()
@@ -162,6 +193,59 @@ def tally(workspaces, signals, since: dt.date, until: dt.date) -> dict[str, dict
     return out
 
 
+def _tally_areas(out, areas: dict[str, tuple[str, str, str]], since: dt.date, until: dt.date) -> None:
+    """Area signals into `out`: {monday: [value, requests]} (requests only for `errors`, its denominator). One read; a
+    product's own report wins over canopy's count of the same number."""
+    keys = {(p, k) for p, k, _ in areas.values()}
+    metrics = {m for _, _, m in areas.values()} | {pv.REQUESTS}
+    which = Q()
+    for p, k in keys:
+        which |= Q(product__slug=p, area_key=k)
+    got: dict = {}
+    for p, k, week, metric, value, source in (AreaWeek.objects.filter(
+            which, metric__in=sorted(metrics), dim="", week_start__gte=since - dt.timedelta(days=6),
+            week_start__lt=until).values_list("product__slug", "area_key", "week_start", "metric", "value", "source")):
+        cell = (p, k, week, metric)
+        if source == AreaWeek.PRODUCT or cell not in got:
+            got[cell] = value
+    for s, (p, k, metric) in areas.items():
+        for (gp, gk, week, gm), value in got.items():
+            if (gp, gk, gm) == (p, k, metric):
+                out[s][week][0] += value
+                if metric == pv.ERRORS:
+                    out[s][week][1] += got.get((p, k, week, pv.REQUESTS), 0)
+
+
+def _area_check(signal: str, at: dt.datetime, weeks: dict[dt.date, list[int]], today: dt.date) -> dict:
+    """The check of an area metric: whole weeks inside each window, compared per week (module doc)."""
+    _p, _k, metric = _area_parts(parse(signal)[1])
+    b0, b1, a0, a1 = windows(at)
+    seven = dt.timedelta(days=7)
+    before = [w for w in weeks if w >= b0 and w + seven <= b1]
+    after = [w for w in weeks if w >= a0 and w + seven <= a1]
+    vb, va = sum(weeks[w][0] for w in before), sum(weeks[w][0] for w in after)
+    rb, ra = sum(weeks[w][1] for w in before), sum(weeks[w][1] for w in after)
+    if today < a1:
+        word = WAITING
+    elif metric == pv.ERRORS and rb >= MIN_N and ra >= MIN_N:
+        word = verdict(vb, rb, va, ra)
+    elif not before or not after or vb + va < MIN_N:
+        word = TOO_FEW
+    else:
+        mb, ma = vb / len(before), va / len(after)
+        z = (ma - mb) / math.sqrt(mb / len(before) + ma / len(after))
+        up = pv.BETTER.get(metric) == "up"
+        word = (IMPROVED if (z >= Z if up else z <= -Z) else WORSE if (z <= -Z if up else z >= Z) else NO_CHANGE)
+    rated = metric == pv.ERRORS and rb and ra
+
+    def side(v, n, r, start, end):
+        total = r if rated else n
+        return {"bad": v, "total": total, "rate": round(v / total, 4) if total else None, "start": start, "end": end}
+
+    return {"signal": signal, "before": side(vb, len(before), rb, b0, b1), "after": side(va, len(after), ra, a0, a1),
+            "verdict": word}
+
+
 def _sum(days: dict[dt.date, list[int]], start: dt.date, end: dt.date) -> tuple[int, int]:
     bad = total = 0
     for day, (b, n) in days.items():
@@ -172,6 +256,8 @@ def _sum(days: dict[dt.date, list[int]], start: dt.date, end: dt.date) -> tuple[
 
 def check(signal: str, at: dt.datetime, days: dict[dt.date, list[int]], *, now=None) -> dict:
     """The check of one fix at `at` from `tally(...)[signal]`: both windows' counts and rates, and the verdict."""
+    if signal.startswith(AREA_METRIC + ":"):
+        return _area_check(signal, at, days, (now or timezone.now()).astimezone(dt.UTC).date())
     b0, b1, a0, a1 = windows(at)
     bad_b, n_b = _sum(days, b0, b1)
     bad_a, n_a = _sum(days, a0, a1)

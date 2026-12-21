@@ -7,12 +7,14 @@ from __future__ import annotations
 PERSON, AGENT, PROJECT, GROUP, WORKSPACE, REPO, CHANGE = (
     "person", "agent", "project", "group", "workspace", "repo", "change")
 PROBLEM, PRACTICE, PATTERN, RISK = "problem", "practice", "pattern", "risk"
+#: A product's area (`apps/products`), keyed `<product>/<area key>`: what a finding says it is about.
+AREA = "area"
 
 #: What Brain derived: its words are its output's, never stored on the entity (`KnowledgeEntity`).
 DERIVED = frozenset({PROBLEM, PRACTICE, PATTERN, RISK})
 #: Things a person or an agent works as, at the levels Brain reports (`levels`).
 ACTORS = frozenset({PERSON, AGENT})
-ENTITY_TYPES = frozenset({PERSON, AGENT, PROJECT, GROUP, WORKSPACE, REPO, CHANGE}) | DERIVED
+ENTITY_TYPES = frozenset({PERSON, AGENT, PROJECT, GROUP, WORKSPACE, REPO, CHANGE, AREA}) | DERIVED
 
 #: The output kinds the graph holds, and the type each becomes. Proposals (a task, a draft, an idea) are work, not
 #: knowledge: they stay on the board.
@@ -21,7 +23,7 @@ OUTPUT_TYPES = {"finding": PROBLEM, "practice": PRACTICE, "pattern": PATTERN, "r
 #: predicate -> (subject types, object types or None for a literal `value`).
 PREDICATES: dict[str, tuple[frozenset, frozenset | None]] = {
     "observed_in": (DERIVED, frozenset({WORKSPACE})),
-    "about": (DERIVED, frozenset({PERSON, AGENT, PROJECT, GROUP})),
+    "about": (DERIVED, frozenset({PERSON, AGENT, PROJECT, GROUP, AREA})),
     "affects": (DERIVED, frozenset({AGENT})),
     "belongs_to": (DERIVED, frozenset({REPO})),
     "recurs_of": (DERIVED, frozenset({PROBLEM})),
