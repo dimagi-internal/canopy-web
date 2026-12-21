@@ -12,6 +12,7 @@ import { weekLabel } from './pulseMath'
 // busy-areas rule (`apps/pulse/products.py`). An owner sees what is proposed and confirms or rejects it here.
 
 const FLAG = { spike: 'Spike', growth: 'Growing', drop: 'Drop' } as const
+const AREA_STATUS: Record<PulseProductAreaOut['status'], string> = { proposed: 'Proposed', confirmed: 'Confirmed' }
 
 /** The newest whole week's index in `weeks` (else the last). */
 export function lastWhole(weeks: readonly PulseWeekOut[]): number {
@@ -91,7 +92,7 @@ function AreaRow({ a, at, product, onChanged }: {
         {err && <div className="text-[11px] text-destructive">{err}</div>}
       </Td>
       <Td density="none">
-        <span className={a.status === 'proposed' ? 'text-warning' : ''}>{a.status}</span>
+        <span className={a.status === 'proposed' ? 'text-warning' : ''}>{AREA_STATUS[a.status]}</span>
         {a.proposal && (
           <div className="mt-1 flex items-center gap-1">
             <span className="text-[11px] text-muted-foreground">
