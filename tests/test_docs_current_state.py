@@ -10,6 +10,10 @@ from __future__ import annotations
 import pathlib
 import re
 
+import pytest
+
+pytestmark = pytest.mark.guard
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = [ROOT / "CLAUDE.md", *sorted(ROOT.glob("*.md")), *sorted((ROOT / "docs").rglob("*.md"))]
 HISTORY = re.compile(

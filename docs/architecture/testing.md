@@ -62,8 +62,12 @@ and the following hold for every test without asking:
 
 Declared in `pyproject.toml`:
 
-- `guard`: a structural check over the source tree or the docs. `pytest -m guard` runs them all;
-  run it once before a PR.
+- `guard`: a structural check over the source tree, the docs, or a registry (every model, route
+  or table must be listed somewhere). Every PR runs `-m "guard and not slow_guard"`, so a guard
+  breaks the PR, not the merge queue behind it. A new test that walks the source, the model
+  registry or the route table is a guard: mark it (the function alone, in a file of DB tests).
+- `slow_guard`: a guard too slow for every PR (a tenancy sweep over every route). It runs in the
+  merge queue only.
 - `needs_migrations`: walks the real migration history. CI runs these on PostgreSQL, outside the
   sharded job.
 - `nightly`: an exhaustive walk run by `nightly-walks.yml`, not the merge queue.

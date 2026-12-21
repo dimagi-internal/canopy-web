@@ -24,6 +24,10 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.guard
+
 FIXTURE = Path(__file__).parent / "fixtures" / "canopy_cli_routes.json"
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 

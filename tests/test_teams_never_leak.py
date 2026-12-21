@@ -42,7 +42,7 @@ from tests.fixtures.personal_project_world import (
     path_values,
 )
 
-pytestmark = [pytest.mark.guard, pytest.mark.django_db]
+pytestmark = [pytest.mark.guard, pytest.mark.slow_guard, pytest.mark.django_db]
 
 J = "application/json"
 R = WorkspaceMembership

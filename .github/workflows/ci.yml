@@ -486,7 +486,7 @@ jobs:
     name: PR fast checks
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -558,19 +558,13 @@ jobs:
         run: |
           CHANGED=$(git diff --name-only --diff-filter=d "$BASE_SHA"...HEAD \
             | grep -E '^(tests|apps/[^/]+/tests)/(.*/)?test_[^/]*\.py$' || true)
-          uv run pytest -n auto --nomigrations -m "not needs_migrations" -q \
-            tests/test_lazy_import_baseline.py \
-            tests/test_layered_app_imports.py \
-            tests/test_no_test_module_imports.py \
-            tests/test_architecture_boundary.py \
-            tests/test_canopy_cli_routes_exist.py \
-            tests/test_code_text_is_current.py \
-            tests/test_claude_md_budget.py \
-            tests/test_docs_evidence.py \
-            tests/test_turn_context_words.py \
-            tests/test_personal_project_never_leaks.py \
-            tests/test_app_members_never_leak.py \
-            $CHANGED
+          # Every guard (a ratchet over the source, docs or a registry) runs here,
+          # so one breaks its own PR instead of ejecting every merge-queue entry
+          # behind it. The guard marker picks them: a new guard needs no edit here.
+          uv run pytest -n auto -q -m "guard and not slow_guard and not needs_migrations"
+          if [ -n "$CHANGED" ]; then
+            uv run pytest -n auto -q -m "not needs_migrations" $CHANGED
+          fi
 
   pr-guards:
     name: PR guards

@@ -2,9 +2,13 @@
 and its deploy can create what that takes (deploy/aws/preflight.py, deploy/aws/deploy_roles.py)."""
 from __future__ import annotations
 
+import pytest
+
 from deploy.aws import deploy_roles
 from deploy.aws.preflight import RESOURCE_ACTIONS, actions_for
 from tests.fixtures.cfn import load_template
+
+pytestmark = pytest.mark.guard
 
 T = load_template("canopy-web.cfn.yaml")
 R = T["Resources"]

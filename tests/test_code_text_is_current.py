@@ -17,6 +17,10 @@ import pathlib
 import re
 import tokenize
 
+import pytest
+
+pytestmark = pytest.mark.guard
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Every tracked source file is scanned wherever it lives: a new top-level directory needs no edit here.
 PY_SUFFIXES = {".py"}

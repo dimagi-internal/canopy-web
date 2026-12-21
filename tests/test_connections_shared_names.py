@@ -2,7 +2,11 @@
 the CLI pins this same dict, so a drift on either side fails a test on that side."""
 from __future__ import annotations
 
+import pytest
+
 from apps.connections import providers, services
+
+pytestmark = pytest.mark.guard
 
 SHARED = {
     "salesforce": {"required_scopes": ("api", "refresh_token"), "rotates_refresh_token": True},

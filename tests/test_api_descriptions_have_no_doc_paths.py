@@ -8,7 +8,11 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+
 from apps.api.api import api
+
+pytestmark = pytest.mark.guard
 
 # `docs/…`, or any `something.md` path. `SKILL.md` is a skill's file name, a term
 # callers use, not a pointer into this repo.

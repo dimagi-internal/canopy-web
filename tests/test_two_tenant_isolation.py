@@ -30,14 +30,14 @@ import re
 from urllib.parse import urlencode
 
 import pytest
-from django.db import connection, transaction
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection, transaction
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
 from tests.fixtures import two_tenant_world as tw
 
-pytestmark = [pytest.mark.guard, pytest.mark.django_db]
+pytestmark = [pytest.mark.guard, pytest.mark.slow_guard, pytest.mark.django_db]
 
 #: operationId -> why it may reach B. Keep each reason specific enough to re-check.
 CROSS_WORKSPACE_BY_DESIGN: dict[str, str] = {

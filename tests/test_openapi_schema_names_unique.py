@@ -12,9 +12,12 @@ from __future__ import annotations
 import typing
 from collections import defaultdict
 
+import pytest
 from pydantic import BaseModel
 
 from apps.api.api import api
+
+pytestmark = pytest.mark.guard
 
 
 def _models_in(annotation) -> typing.Iterator[type[BaseModel]]:
