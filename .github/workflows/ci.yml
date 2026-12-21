@@ -10,7 +10,7 @@ name: CI
 # .github/workflows/deploy-labs.yml (GitHub → AWS labs / ECS Fargate).
 #
 # Why not on the PR too. The ruleset requires
-# `Backend tests` and `Frontend build` green on the PR before it may ENTER the
+# `Backend tests` green on the PR before it may ENTER the
 # queue, and the queue then runs them again on the PR merged onto the queue
 # head. That second run is the one that matters — it tests what will actually
 # land on main — so a full PR run only doubled every merge's wait (~6 min PR +
@@ -122,7 +122,7 @@ jobs:
       # backend's OpenAPI schema, which Django Ninja builds partly out of route
       # docstrings — so an edit to a docstring, a schema, or a route makes the
       # committed file stale. A stale file is a SILENT failure: it is still
-      # self-consistent TypeScript, so `Frontend build` passes and the next
+      # self-consistent TypeScript, so the frontend build passes and the next
       # person to regenerate finds an unrelated diff in their PR.
       #
       # A separate workflow cannot be made a required check, for two independent
@@ -504,7 +504,7 @@ jobs:
       # The version-bump guards, first: seconds, and no env needed. They were a job of
       # their own, one more runner per PR push for ~15s of work.
       # A released SDK whose source moved without its version moving is the
-      # same silent failure as the npm guard in `Frontend build`: the
+      # same silent failure as the npm guard below: the
       # `dimagi-canopy-v<version>` tag a host pins would name code that is no
       # longer what that version means. Bumping the version IS the release
       # (release-dimagi-canopy.yml). Diffed against the merge commit's first
@@ -814,43 +814,6 @@ jobs:
               sys.exit(1)
           '
 
-  # `Frontend build` and `Browser suite (chat)` (below) are required by the ruleset until
-  # it requires `Backend tests` alone, which already covers both; then they go.
-  test-frontend-gate:
-    name: Frontend build
-    needs: [test-frontend, pr-fast-checks, pr-frontend-checks]
-    # Not on push: there the suites do not run, and the commit already carries
-    # this check from the merge-group run that passed it.
-    if: always() && github.event_name != 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Every frontend job passed
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          echo "$RESULTS" | python3 -c '
-          import json, os, sys
-          needs = json.load(sys.stdin)
-          # On a PR only the PR jobs run (the suites run in the merge queue —
-          # see the top of this file); everywhere else everything but them runs.
-          # A job that was expected must have SUCCEEDED: skipped is not passed.
-          on_pr = os.environ["EVENT"] == "pull_request"
-          pr_only = {"pr-fast-checks", "pr-frontend-checks"}
-          bad = {}
-          for job, n in needs.items():
-              result = n["result"]
-              print(f"{job}: {result}")
-              expected = (job in pr_only) == on_pr
-              if result != "success" and (expected or result != "skipped"):
-                  bad[job] = result
-          if bad:
-              print(f"::error::job(s) did not pass: {bad}")
-              sys.exit(1)
-          '
-
-
   # A secret committed in a PR is public to everyone who can read the repo the
   # moment it is pushed, and "rotate it" is the only real remedy — so the point
   # is to say so on the PR, before it merges and spreads into every clone.
@@ -1119,23 +1082,6 @@ jobs:
         with:
           path: /tmp/e2edb.dump
           key: ${{ steps.e2edb.outputs.cache-primary-key }}
-
-  # Required by the ruleset until it requires `Backend tests` alone (see `Frontend build`).
-  test-e2e-gate:
-    name: Browser suite (chat)
-    needs: [test-e2e]
-    # always(): a failed shard would otherwise SKIP the gate, and a skipped required
-    # check counts as passing. Off the merge queue the shards do not run, nor does this.
-    if: always() && github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Every browser shard passed
-        env:
-          RESULT: ${{ needs.test-e2e.result }}
-        run: |
-          echo "shards: $RESULT"
-          [ "$RESULT" = "success" ] || { echo "::error::a browser shard did not pass ($RESULT)"; exit 1; }
 
   test-frontend:
     name: Frontend tests
