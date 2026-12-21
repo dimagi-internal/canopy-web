@@ -214,8 +214,11 @@ def _note_skips(runner: Runner, skips: dict) -> None:
 
 
 def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECONDS,
-                    exclude_slugs: list[str] | None = None, acts_as: str = "") -> Turn | None:
-    """`acts_as`: the lower mode the runner claims in (role_cap) — stamped on a turn
+                    exclude_slugs: list[str] | None = None, acts_as: str = "",
+                    riders_only: bool = False) -> Turn | None:
+    """`riders_only`: take only a message for a conversation this box is already running
+    (`rides_turn`). A box at its own limit asks this way: such a message starts nothing.
+    `acts_as`: the lower mode the runner claims in (role_cap) — stamped on a turn
     its OWNER started, so that turn runs as that role; anyone else's turn keeps its own."""
     # Cloud-capability leases: an EXTRA trigger for their sweep, ABOVE every early
     # return — a fleet hold or a paused runner stops turns, never a machine's
@@ -314,6 +317,8 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
     # A conversation this runner is running is not "busy" to it when it can
     # deliver the follow-up into that turn (`may_ride`).
     ridable = ridable_sessions(runner)
+    if riders_only and not ridable:
+        return None
     busy_sessions = busy_session_ids().exclude(chat_session_id__in=list(ridable))
     # Tenant boundary. capabilities is a caller-supplied routing hint declared at
     # pairing and never validated (b4f5ead, Critical); the workspace is the actual
@@ -367,6 +372,7 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         .filter(profile_q(runner))
         .filter(~Q(job="") if jobs_only else Q())
         .filter(Q(chat_session_id__in=staying) if staying is not None else Q())
+        .filter(Q(chat_session_id__in=list(ridable)) if riders_only else Q())
         .exclude(chat_session_id__in=busy_sessions)
         # A conversation an agent or project turn is still running in waits for it.
         .exclude(chat_session_id__in=agent_held_session_ids())

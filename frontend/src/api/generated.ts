@@ -18017,6 +18017,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/claim-riders": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Claim Rider
+         * @description Claim the next message for a conversation this runner is running now, to deliver into
+         *     that running turn (`rides_turn_id` is always set), and nothing else. A runner at its own
+         *     limit of turns or memory asks here instead of `claim`: such a message starts no new turn.
+         */
+        readonly post: operations["claim_rider"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/resolve-session": {
         readonly parameters: {
             readonly query?: never;
@@ -31405,6 +31427,13 @@ export interface components {
              * @default {}
              */
             readonly loaded_plugins: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Memory Use
+             * @default {}
+             */
+            readonly memory_use: {
                 readonly [key: string]: unknown;
             };
             /** Parent Turn Id */
@@ -56458,6 +56487,13 @@ export interface components {
             readonly loaded_plugins: {
                 readonly [key: string]: unknown;
             };
+            /**
+             * Memory Use
+             * @default {}
+             */
+            readonly memory_use: {
+                readonly [key: string]: unknown;
+            };
             /** Parent Turn Id */
             readonly parent_turn_id?: string | null;
             /** Parent Session Id */
@@ -57501,6 +57537,13 @@ export interface components {
             readonly loaded_plugins: {
                 readonly [key: string]: unknown;
             };
+            /**
+             * Memory Use
+             * @default {}
+             */
+            readonly memory_use: {
+                readonly [key: string]: unknown;
+            };
             /** Parent Turn Id */
             readonly parent_turn_id?: string | null;
             /** Parent Session Id */
@@ -57857,6 +57900,10 @@ export interface components {
             } | null;
             /** Loaded Plugins */
             readonly loaded_plugins?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Memory Use */
+            readonly memory_use?: {
                 readonly [key: string]: unknown;
             } | null;
             /**
@@ -93388,6 +93435,37 @@ export interface operations {
         };
     };
     readonly claim_turn: {
+        readonly parameters: {
+            readonly query?: {
+                readonly paused?: string;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ClaimedTurnOut"];
+                };
+            };
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    readonly claim_rider: {
         readonly parameters: {
             readonly query?: {
                 readonly paused?: string;

@@ -271,6 +271,10 @@ class Turn(models.Model):
     # before Claude started, and sent with the finish (`runner_protocol._record_loaded_plugins`).
     # First write wins. {} = not recorded (an older runner, a laptop, a job): never inferred.
     loaded_plugins = models.JSONField(default=dict, blank=True)
+    # HOW MUCH MEMORY this turn used on its box (`apps/harness/memory_use.py` names the
+    # keys): its whole process tree, sampled by the runner, sent with the finish. The same
+    # measure whichever user the turn ran as. {} = not measured (an older runner, a laptop).
+    memory_use = models.JSONField(default=dict, blank=True)
     # The turn / session / emdash task / Claude session this turn was started
     # FROM — from the X-Canopy-Parent-* headers, a `parent` object in the
     # payload, a confined session's caller token, or set by canopy itself (a

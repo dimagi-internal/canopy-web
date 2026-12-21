@@ -40,6 +40,9 @@ Routing decides WHICH BOX; it carries no mode. Whether the work runs `manual` or
 ## Claim (`api_runners_protocol.py::claim_turn`)
 Returns `ClaimedTurnOut`: the turn, its credentials (`claim_payload.issue_credentials`, shared with the WebSocket claim) and the caller envelope (`caller_context`), which only the claim carries; `GET …/caller-context` returns the same document under the content gate. The runner writes the envelope to `~/.canopy/caller/<turn_id>.json`. `X-Canopy-Acts-As` claims in a lower role. Order: [runner-routing.md](runner-routing.md) → "The claim".
 
+- `POST …/claim-riders` is the same claim narrowed to messages for a conversation the box is running now (`riders_only`): what a box at its own limit asks.
+- **Memory used** (`Turn.memory_use`, `apps/harness/memory_use.py`): the cloud runner samples each turn's whole process tree and sends the peak, the average and what held it with the finish; the session info panel shows it. The same measure for a turn run as the runner's user or as its agent's own (`cloud_runner._sample_turn_memory`). A laptop runner sends none.
+
 ## Sessions a runner reports (`api_session_sync.py`; chat semantics [chat-sessions.md](chat-sessions.md), menus [blocked-agent-menus.md](blocked-agent-menus.md))
 All gated `runner` (the box's owner; anyone else 404). Rules the routes do not make obvious:
 - `sessions` is a wholesale report: absence from a `complete` report retires a session; a report never clears `RunnerBinding.runner` (durable identity, not liveness). A NEW session is filed under its project's agent (in the runner's tenant), else the owner's default session workspace, else the runner's workspace; existing sessions are never re-filed (`session_sync.replace_reported_sessions`).

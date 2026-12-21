@@ -216,3 +216,30 @@ def test_an_older_adapter_that_does_not_steer_keeps_the_box_off(box, monkeypatch
     agent.start()
     box._acp_register(HOST, agent)
     assert box._heartbeat_body([])["midturn"] == 0
+
+
+@pytest.mark.parametrize(("reason", "running", "asks"), [
+    ("turn_cap", True, True), ("memory", True, True), ("disk", True, True),
+    ("turn_cap", False, False),                             # nothing here to ride
+    ("setup", True, False), ("token_refused", True, False)])
+def test_a_full_box_still_takes_messages_for_the_turns_it_runs(box, monkeypatch, reason, running, asks):
+    monkeypatch.setattr(box, "claim_gate", lambda: (False, reason, ""))
+    monkeypatch.setattr(box, "backed_off_slugs", lambda: ["hal"])
+    monkeypatch.setattr(box, "_ACP_STEERING", True)
+    monkeypatch.setattr(box, "_in_flight_ids", lambda: [HOST] if running else [])
+    monkeypatch.setattr(box, "_api", lambda m, path, *a, **kw: box.calls.append((m, path)) or (200, _rider()))
+    monkeypatch.setattr(box, "_ws_request", lambda *a, **kw: pytest.fail("an ordinary claim"))
+    taken = []
+    monkeypatch.setattr(box, "_take_rider", lambda turn: taken.append(turn["id"]) or True)
+
+    assert box._claim_and_run_once(None, "r1") is asks
+    assert box.calls == ([("POST", "/runners/r1/claim-riders?paused=hal")] if asks else [])
+    assert taken == ([RIDER] if asks else [])
+
+
+def test_a_canopy_web_without_the_riders_route_leaves_the_message_queued(box, monkeypatch):
+    monkeypatch.setattr(box, "_ACP_STEERING", True)
+    monkeypatch.setattr(box, "backed_off_slugs", lambda: [])
+    monkeypatch.setattr(box, "_in_flight_ids", lambda: [HOST])
+    monkeypatch.setattr(box, "_api", lambda *a, **kw: (404, {"title": "Not Found"}))
+    assert box._claim_rider("r1", "turn_cap") is False

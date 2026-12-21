@@ -573,7 +573,10 @@ def _pending_finish_ids() -> list[str]:
 
 def _post_finish(turn_id: str, body: dict) -> tuple[int, dict | None]:
     """POST a turn's finish; keep it for `_retry_pending_finishes` when canopy-web
-    did not take it for a reason that can pass. Returns the first attempt's answer."""
+    did not take it for a reason that can pass. Returns the first attempt's answer.
+    Every way a turn ends comes through here, so its memory use goes with it here."""
+    if memory := _turn_memory_take(turn_id):
+        body = {**body, "memory_use": memory}
     status, data = _api("POST", f"/turns/{turn_id}/finish", body)
     if _finish_retryable(status):
         now = time.time()
@@ -7065,6 +7068,153 @@ def _loaded_plugins_take(turn_id: str) -> dict | None:
         return _LOADED_PLUGINS.pop(turn_id, None) or None
 
 
+# ── how much memory a turn uses ─────────────────────────────────────────────
+# One thread samples every running turn's whole process tree and keeps its peak, which goes
+# with the turn's finish (`memory_use`, stored on `Turn.memory_use`; canopy-web's
+# `harness/memory_use.py` names the keys). The parts of /proc/<pid>/status it adds up are the
+# memory the box cannot take back (anonymous, shared, swapped), and any user may read them:
+# a turn run as its agent's own user is measured exactly as one run as this user, so the two
+# compare. A turn in a unit of its own also gets the kernel's peak for that unit.
+MEMORY_SAMPLE_SECONDS = float(os.environ.get("MEMORY_SAMPLE_SECONDS", "5"))
+#: A grown peak is written to the turn's state (so a restart keeps it) in steps this big.
+MEMORY_KEEP_STEP_KB = 64 * 1024
+MEMORY_TOP = 5
+PROC_ROOT = pathlib.Path("/proc")
+CGROUP_ROOT = pathlib.Path("/sys/fs/cgroup")
+_TURN_MEMORY: dict[str, dict] = {}
+_TURN_MEMORY_LOCK = threading.Lock()
+_MEMORY_THREAD: threading.Thread | None = None
+
+
+def _watch_turn_memory(turn_id: str, pid: int, kept: dict | None = None) -> None:
+    """Sample the tree under `pid` as this turn's from now on. A turn's next attempt replaces
+    the pid and keeps the peak; `kept` is what an earlier daemon had seen of it."""
+    global _MEMORY_THREAD
+    if not turn_id or not pid or MEMORY_SAMPLE_SECONDS <= 0:
+        return
+    with _TURN_MEMORY_LOCK:
+        rec = _TURN_MEMORY.setdefault(turn_id, dict(kept or {}))
+        rec["pid"] = int(pid)
+        if _MEMORY_THREAD is None or not _MEMORY_THREAD.is_alive():
+            _MEMORY_THREAD = threading.Thread(target=_memory_loop, daemon=True, name="turn-memory")
+            try:
+                _MEMORY_THREAD.start()
+            except RuntimeError:  # no thread to be had: the next turn tries again
+                _MEMORY_THREAD = None
+
+
+def _memory_loop() -> None:
+    global _MEMORY_THREAD
+    while True:
+        with _TURN_MEMORY_LOCK:
+            if not _TURN_MEMORY:
+                _MEMORY_THREAD = None
+                return
+        try:
+            _sample_turn_memory()
+        except Exception as exc:  # noqa: BLE001 — a measurement never costs a turn anything
+            _log(f"warn: could not sample turn memory: {exc}")
+        time.sleep(MEMORY_SAMPLE_SECONDS)
+
+
+def _process_memory() -> dict[int, tuple[int, str, int]]:
+    """{pid: (parent pid, program, kB it holds that cannot be reclaimed)}."""
+    out = {}
+    for d in PROC_ROOT.iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            text = (d / "status").read_text(errors="replace")
+        except OSError:
+            continue  # it ended between the listing and the read
+        f = dict(line.split(":", 1) for line in text.splitlines() if ":" in line)
+        try:
+            kb = sum(int(f[k].split()[0]) for k in ("RssAnon", "RssShmem", "VmSwap") if k in f)
+            out[int(d.name)] = (int(f["PPid"]), f["Name"].strip(), kb)
+        except (KeyError, ValueError, IndexError):
+            continue
+    return out
+
+
+def _unit_peak_kb(pid: int) -> int | None:
+    """The kernel's peak for the unit `pid` runs in, when that unit is one turn's own."""
+    try:
+        path = (PROC_ROOT / str(pid) / "cgroup").read_text().strip().rpartition("::")[2]
+        if not re.fullmatch(r"canopy-turn-[0-9a-f-]{36}-\d+\.service", path.rpartition("/")[2]):
+            return None
+        return int((CGROUP_ROOT / path.lstrip("/") / "memory.peak").read_text()) // 1024
+    except (OSError, ValueError):
+        return None
+
+
+def _sample_turn_memory() -> None:
+    procs = _process_memory()
+    children: dict[int, list[int]] = {}
+    for pid, (parent, _, _) in procs.items():
+        children.setdefault(parent, []).append(pid)
+    avail = _meminfo_kb(_read_meminfo(), "MemAvailable")
+    in_flight = set(_in_flight_ids())
+    running = len(in_flight)
+    with _TURN_MEMORY_LOCK:
+        # A turn that ended without a finish (left to be queued again on a shutdown).
+        for gone in _TURN_MEMORY.keys() - in_flight:
+            del _TURN_MEMORY[gone]
+        watched = [(tid, rec["pid"]) for tid, rec in _TURN_MEMORY.items()]
+    for turn_id, root in watched:
+        tree, todo = [], [root] if root in procs else []
+        while todo:
+            pid = todo.pop()
+            tree.append(pid)
+            todo.extend(children.get(pid, ()))
+        if not tree:
+            continue
+        total = sum(procs[p][2] for p in tree)
+        unit = _unit_peak_kb(root)
+        keep = None
+        with _TURN_MEMORY_LOCK:
+            rec = _TURN_MEMORY.get(turn_id)
+            if rec is None:
+                continue  # it finished meanwhile
+            rec["samples"] = rec.get("samples", 0) + 1
+            rec["sum_kb"] = rec.get("sum_kb", 0) + total
+            if avail is not None:
+                rec["avail_kb"] = min(avail, rec.get("avail_kb", avail))
+            if unit is not None:
+                rec["unit_kb"] = max(unit, rec.get("unit_kb", 0))
+            if total > rec.get("peak_kb", 0):
+                by_name: dict[str, int] = {}
+                for p in tree:
+                    by_name[procs[p][1]] = by_name.get(procs[p][1], 0) + procs[p][2]
+                top = sorted(by_name.items(), key=lambda kv: -kv[1])[:MEMORY_TOP]
+                rec.update(peak_kb=total, processes=len(tree), turns=running, top=top)
+                if total - rec.get("kept_kb", 0) >= MEMORY_KEEP_STEP_KB:
+                    rec["kept_kb"] = total
+                    keep = {k: v for k, v in rec.items() if k != "pid"}
+        # Only a turn that has a state already: writing one here would make a finished
+        # turn's folder again, or one for a turn nothing will adopt.
+        d = _turn_dir(turn_id) if keep else None
+        if d is not None and (d / "turn.json").exists():
+            _update_turn_state(turn_id, memory=keep)
+
+
+def _turn_memory_take(turn_id: str) -> dict | None:
+    """What was seen of this turn, as the finish reports it; None when nothing was."""
+    with _TURN_MEMORY_LOCK:
+        rec = _TURN_MEMORY.pop(turn_id, None)
+    if not rec or not rec.get("peak_kb"):
+        return None
+    out = {"peak_mb": max(1, rec["peak_kb"] // 1024),
+           "average_mb": rec["sum_kb"] // rec["samples"] // 1024,
+           "samples": rec["samples"], "processes_at_peak": rec["processes"],
+           "turns_at_peak": rec["turns"],
+           "top": [{"name": n, "mb": kb // 1024} for n, kb in rec["top"]]}
+    if "avail_kb" in rec:
+        out["box_available_min_mb"] = rec["avail_kb"] // 1024
+    if "unit_kb" in rec:
+        out["unit_peak_mb"] = rec["unit_kb"] // 1024
+    return out
+
+
 def _lat_emit(turn_id: str, emit):
     """`emit`, noting `first_text` at the first assistant text the session produced
     (before any gate holds it: the trace measures the model, not the release)."""
@@ -10799,6 +10949,10 @@ def _acp_register(turn_id: str, agent) -> None:
     with _ACP_LIVE_LOCK:
         _ACP_LIVE[turn_id] = agent
     _note_acp_steering(agent)
+    with _TURN_MEMORY_LOCK:
+        watched = turn_id in _TURN_MEMORY
+    if not watched:   # not under a relay (a confined turn): the adapter is this process's child
+        _watch_turn_memory(turn_id, getattr(getattr(agent, "proc", None), "pid", 0) or 0)
 
 
 # ── A follow-up delivered INTO a running turn (a "rider") ──────────────────
@@ -10948,6 +11102,27 @@ def _take_rider(turn: dict) -> bool:
     threading.Thread(target=deliver_rider, args=(turn,), daemon=True,
                      name=f"rider-{str(turn['id'])[:8]}").start()
     return True
+
+
+#: Limits that stop a box starting a turn, and not a message for one it already runs.
+RIDER_OK_REASONS = frozenset({"turn_cap", "memory", "disk"})
+
+
+def _claim_rider(runner_id: str, reason: str) -> bool:
+    """On a box that may not start a turn now (`reason`, from `claim_gate`): take a message
+    for a conversation it is already running, if there is one, and deliver it. It starts no
+    process and takes no slot, so a full box need not keep a person's message waiting.
+    Over REST from both loops: a canopy-web without the route answers 404."""
+    if reason not in RIDER_OK_REASONS or not midturn_version() or not _in_flight_ids():
+        return False
+    paused = backed_off_slugs()
+    status, turn = _api("POST", f"/runners/{runner_id}/claim-riders"
+                        + (f"?paused={','.join(paused)}" if paused else ""), quiet=True)
+    if status != 200 or not turn:
+        return False
+    _log(f"claimed turn {turn['id'][:8]} target={turn.get('target')} (rider, box at its "
+         f"{reason} limit) {_provenance_brief(turn)}")
+    return _take_rider(turn)
 
 
 def _acp_unregister(turn_id: str) -> None:
@@ -16653,6 +16828,7 @@ class RelayProc:
                 else:
                     _update_turn_state(turn_id, attempt=attempt.name, attempt_dir=str(attempt),
                                        executor=executor, turn_user=True)
+                    _watch_turn_memory(turn_id, int(info.get("host_pid") or 0))
                     return cls(attempt, info, stdin=stdin, turn_user=True)
         TURN_STATE_ROOT.mkdir(parents=True, exist_ok=True)
         os.chmod(TURN_STATE_ROOT, 0o700)
@@ -16675,6 +16851,7 @@ class RelayProc:
             log.close()
         info = cls._wait_started(attempt, host)
         _update_turn_state(turn_id, attempt=attempt.name, executor=executor)
+        _watch_turn_memory(turn_id, getattr(host, "pid", 0))
         return cls(attempt, info, host=host, stdin=stdin)
 
     @staticmethod
@@ -16792,6 +16969,7 @@ def _spawn_cli(turn_id: str, cmd: list[str], workdir: pathlib.Path, env: dict,
     stderr_file = stderr_path.open("w")
     proc = subprocess.Popen(cmd, cwd=str(workdir), stdout=subprocess.PIPE, stderr=stderr_file,
                             text=True, env=env)
+    _watch_turn_memory(turn_id, getattr(proc, "pid", 0))
     return proc, stderr_file
 
 
@@ -16807,9 +16985,11 @@ def _acp_spawn_for(turn_id: str):
             _log(f"turn {turn_id[:8]}: {exc}; running the adapter as the daemon's child")
             _update_turn_state(turn_id, adoptable=False)
             _TURN_ENV.relay_turn = ""
-            return subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.PIPE,
+            proc = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                     encoding="utf-8", errors="replace", bufsize=1)
+            _watch_turn_memory(turn_id, getattr(proc, "pid", 0))
+            return proc
     return spawn
 
 
@@ -17338,6 +17518,8 @@ def _adopt_turn(runner_id: str, turn_id: str, state: dict) -> None:
         try:
             proc = RelayProc.attach(attempt)
             exited = proc.poll() is not None
+            if not exited:
+                _watch_turn_memory(turn_id, proc.host_pid, state.get("memory"))
             _lifecycle(turn_id, "adopted", pid=proc.pid, agent=slug, executor=executor,
                        session=state.get("cli_session_id"), attempt=attempt.name, exited=exited)
             lease_stop = _start_lease_renewal(runner_id, turn_id)
@@ -18309,8 +18491,10 @@ def run_over_rest(runner_id: str) -> None:
         _job_cap_tick()
         _drain_inbox(runner_id)
         wait = SYNC_REST_HEARTBEAT_SECONDS if sync_in_use() else POLL_SECONDS
-        if not claim_gate()[0]:
-            time.sleep(wait)
+        claiming, reason, _ = claim_gate()
+        if not claiming:
+            if not _claim_rider(runner_id, reason):
+                time.sleep(wait)
             continue
         paused = backed_off_slugs()
         status, turn = _api("POST", f"/runners/{runner_id}/claim"
@@ -18477,10 +18661,12 @@ def _claim_and_run_once(ws, runner_id: str) -> bool:
     is not safe across threads, the same constraint `_start_lease_renewal`
     observes.
     """
-    if not claim_gate()[0]:
+    claiming, reason, _ = claim_gate()
+    if not claiming:
         # The poll tick retries; the queued turn waits, nothing is lost. The
-        # heartbeat's `claim` check says which limit held it.
-        return False
+        # heartbeat's `claim` check says which limit held it. A message for a turn
+        # already running here does not wait.
+        return _claim_rider(runner_id, reason)
     paused = backed_off_slugs()
     res = _ws_request(ws, {"action": "claim", **({"paused": paused} if paused else {})}, "claim.result")
     turn = res.get("turn") if res else None

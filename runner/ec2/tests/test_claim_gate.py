@@ -91,7 +91,7 @@ def test_both_claim_loops_ask_the_one_gate(box, monkeypatch):
     assert sent == []
     import inspect
     src = inspect.getsource(box)
-    assert src.count("if not claim_gate()[0]:") == 2
+    assert src.count("claiming, reason, _ = claim_gate()") == 2
 
 
 def test_a_full_disk_stops_claims_and_names_free_against_the_floor(box, monkeypatch):

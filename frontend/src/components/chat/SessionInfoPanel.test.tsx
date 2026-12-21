@@ -11,7 +11,7 @@ vi.mock('@/api/chat', () => ({
   getTurnContext: (...a: unknown[]) => getTurnContext(...a),
 }))
 
-const { SessionInfoPanel, credentialText, originText, githubIdentityText, loadedPluginsText } = await import('./SessionInfoPanel')
+const { SessionInfoPanel, credentialText, originText, githubIdentityText, loadedPluginsText, memoryUseText } = await import('./SessionInfoPanel')
 
 const TURN = {
   id: 't-1',
@@ -177,6 +177,17 @@ describe('loadedPluginsText', () => {
   it('reads "not recorded" when the runner sent none, never a guess', () => {
     expect(loadedPluginsText({})).toBe('not recorded')
     expect(loadedPluginsText(undefined)).toBe('not recorded')
+  })
+})
+
+describe('memoryUseText', () => {
+  it('says the peak, the average and what held it', () => {
+    expect(memoryUseText({ peak_mb: 3738, average_mb: 950, top: [{ name: 'python3', mb: 2700 }, { name: 'claude', mb: 280 }] }))
+      .toBe('3.7 GB at its peak, 950 MB on average\nAt the peak: python3 2.6 GB, claude 280 MB')
+  })
+  it('reads "not recorded" for a run that was not measured', () => {
+    expect(memoryUseText({})).toBe('not recorded')
+    expect(memoryUseText(undefined)).toBe('not recorded')
   })
 })
 

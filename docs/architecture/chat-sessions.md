@@ -47,6 +47,8 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   sends it through the ACP adapter's steering request (`cloud_runner.deliver_rider`;
   `midturn` only on an ACP box whose adapter advertises steering). One it cannot
   deliver is finished `failed` with no session, which queues it again behind the turn.
+  A cloud box at its own limit (turns, memory, disk) still takes one: it asks
+  `claim-riders`, which offers nothing else, since a rider starts no process.
 - **Context meter.** The window size is inferred, not reported: the transcript's model
   id never carries `[1m]`, so the bound runner's model setting
   (`SessionOut.runner_model`) decides, with a reading past 200k proving 1M
