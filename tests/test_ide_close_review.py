@@ -1,4 +1,4 @@
-"""/ide close review, through canopy's own MCP as a host-grant visitor.
+"""The close review (/ide and /supervisor), through canopy's own MCP as a host-grant visitor.
 
 The same
 in-process round trip `test_self_host.py` drives — the widget mints on /ide,
@@ -105,6 +105,32 @@ def test_close_closes_what_the_visitor_may_and_reports_the_rest(granted):
     hidden.refresh_from_db()
     assert done.status == Session.ARCHIVED
     assert hidden.status != Session.ARCHIVED
+
+
+def test_the_supervisor_page_reads_its_lists_as_the_visitor_and_proposes_closes(world, gateway_to_self):  # noqa: F811
+    """/supervisor's grant: the page's own lists read as the person looking at it,
+    the same close review as /ide, and no tool that decides anything."""
+    inner, _app = gateway_to_self
+    r = _mint(world["visitor"], "supervisor")
+    assert r.status_code == 200 and r.json()["host_grant"] is True, r.content
+    grant = HostGrant.objects.get(app=world["app"])
+    assert set(grant.scope.split()) == {"sessions:close", "supervisor:read"}
+    g = {**world, "inner": inner, "ctx": _ctx(decrypt_secret(grant.access_token_enc))}
+    world["mine"].waiting_on_user = world["visitor"]
+    world["mine"].save()
+
+    listed = _in_lifespan(inner, lambda: host_gateway.list_tools(g["ctx"]))
+    assert {t["name"] for t in listed} == {"propose_session_closes", "list_my_tasks", "list_alerts"}
+    tasks = _call(g, "list_my_tasks", {"waiting": "me"})
+    assert tasks["is_error"] is False, tasks
+    assert "review: visible to gillian" in str(tasks) and "NOT visible" not in str(tasks)
+    assert _call(g, "list_alerts", {})["is_error"] is False
+    # Deciding is not in the grant: the call is refused and the ask stays open.
+    refused = _call(g, "act_on_task_by_key", {"key": world["mine"].key, "action": "decline"})
+    assert refused["is_error"] is True, refused
+    status = world["mine"].status
+    world["mine"].refresh_from_db()
+    assert world["mine"].status == status and world["mine"].ask_closed_at is None
 
 
 def test_close_refuses_every_credential_but_a_persons_grant(world):  # noqa: F811

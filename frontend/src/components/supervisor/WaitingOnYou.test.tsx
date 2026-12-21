@@ -94,6 +94,16 @@ describe('WaitingOnYou', () => {
     expect(onChanged).toHaveBeenCalledTimes(1)
   })
 
+  it('tells the agent panel which tasks are on screen, in the order shown', async () => {
+    const { currentPageState } = await import('@/widget/pageState')
+    const parked = task({ key: 'CON-1', ask_kind: '', ask_open: false })
+    const review = task({ key: 'CON-2', ask_kind: 'review', ask_open: true })
+    show(<WaitingOnYou tasks={[parked, review]} canEdit={() => false} onChanged={() => {}} />)
+    expect(currentPageState()).toMatchObject({
+      backing_tool: 'list_my_tasks', visible_ids: ['CON-2', 'CON-1'], filters: { waiting: 'me' },
+    })
+  })
+
   it('loads your waiting-on-me inbox across every workspace', async () => {
     listMyTasks.mockResolvedValue([])
     await loadWaitingOnYou()

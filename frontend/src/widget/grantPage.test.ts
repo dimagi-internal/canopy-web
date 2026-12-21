@@ -12,6 +12,7 @@ describe('which page the widget names when it mints', () => {
     expect(grantPageFor('/w/connect/agents/ace/tasks')).toBe('agent.tasks')
     expect(grantPageFor('/w/connect/agents/ace/skills/history')).toBe('agent.skill_history')
     expect(grantPageFor('/ide')).toBe('ide')
+    expect(grantPageFor('/supervisor')).toBe('supervisor')
     expect(grantPageFor('/ide/0b6f5a1e-2c3d-4e5f-8a9b-0c1d2e3f4a5b')).toBe('ide')
   })
 
@@ -19,7 +20,7 @@ describe('which page the widget names when it mints', () => {
     for (const path of ['/', '/w/connect', '/w/connect/agents/ace/work', '/w/connect/agents/ace/inbox', '/w/connect/agents/ace/skills',
       '/w/connect/settings/members', '/w/connect/agents/ace/tasks/extra', '/w/connect/sessions/123',
       // The retired Insights feed: no longer a grant page.
-      '/insights', '/ide/a/b', '/ideas']) {
+      '/insights', '/ide/a/b', '/ideas', '/supervisor/x']) {
       expect(grantPageFor(path)).toBe('')
     }
   })

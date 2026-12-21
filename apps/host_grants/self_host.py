@@ -94,14 +94,17 @@ log = logging.getLogger(__name__)
 SCOPE_TOOLS: dict[str, tuple[str, ...]] = {
     "tasks:read": ("list_fleet_tasks",),
     "skills:read": ("skill_history", "skill_revision_diff"),
-    # /ide close review. The one
+    # /supervisor's Waiting on you and alerts: the person's own lists, across every
+    # workspace they are in. Reads only; deciding a task or an alert stays theirs.
+    "supervisor:read": ("list_my_tasks", "list_alerts"),
+    # The close review (/ide, /supervisor). The one
     # write, `close_proposed_sessions`, is app-only: the agent proposes, and only
     # the review View's button — the person's click — closes.
     "sessions:close": ("propose_session_closes", "close_proposed_sessions"),
 }
 
 #: The scopes that may write, each one decided on purpose. `sessions:close`:
-#: the panel on /ide may close sessions the person confirms in the review View.
+#: the panel on /ide and /supervisor may close sessions the person confirms in the review View.
 WRITABLE_SCOPES: frozenset[str] = frozenset({"sessions:close"})
 
 #: Page key → the scopes a visitor on that page grants. Keys are what the
@@ -113,6 +116,8 @@ PAGE_SCOPES: dict[str, tuple[str, ...]] = {
     "agent.tasks": ("tasks:read",),               # /w/:ws/agents/:slug/tasks — list_fleet_tasks
     "agent.skill_history": ("skills:read",),      # /w/:ws/agents/:slug/skills/history — skill_history
     "ide": ("sessions:close",),                   # /ide, /ide/:id — page_reviewCloseCandidates
+    # /supervisor — the feed (page_reviewCloseCandidates), Waiting on you, the Runners screen's alerts
+    "supervisor": ("sessions:close", "supervisor:read"),
 }
 
 #: The SDK's key-mode registry over the two maps above. Built at import, so a

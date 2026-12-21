@@ -6,6 +6,8 @@ import { TaskTable } from '@/components/work/TaskTable'
 import { useDirectory } from '@/components/work/useDirectory'
 import { usePeek } from '@/components/work/usePeek'
 import { useActiveWorkspace } from '@/workspace/WorkspaceProvider'
+import { describeSelection } from '@/widget/pageState'
+import { usePageState } from '@/widget/usePageState'
 import { TASK_RESOURCE, useResource } from '@/widget/useResource'
 
 // The fleet's "Waiting on you" — every task across the agents you can see with an
@@ -47,6 +49,19 @@ export function WaitingOnYou({
 }): JSX.Element {
   // Any task moving anywhere may add to or settle this queue.
   useResource(TASK_RESOURCE, onChanged)
+  // The agent panel is told which tasks these are, in the order shown.
+  const ranked = [...tasks].sort((a, b) => rank(a) - rank(b))
+  const keys = ranked.map((t) => t.key)
+  usePageState(
+    () =>
+      describeSelection({
+        backingTool: 'list_my_tasks',
+        resource: TASK_RESOURCE,
+        ids: keys,
+        filters: { waiting: 'me' },
+      }),
+    [keys.join(',')],
+  )
   const active = useActiveWorkspace() ?? ''
   const directory = useDirectory(active)
   const { open } = usePeek()
@@ -66,7 +81,6 @@ export function WaitingOnYou({
     )
   }
 
-  const ranked = [...tasks].sort((a, b) => rank(a) - rank(b))
   const onPatch = (key: string, body: TaskPatch) => {
     setError(null)
     updateTask(key, body)
