@@ -582,6 +582,13 @@ class TurnAbortIn(Schema):
     tool: str = ""  # the tool that failed, e.g. mcp__plugin_ace_ace-gdrive__resolve_opp_path
 
 
+class TurnCappedIn(Schema):
+    """A turn its runner finished whose session the usage cap answered before the agent
+    did anything (`services.requeue_capped_session`)."""
+    attempt: str  # the runner's id for the cap, so a re-sent report queues it once
+    note: str = ""
+
+
 class TurnFinishIn(Schema):
     status: str  # done|failed|cancelled — a runner's own cancel_turn interrupt
     # finishes the turn cancelled (see the CDP-interrupt cancel flow); done and

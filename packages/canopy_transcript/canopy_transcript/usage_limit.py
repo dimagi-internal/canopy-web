@@ -161,6 +161,33 @@ def limit_at_transcript_end(path) -> tuple[str, str] | None:
     return None
 
 
+def capped_before_any_reply(path) -> bool:
+    """Did the usage cap answer this conversation before the agent did anything?
+
+    True when every assistant record in the transcript is Claude Code's cap notice:
+    no reply, no tool call. That is what makes running the same message again on
+    another runner repeat no work. Unreadable or empty reads False."""
+    import json  # noqa: PLC0415
+
+    seen_cap = False
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(record, dict) or record.get("type") != "assistant" \
+                        or record.get("isSidechain"):
+                    continue
+                if limit_in_record(record) is None:
+                    return False
+                seen_cap = True
+    except OSError:
+        return False
+    return seen_cap
+
+
 def _record_text(record: dict) -> str:
     content = (record.get("message") or {}).get("content")
     if isinstance(content, str):

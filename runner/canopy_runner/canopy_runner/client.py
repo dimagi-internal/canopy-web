@@ -721,6 +721,11 @@ class Client:
         already reads DONE, as every laptop turn does once its session exists."""
         self._call("POST", f"/turns/{turn_id}/abort", {"reason": reason, "tool": tool})
 
+    def requeue_capped_turn(self, turn_id: str, *, attempt: str, note: str = "") -> None:
+        """Queue again a turn this box finished whose session the usage cap answered
+        before the agent did anything (`hooks.report_capped_session`)."""
+        self._call("POST", f"/turns/{turn_id}/capped", {"attempt": attempt, "note": note})
+
     def get_turn(self, turn_id: str) -> dict:
         _, payload = self._call("GET", f"/turns/{turn_id}")
         return payload or {}
