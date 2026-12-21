@@ -26,7 +26,9 @@ export function DelayedMark({ id, workspace, delayed, testPrefix = 'ide-delayed'
   return (
     <span
       className={clsx(
-        'shrink-0 truncate text-[11px] font-normal italic text-muted-foreground',
+        // Shrinks and truncates: on an untitled row it is the widest thing there, and
+        // `shrink-0` ran it over the runner chip beside it.
+        'min-w-0 truncate text-[11px] font-normal italic text-muted-foreground',
         className,
         to && 'cursor-pointer underline decoration-dotted underline-offset-2 hover:text-primary',
       )}

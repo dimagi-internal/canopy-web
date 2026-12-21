@@ -117,6 +117,19 @@ def test_each_fault_is_working_with_a_delayed_marker(facts, kind, why):
     assert (held["handled_by"], held["investigation_id"]) == ("Ada", 42)
 
 
+@pytest.mark.parametrize("status", [Runner.PAUSED, Runner.DISCONNECTED])
+@pytest.mark.parametrize("facts", [
+    {"engine_running": True, "last_activity_at": AGO(minutes=45)},
+    {"person_spoke_last": True},
+])
+def test_a_stall_or_unpicked_message_on_a_parked_box_waits_for_the_box(facts, status):
+    """A laptop that parked itself at a usage cap (or went offline) is not a fault canopy
+    is "on": nothing would show the person why, and the row's page offers nothing. It
+    reads as the box's, and so folds into its owner's one per-runner notice."""
+    v = verdict(**facts, runner_status=status, runner_name="jj-mbp-cdp")
+    assert (v["move"], v["why"], v["delayed"]) == ("working", "waiting for jj-mbp-cdp", None)
+
+
 @pytest.mark.parametrize("facts", [
     {"in_flight": True}, {"agent_spoke_last": True}, {"waiting_on_you": True}, {"prompt_blocked": True},
     {"runner_status": Runner.PAUSED, "turn_open": True}, {"archived": True},
