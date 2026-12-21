@@ -14,6 +14,7 @@ from __future__ import annotations
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.http import HttpRequest
+from django.utils import timezone
 from ninja import Router, Status
 
 from apps.api.auth import session_auth
@@ -290,8 +291,6 @@ def revoke_product_key(request: HttpRequest, slug: str, key_id: int) -> dict:
     if key is None:
         raise ProblemError(404, "No such key", type_=TYPE_NOT_FOUND)
     if key.revoked_at is None:
-        from django.utils import timezone  # noqa: PLC0415
-
         key.revoked_at = timezone.now()
         key.save(update_fields=["revoked_at"])
     return _key_out(key, _names([key.created_by_id]))

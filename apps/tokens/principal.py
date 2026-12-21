@@ -83,7 +83,7 @@ def resolve_bearer(raw: str, *, accept=ALL_KINDS, client: str | None = None) -> 
         return Principal(HCP_OAUTH, tok, auth_method=HCP_OAUTH,
                          credential=credential(HCP_OAUTH, tok.pk, tok.client.name))
 
-    from apps.products.models import ProductKey
+    from apps.products.models import ProductKey  # noqa: PLC0415 — the kinds' models load lazily here, like ContactToken's below (tokens is imported at app load)
 
     if raw.startswith(ProductKey.PREFIX):
         if PRODUCT_KEY not in accept:
