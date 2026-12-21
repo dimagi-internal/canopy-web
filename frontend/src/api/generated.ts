@@ -60236,6 +60236,11 @@ export interface components {
             /** Runner Status */
             readonly runner_status?: string | null;
             /**
+             * Held Why
+             * @default
+             */
+            readonly held_why: string;
+            /**
              * Runner Signed Out
              * @default false
              */
@@ -62127,6 +62132,11 @@ export interface components {
             readonly runner_online?: boolean | null;
             /** Runner Status */
             readonly runner_status?: string | null;
+            /**
+             * Held Why
+             * @default
+             */
+            readonly held_why: string;
             /**
              * Runner Signed Out
              * @default false

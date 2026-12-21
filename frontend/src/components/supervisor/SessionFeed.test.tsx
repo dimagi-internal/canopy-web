@@ -307,6 +307,29 @@ describe('SessionFeed', () => {
     expect(line.textContent).not.toContain('Resume it')
   })
 
+  it('for a laptop at its usage cap, names only what could not move, and why', async () => {
+    // What the pause held up moved (apps/canopy_sessions/cap_pause.py): what is left
+    // parked here stayed, with the server's reason, or is moving right now.
+    listSessions.mockResolvedValue([
+      s('k1', { runner_online: false, runner_status: 'paused', runner_name: 'jj-mbp-cdp', feed_status: 'parked',
+        held_why: 'a sensitive conversation is never moved off its machine for a usage cap' }),
+      s('k2', { runner_online: false, runner_status: 'paused', runner_name: 'jj-mbp-cdp', feed_status: 'parked' }),
+    ])
+    renderWithRouter(
+      <SessionFeed
+        agents={[{ slug: 'hal', name: 'Hal' } as never]}
+        runners={[{ id: 'r-l', name: 'jj-mbp-cdp', workspace: 'dimagi', kind: 'emdash',
+          paused_note: 'Claude usage cap — resumes 2026-12-21T23:00Z', unpause_at: '2026-12-21T23:00:00Z' }]}
+      />,
+    )
+    const line = await screen.findByTestId('feed-parked-jj-mbp-cdp')
+    expect(line.textContent).toContain('jj-mbp-cdp hit its Claude usage cap')
+    expect(line.textContent).toContain('1 session could not move off it: a sensitive conversation is never moved')
+    expect(line.textContent).toContain('1 session is moving to another runner now')
+    expect(line.textContent).not.toContain('wait on it')
+    expect(line.textContent).not.toContain('Resume it')
+  })
+
   it('says a paused runner is paused, and still names an unknown one', async () => {
     listSessions.mockResolvedValue([
       s('p', { runner_online: false, runner_status: 'paused', runner_name: 'jj-mbp-cdp', feed_status: 'parked', waiting_on_you: true }),

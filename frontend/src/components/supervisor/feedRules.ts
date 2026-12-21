@@ -115,6 +115,27 @@ export type ParkedGroup = {
   queued: number
   /** Why the runner cannot take turns, in its own words ('' when it said nothing). */
   note: string
+  /**
+   * A laptop parked at its Claude usage cap moves off it what the pause holds up
+   * (`apps/canopy_sessions/cap_pause.py`); these are the reasons the rest stayed, each
+   * with how many sessions it holds (`SessionOut.held_why`). Empty otherwise.
+   */
+  stayed: { why: string; count: number }[]
+}
+
+/** The prefix a laptop's own usage-cap pause note starts with (`runners.LAPTOP_CAP_PAUSE_PREFIX`). */
+export const CAP_PAUSE_PREFIX = 'Claude usage cap'
+
+/** A laptop that paused itself at its Claude usage cap: not a cloud box, a pause that lifts by itself, the cap's note. */
+export function isCapPause(runner: ParkedRunnerInfo | null | undefined): boolean {
+  return !!runner && runner.kind !== 'cloud' && !!runner.unpause_at
+    && (runner.paused_note ?? '').startsWith(CAP_PAUSE_PREFIX)
+}
+
+/** Why a parked session on a capped laptop did not move: the server's reason, or the dialog it waits on. */
+function stayedWhy(s: { held_why?: string | null; waiting_on_you?: boolean | null }, runnerName: string): string {
+  if (s.held_why) return s.held_why
+  return s.waiting_on_you ? `it is waiting for an answer in a dialog on ${runnerName || 'the laptop'}` : ''
 }
 
 /**
@@ -133,7 +154,8 @@ export type ParkedGroup = {
  * lands) — says what to go and fix.
  */
 export function parkedByRunner(
-  sessions: readonly Pick<ChatSession, 'feed_status' | 'runner_name' | 'runner_status' | 'waiting_on_you'>[],
+  sessions: readonly (Pick<ChatSession, 'feed_status' | 'runner_name' | 'runner_status' | 'waiting_on_you'>
+    & { held_why?: string | null })[],
   runners: readonly ParkedRunnerInfo[] | null | undefined,
 ): ParkedGroup[] {
   const fleet = new Map((runners ?? []).map((r) => [r.name, r] as const))
@@ -146,6 +168,7 @@ export function parkedByRunner(
       hit.count += 1
       if (s.waiting_on_you) hit.waiting += 1
       else hit.queued += 1
+      addStayed(hit, s)
       continue
     }
     const reason: ParkedGroup['reason'] = s.runner_status === 'paused' ? 'paused' : 'offline'
@@ -153,10 +176,21 @@ export function parkedByRunner(
     const note = runner
       ? (reason === 'paused' ? runner.paused_note : '') || runner.status_note || runner.ready_note || ''
       : ''
-    by.set(name, {
+    const group: ParkedGroup = {
       runnerName: name, runner, reason, count: 1,
-      waiting: s.waiting_on_you ? 1 : 0, queued: s.waiting_on_you ? 0 : 1, note: note.trim(),
-    })
+      waiting: s.waiting_on_you ? 1 : 0, queued: s.waiting_on_you ? 0 : 1, note: note.trim(), stayed: [],
+    }
+    addStayed(group, s)
+    by.set(name, group)
   }
   return [...by.values()].sort((a, b) => b.count - a.count)
+}
+
+function addStayed(group: ParkedGroup, s: { held_why?: string | null; waiting_on_you?: boolean | null }): void {
+  if (group.reason !== 'paused' || !isCapPause(group.runner)) return
+  const why = stayedWhy(s, group.runnerName)
+  if (!why) return
+  const hit = group.stayed.find((x) => x.why === why)
+  if (hit) hit.count += 1
+  else group.stayed.push({ why, count: 1 })
 }

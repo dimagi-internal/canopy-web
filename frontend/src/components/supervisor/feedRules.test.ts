@@ -75,6 +75,24 @@ describe('parkedByRunner', () => {
     expect(groups).toEqual([])
   })
 
+  it('collects why sessions stayed on a laptop at its usage cap, and only there', () => {
+    const capped = [{ id: 'r3', name: 'lap', kind: 'emdash', paused_note: 'Claude usage cap — resumes soon',
+      unpause_at: '2026-12-21T23:00:00Z' }]
+    const rows = [
+      s('a', { feed_status: 'parked', runner_name: 'lap', runner_status: 'paused', held_why: 'pinned' }),
+      s('b', { feed_status: 'parked', runner_name: 'lap', runner_status: 'paused', held_why: 'pinned' }),
+      s('c', { feed_status: 'parked', runner_name: 'lap', runner_status: 'paused', waiting_on_you: true }),
+      s('d', { feed_status: 'parked', runner_name: 'lap', runner_status: 'paused' }),
+    ]
+    expect(parkedByRunner(rows, capped)[0].stayed).toEqual([
+      { why: 'pinned', count: 2 },
+      { why: 'it is waiting for an answer in a dialog on lap', count: 1 },
+    ])
+    // A person's pause (no unpause_at) and a cloud box at its cap collect nothing.
+    expect(parkedByRunner(rows, [{ ...capped[0], unpause_at: null }])[0].stayed).toEqual([])
+    expect(parkedByRunner(rows, [{ ...capped[0], kind: 'cloud' }])[0].stayed).toEqual([])
+  })
+
   it('reads the pause note for a paused runner, and survives a runner the fleet does not list', () => {
     const groups = parkedByRunner(
       [

@@ -2,7 +2,7 @@ import type { JSX } from 'react'
 import { Link } from 'react-router-dom'
 import { fmtDateTime } from '@/lib/format'
 import { runnerHref } from '@/lib/scopedLinks'
-import type { ParkedGroup } from './feedRules'
+import { isCapPause, type ParkedGroup } from './feedRules'
 
 /**
  * One notice per runner of YOURS that is paused or offline with sessions waiting on it
@@ -22,6 +22,10 @@ import type { ParkedGroup } from './feedRules'
  * A pause with an end (`unpause_at`) is the box's own, not a person's: a Claude usage
  * cap, say. "Resume it" was the wrong advice there (it would hit the cap again), so it
  * says when the pause lifts and that nothing is asked of you.
+ *
+ * A laptop parked at its own usage cap moves off it what the pause holds up
+ * (`apps/canopy_sessions/cap_pause.py`), so its line names only what could NOT move,
+ * each with the reason (`ParkedGroup.stayed`), and counts the rest as moving now.
  */
 export function pausedAdvice(runner: ParkedGroup['runner']): string {
   if (!runner?.unpause_at) return ''
@@ -38,6 +42,22 @@ export function offlineAdvice(runner: ParkedGroup['runner']): string {
   return ''
 }
 
+/** The line for a laptop parked at its usage cap: what stayed and why, what is moving now. */
+export function capPauseLine(g: ParkedGroup): string {
+  const stayed = g.stayed.reduce((n, x) => n + x.count, 0)
+  const moving = Math.max(0, g.count - stayed)
+  const plural = (n: number) => `${n} session${n === 1 ? '' : 's'}`
+  const parts: string[] = []
+  if (stayed) {
+    const why = g.stayed.map((x) => (g.stayed.length > 1 ? `${x.why} (${x.count})` : x.why)).join('; ')
+    parts.push(`${plural(stayed)} could not move off it: ${why}.`)
+  }
+  if (moving) parts.push(`${plural(moving)} ${moving === 1 ? 'is' : 'are'} moving to another runner now.`)
+  const when = g.runner?.unpause_at ? ` at ${fmtDateTime(g.runner.unpause_at)}` : ''
+  parts.push(`It resumes by itself${when}${stayed ? ', and what stayed carries on there' : ''}. Nothing for you to do.`)
+  return parts.join(' ')
+}
+
 export function RunnerNotice({ groups, testId = 'feed-parked' }: { groups: ParkedGroup[]; testId?: string }): JSX.Element {
   return (
     <div
@@ -49,6 +69,16 @@ export function RunnerNotice({ groups, testId = 'feed-parked' }: { groups: Parke
         const name = g.runnerName || 'Your runner'
         const state = g.reason === 'paused' ? 'is paused' : 'is offline'
         const href = g.runner ? runnerHref(g.runner) : '/supervisor?tab=runners'
+        if (g.reason === 'paused' && isCapPause(g.runner)) {
+          return (
+            <p key={g.runnerName} data-testid={`${testId}-${g.runnerName || 'unknown'}`}>
+              <strong className="text-foreground">{name}</strong> hit its Claude usage cap. {capPauseLine(g)}{' '}
+              <Link to={href} className="font-medium text-foreground underline underline-offset-2">
+                See the runner →
+              </Link>
+            </p>
+          )
+        }
         return (
           <p key={g.runnerName} data-testid={`${testId}-${g.runnerName || 'unknown'}`}>
             <strong className="text-foreground">{name}</strong> {state} — {g.count} session{g.count === 1 ? '' : 's'}{' '}

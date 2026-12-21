@@ -685,6 +685,10 @@ class SessionOut(Schema):
     # cannot tell a box a human PARKED from one that fell over — and those want
     # opposite things from the reader (unpause it vs go find out what broke).
     runner_status: str | None = None
+    # The bound runner is a laptop parked at its Claude usage cap and this session
+    # could not move off it (`cap_pause.held_why`): why, for the runner banner. ""
+    # otherwise — a session that moved is no longer bound there.
+    held_why: str = ""
     # The bound runner is online but says Claude is not signed in on it
     # (`Runner.signed_out`): it takes no turns, and `runner_online` alone reads
     # it as fine.

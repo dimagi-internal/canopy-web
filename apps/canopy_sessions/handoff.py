@@ -394,8 +394,12 @@ def move_notice(h: SessionHandoff) -> str:
 
     source, target = h.source_runner, h.target_runner
     same = bool(source and target and source.fleet_id and source.fleet_id == target.fleet_id)
+    from .cap_pause import is_cap_pause  # noqa: PLC0415 — cap_pause reaches transfer_requests -> this
+
     why = (" while the old one is replaced"
-           if same and RunnerLeave.objects.filter(runner=source).exists() else "")
+           if same and RunnerLeave.objects.filter(runner=source).exists() else
+           f" because {source.name} hit its Claude usage cap" if source is not None and is_cap_pause(source)
+           else "")
     if h.capture_status == SessionHandoff.CAPTURED:
         work = "Your work came with it."
     elif h.capture_status == SessionHandoff.NOTHING or (

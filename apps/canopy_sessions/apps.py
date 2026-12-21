@@ -26,6 +26,9 @@ class CanopySessionsConfig(AppConfig):
         # A leaving runner's sessions move once no turn drives them (`runner_leave`);
         # the backstop for a turn whose end its box reported late.
         ticks.register("canopy_sessions.runner_leave", _drain_leaving_runners, 30)
+        # A laptop parked at its Claude usage cap: what it holds up moves (`cap_pause`);
+        # the backstop for a turn still running when the pause began.
+        ticks.register("canopy_sessions.cap_pause", _move_off_capped_laptops, 60)
         # A private conversation's page no turn ever ends for is forgotten after a while.
         ticks.register("canopy_sessions.forget_idle_sensitive_pages", _forget_idle_sensitive_pages, 60)
         # A private conversation's file is held for its agent no longer than its turn's words.
@@ -63,6 +66,12 @@ def _settle_handoffs() -> None:
 
 def _drain_leaving_runners() -> None:
     from .runner_leave import tick  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    tick()
+
+
+def _move_off_capped_laptops() -> None:
+    from .cap_pause import tick  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     tick()
 
