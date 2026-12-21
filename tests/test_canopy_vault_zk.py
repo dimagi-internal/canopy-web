@@ -479,8 +479,8 @@ def test_a_write_once_there_is_a_key_is_zk1_from_a_holder_never_plaintext(fleet)
 
 
 def _plant_sealed(f, name: str, plaintext: str) -> str:
-    """A value locked to its readers of the moment at kv > 0, as canopy-web stored what it minted
-    before #3540: what the conversion on `/settings/vault-grants` re-locks under the key."""
+    """A value locked to its readers of the moment at kv > 0, as canopy-web once stored what it
+    minted: what the conversion on `/settings/vault-grants` re-locks under the key."""
     agent = _agent(f)
     value = zk_seal.seal_for_agent(agent, name, plaintext)
     AgentCredential.objects.update_or_create(agent=agent, name=name, defaults={"value_zk": value, "kv": agent.zk_kv})

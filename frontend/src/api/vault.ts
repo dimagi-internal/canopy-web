@@ -390,7 +390,7 @@ export type MyLockedValuesOut = Schemas['MyLockedValuesOut']
  *  were made (`zks1`/`zks3`), not under its key: names only, by who can open each. */
 export async function getMyLockedValues(): Promise<MyLockedValuesOut[]> {
   return need<Schemas['MyLockedValuesListOut']>(await apiV2.GET('/api/vault-grants/locked'),
-    'Could not load the values still locked').vaults
+    'Could not load the values still locked').vaults.slice()
 }
 
 // ---- an agent's request to change its own vault ----

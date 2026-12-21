@@ -512,12 +512,13 @@ def test_after_a_drop_canopy_webs_own_seals_leave_the_dropped_holder_out_too(v):
     # machine the campaign dropped: the floor holds for every new write, not only for copies.
     sealed = zk_seal.seal_for_agent(v.agent, "gog-token", "x")
     assert {kind for kind, _target, _alg in zk_seal.sealed_entries(sealed)} == {"member"}
-    # …and a client sealing to it on P-256 is refused.
+    # …and a client sealing to it on P-256 (a secret request's answer) is refused.
     dk = RunnerDeviceKey.objects.get(pk=v.device.pk)
     p256 = zk_seal.seal_to("x", agent_id=_aid(v), name="n", kv=2,
                            recipients=[("device", dk.ecdh_jkt, dk.ecdh_public_jwk)])
     with pytest.raises(ZkError) as e:
-        zk.set_values(v.agent, kv=2, values=[SimpleNamespace(name="n", value_zk=p256, expect=None)], user=v.user)
+        zk.set_values(v.agent, kv=2, values=[SimpleNamespace(name="n", value_zk=p256, expect=None)], user=v.user,
+                      sealed=True)
     assert e.value.code == "crypto_alg_not_allowed"
 
 

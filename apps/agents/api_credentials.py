@@ -70,7 +70,7 @@ def set_agent_credentials(request: HttpRequest, slug: str, payload: AgentCredent
     `values` are `zk1:` ciphertext under the agent's vault key at `kv` (its current key
     version): the caller holds a copy of the key. Plaintext is taken only before the agent has
     a vault key (kv 0), sealed to its readers; once it has one it is 409
-    `zk_vault_key_required` (docs/architecture/vault.md § How a value enters a vault).
+    `zk_vault_key_required`.
 
     The response is the MASKED status. From a browser session this needs a
     fresh passkey step-up (403 `step_up_required` otherwise); a token write —

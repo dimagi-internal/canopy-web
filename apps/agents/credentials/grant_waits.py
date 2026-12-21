@@ -119,8 +119,7 @@ def _agent_admin(user, agents) -> dict:
 def my_locked(user, workspace_ids: set[str]) -> list[dict]:
     """Every agent vault with a key in `workspace_ids` that `user` manages and that still holds
     a value sealed to its readers of the moment (`zks1`/`zks3`) instead of `zk1` under the key:
-    made before canopy-web filed what it makes through the vault key (#3540), or a secret request
-    answered by someone with no copy. A machine approved since cannot open such a value.
+    one canopy-web stored sealed, or a secret request answered by someone with no copy. A machine approved since cannot open such a value.
 
     Per vault, by name: `yours` (sealed to `user`, so their browser can re-encrypt it under the
     key, if `can_convert`), `others` (sealed to other people, each of whom can), `machines_only`
@@ -156,7 +155,7 @@ def my_locked(user, workspace_ids: set[str]) -> list[dict]:
                     yours.append(name)
                 elif people:
                     others.append(name)
-                    who |= {ms[int(t)].user.email or "" for t in people if t.isdigit() and int(t) in ms}
+                    who |= {ms[int(t)].user.email or "" for t in people if t.isdecimal() and int(t) in ms}
                 else:
                     machines_only.append(name)
             reason = NO_COPY if user.pk not in holders_of[v.pk] else ("" if admin_of[agent.pk] else NOT_AGENT_ADMIN)
