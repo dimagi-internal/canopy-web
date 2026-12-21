@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_FILTERS,
+  NOTHING_SAID,
   NO_RUNNER,
   buildTree,
   childLinks,
   deleteConsequence,
   folderKey,
+  isNewSession,
   linkKind,
   matches,
   sessionMode,
@@ -99,6 +101,20 @@ describe('matches — states', () => {
     expect(matches(fresh, with_({ unseenOnly: true }))).toBe(true)
     expect(matches(seen, with_({ unseenOnly: true }))).toBe(false)
     expect(matches(seen, ALL)).toBe(true)
+  })
+
+  it('keeps a session you just started, nothing said yet, under its agent whatever the filters', () => {
+    const fresh = s({ started_by_you: true, agent_slug: 'hal', attention: { move: 'done', why: NOTHING_SAID } })
+    expect(isNewSession(fresh)).toBe(true)
+    expect(matches(fresh, { ...DEFAULT_FILTERS })).toBe(true)
+    expect(matches(fresh, with_({ unseenOnly: true, modes: { manual: false, auto: false, none: false } }))).toBe(true)
+    expect(buildTree([fresh], { ...DEFAULT_FILTERS })[0].key).toBe('hal')
+    // The filters you chose by name still apply to it.
+    expect(matches(fresh, with_({ hiddenSources: ['agent:hal'] }))).toBe(false)
+    expect(matches(fresh, with_({ query: 'zzz' }))).toBe(false)
+    // Somebody else's empty session, or one archived, is not yours to come back to.
+    expect(matches({ ...fresh, started_by_you: false }, { ...DEFAULT_FILTERS })).toBe(false)
+    expect(isNewSession({ ...fresh, status: 'archived' })).toBe(false)
   })
 
   it('counts each state in its folder', () => {

@@ -321,3 +321,14 @@ def test_the_handback_is_kept_on_the_turn_and_provenance_counts_what_the_person_
     assert provenance.of(s) == {
         "first_turn_mode": "auto", "started_on_its_own": True, "first_turn_completed_without_person": True,
         "person_turns_after": 2, "follow_ups_after_questions": 1, "scope_extensions": 1, "faults": 0}
+
+
+def test_the_ide_reads_the_same_nothing_said_why_the_verdict_gives():
+    """/ide keeps a session you just started (nothing said yet) in its tree by matching
+    this `why` (`isNewSession`, frontend/src/pages/ide/ideTree.ts). Renaming one side
+    alone would drop new sessions out of the tree again, silently."""
+    from pathlib import Path
+
+    ts = (Path(__file__).resolve().parents[1] / "frontend/src/pages/ide/ideTree.ts").read_text()
+    assert feed.move_of(Facts())["why"] == feed.NOTHING_SAID
+    assert f"export const NOTHING_SAID = '{feed.NOTHING_SAID}'" in ts

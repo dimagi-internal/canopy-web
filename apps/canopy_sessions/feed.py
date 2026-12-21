@@ -119,6 +119,9 @@ CANOPY = "canopy"
 WAITING_FOR = "waiting for "
 #: `why` of a session whose newest turn a person stopped.
 STOPPED_WHY = "stopped"
+#: `why` of a session nobody has said anything in yet. /ide keeps such a session of
+#: yours in its tree whatever the filters (`NOTHING_SAID`, frontend/src/pages/ide/ideTree.ts).
+NOTHING_SAID = "nothing said yet"
 #: `why` of the person's own unsent text blocking their message.
 PROMPT_HELD = "your message is held: send or clear the text in this session's prompt box"
 # What the agent said when it handed back (`Session.handback`).
@@ -239,7 +242,7 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
     if f.agent_spoke_last:
         return _verdict(YOURS, qualifier=qualifier_of(f))
     # 12.
-    return _verdict(DONE, "nothing said yet")
+    return _verdict(DONE, NOTHING_SAID)
 
 
 def unseen(f: Facts) -> bool:
