@@ -157,16 +157,32 @@ def hash_texts(path: pathlib.Path, rel: str):
             yield n, m.group(1)
 
 
+#: What every HISTORY match contains: a "20dd-" date, a "#<digit>", "PR <n>", a deleted spec's
+#: path, or one of the phrases. Cheap to search; HISTORY itself backtracks over every word.
+_MAY_HOLD_HISTORY = re.compile(
+    r"20\d\d-|#\d|\bprs? #?\d|docs/(?:superpowers|archive)|used to|formerly|previously|until now|no longer",
+    re.I)
+
+
+def _may_hit(files):
+    """Only the files whose raw text could hold a HISTORY match: a comment or docstring is
+    a span of the file, so a file with none cannot hold a hit. Tokenizing and parsing
+    every file was most of this guard's time; this skips nearly all of them."""
+    for p, rel in files:
+        if _MAY_HOLD_HISTORY.search(p.read_text(encoding="utf-8", errors="replace")):
+            yield p, rel
+
+
 def hits():
-    for p, rel in _files(PY_SUFFIXES):
+    for p, rel in _may_hit(_files(PY_SUFFIXES)):
         for ln, text in py_texts(p, rel):
             for m in HISTORY.finditer(text):
                 yield rel, ln, m.group(0), text.strip().splitlines()[0][:100]
-    for p, rel in _files(HASH_SUFFIXES, HASH_NAMES):
+    for p, rel in _may_hit(_files(HASH_SUFFIXES, HASH_NAMES)):
         for ln, text in hash_texts(p, rel):
             for m in HISTORY.finditer(text):
                 yield rel, ln, m.group(0), text.strip()[:100]
-    for p, rel in _files(TS_SUFFIXES):
+    for p, rel in _may_hit(_files(TS_SUFFIXES)):
         for ln, text in ts_texts(p, rel):
             for m in HISTORY.finditer(text):
                 yield rel, ln, m.group(0), text.strip().splitlines()[0][:100]
