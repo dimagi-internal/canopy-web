@@ -978,15 +978,39 @@ jobs:
           done
           exit 1
 
-      # Its own step, so the migrations (500+) are not counted against the
-      # suite's server start-up limit and their output is in the log. The
-      # backend script's own `migrate` is then a no-op.
+      # Replaying 500+ migrations took 5-6 min of every shard, every queue run. The
+      # migrated DB is built once per migration set by `E2E database cache` (on push to
+      # main, in this job's own environment) and restored here.
+      - name: Restore the migrated e2e DB
+        id: e2edb
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/e2edb.dump
+          key: e2e-db-v1-${{ hashFiles('apps/**/migrations/*.py', 'sdk/python/src/**/migrations/*.py', 'config/settings/*.py', 'uv.lock', 'pyproject.toml') }}
+
+      # Its own step, so the migrations are not counted against the suite's server
+      # start-up limit and their output is in the log. The backend script's own
+      # `migrate` is then a no-op. After a restore, `migrate` here applies nothing (or
+      # whatever the dump lacks); a dump that will not restore falls back to the replay.
       - name: Migrate the e2e database
         env:
           DATABASE_URL: postgres://e2e:e2e@127.0.0.1:5432/canopy_e2e
           SECRET_KEY: e2e-secret-key
           DEBUG: "True"
-        run: uv run python manage.py migrate --noinput
+          PGPASSWORD: e2e
+          HIT: ${{ steps.e2edb.outputs.cache-hit }}
+        run: |
+          pgc() { docker run --rm --network host -e PGPASSWORD -v /tmp:/tmp pgvector/pgvector:pg18 "$@"; }
+          if [ "$HIT" = "true" ]; then
+            if pgc pg_restore -h 127.0.0.1 -U e2e -d canopy_e2e --no-owner --exit-on-error /tmp/e2edb.dump; then
+              echo "::notice::Restored the migrated e2e DB (migrations unchanged since main built it)."
+            else
+              echo "::warning::The cached e2e DB dump failed to restore; replaying every migration instead."
+              psql -h 127.0.0.1 -U e2e -d postgres -c "DROP DATABASE canopy_e2e"
+              psql -h 127.0.0.1 -U e2e -d postgres -c "CREATE DATABASE canopy_e2e"
+            fi
+          fi
+          uv run python manage.py migrate --noinput
 
       - name: Run this shard's specs
         id: run
@@ -1020,6 +1044,66 @@ jobs:
             frontend/e2e-report/
             frontend/test-results/
           retention-days: 14
+
+  # Builds the migrated e2e DB that `Browser specs` restores, in that job's environment
+  # (same service, settings and env). On push to main only: a cache saved in a merge
+  # queue run is scoped to its queue branch, so no later run could read it. A migration
+  # set it already holds is a lookup and nothing else.
+  e2e-db-cache:
+    name: E2E database cache
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: e2e
+          POSTGRES_PASSWORD: e2e
+          POSTGRES_DB: canopy_e2e
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Look up the migrated e2e DB
+        id: e2edb
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/e2edb.dump
+          key: e2e-db-v1-${{ hashFiles('apps/**/migrations/*.py', 'sdk/python/src/**/migrations/*.py', 'config/settings/*.py', 'uv.lock', 'pyproject.toml') }}
+          lookup-only: true
+
+      - name: Install uv
+        if: steps.e2edb.outputs.cache-hit != 'true'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Build it (every migration)
+        if: steps.e2edb.outputs.cache-hit != 'true'
+        env:
+          DATABASE_URL: postgres://e2e:e2e@127.0.0.1:5432/canopy_e2e
+          SECRET_KEY: e2e-secret-key
+          DEBUG: "True"
+          PGPASSWORD: e2e
+        run: |
+          uv python install 3.13
+          uv sync --extra dev
+          for setting in "fsync = off" "synchronous_commit = off" "full_page_writes = off"; do
+            psql -h 127.0.0.1 -U e2e -d canopy_e2e -c "ALTER SYSTEM SET $setting"
+          done
+          psql -h 127.0.0.1 -U e2e -d canopy_e2e -c "SELECT pg_reload_conf()"
+          uv run python manage.py migrate --noinput
+          docker run --rm --network host -e PGPASSWORD -v /tmp:/tmp pgvector/pgvector:pg18 \
+            pg_dump -h 127.0.0.1 -U e2e -Fc -f /tmp/e2edb.dump canopy_e2e
+
+      - name: Save it
+        if: steps.e2edb.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/e2edb.dump
+          key: ${{ steps.e2edb.outputs.cache-primary-key }}
 
   # `Browser suite (chat)` is the name the ruleset requires; like `Backend tests` it is a
   # gate over the shards, so both must pass for the merge queue to merge.
