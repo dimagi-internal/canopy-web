@@ -686,8 +686,11 @@ def transfer_holding(turn: Turn) -> SessionHandoff | None:
 
 
 def delivers_midturn(runner: Runner | None) -> bool:
-    """This runner's code types a follow-up into a running turn (reported on its
-    heartbeat as `midturn`). The cloud runner does not, and keeps queueing."""
+    """This runner's code delivers a follow-up into a running turn (reported on its
+    heartbeat as `midturn`): the laptop runner types it into the live session, the
+    cloud runner steers it into the turn's ACP adapter (`cloud_runner.deliver_rider`,
+    on an ACP box whose adapter advertises steering). A box that does not report it
+    keeps queueing."""
     return runner is not None and bool(int(runner.capabilities.get("midturn") or 0))
 
 

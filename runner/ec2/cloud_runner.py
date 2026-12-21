@@ -868,6 +868,8 @@ def _heartbeat_body(active_turn_ids: list[str], **extra) -> dict:
         # This code keeps nothing of an `isolated` turn (a learning run's) for later turns
         # (`ISOLATED_TURN_ENV`); canopy-web hands such a turn only to a box that reports it.
         "isolated": ISOLATED_VERSION,
+        # Whether this box delivers a follow-up into a running turn (`deliver_rider`).
+        "midturn": midturn_version(),
         # A REST beat's reply is the slim one (`RunnerHeartbeatSlimOut`): this box
         # reads only `paused`, `paused_note`, `expected_canopy_version`,
         # `refresh_pending` and `cancel_turn_ids` off it (`_observe_beat`,
@@ -10798,6 +10800,116 @@ _ACP_LIVE_LOCK = threading.Lock()
 def _acp_register(turn_id: str, agent) -> None:
     with _ACP_LIVE_LOCK:
         _ACP_LIVE[turn_id] = agent
+    _note_acp_steering(agent)
+
+
+# ── A follow-up delivered INTO a running turn (a "rider") ──────────────────
+#
+# canopy-web hands a box a queued message for a conversation whose turn the box is
+# running now, claimed with `rides_turn_id` naming that turn (`routing_orders.may_ride`),
+# but only a box that reports `midturn` on its heartbeat. Without it, a message sent
+# to a busy session waited for the whole turn to end: a managing agent's "stop, the
+# plan changed" was read two hours late. This box delivers the rider through the
+# adapter's steering request (`AcpAgent.steer`): the model reads it at its next step,
+# and the running turn's reply waits for it to be answered, so that reply carries
+# both. canopy-web closes the rider with the turn it rode
+# (`turn_close.close_riders`). A rider that could not be delivered is finished
+# `failed` before anything reached the session; canopy-web then queues it again,
+# marked so it waits for the running turn to end (`MIDTURN_FAILED`): late, never lost.
+
+#: Reported on the heartbeat as `midturn` (`midturn_version`).
+MIDTURN_VERSION = 1
+#: How long the adapter gets to take a steer. It answers once the message is queued
+#: for the model, not when the model has read it.
+RIDER_STEER_TIMEOUT_SECONDS = 30
+#: Whether this box's adapter takes `steer`, as the last one that started said in its
+#: `initialize`. None until an adapter has started here.
+_ACP_STEERING: bool | None = None
+
+
+def _note_acp_steering(agent) -> None:
+    """Remember whether the adapter that just started advertises steering. An adapter
+    attached after a restart did not initialize here, so it says nothing."""
+    global _ACP_STEERING  # noqa: PLW0603 — one fact about this box, read by the heartbeat
+    if getattr(agent, "init_result", None):
+        _ACP_STEERING = bool(getattr(agent, "supports_steering", False))
+
+
+def midturn_version() -> int:
+    """`midturn` for the heartbeat: MIDTURN_VERSION when this box can deliver a rider,
+    else 0 and canopy-web never hands it one. Only turns on the ACP executor can take
+    one (`claude -p` reads no input once started), only with an adapter that said it
+    steers, and never on a sensitive-data box, whose every turn is confined (and a
+    confined turn never rides: `may_ride`)."""
+    ok = (_executor().name == AcpExecutor.name and not SENSITIVE_DATA_MODE
+          and _ACP_STEERING is True)
+    return MIDTURN_VERSION if ok else 0
+
+
+def _rider_prompt(turn: dict) -> str:
+    """What the model reads: the message, after one line naming who sent it. The
+    running turn's caller envelope is its own asker's, so the sender is said here."""
+    ini = turn.get("initiator") or {}
+    person = ini.get("user") or ini.get("contact") or {}
+    who = " ".join(x for x in (person.get("name") or "",
+                               f"<{person['email']}>" if person.get("email") else "") if x)
+    who = who or str(ini.get("agent") or "") or "someone in this conversation"
+    return (f"[canopy] A message from {who}, sent into this conversation while you were "
+            f"working. Take it into account now:\n\n{turn.get('prompt', '')}")
+
+
+def _rider_refusal(turn: dict, agent) -> str:
+    """Why `turn` cannot ride its running turn on this box, or ""."""
+    if agent is None:
+        return "its running turn is not running on this box's ACP executor"
+    if not hasattr(agent, "steer") or not getattr(agent, "session_id", ""):
+        return "the running turn's session cannot take a follow-up"
+    if any(r.get("id") for r in (turn.get("origin_ref") or {}).get("attachments") or []):
+        # Attachments are fetched into a turn's own directory as it starts.
+        return "it carries attachments"
+    return ""
+
+
+def deliver_rider(turn: dict) -> bool:
+    """Deliver a claimed rider into its running turn. True if it was delivered.
+
+    Never raises. A rider not delivered is finished `failed` with nothing reported
+    as typed, which canopy-web reads as "run it when the turn ends"."""
+    turn_id = str(turn["id"])
+    host = str(turn.get("rides_turn_id") or "")
+    agent = _acp_agent_for(host)
+    reason = _rider_refusal(turn, agent)
+    if not reason:
+        try:
+            outcome = (agent.steer(_rider_prompt(turn))
+                       .result(timeout=RIDER_STEER_TIMEOUT_SECONDS) or {}).get("outcome")
+        except Exception as exc:  # noqa: BLE001 — any failure leaves the message for later
+            outcome, reason = None, f"the adapter did not take it ({str(exc)[:160]})"
+        if outcome != "injected" and not reason:
+            reason = "the running turn had just ended"
+    if reason:
+        _log(f"rider {turn_id[:8]} not delivered into turn {host[:8]}: {reason}")
+        _post_finish(turn_id, {"status": "failed",
+                               "result_note": f"Not delivered mid-turn ({reason}); it runs "
+                                              "when the running turn ends."})
+        return False
+    _log(f"rider {turn_id[:8]} delivered into turn {host[:8]} {_provenance_brief(turn)}")
+    with _STOP_LOCK:
+        session = _TURN_SESSIONS.get(host, "")
+    _api("POST", f"/turns/{turn_id}/start", {"session_id": session})
+    _api("POST", f"/turns/{turn_id}/events", {"events": [{"kind": "status", "payload": {
+        "status": "delivered_midturn", "rides_turn": host}}]})
+    return True
+
+
+def _take_rider(turn: dict) -> bool:
+    """A claimed turn that rides a running one is delivered here, on its own thread
+    (the steer waits on the adapter), and takes no turn slot. False for any other turn."""
+    if not turn.get("rides_turn_id"):
+        return False
+    threading.Thread(target=deliver_rider, args=(turn,), daemon=True,
+                     name=f"rider-{str(turn['id'])[:8]}").start()
+    return True
 
 
 def _acp_unregister(turn_id: str) -> None:
@@ -18164,6 +18276,8 @@ def run_over_rest(runner_id: str) -> None:
         turn_id = turn["id"]
         _log(f"claimed turn {turn_id[:8]} target={turn.get('target')} (REST) "
              f"{_provenance_brief(turn)}")
+        if _take_rider(turn):
+            continue
         resume_id = _session_resume_plan(runner_id, turn)
         turn["_resume_id"] = resume_id or ""
         _api("POST", f"/turns/{turn_id}/start",
@@ -18329,6 +18443,8 @@ def _claim_and_run_once(ws, runner_id: str) -> bool:
         return False
     tid = turn["id"]
     _log(f"claimed turn {tid[:8]} target={turn.get('target')} (WS) {_provenance_brief(turn)}")
+    if _take_rider(turn):
+        return True
     resume_id = _session_resume_plan(runner_id, turn)
     turn["_resume_id"] = resume_id or ""
     _ws_request(ws, {"action": "start", "turn_id": tid,

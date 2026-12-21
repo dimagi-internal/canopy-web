@@ -1,0 +1,170 @@
+"""A message sent to a conversation whose turn this box is running reaches that turn.
+
+canopy-web claims it to this box as a RIDER (`rides_turn_id`) only when the box
+reports `midturn` on its heartbeat (`routing_orders.may_ride`). The box delivers it
+through the ACP adapter's steering request, so the model reads it at its next step
+instead of after the turn ends. A rider it cannot deliver is finished `failed`
+before anything reached the session, which canopy-web reads as "queue it again
+behind the running turn" (`services.finish_turn`, MIDTURN_FAILED): late, never lost.
+"""
+from __future__ import annotations
+
+import threading
+
+import pytest
+
+HOST = "11111111-2222-3333-4444-555555555555"
+RIDER = "99999999-8888-7777-6666-555555555555"
+
+
+class _Pending:
+    def __init__(self, value=None, error=None):
+        self._value, self._error = value, error
+
+    def result(self, timeout=None):
+        if self._error is not None:
+            raise RuntimeError(self._error)
+        return self._value
+
+
+class _Agent:
+    """The part of `canopy_acp.AcpAgent` a rider touches."""
+
+    def __init__(self, outcome="injected", error=None, steering=True):
+        self.session_id = "acp-session-1"
+        self.init_result = {"_meta": {"steering": {"supported": steering}}}
+        self.supports_steering = steering
+        self.steered: list[str] = []
+        self._outcome, self._error = outcome, error
+
+    def steer(self, text):
+        self.steered.append(text)
+        return _Pending({"outcome": self._outcome} if self._outcome else {}, self._error)
+
+
+@pytest.fixture
+def box(cloud_runner, monkeypatch):
+    calls: list[tuple] = []
+
+    def api(method, path, body=None, **_kw):
+        calls.append((method, path, body))
+        return 200, {}
+
+    monkeypatch.setattr(cloud_runner, "_api", api)
+    monkeypatch.setattr(cloud_runner, "RUNNER_EXECUTOR", "acp")
+    cloud_runner.calls = calls
+    yield cloud_runner
+    cloud_runner._acp_unregister(HOST)
+
+
+def _rider(**extra):
+    return {"id": RIDER, "rides_turn_id": HOST, "prompt": "Stop: the plan changed.",
+            "initiator": {"kind": "user", "user": {"id": 7, "name": "Jo Ann",
+                                                   "email": "jo@example.org"}}, **extra}
+
+
+def _finishes(box):
+    return [body for method, path, body in box.calls if path == f"/turns/{RIDER}/finish"]
+
+
+def test_a_rider_is_steered_into_the_running_turn_and_started(box):
+    agent = _Agent()
+    box._acp_register(HOST, agent)
+    box._announce_session(HOST, "acp-session-1")
+
+    assert box.deliver_rider(_rider()) is True
+
+    assert len(agent.steered) == 1
+    assert "Stop: the plan changed." in agent.steered[0]
+    # The running turn's envelope is its own asker's: the sender is named.
+    assert "Jo Ann <jo@example.org>" in agent.steered[0]
+    assert ("POST", f"/turns/{RIDER}/start", {"session_id": "acp-session-1"}) in box.calls
+    events = [b for m, p, b in box.calls if p == f"/turns/{RIDER}/events"]
+    assert events[0]["events"][0]["payload"] == {"status": "delivered_midturn", "rides_turn": HOST}
+    # Never finished here: canopy-web closes it with the turn it rode.
+    assert _finishes(box) == []
+
+
+@pytest.mark.parametrize("agent, why", [
+    (None, "not running on this box"),
+    (_Agent(outcome="promptRequired"), "had just ended"),
+    (_Agent(error="Method not found"), "did not take it"),
+])
+def test_a_rider_that_cannot_ride_is_handed_back_for_after_the_turn(box, agent, why):
+    """Finished failed with no session started, so canopy-web queues it again behind
+    the running turn rather than ending the person's message failed."""
+    if agent is not None:
+        box._acp_register(HOST, agent)
+
+    assert box.deliver_rider(_rider()) is False
+
+    (finish,) = _finishes(box)
+    assert finish["status"] == "failed"
+    assert why in finish["result_note"]
+    assert not [p for _m, p, _b in box.calls if p.endswith("/start")]
+
+
+def test_a_rider_with_attachments_waits_for_a_turn_of_its_own(box):
+    agent = _Agent()
+    box._acp_register(HOST, agent)
+
+    assert box.deliver_rider(_rider(origin_ref={"attachments": [{"id": 3}]})) is False
+
+    assert agent.steered == []
+    assert "attachments" in _finishes(box)[0]["result_note"]
+
+
+def test_a_claimed_rider_takes_no_turn_slot(box, monkeypatch):
+    """A rider is delivered on its own thread, never `_start_turn`'s worker: it runs
+    no CLI, so it must not count against MAX_CONCURRENT_TURNS or build a turn."""
+    delivered = threading.Event()
+    monkeypatch.setattr(box, "deliver_rider", lambda turn: delivered.set())
+    monkeypatch.setattr(box, "_start_turn", lambda *a: pytest.fail("a rider must not start a turn"))
+
+    assert box._take_rider(_rider()) is True
+    assert delivered.wait(2)
+    assert box._take_rider({"id": "t", "prompt": "x"}) is False
+
+
+def test_the_ws_claim_hands_a_rider_over_before_any_turn_is_built(box, monkeypatch):
+    monkeypatch.setattr(box, "claim_gate", lambda: (True, "", ""))
+    monkeypatch.setattr(box, "backed_off_slugs", lambda: [])
+    monkeypatch.setattr(box, "_ws_request", lambda ws, frame, kind, **kw: {"turn": _rider()})
+    taken = []
+    monkeypatch.setattr(box, "_take_rider", lambda turn: taken.append(turn["id"]) or True)
+    monkeypatch.setattr(box, "_session_resume_plan",
+                        lambda *a: pytest.fail("a rider resumes nothing"))
+
+    assert box._claim_and_run_once(object(), "runner-1") is True
+    assert taken == [RIDER]
+
+
+def test_midturn_is_reported_only_by_an_acp_box_whose_adapter_steers(box, monkeypatch):
+    """canopy-web hands a rider only to a box reporting it: a box that could not
+    deliver one would run it as a second turn beside the first."""
+    monkeypatch.setattr(box, "_ACP_STEERING", None)
+    assert box._heartbeat_body([])["midturn"] == 0  # no adapter has started yet
+
+    box._acp_register(HOST, _Agent(steering=True))
+    assert box._heartbeat_body([])["midturn"] == box.MIDTURN_VERSION
+
+    monkeypatch.setattr(box, "RUNNER_EXECUTOR", "cli")
+    assert box._heartbeat_body([])["midturn"] == 0  # `claude -p` reads no input once started
+
+    monkeypatch.setattr(box, "RUNNER_EXECUTOR", "acp")
+    monkeypatch.setattr(box, "SENSITIVE_DATA_MODE", True)
+    assert box._heartbeat_body([])["midturn"] == 0
+
+    monkeypatch.setattr(box, "SENSITIVE_DATA_MODE", False)
+    box._acp_register(HOST, _Agent(steering=False))
+    assert box._heartbeat_body([])["midturn"] == 0
+
+
+def test_an_adapter_attached_after_a_restart_does_not_change_what_the_box_reports(box, monkeypatch):
+    monkeypatch.setattr(box, "_ACP_STEERING", True)
+    attached = _Agent()
+    attached.init_result = {}  # its `initialize` was the previous daemon's
+
+    box._acp_register(HOST, attached)
+
+    assert box._ACP_STEERING is True

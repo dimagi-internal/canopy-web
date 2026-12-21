@@ -554,3 +554,52 @@ def test_session_meta_rides_session_new_and_load(wired, meta):
     assert req["method"] == "session/load" and req["params"].get("_meta") == meta
     fake.reply(req["id"], {})
     t.join(2)
+
+
+def _steerable(tmp_path, wired, init_result=None):
+    conn, fake = wired
+    agent = AcpAgent(cwd=tmp_path, argv=["true"])
+    agent.conn = conn
+    agent.session_id = "s-1"
+    if init_result is not None:
+        agent.init_result = init_result
+    return agent, fake
+
+
+def test_steering_is_supported_only_when_the_adapter_says_so(tmp_path, wired):
+    """A box reports `midturn` from this: an adapter that does not advertise the
+    steering request would start a detached turn (or refuse), never inject."""
+    agent, _ = _steerable(tmp_path, wired)
+    assert agent.supports_steering is False
+    agent.init_result = {"_meta": {"steering": {"supported": True}}}
+    assert agent.supports_steering is True
+    agent.init_result = {"_meta": {"steering": {"supported": False}}}
+    assert agent.supports_steering is False
+
+
+def test_a_steer_goes_into_the_running_session_and_asks_to_be_told_when_idle(tmp_path, wired):
+    """`promptRequired`: with no turn running the adapter must hand the message
+    back, not start a turn whose reply nobody is waiting for."""
+    agent, fake = _steerable(tmp_path, wired)
+    pending = agent.steer("also do X")
+    req = fake.read_request()
+    assert req["method"] == "_session/steering"
+    assert req["params"]["sessionId"] == "s-1"
+    assert req["params"]["prompt"] == [{"type": "text", "text": "also do X"}]
+    assert req["params"]["_meta"] == {"steering": {"idleBehavior": "promptRequired"}}
+    fake.reply(req["id"], {"outcome": "injected"})
+    assert pending.result(timeout=2) == {"outcome": "injected"}
+
+
+def test_a_steer_can_be_sent_while_the_prompt_is_still_waiting(tmp_path, wired):
+    """The point of steering: the turn's own `session/prompt` is unanswered while
+    the steer is sent and answered."""
+    agent, fake = _steerable(tmp_path, wired)
+    turn = agent.prompt("long work")
+    first = fake.read_request()
+    steer = agent.steer("change of plan")
+    second = fake.read_request()
+    fake.reply(second["id"], {"outcome": "injected"})
+    assert steer.result(timeout=2)["outcome"] == "injected"
+    fake.reply(first["id"], {"stopReason": "end_turn"})
+    assert turn.result(timeout=2)["stopReason"] == "end_turn"
