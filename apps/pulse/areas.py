@@ -11,7 +11,7 @@ failures (a run failed or lost, a call not ok). Each week is then judged against
 the `BASELINE_WEEKS` weeks before it (`judge`):
 
   spike   at least `SPIKE_RATIO` times the baseline, at least `MIN_CHANGE` more than it, from at least `MIN_PEOPLE`
-          people: a jump many people made, not one person's script;
+          people. One is enough: a power user leaning hard on an area is as good a lead as many people trying it;
   growth  `GROWTH_WEEKS` rises in a row, at least `MIN_CHANGE` in all, from at least `MIN_PEOPLE` people;
   drop    at most 1 / `SPIKE_RATIO` of the baseline and at least `MIN_CHANGE` below it, in a week that is over (the
           current week is still growing, so it never reads as a drop).
@@ -47,8 +47,9 @@ BASELINE_WEEKS = 4
 SPIKE_RATIO = 2.0
 #: The least absolute change (runs or calls) a flag needs, so a small area doubling is not news.
 MIN_CHANGE = 30
-#: The least distinct people a spike or growth needs.
-MIN_PEOPLE = 3
+#: The least distinct people a spike or growth needs. One: a single power user's jump is worth learning from, and the
+#: people column says how many were behind it.
+MIN_PEOPLE = 1
 #: Rises in a row that make sustained growth.
 GROWTH_WEEKS = 3
 #: Areas a page shows at most: the most recently flagged first.

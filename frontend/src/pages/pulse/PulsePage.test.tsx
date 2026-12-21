@@ -118,7 +118,7 @@ describe('the pulse page', () => {
     getWorkspacePulse.mockResolvedValueOnce({
       ...MEMBER, scope: { workspaces: 2, admin_workspaces: 2 },
       areas: {
-        baseline_weeks: 4, spike_ratio: 2, min_change: 30, min_people: 3, growth_weeks: 3,
+        baseline_weeks: 4, spike_ratio: 2, min_change: 30, min_people: 1, growth_weeks: 3,
         areas: [
           { kind: 'agent', key: 'labsdata', label: 'Labs data', href: '/w/labs/agents/labsdata', learners: [],
             work: [25, 142, 11], people: [2, 4, 2], failed: [0, 3, 0],

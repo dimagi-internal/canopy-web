@@ -128,7 +128,7 @@ counts four weeks more than it shows:
 
 | Flag | When |
 |---|---|
-| `spike` | at least `SPIKE_RATIO` (2) times the baseline, at least `MIN_CHANGE` (30) more, from at least `MIN_PEOPLE` (3) people |
+| `spike` | at least `SPIKE_RATIO` (2) times the baseline, at least `MIN_CHANGE` (30) more, from at least `MIN_PEOPLE` (1) people: one power user's jump is a lead |
 | `growth` | `GROWTH_WEEKS` (3) rises in a row adding up to at least `MIN_CHANGE`, from at least `MIN_PEOPLE` people |
 | `drop` | a week that is over, at most half the baseline and at least `MIN_CHANGE` below it |
 

@@ -8,12 +8,13 @@ import { useLoad } from '@/hooks/useLoad'
 // so Brain is measured on a sample nobody chose (`apps/brain/audits.py`). The label is blind on purpose: the page is
 // never sent the learner's stated confidence, nor what it found in a session. A label changes no finding.
 
-/** The problem types, in a person's words. */
+/** The types a finding takes (problems, and improvements to something that works), in a person's words. */
 export const TYPE_WORDS: Record<string, string> = {
   friction: 'Friction', provision: 'Something was missing', permission: 'A permission got in the way',
   failure: 'Something failed', skill: 'A skill gap', over_claim: 'Claimed more than it did',
   intent_drift: 'Not what was asked', dropped_step: 'A step was dropped', wrong_fact: 'A wrong fact',
   repeated_manual_work: 'Repeated manual work', design: 'How canopy is built',
+  improvement: 'Works, but could be better',
 }
 
 export function BrainAudits({ ws }: { ws: string }): JSX.Element | null {
@@ -94,7 +95,7 @@ function SessionAudit({ a, types, onLabel }: {
       </div>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={picked.length === 0}
-                onClick={() => onLabel({ verdict: 'issues', issue_types: picked })}>Save what went wrong</Button>
+                onClick={() => onLabel({ verdict: 'issues', issue_types: picked })}>Save what you saw</Button>
         <Button size="sm" variant="outline" onClick={() => onLabel({ verdict: 'none', issue_types: [] })}>Nothing went wrong</Button>
       </div>
     </div>

@@ -19,7 +19,7 @@ const FLAG: Record<PulseAreaOut['flags'][number]['kind'], { word: string; tone: 
 /** One line on what the card flags, from the numbers the server judged by. */
 export function areasRule(a: PulseAreasOut): string {
   return `A spike is a week at least ${a.spike_ratio}× the mean of the ${a.baseline_weeks} before it and ` +
-    `${a.min_change}+ more, from ${a.min_people}+ people; growing is ${a.growth_weeks} rises in a row adding up to ` +
+    `${a.min_change}+ more${a.min_people > 1 ? `, from ${a.min_people}+ people` : ''}; growing is ${a.growth_weeks} rises in a row adding up to ` +
     `${a.min_change}+; a drop is a whole week at most half its baseline and ${a.min_change}+ fewer.`
 }
 
