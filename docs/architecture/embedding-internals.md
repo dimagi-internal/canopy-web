@@ -29,8 +29,8 @@ and `sdk/python`. `canopy-widget` is **not published**: canopy builds and serves
   `@canopy/*` name can never be published. `canopy-ui`, `canopy-client` and
   `canopy-widget` are unscoped deliberately.
 - **Touching `frontend/packages/{canopy-ui,canopy-client}/src` requires a version
-  bump in that package's `package.json`.** The `Frontend build` job (a required
-  check, `.github/workflows/ci.yml` → "Published packages need a version bump
+  bump in that package's `package.json`.** The `PR fast checks` job (gating the required
+  `Backend tests`, `.github/workflows/ci.yml` → "Published packages need a version bump
   when their source changes") diffs `src` against the PR base and fails if the
   version did not move — otherwise npm keeps serving the old code under the old
   number and every pinned consumer silently misses the change. `canopy-widget`
