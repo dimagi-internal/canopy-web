@@ -25,7 +25,7 @@ export function ChannelsTab({ agent, isAdmin, admins }: { agent: AgentOutletCont
           title="General purpose"
           who={admins}
           canEdit={isAdmin}
-          description="Offer this agent when someone starts a new chat or session. Turn off for specialists people reach another way (by email, a team address, or a link)."
+          description="Offer this agent when someone starts a new session. Turn off for specialists people reach another way (by email, a team address, or a link)."
         >
           <GeneralPurposeToggle agentSlug={agent.slug} initialEnabled={agent.general_purpose ?? true} canEdit={isAdmin} />
         </Setting>
