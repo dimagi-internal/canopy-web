@@ -66,7 +66,10 @@ unused; the runners' own copies were never removed.
    its own user; sees the runner's paths; writes its home, session and clone; git works there; cannot see
    `/etc/canopy-runner`, the KMS broker, `~/.canopy`, another agent's clone or another home; sees the plugins
    read-only; has the shared toolchain; cannot reach instance metadata; on a locked runner reaches only its
-   proxy; and the runner reads what it wrote.
+   proxy; the runner reads what it wrote; the runner (not root) reads the relay's `host.json` and
+   `exit.json`; and a line the runner writes to the turn's `in.sock` reaches the CLI's stdin (an ACP turn).
+   Those last two are read AS THE RUNNER on purpose: root reads anything, and a 0600 `host.json` once had
+   the self check pass while every real turn waited out its start and ran as the runner.
 3. A FAIL is a finding about this box (systemd, mounts, ACLs, iptables): fix it or stop here. Do not name an
    agent while any line fails.
 
@@ -74,7 +77,11 @@ unused; the runners' own copies were never removed.
 
 1. Pick a low-stakes agent whose turns you can see (a personal one, or hal). Set
    `RUNNER_TURN_USERS_AGENTS=<slug>`, restart `canopy-runners.service` and the runners.
-2. Give it a turn that reads its repo, runs git, uses a plugin skill and the canopy CLI. While it runs:
+2. Give it a turn that reads its repo, runs git, uses a plugin skill and the canopy CLI, and has it print
+   `id -un`: it must be `ct-<runner>-<slug>`, not the runner's user. (The turn's events say `"relayed": true`;
+   a turn whose turn-user relay never started is cleared and relayed as the runner, and logs
+   `its turn user's relay did not start`.) Root's minute job also stops any turn-user attempt the runner no
+   longer tracks. While it runs:
    `ps -o user,etime,comm -u ct-<runner>-<slug>` shows its CLI, and
    `ls -l ~<runner-user>/agents/<slug>` is a link into `/var/lib/canopy-turns/`.
 3. Check what the person sees: the session's transcript on canopy-web, a follow-up message in the same

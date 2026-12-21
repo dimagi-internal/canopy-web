@@ -16085,6 +16085,7 @@ def _lifecycle(turn_id: str, event: str, *, post: bool = True, **fields) -> None
 def _write_json_atomic(path: pathlib.Path, data, mode: int = 0o600) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    os.fchmod(fd, mode)   # exactly `mode`, whatever the umask: a turn user's relay state is shared by it
     with os.fdopen(fd, "w") as fh:
         json.dump(data, fh, default=str)
     os.replace(tmp, path)
@@ -16439,10 +16440,21 @@ class RelayProc:
                 # Never a turn lost to turn users: one the broker refuses is relayed as before.
                 _log(f"turn {turn_id[:8]}: not as its agent's own user ({exc}); as the runner")
             else:
-                info = cls._wait_started(attempt, None)
-                _update_turn_state(turn_id, attempt=attempt.name, attempt_dir=str(attempt),
-                                   executor=executor, turn_user=True)
-                return cls(attempt, info, stdin=stdin, turn_user=True)
+                try:
+                    info = cls._wait_started(attempt, None)
+                except OSError as exc:
+                    # The broker started it but the runner never saw its CLI start (a state file
+                    # it cannot read, a relay that died). Stop it, so no copy of the turn lives on
+                    # as the agent's own user, and relay the turn as the runner instead.
+                    _log(f"turn {turn_id[:8]}: its turn user's relay did not start ({exc}); as the runner")
+                    try:
+                        _turn_broker("clear", turn=str(turn_id))
+                    except OSError as exc2:
+                        _log(f"turn {turn_id[:8]}: could not clear its turn user's attempt: {exc2}")
+                else:
+                    _update_turn_state(turn_id, attempt=attempt.name, attempt_dir=str(attempt),
+                                       executor=executor, turn_user=True)
+                    return cls(attempt, info, stdin=stdin, turn_user=True)
         TURN_STATE_ROOT.mkdir(parents=True, exist_ok=True)
         os.chmod(TURN_STATE_ROOT, 0o700)
         base.mkdir(mode=0o700, exist_ok=True)
@@ -16475,7 +16487,9 @@ class RelayProc:
                 return info
             done = "code" in _read_json(attempt / "exit.json")
             if (host is not None and host.poll() is not None) or done or time.monotonic() > deadline:
-                why = (attempt / "host.log").read_text(errors="replace")[-500:] if (attempt / "host.log").exists() else ""
+                # A turn user's relay has no host.log (systemd has its output): its stderr.log.
+                log = next((attempt / n for n in ("host.log", "stderr.log") if (attempt / n).exists()), None)
+                why = log.read_text(errors="replace")[-500:] if log else ""
                 if host is not None:
                     try:
                         host.kill()
@@ -16672,6 +16686,9 @@ def turn_host_main(attempt_dir: str) -> int:
             return 2
     stderr = open(attempt / "stderr.log", "ab")
     want_stdin = bool(spec.get("stdin"))
+    # Under its agent's own user the relay's files are read by the RUNNER (through the folder's
+    # ACL): a 0600 one masks that ACL, and the daemon never sees the CLI start (host.json) or end.
+    state_mode = 0o660 if spec.get("turn_user") else 0o600
     # The CLI gets its cwd from the spec; the relay itself sits in the attempt's dir.
     os.chdir(attempt)
     child = subprocess.Popen(argv, cwd=spec.get("cwd") or None, env=env,
@@ -16679,10 +16696,10 @@ def turn_host_main(attempt_dir: str) -> int:
                              stdout=subprocess.PIPE, stderr=stderr, bufsize=0)
     child_box["child"] = child
     _write_json_atomic(attempt / "host.json",
-                       {"host_pid": os.getpid(), "child_pid": child.pid, "started_at": time.time()})
+                       {"host_pid": os.getpid(), "child_pid": child.pid, "started_at": time.time()},
+                       mode=state_mode)
     if want_stdin:
-        threading.Thread(target=_turn_host_inbox, args=(attempt, child, wire_write,
-                                                         0o660 if spec.get("turn_user") else 0o600),
+        threading.Thread(target=_turn_host_inbox, args=(attempt, child, wire_write, state_mode),
                          daemon=True, name="relay-inbox").start()
     try:
         for line in iter(child.stdout.readline, b""):
@@ -16690,7 +16707,7 @@ def turn_host_main(attempt_dir: str) -> int:
     except Exception as exc:  # noqa: BLE001 — still record the exit below
         print(f"turn-host: reading the CLI failed: {exc}", file=sys.stderr)
     code = child.wait()
-    _write_json_atomic(attempt / "exit.json", {"code": code, "at": time.time()})
+    _write_json_atomic(attempt / "exit.json", {"code": code, "at": time.time()}, mode=state_mode)
     try:
         (attempt / "in.sock").unlink(missing_ok=True)
     except OSError:
