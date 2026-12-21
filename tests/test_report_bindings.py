@@ -314,3 +314,28 @@ def test_another_runners_turn_binds_nothing():
     runner, ws, chat = _chat_with_turn(claimed=False)
     replace_reported_sessions(runner, ws, [_reported("c-hello-3bda", [], project="eva")])
     assert not RunnerBinding.objects.filter(session=chat).exists()
+
+
+def test_a_mail_turns_task_never_binds_its_threads_anchor():
+    # Eva's "Ep 101" (15 Dec): the laptop saw the mail turn's task before it was
+    # linked, bound it to the turn's chat_session — the thread's ANCHOR — and the
+    # anchor showed the laptop as its runner from then on.
+    import uuid
+
+    from apps.agents.models import Agent
+    from apps.harness import session_sync
+    from apps.harness.models import Turn
+
+    jj = _user()
+    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=jj)
+    runner = Runner.objects.create(name="laptop", workspace=ws, location=Runner.LOCAL,
+                                   host="jj@mbp", owner=jj)
+    eva = Agent.objects.create(slug="eva", name="Eva", workspace=ws)
+    anchor = session_sync.email_thread_session(eva, "1a27ba993bc1e1e2", "Ep 101")
+    Turn.objects.create(chat_session=anchor, origin=Turn.ORIGIN_EMAIL, idempotency_key=uuid.uuid4().hex,
+                        session_key="c-ep-101-e1e2", claimed_by=runner,
+                        origin_ref={"thread_id": "1a27ba993bc1e1e2"})
+    replace_reported_sessions(runner, ws, [_reported("c-ep-101-e1e2", [], project="eva")])
+    assert not RunnerBinding.objects.filter(session=anchor).exists()
+    assert list(RunnerBinding.objects.filter(session_key="c-ep-101-e1e2")
+                .values_list("session_id", flat=True)) != [anchor.pk]

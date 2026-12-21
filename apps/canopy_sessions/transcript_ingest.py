@@ -190,6 +190,10 @@ def _adopt_transcript(binding, session, transcript_id: str) -> int:
 #: and cleared by the first transcript ship that follows. Until then nothing says
 #: whether the task was REOPENED or is a NEW task that reused a closed one's name.
 REOPENED_KEY = "reopened_unconfirmed"
+#: Set on a work session titled after its mail thread's subject
+#: (`harness.session_sync._title_after_mail_thread`): a successor keeps that title
+#: rather than the runner's task name.
+MAIL_TITLE_KEY = "title_from_mail_thread"
 
 
 def fork_if_name_reused(session, transcript_id: str):
@@ -249,10 +253,15 @@ def _move_binding_to_successor(old, binding, *, transcript_id: str = "", success
 
         meta = old.metadata or {}
         new_meta = {services.TRANSCRIPT_SOURCED: True} if meta.get(services.TRANSCRIPT_SOURCED) else {}
+        # The same mail thread carries on: it keeps the thread's name.
+        from_mail = bool(meta.get(MAIL_TITLE_KEY) and old.title)
+        if from_mail:
+            new_meta[MAIL_TITLE_KEY] = True
         successor = Session.objects.create(
             agent=old.agent, project=old.project, workspace=old.workspace,
             origin=old.origin, ordinal_scheme=old.ordinal_scheme,
-            title=(old.title if names_nothing(binding.session_key) else binding.session_key or old.title)[:200],
+            title=(old.title if from_mail or names_nothing(binding.session_key)
+                   else binding.session_key or old.title)[:200],
             metadata=new_meta,
             # The successor of the session whose task name was reused.
             **provenance.session_fields(parent={"session": old}, forked_from=str(old.pk)),
