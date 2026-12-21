@@ -1,11 +1,12 @@
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { AgentAnsweringSettings } from '@/components/agents/AgentAnsweringSettings'
 import { SlackAccessToggle } from '@/components/agents/SlackAccessToggle'
+import { GeneralPurposeToggle } from '@/components/agents/GeneralPurposeToggle'
 import { AgentMailboxControl } from '@/components/agents/AgentMailboxControl'
 import { AgentGoogleAccountControl } from '@/components/agents/AgentGoogleAccountControl'
 import { Section, Setting } from '@/components/objectPage/settingsLayout'
 
-// Channels: read mode and host sites, Slack, email, Google account.
+// Channels: read mode and host sites, general purpose (offered for new sessions), Slack, email, Google account.
 
 export function ChannelsTab({ agent, isAdmin, admins }: { agent: AgentOutletContext['agent']; isAdmin: boolean; admins: string }) {
   return (
@@ -19,6 +20,14 @@ export function ChannelsTab({ agent, isAdmin, admins }: { agent: AgentOutletCont
           description={`How ${agent.name} answers people who may read but not drive it, and the sites it can be reached from.`}
         >
           <AgentAnsweringSettings agentSlug={agent.slug} agentName={agent.name} canEdit={isAdmin} />
+        </Setting>
+        <Setting
+          title="General purpose"
+          who={admins}
+          canEdit={isAdmin}
+          description="Offer this agent when someone starts a new chat or session. Turn off for specialists people reach another way (by email, a team address, or a link)."
+        >
+          <GeneralPurposeToggle agentSlug={agent.slug} initialEnabled={agent.general_purpose ?? true} canEdit={isAdmin} />
         </Setting>
         <Setting
           title="Slack"

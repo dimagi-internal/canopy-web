@@ -190,6 +190,30 @@ describe('NewChatMenu as the one agent picker', () => {
   })
 })
 
+describe('NewChatMenu offers general-purpose agents only', () => {
+  const advisor = makeAgent({ id: 3, slug: 'paul-graham-ai', name: 'Paul Graham AI', workspace: 'dimagi', general_purpose: false })
+
+  it('leaves a specialist out of "Which agent?"', async () => {
+    renderWithRouter(<NewChatMenu agents={[ace, advisor, hal]} runners={[]} onError={vi.fn()} />)
+    await openMenu(screen.getByRole('button', { name: /New session/ }))
+    expect(await screen.findByText('Which agent?')).toBeTruthy()
+    expect(screen.getByText('Hal')).toBeTruthy()
+    expect(screen.queryByText('Paul Graham AI')).toBeNull()
+  })
+
+  it('still starts a session with the specialist when opened on it (its own page)', async () => {
+    createSession.mockResolvedValue(makeSession({ id: 'new', workspace: 'dimagi' }))
+    const onCreated = vi.fn()
+    renderWithRouter(
+      <NewChatMenu agents={[advisor]} runners={[]} target={{ kind: 'agent', agent: advisor }} label="" title="Ask PG" onError={vi.fn()} onCreated={onCreated} />,
+    )
+    await openMenu(screen.getByTitle('Ask PG'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask Paul Graham AI' }))
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(createSession).toHaveBeenCalledWith({ agentSlug: 'paul-graham-ai', workspace: 'dimagi', runnerId: undefined })
+  })
+})
+
 describe('NewChatMenu offers a runner fleet as one choice', () => {
   const member = (id: string, instance: string, extra: Record<string, unknown> = {}) => ({
     runner_id: id, runner_name: `dimagi-fleet-1-${instance}`, kind: 'cloud', online: true, ready: true,

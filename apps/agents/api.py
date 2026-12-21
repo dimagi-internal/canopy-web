@@ -89,6 +89,7 @@ from .schemas import (
     AgentSyncOut,
     AgentTurnIn,
     AgentTurnOut,
+    GeneralPurposeIn,
     RepoCheckIn,
     RepoCheckOut,
     RepositoryIn,
@@ -978,6 +979,25 @@ def set_slack_enabled(request: HttpRequest, slug: str, payload: SlackEnabledIn) 
     agent.save(update_fields=["slack_enabled", "updated_at"])
     status, detail = command_sync.sync(agent)
     return SlackEnabledOut(slack_enabled=agent.slack_enabled, command_status=status, command_detail=detail)
+
+
+@router.patch("/{slug}/general-purpose", response=AgentDetailOut,
+              summary="Offer an agent when someone starts a new chat or session, or not")
+@gate("agent-admin", setting=True)
+def set_general_purpose(request: HttpRequest, slug: str, payload: GeneralPurposeIn) -> AgentDetailOut:
+    """Whether the agent is offered in the pickers that start a new chat or session
+    (and the default-agent chooser). Off for a specialist people reach another way —
+    by email, a team address or a link. It is left out of those pickers only: the
+    directory, settings, sharing, routing and its own page still show it, and a chat
+    started from its page still works. The agent's owner or an admin."""
+
+    agent = agent_for_admin(request, slug)
+    before = {"general_purpose": agent.general_purpose}
+    agent.general_purpose = payload.general_purpose
+    agent.save(update_fields=["general_purpose", "updated_at"])
+    audit.note_change(scope=f"agent:{agent.slug}/general-purpose", before=before,
+                      after={"general_purpose": agent.general_purpose})
+    return _detail(request, agent)
 
 
 @router.get("/{slug}/test-vault-key", response=TestVaultKeyOut,

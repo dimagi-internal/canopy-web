@@ -6773,6 +6773,30 @@ export interface paths {
         readonly patch: operations["set_slack_enabled"];
         readonly trace?: never;
     };
+    readonly "/api/agents/{slug}/general-purpose": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Offer an agent when someone starts a new chat or session, or not
+         * @description Whether the agent is offered in the pickers that start a new chat or session
+         *     (and the default-agent chooser). Off for a specialist people reach another way —
+         *     by email, a team address or a link. It is left out of those pickers only: the
+         *     directory, settings, sharing, routing and its own page still show it, and a chat
+         *     started from its page still works. The agent's owner or an admin.
+         */
+        readonly patch: operations["set_general_purpose"];
+        readonly trace?: never;
+    };
     readonly "/api/agents/{slug}/test-vault-key": {
         readonly parameters: {
             readonly query?: never;
@@ -36338,6 +36362,11 @@ export interface components {
              */
             readonly slack_enabled: boolean;
             /**
+             * General Purpose
+             * @default true
+             */
+            readonly general_purpose: boolean;
+            /**
              * Source
              * @default repo
              * @enum {string}
@@ -36687,6 +36716,11 @@ export interface components {
              * @default false
              */
             readonly slack_enabled: boolean;
+            /**
+             * General Purpose
+             * @default true
+             */
+            readonly general_purpose: boolean;
             /**
              * Source
              * @default repo
@@ -37211,6 +37245,15 @@ export interface components {
         readonly SlackEnabledIn: {
             /** Slack Enabled */
             readonly slack_enabled: boolean;
+        };
+        /**
+         * GeneralPurposeIn
+         * @description Whether an agent is offered when someone starts a new chat or session. Its
+         *     own endpoint, like SlackEnabledIn: the agent-repo upsert must not set it.
+         */
+        readonly GeneralPurposeIn: {
+            /** General Purpose */
+            readonly general_purpose: boolean;
         };
         /**
          * TestVaultKeyOut
@@ -77540,6 +77583,32 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["SlackEnabledOut"];
+                };
+            };
+        };
+    };
+    readonly set_general_purpose: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["GeneralPurposeIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AgentDetailOut"];
                 };
             };
         };
