@@ -291,4 +291,30 @@ test.describe('session lists', () => {
       expect(overlaps).toBe(false)
     })
   }
+
+  // The title comes first: the reason beside it takes only the room the title leaves.
+  for (const why of ['1 managed session running', 'waiting for a-runner-with-a-long-name']) {
+    test(`/ide keeps a row's title beside "${why}"`, async ({ page }) => {
+      const id = await newSession(page)
+      await page.addInitScript(() => {
+        try { localStorage.setItem('canopy.ide.v1', JSON.stringify({ railWidth: 400 })) } catch { /* private mode */ }
+      })
+      await page.route(/\/api\/me\/sessions\//, async (route) => {
+        const res = await route.fetch()
+        const rows = (await res.json()) as { id: string }[]
+        await route.fulfill({
+          response: res,
+          json: rows.map((r) => r.id !== id ? r : {
+            ...r, title: 'Quarterly plan', runner_name: 'a-runner-with-a-long-name',
+            attention: { move: 'working', why, qualifier: '', blocking: false, unseen: false },
+          }),
+        })
+      })
+      await page.goto('/ide')
+      const title = page.getByTestId(`ide-row-${id}`).getByText('Quarterly plan', { exact: true })
+      await expect(page.getByTestId(`ide-why-${id}`)).toHaveText(why)
+      // Text squeezed to nothing is still in the DOM, so measure it.
+      expect(await title.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(50)
+    })
+  }
 })
