@@ -53,7 +53,7 @@ export function makeSession(over: Partial<ChatSession> = {}): ChatSession {
     title: 'A session', opening: '', workspace_app: '', status: 'active', origin: 'runner', origin_resource: '',
     created_at: AT, last_activity_at: AT,
     running: false, turn_in_flight: false, queued_turns: 0, subagents_running: 0, backfill_pending: false,
-    runner_host: '', runner_owner_name: '', runner_signed_out: false, runner_model: '', runner_reported: false,
+    runner_host: '', runner_owner_name: '', runner_signed_out: false, held_why: '', runner_model: '', runner_reported: false,
     runner_requirements: [], session_key: '', cli: '', transferring: false, can_transfer: true,
     waiting_on_you: false, close_error: '', notify_every_completion: false, sensitive: false,
     started_by_name: '', started_by_you: true, last_reply: '', agent_spoke_last: false,

@@ -457,6 +457,11 @@ def pause(runner: Runner, *, note: str = "", until: dt.datetime | None = None, b
     runner.paused_by = by if getattr(by, "is_authenticated", False) else None
     runner.paused = True
     runner.save(update_fields=_PAUSE_FIELDS)
+    from apps.canopy_sessions import cap_pause  # noqa: PLC0415 — canopy_sessions imports harness
+
+    if cap_pause.is_cap_pause(runner):
+        # A laptop parked by its own usage cap: what it holds up moves now, not at the reset.
+        transaction.on_commit(lambda pk=runner.pk: cap_pause.after_pause(pk))
     if runner.unpause_at is None:
         runner_pk = runner.pk
 

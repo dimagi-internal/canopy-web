@@ -386,10 +386,15 @@ def _authority(leave: RunnerLeave, session: Session) -> tuple[str, str]:
     person (`_owner`), never as the mover, and tells that person (`attention_moved`).
     A sensitive conversation and one whose content was deleted still move only with
     someone who may read them."""
-    user = leave.started_by
-    who = getattr(user, "email", "") or "whoever started the leave"
-    if user is None:
+    if leave.started_by is None:
         return "", "nobody who started the leave is left to move it"
+    return authority(leave.started_by, leave.runner, session)
+
+
+def authority(user, runner: Runner, session: Session) -> tuple[str, str]:
+    """`_authority` for `user` moving `session` off `runner`, without a leave: the rule a
+    laptop's usage-cap move (`cap_pause.py`) applies with the laptop's owner."""
+    who = getattr(user, "email", "") or "whoever started the leave"
     if access.may_move(user, session):
         return AS_READER, ""
     if access.is_content_deleted(session):
@@ -397,9 +402,9 @@ def _authority(leave: RunnerLeave, session: Session) -> tuple[str, str]:
     if sensitivity.is_sensitive(session):
         return "", (f"{who} may not move this session: it is a sensitive conversation, which moves "
                     "only with someone who may read it")
-    if not harness_runners.can_administer_runner(user, leave.runner):
+    if not harness_runners.can_administer_runner(user, runner):
         return "", (f"{who} may not move this session: they cannot read it and do not "
-                    f"administer {leave.runner.name}")
+                    f"administer {runner.name}")
     return EMPTYING, ""
 
 
@@ -607,18 +612,26 @@ def _target(leave: RunnerLeave, session: Session, *, tree_only: bool = False
                           "leave's starter cannot read it"), False
         return t, "", False
     candidates = _candidates(leave, session)
+    if not candidates and leave.to_fleet_id:
+        return None, (f"no runner of fleet {leave.to_fleet.name} for this tree is online to take "
+                      "it right now — it moves when one is"), True
+    return pick(session, candidates, tree_only=tree_only, who="its starter")
+
+
+def pick(session: Session, candidates: list[Runner], *, tree_only: bool = False,
+         who: str) -> tuple[Runner | None, str, bool]:
+    """The first of `candidates` that can take `session` (its CLI, its sensitive-data
+    floor: `placement._placeable_runner`), or (None, why not, whether to try again
+    later). `who` names whose runners they are ("its starter", "its owner")."""
     for r in candidates:
         if placement._placeable_runner(session, str(r.pk)) is not None and (
                 not tree_only or _in_its_tree(session, r)):
             return r, "", False
     if not candidates:
-        if leave.to_fleet_id:
-            return None, (f"no runner of fleet {leave.to_fleet.name} for this tree is online to take "
-                          "it right now — it moves when one is"), True
-        return None, ("no other runner its starter administers is online to take it right "
+        return None, (f"no other runner {who} administers is online to take it right "
                       "now — it moves when one is"), True
     first = candidates[0]
-    return None, ("no runner its starter administers can take it — "
+    return None, (f"no runner {who} administers can take it — "
                   f"{first.name}: {placement._placement_refused(session, str(first.pk), 'refused')}"), False
 
 
@@ -626,21 +639,28 @@ def _candidates(leave: RunnerLeave, session: Session) -> list[Runner]:
     """For a leave to any runner: the online runners its starter may move onto
     without asking, best first — another member of the same fleet, then the
     session's agent's runner order, then the same kind of box, then by name."""
-    source = leave.runner
+    return candidates(leave.runner, leave.started_by, session, to_fleet=leave.to_fleet)
+
+
+def candidates(source: Runner, user, session: Session, *, to_fleet=None,
+               same_kind_first: bool = True) -> list[Runner]:
+    """`_candidates` without a leave: the online runners `user` may move `session` onto
+    off `source` without asking anyone. `same_kind_first=False` drops the preference for
+    a box like `source` (a capped laptop's sessions should not prefer another laptop)."""
     rows = [r for r in (Runner.objects.exclude(status=Runner.RETIRED).exclude(kind=Runner.COMPUTER)
                         .exclude(pk=source.pk).filter(owner__isnull=False, leave__isnull=True)
                         .select_related("owner", "fleet"))
             if r.live_status == Runner.ONLINE and not r.directed_only()
             and (r.fleet_id is None or r.power == Runner.POWER_ON)]
-    if leave.to_fleet_id:
+    if to_fleet is not None:
         from apps.harness import fleet_retire  # noqa: PLC0415 — fleet_retire reaches fleets
 
         try:
-            holder = fleet_retire.holder_for(leave.to_fleet, source)
+            holder = fleet_retire.holder_for(to_fleet, source)
         except fleet_retire.RetireRefusedError:
             return []  # the fleet no longer serves the tree: nothing to move onto
         rows = [r for r in rows if fleet_retire.serves_tree_of(r, holder)]
-    mine = harness_runners.administered_runner_ids(leave.started_by, rows)
+    mine = harness_runners.administered_runner_ids(user, rows)
     rows = [r for r in rows if r.pk in mine or (source.owner_id and r.owner_id == source.owner_id)]
     ranks: dict = {}
     if session.agent_id:
@@ -650,7 +670,7 @@ def _candidates(leave: RunnerLeave, session: Session) -> list[Runner]:
 
     def key(r: Runner):
         return (not (source.fleet_id and r.fleet_id == source.fleet_id),
-                ranks.get(r.pk, 1 << 16), r.kind != source.kind, r.name)
+                ranks.get(r.pk, 1 << 16), same_kind_first and r.kind != source.kind, r.name)
 
     return sorted(rows, key=key)
 

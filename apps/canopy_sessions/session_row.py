@@ -15,6 +15,7 @@ from apps.harness.models import Runner, RunnerFleet
 
 from . import (
     access,
+    cap_pause,
     channel_bindings,
     control,
     feed,
@@ -314,6 +315,8 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         # went away. None when unbound — nothing to be offline.
         "runner_online": _runner_online(runner),
         "runner_status": _runner_status(runner),
+        # Why it stayed on a laptop parked at its usage cap when the rest moved (`cap_pause`).
+        "held_why": cap_pause.held_why(session, runner),
         "runner_signed_out": _runner_signed_out(runner, session),
         # The model this conversation runs on (`opus[1m]`): how the chat's context
         # meter sizes the window, since the transcript never records the `[1m]`.

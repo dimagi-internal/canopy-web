@@ -12,6 +12,7 @@ when it has none.
 """
 from __future__ import annotations
 
+from django.db import transaction
 from django.db.models import Q
 from pydantic import ValidationError
 
@@ -170,8 +171,15 @@ def finish(turn: Turn, payload: TurnFinishIn) -> Turn:
         # (its session, its timings) belongs to the next one once it is queued again.
         # The same attempt reported twice is one report: by then the turn is queued, or
         # running somewhere else, and not this caller's to end.
-        if (services.requeue_capped(turn, attempt=payload.capped_attempt, note=note)
-                or services.capped_before(turn) == payload.capped_attempt):
+        claimed_by = turn.claimed_by_id
+        if services.requeue_capped(turn, attempt=payload.capped_attempt, note=note):
+            # Queued again behind its session's binding, on the box that just paused:
+            # a capped laptop moves the session so the message runs elsewhere now.
+            from apps.canopy_sessions import cap_pause  # noqa: PLC0415 — canopy_sessions imports harness
+
+            transaction.on_commit(lambda pk=turn.pk, rid=claimed_by: cap_pause.after_turn(pk, rid))
+            return turn
+        if services.capped_before(turn) == payload.capped_attempt:
             return turn
         if services.stop_asked(turn):
             status = Turn.CANCELLED

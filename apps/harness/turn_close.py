@@ -139,6 +139,10 @@ def close_turn(
         from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
 
         transaction.on_commit(lambda pk=turn.pk: runner_leave.after_turn(pk))
+        # And off a laptop parked at its usage cap, when the pause holds it up.
+        from apps.canopy_sessions import cap_pause  # noqa: PLC0415 — canopy_sessions imports harness
+
+        transaction.on_commit(lambda pk=turn.pk: cap_pause.after_turn(pk))
 
     # A finished scheduled occurrence discharges any open nag for its schedule —
     # you no longer owe attention to a slot that has since completed.
