@@ -476,7 +476,7 @@ def _store(agent, facts=None) -> engine.Store:
         vault_row=lambda: vault_members.vault_for_agent(agent),
         lock=lambda: _store(_locked(agent)), save_kv=save_kv,
         # A value may be sealed to its readers before the vault key exists, and by a secret
-        # request's answerer who holds no copy of it (`set_values(sealed=True)`).
+        # request's answerer who holds no copy of it (`set_values(take_sealed=True)`).
         accepts_sealed=True,
         device_scope=f"on a runner {agent.slug} routes to, working for a member of {agent.slug}'s vault",
         member_scope=f"{agent.slug}'s vault",
@@ -495,11 +495,11 @@ def enable(agent, *, kv: int, wraps: list, values: list, user) -> None:
                       already=f"{agent.slug} is already zero-knowledge")
 
 
-def set_values(agent, *, kv: int, values: list, user, sealed: bool = False) -> list[str]:
+def set_values(agent, *, kv: int, values: list, user, take_sealed: bool = False) -> list[str]:
     """Upsert ciphertext values at the current kv (non-clobbering): `zk1` under the vault key.
     A value sealed to the agent's readers (`zks1`/`zks3`) is taken before the vault has a key
     (kv 0), and after only with `sealed` (`vault_engine.set_values`)."""
-    return engine.set_values(_store(agent), kv=kv, values=values, user=user, sealed=sealed)
+    return engine.set_values(_store(agent), kv=kv, values=values, user=user, take_sealed=take_sealed)
 
 
 def add_wraps(agent, *, kv: int, wraps: list, user, only_new: bool = False) -> int:

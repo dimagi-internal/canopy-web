@@ -56,7 +56,7 @@ class Store:
     save_kv: Callable[[int], None]
     #: A value sealed to its readers (`zks1`/`zks3`) is accepted: before the vault has a key
     #: (kv 0, where it is the only way in), and once it has one only from a caller that says so
-    #: (`set_values(sealed=True)`: a secret request answered by someone holding no copy).
+    #: (`set_values(take_sealed=True)`: a secret request answered by someone holding no copy).
     accepts_sealed: bool = False
     #: Message tails.
     device_scope: str = ""
@@ -386,7 +386,7 @@ def enable(store: Store, *, kv: int, wraps: list, values: list, user, already: s
 
 
 def set_values(store: Store, *, kv: int, values: list, user, set_at: dict | None = None,
-               sealed: bool = False) -> list[str]:
+               take_sealed: bool = False) -> list[str]:
     """Upsert ciphertext values at the current kv (non-clobbering). `set_at`: see
     `write_values`.
 
@@ -402,11 +402,11 @@ def set_values(store: Store, *, kv: int, values: list, user, set_at: dict | None
             raise _zk.ZkError(409, "zk_no_vault_key", f"{store.label} has no vault key yet")
         _require_kv(store, kv)
         rotation_campaigns.refuse_writes(store, "a new value")
-        if store.kv > 0 and not sealed and any(is_sealed(getattr(v, "value_zk", "")) for v in values):
+        if store.kv > 0 and not take_sealed and any(is_sealed(getattr(v, "value_zk", "")) for v in values):
             raise _zk.ZkError(409, "zk_vault_key_required",
                               f"{store.label} has a vault key: write each value under it (zk1). A value "
                               "sealed to its readers would stay unreadable to every machine approved later")
-        vals = parse_values(store, values, allow_sealed=store.kv == 0 or sealed)
+        vals = parse_values(store, values, allow_sealed=store.kv == 0 or take_sealed)
         if store.kv == 0 and any(not v.startswith(("zks1:", "zks2:", "zks3:")) for v in vals.values()):
             raise _zk.ZkError(409, "zk_no_vault_key",
                           f"{store.label} has no vault key yet: seal values to its recipients (zks1), "

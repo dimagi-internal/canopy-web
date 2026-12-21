@@ -173,7 +173,7 @@ def fulfil(req, *, kv: int, value_zk: str, user) -> None:
                                f"{req.agent.slug} already has {req.name}; only its admins may replace it")
         try:
             zk.set_values(req.agent, kv=kv, values=[_Value(req.name, value_zk)], user=user,
-                          sealed=is_sealed(value_zk))
+                          take_sealed=is_sealed(value_zk))
         except ZkError as exc:
             raise RequestError(exc.status, exc.code, str(exc)) from exc
         req.status, req.fulfilled_by, req.fulfilled_at = req.FULFILLED, user, timezone.now()

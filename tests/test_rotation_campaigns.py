@@ -518,7 +518,7 @@ def test_after_a_drop_canopy_webs_own_seals_leave_the_dropped_holder_out_too(v):
                            recipients=[("device", dk.ecdh_jkt, dk.ecdh_public_jwk)])
     with pytest.raises(ZkError) as e:
         zk.set_values(v.agent, kv=2, values=[SimpleNamespace(name="n", value_zk=p256, expect=None)], user=v.user,
-                      sealed=True)
+                      take_sealed=True)
     assert e.value.code == "crypto_alg_not_allowed"
 
 
