@@ -24,6 +24,7 @@ from apps.agents.models import Agent, AgentProject
 from apps.contacts.models import PersonFact
 from apps.events import activity
 from apps.events.models import Activity
+from apps.products.models import ProductArea
 
 from ..models import BrainAudit, BrainOutput, KnowledgeAssertion, KnowledgeEvidence, LearningGroup
 from . import vocabulary as v
@@ -84,7 +85,7 @@ def stated(out: BrainOutput, agents: dict, names: dict) -> list[tuple[str, Ref]]
         pred = (row or {}).get("predicate")
         if pred not in v.LEARNER_STATED or typ == v.PERSON or (typ == v.AGENT and key not in agents):
             continue
-        got.append((pred, Ref(typ, key, name=names.get((typ, key), key if typ in (v.AGENT, v.REPO) else ""))))
+        got.append((pred, Ref(typ, key, name=names.get((typ, key), key if typ in (v.AGENT, v.REPO, v.AREA) else ""))))
     return got
 
 
@@ -193,6 +194,12 @@ def _stated_raw(out: BrainOutput):
             continue
 
 
+def _area_exists(key: str) -> bool:
+    product, _, area = key.partition("/")
+    return bool(product and area) and ProductArea.objects.filter(product__slug=product, key=area).exclude(
+        status=ProductArea.RETIRED).exists()
+
+
 def check_stated(body: dict, *, workspaces: set[str]) -> None:
     """What a learner states about its output (`body.facts`), checked at emit: at most `MAX_STATED`, each
     `{predicate, object}` with a predicate of `LEARNER_STATED`, an object of the type it takes, never a person; an
@@ -216,6 +223,9 @@ def check_stated(body: dict, *, workspaces: set[str]) -> None:
                 pk=int(key), workspace_id__in=sorted(workspaces)).exclude(visibility=AgentProject.PERSONAL).exists()):
             raise ValueError(f"facts[{i}]: project {key!r} is not a workspace project of this run's workspaces "
                              "(name it by its id)")
+        if typ == v.AREA and not _area_exists(key):
+            raise ValueError(f"facts[{i}]: no product area {key!r} (name it <product>/<area key>, one that is not "
+                             "retired)")
         if typ == v.GROUP and not (key.isdecimal() and LearningGroup.objects.filter(
                 pk=int(key), workspace_id__in=sorted(workspaces)).exists()):
             raise ValueError(f"facts[{i}]: learning group {key!r} is not one of this run's workspaces")

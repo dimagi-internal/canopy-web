@@ -120,7 +120,10 @@ agent that goes from 25 runs a week to 142 from four people. An area is:
   `knowledge`, …), `FAMILY_PAIRS` (`workspace_app`, `dynamic_view`, `act_as`, …) or `FAMILY_NOUNS` (`session`, `turn`,
   `task`, `project`, …, the first in that order winning), else the first word that is not a verb (`VERBS`), singular;
 - a **project**: the runs in sessions tied to a workspace project by a `core` or `adjacent` source link
-  (`brain.SourceLink`, matched on the run's `meta.thread`).
+  (`brain.SourceLink`, matched on the run's `meta.thread`);
+- a product **area** (kind `area`, key `<product>/<area>`): its weekly numbers (`products.AreaWeek`), judged by the same
+  rule over its requests, actions or views (`apps/pulse/products.py`; `products.md` § Pulse, which also has the
+  Products view).
 
 Per area and week it counts the work, the distinct people who started it, and the failures. `areas.judge` then
 compares each week with its trailing baseline, the mean of the `BASELINE_WEEKS` (4) weeks before it, so the read

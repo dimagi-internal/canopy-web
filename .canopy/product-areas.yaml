@@ -1,0 +1,152 @@
+# Canopy's product areas: the parts of canopy (the canopy plugin + CLI, and canopy-web) a user would recognise,
+# from reviewing both repos' code and docs. CONTRACT: docs/architecture/products.md. A `code` glob prefixed
+# `canopy:` is in the canopy plugin repo; every other glob is in canopy-web and is checked to match a file
+# (apps/products/tests/test_canopy_manifest.py), and every page route to be one of the SPA's pages.
+# canopy-web imports this file as proposals when it changes (apps/products/scheduler.py); owners confirm them.
+product: canopy
+name: Canopy
+areas:
+  - key: chat-sessions
+    name: Chat and sessions
+    description: Talking to an agent in a chat, and the session list where every conversation, laptop or cloud, is found, shared and handed over.
+    code: [apps/canopy_sessions/**, frontend/src/pages/chat/**, frontend/src/pages/SessionsPage.tsx]
+    docs: [docs/architecture/chat-sessions.md, docs/architecture/chat-sessions-recording-and-transfer.md]
+    routes: [/w/:workspace/sessions, /sessions, /w/:workspace/threads]
+    mcp_tools: ["*session*", "*thread*", continue_session, report_back_to_parent]
+    events: [chat.*]
+  - key: agent-turns
+    name: Agent turns
+    description: Running an agent - dispatching a turn, watching it run on a runner and reading what it did.
+    code: [apps/harness/**, frontend/src/pages/agents/**, "canopy:src/orchestrator/turn_cli.py"]
+    docs: [docs/architecture/runner-routing.md, docs/architecture/access-turn-context.md]
+    routes: [/w/:workspace/agents/:slug/turns]
+    mcp_tools: ["*turn*", who_is_asking]
+    agents: ["*"]
+  - key: agents
+    name: Agents and their access
+    description: Creating and configuring agents - their definition, skills, schedules, roles and who may use them.
+    code: [apps/agents/**, apps/agent_definitions/**, frontend/src/pages/AgentsPage.tsx]
+    docs: [docs/architecture/access-agent-roles-and-access-list.md, docs/architecture/stored-agents.md]
+    routes: [/w/:workspace/agents, /w/:workspace/settings/topology/agents, /schedules, /w/:workspace/schedules]
+    mcp_tools: ["*_agent", "*_agents", "*agent_definition*", "*agent_role*", "*schedule*", "*access_line*", "*trigger*"]
+    events: [setting.changed]
+  - key: board
+    name: Board, tasks and projects
+    description: The work board - tasks, projects, milestones and triage that people and agents pick up and finish.
+    code: [apps/agents/work.py, apps/agents/project_members.py, frontend/src/pages/work/**]
+    docs: [docs/architecture/work.md]
+    routes: [/w/:workspace/tasks, /w/:workspace/projects, /w/:workspace/triage]
+    mcp_tools: ["*task*", "*project*", "*milestone*", "*triage*", "*label*"]
+    events: [task.done]
+  - key: brain
+    name: Brain
+    description: Canopy learning from sessions - learners, runs, findings and fixes, audits and the knowledge graph.
+    code: [apps/brain/**, frontend/src/pages/BrainPage.tsx, "canopy:plugins/canopy/skills/brain-learn/**"]
+    docs: [docs/architecture/brain.md, docs/architecture/brain-findings.md, docs/architecture/brain-knowledge-graph.md]
+    routes: [/w/:workspace/brain, /about/brain, /w/:workspace/network]
+    mcp_tools: ["brain_*", "knowledge_*", "*learning*", "*output*", "*finding*", "*audit*", "*learner*"]
+    events: [brain.*]
+  - key: coaching
+    name: Coaching
+    description: Coaches reading the sessions of people in learning mode and sending them notes on how they work.
+    code: [apps/canopy_sessions/coaching.py, apps/canopy_sessions/api_coaching.py, "canopy:plugins/canopy/skills/coach/**"]
+    docs: [docs/architecture/access-sessions-and-people.md]
+    mcp_tools: ["*coach*", "*learning_mode*"]
+    events: [coaching.*]
+  - key: pulse
+    name: Pulse and analytics
+    description: Every workspace week by week - adoption, the platform, busy areas and products - and the activity log behind it.
+    code: [apps/pulse/**, apps/events/analytics.py, frontend/src/pages/pulse/**]
+    docs: [docs/architecture/pulse.md, docs/architecture/analytics.md]
+    routes: [/w/:workspace/pulse, /w/:workspace/analytics, /w/:workspace/health, /pulse, /w/:workspace/activity, /activity]
+    mcp_tools: ["*pulse*", "*analytics*", "workspace_health*", "list_events", "list_timeline"]
+  - key: products
+    name: Products and areas
+    description: The products canopy's workspaces own, their areas, and each area's weekly use that Brain and Pulse read.
+    code: [apps/products/**]
+    docs: [docs/architecture/products.md]
+    mcp_tools: ["*product*", "*area_usage*"]
+  - key: runners
+    name: Runners and fleets
+    description: The machines that run agent turns - laptops and cloud boxes, pairing, fleets and where work is routed.
+    code: [apps/harness/api_runner_fleets.py, apps/harness/api_runner_invitations.py, frontend/src/pages/runner/**, "canopy:src/orchestrator/runner_cli.py"]
+    docs: [docs/architecture/runners.md, docs/architecture/runner-fleets.md]
+    routes: [/w/:workspace/runners, /w/:workspace/settings/topology, /pair, /w/:workspace/runner-invitations, /w/:workspace/runner-fleet-trees]
+    mcp_tools: ["*runner*"]
+    events: [runner.*]
+  - key: vaults
+    name: Vaults and credentials
+    description: Keeping secrets and credentials sealed for agents, workspaces and projects, and who may open them.
+    code: [apps/agents/credentials/**, frontend/src/pages/vault/**, "canopy:src/orchestrator/vault_cli.py"]
+    docs: [docs/architecture/vault.md, docs/architecture/vault-crypto.md]
+    routes: [/w/:workspace/vaults, /w/:workspace/settings/secrets, /aws-keys, /w/:workspace/people/:userId/confirm-vault-key]
+    mcp_tools: ["*vault*", "*secret*", "*credential*", "*key_cop*", "*aws_sealed*"]
+  - key: connections
+    name: Connections
+    description: Connecting outside systems and accounts (OAuth, host sites) so agents can act in them.
+    code: [apps/connections/**, apps/host_grants/**, frontend/src/pages/connections/**]
+    docs: [docs/architecture/vault-connections.md, docs/architecture/host-sites.md]
+    routes: [/w/:workspace/connections, /w/:workspace/settings/connections, /w/:workspace/settings/host-sites, /w/:workspace/sign-offs]
+    mcp_tools: ["*connection*", "*host_site*", "*host_grant*", "site_*", "*sign_off*"]
+  - key: workspace-apps
+    name: Workspace apps and views
+    description: Apps and dynamic views a workspace installs or builds, their pages, actions and tasks.
+    code: [apps/workspace_apps/**, apps/dynamic_views/**, apps/local_apps/**, frontend/src/pages/WorkspaceAppsPage.tsx]
+    docs: [docs/architecture/workspace-apps.md, docs/architecture/dynamic-views.md]
+    routes: [/w/:workspace/apps, /w/:workspace/app, /w/:workspace/views]
+    mcp_tools: ["*workspace_app*", "*dynamic_view*", "*local_app*", "app_*", "*app_store*"]
+  - key: huddles-meetings
+    name: Huddles and meetings
+    description: Agents and people meeting to push work forward - huddles, check-ins, meetings and their notes.
+    code: [apps/huddles/**, apps/meetings/**, frontend/src/pages/huddles/**, "canopy:src/orchestrator/huddle.py"]
+    docs: [docs/architecture/meetings.md]
+    routes: [/w/:workspace/huddles, /w/:workspace/meetings, /w/:workspace/agents/:slug/huddles, /listen]
+    mcp_tools: ["*huddle*", "*meeting*", "*checkin*", "*listen*"]
+  - key: mail-slack
+    name: Mail and Slack
+    description: Reaching agents by email and Slack - mailboxes, domains, routes, inbound mail and Slack threads.
+    code: [apps/mail/**, apps/inbound/**, apps/slack/**, frontend/src/pages/MailInboxPage.tsx]
+    docs: [docs/architecture/mail.md]
+    routes: [/w/:workspace/mail, /w/:workspace/settings/email, /w/:workspace/settings/inbound, /w/:workspace/settings/slack, /w/:workspace/agents/:slug/mail]
+    mcp_tools: ["*mail*", "*slack*", "*inbound*", "*channel_ingest*"]
+  - key: demos
+    name: Demos, walkthroughs and storyboards
+    description: Demo-driven development - narratives, walkthroughs, storyboards, reviews and shareouts.
+    code: [apps/walkthroughs/**, apps/storyboards/**, apps/shareouts/**, apps/runs/**, "canopy:plugins/canopy/skills/ddd-run/**"]
+    docs: [docs/architecture/api-demos-and-views.md]
+    routes: [/w/:workspace/ddd, /w/:workspace/walkthroughs, /w/:workspace/storyboards, /w/:workspace/shareouts, /w/:workspace/narrative, /w/:workspace/review, /w/:workspace/walkthrough]
+    mcp_tools: ["*walkthrough*", "*storyboard*", "*shareout*", "*narrative*", "*run_doc*", "*review*"]
+  - key: recipes
+    name: Recipes
+    description: Repeatable procedures captured from work and run again on new inputs.
+    code: [apps/recipes/**, frontend/src/pages/recipes/**, "canopy:plugins/canopy/skills/recipe-capture/**"]
+    docs: [docs/architecture/recipes.md]
+    routes: [/w/:workspace/recipes]
+    mcp_tools: ["recipes_*"]
+  - key: home-attention
+    name: Home, supervisor and approvals
+    description: What needs a person now - the home page, the supervisor feed and the approvals waiting on them.
+    code: [apps/attention/**, apps/approvals/**, frontend/src/pages/home/**, frontend/src/pages/SupervisorPage.tsx]
+    docs: [docs/architecture/approvals.md]
+    routes: [/home, /supervisor, /approvals, /w/:workspace/approvals, /ide]
+    mcp_tools: ["*attention*", "*approval*", "*handoff*"]
+  - key: workspaces-access
+    name: Workspaces, members and access
+    description: Workspaces and teams, inviting members, roles, access requests, admission rules and retention.
+    code: [apps/workspaces/**, apps/admission/**, apps/retention/**, frontend/src/pages/WorkspaceMembersPage.tsx]
+    docs: [docs/architecture/roles.md, docs/architecture/tenancy.md, docs/architecture/teams.md]
+    routes: [/w/:workspace/settings/members, /w/:workspace/settings/member-tree, /w/:workspace/settings/teams, /w/:workspace/settings/roles, /w/:workspace/settings/access-requests, /w/:workspace/settings/admission-rules, /w/:workspace/settings/retention, /w/:workspace/team, /w/:workspace/members, /new-workspace]
+    mcp_tools: ["*member*", "*invite*", "list_workspaces", "get_workspace", "create_workspace", "*admission*", "*retention*", "*access_request*", "*team*"]
+  - key: project-toolbox
+    name: Project toolboxes
+    description: A project's knowledge base, skills and shared MCP servers, read through canopy's project gateway.
+    code: [apps/mcp/project_gateway.py, apps/agents/project_files.py, "canopy:src/orchestrator/kb_engine.py"]
+    docs: [docs/architecture/project-files.md]
+    routes: [/w/:workspace/projects/:handle/kb]
+    mcp_tools: ["kb_*", project_file, project_skill, open_project, projects]
+  - key: plugin-cli
+    name: Canopy plugin and CLI
+    description: The canopy plugin and CLI on a person's machine - skills, the agent operating model, and `canopy` commands that drive canopy-web.
+    code: ["canopy:plugins/canopy/**", "canopy:src/orchestrator/**"]
+    docs: ["canopy:README.md"]
+    mcp_tools: [me, get_turn_caller_context]

@@ -14,6 +14,7 @@ import {
 } from 'canopy-ui/ui'
 import { useAuth } from '@/auth/AuthProvider'
 import { useTheme } from '@/theme/ThemeProvider'
+import { PageViews } from '@/analytics/PageViews'
 import { WorkspaceProvider, useGuestWorkspace, useWorkspace, useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { guestAppKeys } from '@/api/guests'
 import { ChooseChildren } from '@/components/accountMenu/ChooseChildren'
@@ -619,6 +620,7 @@ function AppShell() {
         fullBleed ? 'flex h-dvh flex-col overflow-hidden' : 'min-h-screen',
       )}
     >
+      {isAuthed && <PageViews workspace={active} />}
       {!appBarHidden && !chromeFolded && (
       <header
         ref={headerRef}

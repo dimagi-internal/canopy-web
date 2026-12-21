@@ -18,6 +18,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
 from . import areas, measures
+from . import products as product_areas
 from .counts import Counts, count
 from .weeks import MAX_WEEKS, Week, recent
 
@@ -80,10 +81,25 @@ def workspace(user, root: Workspace, *, weeks: int, now=None) -> dict:
         t = analytics.tables(admins, since=week.start, until=week.end)
         tables = {"week": week.start.date(), "agents": t["agents"][:TABLE_ROWS], "people": t["users"][:TABLE_ROWS]}
         busy = areas.busy(admins, shown, root_slug=root.slug, viewer=user)
+        merged = busy["areas"] + product_areas.busy(admins, shown)
+        merged.sort(key=lambda a: (-a["flags"][-1]["week"].toordinal(), -a["flags"][-1]["value"], a["kind"], a["key"]))
+        busy["areas"] = merged[:areas.MOST_AREAS]
     lenses += _lenses([measures.YOU], mine, shown, mine_before)
     return {"workspace": root.slug, "name": root.display_name or root.slug,
             "weeks": [_week_out(w) for w in shown], "lenses": lenses, "tables": tables, "areas": busy,
             "scope": {"workspaces": len(members), "admin_workspaces": len(admins)}}
+
+
+def products(request, root: Workspace, *, weeks: int, now=None) -> dict:
+    """The Products view of `root`'s pulse: the products owned by the tree the viewer is a member of (the adoption
+    lens's scope), their areas and each area's weeks (`products.view`)."""
+    _counted_weeks, shown = _weeks(weeks, now)
+    members = _readable(request.user, root, perms.READ)
+    return {"workspace": root.slug, "weeks": [_week_out(w) for w in shown],
+            "products": product_areas.view(request, members, shown),
+            "rule": {"baseline_weeks": areas.BASELINE_WEEKS, "spike_ratio": areas.SPIKE_RATIO,
+                     "min_change": areas.MIN_CHANGE, "min_people": areas.MIN_PEOPLE,
+                     "growth_weeks": areas.GROWTH_WEEKS}}
 
 
 def organisations() -> list[Workspace]:

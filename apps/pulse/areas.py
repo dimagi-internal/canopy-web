@@ -39,6 +39,9 @@ from .counts import _day_to_week
 from .weeks import Week
 
 AGENT, TOOL, PROJECT = "agent", "tool", "project"
+#: A product's area (`apps/products`), judged from its weekly numbers by `pulse.products.busy`, keyed
+#: `<product>/<area key>`.
+AREA = "area"
 SPIKE, GROWTH, DROP = "spike", "growth", "drop"
 
 #: The weeks before a week that make its baseline (their mean).
