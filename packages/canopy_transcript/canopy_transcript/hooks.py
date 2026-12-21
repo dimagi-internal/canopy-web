@@ -60,7 +60,12 @@ FORWARDED_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
 # `pendingPermissionCount`; a hook observer gets one notification and a message
 # string. Distinguishing the two by parsing that string would be guessing, so we
 # do not — "wants you" is the honest resolution of what a hook can see.
-ACTIVITY_EVENTS = ("UserPromptSubmit", "Stop", "Notification")
+ACTIVITY_EVENTS = ("UserPromptSubmit", "Stop", "StopFailure", "Notification")
+
+# The hooks that end a turn. Claude Code fires StopFailure INSTEAD of Stop when the
+# turn ends on an API error (a usage cap, a dead login, a 500), so every reader of
+# "the turn is over" takes both.
+TURN_END_EVENTS = ("Stop", "StopFailure")
 
 # A pending call has no result yet. The client renders it as "running…" and
 # replaces it when the matching PostToolUse (or the transcript row) lands, keyed
@@ -157,7 +162,7 @@ def activity_for_hook(payload: dict) -> str | None:
     event = payload.get("hook_event_name")
     if event == "UserPromptSubmit":
         return "working"
-    if event == "Stop":
+    if event in TURN_END_EVENTS:
         return "idle"
     if event == "Notification":
         return "blocked"

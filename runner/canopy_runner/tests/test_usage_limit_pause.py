@@ -54,6 +54,48 @@ def test_an_agent_writing_about_limits_does_not_pause(tmp_path):
     assert seen == []
 
 
+def test_a_turn_that_ends_on_a_cap_fires_stopfailure_not_stop_and_still_pauses(tmp_path):
+    """Claude Code fires StopFailure INSTEAD of Stop when a turn ends on an API error.
+    This is the hook a capped laptop actually gets; reading only Stop/Notification
+    left the box online and its sessions "stalled"."""
+    seen = []
+    t = _cap_transcript(tmp_path)
+    _listener(seen).handle_payload({"hook_event_name": "StopFailure", "error": "rate_limit",
+                                    "transcript_path": str(t)})
+    assert seen == [CAP]
+
+
+def test_stopfailure_carries_the_cap_when_the_transcript_tail_does_not(tmp_path):
+    seen = []
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n")
+    hl = _listener(seen)
+    payload = {"hook_event_name": "StopFailure", "error": "rate_limit", "session_id": "s1",
+               "last_assistant_message": CAP, "transcript_path": str(t)}
+    hl.handle_payload(payload)
+    hl.handle_payload(payload)   # the same failure re-read acts once
+    assert seen == [CAP]
+
+
+def test_a_stopfailure_that_is_not_a_cap_does_not_pause(tmp_path):
+    seen = []
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n")
+    _listener(seen).handle_payload({"hook_event_name": "StopFailure", "error": "server_error",
+                                    "last_assistant_message": "API Error: 500",
+                                    "transcript_path": str(t)})
+    assert seen == []
+
+
+def test_stopfailure_is_installed_and_ends_the_turn():
+    from canopy_runner import hook_install
+    from canopy_transcript import activity_for_hook, hook_retires_menu
+
+    assert "StopFailure" in hook_install.HOOK_EVENTS
+    assert activity_for_hook({"hook_event_name": "StopFailure"}) == "idle"
+    assert hook_retires_menu({"hook_event_name": "StopFailure"})
+
+
 def test_other_hook_kinds_never_read_the_transcript(tmp_path):
     seen = []
     t = _cap_transcript(tmp_path)

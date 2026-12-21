@@ -39,6 +39,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from canopy_transcript import (
+    TURN_END_EVENTS,
     activity_for_hook,
     events_for_hook,
     hook_retires_menu,
@@ -51,6 +52,23 @@ from canopy_transcript import (
 from canopy_transcript.api_error import api_error_at_transcript_end
 from canopy_transcript.signed_out import answered_at_transcript_end, signed_out_at_transcript_end
 from canopy_transcript.usage_limit import limit_at_transcript_end
+
+
+#: The hooks after which a session's transcript tail says how its turn ended: a turn's
+#: end (Stop, or StopFailure on an API error), and the idle Notification after it.
+TURN_CHECK_EVENTS = (*TURN_END_EVENTS, "Notification")
+
+def _cap_from_stop_failure(payload: dict) -> tuple[str, str] | None:
+    """(key, cap message) from a StopFailure whose `error` is `rate_limit`, when the
+    transcript tail did not show the cap record (not flushed yet, or a CLI that wrote
+    it differently). The hook's own `error` is Claude Code's classification, not
+    text an agent wrote, so it is as trustworthy as the record's flag. Keyed by
+    session and text, so a re-read of the same failure acts once."""
+    if payload.get("hook_event_name") != "StopFailure" or payload.get("error") != "rate_limit":
+        return None
+    text = str(payload.get("last_assistant_message") or payload.get("error_details")
+               or "usage limit reached")
+    return f"stopfailure:{payload.get('session_id') or ''}:{text}", text
 
 
 #: A session in-turn that no hook has spoken for in this long no longer holds the Mac awake.
@@ -273,7 +291,7 @@ class HookListener:
         drops the session from `_in_turn` on this very notification."""
         if self._on_api_error is None or self._resolve_task is None:
             return
-        if payload.get("hook_event_name") not in ("Stop", "Notification"):
+        if payload.get("hook_event_name") not in TURN_CHECK_EVENTS:
             return
         path = payload.get("transcript_path")
         if not isinstance(path, str) or not path:
@@ -321,13 +339,13 @@ class HookListener:
         """
         if self._on_usage_limit is None:
             return
-        if payload.get("hook_event_name") not in ("Stop", "Notification"):
+        if payload.get("hook_event_name") not in TURN_CHECK_EVENTS:
             return
         path = payload.get("transcript_path")
         if not isinstance(path, str) or not path:
             return
         try:
-            hit = limit_at_transcript_end(path)
+            hit = limit_at_transcript_end(path) or _cap_from_stop_failure(payload)
             if hit is None or hit[0] == self._last_cap_record:
                 return
             self._last_cap_record = hit[0]
@@ -341,7 +359,7 @@ class HookListener:
         tail, the API-error flag, any session on the box."""
         if self._on_signed_out is None and self._on_answered is None:
             return
-        if payload.get("hook_event_name") not in ("Stop", "Notification"):
+        if payload.get("hook_event_name") not in TURN_CHECK_EVENTS:
             return
         path = payload.get("transcript_path")
         if not isinstance(path, str) or not path:
@@ -397,7 +415,7 @@ class HookListener:
                     self._in_turn_seen[k] = now
             if event == "UserPromptSubmit":
                 self._in_turn.update(keys)
-            elif event == "Stop":
+            elif event in TURN_END_EVENTS:
                 self._in_turn.difference_update(keys)
             elif (event == "Notification"
                     and any(k in self._in_turn for k in keys)
