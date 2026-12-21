@@ -383,7 +383,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/pulse',
     title: 'Pulse',
-    use: 'When you want to know what Canopy is doing for this workspace and whether it is getting better week by week.',
+    use: 'When you want to see, in one glance, whether Canopy is getting better or worse for this workspace.',
   },
   {
     path: '/w/:workspace/analytics',

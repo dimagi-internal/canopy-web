@@ -14,9 +14,16 @@ never names one itself; a new measure is one entry there, and a new fact it need
 emitted at its one source (`docs/architecture/analytics.md`).
 
 A measure also says whether its lens leads with it (`headline`: three per lens, never activity, which is neither
-good nor bad) and where to look into it (`href`, a page under the workspace). The page opens with what moved
-most between the last two whole weeks (`frontend/src/pages/pulse/pulseMath.ts::movers`): good news and bad apart,
-activity never, and a count only when it moved by a fifth as well as by a floor, so noise is not news.
+good nor bad) and where to look into it (`href`, a page under the workspace).
+
+**The page opens on Trends: one line per lens and nothing else**, so it reads in a glance on a phone. Each line
+is the measure the lens leads with (its first headline), its value for the last whole week, a wide line of
+every week shown, and one word for where it is heading (`pulseMath.ts::trend`): the average of the newest
+whole weeks, up to three, against as many before them, `Rising` / `Falling` coloured by the measure's `better`,
+`Steady` below the same floor `movers` uses. The week still growing never counts, and one week is never a trend.
+**All measures** (one tap) is the full page: what moved most between the last two whole weeks
+(`pulseMath.ts::movers`, good news and bad apart, activity never, and a count only when it moved by a fifth as
+well as by a floor, so noise is not news), then every lens with its headline cards and its table.
 
 ## Lenses and tiers
 

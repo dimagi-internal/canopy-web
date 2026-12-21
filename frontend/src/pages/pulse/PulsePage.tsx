@@ -2,13 +2,13 @@ import { useState, type JSX, type ReactNode } from 'react'
 import { useParams } from 'react-router-dom'
 import { Segmented } from 'canopy-ui/ui'
 
-import { getWorkspacePulse, type WorkspacePulseOut } from '@/api/pulse'
+import { getWorkspacePulse, type PulseLensOut, type PulseMeasureOut, type WorkspacePulseOut } from '@/api/pulse'
 import { Td, Th } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
 import { toneText } from 'canopy-ui/lib'
 import { BusyAreas } from './BusyAreas'
-import { MeasureName, PulseLens } from './PulseLens'
-import { formatChange, formatValue, headlineIndex, movers, weekLabel, type Mover } from './pulseMath'
+import { MeasureName, PulseLens, Sparkline } from './PulseLens'
+import { formatChange, formatValue, headlineIndex, movers, trend, weekLabel, type Mover } from './pulseMath'
 
 // PULSE: this workspace week by week — what Canopy is doing for it, and whether that is getting better.
 // The server decides which lenses come back (`apps/pulse/service.py`): every member gets adoption and
@@ -22,9 +22,16 @@ const RANGES = [
   { value: '26', label: 'Half year' },
 ] as const
 
+/** Trends first: one line per lens, so the page reads in a glance on a phone; every measure is one tap away. */
+const VIEWS = [
+  { value: 'trends', label: 'Trends' },
+  { value: 'all', label: 'All measures' },
+] as const
+
 export function PulsePage(): JSX.Element {
   const { workspace: slug = '' } = useParams()
   const [weeks, setWeeks] = useState<string>('8')
+  const [view, setView] = useState<string>('trends')
   const { data, error } = useLoad(() => getWorkspacePulse(slug, Number(weeks)), [slug, weeks])
 
   return (
@@ -38,11 +45,14 @@ export function PulsePage(): JSX.Element {
             What Canopy is doing here, week by week. Weeks run Monday to Sunday (UTC); the current one is still growing.
           </p>
         </div>
-        <Segmented label="Weeks shown" value={weeks} onChange={setWeeks} options={RANGES} />
+        <div className="flex flex-wrap gap-2">
+          <Segmented label="View" value={view} onChange={setView} options={VIEWS} />
+          <Segmented label="Weeks shown" value={weeks} onChange={setWeeks} options={RANGES} />
+        </div>
       </header>
       {error ? <p className="text-[13px] text-destructive">{error.message}</p>
         : !data ? <p className="text-[13px] text-muted-foreground">Loading…</p>
-          : <Pulse p={data} />}
+          : view === 'trends' ? <Trends p={data} /> : <Pulse p={data} />}
     </div>
   )
 }
@@ -59,6 +69,48 @@ function Pulse({ p }: { p: WorkspacePulseOut }): JSX.Element {
       {p.areas && <BusyAreas areas={p.areas} weeks={p.weeks} />}
       {p.tables && <Tables t={p.tables} />}
     </>
+  )
+}
+
+/** The measure a lens leads with: its first headline, else its first measure that has a better way. */
+function lead(lens: PulseLensOut): PulseMeasureOut | undefined {
+  return lens.measures.find((m) => m.headline) ?? lens.measures.find((m) => m.better !== '')
+}
+
+const SAID = { rising: 'Rising', falling: 'Falling', steady: 'Steady' } as const
+
+/** TRENDS: each lens in one line — the measure it leads with, which way it is heading over the last
+ *  whole weeks, and the line itself. The question a person brings to Pulse is "is it getting better?",
+ *  and this answers it without a table. */
+function Trends({ p }: { p: WorkspacePulseOut }): JSX.Element {
+  const at = headlineIndex(p.weeks)
+  return (
+    <ul className="divide-y divide-border rounded-lg border border-border bg-card" data-testid="pulse-trends">
+      {p.lenses.map((lens) => {
+        const m = lead(lens)
+        if (!m) return null
+        const t = trend(m.values, p.weeks, m.unit, m.better)
+        return (
+          <li key={lens.key} className="space-y-1 p-4" data-testid={`pulse-trend-${lens.key}`}>
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 className="text-[13px] font-semibold text-foreground">{lens.label}</h2>
+              {t && <span className={`text-[13px] font-medium ${toneText(t.tone)}`}>{SAID[t.verdict]}</span>}
+            </div>
+            <div className="text-[12px] text-muted-foreground"><MeasureName m={m} workspace={p.workspace} /></div>
+            <div className="flex items-end gap-3">
+              <div className="text-2xl font-semibold tabular-nums text-foreground">{formatValue(m.values[at], m.unit)}</div>
+              <Sparkline values={m.values} label={m.label} size="lg" />
+            </div>
+            {t && (
+              <p className="text-[11px] text-muted-foreground">
+                Last {t.span === 1 ? 'week' : `${t.span} weeks`}: {formatValue(t.recent, m.unit)} on average,
+                against {formatValue(t.before, m.unit)} the {t.span === 1 ? 'week' : `${t.span} weeks`} before.
+              </p>
+            )}
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
