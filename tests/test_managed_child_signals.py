@@ -1,0 +1,258 @@
+"""What a managed child's parent hears the moment it happens (apps/canopy_sessions/child_signals.py):
+the child asks a question, a person answers it there, or a turn ends with no report back. Also
+the report kinds (lineage_api), a managed child's message to a session other than its parent,
+a send that waits behind a running turn, and where each child stands in the parent's envelope.
+"""
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from django.utils import timezone
+
+from apps.canopy_sessions import child_signals, lineage, lineage_api, ownership
+from apps.canopy_sessions.models import Message, RunnerBinding, Session
+from apps.harness import caller_context
+from apps.harness.models import Turn
+from apps.harness.signals import session_menu_changed
+from apps.harness.turn_close import close_turn
+from tests.token_helpers import pat_client
+
+from .fixtures.session_ownership import _as, _managed_child, w  # noqa: F401 — the fixture
+
+pytestmark = pytest.mark.django_db
+_WORLD = w
+
+
+@pytest.fixture(autouse=True)
+def _turns_stay_queued(settings):
+    """A send leaves its turn queued, as for a runner to claim (no inline stub run)."""
+    settings.CHAT_STUB_EXECUTOR = False
+
+MENU = {"question": "Move the campaign into the past?", "title": "Dates",
+        "options": [{"number": 1, "label": "Into the past", "description": "Dec 2026"},
+                    {"number": 2, "label": "Keep January 2027", "description": ""}],
+        "questions": [{"index": 0, "question": "Move the campaign into the past?", "header": "Dates",
+                       "options": [{"number": 1, "label": "Into the past", "description": "Dec 2026"},
+                                   {"number": 2, "label": "Keep January 2027", "description": ""}]}]}
+
+
+def _told(w, via):
+    return Turn.objects.filter(chat_session=w["parent"], initiator_via=via)
+
+
+def _child_turn(child, status=Turn.RUNNING):
+    return Turn.objects.create(chat_session=child, origin=Turn.ORIGIN_API, prompt="x", status=status,
+                               idempotency_key=uuid.uuid4().hex)
+
+
+def _reply(child, text, index=1):
+    Message.objects.create(session=child, role=Message.USER, plaintext="go", typed=True, turn_index=index - 1)
+    Message.objects.create(session=child, role=Message.ASSISTANT, plaintext=text, turn_index=index)
+
+
+def _end(capture, turn, status=Turn.DONE):
+    with capture(execute=True):
+        assert close_turn(turn, status, "", from_states=[Turn.RUNNING])
+
+
+def _bind(child, w, **fields):
+    return RunnerBinding.objects.create(**{"session": child, "runner": w["box"], "session_key": f"k-{child.pk}",
+                                           "reported_at": timezone.now(), **fields})
+
+
+# -- asked ------------------------------------------------------------------------------------
+
+def test_a_question_in_a_managed_child_reaches_the_parent_once(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    _child_turn(child)
+    for _ in range(2):
+        with django_capture_on_commit_callbacks(execute=True):
+            session_menu_changed.send(sender=RunnerBinding, session_id=child.pk, menu=MENU, new_ask=True)
+    told = _told(w, child_signals.VIA_ASKED).get()
+    assert "WAITING ON A DECISION" in told.prompt and "Move the campaign into the past?" in told.prompt
+    assert "1. Into the past — Dec 2026" in told.prompt and "2. Keep January 2027" in told.prompt
+    assert f"answer_menu on session {child.pk}" in told.prompt
+    assert (told.initiator_kind, told.initiator_user) == ("system", w["jj"])
+
+
+def test_a_restamp_a_retraction_or_an_unmanaged_session_says_nothing(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    with django_capture_on_commit_callbacks(execute=True):
+        session_menu_changed.send(sender=RunnerBinding, session_id=child.pk, menu=MENU, new_ask=False)
+        session_menu_changed.send(sender=RunnerBinding, session_id=child.pk, menu=None, new_ask=True)
+        session_menu_changed.send(sender=RunnerBinding, session_id=w["parent"].pk, menu=MENU, new_ask=True)
+    assert not _told(w, child_signals.VIA_ASKED).exists()
+
+
+def test_a_sensitive_child_s_question_is_not_repeated(w, monkeypatch):
+    child = _managed_child(w)
+    monkeypatch.setattr(child_signals, "sensitivity", SimpleNamespace(is_sensitive=lambda s: True))
+    told = child_signals.tell_asked(child.pk, MENU)
+    assert "Move the campaign" not in told.prompt and "private conversation" in told.prompt
+
+
+# -- answered ---------------------------------------------------------------------------------
+
+def test_a_person_answering_in_the_child_tells_the_parent_what_they_chose(w):
+    child = _managed_child(w)
+    _bind(child, w, pending_question=MENU)
+    r = _as(w["jj"]).post(f"/api/canopy-sessions/{child.pk}/answer-menu", {"option": 1},
+                          content_type="application/json")
+    assert r.json()["ok"] is True
+    told = _told(w, child_signals.VIA_ANSWERED).get()
+    assert "“Move the campaign into the past?” → Into the past" in told.prompt
+    assert "a decision the person made" in told.prompt
+
+
+def test_the_managing_agent_answering_is_not_news_to_its_parent(w):
+    child = _managed_child(w)
+    _bind(child, w, pending_question=MENU)
+    assert pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{child.pk}/answer-menu", {"option": 2},
+                                           content_type="application/json").json()["ok"] is True
+    assert not _told(w, child_signals.VIA_ANSWERED).exists()
+
+
+# -- idle -------------------------------------------------------------------------------------
+
+def test_a_child_whose_turn_ends_without_a_report_tells_the_parent_once(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    _reply(child, "Shipped the transplant code. Should I also run it for the four partners?")
+    _end(django_capture_on_commit_callbacks, turn)
+    told = _told(w, child_signals.VIA_IDLE).get()
+    assert "sent this conversation no report" in told.prompt
+    assert "Should I also run it for the four partners?" in told.prompt
+    assert child_signals.idle_tick() == 0  # the backstop does not tell it again
+    assert _told(w, child_signals.VIA_IDLE).count() == 1
+
+
+def test_a_child_that_reported_this_turn_or_is_still_busy_says_nothing(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    _reply(child, "Waiting on the transplant session.")
+    lineage_api.report_back(child, asker=w["jj"], summary="microplans done", kind="progress")
+    _end(django_capture_on_commit_callbacks, turn)
+    busy = _managed_child(w)
+    first = _child_turn(busy)
+    _child_turn(busy, status=Turn.QUEUED)
+    _reply(busy, "Part one done.")
+    _end(django_capture_on_commit_callbacks, first)
+    assert not _told(w, child_signals.VIA_IDLE).exists()
+
+
+def test_messages_to_siblings_are_named_when_the_child_goes_quiet(w, django_capture_on_commit_callbacks):
+    child, sibling = _managed_child(w), _managed_child(w)
+    turn = _child_turn(child)
+    r = pat_client(w["ada_login"]).post(
+        f"/api/canopy-sessions/{sibling.pk}/send", {"text": "here is the transplant recipe"},
+        content_type="application/json", HTTP_X_CANOPY_PARENT_SESSION=str(child.pk))
+    assert "not to the conversation managing you" in r.json()["note"]
+    _reply(child, "Done.")
+    _end(django_capture_on_commit_callbacks, turn)
+    assert f"messaged 1 other session(s) instead ({sibling.pk})" in _told(w, child_signals.VIA_IDLE).get().prompt
+
+
+def test_the_parent_messaging_its_own_child_gets_no_sibling_note(w):
+    child = _managed_child(w)
+    r = pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{child.pk}/send", {"text": "carry on"},
+                                        content_type="application/json",
+                                        HTTP_X_CANOPY_PARENT_SESSION=str(w["parent"].pk))
+    assert "managing you" not in r.json()["note"]
+    assert not (Session.objects.get(pk=child.pk).metadata or {}).get(child_signals.SIDE_SENDS_KEY)
+
+
+def test_a_child_that_reported_finished_is_closed_when_its_turn_ends(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)  # the dispatching turn is over
+    turn = _child_turn(child)
+    _reply(child, "All done, PR merged.")
+    lineage_api.report_back(child, asker=w["jj"], summary="All done", kind="final")
+    _end(django_capture_on_commit_callbacks, turn)
+    child.refresh_from_db()
+    assert (child.status, child.reap_state) == (Session.ARCHIVED, ownership.REAPED)
+    assert not _told(w, child_signals.VIA_IDLE).exists()
+
+
+def test_the_backstop_tells_once_the_reply_has_arrived(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    _end(django_capture_on_commit_callbacks, turn)  # no reply yet: canopy cannot tell it is idle
+    assert not _told(w, child_signals.VIA_IDLE).exists()
+    _reply(child, "Built it.")
+    assert child_signals.idle_tick() == 1
+    assert _told(w, child_signals.VIA_IDLE).count() == 1
+
+
+# -- report kinds -----------------------------------------------------------------------------
+
+def test_a_blocked_report_says_so_and_leaves_the_work_open(w):
+    child = _managed_child(w)
+    turn = lineage_api.report_back(child, asker=w["jj"], summary="Past or January?", kind="blocked")
+    assert turn.prompt.startswith("REPORT BACK (BLOCKED).") and "put the question to the person" in turn.prompt
+    child.refresh_from_db()
+    assert child.reported_back_at is None
+    assert (child.metadata or {})[lineage.REPORTS_KEY][-1]["kind"] == "blocked"
+    decided = lineage_api.report_back(child, asker=w["jj"], summary="jj chose the past", kind="decided")
+    assert decided.prompt.startswith("REPORT BACK (DECIDED).")
+    assert lineage_api.report_kind("", final=False) == "progress" and lineage_api.report_kind("") == "final"
+
+
+def test_the_route_takes_a_kind(w):
+    child = _managed_child(w)
+    r = _as(w["jj"]).post("/api/canopy-sessions/lineage/report-back",
+                          {"session_id": str(child.pk), "summary": "need a call", "kind": "blocked"},
+                          content_type="application/json")
+    assert r.status_code == 200, r.content
+    assert Turn.objects.get(pk=r.json()["turn_id"]).prompt.startswith("REPORT BACK (BLOCKED)")
+
+
+# -- a send that waits ------------------------------------------------------------------------
+
+def test_a_send_behind_a_running_turn_says_it_waits(w):
+    child = _managed_child(w)
+    Turn.objects.create(chat_session=child, origin=Turn.ORIGIN_API, prompt="supply chain", status=Turn.RUNNING,
+                        claimed_by=w["box"], claimed_at=timezone.now(), idempotency_key=uuid.uuid4().hex)
+    body = pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{child.pk}/send", {"text": "decide yourself"},
+                                           content_type="application/json").json()
+    assert body["queued_behind"] is not None and "stop_session_turn" in body["note"]
+    quiet = _managed_child(w)
+    assert pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{quiet.pk}/send", {"text": "go"},
+                                           content_type="application/json").json()["queued_behind"] is None
+
+
+# -- the parent's envelope ----------------------------------------------------------------------
+
+def test_the_parent_s_envelope_says_where_each_child_stands(w):
+    waiting, silent, finished = _managed_child(w), _managed_child(w), _managed_child(w)
+    _bind(waiting, w, pending_question=MENU)
+    _child_turn(silent, status=Turn.DONE)
+    _child_turn(finished, status=Turn.DONE)
+    lineage_api.report_back(finished, asker=w["jj"], summary="done", kind="final")
+    env = caller_context.build(w["turn"])
+    states = {c["session_id"]: c for c in env["managed_children"]["children"]}
+    assert states[str(waiting.pk)]["state"] == child_signals.WAITING
+    assert states[str(waiting.pk)]["question"] == "Move the campaign into the past?"
+    assert states[str(silent.pk)]["state"] == child_signals.SILENT
+    assert states[str(finished.pk)]["state"] == child_signals.FINISHED
+    assert states[str(finished.pk)]["last_report"]["kind"] == "final"
+    assert "close_session" in env["managed_children"]["do"]
+    tools = {t["name"] for t in env["situational_tools"]["tools"]}
+    assert {"answer_menu", "close_session"} <= tools
+
+
+def test_a_conversation_with_no_open_children_has_no_block(w):
+    child = _managed_child(w)
+    Session.objects.filter(pk=child.pk).update(status=Session.ARCHIVED)
+    env = caller_context.build(w["turn"])
+    assert env["managed_children"] is None
+    assert "answer_menu" not in {t["name"] for t in env["situational_tools"]["tools"]}
+
+
+def test_the_child_s_envelope_asks_for_a_blocked_report_not_a_question_on_its_page(w):
+    child = _managed_child(w)
+    turn = Turn.objects.create(canopy_session=child, agent=w["hal"], origin=Turn.ORIGIN_API, prompt="x",
+                               status=Turn.RUNNING, idempotency_key=uuid.uuid4().hex)
+    text = caller_context.build(turn)["managed_child"]["report_back"]
+    assert "`blocked`" in text and "not reports" in text

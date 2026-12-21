@@ -20252,8 +20252,14 @@ export interface paths {
          *     managed child, your agent's own login reports for it (the turn's agent, or the
          *     agent that dispatched it, by `turn_id` or `session_id`), accountable to the
          *     person behind the turn that dispatched it. A person names the session with
-         *     `session_id` and reports themselves. `final: false` sends an interim update;
-         *     the work carries on.
+         *     `session_id` and reports themselves.
+         *
+         *     `kind` says what the report is, so the parent can tell a finished piece of work from
+         *     one waiting on it: `progress` (an update; the work carries on), `blocked` (it cannot
+         *     go on until someone decides: say what, and the options; send it the moment you are
+         *     stuck, rather than asking a person on this session's own page), `decided` (a call was
+         *     made: say what and by whom) or `final` (the work is finished). Unsaid, `final: false`
+         *     is `progress` and anything else `final`.
          *
          *     409 for a session that was not started from another conversation, or whose
          *     parent is closed; 403 for someone who may not write in the parent.
@@ -20900,7 +20906,10 @@ export interface paths {
         readonly put?: never;
         /**
          * Answer the dialog an agent is blocked on
-         * @description Approve or refuse a permission prompt from the web.
+         * @description Answer the dialog an agent is blocked on: an `AskUserQuestion` (`option`, or
+         *     `selections` for several questions) or a permission prompt. `option: null` refuses.
+         *     The agent managing a child session may answer the child's question this way; a
+         *     person's answer in a managed child is told to the conversation managing it.
          *
          *     A refusal is a 200 with `ok:false` and a stable reason, not a 4xx: the dialog
          *     can go stale between the phone rendering it and a thumb reaching it, and the
@@ -59368,6 +59377,12 @@ export interface components {
              */
             readonly final: boolean;
             /**
+             * Kind
+             * @default
+             * @enum {string}
+             */
+            readonly kind: "progress" | "blocked" | "decided" | "final" | "";
+            /**
              * Turn Id
              * @default
              */
@@ -60204,11 +60219,33 @@ export interface components {
             /** Workspace */
             readonly workspace: string;
         };
+        /**
+         * QueuedBehindOut
+         * @description The turn a send waits behind: the agent reads the message only when it ends.
+         */
+        readonly QueuedBehindOut: {
+            /**
+             * Turn Id
+             * Format: uuid
+             */
+            readonly turn_id: string;
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+        };
         /** SendOut */
         readonly SendOut: {
             /** Turn Id */
             readonly turn_id: string | null;
             readonly message: components["schemas"]["MessageOut"];
+            readonly queued_behind?: components["schemas"]["QueuedBehindOut"] | null;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
         };
         /** SendIn */
         readonly SendIn: {

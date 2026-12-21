@@ -1,0 +1,410 @@
+"""What a managed child's parent hears from canopy, the moment it happens.
+
+An agent managing a child session (`ownership: managed`, ownership.py) needs one fact about
+it at all times: is it working, waiting on someone, or done? canopy knows each from its own
+rows, so it tells the parent conversation itself rather than leave the managing agent to
+remember to look:
+
+* **asked** — a dialog went up in the child (an `AskUserQuestion`, a permission prompt):
+  the work is blocked until someone answers. The person is pushed the question as for any
+  session (`push.services.notify_session_question`); the parent is told too, with the
+  question and its options, so its agent can answer it (`answer_menu`, which the managing
+  agent's login may call on a child it manages) or put it to the person where they already
+  are. One message per ask.
+* **answered** — a person answered that dialog in the child. The parent hears what was
+  decided and by whom, so a later report does not read as though nothing happened.
+* **idle** — a turn in the child ended done, nothing more is queued, running or waiting on
+  a dialog, and the child sent its parent no report of any kind during that turn. Nobody
+  heard the end of that work, so the parent is told at once rather than after
+  `SESSION_ORPHAN_TTL`, with the child's asking line when its last reply asks something, and
+  the other sessions it messaged that turn instead (`side_send_note`). One message per turn.
+  Never for a sensitive child: its words cannot be read to tell idle from just started.
+  A child that DID report finished is closed at once when it is clearly done
+  (`ownership.reap` for that one session, the reaper's own rule).
+
+`child_failed.py` covers a turn that failed or was lost. Each message is canopy's own
+(`initiator.system`), accountable to the person behind the dispatching turn
+(`lineage_api.report_person`), sent only into an open parent that person may still write
+in, and never carries a sensitive conversation's words.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import time
+from datetime import UTC, datetime, timedelta
+
+from django.db import transaction
+from django.db.models import Exists
+from django.dispatch import receiver
+from django.utils import timezone
+
+from apps.harness import initiator as who
+from apps.harness import sensitivity
+from apps.harness.models import Turn
+from apps.harness.signals import session_menu_changed, turn_closed
+from apps.workspaces import links
+
+from . import access, lineage, ownership, send_paths, serializers, session_state, staleness
+from .models import Session
+
+logger = logging.getLogger(__name__)
+
+VIA_ASKED, VIA_ANSWERED, VIA_IDLE = "child_asked", "child_answered", "child_idle"
+
+#: Session metadata on a managed child: the sessions other than its parent it sent a message
+#: to, newest last (`side_send_note`); and the turn whose going idle its parent was told of.
+SIDE_SENDS_KEY = "side_sends"
+IDLE_TOLD_KEY = "idle_told_turn"
+_SIDE_SENDS_KEPT = 20
+
+#: How far back the backstop looks for a child turn whose end it has not judged yet.
+IDLE_WINDOW = timedelta(hours=24)
+IDLE_BATCH = 50
+_QUESTION_MAX, _OPTION_MAX, _OPTIONS_SHOWN = 600, 160, 8
+
+
+# -- who to tell -----------------------------------------------------------------------
+
+def _target(child: Session):
+    """(parent, person) when `child` is a managed child whose open parent its accountable
+    person may still write in; else None."""
+    from .lineage_api import report_person  # noqa: PLC0415 — lineage_api imports the routers
+
+    if child.ownership != ownership.MANAGED or not child.parent_session_id or child.status == Session.ARCHIVED:
+        return None
+    parent = child.parent_session
+    if parent is None or parent.status == Session.ARCHIVED:
+        return None
+    person = report_person(child)
+    if person is None or not access.can_write(person, parent):
+        return None
+    return parent, person
+
+
+def _page(child: Session) -> str:
+    return links.scoped_url_or_none(child.workspace_id, f"/sessions/{child.pk}") or str(child.pk)
+
+
+def _tell(child: Session, *, via: str, key: str, text: str) -> Turn | None:
+    """One canopy message into `child`'s parent, as a turn there. `key` makes it once-only:
+    a second send with the same key is the first one. None when there is nobody to tell."""
+    target = _target(child)
+    if target is None:
+        return None
+    parent, person = target
+    _message, turn = send_paths.send_from(
+        "canopy", session=parent, user=person, runner_requirements=(), chat_surface=False,
+        initiator=who.system(via=via, accountable=person), client_id=f"{via}-{key}",
+        text=f"Automatic message from canopy about a session you are managing for this conversation "
+             f"({_page(child)}): {text}")
+    return turn
+
+
+def _safely(what: str, fn, *args, **kwargs):
+    """Run a telling; telling the parent is never worth breaking what triggered it."""
+    try:
+        with transaction.atomic():
+            return fn(*args, **kwargs)
+    except Exception:  # noqa: BLE001
+        logger.exception("could not tell a managed child's parent: %s", what)
+        return None
+
+
+# -- the dialog: asked, answered -----------------------------------------------------
+
+def _clip(text, n: int) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def _questions(menu: dict) -> list[dict]:
+    qs = menu.get("questions")
+    if isinstance(qs, list) and qs:
+        return [q for q in qs if isinstance(q, dict)]
+    return [{"question": menu.get("question") or menu.get("title") or "", "options": menu.get("options") or []}]
+
+
+def _options(q: dict) -> list[dict]:
+    return [o for o in (q.get("options") or []) if isinstance(o, dict)]
+
+
+def _describe_ask(menu: dict) -> str:
+    """The ask in words: each question, then its numbered options."""
+    parts = []
+    for i, q in enumerate(_questions(menu)):
+        line = _clip(q.get("question") or q.get("header") or "", _QUESTION_MAX) or "(no question text)"
+        opts = _options(q)
+        shown = [f"{o.get('number') or n}. {_clip(o.get('label'), _OPTION_MAX)}"
+                 + (f" — {_clip(o.get('description'), _OPTION_MAX)}" if o.get("description") else "")
+                 for n, o in enumerate(opts[:_OPTIONS_SHOWN], start=1)]
+        more = f" (+{len(opts) - _OPTIONS_SHOWN} more)" if len(opts) > _OPTIONS_SHOWN else ""
+        label = f"Question {i + 1}: " if len(_questions(menu)) > 1 else "It asks: "
+        parts.append(label + line + (" Options: " + "; ".join(shown) + more if shown else ""))
+    return " ".join(parts)
+
+
+def _ask_key(child: Session, menu: dict) -> str:
+    """The same ask is told once; the same words asked in a later turn are a new ask."""
+    live = staleness.driving_turns_of(child).filter(status__in=list(Turn.NON_TERMINAL)).order_by(
+        "-created_at").values_list("pk", flat=True).first()
+    words = json.dumps([[q.get("question"), [o.get("label") for o in _options(q)]] for q in _questions(menu)],
+                       sort_keys=True, default=str)
+    digest = hashlib.sha256(f"{live}|{words}".encode()).hexdigest()[:16]
+    return f"{child.pk}-{digest}"
+
+
+def tell_asked(session_id, menu: dict) -> Turn | None:
+    """A dialog just went up in `session_id`: tell its parent, if it is a managed child."""
+    child = Session.objects.select_related("parent_session", "parent_turn").filter(pk=session_id).first()
+    if child is None or not menu or child.ownership != ownership.MANAGED:
+        return None
+    if sensitivity.is_sensitive(child):
+        ask = "It is a private conversation, so its words are not repeated here: open it to read the question."
+    elif menu.get("options") or menu.get("questions"):
+        ask = _describe_ask(menu)
+    else:
+        ask = f"Its screen shows: {_clip(menu.get('question') or menu.get('body') or '', _QUESTION_MAX)}"
+    return _tell(child, via=VIA_ASKED, key=_ask_key(child, menu), text=(
+        "it is WAITING ON A DECISION and will not go on until it is answered. " + ask + " "
+        f"If the answer is within what you were asked to do, answer it yourself: answer_menu on session "
+        f"{child.pk} with the option's number (`option`, or `selections` for several questions). Otherwise "
+        "put the question to the person here now, plainly, as a decision waiting on them, and answer it "
+        "there with their choice. The person was sent the question too; if they answer it in that session, "
+        "you will be told what they chose."))
+
+
+def _chosen(menu: dict, *, option, selections, texts) -> str:
+    """What an answer picked, in the options' own words."""
+    qs = _questions(menu)
+    picks = selections if isinstance(selections, list) and selections else ([[option]] if option else [])
+    out = []
+    for i, q in enumerate(qs):
+        nums = picks[i] if i < len(picks) and isinstance(picks[i], list) else []
+        by_num = {int(o.get("number") or n): o for n, o in enumerate(_options(q), start=1)}
+        words = [_clip(by_num[n].get("label"), _OPTION_MAX) for n in nums if isinstance(n, int) and n in by_num]
+        free = texts[i] if isinstance(texts, list) and i < len(texts) and texts[i] else ""
+        if free:
+            words.append(f"“{_clip(free, _QUESTION_MAX)}”")
+        if words:
+            q_words = _clip(q.get("question") or q.get("header") or "", _QUESTION_MAX)
+            out.append((f"“{q_words}” → " if q_words else "") + ", ".join(words))
+    return "; ".join(out)
+
+
+def tell_answered(child: Session, user, *, menu: dict | None, option, selections=None, texts=None,
+                  answer_id: str = "") -> Turn | None:
+    """A person answered the dialog `child` was waiting on: tell its parent what was decided
+    and by whom. An answer from an agent's own login (the managing agent answering on the
+    parent's behalf) is not news to the parent."""
+    if child.ownership != ownership.MANAGED or ownership.agent_of_login(user) is not None:
+        return None
+    name = (user.get_full_name() or user.email or "Someone").strip()
+    if option is None and not selections:
+        decided = "refused the dialog (Escape); the agent there decides what to do next."
+    elif sensitivity.is_sensitive(child) or not menu:
+        decided = "answered it. Open that session to see the choice."
+    else:
+        chose = _chosen(menu, option=option, selections=selections, texts=texts)
+        decided = f"answered it: {chose or 'open that session to see the choice'}."
+    return _tell(child, via=VIA_ANSWERED, key=f"{child.pk}-{answer_id or time.time()}", text=(
+        f"{name} answered the question it was waiting on, in that session. They {decided} "
+        "That is a decision the person made: say it here as one, and carry it into anything you tell them next."))
+
+
+@receiver(session_menu_changed, dispatch_uid="managed_child_parent_hears_the_ask")
+def _on_menu(sender, session_id, menu, new_ask=False, **kwargs):
+    if new_ask and menu:
+        transaction.on_commit(lambda: _safely("asked", tell_asked, session_id, menu))
+
+
+# -- sends to sessions other than the parent ---------------------------------------------
+
+def caller_session(request=None) -> Session | None:
+    """The session this request is made from, as the canopy plugin's provenance headers name
+    it (`harness.provenance.parent_fields`), or None."""
+    from apps.harness import provenance  # noqa: PLC0415 — provenance reads the bound request
+
+    try:
+        fields, _raw = provenance.parent_fields()
+    except Exception:  # noqa: BLE001 — a hint, never a failed send
+        return None
+    return fields.get("parent_session")
+
+
+def side_send_note(sender: Session | None, target: Session) -> str:
+    """When a managed child messages a session that is not its parent: record it on the child
+    (the parent hears of it if the child then goes quiet, `tell_idle`) and return the note the
+    sender is answered with. "" for any other send."""
+    if (sender is None or sender.ownership != ownership.MANAGED or not sender.parent_session_id
+            or target.pk in (sender.pk, sender.parent_session_id)):
+        return ""
+    with transaction.atomic():
+        locked = Session.objects.select_for_update().get(pk=sender.pk)
+        meta = dict(locked.metadata or {})
+        meta[SIDE_SENDS_KEY] = (list(meta.get(SIDE_SENDS_KEY) or [])
+                                + [{"at": time.time(), "to": str(target.pk)}])[-_SIDE_SENDS_KEPT:]
+        locked.metadata = meta
+        locked.save(update_fields=["metadata", "updated_at"])
+    return ("This message went to another session, not to the conversation managing you, which hears nothing "
+            "of it. Tell that conversation what matters with report_back_to_parent (kind: progress, blocked, "
+            "decided or final).")
+
+
+# -- a turn ended: idle, or done ----------------------------------------------------------
+
+def _reports_since(child: Session, since) -> list[dict]:
+    at = since.timestamp() if since is not None else 0
+    return [r for r in (child.metadata or {}).get(lineage.REPORTS_KEY) or [] if (r.get("at") or 0) >= at]
+
+
+def _side_sends_since(child: Session, since) -> list[str]:
+    at = since.timestamp() if since is not None else 0
+    seen: list[str] = []
+    for r in (child.metadata or {}).get(SIDE_SENDS_KEY) or []:
+        if (r.get("at") or 0) >= at and r.get("to") and r["to"] not in seen:
+            seen.append(r["to"])
+    return seen
+
+
+def _busy(child: Session) -> bool:
+    """Still working or waiting: a turn queued or running, its engine running, or a dialog up."""
+    binding = getattr(child, "runner_binding", None)
+    return (serializers.pending_menu(child) is not None
+            or session_state.is_running(child, binding)
+            or staleness.driving_turns_of(child).filter(status__in=list(Turn.NON_TERMINAL)).exists())
+
+
+def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
+    """`turn`, `child`'s newest, ended done. If the child is now idle and sent its parent no
+    report during that turn, tell the parent (once per turn). If it reported finished and is
+    clearly done, close it now. Returns the parent's new turn, "closed", or None."""
+    if child.ownership != ownership.MANAGED or child.status == Session.ARCHIVED or _busy(child):
+        return None
+    newest = staleness.driving_turns_of(child).order_by("-created_at").first()
+    if newest is None or newest.pk != turn.pk or turn.status != Turn.DONE:
+        return None
+    meta = child.metadata or {}
+    if meta.get(IDLE_TOLD_KEY) == str(turn.pk):
+        return None
+    reports = _reports_since(child, turn.created_at)
+    if any(r.get("final") for r in reports):
+        return _close_if_done(child)
+    if reports:
+        return None  # it told its parent where it stands this turn
+    if sensitivity.is_sensitive(child):
+        # Its words cannot be read, so "idle" cannot be told from a laptop turn that has only just
+        # started its session: it is left to the reaper, as before.
+        return None
+    verdict, why = ownership.classify(child)
+    if verdict == ownership.UNSURE:
+        return None  # its reply has not arrived yet, or cannot be read: the backstop tries again
+    asking = why if verdict == ownership.ASKS else ""
+    others = _side_sends_since(child, turn.created_at)
+    told = _tell(child, via=VIA_IDLE, key=str(turn.pk), text=(
+        "its turn ended and nothing more is queued, but it sent this conversation no report. "
+        + (f"Its last reply asks: “{_clip(asking, _QUESTION_MAX)}”. " if asking else "")
+        + (f"It messaged {len(others)} other session(s) instead ({', '.join(others[:5])}). " if others else "")
+        + "Read where it stands, then close it (close_session) if its work is finished, send it what it needs, "
+        "or tell the person here what is waiting on them."))
+    with transaction.atomic():
+        locked = Session.objects.select_for_update().get(pk=child.pk)
+        locked.metadata = {**(locked.metadata or {}), IDLE_TOLD_KEY: str(turn.pk)}
+        locked.save(update_fields=["metadata", "updated_at"])
+    return told
+
+
+def _close_if_done(child: Session) -> str | None:
+    """A child that reported finished: close it now when the reaper's own rule is sure."""
+    from . import housekeeping  # noqa: PLC0415 — housekeeping imports this module's neighbours
+
+    if not housekeeping.is_on(housekeeping.REAPER):
+        return None
+    rows = ownership.reap(session_ids=[child.pk])
+    return "closed" if any(r.action == ownership.REAPED for r in rows) else None
+
+
+def _on_done(turn_id) -> None:
+    turn = Turn.objects.select_related("chat_session", "canopy_session").filter(pk=turn_id).first()
+    child = turn and (turn.chat_session or turn.canopy_session)
+    if child is not None and child.ownership == ownership.MANAGED:
+        tell_idle(child, turn)
+
+
+@receiver(turn_closed, dispatch_uid="managed_child_parent_hears_it_went_idle")
+def _on_turn_closed(sender, turn, **kwargs):
+    if turn.status == Turn.DONE:
+        transaction.on_commit(lambda: _safely("idle", _on_done, turn.pk))
+
+
+def idle_tick(now=None) -> int:
+    """The backstop for `tell_idle`: a managed child whose newest turn ended done in the last
+    `IDLE_WINDOW` and whose reply had not arrived when it ended. Run with the reaper. Returns
+    how many parents were told or children closed."""
+    now = now or timezone.now()
+    in_flight = staleness.driving_turns().filter(status__in=list(Turn.NON_TERMINAL))
+    rows = (ownership.with_last_turn(
+        Session.objects.filter(ownership=ownership.MANAGED, parent_session__isnull=False, reap_state="")
+        .exclude(status=Session.ARCHIVED).exclude(parent_session__status=Session.ARCHIVED))
+        .filter(_last_turn__gte=now - IDLE_WINDOW)
+        .exclude(Exists(in_flight))
+        .select_related("parent_session", "parent_turn", "runner_binding")
+        .order_by("-_last_turn")[:IDLE_BATCH])
+    done = 0
+    for child in rows:
+        turn = staleness.driving_turns_of(child).order_by("-created_at").first()
+        if turn is None or (child.metadata or {}).get(IDLE_TOLD_KEY) == str(turn.pk):
+            continue
+        if _safely("idle backstop", tell_idle, child, turn):
+            done += 1
+    return done
+
+
+# -- where each child stands, for the conversation managing it --------------------------
+
+#: A managed child's state, as its parent's envelope gives it (`state_of`).
+WAITING, WORKING, FINISHED, REPORTED, SILENT, JUDGE = (
+    "waiting_on_a_decision", "working", "finished", "reported", "silent", "needs_judgment")
+CHILDREN_SHOWN = 10
+
+
+def state_of(child: Session) -> dict:
+    """Where `child` stands: waiting on a decision (a dialog up), working (running or queued),
+    finished (idle after reporting finished), reported (idle after an interim report), silent
+    (idle with no report since its last turn started), or needs judgment (the reaper's call)."""
+    out = {"session_id": str(child.pk), "title": _clip(child.title, 120), "url": _page(child)}
+    reports = (child.metadata or {}).get(lineage.REPORTS_KEY) or []
+    if reports:
+        last = reports[-1]
+        out["last_report"] = {"kind": last.get("kind") or ("final" if last.get("final") else "progress"),
+                              "at": datetime.fromtimestamp(last.get("at") or 0, tz=UTC).isoformat()}
+    menu = serializers.pending_menu(child)
+    if child.reap_state == ownership.NEEDS_JUDGMENT:
+        out["state"] = JUDGE
+    elif menu is not None:
+        out["state"] = WAITING
+        if not sensitivity.is_sensitive(child):
+            out["question"] = _clip(_questions(menu)[0].get("question") or menu.get("question") or "", 300)
+    elif _busy(child):
+        out["state"] = WORKING
+    else:
+        turn = staleness.driving_turns_of(child).order_by("-created_at").first()
+        since = _reports_since(child, turn.created_at if turn is not None else None)
+        out["state"] = (FINISHED if any(r.get("final") for r in since)
+                        else REPORTED if since else SILENT)
+    return out
+
+
+def children_of(session: Session) -> list[dict]:
+    """The open managed children of `session`, newest first, each with `state_of`."""
+    rows = (Session.objects.filter(parent_session=session, ownership=ownership.MANAGED)
+            .exclude(status=Session.ARCHIVED).select_related("runner_binding", "agent")
+            .order_by("-created_at")[:CHILDREN_SHOWN])
+    return [state_of(c) for c in rows]
+
+
+def is_managing(session: Session | None) -> bool:
+    """Whether `session` has an open managed child."""
+    return bool(session is not None and Session.objects.filter(
+        parent_session=session, ownership=ownership.MANAGED).exclude(status=Session.ARCHIVED).exists())

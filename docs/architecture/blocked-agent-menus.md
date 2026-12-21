@@ -56,6 +56,7 @@ People look *because* a session went quiet, so a menu must not exist only as a l
 
 - `RunnerBinding.pending_question` holds it, and one reader serves it, `apps/canopy_sessions/serializers.py::pending_menu`, to the WS connect snapshot, `GET /api/canopy-sessions/{id}` and the list's `waiting_on_you`. Do not add a second reader.
 - `session.menu` frames push the EDGES (appear/clear) to an open chat (`apps/harness/session_sync.py`, `apps/canopy_sessions/consumers.py`).
+- A new ask in a managed child session also reaches the conversation managing it, with its question and options, and a person's answer there is told to it as their decision (`apps/canopy_sessions/child_signals.py`; [session-ownership.md](session-ownership.md)).
 - A bare `blocked` activity frame does not retract the menu (the hook path sends none); only a non-blocked state does.
 
 ### The composer lock

@@ -4,6 +4,7 @@ from __future__ import annotations
 import uuid
 
 from django.http import HttpRequest
+from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.agents import app_entries
@@ -11,16 +12,16 @@ from apps.agents import services as agent_services
 from apps.api.errors import refusals
 from apps.api.route_gates import gate
 from apps.embedding import delegation
-from apps.harness import acting_person, clis
+from apps.harness import acting_person, clis, sensitivity
 from apps.harness import initiator as who
-from apps.harness import sensitivity
-from apps.harness.models import Runner
+from apps.harness.models import Runner, Turn
 from apps.realtime import groups
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
 from . import (
     access,
+    child_signals,
     content_deletion,
     continue_as_yourself,
     control,
@@ -33,6 +34,16 @@ from . import (
     services,
 )
 from . import send as cs_send
+
+# The one session router and the helpers its routes share; api.py imports this
+# module after defining them.
+from .api import (
+    _in_it_or_403,
+    _session_or_404,
+    _site_scoped,
+    _visible_slugs,
+    router,
+)
 from .models import Session
 from .schemas import (
     ContinueIn,
@@ -55,15 +66,6 @@ from .schemas import (
     SessionOut,
     SessionTitleIn,
     TurnOutMinimal,
-)
-# The one session router and the helpers its routes share; api.py imports this
-# module after defining them.
-from .api import (
-    _in_it_or_403,
-    _session_or_404,
-    _site_scoped,
-    _visible_slugs,
-    router,
 )
 from .session_row import session_out
 
@@ -409,6 +411,7 @@ def send(request: HttpRequest, session_id: uuid.UUID, payload: SendIn):
         raise HttpError(422, "message text is required")
     # The page this was sent from: the agent reaches its site through that page's grant.
     services.note_request_grant(session, request)
+    side = child_signals.side_send_note(child_signals.caller_session(), session)
     message, turn = send_paths.send_from(
         "rest", session=session, text=payload.text, user=request.user,
         client_id=payload.client_id,
@@ -423,7 +426,27 @@ def send(request: HttpRequest, session_id: uuid.UUID, payload: SendIn):
     # connect as "<you> is typing". Tells the room with the same frame the socket
     # sends (`draft.updated`, rendered per recipient by the consumer).
     cs_send.clear_draft_after_http_send(session, request.user, payload.text)
-    return {"turn_id": turn.id if turn else None, "message": MessageOut.from_orm(message)}
+    behind, wait = _waits_behind(turn)
+    return {"turn_id": turn.id if turn else None, "message": MessageOut.from_orm(message),
+            "queued_behind": behind, "note": " ".join(n for n in (wait, side) if n)}
+
+
+def _waits_behind(turn) -> tuple[dict | None, str]:
+    """(the running turn a just-queued `turn` waits behind, the sender's note), or (None, "").
+    A runner that delivers into a running turn never makes one wait (`routing_orders.blocking_turn`)."""
+    if turn is None or turn.status != Turn.QUEUED:
+        return None, ""
+    from apps.harness import routing_orders  # noqa: PLC0415 — as the claim's own rule
+
+    held = routing_orders.blocking_turn(turn)
+    if held is None:
+        return None, ""
+    since = held.claimed_at or held.created_at
+    mins = max(0, int((timezone.now() - since).total_seconds() // 60))
+    return ({"turn_id": held.pk, "since": since},
+            f"Queued: a turn has been running in that session for {mins} min and the agent reads this "
+            "message only when it ends. If it must see it now, stop that turn (stop_session_turn, which "
+            "drops this queued message too) and send it again.")
 
 
 @router.post(
@@ -503,7 +526,10 @@ def fork_session(request: HttpRequest, session_id: uuid.UUID, payload: ForkIn):
 )
 @gate("session-acl", kind="conversation")  # write
 def answer_menu(request: HttpRequest, session_id: uuid.UUID, payload: MenuAnswerIn):
-    """Approve or refuse a permission prompt from the web.
+    """Answer the dialog an agent is blocked on: an `AskUserQuestion` (`option`, or
+    `selections` for several questions) or a permission prompt. `option: null` refuses.
+    The agent managing a child session may answer the child's question this way; a
+    person's answer in a managed child is told to the conversation managing it.
 
     A refusal is a 200 with `ok:false` and a stable reason, not a 4xx: the dialog
     can go stale between the phone rendering it and a thumb reaching it, and the
@@ -511,9 +537,16 @@ def answer_menu(request: HttpRequest, session_id: uuid.UUID, payload: MenuAnswer
     Same shape `reset` uses for the same reason.
     """
     session = _session_or_404(request, session_id, write=True)
+    binding = getattr(session, "runner_binding", None)
+    menu = (binding.pending_question if binding is not None else None) or None
     outcome = control.answer_menu(session=session, option=payload.option,
                                    selections=payload.selections,
                                    texts=payload.texts)
+    if outcome == "sent" and session.ownership == ownership.MANAGED:
+        # A person deciding in a managed child: the conversation managing it hears what they chose.
+        child_signals.tell_answered(session, request.user, menu=menu, option=payload.option,
+                                    selections=payload.selections, texts=payload.texts,
+                                    answer_id=str((binding.pending_answer or {}).get("id") or ""))
     return {"ok": outcome == "sent", "reason": "" if outcome == "sent" else outcome}
 
 
