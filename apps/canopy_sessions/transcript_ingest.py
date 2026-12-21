@@ -242,8 +242,8 @@ def _move_binding_to_successor(old, binding, *, transcript_id: str = "", success
     The binding's derived state belongs to the conversation it was describing,
     so it is reset: the transcript identity (blank makes the runner ship the
     successor's whole history — see `ensure_transcript_identity`), the epoch
-    offset, any dialog, and the per-viewer flags (a viewer is attached to the OLD
-    session's id, not the successor's)."""
+    offset, any dialog, the per-viewer flags (a viewer is attached to the OLD
+    session's id, not the successor's) and when the box last interacted with it."""
     if successor is None:
         from .autotitle import names_nothing
 
@@ -273,6 +273,11 @@ def _move_binding_to_successor(old, binding, *, transcript_id: str = "", success
     binding.transferred_at = binding.transferred_from = None
     binding.pending_question = None
     binding.pending_answer = None
+    # When the box last touched the OLD conversation is not the successor's
+    # activity: kept, it is what `last_activity_at` reads first, so a successor
+    # created and worked in today sorted as days old (a cloud runner never
+    # restamps it — a mail turn's work session dated to its laptop past).
+    binding.last_interacted_at = None
     binding.stream_desired = False
     binding.backfill_requested = False
     binding.close_requested = False

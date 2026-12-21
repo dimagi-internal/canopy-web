@@ -154,3 +154,29 @@ def test_the_report_endpoint_accepts_the_id(runner, ws):
         assert resp.status_code == 200, resp.content
     assert Session.objects.filter(runner_binding__isnull=True).count() == 1
     assert _binding().task_uid == "task-b"
+
+
+def test_a_successor_does_not_inherit_the_old_conversations_activity(runner, ws):
+    # A mail turn reopened last week's session on a cloud box and worked in its
+    # successor for twenty minutes; the successor still read "last active" as the
+    # laptop's last touch days earlier, so the session list sorted it out of sight.
+    import datetime as dt
+
+    from django.db import transaction
+    from django.utils import timezone
+
+    from apps.canopy_sessions import transcript_read
+    from apps.canopy_sessions.transcript_ingest import _move_binding_to_successor
+
+    _report(runner, ws, _reported("supply", "task-a"))
+    b = _binding()
+    week_ago = timezone.now() - dt.timedelta(days=4)
+    RunnerBinding.objects.filter(pk=b.pk).update(last_interacted_at=week_ago)
+    with transaction.atomic():
+        b = RunnerBinding.objects.select_for_update().get(pk=b.pk)
+        old = Session.objects.select_for_update().get(pk=b.session_id)
+        successor = _move_binding_to_successor(old, b, transcript_id="t-new")
+
+    b = _binding()
+    assert b.session_id == successor.pk and b.last_interacted_at is None
+    assert transcript_read.last_activity_at(successor, b) > week_ago + dt.timedelta(days=3)
