@@ -5,13 +5,15 @@ wait nobody restated; the handback action; and `stale_reason`, which flags a car
 whose own account is older than the work done for it or that has waited too long.
 """
 import datetime as dt
+import importlib
 
 import pytest
+from django.apps import apps
 from django.contrib.auth.models import User
 from django.utils import timezone
 
 from apps.agents import services
-from apps.agents.models import Agent, AgentTask, AgentTaskAction
+from apps.agents.models import Agent, AgentTask, AgentTaskAction, TaskEvent
 from apps.agents.services import freshness
 from apps.harness import services as harness
 from apps.harness.models import Turn
@@ -144,11 +146,64 @@ def test_handback_on_a_card_waiting_on_nobody_is_refused(world):
 
 # --- stale_reason ------------------------------------------------------------------
 
-def _turn(agent, *, key, at, task=None, ref=""):
+def _turn(agent, *, key, at, task=None, ref="", status=Turn.DONE):
     turn, _ = harness.enqueue_turn(agent=agent, origin=Turn.ORIGIN_API, idempotency_key=key, prompt="go",
                                    origin_ref={"task_ext_id": ref} if ref else None)
-    Turn.objects.filter(pk=turn.pk).update(created_at=at, finished_at=at, raised_from_task=task)
+    Turn.objects.filter(pk=turn.pk).update(
+        created_at=at, claimed_at=at, finished_at=at + dt.timedelta(minutes=30), status=status, raised_from_task=task)
     return turn
+
+
+@pytest.mark.parametrize("by_ref", [True, False])
+def test_a_card_reported_on_during_its_turn_is_not_stale(world, by_ref):
+    """The normal case: the agent reports, then its turn finishes. Only the start counts."""
+    _u, _ws, agent = world
+    task = services.patch_task(_card(agent), {"notes": "shipped"}, by_agent=agent)
+    AgentTask.objects.filter(pk=task.pk).update(created_at=task.reported_at - dt.timedelta(days=1))
+    task.refresh_from_db()
+    began = task.reported_at - dt.timedelta(minutes=10)
+    _turn(agent, key="mid", at=began, **({"ref": task.ext_id} if by_ref else {"task": task}))
+    [fresh] = freshness.annotate_linked_work([task])
+    assert fresh.stale_reason == ""
+
+
+def test_work_that_has_not_run_or_has_no_known_start_is_not_newer(world):
+    _u, _ws, agent = world
+    task = services.patch_task(_card(agent), {"notes": "started"}, by_agent=agent)
+    later = task.reported_at + dt.timedelta(hours=1)
+    for status in (Turn.QUEUED, Turn.RUNNING, Turn.CANCELLED, Turn.MISSED):
+        _turn(agent, key=f"s-{status}", at=later, task=task, status=status)
+    closeout = _turn(agent, key="closeout", at=later, ref=task.ext_id)
+    Turn.objects.filter(pk=closeout.pk).update(claimed_at=None, started_at=None)
+    [fresh] = freshness.annotate_linked_work([task])
+    assert fresh.linked_work_at is None and fresh.stale_reason == ""
+
+
+def test_the_backfill_takes_the_last_real_report_from_history(world):
+    """A rank, label or priority change is not a report, nor is a nudge; a card with no
+    report in its history stays empty, and a date already set is kept."""
+    _u, _ws, agent = world
+    base = timezone.now() - dt.timedelta(days=30)
+    reported, untouched, already = (_card(agent, key=k) for k in ("a", "b", "c"))
+
+    def event(task, days, **kw):
+        row = TaskEvent.objects.create(task=task, **kw)
+        TaskEvent.objects.filter(pk=row.pk).update(created_at=base + dt.timedelta(days=days))
+
+    for task in (reported, already):
+        event(task, 1, kind=TaskEvent.FIELD, field="status")
+        event(task, 5, kind=TaskEvent.ACTION, field="reply")
+        event(task, 8, kind=TaskEvent.ACTION, field="nudge")
+        event(task, 9, kind=TaskEvent.FIELD, field="priority")
+    event(untouched, 9, kind=TaskEvent.FIELD, field="labels")
+    kept = timezone.now()
+    AgentTask.objects.filter(pk=already.pk).update(reported_at=kept)
+    before = AgentTask.objects.get(pk=reported.pk).updated_at
+    importlib.import_module("apps.agents.migrations.0169_backfill_reported_at").backfill(apps, None)
+    for task in (reported, untouched, already):
+        task.refresh_from_db()
+    assert reported.reported_at == base + dt.timedelta(days=5) and reported.updated_at == before
+    assert untouched.reported_at is None and already.reported_at == kept
 
 
 def test_work_after_the_last_report_makes_a_card_stale(world):

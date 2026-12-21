@@ -943,8 +943,7 @@ class AgentTask(models.Model):
 
     @property
     def linked_work_at(self):
-        """The newest turn started for this card (`Turn.raised_from_task`): when it
-        finished, else when it was made. Read from the list's cache
+        """When the newest turn that ran for this card started. Read from the list's cache
         (`services.freshness.annotate_linked_work`), never queried per row, so a
         list that did not annotate answers None."""
         return getattr(self, "_linked_work_at", None)
@@ -953,7 +952,7 @@ class AgentTask(models.Model):
     def stale_reason(self) -> str:
         """Why this open card should be re-checked before anyone repeats it, or "".
 
-        `newer_work`: a turn for it ran after the card was last reported on, so
+        `newer_work`: a turn for it started after the card was last reported on, so
         the card may describe a state that work has already moved past.
         `wait_aging`: it has waited on a person for longer than `WAIT_AGING`
         with nothing reported since. They may well have done it without
