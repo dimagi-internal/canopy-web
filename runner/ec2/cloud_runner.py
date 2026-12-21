@@ -66,6 +66,7 @@ from __future__ import annotations
 import abc
 import base64
 import codecs
+import collections
 import contextlib
 import copy
 import datetime
@@ -89,6 +90,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -1095,11 +1097,36 @@ _GIT_SEARCH_DEPTH = 2
 _SWEEP_STATE = {"at": 0.0, "thread": None}
 
 
+#: Where the root turn broker keeps the folders it adopted (turn_broker.TURNS_ROOT); a link to each
+#: stands in its place here.
+TURN_USERS_ROOT = os.environ.get("CANOPY_TURNS_ROOT", "/var/lib/canopy-turns")
+
+
+def _adopted_link(path: pathlib.Path) -> bool:
+    """Is `path` the link the turn broker left where it adopted a folder of ours?"""
+    try:
+        return path.is_symlink() and os.path.normpath(os.readlink(path)).startswith(TURN_USERS_ROOT + os.sep)
+    except OSError:
+        return False
+
+
+def _tree_of(path: pathlib.Path) -> pathlib.Path:
+    """Where `path`'s files are: itself, or the adopted folder it links to. Any other link is
+    returned as it is, and never followed by a sweep."""
+    return pathlib.Path(os.readlink(path)) if _adopted_link(path) else path
+
+
+def _swept_dir(path: pathlib.Path) -> bool:
+    """A folder a sweep may consider: a real one, or one the turn broker adopted."""
+    return path.is_dir() and (not path.is_symlink() or _adopted_link(path))
+
+
 def _touched_since(path: pathlib.Path, cutoff: float, skip: frozenset[str] = frozenset()) -> bool:
     """Is the newest mtime anywhere under `path` at or after `cutoff`? A dir's own
     mtime moves only when an entry is added or removed, so the whole tree is
     asked; the walk stops at the first fresh entry. Directories named in `skip`
     are not entered (nor is their own mtime asked)."""
+    path = _tree_of(path)
     try:
         if os.lstat(path).st_mtime >= cutoff:
             return True
@@ -1144,6 +1171,7 @@ def _unsaved_git_work(path: pathlib.Path) -> str:
     """Why `path` holds git work that exists nowhere else, or "". Fails CLOSED: a
     repo git cannot read is unsaved. A worktree is judged by its own HEAD — it
     shares refs with its clone, whose other branches are not its work."""
+    path = _tree_of(path)
     if not path.is_dir() or path.is_symlink():
         return ""
     repos = _git_repos_under(path)
@@ -1241,6 +1269,7 @@ def _landed_upstream(repo: pathlib.Path, tip: str) -> bool:
 
 
 def _entry_bytes(path: pathlib.Path) -> int:
+    path = _tree_of(path)
     try:
         if path.is_symlink() or not path.is_dir():
             return os.lstat(path).st_size
@@ -1256,7 +1285,11 @@ def _entry_bytes(path: pathlib.Path) -> int:
 
 def _reap(path: pathlib.Path) -> bool:
     """Rename, then delete: a turn that looks for this path now finds it gone (and
-    a session worktree is re-made) rather than half-deleted."""
+    a session worktree is re-made) rather than half-deleted. For an adopted folder only
+    the link goes: the turn broker removes the folder itself a day later, so its clock
+    starts now."""
+    if _adopted_link(path):
+        _mark_used(path)
     tomb = path.with_name(f"{_TOMBSTONE}{path.name}-{int(time.time())}")
     try:
         os.rename(path, tomb)
@@ -1298,7 +1331,7 @@ def _in_use(path: pathlib.Path, cutoff: float) -> bool:
         return True
     try:
         resolved = path.resolve()
-        return os.lstat(path).st_mtime >= cutoff or any(d.is_relative_to(resolved) for d in dirs)
+        return os.lstat(_tree_of(path)).st_mtime >= cutoff or any(d.is_relative_to(resolved) for d in dirs)
     except OSError:
         return True
 
@@ -1351,7 +1384,7 @@ def _scratch_candidates(now: float) -> list[tuple[pathlib.Path, float]]:
     sessions = pathlib.Path(WORK_DIR) / "sessions"
     with contextlib.suppress(OSError):
         for entry in sorted(sessions.iterdir()):
-            if entry.is_dir() and not entry.is_symlink() and not entry.name.startswith("."):
+            if _swept_dir(entry) and not entry.name.startswith("."):
                 out.append((entry, SESSION_DIR_MAX_AGE_SECONDS))
     for entry in _work_dir_entries(protected):
         out.append((entry, SESSION_DIR_MAX_AGE_SECONDS))
@@ -1375,7 +1408,7 @@ def _subagent_worktree_parents() -> list[pathlib.Path]:
         clones += [c for c in (_repos_root() / ".clones").iterdir()
                    if c.is_dir() and c.name.endswith(".git")]
     with contextlib.suppress(OSError):
-        clones += [c for c in pathlib.Path(AGENT_ROOT).iterdir() if c.is_dir() and not c.is_symlink()]
+        clones += [c for c in pathlib.Path(AGENT_ROOT).iterdir() if _swept_dir(c)]
     return [c / ".claude" / "worktrees" for c in clones if (c / ".claude" / "worktrees").is_dir()]
 
 
@@ -1466,10 +1499,9 @@ def _remove_dependency_dirs(path: pathlib.Path, now: float,
     default). The parent's mtime is put back after: removing an entry moves it, and a
     moved mtime would restart the checkout's own idle clock."""
     cutoff = now - (DEPS_MAX_AGE_SECONDS if max_age is None else max_age)
-    if not path.is_dir() or path.is_symlink():
+    if not _swept_dir(path) or _session_transcript_fresh(path, cutoff):
         return 0, []
-    if _session_transcript_fresh(path, cutoff):
-        return 0, []
+    path = _tree_of(path)
     # .git is skipped: this sweep's own `git status` has just refreshed the index.
     skip = frozenset(_DEP_DIRS) | {"__pycache__", ".git"}
     touched: dict[pathlib.Path, bool] = {}
@@ -1980,7 +2012,9 @@ def _box_feature_checks() -> None:
             detail = (f"{rep.get('passed', 0)} passed, {len(failed)} failed"
                       + (": " + "; ".join(str(f) for f in failed)[:600] if failed else "")
                       + f" (checked {_ago(time.time() - float(rep.get('at') or 0))} ago)")
-            _set_check("turn_users", "ok" if rep.get("ok") else "fail", detail)
+            fell_back = _turn_user_fallback_note()
+            _set_check("turn_users", "fail" if not rep.get("ok") else "warn" if fell_back else "ok",
+                       detail + (f". {fell_back}" if fell_back else ""))
 
 
 def _slow_checks() -> None:
@@ -10526,8 +10560,9 @@ def _agent_turn_worktree(slug: str, clone: pathlib.Path, turn_id: str,
 
 
 def _is_agent_worktree(path: pathlib.Path) -> bool:
-    try:
-        rel = pathlib.Path(path).resolve().relative_to((pathlib.Path(WORK_DIR) / "agents").resolve())
+    try:   # its own name is not resolved: one the turn broker adopted is a link, out of WORK_DIR
+        path = pathlib.Path(path)
+        rel = (path.parent.resolve() / path.name).relative_to((pathlib.Path(WORK_DIR) / "agents").resolve())
     except (OSError, ValueError, TypeError):
         return False
     return len(rel.parts) == 2
@@ -10551,6 +10586,14 @@ def _release_agent_worktree(path: pathlib.Path) -> bool:
         if not (_git_out("-C", str(path), "branch", "-r", "--contains", "HEAD") or "").strip():
             _log(f"kept {path}: its branch has commits on no remote")
             return False
+    if _adopted_link(path):
+        # Its folder is the turn broker's to remove, a day after the link goes (`_reap`).
+        common = (_git_out("-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir") or "").strip()
+        if not _reap(path):
+            return False
+        if common:
+            _git_quiet("-C", common, "worktree", "prune")
+        return True
     if _git_out("-C", str(path), "worktree", "remove", str(path)) is None:
         _log(f"warn: could not remove the turn worktree {path}")
         return False
@@ -16564,24 +16607,67 @@ def _turn_user_for(slug: str) -> bool:
 def turn_user_adoptions(slug: str, cwd, env: dict, *, home: pathlib.Path | None = None,
                         work_dir: str | None = None) -> list[tuple[str, str]]:
     """(kind, name) of the agent's folders this turn needs on root's side before it can run as the
-    agent's own user (turn_broker.adopt): its clone, the session worktree it runs in, that cwd's
-    transcripts, and its gog home. Raises OSError for a turn that is not in the agent's folders."""
+    agent's own user (turn_broker.adopt): its clone, the worktree it runs in (a chat's session, or
+    the turn's own when no chat is behind it), that cwd's transcripts, its gog home and what it
+    keeps in ~/.<slug>. Raises OSError for a turn that is not in the agent's folders."""
     home = home or pathlib.Path.home()
     cwd_s = os.path.normpath(str(cwd))
     clone = os.path.normpath(str(home / "agents" / slug))
-    sessions = os.path.normpath(os.path.join(work_dir or WORK_DIR, "sessions"))
     out = [("agent", "")]
-    if cwd_s == sessions or cwd_s.startswith(sessions + os.sep):
-        sid = cwd_s[len(sessions) + 1:].split(os.sep, 1)[0]
-        if not sid:
-            raise OSError("not in a session's folder")
-        out.append(("session", sid))
+    for kind, parent in (("session", "sessions"), ("worktree", os.path.join("agents", slug))):
+        base = os.path.normpath(os.path.join(work_dir or WORK_DIR, parent))
+        if cwd_s == base or cwd_s.startswith(base + os.sep):
+            name = cwd_s[len(base) + 1:].split(os.sep, 1)[0]
+            if not name:
+                raise OSError(f"not in a {kind}'s folder")
+            _require_worktree_of(pathlib.Path(base) / name, pathlib.Path(clone))
+            out.append((kind, name))
+            break
+    if len(out) == 2:
+        pass
     elif not (cwd_s == clone or cwd_s.startswith(clone + os.sep)):
         raise OSError(f"{cwd_s} is not one of {slug}'s folders")
     out.append(("transcripts", _encode_project_dir(pathlib.Path(cwd_s))))
     if env.get("GOG_HOME") and os.path.normpath(env["GOG_HOME"]) == os.path.normpath(str(home / ".gog" / slug)):
         out.append(("gog", ""))
+    if os.path.isdir(home / f".{slug}"):
+        out.append(("dot", ""))
     return out
+
+
+def _require_worktree_of(path: pathlib.Path, clone: pathlib.Path) -> None:
+    """Raise OSError when `path` is a git worktree of anything but the agent's clone: its git
+    folder is one a turn user cannot see, so git would fail all through the turn."""
+    try:
+        text = (path / ".git").read_text()
+    except OSError:
+        return   # no .git, or a repo of its own
+    gitdir = pathlib.Path(text.partition("gitdir:")[2].strip() or "/nonexistent")
+    if not gitdir.resolve().is_relative_to(clone.resolve()):
+        raise OSError(f"{path} is a worktree of another repo than {clone.name}'s")
+
+
+#: (when, turn, why) of the turns that should have run as their agent's own user and ran as the
+#: runner: shown in the `turn_users` check, or isolation would be off for them and nobody told.
+_TURN_USER_FALLBACKS: collections.deque = collections.deque(maxlen=200)
+TURN_USER_FALLBACK_WINDOW = 24 * 3600
+_RUNS_AS_THE_RUNNER = "a confined or sensitive-data turn runs as the runner"
+
+
+def _note_turn_user_fallback(turn_id: str, why: str) -> None:
+    if why != _RUNS_AS_THE_RUNNER:
+        _TURN_USER_FALLBACKS.append((time.time(), str(turn_id)[:8], why[:200]))
+
+
+def _turn_user_fallback_note(now: float | None = None) -> str:
+    """The last day's fallbacks this daemon has seen, in a sentence, or ""."""
+    now = time.time() if now is None else now
+    recent = [f for f in list(_TURN_USER_FALLBACKS) if now - f[0] < TURN_USER_FALLBACK_WINDOW]
+    if not recent:
+        return ""
+    _at, turn, why = recent[-1]
+    return (f"{len(recent)} recent turn{'' if len(recent) == 1 else 's'} ran as the runner, not as the agent's "
+            f"own user; the last, {turn}: {why}")
 
 
 def _turn_user_attempt(turn_id: str, argv: list, cwd, env: dict, stdin: bool) -> pathlib.Path:
@@ -16591,9 +16677,17 @@ def _turn_user_attempt(turn_id: str, argv: list, cwd, env: dict, stdin: bool) ->
     # A confined or sensitive-data turn carries a permission layer and read rules of its own
     # (`_native_settings`, `_sensitive_data_mcp_config`): it stays the runner's, as it is today.
     if SENSITIVE_DATA_MODE or env.get("CANOPY_PROFILE") or "--settings" in argv:
-        raise OSError("a confined or sensitive-data turn runs as the runner")
+        raise OSError(_RUNS_AS_THE_RUNNER)
     for kind, name in turn_user_adoptions(slug, cwd, env):
-        _turn_broker("adopt", slug=slug, kind=kind, name=name)
+        try:
+            _turn_broker("adopt", slug=slug, kind=kind, name=name)
+        except OSError as exc:
+            if kind != "dot":
+                raise
+            # ~/.<slug> can be a folder agents share (~/.config): the turn has one of its own instead.
+            _log(f"turn {turn_id[:8]}: ~/.{slug} not shared with it ({exc})")
+    if (ATTACHMENT_DIR / str(turn_id)).is_dir():
+        _turn_broker("adopt", slug=slug, kind="attachments", name=str(turn_id))
     body = json.dumps({k: str(v) for k, v in env.items()}).encode()
     reply = _turn_broker("spawn", body, turn=turn_id, slug=slug, argv=[str(a) for a in argv],
                          cwd=str(cwd), stdin=bool(stdin), size=len(body))
@@ -16638,6 +16732,7 @@ class RelayProc:
             except OSError as exc:
                 # Never a turn lost to turn users: one the broker refuses is relayed as before.
                 _log(f"turn {turn_id[:8]}: not as its agent's own user ({exc}); as the runner")
+                _note_turn_user_fallback(turn_id, str(exc))
             else:
                 try:
                     info = cls._wait_started(attempt, None)
@@ -16646,6 +16741,7 @@ class RelayProc:
                     # it cannot read, a relay that died). Stop it, so no copy of the turn lives on
                     # as the agent's own user, and relay the turn as the runner instead.
                     _log(f"turn {turn_id[:8]}: its turn user's relay did not start ({exc}); as the runner")
+                    _note_turn_user_fallback(turn_id, f"its relay did not start: {exc}")
                     try:
                         _turn_broker("clear", turn=str(turn_id))
                     except OSError as exc2:
@@ -16836,6 +16932,41 @@ def _acp_progress_hooks(turn_id: str):
 
 # -- the relay ---------------------------------------------------------------------
 
+#: How often a turn user's relay opens its new conversation files to the runner, and how long the
+#: pass over the rest of the turn's folders may take when the CLI has ended.
+OPEN_FILES_EVERY = 2.0
+OPEN_FILES_BUDGET = 10.0
+
+
+def open_to_runner(tree: pathlib.Path, deadline: float | None = None) -> int:
+    """Give the runner back what the folder's ACL already grants it, on this user's own files under
+    `tree`. A file made 0600 (Claude Code's transcripts, a keyring) or a folder made 0700 or 0755
+    has a mode that masks the ACL: the runner could not read the conversation, so its reply never
+    reached canopy-web, nor clean the folder up. Links are not followed. -> how many it changed."""
+    uid, changed = os.getuid(), 0
+
+    def fix(path: str) -> None:
+        nonlocal changed
+        try:
+            st = os.lstat(path)
+            want = 0o070 if stat.S_ISDIR(st.st_mode) else 0o060 if stat.S_ISREG(st.st_mode) else 0
+            if want and st.st_mode & 0o200 == 0:
+                want &= ~0o020   # read-only for its owner (a git object): so for the runner
+            if st.st_uid == uid and want & ~st.st_mode:
+                os.chmod(path, stat.S_IMODE(st.st_mode) | want)
+                changed += 1
+        except OSError:
+            pass
+
+    fix(str(tree))
+    for top, dirs, files in os.walk(tree, onerror=lambda e: None):
+        if deadline is not None and time.monotonic() > deadline:
+            break
+        for name in dirs + files:
+            fix(os.path.join(top, name))
+    return changed
+
+
 def turn_host_main(attempt_dir: str) -> int:
     """`cloud_runner.py --turn-host <dir>`: run one CLI for a turn and outlive the
     daemon that asked for it. Its stdout goes to `wire.log` (`o\\t<line>`), what the
@@ -16900,12 +17031,30 @@ def turn_host_main(attempt_dir: str) -> int:
     if want_stdin:
         threading.Thread(target=_turn_host_inbox, args=(attempt, child, wire_write, state_mode),
                          daemon=True, name="relay-inbox").start()
+    cwd = pathlib.Path(spec.get("cwd") or attempt)
+    transcripts = None
+    if spec.get("turn_user"):
+        home = pathlib.Path(env.get("HOME") or "/nonexistent")
+        transcripts = home / ".claude" / "projects" / _encode_project_dir(cwd)
+
+        def _keep_open() -> None:
+            while child.poll() is None:
+                open_to_runner(transcripts)
+                time.sleep(OPEN_FILES_EVERY)
+        threading.Thread(target=_keep_open, daemon=True, name="relay-open").start()
     try:
         for line in iter(child.stdout.readline, b""):
             wire_write(b"o", line)
     except Exception as exc:  # noqa: BLE001 — still record the exit below
         print(f"turn-host: reading the CLI failed: {exc}", file=sys.stderr)
     code = child.wait()
+    if transcripts is not None:
+        # Before exit.json: the daemon reads the conversation as soon as that is there.
+        open_to_runner(transcripts)
+        end = time.monotonic() + OPEN_FILES_BUDGET
+        for tree in (env.get("GOG_HOME"), str(cwd)):
+            if tree:
+                open_to_runner(pathlib.Path(tree), end)
     _write_json_atomic(attempt / "exit.json", {"code": code, "at": time.time()}, mode=state_mode)
     try:
         (attempt / "in.sock").unlink(missing_ok=True)

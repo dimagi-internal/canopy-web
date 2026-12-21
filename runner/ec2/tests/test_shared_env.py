@@ -533,17 +533,21 @@ def test_a_claude_code_hold_is_installed_instead_of_the_latest(se):
 
 
 def test_a_turn_user_sees_every_plugin_marketplace_but_no_other_agents_clone(tb, tmp_path):
-    """Claude Code loads none of a marketplace's plugins when the marketplace's folder is missing.
-    A turn user sees no other agent's clone and no agent-deps, so a marketplace living there gets
-    a manifest-only copy; a git marketplace (canopy's clone) is shared as it is. The runner's own
-    known_marketplaces.json is never written through its hard link."""
+    """Claude Code loads none of a marketplace's plugins when the marketplace's folder is missing,
+    and an agent's plugin from that folder alone: a manifest with no plugin beside it loaded as one
+    with no skills. A turn user sees no other agent's clone and no agent-deps, so a marketplace
+    living there gets a copy of its manifest and its INSTALLED plugins; a git marketplace (canopy's
+    clone) is shared as it is. The runner's own known_marketplaces.json is never written through its hard link."""
     home = _runner_home(tmp_path)
     git_mkt = home / ".claude/plugins/marketplaces/canopy/.claude-plugin"
     git_mkt.mkdir(parents=True)
     (git_mkt / "marketplace.json").write_text('{"name": "canopy"}')
     for clone in ("agents/ace", "agents/ada", ".claude/plugins/agent-deps/nova"):
         (home / clone / ".claude-plugin").mkdir(parents=True)
-        (home / clone / ".claude-plugin/marketplace.json").write_text(json.dumps({"name": clone}))
+        name = clone.rsplit("/", 1)[-1]
+        (home / clone / ".claude-plugin/marketplace.json").write_text(json.dumps(
+            {"name": name, "metadata": {"pluginRoot": "./x"},
+             "plugins": [{"name": name, "source": "./"}, {"name": "not-installed", "source": "./y"}]}))
         (home / clone / "SECRET-ish.md").write_text("an agent's own work")
     known = {
         "canopy": {"source": {"source": "git", "url": "https://example/canopy.git"},
@@ -557,6 +561,9 @@ def test_a_turn_user_sees_every_plugin_marketplace_but_no_other_agents_clone(tb,
         "gone": {"source": {"source": "directory", "path": str(home / "agents/gone")},
                  "installLocation": str(home / "agents/gone")},
     }
+    (home / ".claude/plugins/installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": {
+        "ace@ace": [{"installPath": str(home / ".claude/plugins/cache/ace/ace/1.0")}],
+        "ada@ada": [{"installPath": str(home / "agents/ada")}]}}))      # not in the cache: not copied
     runner_known = home / ".claude/plugins/known_marketplaces.json"
     runner_known.write_text(json.dumps(known))
     before = runner_known.read_text()
@@ -570,12 +577,14 @@ def test_a_turn_user_sees_every_plugin_marketplace_but_no_other_agents_clone(tb,
     for name in ("ace", "ada", "nova"):
         assert seen[name]["installLocation"] == seen[name]["source"]["path"] == str(manifests / name)
     assert seen["gone"] == known["gone"]                            # unreadable: left as it was
-    # Mounted where the turn looks: the canopy clone whole, the others as manifests only.
+    # Mounted where the turn looks: the canopy clone whole, the others with what is installed.
     assert str(home / ".claude/plugins/marketplaces") in binds
     farm_manifests = pathlib.Path(binds[str(manifests)])
     assert sorted(p.relative_to(farm_manifests).as_posix() for p in farm_manifests.rglob("*") if p.is_file()) == [
-        "ace/.claude-plugin/marketplace.json", "ada/.claude-plugin/marketplace.json",
-        "nova/.claude-plugin/marketplace.json"]
+        "ace/.claude-plugin/marketplace.json", "ace/plugins/ace/plugin.json",
+        "ada/.claude-plugin/marketplace.json", "nova/.claude-plugin/marketplace.json"]
+    ace = json.loads((farm_manifests / "ace/.claude-plugin/marketplace.json").read_text())
+    assert [p["source"] for p in ace["plugins"]] == ["./plugins/ace", "./y"] and "pluginRoot" not in ace["metadata"]
     assert not any("SECRET-ish" in str(p) for p in (tmp_path / "turns").rglob("*"))
     # Read as the runner, never as root.
     assert all(user == os.getuid() for _argv, user in calls)

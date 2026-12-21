@@ -102,7 +102,7 @@ def test_release_puts_everything_back(tb, tmp_path):
     (clone / "f").write_text("x")
     tb.adopt(tmp_path / "turns", r, "ada", "agent", grant=_no_acl)
     tb.adopt(tmp_path / "turns", r, "ada", "session", "s-1", grant=_no_acl)
-    moved = tb.release(tmp_path / "turns", r, "ada")
+    moved = tb.release(tmp_path / "turns", r, "ada", run=lambda argv, **kw: _as_me(argv))
     assert sorted(moved) == ["agent:ada", "session:s-1"]
     assert clone.is_dir() and not clone.is_symlink() and (clone / "f").read_text() == "x"
 
@@ -112,7 +112,7 @@ def test_orphaned_sessions_go_after_their_grace(tb, tmp_path):
     dest = tb.adopt(tmp_path / "turns", r, "ada", "session", "s-1", grant=_no_acl)
     (pathlib.Path(r["home"]) / "work" / "sessions" / "s-1").unlink()   # the runner's sweep
     assert tb.gc_orphans(tmp_path / "turns", r) == []                   # within the grace
-    assert tb.gc_orphans(tmp_path / "turns", r, now=dest.stat().st_mtime + tb.ORPHAN_GRACE_SECONDS + 1) == \
+    assert tb.gc_orphans(tmp_path / "turns", r, now=dest.stat().st_mtime + tb.ADOPTED_GRACE_SECONDS + 1) == \
         ["ada/session/s-1"]
     assert not dest.exists()
 
@@ -291,6 +291,12 @@ def test_a_mirror_spawn_mounts_the_agents_folders_and_its_files(tb, tmp_path):
     props = [a.split("=", 1)[1] for a in unit if a.startswith("--property=")]
     rw = next(p for p in props if p.startswith("BindPaths="))
     assert f":{home} " in rw and f":{home / 'agents' / 'ada'}" in rw and f":{cwd}" in rw
+    # Its /tmp is the conversation's, and an adopted folder is written at its real path too.
+    tmp = tb.agent_state(root, r["id"], "ada") / "tmp" / tb.encode_project_dir(cwd)
+    assert f"{tmp / 'tmp'}:/tmp" in rw and f"{tmp / 'var-tmp'}:/var/tmp" in rw
+    assert not any(a == "--property=PrivateTmp=yes" for a in unit)
+    writable = next(p for p in props if p.startswith("ReadWritePaths="))
+    assert f"-{tb.adopted_path(root, r['id'], 'ada', 'agent')}" in writable.split()
     ro = next(p for p in props if p.startswith("BindReadOnlyPaths="))
     assert f":{caller}" in ro
     written = json.loads((pathlib.Path(reply["attempt"]) / "env.json").read_text())
@@ -305,11 +311,11 @@ def test_a_turn_user_owns_its_plugin_data_folders(tb, tmp_path):
     os.chmod(data, 0o555)              # as systemd leaves it: not the turn user's to write
     os.chmod(data / "ace-ace", 0o555)
     dests = [".claude/plugins/cache", ".claude/plugins/data/ace-ace/node-deps", ".claude/settings.json"]
-    tb.own_plugin_data(home, dests, os.getuid(), os.getgid())
+    tb.own_mount_parents(home, dests, os.getuid(), os.getgid())
     for d in (data, data / "ace-ace"):
         assert d.stat().st_mode & 0o777 == 0o755 and d.stat().st_uid == os.getuid()
     (data / "canopy-canopy").mkdir()
-    assert not (home / ".claude" / "plugins" / "cache").exists()   # only the data folders
+    assert not (home / ".claude" / "plugins" / "cache").exists()   # the folders above a mount, not the mount
 
 
 @pytest.mark.parametrize("link", [".claude", ".claude/plugins/data"])
@@ -318,7 +324,7 @@ def test_plugin_data_never_follows_a_link_the_turn_left(tb, tmp_path, link):
     (home / link).parent.mkdir(parents=True)
     outside.mkdir(mode=0o700)
     (home / link).symlink_to(outside)
-    tb.own_plugin_data(home, [], os.getuid(), os.getgid())
+    tb.own_mount_parents(home, [], os.getuid(), os.getgid())
     assert not (home / link).is_symlink() and (home / tb.PLUGIN_DATA_REL).is_dir()
     assert list(outside.iterdir()) == [] and outside.stat().st_mode & 0o777 == 0o700
 
@@ -333,7 +339,214 @@ def test_a_spawn_with_a_runner_login_folder_is_refused(tb, tmp_path):
                           "size": len(body)}, body, r)
 
 
+def test_a_turn_with_no_chat_runs_in_its_own_adopted_worktree(tb, tmp_path):
+    root, r, home, _cwd = _adopted(tb, tmp_path)
+    cwd = str(home / "work" / "agents" / "ada" / "0f3c2a1e")
+    tb.adopt(root, r, "ada", "worktree", "0f3c2a1e", grant=_no_acl)
+    _binds, dests = tb.mirror_binds(root, r, "ada", cwd)
+    assert cwd in dests and str(home / "agents" / "ada") in dests
+
+
+def test_only_the_agent_and_its_runner_pass_into_its_state(tb, tmp_path):
+    """Adopted folders are 0755 more often than not: out of the runner's private home, any other
+    agent's turn user could read them. One setfacl, so no turn running in it is shut out meanwhile."""
+    calls = []
+    tb.close_state(tmp_path, "ct-dimagi-ada", "cu-dimagi",
+                   run=lambda argv, **kw: calls.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
+    assert calls == [["setfacl", "--set", "u::rwx,g::---,o::---,u:ct-dimagi-ada:r-x,u:cu-dimagi:r-x,m::r-x",
+                      str(tmp_path)]]
+
+
+def test_what_both_users_write_is_shared_again_at_every_adopt(tb, tmp_path):
+    r, root, granted = _runner(tmp_path), tmp_path / "turns", []
+    grant = lambda path, *_a: granted.append(path.parent.name)  # noqa: E731
+    for _ in range(2):
+        tb.adopt(root, r, "ada", "transcripts", "-x", grant=grant)
+        tb.adopt(root, r, "ada", "session", "s-1", grant=grant)
+    assert granted == ["transcripts", "session", "transcripts"]
+
+
+def test_a_session_the_runner_made_again_is_adopted_beside_the_old_one(tb, tmp_path):
+    r, root = _runner(tmp_path), tmp_path / "turns"
+    dest = tb.adopt(root, r, "ada", "session", "s-1", grant=_no_acl)
+    (dest / "old").write_text("x")
+    link = pathlib.Path(r["home"]) / "work" / "sessions" / "s-1"
+    link.unlink()                       # the runner's sweep let go of it ...
+    link.mkdir()
+    (link / "new").write_text("y")      # ... and the person came back to the chat
+    assert tb.adopt(root, r, "ada", "session", "s-1", grant=_no_acl) == dest
+    assert (link / "new").read_text() == "y" and not (dest / "old").exists()
+    aside = [e for e in dest.parent.iterdir() if e != dest]
+    assert len(aside) == 1 and (aside[0] / "old").exists() and tb.gc_orphans(root, r) == []
+    assert tb.gc_orphans(root, r, now=time.time() + tb.ADOPTED_GRACE_SECONDS + 60) == [f"ada/session/{aside[0].name}"]
+    assert dest.is_dir()
+
+
+@pytest.mark.parametrize("slug", ["claude", "canopy", "canopy-runner", "claude-logins", "ssh", "aws", "config"])
+def test_a_folder_agents_share_is_never_adopted_as_one_agents(tb, tmp_path, slug):
+    r = _runner(tmp_path)
+    (pathlib.Path(r["home"]) / f".{slug}").mkdir()
+    with pytest.raises(tb.Refused, match="alone"):
+        tb.adopt(tmp_path / "turns", r, slug, "dot", grant=_no_acl)
+    assert not (pathlib.Path(r["home"]) / f".{slug}").is_symlink()
+
+
+def test_a_released_worktree_still_finds_its_repo(tb, tmp_path):
+    """git writes a worktree's gitdir down resolved: one made while the clone was adopted names
+    root's side, which is gone after a release."""
+    r, root = _runner(tmp_path), tmp_path / "turns"
+    clone = pathlib.Path(r["home"]) / "agents" / "ada"
+    _git("init", "-q", str(clone))
+    _git("-C", str(clone), "commit", "-q", "--allow-empty", "-m", "start")
+    tb.adopt(root, r, "ada", "agent", grant=_no_acl)
+    session = pathlib.Path(r["home"]) / "work" / "sessions" / "s-1"
+    session.parent.mkdir(parents=True)
+    _git("-C", str(clone), "worktree", "add", "-q", "--detach", str(session))
+    tb.adopt(root, r, "ada", "session", "s-1", grant=_no_acl)
+    tb.release(root, r, "ada", run=lambda argv, **kw: _as_me(argv))
+    assert not session.is_symlink()
+    _git("-C", str(session), "status")
+
+
+def _git(*args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True,
+                   capture_output=True, text=True)
+
+
+def test_the_files_sent_with_a_turn_are_where_its_prompt_says(tb, tmp_path):
+    home, sent = tmp_path / "home", tmp_path / "state" / "attachments"
+    (sent / T).mkdir(parents=True)
+    (sent / T / "1-image.png").write_text("png")
+    (home / "work" / "attachments").mkdir(parents=True)          # one a turn made: kept, aside
+    (home / "work" / "attachments" / "mine").write_text("x")
+    for _ in range(2):
+        tb.link_attachments(home, sent)
+    assert (home / "work" / "attachments" / T / "1-image.png").read_text() == "png"
+    assert [p.read_text() for p in (home / "work").glob("attachments.*/mine")] == ["x"]
+
+
+def test_a_conversations_tmp_goes_when_idle(tb, tmp_path):
+    r, root = _runner(tmp_path), tmp_path / "turns"
+    base = tb.agent_state(root, r["id"], "ada") / "tmp"
+    (base / "-plain" / "tmp").mkdir(parents=True)
+    (base / "-repo" / "tmp" / "clone" / ".git").mkdir(parents=True)
+    day = 86400
+    calm, full = (lambda _p: 10.0), (lambda _p: 95.0)
+    assert tb.gc_tmp(root, r, now=time.time() + 2 * day, disk_pct=calm) == []
+    assert tb.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=calm) == ["ada/tmp/-plain"]
+    assert tb.gc_tmp(root, r, now=time.time() + 2 * day, disk_pct=full) == []       # a repo: longer
+    assert tb.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=full) == ["ada/tmp/-repo"]
+
+
 # ── the runner's half ────────────────────────────────────────────────────────
+
+def test_a_turn_with_no_chat_and_its_own_folder_are_adopted(cloud_runner, tmp_path):
+    home = tmp_path / "h"
+    cwd = home / "work" / "agents" / "hal" / "0f3c2a1e"
+    (home / ".hal").mkdir(parents=True)
+    got = cloud_runner.turn_user_adoptions("hal", cwd, {}, home=home, work_dir=str(home / "work"))
+    assert got == [("agent", ""), ("worktree", "0f3c2a1e"),
+                   ("transcripts", cloud_runner._encode_project_dir(cwd)), ("dot", "")]
+    with pytest.raises(OSError):   # another agent's
+        cloud_runner.turn_user_adoptions("eva", cwd, {}, home=home, work_dir=str(home / "work"))
+
+
+def test_a_worktree_of_another_repo_is_left_to_the_runner(cloud_runner, tmp_path):
+    home = tmp_path / "h"
+    clone, session = home / "agents" / "hal", home / "work" / "sessions" / "s-1"
+    (clone / ".git" / "worktrees" / "s-1").mkdir(parents=True)
+    session.mkdir(parents=True)
+    adopt = lambda: cloud_runner.turn_user_adoptions("hal", session, {}, home=home,  # noqa: E731
+                                                     work_dir=str(home / "work"))
+    (session / ".git").write_text(f"gitdir: {clone}/.git/worktrees/s-1\n")
+    assert ("session", "s-1") in adopt()
+    (session / ".git").write_text(f"gitdir: {home}/work/repos/.clones/canopy-web.git/worktrees/s-1\n")
+    with pytest.raises(OSError, match="another repo"):
+        adopt()
+
+
+def test_a_turns_attachments_are_adopted_and_a_shared_dot_folder_never_stops_it(cloud_runner, monkeypatch, tmp_path):
+    asked = []
+
+    def broker(op, body=b"", **f):
+        asked.append((op, f.get("kind")))
+        if f.get("kind") == "dot":
+            raise OSError("That folder isn't the agent's alone.")
+        return {"ok": True, "attempt": str(tmp_path)}
+    monkeypatch.setattr(cloud_runner, "_turn_broker", broker)
+    monkeypatch.setattr(cloud_runner, "turn_user_adoptions", lambda *a, **k: [("agent", ""), ("dot", "")])
+    monkeypatch.setattr(cloud_runner, "ATTACHMENT_DIR", tmp_path / "attachments")
+    (tmp_path / "attachments" / T).mkdir(parents=True)
+    assert cloud_runner._turn_user_attempt(T, ["claude"], tmp_path, {}, False) == tmp_path
+    assert asked == [("adopt", "agent"), ("adopt", "dot"), ("adopt", "attachments"), ("spawn", None)]
+
+
+def test_a_turn_that_fell_back_to_the_runner_is_counted(cloud_runner, monkeypatch):
+    monkeypatch.setattr(cloud_runner, "_TURN_USER_FALLBACKS", cloud_runner.collections.deque(maxlen=200))
+    cloud_runner._note_turn_user_fallback(T, cloud_runner._RUNS_AS_THE_RUNNER)     # by design
+    assert cloud_runner._turn_user_fallback_note() == ""
+    cloud_runner._note_turn_user_fallback(T, "That runner has no home the broker knows.")
+    assert "1 recent turn ran as the runner" in cloud_runner._turn_user_fallback_note()
+    assert cloud_runner._turn_user_fallback_note(now=time.time() + 2 * 86400) == ""
+
+
+def test_the_runner_can_read_what_a_turn_user_made_private(cloud_runner, tmp_path):
+    private, objects, outside = tmp_path / "t" / "a.jsonl", tmp_path / "t" / "obj", tmp_path / "outside"
+    (tmp_path / "t").mkdir(mode=0o700)
+    for f, mode in ((private, 0o600), (objects, 0o400), (outside, 0o600)):
+        f.write_text("x")
+        os.chmod(f, mode)
+    (tmp_path / "t" / "link").symlink_to(outside)
+    assert cloud_runner.open_to_runner(tmp_path / "t") == 3
+    modes = [p.stat().st_mode & 0o777 for p in (tmp_path / "t", private, objects, outside)]
+    assert modes == [0o770, 0o660, 0o440, 0o600]                 # a link is never followed
+    assert cloud_runner.open_to_runner(tmp_path / "t") == 0
+
+
+def test_an_adopted_session_is_swept_like_any_other(cloud_runner, monkeypatch, tmp_path):
+    """The broker leaves a link where it adopted a folder. A sweep that skips links would never let
+    go of one, and the disk would fill with every conversation the box ever had."""
+    turns, sessions = tmp_path / "turns", tmp_path / "work" / "sessions"
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(turns))
+    monkeypatch.setattr(cloud_runner, "WORK_DIR", str(tmp_path / "work"))
+    monkeypatch.setattr(cloud_runner, "SCRATCH_ROOT", str(tmp_path / "scratch"))
+    folder, elsewhere = turns / "dimagi" / "agents" / "ada" / "session" / "s-1", tmp_path / "elsewhere"
+    for d in (folder, elsewhere, sessions):
+        d.mkdir(parents=True)
+    (folder / "f").write_text("x" * 100)
+    (sessions / "s-1").symlink_to(folder)
+    (sessions / "other").symlink_to(elsewhere)
+    old = time.time() - 30 * 86400
+    for p in (folder / "f", folder):
+        os.utime(p, (old, old))
+    assert [p for p, _age in cloud_runner._scratch_candidates(time.time())] == [sessions / "s-1"]
+    link = sessions / "s-1"
+    assert not cloud_runner._touched_since(link, time.time() - 86400) and cloud_runner._entry_bytes(link) == 100
+    assert cloud_runner._reap(link)
+    assert not link.is_symlink() and (folder / "f").exists()        # the broker removes the folder ...
+    assert folder.stat().st_mtime > time.time() - 60                # ... a day from now
+
+
+def test_a_finished_turns_adopted_worktree_is_released(cloud_runner, monkeypatch, tmp_path):
+    turns, work, clone = tmp_path / "turns", tmp_path / "work", tmp_path / "agents" / "ada"
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(turns))
+    monkeypatch.setattr(cloud_runner, "WORK_DIR", str(work))
+    _git("init", "-q", str(clone))
+    _git("-C", str(clone), "commit", "-q", "--allow-empty", "-m", "start")
+    path = work / "agents" / "ada" / "0f3c2a1e"
+    path.parent.mkdir(parents=True)
+    _git("-C", str(clone), "worktree", "add", "-q", "--detach", str(path))
+    folder = turns / "dimagi" / "agents" / "ada" / "worktree" / "0f3c2a1e"
+    folder.parent.mkdir(parents=True)
+    path.rename(folder)
+    path.symlink_to(folder)
+    assert cloud_runner._is_agent_worktree(path)
+    (folder / "new").write_text("unsaved")
+    assert not cloud_runner._release_agent_worktree(path) and path.is_symlink()
+    (folder / "new").unlink()
+    assert cloud_runner._release_agent_worktree(path)
+    assert not path.is_symlink() and folder.is_dir()
+    assert not list((clone / ".git" / "worktrees").glob("*"))
 
 def test_only_listed_agents_run_as_their_own_users(cloud_runner, monkeypatch):
     monkeypatch.setattr(cloud_runner, "TURN_USERS", False)
