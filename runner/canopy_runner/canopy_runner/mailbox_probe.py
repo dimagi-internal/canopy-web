@@ -42,12 +42,12 @@ RETRY_SECONDS = 60
 #: shared OAuth app. The agent's own slug comes next (the older per-agent apps).
 PREFERRED_CLIENT = "canopy"
 
-_state: dict = {"next_at": 0.0, "discovered": {}, "readable": None}
+_state: dict = {"next_at": 0.0, "discovered": {}, "readable": None, "candidates": []}
 
 
 def reset() -> None:
     """Forget the last probe (startup, and between tests)."""
-    _state.update(next_at=0.0, discovered={}, readable=None)
+    _state.update(next_at=0.0, discovered={}, readable=None, candidates=[])
 
 
 def readable() -> list[str] | None:
@@ -58,6 +58,17 @@ def readable() -> list[str] | None:
     """
     r = _state["readable"]
     return None if r is None else list(r)
+
+
+def candidates() -> list[dict]:
+    """The mailboxes canopy-web served this box at the last probe (``address``,
+    ``agent_slug``): what cred_sync compares the readable list against."""
+    return list(_state["candidates"])
+
+
+def probe_soon() -> None:
+    """Re-probe on the next tick (after cred_sync imported a token)."""
+    _state["next_at"] = 0.0
 
 
 def all_mailboxes(cfg) -> dict:
@@ -205,6 +216,6 @@ def maybe_probe(cfg, client, *, now_fn=time.time, runner=subprocess.run) -> bool
         _state["next_at"] = now + RETRY_SECONDS
         return False
     discovered, found = probe(candidates, _overrides(cfg), runner=runner)
-    _state.update(discovered=discovered, readable=found,
+    _state.update(discovered=discovered, readable=found, candidates=list(candidates or []),
                   next_at=now + float(getattr(cfg, "mailbox_probe_seconds", 600) or 600))
     return True

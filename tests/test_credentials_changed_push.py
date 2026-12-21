@@ -1,4 +1,4 @@
-"""A new `gog-token` rings the cloud boxes that may run the agent, so each copies it into
+"""A new `gog-token` rings the runners (cloud boxes and laptops) that may run the agent, so each copies it into
 gog now instead of at its 30-minute credentials pass (the timer stays the backstop).
 
 Before this, a reconnected Google mailbox reached a cloud box only at that timer: the box
@@ -56,10 +56,22 @@ def test_a_new_google_token_rings_each_online_cloud_box_that_may_run_the_agent(
     assert _frames(pub) == [(groups.runner_group(box.pk), FRAME)]
 
 
-def test_laptops_offline_boxes_and_boxes_that_may_not_run_it_are_left_alone(
+def test_a_laptop_runner_is_rung_too(fleet, django_capture_on_commit_callbacks):
+    """A laptop's copy of the token used to be a sign-in made on it by hand; once that
+    expired, the agent's email turns failed there while the cloud boxes kept working.
+    It now takes canopy's token when rung (canopy_runner/cred_sync.py)."""
+    agent, _owner, runner = fleet
+    laptop = runner("laptop", Runner.EMDASH)
+    with mock.patch("apps.realtime.groups.publish") as pub, \
+            django_capture_on_commit_callbacks(execute=True):
+        _store(agent)
+    assert _frames(pub) == [(groups.runner_group(laptop.pk), FRAME)]
+
+
+def test_computers_offline_boxes_and_boxes_that_may_not_run_it_are_left_alone(
         fleet, django_capture_on_commit_callbacks):
     agent, _owner, runner = fleet
-    runner("laptop", Runner.EMDASH)       # takes the new token at its session start
+    runner("computer", Runner.COMPUTER)   # no runner program to hear it
     runner("cloud-gone", fresh=False)     # the timer catches it when it is back
     stranger = User.objects.create_user("x", "x@example.com", "pw")
     runner("cloud-other", by=stranger)    # its owner is no admin of eva

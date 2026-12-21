@@ -39,7 +39,7 @@ from pathlib import Path
 
 from . import chat_bridge, chat_pump, close, desktop, emdash, hooks, inbox_due, mailbox_probe, sessions
 from . import activity, private_runner, refresh, session_interrupt, slash_commands, streams, usage_report
-from . import add_project, transfer
+from . import add_project, cred_sync, transfer
 from . import __version__, provenance
 from .cancel import CANCELLED_TURNS
 from .client import Client, ClientError
@@ -916,6 +916,12 @@ def _decide_and_claim(cfg: Config, client: Client, me, healthy: bool) -> str:
     # `mailbox_probe_seconds`. Ahead of the inbox so the very first tick already
     # reads what it found; the readable list rides the NEXT heartbeat.
     _step("mailbox probe", mailbox_probe.maybe_probe, cfg, client)
+    # A mailbox canopy serves this box that it cannot read, or a new token canopy rang
+    # about: take the agent's token from canopy (`canopy agent bootstrap`), in the
+    # background, then probe again. A hand-made sign-in on this laptop is never the
+    # only copy (cred_sync).
+    _step("agent tokens", cred_sync.maybe_sync, cfg, mailbox_probe.candidates(),
+          mailbox_probe.readable(), on_done=mailbox_probe.probe_soon)
     # Inbound triggers run whether or not CDP is up, so inbound work still ENQUEUES while
     # emdash is down (it just waits, queued, until emdash is back). Only the claim is gated.
     _step("inboxes", _maybe_check_inboxes, cfg, client, paused=paused)
@@ -1489,6 +1495,11 @@ def make_control_handler(cfg: Config, waker, client=None):
             inbox_due.ring(str(msg["mailbox"]))
             # Wake the loop too: an idle runner may be in a long back-off wait
             # and the doorbell is the whole point of not polling.
+            waker.event.set()
+        elif msg.get("type") == "credentials_changed" and msg.get("agent"):
+            # canopy-web stored a new Google token for an agent this box may run.
+            # Only marks it due; the sync (a subprocess) runs off the poll thread.
+            cred_sync.ring(str(msg["agent"]))
             waker.event.set()
         elif msg.get("type") == "stream":
             # The viewer/backfill doorbell — the frame that had no branch. Wakes
