@@ -13,6 +13,7 @@ import uuid
 import pytest
 from django.utils import timezone
 
+from apps.agents.models import Agent
 from apps.canopy_sessions import cap_pause, handoff, session_row
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
 from apps.harness import runner_requirements as rr
@@ -101,6 +102,43 @@ def test_a_run_the_cap_cut_short_is_carried_on_on_the_target(
     # Carried on once: the clock finds nothing more to do.
     cap_pause.tick()
     assert SessionHandoff.objects.filter(session=s).count() == 1
+
+
+def _capped_scheduled_run(ctx, laptop):
+    """A scheduled run the laptop finished DONE as its session opened, then the cap answered."""
+    agent = Agent.objects.create(slug="goals-agent", name="Goals", workspace=ctx.ws, owner=ctx.user)
+    s = _session(ctx, laptop, agent=agent)
+    now = timezone.now()
+    run = Turn.objects.create(
+        agent=agent, canopy_session=s, workspace=s.workspace, origin=Turn.ORIGIN_CANOPY_SCHEDULER,
+        prompt="/eva:goals", idempotency_key=uuid.uuid4().hex, status=Turn.DONE,
+        enqueued_by=ctx.user, claimed_by=laptop, claimed_at=now - dt.timedelta(seconds=13),
+        finished_at=now, result_note=CAP_TEXT)
+    return s, run
+
+
+def test_a_run_already_carried_on_is_not_queued_again_by_the_laptops_report(
+        ctx, laptop, django_capture_on_commit_callbacks):
+    """The laptop pauses (which moves the session and carries the run on), then reports
+    the same run capped. Only one of the two may do the work, or it is done twice."""
+    s, run = _capped_scheduled_run(ctx, laptop)
+    _cap(laptop, django_capture_on_commit_callbacks)
+    assert SessionHandoff.objects.get(session=s).carries_on_from_id == run.pk
+
+    assert services.requeue_capped_session(run, attempt="cap-1", note=CAP_TEXT) is False
+    run.refresh_from_db()
+    assert run.status == Turn.DONE
+
+
+def test_a_run_the_laptops_report_queued_again_is_not_carried_on_too(
+        ctx, laptop, django_capture_on_commit_callbacks):
+    """The other order: the report lands first, so the move has nothing left to carry on."""
+    s, run = _capped_scheduled_run(ctx, laptop)
+    services.pause(laptop, note=CAP_NOTE, until=timezone.now() + dt.timedelta(hours=3))
+    assert services.requeue_capped_session(run, attempt="cap-1", note=CAP_TEXT) is True
+
+    cap_pause.sweep(laptop.pk)
+    assert not SessionHandoff.objects.filter(session=s).exists()
 
 
 def test_a_turn_ending_after_the_pause_moves_its_session(ctx, laptop, django_capture_on_commit_callbacks):

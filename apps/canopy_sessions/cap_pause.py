@@ -217,12 +217,17 @@ def move_one(runner: Runner, session: Session) -> dict | None:
 
 def capped_run(runner: Runner, session: Session) -> Turn | None:
     """The run of `session` that `runner` claimed just before its cap and that ended at
-    the cap without doing its work, or None. Its work has not been carried on already."""
+    the cap without doing its work, or None. Its work has not been carried on already.
+
+    Locks the run: the laptop also reports it capped, which queues it again
+    (`harness.services.requeue_capped_session`), and only one of the two may take it."""
     if runner.paused_at is None:
         return None
     turn = (staleness.driving_turns_of(session).filter(rides_turn__isnull=True, claimed_at__isnull=False)
             .order_by("-created_at").first())
-    if (turn is None or turn.claimed_by_id != runner.pk
+    if turn is not None:
+        turn = Turn.objects.select_for_update().filter(pk=turn.pk).first()
+    if (turn is None or turn.claimed_by_id != runner.pk or turn.claimed_at is None
             or turn.claimed_at < runner.paused_at - RECENT
             or turn.status not in (Turn.DONE, Turn.FAILED) or turn.job
             or harness_services.stop_asked(turn) or harness_services.capped_before(turn)
