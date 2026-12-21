@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { listStoredLoginUses, type StoredLoginUseOut } from '@/api/storedLogin'
-import { Td } from '@/components/DataTable'
+import { Td, Th, Tr } from '@/components/DataTable'
 import { relativeAge } from '@/lib/relativeAge'
 
 /**
@@ -34,13 +34,13 @@ export function AgentStoredLoginUses({ slug }: { slug: string }) {
       {rows.length > 0 && (
         <table className="mt-2 w-full text-[11px]">
           <thead>
-            <tr className="text-left text-muted-foreground">
-              <th className="py-1 pr-2 font-normal">Route</th>
-              <th className="py-1 pr-2 font-normal">Client</th>
-              <th className="py-1 pr-2 font-normal">Reason</th>
-              <th className="py-1 pr-2 text-right font-normal">Uses</th>
-              <th className="py-1 font-normal">Last seen</th>
-            </tr>
+            <Tr head="small">
+              <Th>Route</Th>
+              <Th>Client</Th>
+              <Th>Reason</Th>
+              <Th align="right">Uses</Th>
+              <Th>Last seen</Th>
+            </Tr>
           </thead>
           <tbody className="divide-y divide-border">
             {rows.map((r) => (
