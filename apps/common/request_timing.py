@@ -60,7 +60,10 @@ SITE_SLOW_MS = 50
 SLOWEST_SHOWN = 3
 #: How many app frames a call site names.
 SITE_FRAMES = 6
-_SKIP = ("/apps/common/", "/apps/events/audit.py", "/apps/brain/lineage.py")
+#: Frames that only pass a statement on, never the code that ran it: a statement
+#: wrapper installed outside this one (the request memo's write watcher) sits on the stack.
+_SKIP = ("/apps/common/", "/apps/events/audit.py", "/apps/brain/lineage.py",
+         "/apps/workspaces/request_memo.py")
 
 _TABLE = re.compile(r'\b(?:FROM|INTO|UPDATE) "([a-z0-9_]+)"')
 _FILTER = re.compile(r'"[a-z0-9_]+"\."([a-z0-9_]+)" (?:=|IN\b|IS\b)')
