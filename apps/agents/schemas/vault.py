@@ -650,6 +650,9 @@ class ZkRecipientsOut(StrictModel):
     #: Declared names (Agent.runtime_secrets), and which of them hold a value now.
     declared: list[str]
     stored: list[str]
+    #: Your own copy of the vault key at `kv` (a member wrap), while you are a member of the
+    #: agent's vault; null otherwise. Who holds it writes a value as `zk1` under the vault key.
+    my_wrap: dict | None = None
 
 
 class ZkEndorsementIn(StrictModel):

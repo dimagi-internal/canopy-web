@@ -10,11 +10,13 @@ import {
   getZkState,
   putZkValues,
   type ZkEndorsementIn,
+  type ZkRecipientsOut,
   type ZkStateOut,
 } from '@/api/vault'
 import { } from '@/api/problem'
 import type { Assessment } from './trust'
 import {
+  encryptValue,
   endorse,
   memberInfo,
   parseRecoveryCode,
@@ -107,6 +109,27 @@ export async function sealAndStore(slug: string, name: string, plaintext: string
   const value_zk = await sealTo(plaintext, a.agentId, name, a.kv, a.sealTo)
   if (requestId) await fulfilSecretRequest(slug, requestId, { kv: a.kv, value_zk })
   else await putZkValues(slug, { kv: a.kv, values: [{ name, value_zk }] })
+}
+
+/**
+ * Store one value under the agent's vault key (`zk1`), when `me` holds a current copy of it
+ * (`d.my_wrap`, docs/architecture/vault.md § How a value enters a vault): every machine and person
+ * who holds the key reads it, now and later. Returns false, sending nothing, when `me` holds no
+ * copy that opens; the caller then seals to the readers instead (`sealAndStore`).
+ */
+export async function storeUnderVaultKey(slug: string, name: string, plaintext: string, d: ZkRecipientsOut,
+                                         me: Unlocked, requestId?: string): Promise<boolean> {
+  if (!d.my_wrap || !d.kv) return false
+  let vk: Uint8Array
+  try {
+    vk = await unwrapKey(d.my_wrap as unknown as Envelope, me, memberInfo(d.agent_id, d.kv, me.userId))
+  } catch {
+    return false
+  }
+  const value_zk = await encryptValue(vk, d.agent_id, name, d.kv, plaintext)
+  if (requestId) await fulfilSecretRequest(slug, requestId, { kv: d.kv, value_zk })
+  else await putZkValues(slug, { kv: d.kv, values: [{ name, value_zk }] })
+  return true
 }
 
 /** Recover: open VK with the recovery code, wrap it to my keyset. */

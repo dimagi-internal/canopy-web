@@ -4,6 +4,7 @@ import { Button } from 'canopy-ui/ui'
 import { approveWithPasskey, decideApproval, getApproval, type ApprovalCard } from '@/api/approvals'
 import { openInBrowser, PASSKEY_IN_BROWSER, passkeysWorkHere, useWhileAway } from '@/auth/passkeyHere'
 import { AwsSealedApprove } from '@/components/approvals/AwsSealedApprove'
+import { CredentialChangeApprove } from '@/components/approvals/CredentialChangeApprove'
 
 const OUTCOME: Record<ApprovalCard['status'], string> = {
   pending: 'Waiting',
@@ -82,6 +83,9 @@ export function ApprovalPage(): JSX.Element | null {
 
   // A kind whose approval needs work only this browser can do (a sealed AWS session).
   const sealedStep = card.client_step?.name === 'aws.sealed_session'
+    ? { agent: String(card.client_step.agent), request: Number(card.client_step.request) } : null
+  // An agent's own vault change: this browser writes its values under the vault key.
+  const vaultStep = card.client_step?.name === 'vault.credential_change'
     ? { agent: String(card.client_step.agent), request: Number(card.client_step.request) } : null
 
   const decide = async (decision: 'approve' | 'decline', choice = '') => {
@@ -197,6 +201,8 @@ export function ApprovalPage(): JSX.Element | null {
           <div className="mt-3 flex flex-wrap gap-2">
             {sealedStep && passkeysWorkHere() ? (
               <AwsSealedApprove card={card} step={sealedStep} comment={comment.trim()} onCard={setCard} />
+            ) : vaultStep && passkeysWorkHere() ? (
+              <CredentialChangeApprove card={card} step={vaultStep} comment={comment.trim()} onCard={setCard} />
             ) : card.step_up && !passkeysWorkHere() ? (
               <Button
                 variant={inBrowser || chosen === 'decline' ? 'outline' : 'default'}

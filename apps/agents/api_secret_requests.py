@@ -23,6 +23,7 @@ from . import services
 from .credentials import (
     secret_requests,
     vault_members,
+    zk,
     zk_endorse,
 )
 from .gates import (
@@ -128,12 +129,14 @@ def get_agent_secret_request(request: HttpRequest, slug: str, request_id: uuid.U
 
 
 @router.put("/{slug}/secret-requests/{request_id}/value", response=SecretRequestOut,
-            summary="Answer a secret request with a value sealed in the browser (zks1)")
-@gate("agent-admin", "secret-request", setting=True, step_up=True)  # zks1 only; browser: + step-up
+            summary="Answer a secret request with a value encrypted in the browser (zk1 or zks1)")
+@gate("agent-admin", "secret-request", setting=True, step_up=True)  # ciphertext only; browser: + step-up
 def fulfil_agent_secret_request(request: HttpRequest, slug: str, request_id: uuid.UUID,
                                 payload: SecretRequestValueIn) -> SecretRequestOut:
-    """`value_zk` must be `zks1:` — sealed to the agent's readers before it left
-    the page — at the agent's current `kv`. An admin may fill or replace; a
+    """`value_zk` is `zk1:` under the agent's vault key from a person who holds a
+    copy of it at the current `kv` (`my_wrap` on the recipients route), else
+    `zks1:`, sealed to the agent's readers before it left the page, at the
+    current `kv`. An admin may fill or replace; a
     person who can write to the request's chat may fill a MISSING value only
     (409 `value_exists`). An agent's own login can never answer. A browser
     needs a passkey step-up."""
@@ -159,7 +162,9 @@ def get_agent_zk_recipients(request: HttpRequest, slug: str,
     """For an admin, or for someone who may answer the open request named by
     `secret_request`. Verify each recipient's endorsement against a key you
     already trust BEFORE sealing to it (zk-v1 §7): this list is canopy-web's
-    claim, the endorsements are not."""
+    claim, the endorsements are not. `my_wrap` is your own copy of the vault key
+    at `kv` while you are a member of the agent's vault: with it, write `zk1`
+    under the vault key instead of sealing."""
 
     agent = agent_for_read(request, slug)
     if not agent.is_admin(request.user):
@@ -170,7 +175,8 @@ def get_agent_zk_recipients(request: HttpRequest, slug: str,
         agent=agent.slug, agent_id=str(agent.pk), kv=agent.zk_kv,
         recipients=zk_endorse.recipients(agent), endorsements=zk_endorse.endorsements(agent),
         declared=sorted(services.declared_credential_names(agent)),
-        stored=sorted(AgentCredential.objects.filter(agent=agent).values_list("name", flat=True)))
+        stored=sorted(AgentCredential.objects.filter(agent=agent).values_list("name", flat=True)),
+        my_wrap=getattr(zk.current_member_wrap(agent, request.user), "wrap", None))
 
 
 @router.post("/{slug}/vault/zk/endorsements", response=ZkEndorsementsOut,
