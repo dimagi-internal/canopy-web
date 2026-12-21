@@ -30,6 +30,7 @@ from django.db.models.functions import Coalesce
 from apps.harness.models import Runner, Turn
 
 from . import staleness, transcript_read
+from .models import Session
 from .serializers import pending_menu
 
 WORKING = "working"
@@ -162,8 +163,7 @@ def prime_children_working(rows) -> list:
     rows = list(rows)
     if not rows:
         return rows
-    from .models import Session  # noqa: PLC0415
-    from .ownership import MANAGED  # noqa: PLC0415 — ownership reads staleness, which imports models
+    from .ownership import MANAGED  # noqa: PLC0415 — ownership imports session_state at load
 
     counts = dict(
         Session.objects.filter(parent_session_id__in=[s.pk for s in rows], ownership=MANAGED)
