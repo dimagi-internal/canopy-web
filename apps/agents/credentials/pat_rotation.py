@@ -35,8 +35,8 @@ login (the hand-minted first one above all) is shortened to the overlap too
 replaced and left alone.
 
 The agent rotating its own login after a leak (`trigger="self"`,
-`api_pat_rotation.rotate_own_pat`) has no person at hand, so it still writes the
-new token sealed (`_rotate_locked`) until the agent can write it itself.
+`api_pat_rotation.rotate_own_pat`) does not come through here: its runner stores
+the new token itself (`agent_mints.mint_own_login`).
 
 The impersonation guard of `services.mint_agent_canopy_token` is re-checked at
 every rotation against the person who opted in: once the agent's login has
@@ -180,26 +180,23 @@ def _expire_strays(agent, *, keep, now) -> int:
     return qs.update(expires_at=end)
 
 
-def rotate(agent, *, trigger: str = "scheduler", actor=None, presented_token_id=None):
-    """Rotate now: mint a new token and file it for approval (`trigger="self"`: write it sealed at
-    once). Returns the AgentPatRotation row — `pending` (a request waits; the one already waiting
-    when there is one), or `rotated` for `self` — or raises RotationRefused after recording a
-    `failed` row."""
+def rotate(agent, *, trigger: str = "scheduler", actor=None):
+    """Rotate now: mint a new token and file it for approval. Returns the `pending`
+    AgentPatRotation row (the one already waiting when there is one), or raises RotationRefused
+    after recording a `failed` row. The agent's own rotation is `agent_mints.mint_own_login`."""
 
     now = timezone.now()
     refusal = None
     with transaction.atomic():
         agent = Agent.objects.select_for_update(of=("self",)).select_related("user", "workspace").get(pk=agent.pk)
-        if trigger != "self" and (waiting := pending_row(agent)) is not None:
+        if (waiting := pending_row(agent)) is not None:
             return waiting
         # The background job acts on the standing of whoever opted the agent in.
         refusal = enable_refusal(agent, agent.pat_rotation_enabled_by if trigger == "scheduler"
                                  else actor)
         if refusal is None:
             try:
-                row = (_rotate_locked(agent, now=now, trigger=trigger, actor=actor,
-                                      presented_token_id=presented_token_id) if trigger == "self"
-                       else _request_locked(agent, now=now, trigger=trigger, actor=actor))
+                row = _request_locked(agent, now=now, trigger=trigger, actor=actor)
             except RotationRefused as exc:
                 refusal = exc
     if refusal is not None:
@@ -317,41 +314,6 @@ def _close_row(row, why: str) -> None:
     row.detail = f"not renewed: {why}; the new token was revoked and the current login kept"[:500]
     row.save(update_fields=["status", "detail"])
     _event(row.agent, row)
-
-
-def _rotate_locked(agent, *, now, trigger: str, actor, presented_token_id=None):
-    """The rotation itself, inside `rotate`'s transaction (agent row locked)."""
-
-    old = _current_token(agent)
-    if old is None and presented_token_id is not None:
-        # The agent's own login rotating a token it LEAKED, on an agent whose stored
-        # value canopy-web cannot read (zero-knowledge) and has never rotated: nothing
-        # names the current token, so retire the one the agent called with — that is
-        # the leaked one. Without this, a first self-rotation minted a new token and
-        # left the leaked one live.
-        old = PersonalToken.objects.filter(pk=presented_token_id, user_id=agent.user_id,
-                                           revoked_at__isnull=True).first()
-    raw, new = PersonalToken.create_for_user(
-        user=agent.user, label=f"{agent.slug} agent (rotated {now:%Y-%m-%d})"[:100],
-        ttl_days=services.agent_token_ttl_days())
-    services.set_agent_credentials(agent, {CANOPY_PAT_REF: raw}, user=actor)
-    revoke_after = None
-    if old is not None:
-        revoke_after = now + OVERLAP
-        # The overlap's end is ALSO the old token's expiry: it stops working on
-        # time even if no tick ever comes round to revoke it.
-        if old.expires_at is None or old.expires_at > revoke_after:
-            PersonalToken.objects.filter(pk=old.pk).update(expires_at=revoke_after)
-    strays = _expire_strays(agent, keep=new, now=now)
-    detail = ("old token stays valid for 24 h, then is revoked" if old is not None else
-              "the stored value was not a live token of this agent's login; nothing revoked")
-    if strays:
-        detail += f"; {strays} other long-lived token(s) of its login expire in 24 h"
-    row = AgentPatRotation.objects.create(
-        agent=agent, status=AgentPatRotation.ROTATED, trigger=trigger, detail=detail,
-        old_token=old, new_token=new, revoke_after=revoke_after, actor=actor)
-    Agent.objects.filter(pk=agent.pk).update(pat_rotated_at=now)
-    return row
 
 
 def revoke_due(now=None) -> int:
