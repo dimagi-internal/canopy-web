@@ -605,6 +605,10 @@ class AcpAgent:
         self._permission_policy = permission_policy
         self._confine_fs = confine_fs
         self.session_id = ""
+        #: Whether `cancel` was ever sent: by the turn's own poll or by a runner thread that
+        #: reached in (the cloud runner's `stop_turn` on a person's Stop). The turn's note
+        #: reads it to say who ended a cancelled turn (`turn.stop_origin`).
+        self.cancel_sent = False
         # The adapter's last words. Kept in memory, not only logged at DEBUG, so a
         # connection that drops mid-turn can say WHY (exit_report).
         self._stderr_tail: collections.deque[str] = collections.deque(maxlen=STDERR_TAIL_LINES)
@@ -748,6 +752,7 @@ class AcpAgent:
 
     def cancel(self) -> None:
         """The Escape equivalent. A notification, not a request."""
+        self.cancel_sent = True
         self.conn.notify("session/cancel", {"sessionId": self.session_id})
 
     def set_mode(self, mode_id: str) -> Pending:
