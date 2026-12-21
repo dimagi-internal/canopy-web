@@ -38,7 +38,7 @@ def get_pat_rotation(request: HttpRequest, slug: str) -> PatRotationOut:
     """Never a token. The agent's owner or an admin."""
 
     agent = agent_for_admin(request, slug)
-    return PatRotationOut(**pat_rotation.status(agent))
+    return PatRotationOut(**pat_rotation.status(agent, viewer=request.user))
 
 
 @router.patch("/{slug}/pat-rotation", response=PatRotationOut,
@@ -48,9 +48,10 @@ def set_pat_rotation(request: HttpRequest, slug: str, payload: PatRotationIn) ->
     """`{enabled, period_days}` (default 30, 1-365). This route only records the
     setting: while it is on, canopy-web mints a new token for the agent's own
     canopy login every `period_days` (counted from the last rotation, else from
-    when the credential was last written), stores it in the agent's
-    `CANOPY_WEB_PAT` credential (a runner picks it up at its next
-    `canopy cred sync`), keeps the old token valid for 24 h and then revokes it.
+    when the credential was last written) and files it for approval (`waiting`);
+    once someone who manages the vault approves it, it is the agent's
+    `CANOPY_WEB_PAT` (a runner picks it up at its next `canopy cred sync`), and
+    the old token stays valid for 24 h and is then revoked.
     The agent's token expires after the PAT default lifetime, so `period_days`
     is silently lowered to 14 days short of that and the token is always
     replaced first. Turning it on is refused (nothing is saved) with 409 when
@@ -75,7 +76,7 @@ def set_pat_rotation(request: HttpRequest, slug: str, payload: PatRotationIn) ->
     audit.note_change(scope=f"agent:{agent.slug}/pat-rotation",
                       before=f"{'on' if before[0] else 'off'}/{before[1]}d",
                       after=f"{'on' if payload.enabled else 'off'}/{payload.period_days}d")
-    return PatRotationOut(**pat_rotation.status(agent))
+    return PatRotationOut(**pat_rotation.status(agent, viewer=request.user))
 
 
 @router.post("/{slug}/pat-rotation/rotate", response=PatRotationOut,
@@ -83,9 +84,12 @@ def set_pat_rotation(request: HttpRequest, slug: str, payload: PatRotationIn) ->
 @gate("agent-admin", setting=True, step_up=True)  # browser: + passkey step-up; token allowed
 def rotate_pat_now(request: HttpRequest, slug: str) -> PatRotationOut:
     """The same rotation the schedule does, now, whether or not rotation is on:
-    a new token as the canopy login, the old one valid for 24 h then revoked. It
-    changes a secret, so from a browser it needs a fresh passkey step-up (403
-    `step_up_required`); a token may call it. The owner or an admin."""
+    a new token is minted and filed for approval (`waiting`: the approval's page,
+    and whether you may approve it). Once approved it is the canopy login and the
+    old one stays valid for 24 h, then is revoked; until then the old one keeps
+    working. While one waits, calling again returns it. It changes a secret, so
+    from a browser it needs a fresh passkey step-up (403 `step_up_required`); a
+    token may call it. The owner or an admin."""
 
     agent = agent_for_admin(request, slug)
     if stepup.is_browser(request):
@@ -95,7 +99,7 @@ def rotate_pat_now(request: HttpRequest, slug: str) -> PatRotationOut:
     except pat_rotation.RotationRefused as exc:
         raise HttpError(exc.status, str(exc)) from exc
     agent.refresh_from_db()
-    return PatRotationOut(**pat_rotation.status(agent))
+    return PatRotationOut(**pat_rotation.status(agent, viewer=request.user))
 
 
 @router.post("/{slug}/pat-rotation/own", response=OwnPatRotateOut,

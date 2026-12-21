@@ -37,6 +37,14 @@ The rules:
 * **Idempotent:** asking for the same change while it is pending returns the pending request.
 * **Closes cleanly:** declined, withdrawn (by whoever asked, or anyone who could approve) and
   expired requests apply nothing and drop their ciphertext (`closed`).
+* **canopy-web files one too, for a login it mints** (`purpose`, `minted_token`): the agent's first
+  canopy login and every new one that replaces it (`pat_rotation.py`) are minted, then filed
+  here sealed, so they enter the vault under its key like any other value. Applying one retires
+  the old login after its overlap (`pat_rotation.on_applied`); closing one unapplied revokes the
+  minted token (`pat_rotation.on_closed`), so a login nobody approved never works.
+
+Filing makes the approval through `register_filer`'s function (the approvals app registers it at
+start-up: this app sits below it and does not import it).
 """
 from __future__ import annotations
 
@@ -174,10 +182,41 @@ def pending_same(agent: Agent, changes: list[dict]) -> AgentCredentialChange | N
             .select_related("agent", "approval").first())
 
 
-def create(agent: Agent, *, changes: list[dict], sealed: dict, kv: int, reason: str, requested_by=None):
+def create(agent: Agent, *, changes: list[dict], sealed: dict, kv: int, reason: str, requested_by=None,
+           purpose: str = "", minted_token=None):
     return AgentCredentialChange.objects.create(
         agent=agent, reason=reason, changes=changes, sealed=sealed, kv=kv, digest=_digest(agent, changes),
-        requested_by=requested_by)
+        requested_by=requested_by, purpose=purpose, minted_token=minted_token)
+
+
+#: `fn(row, *, by_agent: bool) -> ApprovalRequest`: files the `agent.credential_change` approval for a
+#: new request (raising `ChangeError` when nobody could approve it). Registered by the approvals app.
+_FILER: dict = {}
+
+
+def register_filer(fn) -> None:
+    _FILER["fn"] = fn
+
+
+def file(agent: Agent, *, changes: list[dict], sealed: dict, kv: int, reason: str, requested_by=None,
+         purpose: str = "", minted_token=None) -> AgentCredentialChange:
+    """Create the request and its approval, in the caller's transaction. `requested_by` None: the agent
+    itself asked (its own login), or canopy-web asked for it (`purpose`)."""
+    filer = _FILER.get("fn")
+    if filer is None:
+        raise ChangeError("approvals are not set up on this server", 503)
+    row = create(agent, changes=changes, sealed=sealed, kv=kv, reason=reason, requested_by=requested_by,
+                 purpose=purpose, minted_token=minted_token)
+    row.approval = filer(row, by_agent=requested_by is None)
+    row.save(update_fields=["approval"])
+    return row
+
+
+def pending_for(agent: Agent, purposes) -> AgentCredentialChange | None:
+    """The agent's pending request canopy-web filed for one of `purposes`, if any."""
+    return (AgentCredentialChange.objects.filter(agent=agent, status=AgentCredentialChange.PENDING,
+                                                 purpose__in=list(purposes))
+            .select_related("approval").order_by("-created_at").first())
 
 
 def word(change: dict) -> str:
@@ -268,6 +307,10 @@ def apply(row: AgentCredentialChange, user, values: list | None = None) -> dict:
     row.status, row.decided_by, row.decided_at, row.sealed = (
         AgentCredentialChange.APPLIED, user, timezone.now(), {})
     row.save(update_fields=["status", "decided_by", "decided_at", "sealed"])
+    if row.minted_token_id:
+        from . import pat_rotation  # cycle: pat_rotation -> credential_changes  # noqa: PLC0415
+
+        pat_rotation.on_applied(row, user)
     after = {n: ("unset" if n in row.names(DELETE) else "set") for n in names}
     return {"set": row.names(SET), "deleted": row.names(DELETE),
             "new": [c["name"] for c in row.changes if c["action"] == SET and before[c["name"]] == "unset"],
@@ -296,6 +339,10 @@ def close(row: AgentCredentialChange, status: str, *, user=None, error: str = ""
     row.decided_by = user if getattr(user, "pk", None) else None
     row.decided_at = timezone.now()
     row.save(update_fields=["status", "sealed", "error", "decided_by", "decided_at"])
+    if row.minted_token_id:
+        from . import pat_rotation  # cycle: pat_rotation -> credential_changes  # noqa: PLC0415
+
+        pat_rotation.on_closed(row)
 
 
 class _Value:

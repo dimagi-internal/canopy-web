@@ -591,11 +591,12 @@ def mint_agent_canopy_token(request: HttpRequest, slug: str, payload: AgentCanop
 # The same mint, stored sealed and never returned. Browser: + passkey step-up.
 @gate("agent-admin", setting=True, step_up=True)
 def give_agent_canopy_login(request: HttpRequest, slug: str, payload: AgentCanopyTokenIn) -> Status:
-    """Mint the agent's own canopy token, store it as its canopy login, sealed to the
-    people and machines that may read the agent, and turn on automatic rotation. Only
-    for an agent on the Canopy vault (409 otherwise, or when nobody could open the
-    stored token yet). Changes a secret, so a browser needs a fresh passkey step-up.
-    The owner or an admin."""
+    """Mint the agent's own canopy token and file it for approval as its canopy login
+    (`waiting`: the approval's page, and whether you may approve it). Someone who manages the
+    agent's vault approves it with a passkey; their browser writes it into the vault under its
+    key, and automatic rotation turns on. Declined or expired, the token is revoked. While one
+    waits, calling again returns it. 409 when nobody could open the stored token yet. Changes a
+    secret, so a browser needs a fresh passkey step-up. The owner or an admin."""
 
     agent = agent_for_admin(request, slug)
     refused = minting_refusal(request)

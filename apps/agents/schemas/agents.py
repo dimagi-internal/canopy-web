@@ -16,6 +16,8 @@ from apps.common.schemas import StrictModel
 from apps.harness import clis
 from apps.harness.schemas import LEGACY_SESSION_KEY, RoutableSource, adopt_legacy_session_key
 
+from .credentials import LoginWaitingOut
+
 # ---- Agent ----
 CliName = clis.CliName
 
@@ -933,8 +935,9 @@ class AgentCanopyTokenIn(StrictModel):
 
 
 class AgentCanopyLoginOut(StrictModel):
-    """`POST /canopy-login`: the agent's canopy login was made (or reused), its token
-    stored sealed in its vault, rotation turned on when it could be. Never the token."""
+    """`POST /canopy-login`: the agent's canopy login was made (or reused) and its token minted,
+    waiting in an approval (`waiting`): approving it writes the token into the vault under its key
+    and turns rotation on. Never the token."""
 
     user_email: str
     created_user: bool
@@ -942,6 +945,7 @@ class AgentCanopyLoginOut(StrictModel):
     rotation_enabled: bool
     # Why rotation stayed off, when it did ("" otherwise).
     rotation_note: str = ""
+    waiting: LoginWaitingOut | None = None
 
 
 class AgentCanopyTokenOut(StrictModel):

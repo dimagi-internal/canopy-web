@@ -6490,11 +6490,12 @@ export interface paths {
         readonly put?: never;
         /**
          * Give the agent its canopy login, stored in its Canopy vault
-         * @description Mint the agent's own canopy token, store it as its canopy login, sealed to the
-         *     people and machines that may read the agent, and turn on automatic rotation. Only
-         *     for an agent on the Canopy vault (409 otherwise, or when nobody could open the
-         *     stored token yet). Changes a secret, so a browser needs a fresh passkey step-up.
-         *     The owner or an admin.
+         * @description Mint the agent's own canopy token and file it for approval as its canopy login
+         *     (`waiting`: the approval's page, and whether you may approve it). Someone who manages the
+         *     agent's vault approves it with a passkey; their browser writes it into the vault under its
+         *     key, and automatic rotation turns on. Declined or expired, the token is revoked. While one
+         *     waits, calling again returns it. 409 when nobody could open the stored token yet. Changes a
+         *     secret, so a browser needs a fresh passkey step-up. The owner or an admin.
          */
         readonly post: operations["give_agent_canopy_login"];
         readonly delete?: never;
@@ -8758,9 +8759,10 @@ export interface paths {
          * @description `{enabled, period_days}` (default 30, 1-365). This route only records the
          *     setting: while it is on, canopy-web mints a new token for the agent's own
          *     canopy login every `period_days` (counted from the last rotation, else from
-         *     when the credential was last written), stores it in the agent's
-         *     `CANOPY_WEB_PAT` credential (a runner picks it up at its next
-         *     `canopy cred sync`), keeps the old token valid for 24 h and then revokes it.
+         *     when the credential was last written) and files it for approval (`waiting`);
+         *     once someone who manages the vault approves it, it is the agent's
+         *     `CANOPY_WEB_PAT` (a runner picks it up at its next `canopy cred sync`), and
+         *     the old token stays valid for 24 h and is then revoked.
          *     The agent's token expires after the PAT default lifetime, so `period_days`
          *     is silently lowered to 14 days short of that and the token is always
          *     replaced first. Turning it on is refused (nothing is saved) with 409 when
@@ -8785,9 +8787,12 @@ export interface paths {
         /**
          * Rotate this agent's canopy login now
          * @description The same rotation the schedule does, now, whether or not rotation is on:
-         *     a new token as the canopy login, the old one valid for 24 h then revoked. It
-         *     changes a secret, so from a browser it needs a fresh passkey step-up (403
-         *     `step_up_required`); a token may call it. The owner or an admin.
+         *     a new token is minted and filed for approval (`waiting`: the approval's page,
+         *     and whether you may approve it). Once approved it is the canopy login and the
+         *     old one stays valid for 24 h, then is revoked; until then the old one keeps
+         *     working. While one waits, calling again returns it. It changes a secret, so
+         *     from a browser it needs a fresh passkey step-up (403 `step_up_required`); a
+         *     token may call it. The owner or an admin.
          */
         readonly post: operations["rotate_pat_now"];
         readonly delete?: never;
@@ -37355,8 +37360,9 @@ export interface components {
         };
         /**
          * AgentCanopyLoginOut
-         * @description `POST /canopy-login`: the agent's canopy login was made (or reused), its token
-         *     stored sealed in its vault, rotation turned on when it could be. Never the token.
+         * @description `POST /canopy-login`: the agent's canopy login was made (or reused) and its token minted,
+         *     waiting in an approval (`waiting`): approving it writes the token into the vault under its key
+         *     and turns rotation on. Never the token.
          */
         readonly AgentCanopyLoginOut: {
             /** User Email */
@@ -37372,6 +37378,34 @@ export interface components {
              * @default
              */
             readonly rotation_note: string;
+            readonly waiting?: components["schemas"]["LoginWaitingOut"] | null;
+        };
+        /**
+         * LoginWaitingOut
+         * @description A new canopy login canopy-web minted for the agent, waiting in an approval: approving writes it
+         *     into the vault under its key; until then the current login keeps working.
+         */
+        readonly LoginWaitingOut: {
+            /** Purpose */
+            readonly purpose: string;
+            /** Approval Id */
+            readonly approval_id: number;
+            /** Approval Key */
+            readonly approval_key: string;
+            /** Approval Path */
+            readonly approval_path: string;
+            /** Approval Url */
+            readonly approval_url: string;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            readonly requested_at: string;
+            /**
+             * May Approve
+             * @default false
+             */
+            readonly may_approve: boolean;
         };
         /** AgentOwnerIn */
         readonly AgentOwnerIn: {
@@ -42010,7 +42044,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            readonly status: "rotated" | "failed";
+            readonly status: "pending" | "rotated" | "closed" | "failed";
             /** Trigger */
             readonly trigger: string;
             /**
@@ -42052,6 +42086,7 @@ export interface components {
              * @default []
              */
             readonly history: readonly components["schemas"]["PatRotationEventOut"][];
+            readonly waiting?: components["schemas"]["LoginWaitingOut"] | null;
         };
         /**
          * PatRotationIn

@@ -182,8 +182,25 @@ class PatRotationIn(StrictModel):
     period_days: int = Field(default=30, ge=1, le=365)
 
 
+class LoginWaitingOut(StrictModel):
+    """A new canopy login canopy-web minted for the agent, waiting in an approval: approving writes it
+    into the vault under its key; until then the current login keeps working."""
+
+    #: `canopy_login` (its first) or `pat_rotation` (a new one replacing it).
+    purpose: str
+    approval_id: int
+    approval_key: str
+    #: The approval's page, in-app and absolute.
+    approval_path: str
+    approval_url: str
+    requested_at: dt.datetime
+    #: Whether you may approve it (you manage the agent's vault): the page then opens it for you.
+    may_approve: bool = False
+
+
 class PatRotationEventOut(StrictModel):
-    status: Literal["rotated", "failed"]
+    #: `pending`: a new login waits for approval; `closed`: its request closed unapplied.
+    status: Literal["pending", "rotated", "closed", "failed"]
     trigger: str
     detail: str = ""
     created_at: dt.datetime
@@ -202,6 +219,8 @@ class PatRotationOut(StrictModel):
     next_due_at: dt.datetime | None = None
     enabled_by_email: str = ""
     history: list[PatRotationEventOut] = []
+    #: The new login waiting for someone who manages the agent's vault to approve it, if one waits.
+    waiting: LoginWaitingOut | None = None
 
 
 class OwnPatRotateIn(StrictModel):
