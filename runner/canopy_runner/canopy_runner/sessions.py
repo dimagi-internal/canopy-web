@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from canopy_transcript import turn_ended_in_interrupt
+from canopy_transcript import turn_ended_in_api_error, turn_ended_in_interrupt
 
 from . import activity, claude_trust, emdash, hooks, startup_watch, transcript
 from .client import Client
@@ -24,7 +24,7 @@ _last_session_report = 0.0
 
 # Per-session incremental tail readers, keyed by emdash_task — the byte-offset change
 # signal that makes the phone reflect live emdash activity (see _session_changed).
-_tail_readers: dict[str, "TailReader | None"] = {}
+_tail_readers: dict[str, TailReader | None] = {}
 
 # Task names deleted by a `close_session` control frame, waiting to ride the next
 # report's `archived:` list.
@@ -116,6 +116,9 @@ _ENGINE_FLAG: dict[str, _Watch] = {}
 #: `agent_status` for a session emdash says is working and whose turn Escape ended.
 #: Not emdash's word: this runner's correction of its flag.
 INTERRUPTED = "interrupted"
+#: A turn an API error ended (a usage limit, a 500): no `Stop` fires, so emdash's flag
+#: stays "working" over an idle session. Not working, to the server.
+ERRORED = "errored"
 
 # How long after it last grew a session that has ALREADY proved its engine flag
 # wrong keeps claiming to be running.
@@ -169,7 +172,8 @@ def annotate_engine_staleness(
     prompt ends. A session whose conversation ends in the interrupt marker is reported
     INTERRUPTED instead, which the server reads as not running. A background agent
     that outlives the stop reads as stopped until it wakes the main loop; its new
-    record ends the marker's hold.
+    record ends the marker's hold. An API error (a usage limit, a 500) is the other
+    ending with no `Stop`; it is reported ERRORED, likewise not running.
     """
     home = Path.home()
     claude_home = home / ".claude" / "projects"
@@ -194,6 +198,8 @@ def annotate_engine_staleness(
             _ENGINE_FLAG.pop(task, None)
             if path is not None and turn_ended_in_interrupt(path):
                 s["agent_status"] = INTERRUPTED
+            elif path is not None and turn_ended_in_api_error({"transcript_path": str(path)}):
+                s["agent_status"] = ERRORED
             continue
         size = transcript.activity_bytes(path)
         now = now_fn()

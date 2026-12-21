@@ -260,3 +260,37 @@ def test_a_working_flag_with_no_transcript_stays_working(monkeypatch):
     s = _session("working")
     _run([s])
     assert s["agent_status"] == "working"
+
+
+def _api_error_transcript(path):
+    path.write_text('{"type":"user","message":{"content":"/ada:turn --thread abc"}}\n'
+                    '{"type":"assistant","isApiErrorMessage":true,"message":{"content":[{"type":"text",'
+                    '"text":"You\'ve hit your weekly limit"}]}}\n'
+                    '{"type":"system","subtype":"turn_duration"}\n')
+
+
+def test_a_turn_an_api_error_ended_is_not_reported_working(tmp_path, monkeypatch):
+    """A usage limit (or a 500) ends the turn with no `Stop` hook, so emdash's flag
+    stays "working" over an idle session: canopy shows it running, and Stop and
+    transfer both refuse."""
+    sessions_mod._ENGINE_FLAG.clear()
+    parent = tmp_path / "sess.jsonl"
+    _api_error_transcript(parent)
+    _resolve_to(monkeypatch, parent)
+
+    s = _session("working")
+    _run([s])
+    assert s["agent_status"] == sessions_mod.ERRORED
+
+
+def test_a_prompt_after_the_api_error_is_working_again(tmp_path, monkeypatch):
+    sessions_mod._ENGINE_FLAG.clear()
+    parent = tmp_path / "sess.jsonl"
+    _api_error_transcript(parent)
+    _resolve_to(monkeypatch, parent)
+    with parent.open("a") as f:
+        f.write('{"type":"user","message":{"content":"try again"}}\n')
+
+    s = _session("working")
+    _run([s])
+    assert s["agent_status"] == "working"
