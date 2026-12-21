@@ -16,6 +16,6 @@ def bundle_of(session) -> dict | None:
     message = getattr(session, "_team_mail_message", None)
     if not via or not message:
         return None
-    raw = "\n".join((session.workspace_id, via.lower(), message))
-    return {"key": hashlib.sha256(raw.encode()).hexdigest()[:20], "address": via,
+    which_email = "\n".join((session.workspace_id, via.lower(), message))
+    return {"key": hashlib.sha256(which_email.encode()).hexdigest()[:20], "address": via,
             "team": getattr(session, "_team_mail_team", None) or via}
