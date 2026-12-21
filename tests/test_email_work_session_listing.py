@@ -220,3 +220,37 @@ def test_a_session_with_a_binding_elsewhere_keeps_its_own_turns(ctx):
     turn.refresh_from_db()
     assert turn.canopy_session_id == work.pk
     assert RunnerBinding.objects.filter(session=work, thread_key=THREAD).exists()
+
+
+# --- the work session is named after its thread, not the runner's task -------------
+
+def test_a_mail_work_session_is_named_after_its_thread(ctx):
+    turn = _mail_turn(ctx, "t1")
+    work = session_sync.record_session(ctx.agent, THREAD, runner=ctx.cloud,
+                                       session_key="c-feedback-on-the-3a8b", turn=turn).session
+    assert work.pk != ctx.anchor.pk
+    assert work.title == "Feedback on the dashboard"
+
+
+def test_a_typed_title_on_a_mail_work_session_is_kept(ctx):
+    turn = _mail_turn(ctx, "t2")
+    work = _record(ctx, turn)
+    Session.objects.filter(pk=work.pk).update(title="My own name")
+    work = session_sync.record_session(ctx.agent, THREAD, runner=ctx.cloud,
+                                       session_key="c-feedback-on-the-3a8b", turn=turn).session
+    assert work.title == "My own name"
+
+
+def test_a_successor_of_a_mail_work_session_keeps_the_threads_name(ctx):
+    from django.db import transaction
+
+    from apps.canopy_sessions.transcript_ingest import _move_binding_to_successor
+
+    turn = _mail_turn(ctx, "t3")
+    work = session_sync.record_session(ctx.agent, THREAD, runner=ctx.cloud,
+                                       session_key="c-feedback-on-the-3a8b", turn=turn).session
+    with transaction.atomic():
+        b = RunnerBinding.objects.select_for_update().get(session=work)
+        old = Session.objects.select_for_update().get(pk=work.pk)
+        successor = _move_binding_to_successor(old, b, transcript_id="t-new")
+    assert successor.title == "Feedback on the dashboard"
