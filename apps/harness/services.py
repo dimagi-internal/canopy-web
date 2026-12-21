@@ -127,6 +127,14 @@ def _replay(existing: Turn, *, agent, project, session, workspace) -> Turn:
     return existing
 
 
+def _dispatched_card(agent, origin_ref) -> list[str]:
+    """The card ref an agent turn was dispatched for (`origin_ref.task_ext_id`), as a one-item list."""
+    ref = (origin_ref or {}).get("task_ext_id") if agent is not None else None
+    if isinstance(ref, str) and ref.strip() and len(ref.strip()) <= 64:
+        return [ref.strip()]
+    return []
+
+
 def enqueue_turn(
     *,
     agent=None,
@@ -348,6 +356,10 @@ def enqueue_turn(
                 job_repo=job_repo,
                 **(ownership.fields() if ownership is not None and ownership.ownership else {}),
                 origin_ref=origin_ref or {},
+                # The board card a dispatch names, so the card can tell work ran for
+                # it (`agents.services.freshness`). Display only: never
+                # `raised_from_task`, which decides what a turn's readers may see.
+                task_ext_ids=_dispatched_card(agent, origin_ref),
                 routing=routing,
                 enqueued_by=enqueued_by if getattr(enqueued_by, "is_authenticated", False) else None,
                 pinned_runner=pinned_runner,

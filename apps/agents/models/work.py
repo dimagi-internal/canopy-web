@@ -1,7 +1,10 @@
 """Agent models: work."""
 
+import datetime as dt
+
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 from django.db.models import Max
 from django.db.models.functions import Lower
 
@@ -759,6 +762,29 @@ class AgentTask(models.Model):
     due = models.DateField(null=True, blank=True)
     links = models.JSONField(default=list, blank=True)
     notes = models.TextField(blank=True, default="")
+    # ---- how anyone can tell it is done, and when someone last looked -------
+    # A card's notes are only as fresh as its last writer: work lands in other
+    # sessions, or a person does their part in a console, and the card keeps
+    # saying "waiting on X". These four make "is it done?" a check rather than
+    # a re-read of prose. `done_when` is the condition anyone can test (a
+    # command, a query, a URL that must load). The verdict is what the last
+    # check found and when, so a reader can tell "not done" from "not checked".
+    done_when = models.TextField(blank=True, default="",
+                                 help_text="How anyone can check this is done: a command, query or URL and what it must show.")
+    VERIFY_NONE, VERIFY_PASS, VERIFY_FAIL, VERIFY_UNKNOWN = "", "pass", "fail", "unknown"
+    VERIFY_STATES = (VERIFY_NONE, VERIFY_PASS, VERIFY_FAIL, VERIFY_UNKNOWN)
+    verified_state = models.CharField(max_length=8, blank=True, default="",
+                                      help_text="What the last check of done_when found: pass, fail or unknown (could not check).")
+    verified_at = models.DateTimeField(null=True, blank=True)
+    verified_note = models.TextField(blank=True, default="",
+                                     help_text="The evidence behind verified_state, or why it could not be checked.")
+    #: When an agent or a person last wrote where this card stands (status, next
+    #: action, notes, the wait, the check). Not `updated_at`: a snooze, a rank
+    #: move or a label touches that, and a card touched for those reasons has not
+    #: been brought up to date. Null on a card nobody has reported on since this
+    #: field existed; readers fall back to `created_at`.
+    reported_at = models.DateTimeField(null=True, blank=True)
+
     #: Who the next step waits on, as a real person canopy can notify. The free
     #: text `assigned` stays beside it for counterparts canopy has never seen.
     waiting_on_user = models.ForeignKey(
@@ -825,6 +851,8 @@ class AgentTask(models.Model):
             models.CheckConstraint(condition=models.Q(confidence__in=["", "high", "medium", "low"]),
                                    name="task_confidence_known"),
             models.CheckConstraint(condition=models.Q(priority__lte=4), name="task_priority_known"),
+            models.CheckConstraint(condition=models.Q(verified_state__in=["", "pass", "fail", "unknown"]),
+                                   name="task_verified_state_known"),
             models.UniqueConstraint(fields=["template", "template_period"], condition=models.Q(template__isnull=False),
                                     name="uniq_task_instance_period"),
         ]
@@ -908,6 +936,38 @@ class AgentTask(models.Model):
     @property
     def waiting_on_email(self) -> str | None:
         return self.waiting_on_user.email if self.waiting_on_user_id else None
+
+    #: A wait on a person older than this, with nothing reported since, is asked
+    #: about again rather than repeated as if it were still true.
+    WAIT_AGING = dt.timedelta(days=3)
+
+    @property
+    def linked_work_at(self):
+        """The newest turn started for this card (`Turn.raised_from_task`): when it
+        finished, else when it was made. Read from the list's cache
+        (`services.freshness.annotate_linked_work`), never queried per row, so a
+        list that did not annotate answers None."""
+        return getattr(self, "_linked_work_at", None)
+
+    @property
+    def stale_reason(self) -> str:
+        """Why this open card should be re-checked before anyone repeats it, or "".
+
+        `newer_work`: a turn for it ran after the card was last reported on, so
+        the card may describe a state that work has already moved past.
+        `wait_aging`: it has waited on a person for longer than `WAIT_AGING`
+        with nothing reported since. They may well have done it without
+        saying so on the card."""
+        if self.status not in self.LIVE_STATUSES:
+            return ""
+        reported = self.reported_at or self.created_at
+        work_at = self.linked_work_at
+        if reported is not None and work_at is not None and work_at > reported:
+            return "newer_work"
+        waiting = self.waiting_on_user_id is not None or self.ask_is_open
+        if waiting and reported is not None and timezone.now() - reported > self.WAIT_AGING:
+            return "wait_aging"
+        return ""
 
     @property
     def ask_is_open(self) -> bool:
@@ -1061,7 +1121,11 @@ class AgentTaskAction(models.Model):
     ACCEPT, BACKLOG, SNOOZE, DUPLICATE = "accept", "backlog", "snooze", "duplicate"
     #: Words on a task and nothing else: no status, no ask, never pending, never a turn.
     COMMENT = "comment"
-    ACTIONS = (APPROVE, DECLINE, REPLY, NUDGE, DONE, ACCEPT, BACKLOG, SNOOZE, DUPLICATE, COMMENT)
+    #: "I did my part": the person a card waits on hands it back to its agent. It closes
+    #: the ask, ends the wait and starts the card's turn. Not `done`: their step is
+    #: finished, not the whole card.
+    HANDBACK = "handback"
+    ACTIONS = (APPROVE, DECLINE, REPLY, NUDGE, DONE, ACCEPT, BACKLOG, SNOOZE, DUPLICATE, COMMENT, HANDBACK)
     ACTION_CHOICES = [(a, a) for a in ACTIONS]
     PENDING, APPLIED = "pending", "applied"
     STATUS_CHOICES = [(PENDING, "Pending"), (APPLIED, "Applied")]

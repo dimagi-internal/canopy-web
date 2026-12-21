@@ -5,6 +5,7 @@ import re
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from apps.contacts import people
 from apps.contacts.models import Person
@@ -13,7 +14,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
 from .. import work
-from ..models import MAX_TASK_DEPTH, Agent, AgentProject, AgentTask, AgentTaskHumanWhy
+from ..models import MAX_TASK_DEPTH, Agent, AgentProject, AgentTask, AgentTaskAction, AgentTaskHumanWhy
 from ._base import _aware
 from .projects import (
     _link_participants,
@@ -38,7 +39,14 @@ def _norm_status(s: str) -> str:
 
 _TASK_FIELDS = ("title", "next_action", "status", "owner", "assigned", "confidence",
                 "score", "review", "rationale", "source_url", "plan", "due", "notes",
-                "drive_folder_id", "drive_folder_url", "priority")
+                "drive_folder_id", "drive_folder_url", "priority", "done_when", "verified_note")
+
+#: The fields that say where a card STANDS. Writing any of them is reporting on it
+#: (`AgentTask.reported_at`); a rank move, a snooze or a label change is not.
+_REPORTING_FIELDS = frozenset({"status", "next_action", "notes", "assigned", "waiting_on_email",
+                               "done_when", "verified_state", "verified_note", "review"})
+#: Statuses that end a card. Moving a card to one closes its ask and ends its wait.
+_ENDED = (AgentTask.DONE, AgentTask.DECLINED)
 
 
 def _norm_confidence(value) -> str:
@@ -541,6 +549,7 @@ def patch_task(task: AgentTask, data, *, by_user=None, by_agent=None) -> AgentTa
     integer order and sets `rank`; `before`/`after` (keys) place it between two
     tasks. Any change but a snooze wakes a snoozed task."""
     before = work.snapshot(task)
+    was_next, was_assigned, was_status = task.next_action, task.assigned, task.status
     for f in _TASK_FIELDS:
         if f in data:
             setattr(task, f, _norm_field(f, data[f]))
@@ -549,6 +558,8 @@ def patch_task(task: AgentTask, data, *, by_user=None, by_agent=None) -> AgentTa
     if "waiting_on_email" in data:
         task.waiting_on_user = _workspace_member(task.workspace_id, data["waiting_on_email"],
                                                  instead="assigned")
+    _apply_report(task, data, was_next=was_next, was_assigned=was_assigned, was_status=was_status,
+                  by_agent=by_agent)
     if "assignee" in data and data["assignee"] is not None:
         task.agent, task.assignee_user = resolve_assignee(task.workspace_id, data["assignee"], task.project)
     if data.get("position") is not None:
@@ -622,7 +633,55 @@ def patch_task(task: AgentTask, data, *, by_user=None, by_agent=None) -> AgentTa
     if "project" in data:
         _link_participants(task)
     work.record_changes(task, before, by_user=by_user, by_agent=by_agent)
+    if task.status in _ENDED and was_status not in _ENDED:
+        _tell_agent_it_ended(task, by_user=by_user, by_agent=by_agent)
     return task
+
+
+def _apply_report(task: AgentTask, data: dict, *, was_next: str, was_assigned: str, was_status: str,
+                  by_agent=None) -> None:
+    """What a PATCH that reports on a card changes beyond the fields it names.
+
+    - Any field saying where the card stands stamps `reported_at`.
+    - `verified_state` stamps `verified_at` (and clears it with the state).
+    - Ending the card (done or declined) closes its ask and ends its wait: a
+      finished card waits on nobody.
+    - The agent writing a new next step or a new `assigned`, with the wait not
+      restated (`waiting_on_email` absent), ends the wait. The card moved on, and
+      a wait nobody re-confirmed is how "waiting on X" outlived the step it was
+      about. Still waiting? Send `waiting_on_email` again with the new step. A
+      person re-planning the card keeps the wait; they clear it themselves.
+    """
+    now = timezone.now()
+    if _REPORTING_FIELDS & data.keys():
+        task.reported_at = now
+    if "verified_state" in data and data["verified_state"] is not None:
+        task.verified_state = data["verified_state"]
+        task.verified_at = now if task.verified_state else None
+    restated = "waiting_on_email" in data
+    if task.status in _ENDED and was_status not in _ENDED:
+        if task.ask_is_open:
+            task.ask_closed_at = now
+        if not restated:
+            task.waiting_on_user = None
+    elif by_agent is not None and task.waiting_on_user_id is not None and not restated and (
+            ("next_action" in data and task.next_action != was_next)
+            or ("assigned" in data and task.assigned != was_assigned)):
+        task.waiting_on_user = None
+
+
+def _tell_agent_it_ended(task: AgentTask, *, by_user=None, by_agent=None) -> None:
+    """A person who ends an agent's card by editing it leaves the agent a row on its
+    queue (`pending_actions`), as acting on it does, so the agent learns its card
+    closed instead of finding out by reading the board. The agent ending its own
+    card needs no note."""
+    person = by_user if getattr(by_user, "is_authenticated", False) else None
+    if task.agent_id is None or by_agent is not None or person is None or task.agent.is_own_login(person):
+        return
+    action = AgentTaskAction.DONE if task.status == AgentTask.DONE else AgentTaskAction.DECLINE
+    AgentTaskAction.objects.create(
+        agent=task.agent, task=task, action=action, by=person.email or person.get_username(), by_user=person,
+        comment=f"{task.status} from the board", status=AgentTaskAction.PENDING)
 
 
 def get_task(agent: Agent, ref: str) -> AgentTask | None:

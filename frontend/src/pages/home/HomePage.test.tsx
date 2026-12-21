@@ -301,6 +301,16 @@ describe('HomePage', () => {
     await waitFor(() => expect(actOn).toHaveBeenCalledWith('CON-1', 'reply', 'Yes, send it', 'connect'))
   })
 
+  it('hands a card parked on you back to its agent in one click', async () => {
+    loadAttention.mockResolvedValue({ ...empty, now: [item({ state: 'your_move', reason: 'Your move',
+                                                              actions: ['handback', 'reply'] })] })
+    show()
+    const back = await screen.findByRole('button', { name: 'Did my part' })
+    expect(back.getAttribute('title')).toContain('Eva checks it and carries on')
+    fireEvent.click(back)
+    await waitFor(() => expect(actOn).toHaveBeenCalledWith('CON-1', 'handback', '', 'connect'))
+  })
+
   it('hides without deciding anything, and can undo', async () => {
     loadAttention.mockResolvedValue({ ...empty, now: [item({})] })
     show()

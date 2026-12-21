@@ -176,7 +176,9 @@ def test_decline_closes_and_keeps_reason(world):
     u, ws, agent = world
     task, row, _ = _act(_review(agent), u, ws, "decline", "duplicate of T4")
     assert task.status == AgentTask.DECLINED and row.comment == "duplicate of T4"
-    assert row.status == AgentTaskAction.APPLIED
+    # A person ended the agent's card: the row waits on the agent's queue so it hears.
+    assert row.status == AgentTaskAction.PENDING
+    assert list(services.pending_actions(agent)) == [row]
 
 
 def test_reply_answers_a_question_but_not_a_review(world):
@@ -310,7 +312,8 @@ def test_done_closes(world):
     u, ws, agent = world
     t, row, turns = _act(_review(agent), u, ws, "done")
     assert t.status == AgentTask.DONE and not t.ask_is_open
-    assert turns == [] and row.status == AgentTaskAction.APPLIED
+    # Starts nothing, but the agent hears its card closed: the row waits on its queue.
+    assert turns == [] and row.status == AgentTaskAction.PENDING
 
 
 def test_decline_starts_nothing(world):

@@ -199,11 +199,11 @@ def _dispatch_parent(task) -> dict | None:
 
 #: action -> origin_ref["trigger"], what this board turn IS.
 TASK_TRIGGERS = {"approve": "task_approve", "nudge": "task_nudge", "reply": "task_reply",
-                 "answer": "task_answer"}
+                 "answer": "task_answer", "handback": "task_handback"}
 
 #: action -> the label the person's own words are spliced in under.
 _TASK_LABELS = {"approve": "APPROVED BY", "nudge": "NUDGED BY", "reply": "NOTE FROM",
-                "answer": "ANSWERED BY"}
+                "answer": "ANSWERED BY", "handback": "HANDED BACK BY"}
 
 #: A board turn reuses a turn of the same task that has not STARTED yet rather
 #: than stacking a second one behind it — the guard against a double-click, two
@@ -263,6 +263,11 @@ def task_turn_prompt(task, *, action: str, by: str = "") -> str:
         head = (f"{who} answered your question on task {name}: {task.title}\n\n"
                 f"The answer is below. Act on it now — carry on with the work it unblocks, "
                 f"or do what it says instead if it redirects you.")
+    elif action == "handback":
+        head = (f"{who} says they did their part on task {name}: {task.title}\n\n"
+                f"The card was waiting on them and no longer is. Check that their step "
+                f"really landed (the card's done_when, or live state), then carry on from "
+                f"the next action. Do not ask them again for what they say they did.")
     elif action == "reply":
         head = (f"{who} left a note on task {name}: {task.title}\n\n"
                 f"Read it, answer it on the task, and fold it into the work if it changes "
@@ -299,7 +304,7 @@ def enqueue_task_turn(task, *, action, kind: str | None = None) -> tuple[Turn, b
     if kind not in TASK_TRIGGERS:
         raise ValueError(f"no board turn for action {kind!r}")
     comment = (action.comment or "").strip()
-    if kind not in ("reply", "answer") and not comment:
+    if kind not in ("reply", "answer", "handback") and not comment:
         waiting = (Turn.objects.filter(raised_from_task=task, status__in=_NOT_STARTED)
                    .order_by("created_at").first())
         if waiting is not None:

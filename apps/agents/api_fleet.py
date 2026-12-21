@@ -34,7 +34,7 @@ from apps.workspaces.links import scoped_path
 from apps.workspaces.models import Workspace
 
 from . import kb_store, kb_vectors, kb_versions, project_members, services, work
-from .services import recurrence
+from .services import freshness, recurrence
 from .api import list_agents
 from .api_board import apply_project_patch, project_detail, require_workspace_editor
 from .credentials import workspace_vaults
@@ -149,7 +149,7 @@ def list_fleet_tasks(request: HttpRequest, agent: str = "", project: str = "", s
                     recurring=recurring, template=template)
     order = _SORTS[sort]
     qs = qs.order_by(*order) if order else qs.order_by(_ASK_RANK, "created_at", "id")
-    rows = recurrence.annotate_last_done(qs[:clamp_limit(limit)])
+    rows = freshness.annotate_linked_work(recurrence.annotate_last_done(qs[:clamp_limit(limit)]))
     return [AgentTaskOut.model_validate(t) for t in rows]
 
 
