@@ -154,11 +154,14 @@ def test_stop_reaches_only_the_workspace_tree(tree, monkeypatch):
     Turn.objects.filter(pk__in=[mine.pk, theirs.pk]).update(status=Turn.RUNNING, claimed_by=runner)
     agent = Agent.objects.create(slug="hal", name="Hal", workspace=kid, owner=jj)
     session = Session.objects.create(agent=agent, workspace=kid, origin=Session.ORIGIN_RUNNER, title="t")
-    RunnerBinding.objects.create(session=session, runner=runner, session_key="hal-1", agent_status="working")
+    # The report that carries the flag stamps `live_seen_at` with it.
+    RunnerBinding.objects.create(session=session, runner=runner, session_key="hal-1", agent_status="working",
+                                 live_seen_at=timezone.now())
     other_agent = Agent.objects.create(slug="eva", name="Eva", workspace=other, owner=jj)
     other_session = Session.objects.create(agent=other_agent, workspace=other, origin=Session.ORIGIN_RUNNER,
                                            title="t")
-    RunnerBinding.objects.create(session=other_session, runner=runner, session_key="eva-1", agent_status="working")
+    RunnerBinding.objects.create(session=other_session, runner=runner, session_key="eva-1", agent_status="working",
+                                 live_seen_at=timezone.now())
 
     body = _client(coo).post("/api/harness/workspaces/dimagi/stop").json()
 

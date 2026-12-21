@@ -769,12 +769,25 @@ def is_session_running(binding) -> bool:
 
     A runner that has gone offline is never running whatever it last reported — its
     answer describes a box that is no longer there to be believed.
+
+    Nor is a session its runner has stopped reporting, however online the box is. The
+    engine flag is written only by the report that carries this session, which stamps
+    `live_seen_at` in the same write, so the flag is exactly as old as that stamp. Once
+    a session drops out of the report (its emdash task deleted, the session archived)
+    nothing ever writes the flag again: a "working" it last said stays frozen on the
+    binding for good, and read as "running now" it ranks a months-old archived session
+    above today's work in every running-first list (the session list, an agent's
+    Overview). Only the report-carried flag is gated: the RUNNING_WINDOW fallback is
+    already a recency test.
     """
     from apps.harness.models import Runner  # framework->framework; lazy to avoid import cycle
 
     if binding is None or binding.runner_id is None:
         return False
     if binding.runner.live_status != Runner.ONLINE:
+        return False
+    if binding.agent_status and not (binding.live_seen_at
+                                     and binding.live_seen_at >= staleness.stale_cutoff()):
         return False
     return engine_says_running(binding)
 

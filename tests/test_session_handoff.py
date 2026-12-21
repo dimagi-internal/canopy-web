@@ -493,7 +493,8 @@ def test_a_session_the_engine_says_is_working_is_not_moved(ctx):
     from apps.canopy_sessions import transcript_read
 
     s = _session(ctx, "live")
-    RunnerBinding.objects.filter(session=s).update(agent_status="working")
+    # The report that carries the flag stamps `live_seen_at` with it.
+    RunnerBinding.objects.filter(session=s).update(agent_status="working", live_seen_at=timezone.now())
     s.refresh_from_db()
     assert transcript_read.is_session_running(s.runner_binding)
     assert not Turn.objects.filter(chat_session=s).exists()
