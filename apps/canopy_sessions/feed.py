@@ -48,14 +48,16 @@ PRECEDENCE, first match wins (`move_of` is written in this order):
   3. yours   a dialog is up (blocking, qualifier `asks`)
   4. working a turn in flight
   5. working engine running, quiet < STALLED_AFTER
-     working engine running, quiet STALLED_AFTER..IDLE_AFTER, delayed `stalled`
+     working engine running, quiet STALLED_AFTER..IDLE_AFTER, delayed `stalled` —
+             or "waiting for <runner>" when its box is paused/offline (`_held_or`)
              (past IDLE_AFTER the engine's flag is not believed: it is not running)
   6. working a turn queued (its box is up, or it has none yet)
   7. done    closed: archived, settled/reaped, or reported back final after its newest turn
   8. yours   a person stopped the newest turn (`stopped`): what they typed was withdrawn
              with it, so it is not a message nobody picked up
   9. working the newest turn failed or was lost, delayed `failed`
- 10. working the person spoke last and nothing picked it up, delayed `unpicked`
+ 10. working the person spoke last and nothing picked it up, delayed `unpicked` —
+             or "waiting for <runner>" when its box is paused/offline (`_held_or`)
  11. yours   the agent spoke last
  12. done    nothing has been said in it yet
 
@@ -186,6 +188,17 @@ def _delayed(f: Facts, kind: str) -> dict:
                                       "investigation_id": inv_id})
 
 
+def _held_or(f: Facts, kind: str, parked: bool) -> dict:
+    """A stall or an unpicked message on a box that is paused or offline is the box's,
+    not a fault: the session is held up behind it ("waiting for jj-laptop", the per-runner
+    notice precedence 1 gives its owner), not "delayed — canopy is on it" with nothing
+    for anyone to do. A laptop that parks itself at a usage cap
+    (`hooks.pause_for_usage_limit`) lands here."""
+    if parked:
+        return _verdict(WORKING, WAITING_FOR + (f.runner_name or "its runner"))
+    return _delayed(f, kind)
+
+
 def qualifier_of(f: Facts) -> str:
     """The agent's handback signal, when it was given in the newest turn (or there is none)."""
     if f.handback not in HANDBACKS or f.handback_at is None:
@@ -217,7 +230,7 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
         if quiet < STALLED_AFTER:
             return _verdict(WORKING)
         if quiet < IDLE_AFTER:
-            return _delayed(f, STALLED)
+            return _held_or(f, STALLED, parked)
     # 6.
     if f.turn_open:
         return _verdict(WORKING, "queued")
@@ -237,7 +250,7 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
         return _delayed(f, FAILED)
     # 10.
     if f.person_spoke_last:
-        return _delayed(f, UNPICKED)
+        return _held_or(f, UNPICKED, parked)
     # 11.
     if f.agent_spoke_last:
         return _verdict(YOURS, qualifier=qualifier_of(f))
