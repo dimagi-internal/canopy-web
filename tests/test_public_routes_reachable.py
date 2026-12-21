@@ -87,6 +87,7 @@ PUBLIC_PATHS = [
     "/api/storyboards/ecf-supply/narratives/verified-monitoring",
     "/api/storyboards/ecf-supply/feedback",
     "/about",
+    "/about/brain",
     "/get-started",
     "/listen",
     "/api/system/public-stats",
