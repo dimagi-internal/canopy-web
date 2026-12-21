@@ -767,6 +767,58 @@ class AgentPatRotation(models.Model):
         return f"{self.agent_id}:pat-rotation:{self.status}@{self.created_at:%Y-%m-%d %H:%M}"
 
 
+class AgentVaultMint(models.Model):
+    """A value canopy-web made at an agent's own request, waiting for that agent to store it
+    (`apps/agents/credentials/agent_mints.py`).
+
+    canopy-web never holds an agent's vault key, so it cannot write what it makes under it.
+    It locks the value ONLY to the machine that asked (`value_sealed`, `zks1`/`zks3` to one
+    device key) and keeps this record for a few minutes; that machine opens it, encrypts it
+    `zk1` under the vault key and writes it once, against this record. Unstored by
+    `expires_at`, what was made is undone (the token revoked; a made test person removed)."""
+
+    TEST_PERSON, OWN_LOGIN = "test_person", "own_login"
+    PURPOSE_CHOICES = [(TEST_PERSON, "A test person's token"), (OWN_LOGIN, "The agent's own login, rotated")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    agent = models.ForeignKey(Agent, on_delete=models.CASCADE, related_name="vault_mints")
+    #: The vault name the value is written under.
+    name = models.CharField(max_length=120)
+    purpose = models.CharField(max_length=16, choices=PURPOSE_CHOICES)
+    #: The value, locked to `device_key` alone; emptied once stored or closed.
+    value_sealed = models.TextField(blank=True, default="")
+    #: The one machine that may open it and store it.
+    device_key = models.ForeignKey("harness.RunnerDeviceKey", on_delete=models.CASCADE, related_name="+")
+    #: Whose login asked: only it stores it.
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    #: The token minted for the value: revoked when the record closes unstored.
+    token = models.ForeignKey("tokens.PersonalToken", on_delete=models.SET_NULL, null=True, blank=True,
+                              related_name="+")
+    #: A rotation of the agent's own login: the token it replaces (its overlap starts when stored).
+    old_token = models.ForeignKey("tokens.PersonalToken", on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name="+")
+    test_person = models.ForeignKey("workspaces.TestPerson", on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name="+")
+    #: The value replaces the one stored under `name` (the agent's own login); else the name must be free.
+    replaces = models.BooleanField(default=False)
+    reason = models.CharField(max_length=400, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    stored_at = models.DateTimeField(null=True, blank=True)
+    #: Closed unstored (expired or abandoned): what it made was undone.
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.agent_id}:mint:{self.name}"
+
+    @property
+    def open(self) -> bool:
+        return self.stored_at is None and self.closed_at is None
+
+
 class AgentLoginRequest(models.Model):
     """An agent admin asking that a PERSON's existing canopy account become the agent's
     own login (`Agent.user`), waiting for that person to say yes.

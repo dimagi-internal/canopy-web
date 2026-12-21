@@ -69,8 +69,10 @@ def adopt_test_account(request: HttpRequest, slug: str, payload: AdoptTestAccoun
     canopy-hosted mail domains, is a member of this workspace only and only as `app_member`,
     `viewer` or `editor`, is not staff, an agent's login or mailbox, or an agent's owner, and is not
     already a test account. Files an approval (`approval_url`) that a workspace OWNER who also
-    administers the agent approves with a passkey; approving marks the account a test account and
-    seals a token for it into the agent's vault under `vault_name` (never returned). The agent renews
+    administers the agent approves with a passkey; approving marks the account a test account. Then
+    run `canopy test-person token --workspace <slug> <user_id>` on a machine that runs the agent: it
+    makes the account's token and stores it in the agent's vault under `vault_name` (never returned;
+    this tool cannot store it). `canopy test-person adopt` files this request too. The agent renews
     it with `POST .../test-people/{user_id}/renew`; deleting or lapsing it releases it and never
     deletes the account. A workspace admin, or an agent whose own login is one, with a session or a
     personal access token (a caller, act-as or OAuth token is refused)."""

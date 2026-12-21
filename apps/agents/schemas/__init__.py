@@ -297,6 +297,9 @@ from .tasks import (
     WorkspaceProjectIn,
 )
 from .vault import (
+    AgentVaultMintOut,
+    AgentVaultMintStoreIn,
+    AgentVaultMintStoreOut,
     BootstrapReportIn,
     BootstrapReportOut,
     DelegatedResealIn,
@@ -475,6 +478,9 @@ __all__ = [
     "AgentTurnIn",
     "AgentTurnOut",
     "BackingStance",
+    "AgentVaultMintOut",
+    "AgentVaultMintStoreIn",
+    "AgentVaultMintStoreOut",
     "BootstrapReportIn",
     "BootstrapReportOut",
     "BulkTaskIn",

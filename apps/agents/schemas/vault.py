@@ -821,3 +821,35 @@ class PersonVaultWaitsOut(StrictModel):
     #: The confirm page, under the workspace asked about.
     confirm_url: str = ""
     vaults: list[VaultWaitOut] = []
+
+
+class AgentVaultMintOut(StrictModel):
+    """A value canopy-web made at the agent's request, locked to the asking machine alone
+    (`apps/agents/credentials/agent_mints.py`). That machine opens `value_sealed` (zks1/zks3, its
+    own entry) with its device key, unwraps the vault key from `wrap` (its own copy at `kv`),
+    encrypts the value `zk1` under it, bound to `agent_id`, `name` and `kv`, and stores it with
+    `PUT /api/agents/{agent}/vault/mints/{id}` before `expires_at`. Never a plaintext."""
+
+    id: uuid.UUID
+    agent: str
+    agent_id: str
+    name: str
+    kv: int
+    value_sealed: str
+    wrap: dict[str, Any]
+    #: It replaces the value stored under `name` (the agent's own login); else it only adds.
+    replaces: bool = False
+    expires_at: dt.datetime
+
+
+class AgentVaultMintStoreIn(StrictModel):
+    """The value, `zk1` under the agent's vault key at `kv` (the current one)."""
+
+    kv: int
+    value_zk: str
+
+
+class AgentVaultMintStoreOut(StrictModel):
+    name: str
+    kv: int
+    stored_at: dt.datetime

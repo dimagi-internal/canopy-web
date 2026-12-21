@@ -220,9 +220,11 @@ fails on any other path and `tests/test_no_implicit_enrolment.py` pins `ensure_m
   `act_as.EXCLUDED_PATTERNS`); the address is on one of the workspace's OWN verified canopy-hosted mail domains
   (`login_gate.verified_domain_workspace`, the same proof of control sign-in trusts); it is a NEW account, never an
   existing one, nor an address with a pending invite or a proved sign-in; its role is `app_member` (a scope the app vouches for), viewer or
-  editor, never admin or owner. Its token is minted and sealed straight into the REQUESTING agent's vault under a
-  name the caller gives (add-only, never replacing a value; a person names an agent they administer in the same
-  organisation) and is never returned. It is marked everywhere (`TestPerson`): "Test" on the members list
+  editor, never admin or owner. Its token is minted, locked to the machine that asked (a box that runs the agent,
+  by its device proof), and stored by that machine `zk1` in the REQUESTING agent's vault under a name the caller
+  gives (add-only, never replacing a value; a person names an agent they administer in the same organisation):
+  `canopy test-person create`, [vault.md](vault.md#how-a-value-enters-a-vault). Not stored within minutes, the test
+  person is removed. Its token is never returned in the clear. It is marked everywhere (`TestPerson`): "Test" on the members list
   (`MemberOut.is_test`), no email (`apps/common/email.py::register_suppressor`) and no push, no coaching or learning consent
   (`brain.consent.refuse_test_person`), no analytics facts (`events.activity.emit`). It lapses at `expires_at`
   (default 30 days, at most 90) unless renewed, and deleting it, or its lapse (`agents.testpeople.sweep_expired`,
@@ -237,7 +239,8 @@ fails on any other path and `tests/test_no_implicit_enrolment.py` pins `ensure_m
   viewer or editor, never staff, an agent's login or mailbox, an agent's owner, or a test account already. Asking
   files an approval (`kinds/test_account_adopt.py`, filed only by that route) that an OWNER of the workspace who
   also administers the agent approves with a passkey touch made for it, never an agent's login nor the account
-  itself; only then is the account marked (`TestPerson.adopted`) and a token for it sealed into the agent's vault.
+  itself; only then is the account marked (`TestPerson.adopted`); the agent then makes its token and stores it in its
+  vault as on create (`POST .../test-people/{user_id}/token`, `canopy test-person token`).
   It is marked like a test person (members list, push, coaching, learning, analytics) but keeps its Google
   sign-in, its invites and its email (its mail is the agent's). The agent renews it; deleting or lapsing it
   RELEASES it: the tokens adopting it minted are revoked, the vault entry goes, the account and its memberships stay.

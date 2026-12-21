@@ -4,8 +4,9 @@ Filed only by `POST /api/workspaces/{slug}/test-people/adopt` (`apps/approvals/a
 by an agent acting for a workspace admin (or such an admin), for an account the rails allow
 (`apps/agents/testpeople.py::check_adoptable`). Approved by an OWNER of the workspace who also
 administers the agent, with a passkey touch made for this request, never by an agent's login and
-never by the account itself. Approving marks the account a test account and seals a token for it
-into the agent's vault, as the approver; the token is never shown to anyone.
+never by the account itself. Approving marks the account a test account; the agent then asks for its
+token from a machine that runs it (`canopy test-person token`), which stores it under the agent's
+vault key (`apps/agents/credentials/agent_mints.py`). The token is never shown to anyone.
 """
 from __future__ import annotations
 
@@ -52,8 +53,8 @@ class TestAccountAdopt(Kind):
     needs = "an owner of the workspace who also administers the agent, with a passkey confirmation"
     does = ("Marks an existing account (on the workspace's own verified domain, holding only a test role, only "
             "here) as the agent's test account: labelled Test, kept out of coaching, learning and analytics, "
-            "lapsing unless the agent renews it. A token for it is sealed into the agent's vault and never "
-            "shown. Lapsing or deleting it releases it; the account itself is never deleted.")
+            "lapsing unless the agent renews it. The agent then stores a token for it in its own vault, where "
+            "nobody sees it. Lapsing or deleting it releases it; the account itself is never deleted.")
     step_up = True
     own_route = True
 
@@ -69,8 +70,8 @@ class TestAccountAdopt(Kind):
             plan=[f"{user.email} (user {user.pk}) is marked a test account of {ws.slug}: labelled Test, sent no "
                   "push notifications, kept out of coaching, learning and analytics; its Google sign-in, its "
                   "invites and its email are unchanged",
-                  f"A canopy token for {user.email} is sealed into {name}'s vault as {p.vault_name}; nobody "
-                  "sees it, you included",
+                  f"{name} then makes a canopy token for {user.email} and stores it in its own vault as "
+                  f"{p.vault_name}; nobody sees it, you included",
                   f"{name} may open browser sessions as {user.email} from that token, use its pages and the "
                   "app chat panel",
                   f"It lapses in {days} days unless {name} renews it; lapsing or deleting it revokes the token "
@@ -111,4 +112,5 @@ class TestAccountAdopt(Kind):
             "expires_at": tp.expires_at.isoformat()}, workspace=ws,
             summary=f"Adopted {target.email} as {agent.slug}'s test account (approved request {request.key})"[:300])
         return {"user_id": target.pk, "agent": agent.slug, "vault_name": tp.vault_name,
-                "expires_at": tp.expires_at.isoformat()}
+                "expires_at": tp.expires_at.isoformat(),
+                "next": f"canopy test-person token --workspace {ws.slug} {target.pk}"}
