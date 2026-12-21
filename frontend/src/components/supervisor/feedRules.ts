@@ -91,6 +91,8 @@ export type ParkedRunnerInfo = {
   fleet_name?: string | null
   /** `cloud`, or a laptop's engine (`emdash`, …): who has to act when it is offline. */
   kind?: string | null
+  /** When a pause lifts by itself (`Runner.unpause_at`): a usage-cap pause, say. Null for a person's pause. */
+  unpause_at?: string | null
 }
 
 /** One runner the feed is holding sessions back for. */
