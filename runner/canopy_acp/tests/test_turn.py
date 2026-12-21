@@ -349,3 +349,21 @@ def test_a_failing_on_text_never_costs_the_turn():
     res = drive_turn("go", make_agent=make_agent, reducer=UpdateReducer(), emit=lambda _e: None,
                      cwd="/tmp", release_wait=0, on_text=boom)
     assert res.ok and res.text == "Hi"
+
+
+class StoppedFromOutside(Versioned):
+    """A person's Stop as the cloud runner delivers it: `stop_turn` calls the live agent's
+    `cancel` from the WS thread, never through the turn's own `cancelled()` poll."""
+
+    def prompt(self, text):
+        self.cancel_sent = True
+        return super().prompt(text)
+
+
+def test_a_stop_delivered_straight_to_the_agent_is_named_canopys():
+    res = drive_turn("go", make_agent=lambda cwd, env, on_update: StoppedFromOutside(
+                         cwd, env, on_update, updates=[chunk("Reading.")], stop="cancelled"),
+                     reducer=UpdateReducer(), emit=lambda e: None, cwd="/tmp",
+                     release_wait=0, log=lambda line: None)
+    assert res.cancelled
+    assert res.text.endswith("turn ended: cancelled (canopy sent the cancel; claude-agent-acp 0.93.0)")

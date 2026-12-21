@@ -268,6 +268,9 @@ def _await_reply(agent, pending, stream: _Stream, *, cancelled, was_cancelled: b
 def _result_of(agent, result, stream: _Stream, session_id: str, was_cancelled: bool, init,
                log) -> TurnResult:
     stream.flush(final=True)
+    # A person's Stop can reach the adapter from another thread (`cloud_runner.stop_turn`),
+    # never passing the poll that sets `was_cancelled`: the agent says whether canopy sent it.
+    was_cancelled = was_cancelled or getattr(agent, "cancel_sent", False) is True
     reducer = stream.reducer
     stop = (result or {}).get("stopReason", "")
     rate_limit = dict(reducer.rate_limit or {})
