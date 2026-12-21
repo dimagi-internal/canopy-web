@@ -5,7 +5,7 @@ import { usePageState } from '@/widget/usePageState'
 import { sessionTitle } from '@/components/chat/privateConversation'
 
 /**
- * /ide's half of the close review.
+ * The page's half of the close review — /ide's rail and /supervisor's feed.
  *
  * The agent in the panel reads the sessions on screen through a page action
  * this tab answers — as YOU, with your own session — rather than a server tool:
@@ -52,14 +52,22 @@ export function toCandidate(s: ChatSession): ReviewCandidate {
   }
 }
 
-export function useCloseReview(shown: readonly ChatSession[], state: SessionState): void {
+/** Which list is on screen: how the agent is told of it, and its state-channel name. */
+export type ReviewSurface = { page: string; resource: string }
+const IDE: ReviewSurface = { page: '/ide', resource: 'ide.sessions' }
+
+export function useCloseReview(
+  shown: readonly ChatSession[],
+  state: SessionState,
+  { page, resource }: ReviewSurface = IDE,
+): void {
   const ids = shown.slice(0, REVIEW_MAX).map((s) => s.id)
 
   usePageState(
     () =>
       describeSelection({
         backingTool: 'page_reviewCloseCandidates',
-        resource: 'ide.sessions',
+        resource,
         ids,
         extra: shown.length > REVIEW_MAX ? { truncated_from: shown.length } : undefined,
       }),
@@ -69,7 +77,7 @@ export function useCloseReview(shown: readonly ChatSession[], state: SessionStat
   usePageAction(
     'reviewCloseCandidates',
     async () => {
-      // Read fresh, with replies — the rail's own list carries none.
+      // Read fresh, with replies: the list on screen may be older, or carry none.
       const fresh = await listSessions(state, { reply: true, limit: 500 })
       const byId = new Map(fresh.map((s) => [s.id, s]))
       const sessions = ids.flatMap((id) => {
@@ -79,7 +87,7 @@ export function useCloseReview(shown: readonly ChatSession[], state: SessionStat
       return {
         sessions,
         note:
-          'The sessions on /ide right now, as the rail shows them, with the tail of each last reply ' +
+          `The sessions on ${page} right now, as the page shows them, with the tail of each last reply ` +
           '(only when the agent had the last word or a dialog is waiting). To suggest closing some, call ' +
           'propose_session_closes with [{session_id, quote, why}] — it shows the person a review; only ' +
           'their click closes. Propose only sessions whose last reply says the work is finished, and ' +
@@ -88,7 +96,7 @@ export function useCloseReview(shown: readonly ChatSession[], state: SessionStat
     },
     {
       description:
-        'Read the sessions the person is looking at on /ide, with each one’s last reply, to judge which ' +
+        `Read the sessions the person is looking at on ${page}, with each one’s last reply, to judge which ` +
         'say their work is finished. Follow with propose_session_closes.',
       parameters: { type: 'object', properties: {} },
     },

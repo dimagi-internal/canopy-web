@@ -30,6 +30,7 @@ import { usePolled } from '@/hooks/usePolled'
 import { RunnerStatus } from '@/components/supervisor/RunnerStatus'
 import { QueuedTurns } from '@/components/supervisor/QueuedTurns'
 import { AlertList } from '@/components/alerts/AlertList'
+import { AlertsPageState } from '@/components/supervisor/AlertsPageState'
 import { loadAlerts } from '@/api/alerts'
 import { AgentKpiCard } from '@/components/supervisor/AgentKpiCard'
 import { WaitingOnYou, loadWaitingOnYou, waitingOnBoard } from '@/components/supervisor/WaitingOnYou'
@@ -403,6 +404,7 @@ export default function SupervisorPage(): JSX.Element {
           <OperatorsCard show={fleetHold?.can_stop_running ?? false} />
           <DowngradeGuardCard show={fleetHold?.can_stop_running ?? false} />
 
+          {openAlerts && <AlertsPageState alerts={openAlerts} />}
           <AlertList title="Alerts" hideEmpty />
 
           <QueuedTurns

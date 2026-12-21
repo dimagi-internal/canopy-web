@@ -91,8 +91,8 @@ module docstring is the design. What holds:
   verified by the SDK's `GrantHandler`); requests to canopy's own URLs are answered in-process
   (`self_host.loopback_get` / `loopback_post`). In the visitor's turn the agent calls `site_call`
   and the DPoP gate verifies the token at `/api/mcp/`.
-- **Pages declare their selection** with `usePageState` and a `backing_tool`. On `/ide` that is the
-  page action `page_reviewCloseCandidates`, answered by the person's own tab, because an owner's turn
+- **Pages declare their selection** with `usePageState` and a `backing_tool`. On `/ide` and
+  `/supervisor`'s feed that is the page action `page_reviewCloseCandidates`, answered by the person's own tab, because an owner's turn
   runs on the agent's own login and reads none of their sessions. Minting on a page with a View records
   that View in the site's UI index (`self_host._index_views`).
 

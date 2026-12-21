@@ -15,6 +15,7 @@ import { useAuth } from '@/auth/AuthProvider'
 import { SessionFilterBar, sourceChips } from '@/components/sessions/SessionFilterBar'
 import { useStoredFilters } from '@/components/sessions/useStoredFilters'
 import { childLinks, linkKind, matches } from '@/pages/ide/ideTree'
+import { useCloseReview } from '@/pages/ide/useCloseReview'
 import { runnerChips } from '@/pages/ide/runnerChips'
 import { StateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
@@ -31,6 +32,16 @@ const POLL_MS = 20_000
 const CHIP = 'rounded px-1.5 py-0.5 text-[11px] leading-4 font-medium'
 // The feed's filters: the same model and menu as /ide's, kept apart from them.
 const FILTERS_KEY = 'canopy.supervisor.feed.filters.v1'
+
+const FEED_SURFACE = { page: '/supervisor', resource: 'supervisor.feed' }
+
+/** Tells the agent panel which sessions are on the feed, and lets it read them and
+ *  propose closes (`useCloseReview`). Its own component because the feed returns
+ *  early while loading, before it knows what is on screen. */
+function FeedCloseReview({ shown }: { shown: readonly ChatSession[] }): null {
+  useCloseReview(shown, 'active', FEED_SURFACE)
+  return null
+}
 
 /**
  * The supervisor's main screen: every session that finished a turn (or is
@@ -166,6 +177,7 @@ export function SessionFeed({
 
   return (
     <div className="flex flex-col gap-3" data-testid="session-feed">
+      <FeedCloseReview shown={visible} />
       {toolbar ? (
         <SessionFilterBar
           filters={filters}

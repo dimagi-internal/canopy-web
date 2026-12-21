@@ -75,6 +75,18 @@ describe('SessionFeed', () => {
     await waitFor(() => expect(closeSession).toHaveBeenCalledWith('a'))
   })
 
+  it('tells the agent panel what is on the feed, and hands it those sessions to review', async () => {
+    const { currentPageState } = await import('@/widget/pageState')
+    const { runPageAction } = await import('@/widget/pageActions')
+    listSessions.mockResolvedValue([s('a'), s('b', { feed_status: 'not_yours' })])
+    renderFeed()
+    await screen.findByText('title a')
+    expect(currentPageState()).toMatchObject({ backing_tool: 'page_reviewCloseCandidates', visible_ids: ['a'] })
+    const out = await runPageAction('reviewCloseCandidates', {})
+    expect(JSON.stringify(out)).toContain('**Reply** from a')
+    expect(JSON.stringify(out)).not.toContain('title b')
+  })
+
   it('asks the list for replies, and shows only sessions waiting on you', async () => {
     listSessions.mockResolvedValue([s('done'), s('busy', { running: true, feed_status: '' }), s('answered', { agent_spoke_last: false, feed_status: '' })])
     renderFeed()
