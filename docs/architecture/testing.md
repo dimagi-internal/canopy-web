@@ -81,7 +81,7 @@ Declared in `pyproject.toml`:
 uv run pytest -n 4 tests/test_agents.py           # the files you touched
 uv run pytest -n 4 -m guard                        # the guards
 uv run pytest -n 4 -p randomly tests/test_x.py     # in a random order, as CI runs it
-PYTEST_SHARD=2/3 uv run pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
+PYTEST_SHARD=2/2 uv run pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
 ```
 
 `--nomigrations` is the default (`addopts`): without it every worker would replay the migration
@@ -90,7 +90,7 @@ Leave the whole suite to CI.
 
 ### CI
 
-The `Backend pytest` job runs the suite in three shards, each with one xdist worker per core and
+The `Backend pytest` job runs the suite in two shards, each with one xdist worker per core and
 in a fresh random order (`-p randomly`, seed printed at the top of the log). `PYTEST_SHARD=i/N`
 splits by whole files before collection, balanced by each file's measured seconds
 (`tests/fixtures/shard_weights.json`); a file with no measurement weighs the median, so a stale
@@ -124,7 +124,7 @@ browser suite under `frontend/e2e/` is Playwright: § Browser suite below.
 cd frontend
 npx vitest run src/pages/AgentsPage.test.tsx      # the files you touched
 npx vitest related --run src/pages/AgentsPage.tsx # every test that imports a source file
-npm run test                                      # the whole suite (CI splits it: --shard=N/2)
+npm run test                                      # the whole suite (CI runs it in one job)
 VITEST_SLOW_MOCKS_MS=300 npx vitest run <files>   # the slow-runner model (below)
 ```
 

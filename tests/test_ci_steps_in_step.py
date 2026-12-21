@@ -1,4 +1,4 @@
-"""`PR fast checks` repeats three of `Backend pytest (1/3)`'s steps; they must stay the same.
+"""`PR fast checks` repeats three of `Backend pytest (1/2)`'s steps; they must stay the same.
 
 ci.yml's fast job runs the lint, migration-sync and system-check commands early so a PR fails
 in a minute instead of at the end of the shard run. If the two copies drift, the fast job
