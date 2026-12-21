@@ -375,6 +375,36 @@ def test_an_acp_turn_survives_its_daemon_and_is_finished_by_the_next(cr, tmp_pat
     assert [e["payload"]["text"] for e in emitted if e["kind"] == "assistant"] == ["hello world"]
 
 
+def test_an_acp_turn_run_as_its_agents_own_user_is_adopted_from_the_brokers_folder(cr, tmp_path, monkeypatch):
+    """Its attempt is not under the runner's state directory. The adopter looked there, found no
+    prompt, failed the turn as "never prompted" and cleared the agent's files while it worked."""
+    _quiet_conclusion(cr, monkeypatch)
+    monkeypatch.setattr(cr, "_transcript_fault", lambda *a, **k: None)
+    monkeypatch.setattr(cr, "_ask_human_for_turn", lambda *a, **k: None)
+    core, gate = cr._acp_core(), tmp_path / "gate"
+    assert core is not None
+    spawn = lambda argv, cwd, env: cr.RelayProc.spawn(  # noqa: E731
+        TURN, list(argv), cwd=cwd, env=dict(os.environ), stdin=True, executor="acp")
+    ours = cr.TURN_STATE_ROOT
+    brokers = ours.parent / "broker"
+    monkeypatch.setattr(cr, "TURN_STATE_ROOT", brokers)          # where the broker starts it
+    agent = core.AcpAgent(cwd=tmp_path, argv=_fake_adapter(tmp_path, gate), spawn=spawn)
+    agent.start()
+    agent.new_session(timeout=10)
+    agent.prompt("go")
+    attempt = brokers / TURN / "attempt-1"
+    assert _wait(lambda: "hello" in (attempt / "wire.log").read_text())
+    monkeypatch.setattr(cr, "TURN_STATE_ROOT", ours)
+    _state(cr, tmp_path, executor="acp", cli_session_id="s1", attempt_dir=str(attempt))
+
+    summary = cr.adopt_turns("rid")
+    assert summary["adopted"] == [f"{TURN[:8]} (acp)"]
+    gate.write_text("go")
+    assert _wait(lambda: _finishes(cr))
+    [finish] = _finishes(cr)
+    assert finish["status"] == "done" and "hello world" in finish["result_note"]
+
+
 def test_an_acp_turn_cut_off_before_its_prompt_is_reported_without_a_session(cr, tmp_path, monkeypatch):
     # The daemon went after the adapter opened its session but before `session/prompt`:
     # the message reached nobody, so the turn is reported sessionless and runs again.

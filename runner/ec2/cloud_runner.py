@@ -17148,6 +17148,14 @@ def adopt_turns(runner_id: str) -> dict:
     return summary
 
 
+def _state_attempt(d: pathlib.Path, state: dict) -> pathlib.Path | None:
+    """The attempt a turn's state names. A turn run as its agent's own user keeps it in the
+    broker's folder (`attempt_dir`), not under the runner's own state directory `d`."""
+    if state.get("attempt_dir"):
+        return pathlib.Path(state["attempt_dir"])
+    return d / state["attempt"] if state.get("attempt") else None
+
+
 def _adopt_one(runner_id: str, d: pathlib.Path, summary: dict) -> None:
     """`adopt_turns`, for one turn's state directory."""
     turn_id = d.name
@@ -17176,8 +17184,7 @@ def _adopt_one(runner_id: str, d: pathlib.Path, summary: dict) -> None:
         _adopted_cleanup(turn_id, state)
         summary["reported"].append(f"{turn_id[:8]} (job)")
         return
-    attempt = (pathlib.Path(state["attempt_dir"]) if state.get("attempt_dir")
-               else d / state["attempt"] if state.get("attempt") else None)
+    attempt = _state_attempt(d, state)
     if state.get("phase") != "running" or attempt is None or not attempt.is_dir():
         note = ("[runner] the runner restarted while this turn was being set up; "
                 "its agent never started, so canopy-web may run it again")
@@ -17316,7 +17323,7 @@ def _adopt_turn(runner_id: str, turn_id: str, state: dict) -> None:
     turn = state.get("turn") or {}
     cwd = pathlib.Path(state["cwd"]) if state.get("cwd") else None
     slug = state.get("slug") or ""
-    attempt = TURN_STATE_ROOT / turn_id / state["attempt"]
+    attempt = _state_attempt(TURN_STATE_ROOT / turn_id, state)
     executor = state.get("executor") or "cli"
 
     def emit(events, _tid=turn_id):

@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { delayedWords, investigationPath, type Delay } from './sessionDisplay'
 
 /** A fault the fleet owns, beside the title: small and muted — it is not your move,
- *  so it never reads as an alarm ("delayed: last turn failed — Ada is on it"). With an
+ *  so it never reads as an alarm ("delayed: last turn failed — with Ada"). With an
  *  investigation holding it, the marker opens that investigation's page. The row is
  *  itself a link, so this is a link-role span (an <a> cannot sit inside an <a>). */
 export function DelayedMark({ id, workspace, delayed, testPrefix = 'ide-delayed', className }: {

@@ -84,10 +84,10 @@ export type SessionDisplay = {
   detail: string
 }
 
-/** A delayed marker in words: "delayed: last turn failed — Ada is on it". With no
+/** A delayed marker in words: "delayed: last turn failed — with Ada". With no
  *  investigation holding it, "nobody is on it yet": the stuck-message email says the same. */
 export function delayedWords(d: Delay): string {
-  const who = !d.handled_by || d.handled_by === 'canopy' ? 'nobody is on it yet' : `${d.handled_by} is on it`
+  const who = !d.handled_by || d.handled_by === 'canopy' ? 'nobody is on it yet' : `with ${d.handled_by}`
   return `delayed: ${d.why} — ${who}`
 }
 

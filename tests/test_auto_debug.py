@@ -451,6 +451,40 @@ def test_a_recurrence_on_a_runner_that_runs_the_fix_reopens_it_for_a_person(
     assert _debug_turns().count() == 1 and _notified(inv) == [[ada.owner_id]]
 
 
+def test_the_debuggers_own_fix_not_holding_gets_one_more_debug_turn_then_a_person(
+        ada, ws, runner, django_capture_on_commit_callbacks):
+    """Investigation 40: a second cause ended in the first one's words. Its owner was handed
+    "the fix did not hold" and could do nothing with it."""
+    login = a_user("ada@dimagi-ai.com")
+    Agent.objects.filter(pk=ada.pk).update(user=login)
+    fixed_at = timezone.now() - dt.timedelta(hours=1)
+    _code(runner, FIX, fixed_at)
+    ace = _agent(ws, "ace")
+
+    def fail_and_fix(note):
+        with django_capture_on_commit_callbacks(execute=True):
+            _fail(ace, runner, "boom")
+        inv = FailureInvestigation.objects.get()
+        state = inv.status
+        _finish_debug_turns()
+        _debug_turns().update(created_at=timezone.now() - dt.timedelta(hours=2))   # past REPEAT_WINDOW
+        if state == FailureInvestigation.OPEN:
+            auto_debug.resolve(inv, note=note, by=login, fix_commit=FIX, fix_committed_at=fixed_at, pr="#2808")
+        return state
+
+    assert fail_and_fix("the first cause") == FailureInvestigation.OPEN
+    assert fail_and_fix("the second cause") == FailureInvestigation.OPEN
+    first, second = _debug_turns()
+    assert "it happened again" not in first.prompt and "starts one more debug turn" in first.prompt
+    assert "the first cause" in second.prompt and "#2808" in second.prompt and "last debug turn" in second.prompt
+    inv = FailureInvestigation.objects.get()
+    assert _notified(inv) == []                     # no person heard of it while the debugger had it
+
+    assert fail_and_fix("") == FailureInvestigation.ESCALATED
+    inv.refresh_from_db()
+    assert _debug_turns().count() == 2 and inv.handler_id == ada.owner_id and "did not hold" in inv.ask
+
+
 def test_the_debugger_hands_off_then_closes_it_once_the_person_fixed_it(
         ada, ws, runner, django_capture_on_commit_callbacks):
     ada_login = a_user("ada@dimagi-ai.com")

@@ -129,7 +129,29 @@ def test_a_person_holding_the_investigation_is_named(w, ada):
     base_tick()
     to_bo, to_jj = sorted(mail.outbox, key=lambda m: m.to != ["bo@dimagi.com"])
     assert to_bo.to == ["bo@dimagi.com"]   # handed to Bo: the framework's one hand-off notice
-    assert to_jj.to == ["jj@dimagi.com"] and "Who is on it: Bo is looking into why it failed." in to_jj.body
+    assert to_jj.to == ["jj@dimagi.com"]
+    # Assigned to Bo is all canopy knows: it never says Bo has started.
+    assert "Who is on it: Canopy could not settle it by itself and passed it to Bo." in to_jj.body
+    assert "looking into" not in to_jj.body and "Bo is on it" not in to_jj.body
+
+
+def test_the_sender_it_was_assigned_to_is_not_told_they_are_already_on_it(w, ada):
+    """Investigation 40: the owner was mailed that they were "looking into why it failed"."""
+    turn = _over(w, Turn.FAILED)
+    _investigation(w, turn, status=FailureInvestigation.ESCALATED, handler=w["jj"], ask="Look at the box.")
+    base_tick()
+    body = next(m.body for m in mail.outbox if "Who is on it:" in m.body)
+    assert "Who is on it: No one is looking into it right now." in body and "it is assigned to you" in body
+    assert "is looking into why" not in body and "is on it." not in body
+
+
+def test_a_message_cut_off_mid_work_is_not_called_unanswered(w):
+    turn = _over(w, Turn.FAILED)
+    turn.events.create(seq=1, kind="tool_start", payload={"name": "Bash"})
+    base_tick()
+    body = _body()[1]
+    assert "after Trellis had started working on it" in body and "before Trellis answered" not in body
+    assert "part of it may be done" in body and "send it again" not in body
 
 
 def test_nobody_on_it_is_said_plainly(w):
