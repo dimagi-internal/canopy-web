@@ -12,7 +12,7 @@ from django.utils import timezone
 from ninja import Schema
 from pydantic import Field
 
-from .. import canopy_release, machine_names, runner_behind, runner_refresh
+from .. import canopy_release, machine_names, runner_behind, runner_refresh, stored_agents
 from .. import clis as cli_vocab
 from ..runner_requirements import is_sensitive_data_box
 
@@ -431,7 +431,6 @@ def github_readiness(obj) -> list[tuple[str, str, str]]:
     is not broken (`stored_agents`)."""
     from apps.agents.credentials import delegations
 
-    from .. import stored_agents
     from ..routing import agents_routed_to_of
 
     routed = getattr(obj, "_routed_agents", None)
