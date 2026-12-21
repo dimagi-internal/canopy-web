@@ -19,6 +19,8 @@ import { useCloseReview } from '@/pages/ide/useCloseReview'
 import { runnerChips } from '@/pages/ide/runnerChips'
 import { StateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
+import { BundleHeader } from '@/components/sessions/BundleHeader'
+import { gatherBundles, isFolded, replySnippet, withFold } from '@/components/sessions/sessionBundle'
 import { statusWord } from '@/lib/statusWords'
 import { RunnerNotice } from './RunnerNotice'
 import {
@@ -81,6 +83,8 @@ export function SessionFeed({
   const [closing, setClosing] = useState<Record<string, number>>({})
   const [stuck, setStuck] = useState<Set<string>>(() => new Set())
   const [newChatError, setNewChatError] = useState<string | null>(null)
+  // Team-email bundles somebody opened (they start folded: `sessionBundle.ts`).
+  const [toggledBundles, setToggledBundles] = useState<Set<string>>(() => new Set())
 
   const reload = useCallback(() => {
     return listSessions('active', { reply: true })
@@ -169,11 +173,32 @@ export function SessionFeed({
   const { cards } = feedCards(unhandled, visible, shown)
   const links = childLinks(unhandled, filters)
   const onFeed = new Set(visible.map((s) => s.id))
-  const compact = cards.length > COMPACT_ABOVE
+  // One email to a team is one card, holding a card per agent.
+  const groups = gatherBundles(cards)
+  const compact = groups.length > COMPACT_ABOVE
   // Name the workspace only when the feed spans several — one person's feed
   // crosses every workspace they are in, and then "which one" matters.
   const multiWorkspace = new Set(pending.map((s) => s.workspace)).size > 1
   const now = new Date()
+  const card = (s: ChatSession) => (
+    <FeedCard
+      key={s.id}
+      session={s}
+      onFeed={onFeed.has(s.id)}
+      links={links.get(s.id) ?? []}
+      waiting={onFeed}
+      source={sourceLabel(s)}
+      sourceKind={s.agent_slug ? 'agent' : 'project'}
+      workspace={multiWorkspace ? s.workspace : null}
+      age={relativeAge(s.last_activity_at, now, { seconds: false })}
+      compact={compact}
+      closing={s.id in closing}
+      stuck={stuck.has(s.id)}
+      onHandled={markHandled}
+      onClosing={markClosing}
+      onClosed={reload}
+    />
+  )
 
   return (
     <div className="flex flex-col gap-3" data-testid="session-feed">
@@ -208,25 +233,40 @@ export function SessionFeed({
           </p>
         </div>
       ) : (
-        cards.map((s) => (
-          <FeedCard
-            key={s.id}
-            session={s}
-            onFeed={onFeed.has(s.id)}
-            links={links.get(s.id) ?? []}
-            waiting={onFeed}
-            source={sourceLabel(s)}
-            sourceKind={s.agent_slug ? 'agent' : 'project'}
-            workspace={multiWorkspace ? s.workspace : null}
-            age={relativeAge(s.last_activity_at, now, { seconds: false })}
-            compact={compact}
-            closing={s.id in closing}
-            stuck={stuck.has(s.id)}
-            onHandled={markHandled}
-            onClosing={markClosing}
-            onClosed={reload}
-          />
-        ))
+        groups.map((g) => {
+          if (!g.bundle) return card(g.rows[0])
+          const folded = isFolded(toggledBundles, g.key)
+          return (
+            <section key={g.key} className="rounded-lg border border-border bg-card" data-testid={`feed-${g.key}`}>
+              <BundleHeader
+                groupKey={g.key}
+                rows={g.rows}
+                folded={folded}
+                onToggle={() => setToggledBundles((t) => withFold(t, g.key, !folded))}
+                agentName={agentName}
+                aside={relativeAge(g.rows[0].last_activity_at, now, { seconds: false })}
+              />
+              {folded ? (
+                <ul className="flex flex-col gap-1 px-3 pb-3">
+                  {g.rows.map((s) => (
+                    <li key={s.id} className="min-w-0">
+                      <Link
+                        to={scopedPath(s.workspace, `/sessions/${s.id}`)}
+                        className="block rounded px-1 py-1 text-[13px] hover:bg-muted"
+                        data-testid={`feed-bundled-${s.id}`}
+                      >
+                        <span className="font-medium text-foreground">{sourceLabel(s)}</span>
+                        <span className="line-clamp-2 text-foreground-secondary">{replySnippet(s.last_reply) || 'No reply text'}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="flex flex-col gap-3 px-3 pb-3">{g.rows.map(card)}</div>
+              )}
+            </section>
+          )
+        })
       )}
     </div>
   )

@@ -22,6 +22,7 @@ from . import (
     serializers,
     session_state,
     staleness,
+    team_mail,
     transcript_read,
 )
 from . import activity as session_activity
@@ -360,6 +361,7 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         "agent_spoke_last": agent_spoke_last,
         "turn_mode": turn_mode,
         "turn_origin": turn_origin,
+        "bundle": team_mail.bundle_of(session),
         "turn_runner_name": getattr(session, "_turn_runner_name", None) or None,
         "feed_status": feed_status,
         "attention": attention,

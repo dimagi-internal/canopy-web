@@ -828,3 +828,27 @@ describe('ChatSessionsPanel — agent filter', () => {
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(''))
   })
 })
+
+describe('ChatSessionsPanel — one email to a team', () => {
+  it('is one row until it is opened, then a row per agent', async () => {
+    const bundle = { key: 'k1', address: 'virtual-board@dimagi.ai', team: 'Virtual board' }
+    listRunners.mockResolvedValue([])
+    listSessions.mockResolvedValue([
+      chatSession('b', { title: 'Fwd: Q3', agent_slug: 'echo', bundle }),
+      chatSession('x', { title: 'Something else' }),
+      chatSession('e', { title: 'Fwd: Q3', agent_slug: 'hal', bundle }),
+    ])
+    renderPanel([agent(), agent({ slug: 'hal', name: 'Hal' })])
+
+    const header = await screen.findByTestId('session-bundle:k1')
+    expect(header.textContent).toContain('Virtual board · Fwd: Q3')
+    expect(header.textContent).toContain('Echo:')
+    expect(header.textContent).toContain('Hal:')
+    const links = () => screen.getAllByRole('link').map((l) => l.getAttribute('href')).filter((h) => /sessions\/[be]$/.test(h ?? ''))
+    expect(screen.getByText('Something else')).toBeTruthy()
+    expect(screen.queryAllByRole('link').some((l) => /sessions\/[be]$/.test(l.getAttribute('href') ?? ''))).toBe(false)
+
+    fireEvent.click(header)
+    expect(links()).toHaveLength(2)
+  })
+})

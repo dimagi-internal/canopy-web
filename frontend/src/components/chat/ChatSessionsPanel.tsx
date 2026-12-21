@@ -21,6 +21,8 @@ import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 import { ActorChip } from '@/components/people/ActorChip'
 import { StateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
+import { BundleHeader } from '@/components/sessions/BundleHeader'
+import { gatherBundles, isFolded, withFold } from '@/components/sessions/sessionBundle'
 import { scopedPath } from '../../lib/scopedLinks'
 import { runsInLabel } from '@/lib/vocabulary'
 import { useOperatorCheck } from '@/workspace/useOperatorCheck'
@@ -355,6 +357,8 @@ export function ChatSessionsPanel({
   )
 
 
+  // Team-email bundles somebody opened (they start folded: `sessionBundle.ts`).
+  const [toggledBundles, setToggledBundles] = useState<Set<string>>(() => new Set())
   const now = new Date()
 
   // Split before sorting so the hidden count is honest about the whole list,
@@ -368,6 +372,10 @@ export function ChatSessionsPanel({
     [scoped],
   )
   const visible = showOffline ? scoped : liveSessions
+  // One email to a team is one bundle, gathered where its first session sorts.
+  const groups = gatherBundles(sortSessions(visible, sort))
+  const listed = groups.flatMap((g) => g.rows)
+  const bundleOf = new Map(groups.filter((g) => g.bundle).flatMap((g) => g.rows.map((s) => [s.id, g] as const)))
   // Counted over the WHOLE list, not `visible`: a session waiting on a human is
   // the one thing you want to know is there even when the current filter is
   // hiding it. Sits beside the heading so it reads from a collapsed tab.
@@ -528,7 +536,11 @@ export function ChatSessionsPanel({
         )
       ) : (
         <ul className="divide-y divide-border rounded-md border border-border">
-          {sortSessions(visible, sort).map((s, i, rows) => {
+          {listed.map((s, i, rows) => {
+            const group = bundleOf.get(s.id)
+            const folded = group !== undefined && isFolded(toggledBundles, group.key)
+            const heads = group !== undefined && group.rows[0].id === s.id
+            if (folded && !heads) return null
             const label = sessionTargetLabel(agentName(s.agent_slug), s.project ?? '')
             const header = projectHeader(rows, i, sort)
             const display = sessionDisplay(s)
@@ -546,9 +558,20 @@ export function ChatSessionsPanel({
                     {header}
                   </div>
                 )}
+                {heads && (
+                  <BundleHeader
+                    groupKey={group.key}
+                    rows={group.rows}
+                    folded={folded}
+                    onToggle={() => setToggledBundles((t) => withFold(t, group.key, !folded))}
+                    agentName={agentName}
+                    aside={relativeAge(group.rows[0].last_activity_at, now, { seconds: false })}
+                  />
+                )}
                 {/* Link and Close are SIBLINGS: a button inside an anchor is
                     invalid HTML and the anchor eats the click. */}
-                <div className="flex items-stretch">
+                {!folded && (
+                <div className={clsx('flex items-stretch', group && 'border-t border-border pl-4')}>
                   <Link
                     to={scopedPath(s.workspace, `/sessions/${s.id}`)}
                     data-testid={parked ? `session-parked-${s.id}` : undefined}
@@ -651,7 +674,8 @@ export function ChatSessionsPanel({
                     {s.id in pendingClose ? 'Closing…' : closingId === s.id ? '…' : '×'}
                   </button>
                 </div>
-                {closeFailed && !(s.id in pendingClose) && (
+                )}
+                {!folded && closeFailed && !(s.id in pendingClose) && (
                   <CloseFailedNote
                     reason={closeFailed}
                     onRetry={() => void onClose(s)}

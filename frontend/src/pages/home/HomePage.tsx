@@ -17,6 +17,7 @@ import { StateDot } from '@/components/sessions/StateDot'
 import { DelayedMark } from '@/components/sessions/DelayedMark'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { SessionActivity } from '@/components/sessions/SessionActivity'
+import { bundleTitle, isFolded, withFold } from '@/components/sessions/sessionBundle'
 import { DEFAULT_FILTERS, folderKey, matches, sessionState, shortAge, type IdeFilters } from '@/pages/ide/ideTree'
 import { sessionLabel } from '@/pages/ide/SessionTree'
 import { LIST_LIMIT } from '@/pages/ide/useIdeData'
@@ -154,9 +155,7 @@ export function HomePage(): JSX.Element {
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed)
   function toggleGroup(key: string) {
     setCollapsed((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
+      const next = withFold(prev, key, !isFolded(prev, key))
       writeCollapsed(next)
       return next
     })
@@ -284,7 +283,7 @@ export function HomePage(): JSX.Element {
             <p className="px-3 py-4 text-[13px] text-muted-foreground">You have no open sessions.</p>
           )}
           {groupSessions(shown).map((g) => {
-            const open = !collapsed.has(g.key)
+            const open = !isFolded(collapsed, g.key)
             return (
             <div key={g.key} className="border-t border-border first:border-t-0">
               <button
@@ -294,7 +293,8 @@ export function HomePage(): JSX.Element {
                 className="flex w-full items-center gap-1.5 bg-card/60 px-3 py-1 text-left text-[12px] font-semibold text-foreground-secondary hover:bg-muted"
               >
                 <span className="w-2 text-muted-foreground">{open ? '▾' : '▸'}</span>
-                <span className="truncate">{g.key || 'No project'}</span>
+                <span className="truncate">{(g.isBundle ? bundleTitle(g.rows) : g.key) || 'No project'}</span>
+                {g.isBundle && <span className="font-normal text-muted-foreground">team</span>}
                 {g.isAgent && <span className="font-normal text-muted-foreground">agent</span>}
                 <span className="ml-auto flex shrink-0 items-center gap-2 font-normal text-[11px] text-muted-foreground">
                   {g.running > 0 && (
@@ -540,10 +540,10 @@ function writeCollapsed(keys: Set<string>) {
  *  repo, or an agent's own) — but ordered by each group's newest session, since
  *  Home is about what just happened. Rows keep their newest-first order. */
 function groupSessions(rows: ChatSession[]) {
-  const groups = new Map<string, { key: string; isAgent: boolean; asking: number; running: number; rows: ChatSession[] }>()
+  const groups = new Map<string, { key: string; isAgent: boolean; isBundle: boolean; asking: number; running: number; rows: ChatSession[] }>()
   for (const s of rows) {
     const key = folderKey(s)
-    const g = groups.get(key) ?? { key, isAgent: false, asking: 0, running: 0, rows: [] }
+    const g = groups.get(key) ?? { key, isAgent: false, isBundle: Boolean(s.bundle), asking: 0, running: 0, rows: [] }
     g.rows.push(s)
     g.isAgent ||= s.agent_slug === key
     const state = sessionState(s)

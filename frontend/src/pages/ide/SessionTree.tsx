@@ -13,6 +13,7 @@ import { StateDot as SharedStateDot } from '@/components/sessions/StateDot'
 import { DelayedMark } from '@/components/sessions/DelayedMark'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { SessionActivity } from '@/components/sessions/SessionActivity'
+import { isFolded, replySnippet } from '@/components/sessions/sessionBundle'
 import { statusWord } from '@/lib/statusWords'
 import {
   MODE_LABEL,
@@ -127,6 +128,7 @@ export function IdeTree({
   onKeyDown,
 }: IdeTreeProps) {
   const label = sessionLabel
+  const agentName = (slug: string | null | undefined) => (slug ? agents.find((a) => a.slug === slug)?.name ?? slug : '')
   return (
     <div className="py-1 text-[13px]" onKeyDown={onKeyDown} data-testid="ide-tree">
       {loading && sessions.length === 0 && <p className="px-3 py-2 text-muted-foreground">Loading…</p>}
@@ -135,19 +137,21 @@ export function IdeTree({
         <p className="px-3 py-2 text-muted-foreground">No sessions match these filters.</p>
       )}
       {tree.map((folder) => {
-        const open = !collapsed.has(folder.key)
+        const open = !isFolded(collapsed, folder.key)
         const target = folderTarget(folder.key, folder.isAgent)
         return (
           <div key={folder.key || '(none)'}>
             <div className="flex items-center pr-2 hover:bg-muted">
             <button
               type="button"
+              data-testid={folder.isBundle ? `ide-${folder.key}` : undefined}
               onClick={() => toggleFolder(folder.key)}
               aria-expanded={open}
               className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-2 text-left font-semibold text-foreground-secondary"
             >
               <span className="w-3 text-muted-foreground">{open ? '▾' : '▸'}</span>
-              <span className="truncate">{folder.key || 'No project'}</span>
+              <span className="truncate" title={folder.isBundle ? folder.label : undefined}>{folder.label || 'No project'}</span>
+              {folder.isBundle && <span className="font-normal text-muted-foreground">team</span>}
               {folder.isAgent && <span className="font-normal text-muted-foreground">agent</span>}
               <span className="ml-auto flex shrink-0 items-center gap-2 font-normal text-[11px] text-muted-foreground">
                 {folder.counts.yours > 0 && (
@@ -182,7 +186,9 @@ export function IdeTree({
               folder.sessions.map((s) => {
                 const st = sessionState(s)
                 const display = sessionDisplay(s)
-                const title = label(s)
+                // Inside a team's bundle the heading has the subject: a row is its agent.
+                const title = (folder.isBundle && agentName(s.agent_slug)) || label(s)
+                const snippet = folder.isBundle ? replySnippet(s.last_reply) : ''
                 const deleting = s.id in closing
                 // Moved to another runner that has not picked it up yet: kept in its
                 // place, greyed, until the new box reports it (server-derived).
@@ -258,6 +264,9 @@ export function IdeTree({
                       <span className="flex min-w-0 items-center gap-1">
                         {s.sensitive && <PrivateMark />}
                         <span className="truncate">{deleting ? `Deleting… ${title}` : moving ? `Transferring… ${title}` : title}</span>
+                        {snippet && (
+                          <span className="min-w-0 flex-1 truncate text-[11px] font-normal text-muted-foreground">{snippet}</span>
+                        )}
                         {isNewSession(s) && (
                           <span
                             className="shrink-0 text-[11px] font-normal text-muted-foreground"

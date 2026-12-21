@@ -232,3 +232,39 @@ describe('/ide a session started from another', () => {
     await waitFor(() => expect(chat.closeSession).toHaveBeenCalledWith('k'))
   })
 })
+
+describe('a team email on /ide', () => {
+  const bundle = { key: 'k1', address: 'virtual-board@dimagi.ai', team: 'Virtual board' }
+  const list = () => [
+    session('a', 1),
+    { ...session('ben', 2, 'ben'), title: 'Fwd: Q3', agent_slug: 'ben', bundle },
+    { ...session('eric', 3, 'eric'), title: 'Fwd: Q3', agent_slug: 'eric', bundle },
+  ]
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+    harness.listRunners.mockResolvedValue([])
+    agents.listMyAgents.mockResolvedValue({ items: [] })
+  })
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it('is one folded folder, whose rows are called by their agent', async () => {
+    chat.listSessions.mockResolvedValue(list())
+    await open('/ide')
+    expect(screen.queryByTestId('ide-row-ben')).toBeNull()
+    const folder = screen.getByTestId('ide-bundle:k1')
+    expect(folder.textContent).toContain('Virtual board · Fwd: Q3')
+    fireEvent.click(folder)
+    expect(screen.getByTestId('ide-row-ben').textContent).toContain('ben')
+    expect(screen.getByTestId('ide-row-eric')).toBeTruthy()
+  })
+
+  it('opens by itself around the session that is open', async () => {
+    chat.listSessions.mockResolvedValue(list())
+    await open('/ide/eric')
+    expect(screen.getByTestId('ide-row-eric').getAttribute('aria-current')).toBe('page')
+  })
+})
