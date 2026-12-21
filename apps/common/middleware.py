@@ -237,7 +237,8 @@ def _is_storyboard_link(request) -> bool:
     return request.path.startswith("/api/storyboards/")
 
 
-# Public SPA page shells: the explainer (/about) and the getting-started guide
+# Public SPA page shells: the explainers (/about, and /about/brain on how Canopy Brain
+# learns and how it is measured; the shell reads nothing) and the getting-started guide
 # (/get-started — step 1, installing canopy, is useful before someone has an
 # account). Exact match ONLY — /about's stats API is allowlisted separately in
 # PUBLIC_PATH_PREFIXES, and /get-started reads nothing anonymously — so a
@@ -252,7 +253,7 @@ def _is_storyboard_link(request) -> bool:
 # own "Sign in to Canopy" button. The shell carries no data; every read needs a session.
 # /robots.txt and /sitemap.xml are for crawlers (config/crawlers.py): bounced to Google
 # sign-in, Search Console reads the sign-in page as the site's robots rules.
-_PUBLIC_PAGES = frozenset({"/about", "/get-started", "/listen", "/ext/panel/", "/ext/panel",
+_PUBLIC_PAGES = frozenset({"/about", "/about/brain", "/get-started", "/listen", "/ext/panel/", "/ext/panel",
                            "/robots.txt", "/sitemap.xml"})
 
 
