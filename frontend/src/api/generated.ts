@@ -60327,6 +60327,18 @@ export interface components {
             readonly unseen: boolean;
         };
         /**
+         * SessionBundleOut
+         * @description One email to a team's address, as the sessions it started share it.
+         */
+        readonly SessionBundleOut: {
+            /** Key */
+            readonly key: string;
+            /** Address */
+            readonly address: string;
+            /** Team */
+            readonly team: string;
+        };
+        /**
          * SessionDelayOut
          * @description A fault the fleet owns on a `working` session (canopy_sessions.feed `delayed`): never
          *     the person's move, never on their feed or phone; /ide shows it as a muted marker.
@@ -60542,6 +60554,7 @@ export interface components {
              * @default
              */
             readonly turn_origin: string;
+            readonly bundle?: components["schemas"]["SessionBundleOut"] | null;
             /** Turn Runner Name */
             readonly turn_runner_name?: string | null;
             /**
@@ -62439,6 +62452,7 @@ export interface components {
              * @default
              */
             readonly turn_origin: string;
+            readonly bundle?: components["schemas"]["SessionBundleOut"] | null;
             /** Turn Runner Name */
             readonly turn_runner_name?: string | null;
             /**

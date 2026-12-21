@@ -607,6 +607,15 @@ class SessionAttentionOut(Schema):
     unseen: bool = False
 
 
+class SessionBundleOut(Schema):
+    """One email to a team's address, as the sessions it started share it."""
+
+    key: str
+    #: The team's address the email came through, and the team's name.
+    address: str
+    team: str
+
+
 class SessionOut(Schema):
     # Set once its person deleted this session's words: the row stays and takes no more.
     content_deleted_at: dt.datetime | None = None
@@ -761,6 +770,10 @@ class SessionOut(Schema):
     # hold back work an agent did on its own, and the list label each card.
     turn_mode: str = ""
     turn_origin: str = ""
+    # The team email this session answers, on list rows only: the sessions with the same
+    # `bundle.key` are one email to a team's address, one session per agent, and a list
+    # shows them as one bundle (canopy_sessions/team_mail.py).
+    bundle: SessionBundleOut | None = None
     # The box that claimed the newest turn driving this session; None before any
     # claim. A caller's confined turn is never bound to its box (the cloud runner
     # skips record-session so nothing resumes into it), so such a session has no

@@ -13,7 +13,8 @@ from dataclasses import dataclass
 
 from canopy_transcript import BLOCK_STRIDE, contract
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models import Exists, F, OuterRef, Q, Subquery
+from django.db.models.fields.json import KT
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -468,6 +469,19 @@ def with_driving_turn(sessions):
     )
 
 
+def with_team_mail(sessions):
+    """`sessions` annotated with the team email each came from (`team_mail.bundle_of`): the first
+    turn that drove it on mail a team address fanned out (`origin_ref.via`, apps/mail). Every
+    agent's copy carries the same Message-ID, and a later round lands in the same sessions."""
+    first = (staleness.driving_turns().filter(origin=Turn.ORIGIN_EMAIL, origin_ref__has_key="via")
+             .order_by("created_at"))
+    return sessions.annotate(
+        _team_mail_via=Subquery(first.values(v=KT("origin_ref__via"))[:1]),
+        _team_mail_message=Subquery(first.values(v=KT("origin_ref__message_id"))[:1]),
+        _team_mail_team=F("workspace__display_name"),
+    )
+
+
 def with_seen_by(sessions, viewer):
     """`sessions` annotated `_seen_at`: when `viewer` last opened each (`SessionSeen`)."""
     return sessions.annotate(_seen_at=Subquery(
@@ -503,8 +517,9 @@ def prime_page(rows, *, reply: bool, viewer=None) -> list:
     rows = list(rows)
     if not rows:
         return rows
-    names = ["_turn_mode", "_turn_origin", "_turn_by_agent", "_turn_runner_name"]
-    qs = with_driving_turn(Session.objects.filter(pk__in=[s.pk for s in rows]))
+    names = ["_turn_mode", "_turn_origin", "_turn_by_agent", "_turn_runner_name",
+             "_team_mail_via", "_team_mail_message", "_team_mail_team"]
+    qs = with_team_mail(with_driving_turn(Session.objects.filter(pk__in=[s.pk for s in rows])))
     if reply:
         qs = with_prompt_blocked(with_last_reply(qs))
         names += ["_last_speaker", "_last_reply", "_newest_turn", "_newest_turn_status", "_newest_turn_at",

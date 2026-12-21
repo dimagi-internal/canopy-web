@@ -1,6 +1,7 @@
 /**
  * The /ide session tree: filter the session list by what the viewer has toggled
- * on, then fold it into one folder per emdash project.
+ * on, then fold it into one folder per emdash project — or, for the sessions one
+ * email to a team started, one bundle (`sessionBundle.ts`).
  *
  * Nothing here judges a session. Its state is the server's verdict on whose move
  * it is (`SessionOut.attention`, apps/canopy_sessions/feed.py — the same verdict the
@@ -19,6 +20,7 @@
 
 import { scopedPath } from '@/lib/scopedLinks'
 import { sessionDisplay, type Attention } from '@/components/sessions/sessionDisplay'
+import { bundleKey, bundleTitle, type SessionBundle } from '@/components/sessions/sessionBundle'
 
 export type IdeSession = {
   id: string
@@ -57,6 +59,8 @@ export type IdeSession = {
   reap_state?: string
   /** Whose move it is, for the viewer (`?reply=true` reads). */
   attention?: Attention | null
+  /** The team email it answers, shared by every agent's session of it (`SessionOut.bundle`). */
+  bundle?: SessionBundle | null
   last_activity_at: string
 }
 
@@ -154,10 +158,10 @@ export function sourceKey(s: Pick<IdeSession, 'agent_slug' | 'project' | 'emdash
   return s.agent_slug ? `agent:${s.agent_slug}` : `project:${s.project || s.emdash_project || ''}`
 }
 
-/** The folder a session sits in: the emdash project its worktree lives under.
- *  Home groups its sessions by the same key. */
-export function folderKey(s: Pick<IdeSession, 'emdash_project' | 'project' | 'agent_slug'>): string {
-  return (s.emdash_project || s.project || s.agent_slug || '').trim()
+/** The folder a session sits in: its team email's bundle, else the emdash project
+ *  its worktree lives under. Home groups its sessions by the same key. */
+export function folderKey(s: Pick<IdeSession, 'emdash_project' | 'project' | 'agent_slug' | 'bundle'>): string {
+  return bundleKey(s) ?? (s.emdash_project || s.project || s.agent_slug || '').trim()
 }
 
 /** Handed to the viewer (`me`, their email) to take over. */
@@ -227,12 +231,16 @@ export function matches(s: IdeSession, f: IdeFilters, me?: string | null): boole
     if (f.unseenOnly && !isUnseen(s)) return false
   }
   const q = f.query.trim().toLowerCase()
-  if (q && !`${s.title} ${folderKey(s)} ${s.runner_name ?? ''}`.toLowerCase().includes(q)) return false
+  if (q && !`${s.title} ${s.bundle ? `${s.bundle.team} ${s.bundle.address} ${s.agent_slug ?? ''}` : folderKey(s)} ${s.runner_name ?? ''}`.toLowerCase().includes(q)) return false
   return true
 }
 
 export type IdeFolder<T extends IdeSession = IdeSession> = {
   key: string
+  /** What its row says: the project or agent, or a bundle's team and subject. */
+  label: string
+  /** One email to a team, a session per agent. */
+  isBundle: boolean
   /** The folder is an agent's own repo (its sessions are chats with that agent). */
   isAgent: boolean
   /** Newest activity first. */
@@ -273,8 +281,11 @@ export function buildTree<T extends IdeSession>(
     const rows = [...list].sort(filters.sort === 'yours-first' ? yoursFirst : byNewest)
     const counts: Record<IdeState, number> = { working: 0, yours: 0, done: 0 }
     for (const r of rows) counts[sessionState(r)] += 1
+    const isBundle = Boolean(rows[0].bundle)
     return {
       key,
+      label: isBundle ? bundleTitle(rows) : key,
+      isBundle,
       isAgent: agentSlugs.has(key) || rows.some((r) => r.agent_slug === key),
       sessions: rows,
       counts,
@@ -282,7 +293,7 @@ export function buildTree<T extends IdeSession>(
   })
   return folders.sort((a, b) => {
     if (!a.key !== !b.key) return a.key ? -1 : 1
-    return a.key.localeCompare(b.key)
+    return a.label.localeCompare(b.label)
   })
 }
 

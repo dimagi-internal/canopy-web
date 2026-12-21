@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { isFolded, withFold } from '@/components/sessions/sessionBundle'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { ChevronDown, ChevronUp, Menu, MoreHorizontal } from 'lucide-react'
@@ -181,7 +182,7 @@ export function IdePage() {
   const [revealed, setRevealed] = useState<string | null>(null)
   if (id && openFolderOf !== undefined && revealed !== id) {
     setRevealed(id)
-    if (collapsed.has(openFolderOf)) setCollapsed((c) => new Set([...c].filter((k) => k !== openFolderOf)))
+    if (isFolded(collapsed, openFolderOf)) setCollapsed((c) => withFold(c, openFolderOf, false))
   }
   // Sessions the filters keep out of the tree. Said in the list itself, with a
   // way back: a runner switched off weeks ago otherwise reads as "no sessions".
@@ -208,17 +209,12 @@ export function IdePage() {
       return next
     })
   const toggleFolder = (key: string) =>
-    setCollapsed((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
+    setCollapsed((prev) => withFold(prev, key, !isFolded(prev, key)))
 
-  const allCollapsed = tree.length > 0 && tree.every((f) => collapsed.has(f.key))
-  const setAllCollapsed = (on: boolean) => setCollapsed(on ? new Set(tree.map((f) => f.key)) : new Set())
+  const allCollapsed = tree.length > 0 && tree.every((f) => isFolded(collapsed, f.key))
+  const setAllCollapsed = (on: boolean) => setCollapsed((c) => tree.reduce((acc, f) => withFold(acc, f.key, on), c))
 
-  const visibleRows = () => tree.flatMap((f) => (collapsed.has(f.key) ? [] : f.sessions))
+  const visibleRows = () => tree.flatMap((f) => (isFolded(collapsed, f.key) ? [] : f.sessions))
 
   // Up/down walks the visible rows while focus is in the tree.
   const onTreeKey = (e: KeyboardEvent<HTMLDivElement>) => {
