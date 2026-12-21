@@ -2,9 +2,11 @@ name: CodeQL (JavaScript/TypeScript)
 
 # CodeQL, one workflow per language so each runs only when its own files change (the
 # repo-wide default setup analysed all three on every PR push and every merge, about a
-# quarter of the org's 20 concurrent runners). A newer run on the same ref cancels an
-# older one: on main only the latest commit's analysis matters. Weekly, everything, so
-# a new query in the CodeQL bundle reaches code nobody touched.
+# quarter of the org's 20 concurrent runners). A newer push to a PR cancels its older
+# run. On main a run always finishes, and merges that land meanwhile share one next run:
+# the finished run saves the baseline database that makes PR runs fast, and cancelling
+# would starve it whenever merges come faster than a scan. Weekly, everything, so a new
+# query in the CodeQL bundle reaches code nobody touched.
 on:
   pull_request:
     paths:
@@ -33,7 +35,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
