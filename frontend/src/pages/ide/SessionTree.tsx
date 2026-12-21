@@ -16,6 +16,7 @@ import { SessionActivity } from '@/components/sessions/SessionActivity'
 import { statusWord } from '@/lib/statusWords'
 import {
   MODE_LABEL,
+  isNewSession,
   linkKind,
   sessionMode,
   sessionReference,
@@ -257,6 +258,15 @@ export function IdeTree({
                       <span className="flex min-w-0 items-center gap-1">
                         {s.sensitive && <PrivateMark />}
                         <span className="truncate">{deleting ? `Deleting… ${title}` : moving ? `Transferring… ${title}` : title}</span>
+                        {isNewSession(s) && (
+                          <span
+                            className="shrink-0 text-[11px] font-normal text-muted-foreground"
+                            title="You started this and have not sent a message yet"
+                            data-testid={`ide-new-${s.id}`}
+                          >
+                            new
+                          </span>
+                        )}
                         {((st === 'yours' && display.label !== 'your move') || (st === 'working' && display.why)) && (
                           <span className="shrink-0 text-[11px] font-normal text-muted-foreground" data-testid={`ide-why-${s.id}`}>
                             {st === 'working'

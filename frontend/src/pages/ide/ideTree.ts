@@ -122,6 +122,19 @@ export function sessionState(s: IdeSession): IdeState {
   return d.tone === 'running' || d.tone === 'held' ? 'working' : 'yours'
 }
 
+/** The server's `why` for a session nobody has said anything in yet
+ *  (`feed.NOTHING_SAID`, apps/canopy_sessions/feed.py — keep the two in step). */
+export const NOTHING_SAID = 'nothing said yet'
+
+/** A session you just started and have not written the first message in. The
+ *  server calls it `done` (nothing is pending), and Done is hidden by default, so
+ *  without this it left the tree the moment it was made: click away mid-prompt
+ *  and there was no row to get back to it by. It keeps its row under its agent
+ *  or project whatever the state, mode and unseen filters say. */
+export function isNewSession(s: IdeSession): boolean {
+  return Boolean(s.started_by_you) && s.status !== 'archived' && s.attention?.why === NOTHING_SAID
+}
+
 /** New agent output since the viewer last opened it (`attention.unseen`). */
 export function isUnseen(s: IdeSession): boolean {
   return Boolean(s.attention?.unseen)
@@ -205,11 +218,14 @@ export function matches(s: IdeSession, f: IdeFilters, me?: string | null): boole
   if (f.hiddenRunners.includes(runnerKey(s))) return false
   // `?.`: a filter built before this facet existed has no list.
   if (f.hiddenSources?.includes(sourceKey(s))) return false
-  // Only an explicit `false` hides a state, so a filter saved before a state
-  // existed still shows it.
-  if (f.states[sessionState(s)] === false) return false
-  if (!f.modes[sessionMode(s)]) return false
-  if (f.unseenOnly && !isUnseen(s)) return false
+  // How far along a session is never hides one you have not started typing in yet.
+  if (!isNewSession(s)) {
+    // Only an explicit `false` hides a state, so a filter saved before a state
+    // existed still shows it.
+    if (f.states[sessionState(s)] === false) return false
+    if (!f.modes[sessionMode(s)]) return false
+    if (f.unseenOnly && !isUnseen(s)) return false
+  }
   const q = f.query.trim().toLowerCase()
   if (q && !`${s.title} ${folderKey(s)} ${s.runner_name ?? ''}`.toLowerCase().includes(q)) return false
   return true
