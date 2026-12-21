@@ -50,7 +50,7 @@ export async function addRsaKey(body: { public_jwk: Record<string, unknown>; bin
 
 /** `workspace`: pin the read to the agent's own workspace, for a page of another
  *  organisation (a fleet's page under /w/dimagi writing into a marshellis agent's vault). */
-/** `sealedOnly` (with `values`): only the values sealed to recipients, what a settle
+/** `sealedOnly` (with `values`): only the values sealed to recipients, what converting
  *  re-encrypts; canopy-web records a read of those alone. */
 export async function getZkState(slug: string, values = false, workspace?: string,
                                  sealedOnly = false): Promise<ZkStateOut> {
@@ -382,6 +382,15 @@ export type MyVaultGrantOut = Schemas['MyVaultGrantOut']
  *  organisation I am in: each with exactly what its Grant pending would wrap to. */
 export async function getMyVaultGrants(): Promise<MyVaultGrantsOut> {
   return need<MyVaultGrantsOut>(await apiV2.GET('/api/vault-grants/mine'), 'Could not load the vaults waiting on you')
+}
+
+export type MyLockedValuesOut = Schemas['MyLockedValuesOut']
+
+/** Every agent vault I manage still holding values locked to the readers of the moment they
+ *  were made (`zks1`/`zks3`), not under its key: names only, by who can open each. */
+export async function getMyLockedValues(): Promise<MyLockedValuesOut[]> {
+  return need<Schemas['MyLockedValuesListOut']>(await apiV2.GET('/api/vault-grants/locked'),
+    'Could not load the values still locked').vaults
 }
 
 // ---- an agent's request to change its own vault ----

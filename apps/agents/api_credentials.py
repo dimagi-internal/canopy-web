@@ -67,14 +67,19 @@ router = Router(auth=session_auth, tags=["agents"])
 def set_agent_credentials(request: HttpRequest, slug: str, payload: AgentCredentialsIn):
     """Upsert. Non-clobbering: a ref absent from the body is untouched.
 
+    `values` are `zk1:` ciphertext under the agent's vault key at `kv` (its current key
+    version): the caller holds a copy of the key. Plaintext is taken only before the agent has
+    a vault key (kv 0), sealed to its readers; once it has one it is 409
+    `zk_vault_key_required` (docs/architecture/vault.md § How a value enters a vault).
+
     The response is the MASKED status. From a browser session this needs a
     fresh passkey step-up (403 `step_up_required` otherwise); a token write —
-    `canopy vault import` — does not, and is recorded like every settings change."""
+    `canopy act-as add-credentials` — does not, and is recorded like every settings change."""
     agent = vault_manager(request, slug)
     # Step-up only for a person at a browser: a stolen session
     # cookie is the threat it closes. A PAT write has no browser to ask and is
     # audited as a SettingChange like any other; requiring a passkey there would
-    # simply break `canopy vault import`.
+    # simply break `canopy act-as add-credentials`.
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
 
@@ -83,8 +88,9 @@ def set_agent_credentials(request: HttpRequest, slug: str, payload: AgentCredent
     grant = acting_person.act_as_grant(request)
     add_only = bool(grant is not None and grant.bound_actions)
     try:
-        services.set_agent_credentials(agent, payload.values, user=request.user, add_only=add_only)
-    except ZkError as exc:  # zero-knowledge, but nobody to seal to yet
+        services.set_agent_credentials(agent, payload.values, user=request.user, add_only=add_only,
+                                       kv=payload.kv)
+    except ZkError as exc:
         raise zk_problem(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc

@@ -89,7 +89,7 @@ PUBLIC key — no secret of the newcomer is needed. Removing access = rotate VK.
             store = "zks1:" + b64u(utf8(JSON {"kv":kv,"r":[r, ...]}))
    (JSON compact, keys in that order; readers must parse, not byte-compare.)
    A reader finds its own entry by (kind, target), derives K the same way, and
-   opens ct. A vault-key holder "settles" a zks1 value by re-encrypting the
+   opens ct. A vault-key holder converts a zks1 value by re-encrypting the
    plaintext under VK as §2 zk1 at the current kv (enable/rotate require it).
 
 7. ENDORSEMENT of a recipient — a person's signed "this key may read this agent",

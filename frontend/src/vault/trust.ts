@@ -89,7 +89,8 @@ export interface Assessment {
   /** Everyone else the server named, with why. */
   unconfirmed: (ZkRecipientOut & { why: string })[]
   endorsers: Endorser[]
-  /** A device reads it: without one, no runner can until an admin settles it. */
+  /** A machine reads it: without one, no runner can until a holder of the vault key re-locks it
+   *  under the key (`/settings/vault-grants`). */
   reachesAMachine: boolean
 }
 

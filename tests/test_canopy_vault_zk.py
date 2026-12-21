@@ -110,7 +110,7 @@ def fleet(client):
     f.member_priv, f.keyset = _make_keyset(f.user, f.passkey.credential_id)
     f.vk = os.urandom(32)
     f.recovery = os.urandom(32)
-    # Stored as `canopy vault import` stores them: sealed to the agent's readers (the
+    # Stored in plaintext before the agent has a vault key: sealed to its readers (the
     # approved device, the owner's keyset), the agent zero-knowledge at kv 0.
     res = client.put("/api/agents/eva/credentials", data={"values": {"CANOPY_WEB_PAT": "pat-value",
                                                                      "kindora": "kin-value"}},
@@ -327,7 +327,7 @@ def test_registration_records_prf_support(client, settings):
 
 # ---- enable ------------------------------------------------------------------------------
 
-def test_enable_settles_every_value_under_the_new_vault_key(fleet):
+def test_enable_puts_every_value_under_the_new_vault_key(fleet):
     res = _enable(fleet)
     assert res.status_code == 200, res.content
     state = res.json()
@@ -450,21 +450,41 @@ def test_only_an_admin_reaches_the_zk_routes(fleet):
     assert _enable(fleet, client=c).status_code == 403
 
 
-# ---- after enable: a plaintext write is sealed ------------------------------------------------
+# ---- after enable: a value enters under the vault key ----------------------------------------
 
-def test_a_plaintext_write_is_sealed_on_a_zk_agent(fleet):
+def test_a_write_once_there_is_a_key_is_zk1_from_a_holder_never_plaintext(fleet):
     assert _enable(fleet).status_code == 200
     # There is no reveal: canopy-web cannot open a value.
     assert fleet.client.post("/api/agents/eva/credentials/CANOPY_WEB_PAT/reveal").status_code in (404, 405)
-    # Zero-knowledge is the only mode: `canopy vault import` writes in plaintext
-    # and canopy-web seals the value to the agent's readers, keeping no copy.
-    res = fleet.client.put("/api/agents/eva/credentials", data={"values": {"CANOPY_WEB_PAT": "x"}},
-                           content_type="application/json")
+    # Plaintext would be sealed to today's readers and lost to every machine approved later: refused.
+    put = lambda body: fleet.client.put("/api/agents/eva/credentials", data=body,  # noqa: E731
+                                        content_type="application/json")
+    res = put({"values": {"NEW_KEY": "x"}})
+    assert res.status_code == 409 and res.json()["error"] == "zk_vault_key_required", res.content
+    assert not AgentCredential.objects.filter(name="NEW_KEY").exists()
+    # A holder of the key sends zk1 at the current kv, stored as sent.
+    [v] = zk_values(fleet, {"NEW_KEY": "x"})
+    assert put({"values": {"NEW_KEY": v["value_zk"]}}).json()["error"] == "zk_kv_mismatch"
+    assert put({"values": {"NEW_KEY": v["value_zk"]}, "kv": 2}).json()["error"] == "zk_kv_mismatch"
+    res = put({"values": {"NEW_KEY": v["value_zk"]}, "kv": 1})
     assert res.status_code == 200, res.content
-    row = AgentCredential.objects.get(name="CANOPY_WEB_PAT")
-    assert row.value_zk.startswith("zks1:") and row.kv == 1
-    assert ref.open_sealed_value(row.value_zk, _aid(fleet), "CANOPY_WEB_PAT", "member", str(fleet.user.pk),
-                                 fleet.member_priv) == "x"
+    row = AgentCredential.objects.get(name="NEW_KEY")
+    assert (row.value_zk, row.kv) == (v["value_zk"], 1)
+    assert ref.decrypt_value(fleet.vk, _aid(fleet), "NEW_KEY", 1, row.value_zk) == "x"
+    # The generic value write takes no value sealed to readers once there is a key either.
+    sealed = zk_seal.seal_for_agent(_agent(fleet), "OTHER", "y")
+    res = fleet.client.put(f"{ZK}/values", data={"kv": 1, "values": [{"name": "OTHER", "value_zk": sealed}]},
+                           content_type="application/json")
+    assert res.status_code == 409 and res.json()["error"] == "zk_vault_key_required"
+
+
+def _plant_sealed(f, name: str, plaintext: str) -> str:
+    """A value locked to its readers of the moment at kv > 0, as canopy-web stored what it minted
+    before #3540: what the conversion on `/settings/vault-grants` re-locks under the key."""
+    agent = _agent(f)
+    value = zk_seal.seal_for_agent(agent, name, plaintext)
+    AgentCredential.objects.update_or_create(agent=agent, name=name, defaults={"value_zk": value, "kv": agent.zk_kv})
+    return value
 
 
 # ---- resolve ---------------------------------------------------------------------------------
@@ -661,8 +681,8 @@ def test_state_values_are_ciphertext_and_read_logged(fleet):
     assert set(AgentCredentialRead.objects.filter(via="zk-state").values_list("name", flat=True)) == set(PLAIN)
 
 
-def test_a_settle_reads_only_the_sealed_values(fleet):
-    # Settling re-encrypts what canopy-web sealed to recipients; the other values are not
+def test_converting_reads_only_the_locked_values(fleet):
+    # Converting re-encrypts the values sealed to recipients; the other values are not
     # sent to it, and no read of them is recorded.
     assert _enable(fleet).status_code == 200
     AgentCredential.objects.filter(agent=fleet.agent, name="kindora").update(value_zk="zks1:sealed")
@@ -823,8 +843,8 @@ def test_enrollment_refuses_a_bad_ecdh_key(fleet):
     assert res.status_code == 422
 
 
-# ==== server-minted values sealed to recipients (zks1, §6), born-ZK (kv 0), the
-# settle compare-and-swap, and approve = wrap ==========================================
+# ==== values sealed to recipients (zks1, §6), born-ZK (kv 0), converting them
+# compare-and-swap, and approve = wrap ==========================================
 
 
 def _agent(f) -> Agent:
@@ -845,8 +865,7 @@ def test_shape_check_accepts_the_vector_and_refuses_variants():
 
 def test_server_seal_opens_with_the_reference_for_device_and_member(fleet):
     assert _enable(fleet).status_code == 200
-    services.set_agent_credentials(_agent(fleet), {"gog-token": '{"t":1}'})
-    stored = _stored("gog-token")
+    stored = _plant_sealed(fleet, "gog-token", '{"t":1}')
     assert stored.startswith("zks1:")
     assert ref.open_sealed_value(stored, _aid(fleet), "gog-token", "device", fleet.device.ecdh_jkt,
                                  fleet.ecdh) == '{"t":1}'
@@ -857,7 +876,7 @@ def test_server_seal_opens_with_the_reference_for_device_and_member(fleet):
 def test_resolve_hands_a_sealed_value_to_a_device_without_a_wrap(fleet):
     Agent.objects.filter(pk=fleet.agent.pk).update(runtime_secrets=["CANOPY_WEB_PAT", "kindora", "gog-token"])
     assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
-    services.set_agent_credentials(_agent(fleet), {"gog-token": "tok"})
+    _plant_sealed(fleet, "gog-token", "tok")
     # Only sealed values asked for: no vault key needed, no 409.
     res = _resolve(fleet, refs="gog-token")
     assert res.status_code == 200, res.content
@@ -869,18 +888,18 @@ def test_resolve_hands_a_sealed_value_to_a_device_without_a_wrap(fleet):
     assert _resolve(fleet).status_code == 409
 
 
-def test_state_names_sealed_values_and_a_settle_is_compare_and_swap(fleet):
+def test_state_names_locked_values_and_converting_them_is_compare_and_swap(fleet):
     assert _enable(fleet).status_code == 200
-    services.set_agent_credentials(_agent(fleet), {"CANOPY_WEB_PAT": "minted"})
+    _plant_sealed(fleet, "CANOPY_WEB_PAT", "minted")
     state = fleet.client.get(f"{ZK}?values=true").json()
     assert state["sealed"] == ["CANOPY_WEB_PAT"]
     read = state["values"]["CANOPY_WEB_PAT"]
-    settled = zk_values(fleet, {"CANOPY_WEB_PAT": "minted"})[0]
-    stale = {**settled, "expect": hashlib.sha256(b"something else").hexdigest()}
+    converted = zk_values(fleet, {"CANOPY_WEB_PAT": "minted"})[0]
+    stale = {**converted, "expect": hashlib.sha256(b"something else").hexdigest()}
     res = fleet.client.put(f"{ZK}/values", data={"kv": 1, "values": [stale]}, content_type="application/json")
     assert res.status_code == 409 and res.json()["error"] == "zk_value_changed"
     assert _stored("CANOPY_WEB_PAT") == read
-    ok = {**settled, "expect": vault_engine.value_digest(read)}
+    ok = {**converted, "expect": vault_engine.value_digest(read)}
     res = fleet.client.put(f"{ZK}/values", data={"kv": 1, "values": [ok]}, content_type="application/json")
     assert res.status_code == 200, res.content
     assert _stored("CANOPY_WEB_PAT").startswith("zk1:")
@@ -897,9 +916,31 @@ def test_expect_empty_means_no_value_stored(fleet):
     assert res.status_code == 409 and res.json()["error"] == "zk_value_changed"
 
 
-def test_enable_and_rotate_refuse_an_unsettled_value(fleet):
+def test_the_locked_list_names_each_value_by_who_can_open_it(fleet):
     assert _enable(fleet).status_code == 200
-    services.set_agent_credentials(_agent(fleet), {"CANOPY_WEB_PAT": "minted"})
+    locked = lambda: fleet.client.get("/api/vault-grants/locked").json()["vaults"]  # noqa: E731
+    assert locked() == []
+    _plant_sealed(fleet, "CANOPY_WEB_PAT", "minted")
+    agent = _agent(fleet)
+    only_box = zk_seal.seal_for_readers("x", agent_id=str(agent.pk), name="OLD_TOKEN", kv=1,
+                                        devices=[fleet.device], keysets=[])
+    AgentCredential.objects.create(agent=agent, name="OLD_TOKEN", value_zk=only_box, kv=1)
+    [row] = locked()
+    assert row == {"vault_id": row["vault_id"], "workspace": "connect", "agent": "eva", "kv": 1,
+                   "yours": ["CANOPY_WEB_PAT"], "others": [], "others_can": [], "machines_only": ["OLD_TOKEN"],
+                   "can_convert": True, "reason": ""}
+    # Re-locked under the vault key, it leaves the list; set again, so does the machines-only one.
+    read = _stored("CANOPY_WEB_PAT")
+    body = {"kv": 1, "values": [{**zk_values(fleet, {"CANOPY_WEB_PAT": "minted"})[0],
+                                 "expect": vault_engine.value_digest(read)},
+                                *zk_values(fleet, {"OLD_TOKEN": "y"})]}
+    assert fleet.client.put(f"{ZK}/values", data=body, content_type="application/json").status_code == 200
+    assert locked() == []
+
+
+def test_enable_and_rotate_refuse_a_value_left_locked(fleet):
+    assert _enable(fleet).status_code == 200
+    _plant_sealed(fleet, "CANOPY_WEB_PAT", "minted")
     body = {"new_kv": 2, "wraps": [member_wrap(fleet, kv=2), device_wrap(fleet, kv=2), recovery_wrap(fleet, kv=2)],
             "values": [{"name": "CANOPY_WEB_PAT", "value_zk": _stored("CANOPY_WEB_PAT")},
                        *zk_values(fleet, {"kindora": "kin-value"}, kv=2)]}
@@ -956,7 +997,7 @@ def test_kv0_seals_every_write_then_enable_creates_the_vault_key(fleet):
     plain = ref.open_sealed_value(body["values"]["kindora"], _aid(fleet), "kindora", "member",
                                   str(fleet.user.pk), fleet.member_priv)
     assert plain == "kin"
-    # The owner creates the vault key: every value settled into zk1.
+    # The owner creates the vault key: every value re-encrypted as zk1.
     res = _enable(fleet, values=zk_values(fleet, {"kindora": plain}))
     assert res.status_code == 200, res.content
     agent = _agent(fleet)

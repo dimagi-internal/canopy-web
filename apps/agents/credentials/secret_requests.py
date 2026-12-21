@@ -145,7 +145,8 @@ def may_answer(req, user) -> bool:
 
 def fulfil(req, *, kv: int, value_zk: str, user) -> None:
     """Store a value for the request's name, atomically with closing it: `zk1` under the vault key
-    from someone who holds it at the current kv, else `zks1` sealed to the agent's readers."""
+    from someone who holds it at the current kv (only that, from them), else `zks1` sealed to the
+    agent's readers."""
 
     if value_zk.startswith(zk.ZK_PREFIX):
         if zk.current_member_wrap(req.agent, user) is None or kv != req.agent.zk_kv:
@@ -156,6 +157,10 @@ def fulfil(req, *, kv: int, value_zk: str, user) -> None:
         raise RequestError(422, "sealed_only",
                            "send the value under the vault key (zk1, if you hold it) or sealed to the agent's "
                            "readers (zks1) — never plaintext")
+    elif req.agent.zk_kv > 0 and zk.current_member_wrap(req.agent, user) is not None:
+        # Sealed to the readers of the moment, a machine approved later could never open it.
+        raise RequestError(422, "vault_key_required",
+                           "you hold a copy of the agent's vault key: send the value under it (zk1)")
     if not may_answer(req, user):
         raise RequestError(403, "forbidden", "you cannot answer this request")
     with transaction.atomic():
@@ -167,7 +172,8 @@ def fulfil(req, *, kv: int, value_zk: str, user) -> None:
             raise RequestError(409, "value_exists",
                                f"{req.agent.slug} already has {req.name}; only its admins may replace it")
         try:
-            zk.set_values(req.agent, kv=kv, values=[_Value(req.name, value_zk)], user=user)
+            zk.set_values(req.agent, kv=kv, values=[_Value(req.name, value_zk)], user=user,
+                          sealed=is_sealed(value_zk))
         except ZkError as exc:
             raise RequestError(exc.status, exc.code, str(exc)) from exc
         req.status, req.fulfilled_by, req.fulfilled_at = req.FULFILLED, user, timezone.now()

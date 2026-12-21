@@ -1,5 +1,5 @@
 // Server-minted values (`zks1`, sealed to recipients) in the
-// browser flows: settling them under the vault key, writing before a vault key
+// browser flows: converting them under the vault key, writing before a vault key
 // exists (kv 0), creating the first vault key from sealed values, and approving
 // a device key + granting it in ONE passkey touch. The REAL crypto module runs;
 // only the REST calls and the WebAuthn ceremony are mocked.
@@ -43,8 +43,8 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-describe('settle', () => {
-  it('re-encrypts a sealed value under the vault key, compare-and-swap on what it read', async () => {
+describe('convertLocked', () => {
+  it('re-encrypts a value locked to me under the vault key, compare-and-swap on what it read', async () => {
     const me = await principal()
     const vk = zk.randomBytes(32)
     const stored = await zk.sealValue('minted-token', AGENT_ID, 'gog-token', 1,
@@ -53,22 +53,48 @@ describe('settle', () => {
     api.getZkState.mockResolvedValue(baseState({
       wraps: [{ kind: 'member', kv: 1, target: USER, current: true, wrap: myWrap }],
       values: { 'gog-token': stored, other: 'zk1:AAAA' }, sealed: ['gog-token'] }))
-    await ops.grantPending('eva', unlocked(me))
+    expect(await ops.convertLocked('eva', unlocked(me))).toEqual({ converted: ['gog-token'], left: [] })
     const { kv, values } = api.putZkValues.mock.calls[0][1]
     expect(kv).toBe(1)
     expect(values).toHaveLength(1)  // only the sealed one
     expect(values[0].expect).toBe(await zk.valueDigest(stored))
     expect(await zk.decryptValue(vk, AGENT_ID, 'gog-token', 1, values[0].value_zk)).toBe('minted-token')
-    expect(api.addZkWraps).not.toHaveBeenCalled()  // nothing pending: settle only
   })
 
-  it('skips a value sealed before I could read it, and never throws', async () => {
+  it('leaves a value locked only to others, and writes nothing when none is mine', async () => {
     const me = await principal(), device = await principal()
     const vk = zk.randomBytes(32)
+    const myWrap = await zk.wrapEcdhEs(vk, me.publicJwk, zk.memberInfo(AGENT_ID, 1, USER))
     const stored = await zk.sealValue('x', AGENT_ID, 'gog-token', 1,
       [{ kind: 'device', target: device.jkt, publicJwk: device.publicJwk }])
+    api.getZkState.mockResolvedValue(baseState({
+      wraps: [{ kind: 'member', kv: 1, target: USER, current: true, wrap: myWrap }],
+      values: { 'gog-token': stored }, sealed: ['gog-token'] }))
+    expect(await ops.convertLocked('eva', unlocked(me))).toEqual({ converted: [], left: ['gog-token'] })
+    expect(api.putZkValues).not.toHaveBeenCalled()
+  })
+
+  it('a refused write is an error, not a quiet zero', async () => {
+    const me = await principal()
+    const vk = zk.randomBytes(32)
+    const stored = await zk.sealValue('t', AGENT_ID, 'CANOPY_WEB_PAT', 1,
+      [{ kind: 'member', target: USER, publicJwk: me.publicJwk }])
+    const myWrap = await zk.wrapEcdhEs(vk, me.publicJwk, zk.memberInfo(AGENT_ID, 1, USER))
+    api.getZkState.mockResolvedValue(baseState({
+      wraps: [{ kind: 'member', kv: 1, target: USER, current: true, wrap: myWrap }],
+      values: { CANOPY_WEB_PAT: stored }, sealed: ['CANOPY_WEB_PAT'] }))
+    api.putZkValues.mockRejectedValue(new Error('changed since you read it'))
+    await expect(ops.convertLocked('eva', unlocked(me))).rejects.toThrow('changed since you read it')
+  })
+
+  it('Grant pending no longer touches locked values', async () => {
+    const me = await principal()
+    const stored = await zk.sealValue('t', AGENT_ID, 'gog-token', 1,
+      [{ kind: 'member', target: USER, publicJwk: me.publicJwk }])
     api.getZkState.mockResolvedValue(baseState({ values: { 'gog-token': stored }, sealed: ['gog-token'] }))
-    expect(await ops.settleSealed('eva', vk, await unlocked(me)())).toBe(0)
+    const unlock = vi.fn()
+    await ops.grantPending('eva', unlock)
+    expect(unlock).not.toHaveBeenCalled()
     expect(api.putZkValues).not.toHaveBeenCalled()
   })
 })
@@ -143,7 +169,7 @@ describe('born zero-knowledge (kv 0)', () => {
 })
 
 describe('approve = wrap', () => {
-  it('one passkey touch steps up, opens my keyset, approves, then wraps and settles', async () => {
+  it('one passkey touch steps up, opens my keyset, approves, then wraps', async () => {
     const me = await principal(), device = await principal()
     const vk = zk.randomBytes(32)
     const prfOut = zk.randomBytes(32)

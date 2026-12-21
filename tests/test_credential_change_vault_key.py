@@ -206,3 +206,12 @@ def test_zk1_from_someone_without_a_current_copy_is_refused(w):
     # The wrong key version, even from a holder.
     assert _fulfil(w.owner, req, value, kv=2).status_code == 422
     assert not AgentCredential.objects.filter(agent=w.ace, name="NEW_KEY").exists()
+
+
+def test_a_key_holder_may_not_answer_sealed_to_the_readers_of_the_moment(w):
+    # Sealed, it would stay unreadable to every machine approved later: the holder writes zk1.
+    req = _secret_request(w)
+    sealed = zk_seal.seal_for_agent(w.ace, "NEW_KEY", SECRET)
+    r = _fulfil(w.owner, req, sealed)
+    assert r.status_code == 422 and "vault_key_required" in r.content.decode()
+    assert not AgentCredential.objects.filter(agent=w.ace, name="NEW_KEY").exists()

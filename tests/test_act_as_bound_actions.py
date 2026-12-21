@@ -439,3 +439,23 @@ def test_values_appear_in_no_record(vault, caplog):
     assert SECRET not in json.dumps(stored.value_zk, default=str)
     requested = Event.objects.get(kind="act_as.requested")
     assert "IHME_GBD_EMAIL" in requested.payload["bound"]
+
+
+def test_once_the_vault_has_a_key_the_machine_sends_zk1_with_its_kv(vault):
+    """`canopy act-as add-credentials`: the agent's machine encrypts under the vault key it holds
+    a copy of; plaintext would be sealed to today's readers and lost to machines approved later."""
+    import os  # noqa: PLC0415
+
+    from apps.agents.models import Agent  # noqa: PLC0415
+    from tests.fixtures.vault_zk import ref  # noqa: PLC0415
+
+    Agent.objects.filter(pk=vault["hal"].pk).update(zk_kv=1)
+    token, _ = _bound_token(vault, [ADD])
+    r = _put(token, {"IHME_GBD_EMAIL": SECRET})
+    assert r.status_code == 409 and r.json()["error"] == "zk_vault_key_required"
+    assert SECRET not in r.content.decode()
+    value = ref.encrypt_value(os.urandom(32), str(vault["hal"].pk), "IHME_GBD_EMAIL", 1, SECRET, os.urandom(12))
+    r = Client().put("/api/agents/hal/credentials", json.dumps({"values": {"IHME_GBD_EMAIL": value}, "kv": 1}),
+                     content_type="application/json", **bearer_headers(token))
+    assert r.status_code == 200, r.content
+    assert AgentCredential.objects.get(agent=vault["hal"], name="IHME_GBD_EMAIL").value_zk == value

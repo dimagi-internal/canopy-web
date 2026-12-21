@@ -15,8 +15,8 @@ from apps.harness import device_keys
 from apps.workspaces import links as wslinks
 from apps.workspaces import services as wsvc
 
-from ..models import AgentAdmin, AgentVaultWrap, Vault, VaultKeyWrap
-from . import vault_members, workspace_vaults, zk
+from ..models import AgentAdmin, AgentCredential, AgentVaultWrap, Vault, VaultKeyWrap
+from . import vault_members, workspace_vaults, zk, zk_seal
 
 NO_COPY = "no_copy"
 NOT_AGENT_ADMIN = "not_agent_admin"
@@ -111,4 +111,60 @@ def _agent_admin(user, agents) -> dict:
         if a.workspace_id not in roles:
             roles[a.workspace_id] = wsvc.member_role(user, a.workspace_id)
         out[a.pk] = a.is_admin(user, role=roles[a.workspace_id], granted=a.pk in granted)
+    return out
+
+
+# ---- values still locked to the readers of the moment they were made ----------------------
+
+def my_locked(user, workspace_ids: set[str]) -> list[dict]:
+    """Every agent vault with a key in `workspace_ids` that `user` manages and that still holds
+    a value sealed to its readers of the moment (`zks1`/`zks3`) instead of `zk1` under the key:
+    made before canopy-web filed what it makes through the vault key (#3540), or a secret request
+    answered by someone with no copy. A machine approved since cannot open such a value.
+
+    Per vault, by name: `yours` (sealed to `user`, so their browser can re-encrypt it under the
+    key, if `can_convert`), `others` (sealed to other people, each of whom can), `machines_only`
+    (sealed to no person: nobody's browser opens it; set it again, or for the agent's canopy
+    login rotate it). Delegated credentials are sealed per machine on purpose and never listed.
+    Display only: converting is the browser's, through the vault's own `PUT …/vault/zk/values`."""
+    vaults = list(Vault.objects.filter(workspace_id__in=workspace_ids, kind=Vault.AGENT, agent__zk_kv__gte=1)
+                  .select_related("workspace", "agent"))
+    locked_q = zk._sealed_q()
+    rows = (AgentCredential.objects.filter(locked_q, agent_id__in=[v.agent_id for v in vaults])
+            .exclude(account="delegated").values_list("agent_id", "name", "value_zk"))
+    by_agent: dict[int, list[tuple[str, str]]] = {}
+    for agent_id, name, value in rows:
+        by_agent.setdefault(agent_id, []).append((name, value))
+    vaults = [v for v in vaults if v.agent_id in by_agent]
+    if not vaults:
+        return []
+    out = []
+    me = str(user.pk)
+    with vault_members.read_once():
+        vault_members.prime(vaults)
+        ms_of = {v.pk: vault_members.members(v) for v in vaults}
+        mine = [v for v in vaults
+                if (m := ms_of[v.pk].get(user.pk)) is not None and vault_members.is_admin(m.role)]
+        holders_of = _holders(mine, ms_of)
+        admin_of = _agent_admin(user, [v.agent for v in mine])
+        for v in mine:
+            agent, ms = v.agent, ms_of[v.pk]
+            yours, others, machines_only, who = [], [], [], set()
+            for name, value in sorted(by_agent[agent.pk]):
+                people = {t for kind, t in zk_seal.sealed_targets(value) if kind == "member"}
+                if me in people:
+                    yours.append(name)
+                elif people:
+                    others.append(name)
+                    who |= {ms[int(t)].user.email or "" for t in people if t.isdigit() and int(t) in ms}
+                else:
+                    machines_only.append(name)
+            reason = NO_COPY if user.pk not in holders_of[v.pk] else ("" if admin_of[agent.pk] else NOT_AGENT_ADMIN)
+            out.append({
+                "vault_id": str(v.pk), "workspace": v.workspace_id, "agent": agent.slug, "kv": agent.zk_kv,
+                "yours": yours, "others": others, "machines_only": machines_only,
+                "others_can": sorted(e for e in who if e),
+                "can_convert": bool(yours) and not reason, "reason": reason,
+            })
+    out.sort(key=lambda r: r["agent"].lower())
     return out
