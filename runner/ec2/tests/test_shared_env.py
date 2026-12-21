@@ -530,3 +530,52 @@ def test_a_claude_code_hold_is_installed_instead_of_the_latest(se):
     assert not any(se.CLAUDE_PACKAGE in a for a in calls)
     latest = se.resolve_versions({"adapter_version": "0.109.1"}, run=run, http=http)
     assert latest["claude_code"] == "9.9.9"
+
+
+def test_a_turn_user_sees_every_plugin_marketplace_but_no_other_agents_clone(tb, tmp_path):
+    """Claude Code loads none of a marketplace's plugins when the marketplace's folder is missing.
+    A turn user sees no other agent's clone and no agent-deps, so a marketplace living there gets
+    a manifest-only copy; a git marketplace (canopy's clone) is shared as it is. The runner's own
+    known_marketplaces.json is never written through its hard link."""
+    home = _runner_home(tmp_path)
+    git_mkt = home / ".claude/plugins/marketplaces/canopy/.claude-plugin"
+    git_mkt.mkdir(parents=True)
+    (git_mkt / "marketplace.json").write_text('{"name": "canopy"}')
+    for clone in ("agents/ace", "agents/ada", ".claude/plugins/agent-deps/nova"):
+        (home / clone / ".claude-plugin").mkdir(parents=True)
+        (home / clone / ".claude-plugin/marketplace.json").write_text(json.dumps({"name": clone}))
+        (home / clone / "SECRET-ish.md").write_text("an agent's own work")
+    known = {
+        "canopy": {"source": {"source": "git", "url": "https://example/canopy.git"},
+                   "installLocation": str(home / ".claude/plugins/marketplaces/canopy")},
+        "ace": {"source": {"source": "directory", "path": str(home / "agents/ace")},
+                "installLocation": str(home / "agents/ace")},
+        "ada": {"source": {"source": "directory", "path": str(home / "agents/ada")},
+                "installLocation": str(home / "agents/ada")},
+        "nova": {"source": {"source": "directory", "path": str(home / ".claude/plugins/agent-deps/nova")},
+                 "installLocation": str(home / ".claude/plugins/agent-deps/nova")},
+        "gone": {"source": {"source": "directory", "path": str(home / "agents/gone")},
+                 "installLocation": str(home / "agents/gone")},
+    }
+    runner_known = home / ".claude/plugins/known_marketplaces.json"
+    runner_known.write_text(json.dumps(known))
+    before = runner_known.read_text()
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+    calls = []
+    binds = dict((d, s) for s, d in tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner(calls)))
+    assert runner_known.read_text() == before                      # the runner's file is untouched
+    seen = json.loads(pathlib.Path(binds[str(runner_known)]).read_text())
+    manifests = home / tb.MANIFESTS_REL
+    assert seen["canopy"]["installLocation"] == str(home / ".claude/plugins/marketplaces/canopy")
+    for name in ("ace", "ada", "nova"):
+        assert seen[name]["installLocation"] == seen[name]["source"]["path"] == str(manifests / name)
+    assert seen["gone"] == known["gone"]                            # unreadable: left as it was
+    # Mounted where the turn looks: the canopy clone whole, the others as manifests only.
+    assert str(home / ".claude/plugins/marketplaces") in binds
+    farm_manifests = pathlib.Path(binds[str(manifests)])
+    assert sorted(p.relative_to(farm_manifests).as_posix() for p in farm_manifests.rglob("*") if p.is_file()) == [
+        "ace/.claude-plugin/marketplace.json", "ada/.claude-plugin/marketplace.json",
+        "nova/.claude-plugin/marketplace.json"]
+    assert not any("SECRET-ish" in str(p) for p in (tmp_path / "turns").rglob("*"))
+    # Read as the runner, never as root.
+    assert all(user == os.getuid() for _argv, user in calls)
