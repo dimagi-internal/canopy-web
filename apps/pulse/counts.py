@@ -289,14 +289,16 @@ OUTCOME_COHORT_DAYS = (21, 14)
 
 
 def _count_outcomes(out: dict[str, Counts], slugs: list[str], weeks: list[Week], done, named: dict) -> None:
-    """Did the numbers move: for each week, the fixes of its cohort that name an outcome signal (on the done fact, or
-    added after it), each checked by `brain.outcomes.check` over the workspaces counted. Two grouped reads at most, and
-    none when no fix in any cohort names a signal."""
+    """Did the numbers move: for each week, the fixes of its cohort that state an outcome signal (on the done fact,
+    or added after it; never one derived from the agent a fix belongs to), each checked by `brain.outcomes.check`
+    over the workspaces counted. Two grouped reads at most, and none when no fix in any cohort names a signal."""
     cohorts = []
     for w in weeks:
         start, end = (w.start - dt.timedelta(days=d) for d in OUTCOME_COHORT_DAYS)
         for meta, at in done:
-            signal = meta.get("signal") or named.get(meta.get("output"))
+            # Only a signal someone stated: one read from `fix_belongs.agent` guesses the fix was about the
+            # agent's failed runs, which most fixes were not; it stays on the finding, marked derived, not here.
+            signal = named.get(meta.get("output")) or ("" if meta.get("signal_derived") else meta.get("signal"))
             if signal and start <= at < end:
                 cohorts.append((w.key, signal, at))
     if not cohorts:

@@ -155,7 +155,7 @@ MEASURES: tuple[Measure, ...] = (
             "failed before the fix and passes after it), given when done or added since.",
             lambda c, p: _pct(c.fixed_with_test, c.fixed), href="brain"),
     Measure("fix_improved_pct", LEARNING, "Fixes whose numbers improved", PERCENT, UP,
-            "Of the findings marked done 14 to 21 days before the week began that name an outcome signal (an agent's "
+            "Of the findings marked done 14 to 21 days before the week began that state an outcome signal (an agent's "
             "failed runs, or an MCP tool's errors) with enough runs or calls to judge, the share whose rate fell in "
             "the 14 days after the fix against the 14 before (a two-proportion test at 5%).",
             lambda c, p: _pct(c.fix_signal_improved, c.fix_signal_judged), href="brain"),

@@ -184,6 +184,8 @@ def test_the_learning_lens_counts_fixes_proven_by_a_test_reopened_and_whose_numb
     _fact(activity.BRAIN_FINDING_EVIDENCED, NOW, "brain-output:6:refs:a",
           {"output": 6, "signal": "mcp_tool_errors:brain_read"})
     _fact(activity.BRAIN_FINDING_DONE, fixed, "brain-output:7:done:a", {"output": 7, "signal": "mcp_tool_errors:x"})
+    _fact(activity.BRAIN_FINDING_DONE, fixed, "brain-output:8:done:a",            # a guess, not counted
+          {"output": 8, "signal": "agent_failed_runs:hal", "signal_derived": True})
     _turns("hal", fixed - dt.timedelta(days=2), done=12, failed=8)
     _turns("hal", fixed + dt.timedelta(days=2), done=20, failed=0)
     _calls("brain_read", fixed - dt.timedelta(days=2), ok=18, errors=2)
