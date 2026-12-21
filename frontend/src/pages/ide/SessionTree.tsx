@@ -268,7 +268,16 @@ export function IdeTree({
                           </span>
                         )}
                         {((st === 'yours' && display.label !== 'your move') || (st === 'working' && display.why)) && (
-                          <span className="shrink-0 text-[11px] font-normal text-muted-foreground" data-testid={`ide-why-${s.id}`}>
+                          // The title comes first: a reason ("1 managed session running", "waiting for
+                          // <runner>") takes only the room the title leaves; the row's tooltip has it whole.
+                          // A one-word tag ("asks", "finished") keeps its place.
+                          <span
+                            className={clsx(
+                              'text-[11px] font-normal text-muted-foreground',
+                              st === 'working' || display.label === 'waiting on you' ? 'min-w-0 shrink-[9999] truncate' : 'shrink-0',
+                            )}
+                            data-testid={`ide-why-${s.id}`}
+                          >
                             {st === 'working'
                               ? display.why
                               : display.label === 'waiting on you'
