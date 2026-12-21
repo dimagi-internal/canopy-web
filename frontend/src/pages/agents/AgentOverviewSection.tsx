@@ -8,13 +8,17 @@ import { ActorChip } from '@/components/people/ActorChip'
 import { StateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { scopedPath } from '@/lib/scopedLinks'
-import { shortAge } from '@/pages/ide/ideTree'
+import { shortAge, yoursFirst } from '@/pages/ide/ideTree'
 import { sessionLabel } from '@/pages/ide/SessionTree'
 import { statusWord } from '@/lib/statusWords'
 import type { AgentOutletContext } from '../AgentWorkspacePage'
 
 /** How many of each list the Overview shows; the full list is one link away. */
 const SHOWN = 5
+/** How many of the agent's sessions are read to pick the shown ones from. The server
+ *  ranks its list its own way (running first), so the first SHOWN of it are not the
+ *  first SHOWN in /ide's order: read a window, order it as /ide does, then cut. */
+const WINDOW = 50
 
 /**
  * The agent page's landing tab: what the agent is for, who owns it, a box to ask it
@@ -38,9 +42,11 @@ export function AgentOverviewSection(): JSX.Element {
   useEffect(() => {
     let live = true
     const slug = agent.slug
-    // Every state: a recent session that has finished is still recent work.
-    listSessions('all', { workspace: agent.workspace ?? undefined, agent: slug, limit: SHOWN })
-      .then((rows) => { if (live) setSessions({ slug, rows }) })
+    // /ide filtered to this agent, in its "your move first" order: the same read
+    // (`reply`, so each row carries the server's verdict) and the same sort. Every
+    // state, archived too: a recent session that has finished is still recent work.
+    listSessions('all', { workspace: agent.workspace ?? undefined, agent: slug, reply: true, limit: WINDOW })
+      .then((rows) => { if (live) setSessions({ slug, rows: [...rows].sort(yoursFirst).slice(0, SHOWN) }) })
       .catch(() => { if (live) setSessions({ slug, rows: [] }) })
     // The first few of the list the rail's Tasks badge counts (its `waiting`,
     // the number shown here): the same filter, pinned to the agent's workspace.
