@@ -32,7 +32,8 @@ from . import page_routes, services, usage
 from .models import AreaChange, Product, ProductArea, ProductKey
 from .schemas import (AreaChangeOut, AreaDecideIn, AreaDecideOut, AreaUsageIn, AreaUsageStoredOut,
                       ManifestImportIn, ManifestImportOut, PageViewsIn, PageViewsOut, ProductAreaIn, ProductAreaOut,
-                      ProductAreaPatchIn, ProductKeyIn, ProductKeyMintedOut, ProductKeyOut, ProductOut,
+                      ProductAreaPatchIn, ProductConnectionOut, ProductIn, ProductKeyIn, ProductKeyMintedOut,
+                      ProductKeyOut, ProductOut, ProductPatchIn,
                       ProductUsageOut)
 
 router = Router(auth=session_auth, tags=["products"])
@@ -88,9 +89,9 @@ def product_out(request: HttpRequest, p: Product) -> dict:
             "areas": [area_out(a, names) for a in areas], "proposals": sum(services.has_proposal(a) for a in areas)}
 
 
-def _refused(e: Exception) -> ProblemError:
+def _refused(e: Exception, title: str = "The area was not changed") -> ProblemError:
     status = 409 if isinstance(e, services.AreaConflict) else 422
-    return ProblemError(status, "The area was not changed", type_=TYPE_CONFLICT if status == 409 else TYPE_VALIDATION,
+    return ProblemError(status, title, type_=TYPE_CONFLICT if status == 409 else TYPE_VALIDATION,
                         detail=str(e))
 
 
@@ -101,6 +102,56 @@ def list_products(request: HttpRequest) -> list[dict]:
     organisation's), each with its areas (proposed, confirmed and retired), what is proposed for them, and whether you
     may change them."""
     return [product_out(request, p) for p in services.visible(request.user, wsvc.request_workspace_slugs(request))]
+
+
+@router.post("/products", response={201: ProductOut, **refusals(403, 409, 422)},
+             summary="Add a product to a workspace you manage")
+@gate("brain.manage", setting=True)  # brain.actor, as create_product_area
+def create_product(request: HttpRequest, payload: ProductIn) -> Status:
+    """A product people use, owned by `workspace`: what its areas, numbers and reports hang on. Name the connected
+    `site` it reports as, if it has one; otherwise make it a key (`mint_product_key`). Owners and admins of the
+    workspace only."""
+    actor = actor_mod.of(request)
+    pin = getattr(request, "workspace_slug", None)   # a workspace the address names: never write outside it
+    if (pin and pin != payload.workspace) or not actor.may_manage(payload.workspace):
+        raise ProblemError(403, "Only an owner or admin of the workspace may add a product to it", type_=TYPE_FORBIDDEN)
+    actor_mod.note(request, actor)
+    try:
+        p = services.create_product(workspace_id=payload.workspace, slug=payload.slug, name=payload.name,
+                                    description=payload.description, repos=payload.repos, site=payload.site)
+    except services.AreaError as e:
+        raise _refused(e, "The product was not added") from e
+    return Status(201, product_out(request, p))
+
+
+@router.patch("/products/{slug}", response={200: ProductOut, **refusals(403, 404, 422)},
+              summary="Change a product: its name, description, repositories, or the connected site it reports as")
+@gate("brain.manage", setting=True)
+def update_product(request: HttpRequest, slug: str, payload: ProductPatchIn) -> dict:
+    """Only what is given changes. `site` links a connected site of the product's workspace: requests that site signs
+    with its own key may then report for this product and read its areas and numbers back; "" unlinks it, at once.
+    Owners and admins of the product's workspace only."""
+    p = _product(request, slug)
+    _manager(request, p)
+    try:
+        services.edit_product(p, **payload.model_dump(exclude_unset=True))
+    except services.AreaError as e:
+        raise _refused(e, "The product was not changed") from e
+    return product_out(request, p)
+
+
+@router.get("/products/{slug}/connection", response={200: ProductConnectionOut, **refusals(403, 404)},
+            summary="How a product reports to canopy: its connected site, its keys, its last report")
+@gate("brain.manage")
+def get_product_connection(request: HttpRequest, slug: str) -> dict:
+    """Owners and admins of the product's workspace only."""
+    p = _product(request, slug)
+    _manager(request, p)
+    site = p.site if p.site_id and p.site.revoked_at is None else None
+    return {"product": p.slug, "site": site.name if site else "",
+            "sites": sorted(services.sites_of(p.workspace_id).values_list("name", flat=True)),
+            "keys": p.keys.filter(revoked_at__isnull=True).count(),
+            "last_report_at": p.last_report_at, "last_report_via": p.last_report_via}
 
 
 @router.get("/products/{slug}", response={200: ProductOut, **refusals(404)}, summary="One product and its areas")

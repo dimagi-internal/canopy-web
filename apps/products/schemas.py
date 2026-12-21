@@ -54,6 +54,39 @@ class ProductOut(StrictModel):
     proposals: int
 
 
+class ProductIn(StrictModel):
+    workspace: str = Field(max_length=64, description="The workspace that owns it: you manage learning there.")
+    slug: str = Field(max_length=64, description="Kebab-case, unique across canopy, and never changed.")
+    name: str = Field(max_length=100)
+    description: str = Field("", max_length=500)
+    repos: list[str] = Field(default_factory=list, max_length=20, description="Its repositories, if you want them named.")
+    site: str = Field("", max_length=100, description="The connected site it reports as (Settings › Host sites), by "
+                                                      "name; empty for none.")
+
+
+class ProductPatchIn(StrictModel):
+    name: str | None = Field(None, max_length=100)
+    description: str | None = Field(None, max_length=500)
+    repos: list[str] | None = Field(None, max_length=20)
+    site: str | None = Field(None, max_length=100, description="A connected site of the product's workspace, by name; "
+                                                               "\"\" unlinks it.")
+
+
+class ProductConnectionOut(StrictModel):
+    """How the product reports to canopy, for the people who manage it."""
+
+    product: str
+    # The connected site whose signed requests speak for it; "" when none is linked.
+    site: str
+    # The workspace's connected sites, by name: what `site` may be set to.
+    sites: list[str]
+    # Product keys in use (not revoked).
+    keys: int
+    last_report_at: dt.datetime | None
+    # How the last report proved itself; "" when it never reported.
+    last_report_via: Literal["", "site", "key"]
+
+
 class ProductAreaIn(StrictModel):
     key: str = Field(description="Kebab-case, stable; a retired key is never reused.")
     name: str
@@ -200,7 +233,7 @@ class PageViewsOut(StrictModel):
     recorded: int
 
 
-# ---- the product's own API (`/api/product/v1/`, a ProductKey) and its keys -------------------------------------
+# ---- the product's own API (`/api/product/v1/`, `product_auth`) and its keys -------------------------------------
 
 class ProductKeyIn(StrictModel):
     label: str = Field("", max_length=100, description="Where the key lives (`labs prod secrets`): no secret here.")

@@ -8,7 +8,8 @@ can show which areas are busy. Code: `apps/products/`. Routes: `apps/products/ap
 
 ## Model
 
-* `Product`: a slug, a name, its owning workspace, its repos. The data migration
+* `Product`: a slug, a name, its owning workspace, its repos, the connected site it reports as (`site`). An owner or
+  admin adds one (`create_product`) and changes it (`update_product`). The data migration
   `apps/products/migrations/0002_seed_products.py` seeds `canopy` (repos canopy and canopy-web, workspace `strategy`),
   `connect-labs` and `ace-web` (workspace `connect`), where those workspaces exist.
 * `ProductArea`: a kebab-case key (stable; a retired key is never reused), a name and description, a status
@@ -33,7 +34,7 @@ is any member of its workspace's.
 ## The manifest, and imports as proposals
 
 A product describes its areas in its own repo, `.canopy/product-areas.yaml` (`manifest.parse`): `product`, `name` and
-`areas`, each with a `key`, a `name`, a `description` and its matchers, and at least one `code` glob. An import
+`areas`, each with a `key`, a `name`, a `description` and its matchers, any of which may be left out (a product whose source is not canopy's to see names no `code`). An import
 (`services.import_manifest`) never changes an area: it proposes the difference (`manifest.diff`). A new area is held
 as `proposed`; a change to a confirmed area, or an area the manifest no longer names, waits in its `pending`; a retired
 key the manifest names again is refused. An owner confirms or rejects each (`services.decide`): rejecting a proposed
@@ -73,9 +74,16 @@ an MCP tool.
 
 ## The product API: one in/out contract for every product
 
-A product talks to canopy as itself, with its own key (`ProductKey`, prefix `cprk_`), never with a person's or an
-agent's login. The key is the first-class link between a product and canopy: it belongs to one `Product`, which
-belongs to one workspace, so what it may do follows from that and nothing else.
+A product talks to canopy as itself, never with a person's or an agent's login. Any product may, in or outside the suite:
+the steps for its side are [connecting-a-product.md](connecting-a-product.md). It proves which product it is one of two
+ways (`apps/products/product_auth.py`, whose docstring is the rule):
+
+* **as a connected site** (preferred): each request is signed with the site's own key, the one canopy already checks its
+  visitor assertions with ([host-sites.md](host-sites.md)), and the site is linked to the product (`Product.site`). canopy
+  holds no secret for it. Only a site of the product's own workspace can be linked.
+* **with a product key** (`ProductKey`, prefix `cprk_`), for a product that is not a connected site.
+
+Either speaks for one `Product`, which belongs to one workspace, so what it may do follows from that and nothing else.
 
 | | Route (`apps/products/product_api.py`) | What |
 |---|---|---|
@@ -84,16 +92,17 @@ belongs to one workspace, so what it may do follows from that and nothing else.
 | out | `GET /api/product/v1/areas` | its areas as canopy holds them, and whether a change waits on its owners |
 | out | `GET /api/product/v1/area-usage` | its numbers as canopy holds them |
 
-* **What a key reaches.** `/api/product/v1/` only, for its own product: the bearer middleware refuses it anywhere else
-  (`apps/tokens/middleware.py`), it is no canopy user (`kinds.PRODUCT_KEY`), it is never an MCP tool, and a report or
-  manifest naming another product is refused. It can confirm, retire or change nothing confirmed: only the owning
+* **What either reaches.** `/api/product/v1/` only, for its own product. The bearer middleware refuses a key anywhere else
+  (`apps/tokens/middleware.py`); a signed request is bound to its URL and body, lives 60 seconds and is used once. Neither
+  is a canopy user or an MCP tool, and a report or manifest naming another product is refused. It can confirm, retire or change nothing confirmed: only the owning
   workspace's owners and admins decide (`decide_product_area`).
 * **Who makes keys.** The owning workspace's owners and admins (`mint_product_key`, `list_product_keys`,
   `revoke_product_key`), from a browser session or a personal access token. The value is returned once and goes
   straight into the product's own secrets; only its hash is kept. Minting is not an MCP tool, so a key never passes
   through a model's transcript.
 * **The product's side.** It sends its week after the week closes (and its manifest when it changes), from its own
-  scheduler, with the key from its own secrets. Each product keeps its own staff-only endpoint for people who read it
+  scheduler, with `canopy_sdk.products` or plain HTTPS. canopy keeps when it last reported and how
+  (`get_product_connection`), shown on its card. Each product keeps its own staff-only endpoint for people who read it
   directly; canopy never needs to call into a product to learn its numbers.
 * **Growing the contract.** A new metric, a new kind of report or a new thing a product may read back is added here
   once, for every product: closed vocabularies (`vocabulary.METRICS`), strict schemas, counts only.

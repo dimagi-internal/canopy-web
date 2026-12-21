@@ -97,6 +97,7 @@ def products(request, root: Workspace, *, weeks: int, now=None) -> dict:
     members = _readable(request.user, root, perms.READ)
     return {"workspace": root.slug, "weeks": [_week_out(w) for w in shown],
             "products": product_areas.view(request, members, shown),
+            "may_add": product_areas.may_add(request, root.slug),
             "rule": {"baseline_weeks": areas.BASELINE_WEEKS, "spike_ratio": areas.SPIKE_RATIO,
                      "min_change": areas.MIN_CHANGE, "min_people": areas.MIN_PEOPLE,
                      "growth_weeks": areas.GROWTH_WEEKS}}

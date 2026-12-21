@@ -170,4 +170,6 @@ class PulseProductsOut(StrictModel):
     workspace: str
     weeks: list[PulseWeekOut]
     products: list[PulseProductOut]
+    # Whether the viewer may add a product to this workspace (an owner or admin of it).
+    may_add: bool
     rule: PulseAreaRuleOut

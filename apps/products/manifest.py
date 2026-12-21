@@ -105,8 +105,6 @@ def parse(raw) -> Manifest:
             matchers = v.check_matchers({k: row[k] for k in v.MATCHER_KINDS if k in row})
         except ValueError as e:
             raise ManifestError(f"areas[{i}] ({key}): {e}") from e
-        if not matchers.get("code"):
-            raise ManifestError(f"areas[{i}] ({key}): name the code that implements it (code)")
         specs.append(AreaSpec(key=key, name=_text(row.get("name"), f"areas[{i}].name", NAME_MAX, required=True),
                               description=_text(row.get("description"), f"areas[{i}].description", DESCRIPTION_MAX),
                               matchers=matchers))

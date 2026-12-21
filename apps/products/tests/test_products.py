@@ -87,12 +87,13 @@ def test_an_area_week_refuses_anything_but_counts(world):
 
 # ---- the manifest ------------------------------------------------------------------------------------------------
 
-def test_a_manifest_parses_and_an_area_must_be_grounded_in_code():
+def test_a_manifest_parses_and_a_broken_one_is_refused():
     m = mf.parse(MANIFEST)
     assert m.product == "connect-labs" and [a.key for a in m.areas] == ["data-workspace", "cea"]
     assert m.areas[0].matchers == {"code": ["connect_labs/data/**"], "routes": ["/data/"], "mcp_tools": ["data_*"]}
-    for broken in [MANIFEST.replace("    code: [connect_labs/cea/**]\n", ""),
-                   MANIFEST.replace("key: cea", "key: Data Workspace"),
+    # A product whose code is not canopy's to see names none.
+    assert mf.parse(MANIFEST.replace("    code: [connect_labs/cea/**]\n", "")).areas[1].matchers == {}
+    for broken in [MANIFEST.replace("key: cea", "key: Data Workspace"),
                    MANIFEST.replace("key: cea", "key: data-workspace"),
                    MANIFEST + "    owner_email: someone@example.org\n",
                    "not: [a manifest"]:
