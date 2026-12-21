@@ -57,9 +57,8 @@ def test_a_new_google_token_rings_each_online_cloud_box_that_may_run_the_agent(
 
 
 def test_a_laptop_runner_is_rung_too(fleet, django_capture_on_commit_callbacks):
-    """A laptop's copy of the token used to be a sign-in made on it by hand; once that
-    expired, the agent's email turns failed there while the cloud boxes kept working.
-    It now takes canopy's token when rung (canopy_runner/cred_sync.py)."""
+    """A laptop holds canopy's token, not a sign-in made on it by hand: rung, it copies
+    the new token into gog (canopy_runner/cred_sync.py)."""
     agent, _owner, runner = fleet
     laptop = runner("laptop", Runner.EMDASH)
     with mock.patch("apps.realtime.groups.publish") as pub, \

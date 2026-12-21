@@ -115,9 +115,8 @@ GOOGLE_TOKEN_NAME = "gog-token"
 @receiver(post_save, sender="agents.AgentCredential", dispatch_uid="realtime_credentials_changed")
 def _on_agent_credential_saved(sender, instance, **kwargs):
     """A new `gog-token` (a reconnected Google mailbox, or one stored by hand) tells every
-    online runner that may run the agent, cloud box or laptop, to copy it into gog now.
-    A laptop used to hear nothing: its copy was a hand-made sign-in that, once expired,
-    failed the agent's email turns there while the cloud boxes kept working. Without this a box
+    online runner that may run the agent, cloud box or laptop, to copy it into gog now,
+    so no box keeps a revoked or expired token while canopy holds a working one. Without this a box
     kept the revoked token until its 30-minute credentials pass, and the agent's turns
     there failed on `invalid_grant` meanwhile. The timer stays as the backstop for a box
     that did not hear the frame. Every writer of a value ends in `update_or_create`, so

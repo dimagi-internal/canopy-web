@@ -2,10 +2,9 @@
 
 An agent's Gmail token has one copy: the agent's `gog-token` in canopy-web ("Connect
 Google mailbox" mints it). A cloud box copies that token into gog at bootstrap, every
-30 minutes, and when canopy-web rings `credentials_changed`. A laptop did none of it:
-its mailboxes were whatever someone once signed in by hand (`gog login`) on that
-machine. When that sign-in expired or was revoked, the laptop's email turns for the
-agent failed while the cloud boxes, holding canopy's token, kept working.
+30 minutes, and when canopy-web rings `credentials_changed`. A laptop holds the same
+token the same way, never only a sign-in made on it by hand, which can expire while
+every other box keeps working.
 
 This module is the laptop's half. When the mailbox probe finds a mailbox canopy
 serves this box that it cannot read, or canopy-web rings `credentials_changed` for

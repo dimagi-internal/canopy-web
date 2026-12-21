@@ -1,8 +1,6 @@
 """A laptop takes an agent's Google token from canopy (`canopy agent bootstrap`) when it
-cannot read a mailbox canopy serves it, or when canopy rings `credentials_changed`.
-
-Before this, a laptop's mailbox was a sign-in made on it by hand: once that expired, the
-agent's email turns failed there while the cloud boxes, holding canopy's token, worked."""
+cannot read a mailbox canopy serves it, or when canopy rings `credentials_changed`:
+the laptop's copy is canopy's token, never only a sign-in made on it by hand."""
 from __future__ import annotations
 
 import subprocess
