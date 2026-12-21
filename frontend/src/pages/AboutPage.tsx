@@ -91,7 +91,10 @@ export function AboutPage() {
           </div>
         </section>
 
-        <footer className="mt-12 border-t border-border pt-6 text-[12px] text-muted-foreground">
+        <footer className="mt-12 flex gap-4 border-t border-border pt-6 text-[12px] text-muted-foreground">
+          <a href="/about/brain" className="text-primary hover:underline">
+            How Canopy Brain learns
+          </a>
           <a href={apiUrl('/api/docs/')} className="text-primary hover:underline">
             API reference
           </a>

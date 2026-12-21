@@ -830,6 +830,13 @@ export const SURFACES: SurfaceDescriptor[] = [
     title: 'About Canopy (public)',
     use: 'The page to send someone outside the team who asks what canopy is.',
   },
+  {
+    path: '/about/brain',
+    group: 'The public site',
+    flat: 'personal/global: the public explainer',
+    title: 'How Canopy Brain learns (public)',
+    use: 'The page to send someone who asks how canopy learns from its use, and how we know it works.',
+  },
 ]
 
 export function describedPaths(): Set<string> {

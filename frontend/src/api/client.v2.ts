@@ -95,6 +95,7 @@ function isPublicLinkRoute(): boolean {
   return (
     p.startsWith("/invite/") ||
     p === "/about" ||
+    p === "/about/brain" ||
     p === "/get-started" ||
     // The browser extension's side panel: framed, so it shows its own sign-in.
     p === "/ext/panel" || p === "/ext/panel/" ||
