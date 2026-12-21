@@ -732,6 +732,16 @@ jobs:
           if [ -z "$FILES" ]; then echo "No source files changed."; exit 0; fi
           npx vitest related --run --passWithNoTests $FILES
 
+      # A convention test reads the whole source tree, not an import, so `related` never
+      # picks it, and a break showed up first in the merge queue. Every test file that
+      # walks the source runs here (about 25s), found by what it calls: a new one needs no edit.
+      - name: Vitest (every test that walks the source)
+        if: steps.changed.outputs.mode == 'related'
+        working-directory: frontend
+        run: |
+          WALKERS=$(grep -rlE 'readdirSync|globSync|import\.meta\.glob' src --include='*.test.ts' --include='*.test.tsx')
+          npx vitest run $WALKERS
+
       # The slow-runner model (docs/architecture/testing.md § Frontend tests) on the test
       # files this PR adds or edits: every mocked API answers 300 ms late, so a test that
       # races a busy component fails here every time instead of once in fifty merge-queue
