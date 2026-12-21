@@ -230,10 +230,10 @@ export async function decryptValue(vk: Uint8Array, agentId: string, name: string
 
 // ---- 6. sealed to recipients (zks1) ------------------------------------------------------
 //
-// What canopy-web mints itself (a Gmail token, a rotated canopy-pat) — or what
-// anyone writes before an agent born zero-knowledge has a vault key (kv 0) — is
-// sealed straight to each recipient's public key. A vault-key holder later
-// "settles" it into an ordinary zk1 value.
+// What anyone writes before an agent born zero-knowledge has a vault key (kv 0), or a
+// secret request's answer from someone with no copy of the key, is sealed straight to
+// each recipient's public key. It opens only for the readers of that moment; making the
+// key, or a holder re-locking it (`convertLocked`), turns it into an ordinary zk1 value.
 
 export const SEALED_PREFIX = 'zks1:'
 export interface SealedEntry { kind: 'device' | 'member'; target: string; epk: PublicJwk; ct: string }
@@ -277,7 +277,7 @@ export async function openSealedValue(stored: string, agentId: string, name: str
   if (!stored.startsWith(SEALED_PREFIX)) throw new Error('not a zks1 value')
   const body = JSON.parse(dec.decode(unb64u(stored.slice(SEALED_PREFIX.length)))) as { kv: number; r: SealedEntry[] }
   const entry = body.r.find((e) => e.kind === kind && String(e.target) === target)
-  if (!entry) throw new Error(`${name} was sealed before you could read it — a device holding it can settle it.`)
+  if (!entry) throw new Error(`${name} was sealed before you could read it — only those it was sealed to can open it.`)
   const key = await hkdf(await ecdhZ(priv, entry.epk), new Uint8Array(0), sealInfo(agentId, name, body.kv, kind, target))
   const blob = unb64u(entry.ct)
   return dec.decode(await gcmDecrypt(key, blob.slice(0, 12), blob.slice(12), valueAad(agentId, name, body.kv)))
@@ -755,7 +755,7 @@ async function openSealedValueV2(stored: string, agentId: string, name: string, 
     { v: number; alg: string; kv: number; r: SealedEntryV2[] }
   if (body.v !== 2 || body.alg !== ALG_HYBRID) throw new Error('unsupported zks2 value')
   const entry = body.r.find((e) => e.kind === kind && String(e.target) === target)
-  if (!entry) throw new Error(`${name} was sealed before you could read it — a device holding it can settle it.`)
+  if (!entry) throw new Error(`${name} was sealed before you could read it — only those it was sealed to can open it.`)
   if (!pq?.kemSeed) throw new Error(NO_PQ_KEY)
   const epk = jwkToPoint(entry.epk)
   const kct = unb64u(entry.kct)

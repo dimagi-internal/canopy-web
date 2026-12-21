@@ -122,7 +122,7 @@ export function SecretSealCard({ slug, name, requestId, onStored }: {
       }
       const d = await getZkRecipients(slug, requestId)
       setData(d)
-      // Holding the vault key, write under it: no one to decide about, nothing left to settle.
+      // Holding the vault key, write under it: no one to decide about, nothing left locked.
       if (self && d.my_wrap) {
         const plain = value
         setValue('')

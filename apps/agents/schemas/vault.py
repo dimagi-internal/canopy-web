@@ -25,12 +25,12 @@ class ZkWrapIn(StrictModel):
 
 class ZkValueIn(StrictModel):
     name: str = Field(max_length=120)
-    #: `zk1:` + b64u(nonce12 || AES-GCM ciphertext+tag) — or, on PUT /values
-    #: only, `zks1:` sealed to recipients (§6).
+    #: `zk1:` + b64u(nonce12 || AES-GCM ciphertext+tag) — or, on PUT /values before the
+    #: vault has a key (kv 0) only, `zks1:` sealed to recipients (§6).
     value_zk: str
     #: Compare-and-swap (PUT /values only): lowercase hex SHA-256 of the
-    #: `value_zk` the caller read and is replacing — a settle sends it so a
-    #: value canopy-web minted meanwhile is never overwritten. "" = expect no
+    #: `value_zk` the caller read and is replacing — converting a locked value sends
+    #: it so a value written meanwhile is never overwritten. "" = expect no
     #: value stored. Any mismatch refuses the whole request (409
     #: `zk_value_changed`); omitted/null = unconditional.
     expect: str | None = None
@@ -573,12 +573,12 @@ class ZkStateOut(StrictModel):
     #: name → `zk1:` ciphertext (or `zks1:` sealed to recipients), only with
     #: `?values=true` (each read is logged).
     values: dict[str, str] | None = None
-    #: Names of server-minted values still sealed to recipients (`zks1`),
-    #: waiting for a vault-key holder to settle them into `zk1`. kv 0 = the
-    #: agent is zero-knowledge from birth and has no vault key yet.
+    #: Names of values sealed to the readers of the moment they were made (`zks1`/`zks3`)
+    #: rather than under the vault key: at kv 0 (no key yet) every value, which making the key
+    #: re-encrypts; after, ones left to convert (`GET /api/vault-grants/locked`).
     sealed: list[str] = []
     #: Names of credentials a person delegated to the agent: sealed to the machines that
-    #: run it, never under the vault key, so no member reads, settles or rotates them.
+    #: run it, never under the vault key, so no member reads, converts or rotates them.
     delegated: list[str] = []
     #: The keepers' record (`~keeper-pins` under the vault key): a browser that grants
     #: someone records the key it granted to, so keepers trust it from then on.
@@ -804,6 +804,34 @@ class MyVaultGrantsOut(StrictModel):
     """Every vault you manage where someone or some machine waits for its key."""
 
     vaults: list[MyVaultGrantOut] = []
+
+
+class MyLockedValuesOut(StrictModel):
+    """One agent vault you manage that still holds values locked to the readers of the moment
+    they were made (`zks1`/`zks3`) rather than under its key (names only, never a value)."""
+
+    vault_id: str
+    workspace: str
+    agent: str
+    kv: int
+    #: Sealed to you: your browser re-encrypts them under the vault key (when `can_convert`).
+    yours: list[str] = []
+    #: Sealed to other people, not to you: one of `others_can` converts them.
+    others: list[str] = []
+    others_can: list[str] = []
+    #: Sealed to no person, only to machines: no browser opens them. Set each again (or, for the
+    #: agent's canopy login, rotate it): the new value enters under the vault key.
+    machines_only: list[str] = []
+    #: You can convert `yours` now: you manage the vault and the agent and hold a copy of its key.
+    can_convert: bool = False
+    #: Why you cannot: "no_copy" or "not_agent_admin" ("" when you can, or nothing is yours).
+    reason: str = ""
+
+
+class MyLockedValuesListOut(StrictModel):
+    """Every agent vault you manage that still holds locked values."""
+
+    vaults: list[MyLockedValuesOut] = []
 
 
 class PersonVaultWaitsOut(StrictModel):

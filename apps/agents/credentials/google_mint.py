@@ -372,8 +372,9 @@ def finish(runner, mint_id, *, kv: int, value_zk: str, account: str, name: str =
         refuse_delegated_names(agent, [GOG_TOKEN_REF])
         with transaction.atomic():
             locked = zk._locked(agent)
+            # A runner with no copy of the vault key yet seals the token to the agent's readers.
             zk.set_values(locked, kv=kv, values=[SimpleNamespace(name=GOG_TOKEN_REF, value_zk=value_zk)],
-                          user=mint.requested_by)
+                          user=mint.requested_by, take_sealed=zk_seal.is_sealed(value_zk))
     except zk.ZkError as exc:
         outcome = "zk-no-recipients" if exc.code in ("zk_no_recipients", "zk_no_vault_key") else "store-failed"
         return _fail(mint, outcome, f"the token could not be stored: {exc}", account=account)

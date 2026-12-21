@@ -7978,9 +7978,14 @@ export interface paths {
          * Set named secrets for an agent (write-only)
          * @description Upsert. Non-clobbering: a ref absent from the body is untouched.
          *
+         *     `values` are `zk1:` ciphertext under the agent's vault key at `kv` (its current key
+         *     version): the caller holds a copy of the key. Plaintext is taken only before the agent has
+         *     a vault key (kv 0), sealed to its readers; once it has one it is 409
+         *     `zk_vault_key_required`.
+         *
          *     The response is the MASKED status. From a browser session this needs a
          *     fresh passkey step-up (403 `step_up_required` otherwise); a token write —
-         *     `canopy vault import` — does not, and is recorded like every settings change.
+         *     `canopy act-as add-credentials` — does not, and is recorded like every settings change.
          */
         readonly put: operations["set_agent_credentials"];
         readonly post?: never;
@@ -8235,8 +8240,8 @@ export interface paths {
          *     hold no wrap at the current `kv` — each with the public key to wrap to.
          *     `wraps` are public data. `?values=true` adds the `zk1:` ciphertexts (what
          *     rotate and turn-off need), and records a read of each. With `sealed_only=true`
-         *     it adds only the values sealed to recipients (`zks1`/`zks2`/`zks3`: what a settle
-         *     re-encrypts), and records a read of those alone.
+         *     it adds only the values sealed to recipients (`zks1`/`zks2`/`zks3`: what converting
+         *     them under the vault key re-encrypts), and records a read of those alone.
          */
         readonly get: operations["get_agent_zk_state"];
         readonly put?: never;
@@ -15643,6 +15648,30 @@ export interface paths {
          *     "not_agent_admin") and `granters` who can.
          */
         readonly get: operations["my_vault_grants"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/vault-grants/locked": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Every agent vault I manage that still holds values locked to their first readers
+         * @description Each agent vault with a key that you own or administer, in every organisation you are
+         *     in, holding values sealed to the readers of the moment they were made (`zks1`/`zks3`)
+         *     instead of under its key, so no machine approved since can open them. Names only, split
+         *     by who can open each: `yours` (convert them on `/settings/vault-grants`, one unlock),
+         *     `others` (one of `others_can` can) and `machines_only` (set again or rotate).
+         */
+        readonly get: operations["my_locked_values"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -40841,6 +40870,8 @@ export interface components {
             readonly values?: {
                 readonly [key: string]: string;
             };
+            /** Kv */
+            readonly kv?: number | null;
         };
         /**
          * AgentSharedVaultOut
@@ -53367,6 +53398,62 @@ export interface components {
              * @default []
              */
             readonly vaults: readonly components["schemas"]["MyVaultGrantOut"][];
+        };
+        /**
+         * MyLockedValuesListOut
+         * @description Every agent vault you manage that still holds locked values.
+         */
+        readonly MyLockedValuesListOut: {
+            /**
+             * Vaults
+             * @default []
+             */
+            readonly vaults: readonly components["schemas"]["MyLockedValuesOut"][];
+        };
+        /**
+         * MyLockedValuesOut
+         * @description One agent vault you manage that still holds values locked to the readers of the moment
+         *     they were made (`zks1`/`zks3`) rather than under its key (names only, never a value).
+         */
+        readonly MyLockedValuesOut: {
+            /** Vault Id */
+            readonly vault_id: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Agent */
+            readonly agent: string;
+            /** Kv */
+            readonly kv: number;
+            /**
+             * Yours
+             * @default []
+             */
+            readonly yours: readonly string[];
+            /**
+             * Others
+             * @default []
+             */
+            readonly others: readonly string[];
+            /**
+             * Others Can
+             * @default []
+             */
+            readonly others_can: readonly string[];
+            /**
+             * Machines Only
+             * @default []
+             */
+            readonly machines_only: readonly string[];
+            /**
+             * Can Convert
+             * @default false
+             */
+            readonly can_convert: boolean;
+            /**
+             * Reason
+             * @default
+             */
+            readonly reason: string;
         };
         /** VaultKeeperAgentOut */
         readonly VaultKeeperAgentOut: {
@@ -90802,6 +90889,26 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["MyVaultGrantsOut"];
+                };
+            };
+        };
+    };
+    readonly my_locked_values: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MyLockedValuesListOut"];
                 };
             };
         };

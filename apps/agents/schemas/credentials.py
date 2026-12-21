@@ -89,7 +89,11 @@ class AgentCredentialsIn(StrictModel):
     alone, so a single-field edit cannot wipe the rest. There is deliberately no
     read counterpart: the only route that returns values is the runner's."""
 
+    #: name -> `zk1:` ciphertext under the agent's vault key at `kv` (the caller holds a copy);
+    #: plaintext only while the agent has no vault key yet (kv 0).
     values: dict[str, str] = Field(default_factory=dict)
+    #: The key version `values` were encrypted at: the agent's current one.
+    kv: int | None = None
 
 
 class AgentCredentialStatusOut(StrictModel):

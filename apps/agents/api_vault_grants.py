@@ -15,7 +15,7 @@ from apps.api.route_gates import gate
 from apps.workspaces import services as wsvc
 
 from .credentials import grant_waits
-from .schemas import MyVaultGrantsOut
+from .schemas import MyLockedValuesListOut, MyVaultGrantsOut
 
 router = Router(auth=session_auth, tags=["agents"])
 
@@ -33,3 +33,18 @@ def my_vault_grants(request: HttpRequest) -> MyVaultGrantsOut:
     rows = wsvc.each_organisation(request, lambda: grant_waits.my_grants(me, wsvc.request_workspace_slugs(request)))
     rows.sort(key=lambda r: (r["kind"] != "agent", r["name"].lower()))
     return MyVaultGrantsOut(vaults=rows)
+
+
+@router.get("/vault-grants/locked", response=MyLockedValuesListOut,
+            summary="Every agent vault I manage that still holds values locked to their first readers")
+@gate("self")
+def my_locked_values(request: HttpRequest) -> MyLockedValuesListOut:
+    """Each agent vault with a key that you own or administer, in every organisation you are
+    in, holding values sealed to the readers of the moment they were made (`zks1`/`zks3`)
+    instead of under its key, so no machine approved since can open them. Names only, split
+    by who can open each: `yours` (convert them on `/settings/vault-grants`, one unlock),
+    `others` (one of `others_can` can) and `machines_only` (set again or rotate)."""
+    me = request.user
+    rows = wsvc.each_organisation(request, lambda: grant_waits.my_locked(me, wsvc.request_workspace_slugs(request)))
+    rows.sort(key=lambda r: r["agent"].lower())
+    return MyLockedValuesListOut(vaults=rows)

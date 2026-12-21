@@ -534,7 +534,9 @@ describe('An agent page: nothing to set up by hand', () => {
     render(<AgentZkSection slug="eva" canEdit />)
     expect((await screen.findByTestId('zk-on')).textContent).toMatch(/canopy-web can/)
     expect(screen.queryByTestId('zk-grant')).toBeNull()
-    expect(screen.queryByTestId('zk-sealed')).toBeNull()
+    // A value locked to its first readers is named, with where to re-lock it under the key.
+    expect(screen.getByTestId('zk-locked').textContent).toMatch(/^gog-token is still locked .* Re-lock under the vault key\.$/)
+    expect(screen.getByTestId('zk-locked').querySelector('a')?.getAttribute('href')).toBe('/settings/vault-grants#locked-values')
   })
 })
 

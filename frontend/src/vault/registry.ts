@@ -285,7 +285,7 @@ export async function openSealedValue(stored: string, agentId: string, name: str
     { v: number; kv: number; r: (Record<string, unknown> & { kind: string; target: string; alg: string })[] }
   if (body.v !== 3) throw new Error('unsupported zks3 value')
   const entry = body.r.find((e) => e.kind === kind && String(e.target) === target)
-  if (!entry) throw new Error(`${name} was sealed before you could read it — a device holding it can settle it.`)
+  if (!entry) throw new Error(`${name} was sealed before you could read it — only those it was sealed to can open it.`)
   const plain = await openEnvelope(envelopeOf(entry), sealInfoV3(agentId, name, body.kv, kind, target, entry.alg),
     valueAad(agentId, name, body.kv), key)
   return dec.decode(plain)

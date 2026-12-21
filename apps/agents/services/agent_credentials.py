@@ -16,7 +16,8 @@ SOURCE_CANOPY_WEB_ZK = "canopy-web-zk"
 SOURCE_UNSET = "unset"
 
 
-def set_agent_credentials(agent, values: dict[str, str], *, user=None, add_only: bool = False) -> int:
+def set_agent_credentials(agent, values: dict[str, str], *, user=None, add_only: bool = False,
+                          kv: int | None = None) -> int:
     """Upsert named secrets. NON-CLOBBERING: a ref absent from `values` is left
     alone, so a single-field edit can never wipe the rest (the same rule
     RunnerCredentialIn follows, for the same reason).
@@ -25,11 +26,15 @@ def set_agent_credentials(agent, values: dict[str, str], *, user=None, add_only:
     type anything", and storing it makes a declared ref read as SET while
     resolving to nothing — the worst of both.
 
-    Zero-knowledge is the agent vault's only mode: every value written in
-    plaintext (`canopy vault import`, or one canopy-web made itself: the agent's canopy login,
-    its rotation) is sealed to every reader of the
-    agent (`zks1`, `zk_seal.py`) and the plaintext forgotten. Raises ZkError
-    `zk_no_recipients` when nobody could read it yet; nothing is written then.
+    A value enters the vault as `zk1` under its key, written by a holder of that key
+    (docs/architecture/vault.md § How a value enters a vault): each value here is `zk1:`
+    ciphertext the caller encrypted under the agent's vault key at `kv`, its current key
+    version (`canopy act-as add-credentials` does this on a machine that holds a copy).
+    Before the agent has a vault key (kv 0) a value may come in plaintext instead: it is
+    sealed to every reader of the agent (`zk_seal.seal_for_agent`) and the plaintext
+    forgotten, and making the key re-encrypts it. Raises ZkError: plaintext once there is a
+    key (409 `zk_vault_key_required`), a `kv` that is not current (409 `zk_kv_mismatch`), or
+    nobody to seal to yet (`zk_no_recipients`); nothing is written then.
 
     `add_only`: refuse (ValueError, nothing written) if any of `values` is already set —
     checked under the same lock as the write. A bound act-as-you permission writes this way
@@ -50,8 +55,7 @@ def set_agent_credentials(agent, values: dict[str, str], *, user=None, add_only:
     )
 
     accounts.refuse_delegated_names(agent, values)
-    # Under the agent row lock, like every ZK write: a settle's
-    # compare-and-swap (`expect`) must see this write or come after it.
+    # Under the agent row lock, like every ZK write.
     with transaction.atomic():
         agent = zk._locked(agent)
         if add_only:
@@ -59,13 +63,28 @@ def set_agent_credentials(agent, values: dict[str, str], *, user=None, add_only:
                 agent=agent, name__in=[n.strip() for n in values]).values_list("name", flat=True))
             if already:
                 raise ValueError(f"already set, and this write only adds: {', '.join(already)}")
-        sealed = {name.strip(): zk_seal.seal_for_agent(agent, name.strip(), value.strip())
-                  for name, value in values.items()}
-        for name, value_zk in sealed.items():
+        stored = {}
+        for name, value in values.items():
+            name, value = name.strip(), value.strip()
+            if value.startswith(zk.ZK_PREFIX):
+                if kv is None or kv != agent.zk_kv or agent.zk_kv == 0:
+                    raise zk.ZkError(409, "zk_kv_mismatch",
+                                     f"{name}: encrypted at key version {kv}, but {agent.slug}'s vault key is "
+                                     f"at {agent.zk_kv} — read it again and re-encrypt")
+                stored[name] = zk.check_value_zk(value, name)
+            elif agent.zk_kv > 0:
+                raise zk.ZkError(409, "zk_vault_key_required",
+                                 f"{agent.slug} has a vault key: send {name} encrypted under it (zk1, with "
+                                 "its kv) — `canopy act-as add-credentials` does that on a machine that "
+                                 "holds a copy. A value sealed here would stay unreadable to every machine "
+                                 "approved later")
+            else:
+                stored[name] = zk_seal.seal_for_agent(agent, name, value)
+        for name, value_zk in stored.items():
             AgentCredential.objects.update_or_create(
                 agent=agent, name=name,
                 defaults={"value_zk": value_zk, "kv": agent.zk_kv, "updated_by": by})
-    return len(sealed)
+    return len(stored)
 
 
 def delete_agent_credential(agent, name: str) -> int:

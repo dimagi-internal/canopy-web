@@ -253,7 +253,8 @@ def route_refusal(method: str, path: str, scope: str, *, is_tool: bool, bound=()
 # canopy-web keeps anywhere but the sealed entry.
 
 #: Adds new named credentials to the asking agent's own vault: PUT `/api/agents/<agent>/credentials`
-#: with `{"values": {...}}`, the keys a non-empty subset of `keys`, none of them already set.
+#: with `{"values": {...}, "kv": N}` (each value `zk1` under the vault key at `kv`), the keys a
+#: non-empty subset of `keys`, none of them already set.
 CREDENTIALS_ADD = "agent_credentials_add"
 #: One exact route (method + flat path). Unlocks nothing an exclusion refuses.
 ROUTE = "route"
@@ -409,7 +410,7 @@ def bound_refusal(bound, method: str, path: str, scope: str, *, body: bytes | No
 
 
 def _credentials_add_refusal(a: dict, body: bytes | None) -> str | None:
-    """The body of an `agent_credentials_add` request: `{"values": {...}}` whose keys are a
+    """The body of an `agent_credentials_add` request: `{"values": {...}[, "kv": N]}` whose keys are a
     non-empty subset of the bound keys, none of them already set on the agent. Never echoes a
     value."""
     import json  # noqa: PLC0415 — only a bound credentials request pays
@@ -422,8 +423,9 @@ def _credentials_add_refusal(a: dict, body: bytes | None) -> str | None:
         doc = json.loads(body or b"null")
     except (ValueError, UnicodeDecodeError):
         return "this request's body is not JSON, so it cannot be checked against the permission"
-    if not isinstance(doc, dict) or set(doc) != {"values"} or not isinstance(doc["values"], dict):
-        return 'a bound credentials permission takes exactly {"values": {...}}'
+    if (not isinstance(doc, dict) or "values" not in doc or set(doc) - {"values", "kv"}
+            or not isinstance(doc["values"], dict)):
+        return 'a bound credentials permission takes exactly {"values": {...}} (and the vault key\'s "kv")'
     keys = list(doc["values"])
     if not keys:
         return "name at least one credential to add"

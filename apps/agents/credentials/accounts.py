@@ -20,7 +20,7 @@ alg per entry (`zk_seal.seal_for_readers`), when one of them has an RSA key and 
 reads zk-v3, else `zks1` (zk-v1 §6). A machine is named by the key its entry is sealed to —
 its ECDH thumbprint or its RSA kid (`zk.device_targets`), so "is it sealed to this machine"
 is asked of both (`holds`). Never under the vault key, so no member's browser and not
-canopy-web can open it. It is never "settled" into the vault key either: generic value
+canopy-web can open it. It is never converted to the vault key either: generic value
 writes refuse its name (`refuse_delegated_names`), and it leaves canopy-web only in a
 resolve's `delegated` field, to a runner read proved by one of those machines
 (`resolve_payload`).
@@ -65,7 +65,7 @@ def delegated_names(agent) -> set[str]:
 
 
 def refuse_delegated_names(agent, names) -> None:
-    """A generic value write (a member's browser, the CLI's settle, `PUT /credentials`)
+    """A generic value write (a member's browser, the CLI, `PUT /credentials`)
     never touches a delegated entry: it would put a person's credential where the
     vault's members could read it. Only its person replaces it (`delegations.give_github`),
     and only a machine that opened it re-seals it to a new machine (`reseal`)."""

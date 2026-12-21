@@ -1,18 +1,23 @@
-"""Server-minted secrets for a zero-knowledge agent — `zks1:` "sealed to
-recipients" (§6 of docs/vault/zk-v1/zk_v1_reference.py).
+"""Values sealed to an agent's readers — `zks1:` / `zks3:` "sealed to recipients" (§6 of
+docs/vault/zk-v1/zk_v1_reference.py).
 
-canopy-web itself creates some secrets: the rotated `canopy-pat`. (The Gmail
-token from "Connect Google mailbox" is made on a runner and arrives here already
-encrypted — `google_mint.py`.) It cannot encrypt them under a ZK agent's
-vault key (it never holds one), and storing them custodially would break the
-promise. So it seals each value directly to every principal that may read the
-agent — each eligible device's ECDH key and each member's vault key — and keeps
-no copy of the plaintext. canopy-web saw the value once because it MADE it;
-it cannot read the stored result.
+canopy-web never holds an agent's vault key, so a value it must hand to readers without that
+key is sealed directly to each of them — each eligible device's key and each member's vault
+key — and it keeps no copy of the plaintext. A sealed value opens only for the readers of the
+moment it was sealed: a machine approved later cannot read it. So it is used only where that is
+the point, or where there is no vault key yet:
 
-The next holder of the vault key to touch the agent (a member's browser, or the
-`canopy` CLI on a device) re-encrypts each `zks1` value under the vault key as
-an ordinary `zk1` value — "settling" it — so devices approved later can read it.
+- before an agent has a vault key (kv 0): every value (`seal_for_agent`); making the key
+  re-encrypts them all under it (`vault_engine.enable`);
+- a secret request answered by someone with no copy of the key (`secret_requests.fulfil`);
+- what canopy-web makes at an agent's own request, locked to the one machine that asked, which
+  stores it under the key at once (`agent_mints`);
+- the keepers' own kinds, re-sealed for each new machine: delegated credentials (`accounts`),
+  connections, capability slot data and sealed AWS sessions.
+
+Everything else enters the vault as `zk1` under its key, written by a holder of it
+(docs/architecture/vault.md § How a value enters a vault). Values sealed before that rule held
+are listed for their vault's admins (`grant_waits.my_locked`), whose browser re-encrypts them.
 
 This is the ONE place canopy-web encrypts for a zero-knowledge agent; `zk.py`
 still only shape-checks.

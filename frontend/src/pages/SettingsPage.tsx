@@ -8,6 +8,7 @@ import { getPresencePreference, setPresencePreference } from '@/api/presence'
 import { notifyPresencePreferenceChanged } from '@/presence/events'
 import { TokensPanel } from '@/components/settings/TokensPanel'
 import { SecurityCard } from '@/components/settings/SecurityCard'
+import { LockedValuesPanel } from '@/components/settings/LockedValuesPanel'
 import { VaultGrantsPanel } from '@/components/settings/VaultGrantsPanel'
 import { ContactDetailsPanel } from '@/components/settings/ContactDetailsPanel'
 import { ConnectionsPanel } from '@/components/settings/ConnectionsPanel'
@@ -106,7 +107,7 @@ export function SettingsPage() {
         )}
         {current === 'menu' && <PersonalMenuPanel />}
         {current === 'security' && <SecuritySection />}
-        {current === 'vault-grants' && <VaultGrantsPanel />}
+        {current === 'vault-grants' && <><VaultGrantsPanel /><LockedValuesPanel /></>}
         {current === 'agents' && (
           <>
             <DelegatedCredentialsPanel />

@@ -12,7 +12,7 @@ import { RecoveryCodeBox } from '@/components/vault/RecoveryCodeBox'
 import { keyFlowError } from '@/vault/prf'
 import { useUnlockPrompt } from '@/vault/UnlockPrompt'
 import { Td, Th, Tr } from '@/components/DataTable'
-import { scopedPath } from '@/lib/scopedLinks'
+import { scopedPath, VAULT_GRANTS_PATH } from '@/lib/scopedLinks'
 import { useCampaignRotation } from '@/vault/useCampaignRotation'
 
 // Zero-knowledge for this agent (Canopy Vault Phase 2). With
@@ -202,6 +202,16 @@ export function AgentZkSection({
           {state.rotation_recommended && (
             <p className="text-warning" data-testid="zk-rotate-recommended">
               A machine or person who is no longer allowed could still open these. Change the key to shut them out.
+            </p>
+          )}
+          {(state.sealed ?? []).length > 0 && (
+            // Locked to the readers of the moment each was made, not under the key: no machine
+            // approved since can read them until a holder re-locks them (one passkey touch).
+            <p className="text-warning" data-testid="zk-locked">
+              {(state.sealed ?? []).join(', ')} {(state.sealed ?? []).length === 1 ? 'is' : 'are'} still locked to the people
+              and machines approved when {(state.sealed ?? []).length === 1 ? 'it was' : 'they were'} made, so a machine
+              approved since cannot read {(state.sealed ?? []).length === 1 ? 'it' : 'them'}.{' '}
+              <a href={`${VAULT_GRANTS_PATH}#locked-values`} className="font-medium underline">Re-lock under the vault key</a>.
             </p>
           )}
           <div className="flex flex-wrap gap-2">

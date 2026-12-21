@@ -63,7 +63,7 @@ def _zk_state(agent, *, include_values: bool = False) -> ZkStateOut:
                       pins=vault_keeper.pins_of(vault_members.vault_for_agent(agent)))
 
 
-#: A value sealed to recipients rather than under the vault key: what a settle re-encrypts.
+#: A value sealed to recipients rather than under the vault key: what converting re-encrypts.
 SEALED_PREFIXES = ("zks1:", "zks2:", "zks3:")
 
 
@@ -79,8 +79,8 @@ def get_agent_zk_state(request: HttpRequest, slug: str, values: bool = False,
     hold no wrap at the current `kv` — each with the public key to wrap to.
     `wraps` are public data. `?values=true` adds the `zk1:` ciphertexts (what
     rotate and turn-off need), and records a read of each. With `sealed_only=true`
-    it adds only the values sealed to recipients (`zks1`/`zks2`/`zks3`: what a settle
-    re-encrypts), and records a read of those alone."""
+    it adds only the values sealed to recipients (`zks1`/`zks2`/`zks3`: what converting
+    them under the vault key re-encrypts), and records a read of those alone."""
     agent = agent_for_admin(request, slug)
     if values and request.user.pk not in vault_members.agent_member_ids(agent):
         # An agent admin who is not a member of its vault (the link was removed)

@@ -129,36 +129,45 @@ export async function openStored(state: ZkStateOut, vk: Uint8Array | null, me: U
   return decryptValue(vk, state.agent_id, name, state.kv, stored)
 }
 
+/** What converting an agent's locked values did: re-encrypted under the vault key, or left
+ *  (not sealed to me, so my keyset cannot open it). */
+export interface ConvertResult {
+  converted: string[]
+  left: string[]
+}
+
 /**
- * Settle: re-encrypt every value canopy-web sealed to recipients (`zks1` — a
- * Gmail token, a rotated canopy-pat) as an ordinary `zk1` value under VK, so
- * devices approved after it was minted can read it too. Compare-and-swap: a
- * value minted again meanwhile is left for the next settle. Best effort —
- * returns how many it settled; never throws.
+ * Convert: re-encrypt every value of the agent still sealed to the readers of the moment it was
+ * made (`zks1`/`zks3`) and sealed to me, as an ordinary `zk1` value under the vault key, so every
+ * machine approved since can read it (docs/architecture/vault.md § How a value enters a vault).
+ * One write for them all, compare-and-swap (`expect`): a value written meanwhile is refused
+ * (`zk_value_changed`) rather than overwritten. Throws on any refusal; a value sealed only to
+ * others is reported in `left`, never touched.
  */
-export async function settleSealed(slug: string, vk: Uint8Array, me: Unlocked, workspace?: string): Promise<number> {
-  try {
-    // Only the sealed values: canopy-web records a read of each value it hands over.
-    const state = await getZkState(slug, true, workspace, true)
-    if (state.kv === 0) return 0
-    const values = []
-    for (const [name, stored] of Object.entries(state.values ?? {})) {
-      if (!isSealed(stored)) continue
-      try {
-        const plain = await openSealedValue(stored, state.agent_id, name, 'member', me.userId, me)
-        values.push({ name, value_zk: await encryptValue(vk, state.agent_id, name, state.kv, plain),
-                      expect: await valueDigest(stored) })
-      } catch {
-        // sealed before I could read it: a device holding it settles it
-      }
+export async function convertLocked(slug: string, unlock: Unlock, workspace?: string,
+                                    signal?: AbortSignal): Promise<ConvertResult> {
+  // Only the sealed values: canopy-web records a read of each value it hands over.
+  const state = await getZkState(slug, true, workspace, true)
+  if (state.kv === 0) throw new Error(`${slug} has no vault key yet: giving its first machine access makes one.`)
+  const me = await unlock()
+  const vk = await openVk(state, me)
+  const values = []
+  const left: string[] = []
+  for (const [name, stored] of Object.entries(state.values ?? {})) {
+    if (!isSealed(stored)) continue
+    let plain: string
+    try {
+      plain = await openSealedValue(stored, state.agent_id, name, 'member', me.userId, me)
+    } catch {
+      left.push(name)  // not sealed to me: one of the people it is sealed to converts it
+      continue
     }
-    if (!values.length) return 0
-    await putZkValues(slug, { kv: state.kv, values }, workspace)
-    return values.length
-  } catch {
-    // zk_value_changed (minted again meanwhile) or any hiccup: the next touch settles it
-    return 0
+    values.push({ name, value_zk: await encryptValue(vk, state.agent_id, name, state.kv, plain),
+                  expect: await valueDigest(stored) })
   }
+  signal?.throwIfAborted()
+  if (values.length) await putZkValues(slug, { kv: state.kv, values }, workspace)
+  return { converted: values.map((v) => v.name).sort(), left: left.sort() }
 }
 
 export async function freshRecovery(vk: Uint8Array, agentId: string, kv: number): Promise<{ wrap: ZkWrapIn; code: string }> {
@@ -246,24 +255,18 @@ export async function grantPending(slug: string, unlock: Unlock,
   const state = await getZkState(slug, false, workspace)
   const pending = only ? state.pending.filter(only) : state.pending
   const targets = pending.map(targetOf).filter((t): t is Target => t !== null)
-  const sealed = state.sealed ?? []
-  if (state.kv === 0 || (!targets.length && !sealed.length)) return state
+  if (state.kv === 0 || !targets.length) return state
   const me = await unlock()
   const vk = await openVk(state, me)
-  let out = state
-  if (targets.length) {
-    const wraps = await Promise.all(targets.map((t) => wrapTo(vk, state.agent_id, state.kv, t)))
-    // What I wrap the vault key to, I vouch for (zk-v1 §7); best effort, as the grant stands either way.
-    const endorsements = await endorsementsFor(state.agent_id, me,
-      [selfReader(me.userId, me.publicJwk), ...targets.map(endorsableOf)]).catch(() => [])
-    out = await addZkWraps(slug, { kv: state.kv, wraps, ...(endorsements.length ? { endorsements } : {}) },
-                           workspace, signal)
-    signal?.throwIfAborted()
-    await recordGranted(state, vk, [selfTarget(me), ...pending], (b) => putAgentZkPins(slug, b, workspace),
-                        () => getZkState(slug, false, workspace), me)
-  }
-  // The same unlock settles what canopy-web sealed, so the newly granted can read it.
-  if (sealed.length && (await settleSealed(slug, vk, me, workspace))) out = await getZkState(slug, false, workspace)
+  const wraps = await Promise.all(targets.map((t) => wrapTo(vk, state.agent_id, state.kv, t)))
+  // What I wrap the vault key to, I vouch for (zk-v1 §7); best effort, as the grant stands either way.
+  const endorsements = await endorsementsFor(state.agent_id, me,
+    [selfReader(me.userId, me.publicJwk), ...targets.map(endorsableOf)]).catch(() => [])
+  const out = await addZkWraps(slug, { kv: state.kv, wraps, ...(endorsements.length ? { endorsements } : {}) },
+                               workspace, signal)
+  signal?.throwIfAborted()
+  await recordGranted(state, vk, [selfTarget(me), ...pending], (b) => putAgentZkPins(slug, b, workspace),
+                      () => getZkState(slug, false, workspace), me)
   return out
 }
 
