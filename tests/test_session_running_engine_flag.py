@@ -119,3 +119,29 @@ def test_a_row_says_whether_a_run_is_in_flight():
     assert row["running"] is True and row["turn_in_flight"] is True
     listed = {r["id"]: r for r in c.get("/api/canopy-sessions/?state=all").json()}
     assert listed[str(session.pk)]["turn_in_flight"] is True
+
+
+def _say(session, index, role, content):
+    from apps.canopy_sessions.models import Message
+    Message.objects.create(session=session, turn_index=index, role=role, content=content)
+
+
+def test_a_turn_an_api_error_ended_is_not_running():
+    """A usage limit ends the turn with no `Stop` hook, so emdash's flag stays
+    "working" over an idle session. The stored transcript's last word is the error:
+    not running, so Stop and transfer are not refused over a turn that is over."""
+    from apps.canopy_sessions.models import Message
+    user, ws, _ = _ctx()
+    session, binding = _binding(user, ws, agent_status="working")
+    _say(session, 1, Message.USER, {"text": "/ada:turn --thread abc"})
+    _say(session, 2, Message.ASSISTANT, {"text": "You've hit your weekly limit", "api_error": True})
+    assert is_session_running(binding) is False
+
+
+def test_a_prompt_after_the_api_error_is_running_again():
+    from apps.canopy_sessions.models import Message
+    user, ws, _ = _ctx()
+    session, binding = _binding(user, ws, agent_status="working")
+    _say(session, 1, Message.ASSISTANT, {"text": "You've hit your weekly limit", "api_error": True})
+    _say(session, 2, Message.USER, {"text": "try again"})
+    assert is_session_running(binding) is True

@@ -786,7 +786,11 @@ def engine_says_running(binding) -> bool:
     since a pause stops new work, not a turn already under way."""
     if binding.agent_status:
         if binding.agent_status in WORKING_STATUSES:
-            return True
+            # An API error (a usage limit, a 500) ends the turn without a `Stop` hook, so
+            # emdash's flag stays "working" over an idle session until someone types: the
+            # badge never clears, and Stop and transfer both refuse. The stored transcript
+            # says it outright: its last word is the error (`content.api_error`).
+            return not ended_in_api_error(binding.session_id)
         # The flag says stopped and the runner disagrees, having watched the session
         # keep writing AFTER it said so. Believe the writes: emdash's flag has no path
         # back to "working" that does not go through a human typing, so a turn that
@@ -795,6 +799,20 @@ def engine_says_running(binding) -> bool:
         return bool(binding.agent_status_stale)
     ts = binding.last_interacted_at
     return bool(ts and (timezone.now() - ts) <= RUNNING_WINDOW)
+
+
+_CONVERSATION_ROLES = (Message.USER, Message.ASSISTANT, Message.TOOL_USE, Message.TOOL_RESULT)
+
+
+def ended_in_api_error(session_id) -> bool:
+    """Whether the last thing `session_id`'s conversation said is Claude Code's API error
+    (`content.api_error`, flagged by the runner): the turn is over, whatever a hook-driven
+    flag still claims. A prompt sent after it is a newer row, so new work reads as running."""
+    if session_id is None:
+        return False
+    last = (Message.objects.filter(session_id=session_id, role__in=_CONVERSATION_ROLES)
+            .order_by("-turn_index").values_list("content", flat=True).first())
+    return isinstance(last, dict) and bool(last.get("api_error"))
 
 
 #: The roles a transcript row may have — the contract's (`canopy_transcript.contract`),

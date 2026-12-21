@@ -25,6 +25,7 @@ from apps.harness import clis
 from apps.harness import runner_requirements as rr
 from apps.workspaces import services as wsvc
 
+from . import isolation, turn_snapshot
 from .claim_reach import (  # noqa: F401  (the diagnostics live in claim_reach; callers still say `claim.X`)
     LIVE,
     OFFLINE,
@@ -42,7 +43,6 @@ from .claim_reach import (  # noqa: F401  (the diagnostics live in claim_reach; 
     turn_workspace_slug,
     unclaimable_queued_turns,
 )
-from . import isolation, turn_snapshot
 from .ledger import append_events
 from .models import (
     FleetHold,
@@ -55,11 +55,11 @@ from .models import (
 )
 from .routing import (
     MIDTURN_FAILED,
+    agent_held_session_ids,
     agent_tenant_q,
     assignment_allows,
     assignment_allows_for_agent,
     busy_session_ids,
-    agent_held_session_ids,
     holds_a_job,
     is_project_session_turn,
     is_repo_turn,
@@ -72,6 +72,8 @@ from .routing import (
     ridable_sessions,
     runner_target_q,
     runner_tenant_slugs,
+    thread_affinity,
+    thread_holders,
     transfer_held_q,
     turn_serves_refusal,
     turn_workspace_q,
@@ -402,6 +404,9 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
     # among the candidates — the ranking a project dispatch never had
     # (WorkspaceRunnerOrder).
     orders = _orders_for(candidates)
+    # The box each thread-continuing agent turn's conversation already lives on
+    # (`thread_affinity`): one query for all of them.
+    holders = thread_holders(candidates)
     admins: dict = {}
     now = timezone.now()
     my_flags = rr.in_force(runner)
@@ -490,7 +495,16 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                 skips[turn.pk] = f"its routing ({turn.routing}) does not allow a {runner.kind} runner"
                 continue
             if turn.agent_id:
-                if not assignment_allows(runner, turn, defaults, priorities, now):
+                # A turn that continues a thread goes back to the box holding its
+                # conversation, ahead of the rank (an email reply follows its session).
+                holder = holders.get(turn.pk)
+                affinity = thread_affinity(runner, turn, holder, defaults, priorities, now)
+                if affinity is False:
+                    skips[turn.pk] = (f"its thread's conversation is on {holder.name}, which is "
+                                      f"available to continue it")
+                    continue
+                turn._thread_held_here = affinity is True
+                if affinity is None and not assignment_allows(runner, turn, defaults, priorities, now):
                     skips[turn.pk] = (f"this box is not in {turn.agent.slug}'s runner order for "
                                       f"{turn.origin} turns, or a better-ranked runner is still available")
                     continue
@@ -681,6 +695,8 @@ def _routing_basis(turn: Turn, runner: Runner, priorities: dict) -> dict:
     if turn.pinned_runner_id == runner.id:
         return {"actor": "", "rule": "pin"}
     actor = actor_of(turn)
+    if getattr(turn, "_thread_held_here", False):
+        return {"actor": actor, "rule": "thread"}
     if turn.agent_id and actor and priorities.get((turn.agent_id, turn.origin, actor)):
         rule = "actor"
     elif turn.agent_id and priorities.get((turn.agent_id, turn.origin, "")):

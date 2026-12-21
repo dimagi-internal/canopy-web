@@ -435,6 +435,76 @@ def assignment_allows_for_agent(runner: Runner, agent_id, turn: Turn,
     return not any(r.is_available and not _yields_to(r, runner) for rank, r in rows if rank < mine)
 
 
+def in_agent_order(runner: Runner, agent_id, turn: Turn, defaults: dict, priorities: dict) -> bool:
+    """Whether `runner` is in the agent's list for this turn's source at all, at any rank:
+    `assignment_allows_for_agent` without the cascade. A strict source rule still keeps
+    every other box out."""
+    rows = assignment_rows_for(
+        agent_id, turn.origin, actors.actor_of(turn), defaults, priorities,
+        requires=rr.requirements_of(turn), serves=routed_agent(turn, agent_id),
+    )
+    return any(r.id == runner.id for _rank, r in rows)
+
+
+def thread_key_of(turn: Turn) -> str:
+    """The conversation an agent turn continues: the key its runner resolves a session by
+    (`origin_ref.thread_key`, else an email's Gmail `thread_id`), or "". A chat turn has
+    none here: its own session's binding already routes it."""
+    if not turn.agent_id or turn.chat_session_id:
+        return ""
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    key = ref.get("thread_key") or ref.get("thread_id")
+    return key if isinstance(key, str) else ""
+
+
+def thread_holders(candidates) -> dict:
+    """{turn pk: Runner} — for each agent turn that continues a thread, the runner whose
+    session already holds that thread (`RunnerBinding.thread_key`, the lookup
+    `session_sync.resolve_session` makes). One query for all candidates.
+
+    The thread's conversation lives on that box. Another box taking the turn starts a
+    fresh session without it and re-points the binding (`resolve_session` reuses only on
+    the same runner), so the conversation splits across machines."""
+    keyed = {t.pk: (t.agent_id, k) for t in candidates if (k := thread_key_of(t))}
+    if not keyed:
+        return {}
+    rows = (RunnerBinding.objects.filter(
+        thread_key__in={k for _a, k in keyed.values()},
+        session__agent_id__in={a for a, _k in keyed.values()}, runner__isnull=False)
+        .exclude(session_key="").select_related("runner").order_by("-updated_at")
+        .values_list("session__agent_id", "thread_key", "runner"))
+    holder_ids: dict = {}
+    for agent_id, key, runner_id in rows:
+        holder_ids.setdefault((agent_id, key), runner_id)
+    found = Runner.objects.in_bulk(set(holder_ids.values())) if holder_ids else {}
+    return {pk: found[rid] for pk, ak in keyed.items()
+            if (rid := holder_ids.get(ak)) is not None and rid in found}
+
+
+def thread_affinity(runner: Runner, turn: Turn, holder, defaults: dict, priorities: dict,
+                    now) -> bool | None:
+    """How the thread's holder (`thread_holders`) decides this claim:
+
+    * True: this box holds the thread and is in the agent's list for the turn's source,
+      so it takes the turn whatever its rank (the conversation is here).
+    * False: another box holds it, is available, is in the list, and the turn is inside
+      the cascade's grace, so this box leaves it to the holder.
+    * None: nothing to decide; the ordinary cascade (`assignment_allows`) does.
+
+    The grace bounds it as it bounds the cascade: a holder that is up but never claims
+    does not stall the thread."""
+    if holder is None:
+        return None
+    if holder.id == runner.id:
+        return True if in_agent_order(runner, turn.agent_id, turn, defaults, priorities) else None
+    past_grace = (now - turn.created_at) >= dt.timedelta(seconds=CASCADE_GRACE_SECONDS)
+    if not holder.is_available or past_grace:
+        return None
+    if not in_agent_order(holder, turn.agent_id, turn, defaults, priorities):
+        return None
+    return False
+
+
 def _yields_to(better, runner: Runner) -> bool:
     """A better-ranked fleet member behind the deployed code does not block a CURRENT member
     of its own tree and owner: it leaves routed work to it (`fleets.yields_to_current`), so
