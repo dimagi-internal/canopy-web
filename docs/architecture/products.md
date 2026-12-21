@@ -52,7 +52,7 @@ own `GET /api/analytics/area-usage` returns: counts per area and `unmapped.reque
 it does not name, so a report carrying an identifying field is refused whole; an unknown metric, a value that is not
 a non-negative int or an error class that is not a class name is refused (`usage.check_report`). `unmapped`'s
 prefixes are checked and never stored. Posting a week again replaces it (`usage.store`). An area canopy holds no live
-area for is returned as `unknown`, not stored. Ada's weekly pull posts each product's last complete week.
+area for is returned as `unknown`, not stored. Each product sends its own last complete week through the product API (below).
 
 Canopy's own numbers are counted inside canopy-web (`canopy_usage.count_week`) from the analytics fact log, across
 every workspace (a product's analytics are product-wide; counts only): MCP calls to the area's `mcp_tools` (requests;
@@ -70,6 +70,41 @@ pattern that is one of the SPA's pages (`page_routes.PAGES`, a copy of `frontend
 holds equal) and a workspace the person is in, and records a `page.view` fact (`activity.PAGE_VIEW`): the person as
 its actor, the pattern and the count. Never the URL, an id or a query. Only a browser session posts it, and it is not
 an MCP tool.
+
+## The product API: one in/out contract for every product
+
+A product talks to canopy as itself, with its own key (`ProductKey`, prefix `cprk_`), never with a person's or an
+agent's login. The key is the first-class link between a product and canopy: it belongs to one `Product`, which
+belongs to one workspace, so what it may do follows from that and nothing else.
+
+| | Route (`apps/products/product_api.py`) | What |
+|---|---|---|
+| in | `POST /api/product/v1/area-usage` | one week of its area numbers, checked as `post_area_usage` checks them |
+| in | `POST /api/product/v1/manifest` | its `.canopy/product-areas.yaml`, imported as proposals (`via=product:*`) |
+| out | `GET /api/product/v1/areas` | its areas as canopy holds them, and whether a change waits on its owners |
+| out | `GET /api/product/v1/area-usage` | its numbers as canopy holds them |
+
+* **What a key reaches.** `/api/product/v1/` only, for its own product: the bearer middleware refuses it anywhere else
+  (`apps/tokens/middleware.py`), it is no canopy user (`kinds.PRODUCT_KEY`), it is never an MCP tool, and a report or
+  manifest naming another product is refused. It can confirm, retire or change nothing confirmed: only the owning
+  workspace's owners and admins decide (`decide_product_area`).
+* **Who makes keys.** The owning workspace's owners and admins (`mint_product_key`, `list_product_keys`,
+  `revoke_product_key`), from a browser session or a personal access token. The value is returned once and goes
+  straight into the product's own secrets; only its hash is kept. Minting is not an MCP tool, so a key never passes
+  through a model's transcript.
+* **The product's side.** It sends its week after the week closes (and its manifest when it changes), from its own
+  scheduler, with the key from its own secrets. Each product keeps its own staff-only endpoint for people who read it
+  directly; canopy never needs to call into a product to learn its numbers.
+* **Growing the contract.** A new metric, a new kind of report or a new thing a product may read back is added here
+  once, for every product: closed vocabularies (`vocabulary.METRICS`), strict schemas, counts only.
+
+### Going deeper is a separate, time-boxed grant
+
+The product API is the standing, narrow channel: enough to see which areas are used, by how many, how often they fail.
+When an agent works one specific suggestion and needs more (a product's logs, its data, its admin tools), it asks for
+that access for that piece of work through the paths that already govern it (its own product credentials under the
+product's rules, or `canopy act-as` with the person's passkey), and the grant ends with the work. Nothing about the
+deeper look widens the product key or what canopy holds.
 
 ## Pulse
 

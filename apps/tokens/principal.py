@@ -12,6 +12,7 @@ The kinds, tried in this order:
 
 * ``runner-key`` — a runner's own `RunnerAccessToken` (by its prefix).
 * ``hcp-oauth`` — an HCP service access token (by its prefix); no canopy user.
+* ``product-key`` — a product's own `ProductKey` (by its prefix); no canopy user.
 * ``pat`` — a `PersonalToken`, hand-minted or an OAuth access token; a use is
   stamped (`last_used_at`, `last_used_client`) when the entry point names its client.
 * ``contact`` — a `ContactToken`; no canopy user, ever.
@@ -30,9 +31,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .kinds import CONTACT, DELEGATED, HCP_OAUTH, OAUTH, PAT, RUNNER_KEY
+from .kinds import CONTACT, DELEGATED, HCP_OAUTH, OAUTH, PAT, PRODUCT_KEY, RUNNER_KEY
 
-ALL_KINDS = frozenset({RUNNER_KEY, HCP_OAUTH, PAT, CONTACT, DELEGATED})
+ALL_KINDS = frozenset({RUNNER_KEY, HCP_OAUTH, PRODUCT_KEY, PAT, CONTACT, DELEGATED})
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,17 @@ def resolve_bearer(raw: str, *, accept=ALL_KINDS, client: str | None = None) -> 
             return None
         return Principal(HCP_OAUTH, tok, auth_method=HCP_OAUTH,
                          credential=credential(HCP_OAUTH, tok.pk, tok.client.name))
+
+    from apps.products.models import ProductKey
+
+    if raw.startswith(ProductKey.PREFIX):
+        if PRODUCT_KEY not in accept:
+            return None
+        pkey = ProductKey.lookup(raw)
+        if pkey is None:
+            return None
+        return Principal(PRODUCT_KEY, pkey, auth_method=PRODUCT_KEY,
+                         credential=credential(PRODUCT_KEY, pkey.pk, pkey.product.slug))
 
     from .models import ContactToken, DelegatedToken, PersonalToken, note_used
 

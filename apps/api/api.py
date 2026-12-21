@@ -497,6 +497,7 @@ from apps.storyboards.api import router as storyboards_router  # noqa: E402
 from apps.system.api import router as system_router  # noqa: E402
 from apps.pulse.api import system_router as pulse_system_router  # noqa: E402
 from apps.products.api import router as products_router  # noqa: E402
+from apps.products.product_api import router as product_api_router  # noqa: E402
 from apps.pulse.api import workspace_router as pulse_workspace_router  # noqa: E402
 from apps.threads.api import router as threads_router  # noqa: E402
 from apps.timeline.api import router as timeline_router  # noqa: E402
@@ -716,6 +717,7 @@ api.add_router("", brain_graph_router)  # /api/workspaces/{slug}/graph: how work
 api.add_router("", brain_state_router)  # /api/brain/state: the brain as it stands, for the /brain page
 api.add_router("", brain_levels_router)  # /api/brain/levels: how Brain is doing at each level, for its managers
 api.add_router("", products_router)  # /api/products/*: products, their areas and area usage; /api/me/page-views
+api.add_router("/product", product_api_router)  # /api/product/v1/*: a product's own API, with its ProductKey only
 api.add_router("", brain_knowledge_router)  # /api/brain/knowledge/*: what canopy knows, fact by fact, as you may see it
 api.add_router("", brain_manage_router)  # /api/brain/learning-reads, /learners/…: a workspace manages its learning
 api.add_router("", brain_router)  # /api/me/learning/: a person's consent to canopy learning

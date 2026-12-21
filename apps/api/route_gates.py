@@ -171,7 +171,7 @@ VOCABULARY: frozenset[str] = frozenset({
     "runner", "runner-admin", "runner-holds-agent", "license",
     "contact", "signed-link", "host", "beta-reviewer", "superuser", "fleet-holder",
     "hcp-grant", "device-proof", "owner-token-and-key", "invited-role", "paired-key", "page-viewer",
-    "secret-request", "caller-token", "host-grant", "sign-off-approver",
+    "secret-request", "caller-token", "host-grant", "sign-off-approver", "product-key",
 })
 
 

@@ -137,7 +137,7 @@ class AreaUsageAreaIn(StrictModel):
 
 
 class UnmappedPrefixIn(StrictModel):
-    prefix: str = Field(max_length=200, pattern=r"^/[A-Za-z0-9_./:\-]*$")
+    prefix: str = Field(max_length=200, pattern=r"^/[A-Za-z0-9_./:{}*\-]*$")
     requests: int = Field(ge=0, le=v.MAX_VALUE)
 
 
@@ -198,3 +198,41 @@ class PageViewsIn(StrictModel):
 
 class PageViewsOut(StrictModel):
     recorded: int
+
+
+# ---- the product's own API (`/api/product/v1/`, a ProductKey) and its keys -------------------------------------
+
+class ProductKeyIn(StrictModel):
+    label: str = Field("", max_length=100, description="Where the key lives (`labs prod secrets`): no secret here.")
+
+
+class ProductKeyOut(StrictModel):
+    id: int
+    product: str
+    label: str
+    created_by: str
+    created_at: dt.datetime
+    last_used_at: dt.datetime | None
+    revoked_at: dt.datetime | None
+
+
+class ProductKeyMintedOut(ProductKeyOut):
+    # Shown once, never again: store it in the product's own secrets.
+    key: str
+
+
+class ProductSelfAreaOut(StrictModel):
+    key: str
+    name: str
+    description: str
+    status: Literal["proposed", "confirmed", "retired"]
+    matchers: Matchers
+    # A change proposed and not yet decided by the product's owners.
+    pending: bool
+
+
+class ProductSelfOut(StrictModel):
+    product: str
+    name: str
+    workspace: str
+    areas: list[ProductSelfAreaOut]

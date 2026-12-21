@@ -84,6 +84,7 @@ EXCLUDED_PREFIXES: dict[str, str] = {
     "/api/embed/": _HOST,
     "/api/a2a/": "A2A discovery, served to other agents over A2A itself",
     "/api/share/": _ANON,
+    "/api/product/": "a product's own API: its ProductKey only, never a person's or an agent's login",
 }
 
 #: operationId → why it is not a tool.
@@ -92,6 +93,8 @@ EXCLUDED: dict[str, str] = {
     "get_agent_definition_archive": "a stored agent's revision as a gzip'd tar, for a runner or `canopy agent "
                                     "materialize`; a tool reads one file with get_agent_definition_file",
     "health": "health check",
+    "mint_product_key": "returns a secret once, to go straight into the product's own secrets; a tool result "
+                        "would put it in a model's transcript (REST with a session or PAT instead)",
     "request_connection_call": "a screen's call, on a person's session; a token is refused, and an agent "
                                "uses its own connection in its turn",
     "open_connection_operation": "a lease for a screen's write, on a person's session; a token is refused",
