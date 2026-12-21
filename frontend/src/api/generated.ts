@@ -41150,6 +41150,11 @@ export interface components {
              * Format: date-time
              */
             readonly stored_at: string;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
         };
         /**
          * AgentVaultMintStoreIn
