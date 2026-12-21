@@ -21,9 +21,16 @@ export type CloseIntent =
   | { kind: 'ready'; confirm: boolean }
   | { kind: 'blocked'; why: string }
 
+const REACHABLE_WHEN_NOT_ONLINE = new Set(['paused', 'degraded'])
+
 export function closeIntent(s: CloseSubject): CloseIntent {
   if (s.status !== 'active') return { kind: 'blocked', why: 'Already closed' }
-  if (s.runner_online === false) {
+  // Mirrors the server's gate (`Runner.is_reachable` in `close_session`), not
+  // `runner_online`: a close FINISHES work, and a paused or degraded daemon keeps
+  // its poll loop and drains closes. A box paused at its Claude usage cap must
+  // still let its sessions be deleted. Only a box that is gone (stale, offline,
+  // retired) blocks.
+  if (s.runner_online === false && !REACHABLE_WHEN_NOT_ONLINE.has(s.runner_status ?? '')) {
     const box = s.runner_name ?? 'its runner'
     const why = s.runner_status ?? 'offline'
     return { kind: 'blocked', why: `Can't close — ${box} is ${why}` }

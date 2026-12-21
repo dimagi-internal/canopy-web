@@ -25,11 +25,20 @@ describe('closeIntent', () => {
     expect(closeIntent({ ...base, running: true })).toEqual({ kind: 'ready', confirm: true })
   })
 
-  it('blocks when the bound runner cannot act, naming the box and why', () => {
-    const intent = closeIntent({ ...base, runner_online: false, runner_status: 'paused' })
+  it('blocks when the bound runner is gone, naming the box and why', () => {
+    const intent = closeIntent({ ...base, runner_online: false, runner_status: 'stale' })
     expect(intent.kind).toBe('blocked')
     expect(intent.kind === 'blocked' && intent.why).toContain("jj-mbp")
-    expect(intent.kind === 'blocked' && intent.why).toContain("paused")
+    expect(intent.kind === 'blocked' && intent.why).toContain("stale")
+  })
+
+  it('lets a session on a paused or degraded runner close, as the server does', () => {
+    // A box paused at its Claude usage cap still polls and drains closes
+    // (`Runner.is_reachable`); the button must not refuse what the API accepts.
+    for (const runner_status of ['paused', 'degraded'] as const) {
+      expect(closeIntent({ ...base, runner_online: false, runner_status }))
+        .toEqual({ kind: 'ready', confirm: false })
+    }
   })
 
   it('blocks an already-closed session', () => {
