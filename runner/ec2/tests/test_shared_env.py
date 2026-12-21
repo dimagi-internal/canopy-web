@@ -579,3 +579,14 @@ def test_a_turn_user_sees_every_plugin_marketplace_but_no_other_agents_clone(tb,
     assert not any("SECRET-ish" in str(p) for p in (tmp_path / "turns").rglob("*"))
     # Read as the runner, never as root.
     assert all(user == os.getuid() for _argv, user in calls)
+
+
+def test_a_farm_made_by_other_code_is_not_served_while_the_new_one_is_made(tb, tmp_path):
+    """The last farm is served while a changed one is made, but only one that shares what this code
+    shares: a farm from before marketplaces were shared would leave a turn with no canopy plugin."""
+    home = _runner_home(tmp_path)
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+    old = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
+    (home / ".claude/plugins/marketplaces/canopy/.claude-plugin").mkdir(parents=True)   # newly shared
+    binds = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
+    assert binds != old and str(home / ".claude/plugins/marketplaces") in [d for _s, d in binds]

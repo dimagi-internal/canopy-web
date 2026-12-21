@@ -318,6 +318,10 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
             _prune_farms(share, keep=farm.name, now=now)
             return _farm_binds(farm, home)
         ready = _newest_farm(share)
+        if ready is not None and _farm_layout(ready) != set(rels):
+            # Made by other code (a folder shared or a file rewritten since): serving it would leave
+            # out what this code shares, e.g. every plugin marketplace. Make the new one first.
+            ready = None
         if ready is None:
             return _farm_binds(farm, home) if _make_farm(farm, home, rels, uid, gid, run, runner_id) else []
         threading.Thread(target=_make_farm, args=(farm, home, rels, uid, gid, run, runner_id),
@@ -432,6 +436,14 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
         shutil.rmtree(tmp, ignore_errors=True)
         with _FARMING_LOCK:
             _FARMING.discard(str(farm))
+
+
+def _farm_layout(farm: pathlib.Path) -> set:
+    """What of the runner's home a farm copies (its folders' own additions, "g:", aside)."""
+    try:
+        return {r for r in (farm / ".done").read_text().splitlines() if r and not r.startswith("g:")}
+    except OSError:
+        return set()
 
 
 def _farm_binds(farm: pathlib.Path, home: pathlib.Path) -> list[tuple[str, str]]:
