@@ -111,7 +111,7 @@ describe("sessionDisplay — the server's whose-move verdict", () => {
     const delayed = { kind: 'failed', why: 'last turn failed', handled_by: 'Ada', investigation_id: 7 }
     const d = at({ move: 'working', delayed })
     expect(d).toMatchObject({ tone: 'running', label: 'working', move: 'working', delayed })
-    expect(delayedWords(delayed)).toBe('delayed: last turn failed — Ada is on it')
+    expect(delayedWords(delayed)).toBe('delayed: last turn failed — with Ada')
     expect(delayedWords({ ...delayed, handled_by: 'canopy' })).toBe('delayed: last turn failed — nobody is on it yet')
     expect(investigationPath('connect', delayed)).toBe('/w/connect/investigations/7')
     expect(investigationPath('connect', { ...delayed, investigation_id: null })).toBeNull()

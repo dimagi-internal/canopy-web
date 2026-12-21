@@ -25,12 +25,13 @@ module is the brakes. Each one, and the incident class it stops:
   `debugger_failed` and nothing is enqueued. They are reported, once, in the
   next debug turn the caps allow (below). Without this, a debugger that cannot
   start — the very fault it would be sent to fix — would retrigger itself.
-* A FIX THAT DID NOT HOLD IS NEVER RE-DEBUGGED: it goes to a PERSON, with no
-  turn. A fingerprint gets one debug turn; once it is resolved, a recurrence is
-  judged against the failing runner (below) and either only counts or is handed
-  to the debugger's owner. (An "escalation" debug turn would have only one verb, resolve; resolving
-  clears the alert, so the next repeat would be "recurred after resolve" again,
-  looping.)
+* A FIX THAT DID NOT HOLD IS RE-DEBUGGED ONCE, then goes to a PERSON. A recurrence
+  after a resolve is judged against the failing runner (below): it only counts, or it is
+  the debugger's own fix failing. The same words can also be a new cause, and a person
+  told only "the fix did not hold" has nothing to act on, so the debugger looks again,
+  with its last resolution in the prompt. `MAX_DEBUG_TURNS` per investigation ends the
+  resolve/recur loop: after that, or when the resolve was a person's or needed one, it is
+  handed to the debugger's owner with no turn.
 
 ONE LIFECYCLE: the error causes an alert that triggers an auto-debug session,
 and a successful resolution closes the alert; a clean alert -> fix -> resolved
@@ -50,8 +51,8 @@ canopy-web, silent. Then exactly one of:
   ask and stays open, and THAT is the one notification. The debugger cannot
   resolve it; a person does (or the fix going live, above).
 * A recurrence on a runner that RUNS the fix (or where canopy cannot tell, or
-  with no fix commit named) is the fix not holding: the same alert reopens,
-  assigned to the debugger's owner.
+  with no fix commit named) is the fix not holding: the same alert reopens, the
+  debugger's again the first time, then assigned to its owner.
 * FLEET-WIDE CAPS. At most CANOPY_AUTO_DEBUG_MAX_PER_HOUR / _PER_DAY debug turns
   over rolling windows, counted from the turns themselves. Over the cap a
   failure starts nothing: its investigation is `held` and a warn event is
@@ -117,6 +118,9 @@ NOTE_MAX_CHARS = 6000
 #: Never two debug turns for one fingerprint inside this — not by its own
 #: trigger, not by riding along in another's.
 REPEAT_WINDOW = dt.timedelta(minutes=30)
+#: Debug turns one investigation may start: the first look, and one more when the
+#: debugger's own fix did not hold. After that a recurrence goes to a person.
+MAX_DEBUG_TURNS = 2
 ASK_MAX = 300
 #: What a person's "Mark resolved" on the alert records when nothing was fixed. It
 #: carries the open hand-off ask after it (`resolve_from_alert`), so a recurrence can
@@ -337,9 +341,7 @@ def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") ->
     if created:
         wants_turn = True
     elif inv.status in (FailureInvestigation.RESOLVED, FailureInvestigation.PENDING_DEPLOY):
-        # It came back after a fix: never another debug turn (see the docstring).
-        wants_turn = False
-        _recurred_after_fix(inv, failing_runner, debugger, agent_slug)
+        wants_turn = _recurred_after_fix(inv, failing_runner, debugger, agent_slug)
     elif inv.status == FailureInvestigation.HELD:
         # Still wants the turn the cap denied it; this new failure is a chance.
         wants_turn = True
@@ -359,9 +361,17 @@ def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") ->
     return inv
 
 
-def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> None:
+def _debugger_may_retry(inv) -> bool:
+    """Is this the debugger's own fix not holding, with a debug turn left to spend on it?
+    A resolve by a person, or one that rested on something a person did (`It needed: …`),
+    goes back to a person."""
+    return (inv.triggers < MAX_DEBUG_TURNS and _is_debugger(inv.resolved_by)
+            and "it needed:" not in (inv.resolution_note or "").lower())
+
+
+def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> bool:
     """A resolved (or fix-pending) failure happened again on `runner`. Decide by
-    whether that runner runs the recorded fix. Never starts a turn."""
+    whether that runner runs the recorded fix. True when the debugger should look again."""
     inv.recurred_after_resolve = True
     has = runner_has_fix(runner, inv)
     name = runner.name if runner is not None else "a runner canopy does not know"
@@ -369,7 +379,9 @@ def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> None:
         # The fix is merged, not live there: this is the old code failing as
         # it always did. Count it, keep it quiet, keep waiting for the deploy.
         inv.status = FailureInvestigation.PENDING_DEPLOY
-        return
+        return False
+    if _debugger_may_retry(inv):
+        return True
     sha = inv.fix_commit[:10]
     if has:
         ask = f"It came back on {name}, which runs the fix {sha}: the fix did not hold."
@@ -379,6 +391,7 @@ def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> None:
     else:
         ask = _came_back_ask(inv, agent_slug, name)
     _with_person(inv, debugger.owner if debugger is not None else None, ask)
+    return False
 
 
 def _came_back_ask(inv, agent_slug: str, runner_name: str) -> str:
@@ -910,6 +923,13 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
         "The failing runner, as canopy saw it when the failure was recorded:",
         *_snapshot_lines(inv.evidence or {}),
     ]
+    if inv.recurred_after_resolve:
+        fix = " ".join(x for x in (inv.fix_commit[:10], inv.fix_pr) if x)
+        lines += ["", f"You resolved this on {_iso(inv.resolved_at)}"
+                      + (f" with {fix}" if fix else "") + ", and it happened again. Either that did not hold, "
+                      "or this is a different cause that ends in the same words: check which first. What you "
+                      "wrote then:",
+                  "<<<", (inv.resolution_note or "")[:NOTE_MAX_CHARS], ">>>"]
     evidence = _delivery_evidence(turn)
     if evidence:
         lines += ["", f"Did the message reach the session's transcript (the runner's own "
@@ -961,8 +981,10 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
         "open with them. When they say they made the fix, check it against live "
         "state and resolve it yourself, saying in `note` what you checked: do not "
         "leave them a Mark resolved click.",
-        "If it comes back after a fix, canopy does not start another debug turn: it "
-        "only counts on a runner without the fix, and hands it to a person otherwise.",
+        ("This is the last debug turn canopy starts for this investigation: if it comes back "
+         "after this, it goes to a person." if inv.triggers >= MAX_DEBUG_TURNS else
+         "If it comes back after your fix, canopy only counts it on a runner without the fix, "
+         "and otherwise starts one more debug turn; after that it goes to a person."),
     ]
     return "\n".join(lines)
 

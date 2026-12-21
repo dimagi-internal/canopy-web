@@ -46,7 +46,7 @@ from django.utils import timezone
 from apps.attention.alerts import DISMISS, Action, Inform, Raise
 from apps.canopy_sessions import faults, feed, staleness
 from apps.harness import claim_reach, sensitivity
-from apps.harness.models import FleetHold, Runner, Turn
+from apps.harness.models import FailureInvestigation, FleetHold, Runner, Turn
 from apps.harness.routing import EXECUTING
 from apps.harness.routing_orders import blocking_turn
 from apps.push.services import can_open
@@ -246,6 +246,34 @@ def _holder(turn: Turn, verdict: dict) -> tuple[str, int | None]:
     return ("" if by == feed.CANOPY else by), inv_id
 
 
+#: Events only an agent at work leaves: it had the message and had begun on it.
+_WORK_EVENTS = ("assistant", "tool_start")
+
+
+def _had_begun(turn: Turn) -> bool:
+    """Had the agent started on it when it ended? Then "it never answered" is not the whole
+    story: part of the work may be done, and sending the message again could repeat it."""
+    return turn.events.filter(kind__in=_WORK_EVENTS).exists()
+
+
+def _handled(turn: Turn, by: str, inv_id: int | None, why: str) -> tuple[str, str]:
+    """(who is on it, what that leaves the reader to do about the FAULT) when `by` holds it.
+
+    An agent holding an investigation is working it. A person holding one was only ASSIGNED
+    it by canopy, which cannot know whether they have looked: never say they are looking into
+    it, and least of all to that person."""
+    inv = (FailureInvestigation.objects.filter(pk=inv_id, status=FailureInvestigation.ESCALATED,
+                                               handler__isnull=False).only("pk", "handler").first()
+           if inv_id is not None else None)
+    if inv is None:
+        return f"{by} is looking into why it {why}.", f"Nothing, to get the problem fixed: {by} is on it."
+    if inv.handler_id == turn.initiator_user_id:
+        return ("No one is looking into it right now. Canopy could not settle it by itself, so it is assigned to you.",
+                "The investigation says what is needed. If that is not something you can do, ask an agent to take it.")
+    return (f"Canopy could not settle it by itself and passed it to {by}.",
+            f"Nothing, to get the problem fixed: it is with {by}.")
+
+
 def _investigation_url(turn: Turn, inv_id: int | None) -> str:
     if inv_id is None:
         return ""
@@ -334,7 +362,7 @@ def _waiting_item(turn: Turn, waited: dt.timedelta, verdict: dict) -> dict:
         return {**item, **down}
     todo = "Nothing: it starts by itself once a computer takes it, so there is no need to send it again."
     if by:
-        handled = f"{by} is looking into why it has not started."
+        handled = _handled(turn, by, inv_id, "has not started")[0]
     elif reach.kind == claim_reach.UNROUTED:
         agent = turn.acting_agent
         owner = _owner_name(agent.owner) if agent is not None and agent.owner_id else ""
@@ -351,8 +379,10 @@ def _waiting_item(turn: Turn, waited: dt.timedelta, verdict: dict) -> dict:
     return {**item, "why": _why_waiting(turn, reach), "handled": handled, "todo": todo}
 
 
-def _ending(turn: Turn) -> str:
+def _ending(turn: Turn, begun: bool) -> str:
     at = _when(turn.finished_at)
+    if begun and turn.status == Turn.FAILED:
+        return f"It was cut off by an error at {at}, after {{name}} had started working on it."
     runner = turn.claimed_by.name if turn.claimed_by_id else "its computer"
     return {
         Turn.FAILED: f"It failed at {at}, before {{name}} answered.",
@@ -372,14 +402,17 @@ _ENDED_TITLES = {
 
 def _ended_item(turn: Turn, verdict: dict) -> dict:
     name, what, where = _names(turn)
+    begun = _had_begun(turn)
     happened = (f"You sent {what} to {name}{' ' + where if where else ''} at {_when(turn.created_at)}. "
-                + _ending(turn).format(name=name))
+                + _ending(turn, begun).format(name=name))
     by, inv_id = _holder(turn, verdict)
     item = {"about": turn.status, "title": _ENDED_TITLES[turn.status].format(name=name, what=what),
             "happened": happened, "why": "" if sensitivity.is_sensitive(turn) else _clip(turn.result_note),
             "url": _url(turn), "investigation_id": inv_id, "investigation_url": _investigation_url(turn, inv_id),
             "theirs": False}
-    resend = "Your message did not get an answer, so if you still need one, send it again."
+    resend = (f"{name} had already started, so part of it may be done: open the session to see how far it got "
+              f"before you ask again." if begun else
+              "Your message did not get an answer, so if you still need one, send it again.")
     if verdict.get("blocking") and verdict.get("why") == feed.PROMPT_HELD:
         return {**item, "handled": "Only you can fix this: there was unsent text in that session's prompt box, "
                                    "and your message was held behind it.",
@@ -389,14 +422,14 @@ def _ended_item(turn: Turn, verdict: dict) -> dict:
     tried = "Canopy already tried it again once by itself, and that try did not finish either. " if retried else ""
     lost_mine = turn.status == Turn.LOST and _personal(turn.claimed_by, turn.initiator_user)
     if lost_mine:
-        return {**item, "handled": tried + (f"{by} is looking into why it stopped." if by else
+        return {**item, "handled": tried + (_handled(turn, by, inv_id, "stopped")[0] if by else
                                             f"It was running on your computer {turn.claimed_by.name}."),
                 "todo": f"Check that {turn.claimed_by.name} is on and Canopy is running on it. {resend}",
                 "theirs": not by}
     if by:
         verb = "failed" if turn.status == Turn.FAILED else "stopped"
-        return {**item, "handled": f"{tried}{by} is looking into why it {verb}.",
-                "todo": f"Nothing, to get the problem fixed: {by} is on it. {resend}"}
+        handled, todo = _handled(turn, by, inv_id, verb)
+        return {**item, "handled": tried + handled, "todo": f"{todo} {resend}"}
     return {**item, "handled": f"{tried}No one is looking into it yet.", "todo": resend}
 
 
