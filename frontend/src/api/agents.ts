@@ -470,6 +470,16 @@ export async function setAgentSlackEnabled(slug: string, enabled: boolean): Prom
 }
 
 
+/** Offer the agent when someone starts a new chat or session (true), or keep it out
+ *  of those pickers (a specialist reached another way). Its admins only. */
+export async function setAgentGeneralPurpose(slug: string, generalPurpose: boolean): Promise<boolean> {
+  const res = await apiV2.PATCH('/api/agents/{slug}/general-purpose', {
+    params: { path: { slug } },
+    body: { general_purpose: generalPurpose },
+  })
+  return unwrap(res, 'setAgentGeneralPurpose').general_purpose
+}
+
 // Wholesale replace of an agent's ordered runner list — index = rank. Each
 // row carries its own `enabled`: false keeps the row (rank preserved) but it
 // never routes — the toggle that replaced the old remove-chip affordance.

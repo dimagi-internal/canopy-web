@@ -28,6 +28,7 @@ import {
 } from './runnerEligibility'
 import { scopedPath } from '../../lib/scopedLinks'
 import { cliLabel } from '../../lib/clis'
+import { offeredForNewSessions } from '../../lib/newSessionAgents'
 import { CREATE_BUTTON, CreatePlus } from '@/components/CreateButton'
 import { useOperatorCheck } from '@/workspace/useOperatorCheck'
 
@@ -85,7 +86,9 @@ export function NewChatMenu({
   const navigate = useNavigate()
   const [ownRunners, setOwnRunners] = useState<RunnerOut[] | null>(null)
   const [ownAgents, setOwnAgents] = useState<AgentOut[]>([])
-  const agents = agentsProp ?? ownAgents
+  // Only general-purpose agents are offered for a new session; a specialist (an
+  // advisor reached by email) is still reachable through `target`, e.g. its own page.
+  const agents = useMemo(() => offeredForNewSessions(agentsProp ?? ownAgents), [agentsProp, ownAgents])
   const fleetRunners = runnersProp ?? ownRunners
   const projects = useMemo(() => repoChoices(fleetRunners ?? []), [fleetRunners])
   const [creating, setCreating] = useState(false)

@@ -199,7 +199,7 @@ def test_configuration_routes_are_on_mcp(db):
     """The point of the surface: configuring agents and workspaces."""
     tools = _tools()
     for name in ("upsert_agent", "replace_agent_runners",
-                 "replace_agent_runner_rules", "set_turn_mode", "set_slack_enabled",
+                 "replace_agent_runner_rules", "set_turn_mode", "set_slack_enabled", "set_general_purpose",
                  "register_host_site", "set_push_config",
                  "set_history", "pause_runner", "update_runner_credential"):
         assert name in tools, name

@@ -246,6 +246,13 @@ class SlackEnabledIn(StrictModel):
     slack_enabled: bool
 
 
+class GeneralPurposeIn(StrictModel):
+    """Whether an agent is offered when someone starts a new chat or session. Its
+    own endpoint, like SlackEnabledIn: the agent-repo upsert must not set it."""
+
+    general_purpose: bool
+
+
 class TestVaultKeyIn(StrictModel):
     """Turn an agent login's TEST vault key on or off, as an admin of the agent. Its own
     endpoint, never on the agent-repo upsert. The agent's own login turns its own on or
@@ -607,6 +614,10 @@ class AgentOut(StrictModel):
     # operational state rather than repo config, so the self-publish upsert
     # cannot turn it on.
     slack_enabled: bool = False
+    #: Offered when a person starts a new chat or session. False for a specialist
+    #: people reach another way (email, a team address, a link); such an agent is
+    #: left out of the new-session pickers only, never the lists.
+    general_purpose: bool = True
     #: `stored` when canopy keeps the definition (no git repo), else `repo`.
     source: Literal["repo", "stored"] = "repo"
     # The PLUGIN this instance runs, named exactly as the caller's
