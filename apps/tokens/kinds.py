@@ -18,9 +18,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SESSION, PAT, OAUTH, CALLER_TOKEN, DELEGATED, CONTACT, RUNNER_KEY, HCP_OAUTH, ACT_AS = (
+SESSION, PAT, OAUTH, CALLER_TOKEN, DELEGATED, CONTACT, RUNNER_KEY, HCP_OAUTH, ACT_AS, PRODUCT_KEY = (
     "session", "pat", "oauth", "caller_token", "delegated", "contact", "runner-key", "hcp-oauth",
-    "act_as")
+    "act_as", "product-key")
 
 
 @dataclass(frozen=True)
@@ -75,6 +75,9 @@ KINDS: dict[str, Kind] = {k.name: k for k in (
          signs_in_a_user=True),
     Kind(HCP_OAUTH, "an HCP service access token: an app canopy does not operate, under one person's grant",
          "`/api/hcp/v1/` only, within that grant", signs_in_a_user=False),
+    Kind(PRODUCT_KEY, "a product's own key (`cprk_`): the product speaking for itself, no person",
+         "`/api/product/v1/` only, for its own product (`apps/products/product_api.py`)",
+         signs_in_a_user=False),
 )}
 
 

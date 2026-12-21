@@ -24382,6 +24382,54 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/products/{slug}/keys": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A product's keys for the product API (never their values)
+         * @description The keys the product uses to report to canopy (`/api/product/v1/`): when each was made, last used, revoked.
+         *     Owners and admins of the product's workspace only.
+         */
+        readonly get: operations["list_product_keys"];
+        readonly put?: never;
+        /**
+         * Make a key for the product to report to canopy with
+         * @description A new key for the product's own API (`/api/product/v1/`): it reports the product's weekly area usage, proposes
+         *     its manifest and reads its own areas and numbers back, and nothing else. The value is returned ONCE: put it straight
+         *     into the product's own secrets. Owners and admins of the product's workspace only, from a credential that may mint
+         *     one (a browser session or a personal access token).
+         */
+        readonly post: operations["mint_product_key"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/products/{slug}/keys/{key_id}/revoke": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Revoke one of a product's keys
+         * @description The key stops working at once. Owners and admins of the product's workspace only.
+         */
+        readonly post: operations["revoke_product_key"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/me/page-views": {
         readonly parameters: {
             readonly query?: never;
@@ -24399,6 +24447,74 @@ export interface paths {
          *     what canopy's own product areas count their views from.
          */
         readonly post: operations["record_page_views"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/product/v1/area-usage": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * This product's area numbers as canopy holds them
+         * @description The last `weeks` (1-26) weeks of the key's product's numbers, as its owners see them in Pulse.
+         */
+        readonly get: operations["product_get_area_usage"];
+        readonly put?: never;
+        /**
+         * Report one week of this product's area usage (counts only)
+         * @description The contract's weekly report for the key's own product: counts per area from the closed metrics, and
+         *     `unmapped.requests`. Anything identifying is refused whole. Posting a week again replaces it.
+         */
+        readonly post: operations["product_post_area_usage"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/product/v1/manifest": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Propose this product's areas from its manifest
+         * @description The product's `.canopy/product-areas.yaml`. canopy proposes the difference (new, changed, gone); nothing
+         *     confirmed changes until an owner or admin of the product's workspace decides each. Send it when it changes (the
+         *     same manifest twice proposes nothing new).
+         */
+        readonly post: operations["product_post_manifest"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/product/v1/areas": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * This product's areas as canopy holds them
+         * @description Every area canopy holds for the key's product, with its status and whether a change waits on its owners: what
+         *     the product's analytics should map requests to.
+         */
+        readonly get: operations["product_get_areas"];
+        readonly put?: never;
+        readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -67811,6 +67927,57 @@ export interface components {
             /** Requests */
             readonly requests: number;
         };
+        /** ProductKeyOut */
+        readonly ProductKeyOut: {
+            /** Id */
+            readonly id: number;
+            /** Product */
+            readonly product: string;
+            /** Label */
+            readonly label: string;
+            /** Created By */
+            readonly created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Last Used At */
+            readonly last_used_at: string | null;
+            /** Revoked At */
+            readonly revoked_at: string | null;
+        };
+        /** ProductKeyMintedOut */
+        readonly ProductKeyMintedOut: {
+            /** Id */
+            readonly id: number;
+            /** Product */
+            readonly product: string;
+            /** Label */
+            readonly label: string;
+            /** Created By */
+            readonly created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Last Used At */
+            readonly last_used_at: string | null;
+            /** Revoked At */
+            readonly revoked_at: string | null;
+            /** Key */
+            readonly key: string;
+        };
+        /** ProductKeyIn */
+        readonly ProductKeyIn: {
+            /**
+             * Label
+             * @description Where the key lives (`labs prod secrets`): no secret here.
+             * @default
+             */
+            readonly label: string;
+        };
         /** PageViewsOut */
         readonly PageViewsOut: {
             /** Recorded */
@@ -67835,6 +68002,37 @@ export interface components {
         readonly PageViewsIn: {
             /** Views */
             readonly views: readonly components["schemas"]["PageViewIn"][];
+        };
+        /** ProductSelfAreaOut */
+        readonly ProductSelfAreaOut: {
+            /** Key */
+            readonly key: string;
+            /** Name */
+            readonly name: string;
+            /** Description */
+            readonly description: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "proposed" | "confirmed" | "retired";
+            /** Matchers */
+            readonly matchers: {
+                readonly [key: string]: readonly string[];
+            };
+            /** Pending */
+            readonly pending: boolean;
+        };
+        /** ProductSelfOut */
+        readonly ProductSelfOut: {
+            /** Product */
+            readonly product: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Areas */
+            readonly areas: readonly components["schemas"]["ProductSelfAreaOut"][];
         };
         /** KnowledgeAboutOut */
         readonly KnowledgeAboutOut: {
@@ -101704,6 +101902,131 @@ export interface operations {
             };
         };
     };
+    readonly list_product_keys: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["ProductKeyOut"][];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly mint_product_key: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProductKeyIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductKeyMintedOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly revoke_product_key: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly key_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductKeyOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly record_page_views: {
         readonly parameters: {
             readonly query?: never;
@@ -101728,6 +102051,150 @@ export interface operations {
             };
             /** @description Forbidden */
             readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly product_get_area_usage: {
+        readonly parameters: {
+            readonly query?: {
+                readonly weeks?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductUsageOut"];
+                };
+            };
+            /** @description Unauthorized */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly product_post_area_usage: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AreaUsageIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AreaUsageStoredOut"];
+                };
+            };
+            /** @description Unauthorized */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly product_post_manifest: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ManifestImportIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ManifestImportOut"];
+                };
+            };
+            /** @description Unauthorized */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly product_get_areas: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductSelfOut"];
+                };
+            };
+            /** @description Unauthorized */
+            readonly 401: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

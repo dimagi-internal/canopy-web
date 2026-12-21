@@ -14,6 +14,7 @@ from __future__ import annotations
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.http import HttpRequest
+from django.utils import timezone
 from ninja import Router, Status
 
 from apps.api.auth import session_auth
@@ -28,10 +29,11 @@ from apps.workspaces import services as wsvc
 
 from . import manifest as mf
 from . import page_routes, services, usage
-from .models import AreaChange, Product, ProductArea
+from .models import AreaChange, Product, ProductArea, ProductKey
 from .schemas import (AreaChangeOut, AreaDecideIn, AreaDecideOut, AreaUsageIn, AreaUsageStoredOut,
                       ManifestImportIn, ManifestImportOut, PageViewsIn, PageViewsOut, ProductAreaIn, ProductAreaOut,
-                      ProductAreaPatchIn, ProductOut, ProductUsageOut)
+                      ProductAreaPatchIn, ProductKeyIn, ProductKeyMintedOut, ProductKeyOut, ProductOut,
+                      ProductUsageOut)
 
 router = Router(auth=session_auth, tags=["products"])
 
@@ -239,6 +241,59 @@ def get_area_usage(request: HttpRequest, slug: str, weeks: int = 8) -> dict:
     Counts only: no person, no id, no words."""
     p = _product(request, slug)
     return usage.product_usage(p, weeks)
+
+
+def _key_out(k: ProductKey, names: dict[int, str]) -> dict:
+    return {"id": k.pk, "product": k.product.slug, "label": k.label, "created_by": names.get(k.created_by_id, ""),
+            "created_at": k.created_at, "last_used_at": k.last_used_at, "revoked_at": k.revoked_at}
+
+
+@router.get("/products/{slug}/keys", response={200: list[ProductKeyOut], **refusals(403, 404)},
+            summary="A product's keys for the product API (never their values)")
+@gate("brain.manage")
+def list_product_keys(request: HttpRequest, slug: str) -> list[dict]:
+    """The keys the product uses to report to canopy (`/api/product/v1/`): when each was made, last used, revoked.
+    Owners and admins of the product's workspace only."""
+    p = _product(request, slug)
+    _manager(request, p)
+    keys = list(p.keys.all())
+    names = _names([k.created_by_id for k in keys])
+    return [_key_out(k, names) for k in keys]
+
+
+@router.post("/products/{slug}/keys", response={201: ProductKeyMintedOut, **refusals(403, 404)},
+             summary="Make a key for the product to report to canopy with")
+@gate("brain.manage", setting=True)
+def mint_product_key(request: HttpRequest, slug: str, payload: ProductKeyIn) -> Status:
+    """A new key for the product's own API (`/api/product/v1/`): it reports the product's weekly area usage, proposes
+    its manifest and reads its own areas and numbers back, and nothing else. The value is returned ONCE: put it straight
+    into the product's own secrets. Owners and admins of the product's workspace only, from a credential that may mint
+    one (a browser session or a personal access token)."""
+    p = _product(request, slug)
+    from apps.tokens.middleware import minting_refusal  # noqa: PLC0415 — the one minting rule, read where it is used
+
+    refused = minting_refusal(request)
+    if refused:
+        raise ProblemError(403, "This credential may not make a key", type_=TYPE_FORBIDDEN, detail=refused)
+    actor = _manager(request, p)
+    key, raw = ProductKey.mint(p, by=actor.user, label=payload.label)
+    return Status(201, {**_key_out(key, _names([key.created_by_id])), "key": raw})
+
+
+@router.post("/products/{slug}/keys/{key_id}/revoke", response={200: ProductKeyOut, **refusals(403, 404)},
+             summary="Revoke one of a product's keys")
+@gate("brain.manage", setting=True)
+def revoke_product_key(request: HttpRequest, slug: str, key_id: int) -> dict:
+    """The key stops working at once. Owners and admins of the product's workspace only."""
+    p = _product(request, slug)
+    _manager(request, p)
+    key = p.keys.filter(pk=key_id).first()
+    if key is None:
+        raise ProblemError(404, "No such key", type_=TYPE_NOT_FOUND)
+    if key.revoked_at is None:
+        key.revoked_at = timezone.now()
+        key.save(update_fields=["revoked_at"])
+    return _key_out(key, _names([key.created_by_id]))
 
 
 @router.post("/me/page-views", response={200: PageViewsOut, **refusals(403)},

@@ -145,7 +145,7 @@ def retire(area: ProductArea, actor) -> ProductArea:
 
 
 @transaction.atomic
-def import_manifest(product: Product, actor, raw) -> mf.Diff:
+def import_manifest(product: Product, actor, raw, *, via: str = "import") -> mf.Diff:
     """Read `raw` (CONTRACT §1) and propose the difference: a new area is held as `proposed`; a change to an area, or
     an area the manifest no longer names, waits in its `pending` for a decision. An area still proposed takes the
     manifest's words in place. Nothing confirmed changes until someone decides."""
@@ -161,7 +161,7 @@ def import_manifest(product: Product, actor, raw) -> mf.Diff:
                                           provenance=ProductArea.MANIFEST, status=ProductArea.PROPOSED,
                                           evidence=[f"code:{c}" for c in spec.matchers.get("code", [])][:20],
                                           proposed_by=actor.user)
-        _log(product, spec.key, AreaChange.PROPOSED, actor, via="import:new", after=state_of(area))
+        _log(product, spec.key, AreaChange.PROPOSED, actor, via=f"{via}:new", after=state_of(area))
     for _held, spec in got.changed:
         area = by_key[spec.key]
         before = state_of(area)
@@ -175,7 +175,7 @@ def import_manifest(product: Product, actor, raw) -> mf.Diff:
         else:
             area.pending = want
         area.save()
-        _log(product, spec.key, AreaChange.PROPOSED, actor, via="import:changed", before=before,
+        _log(product, spec.key, AreaChange.PROPOSED, actor, via=f"{via}:changed", before=before,
              after=state_of(area))
     for spec in got.gone:
         area = by_key[spec.key]
@@ -184,7 +184,7 @@ def import_manifest(product: Product, actor, raw) -> mf.Diff:
         before = state_of(area)
         area.pending = {"retire": True, "provenance": ProductArea.MANIFEST}
         area.save()
-        _log(product, spec.key, AreaChange.PROPOSED, actor, via="import:gone", before=before, after=state_of(area))
+        _log(product, spec.key, AreaChange.PROPOSED, actor, via=f"{via}:gone", before=before, after=state_of(area))
     product.name = parsed.name or product.name
     product.manifest_sha = sha_of(raw)
     product.save(update_fields=["name", "manifest_sha", "updated_at"])

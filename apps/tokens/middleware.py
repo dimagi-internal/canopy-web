@@ -156,6 +156,24 @@ class BearerTokenAuthMiddleware:
             request._dont_enforce_csrf_checks = True
             return None
 
+        # A product's own key (apps/products/models.ProductKey): the product speaking for
+        # itself. It is no canopy user, so `request.user` stays anonymous, and it opens
+        # /api/product/v1/ and nothing else — refused here, before any view, everywhere else.
+        from apps.products.models import ProductKey  # noqa: PLC0415 — the bearer route's per-kind imports stay inside it, like the file's others
+
+        if raw.startswith(ProductKey.PREFIX):
+            from apps.api.errors import problem_response  # noqa: PLC0415 — only a product key's request pays for it, like the file's other route-specific imports
+
+            if found is None:
+                return problem_response(401, detail="the product key is not valid (revoked, or never minted)")
+            if not request.path_info.startswith("/api/product/v1/"):
+                return problem_response(403, detail="a product key opens /api/product/v1/ only")
+            request.product_key = found.token
+            request.auth_method = found.auth_method
+            request.auth_credential = found.credential
+            request._dont_enforce_csrf_checks = True
+            return None
+
         if found is None:
             return None
 

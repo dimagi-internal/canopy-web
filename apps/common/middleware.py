@@ -316,6 +316,8 @@ class LoginRequiredMiddleware:
             request.user.is_authenticated
             or (getattr(request, "hcp_access", None) is not None
                 and request.path.startswith("/api/hcp/v1/"))
+            or (getattr(request, "product_key", None) is not None
+                and request.path.startswith("/api/product/v1/"))
             or _is_public(request.path)
             or _is_public_page(request.path)
             or is_verification_path(request.path)

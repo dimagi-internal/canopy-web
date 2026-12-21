@@ -7,15 +7,22 @@ recognise, each with its weekly numbers. `docs/architecture/products.md`.
                came from (a manifest, usage, a person) and its status: proposed until an owner confirms it, retired
                when it is gone (a retired key is never reused). An open change to a confirmed area waits in `pending`.
   AreaChange   the append-only log of every change to an area: who proposed, who decided, before and after.
+  ProductKey   the product's own credential (`cprk_`): it speaks for the PRODUCT, not a person, and reaches only
+               `/api/product/v1/` (that product's in/out API: report usage, propose its manifest, read its areas and
+               numbers back). Minted and revoked by the product workspace's owners and admins; only its hash is kept.
   AreaWeek     one number of one area for one week: a metric from a closed list, a non-negative int, and where it came
                from (canopy counting itself, or the product reporting). Counts only: nothing here can hold an id, an
                email or a sentence (`vocabulary`).
 """
 from __future__ import annotations
 
+import secrets
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+
+from apps.common.token_hash import hash_token
 
 from . import vocabulary as v
 
@@ -167,3 +174,42 @@ def check_week(area_key, week_start, metric, dim, value) -> None:
         raise ValidationError("only error_class carries a class name")
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= v.MAX_VALUE:
         raise ValidationError("a value is a non-negative int")
+
+
+class ProductKey(models.Model):
+    """The product's own credential for canopy's product API (`/api/product/v1/`): it reports that product's usage,
+    proposes its manifest and reads its own areas and numbers back, and nothing else. No canopy user, ever: it can
+    confirm nothing and read nothing of anyone's. Only the sha256 of the raw key is stored; the raw value is shown
+    once, when minted."""
+
+    PREFIX = "cprk_"
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="keys")
+    label = models.CharField(max_length=100, blank=True, default="")
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+
+    def __str__(self) -> str:
+        return f"{self.product_id} key {self.pk}"
+
+    @classmethod
+    def mint(cls, product: Product, *, by=None, label: str = "") -> tuple[ProductKey, str]:
+        raw = cls.PREFIX + secrets.token_urlsafe(32)
+        key = cls.objects.create(product=product, label=(label or "")[:100], token_hash=hash_token(raw),
+                                 created_by=by)
+        return key, raw
+
+    @classmethod
+    def lookup(cls, raw: str) -> ProductKey | None:
+        """A live (unrevoked) key by its raw value, or None."""
+        if not raw or not raw.startswith(cls.PREFIX):
+            return None
+        return (cls.objects.select_related("product", "product__workspace")
+                .filter(token_hash=hash_token(raw), revoked_at__isnull=True).first())
