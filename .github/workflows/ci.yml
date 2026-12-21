@@ -1,9 +1,9 @@
 name: CI
 
 # Runs backend tests + frontend build ONCE per change: in the merge queue.
-# A push to main runs only `Backend pytest (PostgreSQL)`, the job that saves
-# the migrated test DB (and the uv cache) to main's cache for queue runs to
-# restore. Main only moves through the queue (the ruleset has no bypass
+# A push to main runs only the two jobs that save the migrated test and e2e DBs
+# to main's cache for queue runs to restore, and they run no tests: on an exact
+# cache hit each is done in seconds. Main only moves through the queue (the ruleset has no bypass
 # actors), so the commit a push lands is the very merge-group commit the queue
 # just passed; re-running every suite on it re-proved a tested tree while
 # holding ~8 of the org's 20 concurrent runners. Deploys are a separate, manual workflow:
@@ -48,21 +48,15 @@ concurrency:
 jobs:
   # ── Backend ────────────────────────────────────────────────────────────
   #
-  # Three jobs, ONE required check. The Django suite (`Backend pytest`) and
-  # the standalone package suites (`Runner packages`) run in PARALLEL, and
-  # `Backend tests` — the name the `main protection` ruleset requires — is a
-  # gate that needs both. Until 2026-10 the package suites ran serially
-  # after pytest in a single job, adding ~75-90s to the critical path of
-  # every PR and every merge-queue entry.
+  # ONE required check for everything: `Backend tests`, the name the `main protection`
+  # ruleset requires, is a gate that needs every suite (backend, PostgreSQL and the
+  # packages, frontend, browser). The name is historical; renaming a required check
+  # blocks every open PR whose branch predates the rename. A new job joins its
+  # `needs:`, never the ruleset. The org runs at most 20 jobs at once and a queue run
+  # is ~7 jobs, so each job here must pay for its runner: no job of its own for a
+  # suite that fits in a sibling's setup.
   #
-  # Why a gate instead of adding `Runner packages` to the ruleset: a newly
-  # required check is "expected" on every OPEN PR, and a PR whose branch
-  # predates this file never produces it, so each one would block until
-  # someone rebased it. Keeping the required name on a gate changes nothing
-  # for anyone, and any future backend job joins `needs:` below rather than
-  # the ruleset.
-  #
-  # `Backend pytest` is a matrix of 3 shards (conftest.py's PYTEST_SHARD
+  # `Backend pytest` is a matrix of 2 shards (conftest.py's PYTEST_SHARD
   # hook: whole files, balanced by measured seconds, union = the whole suite), run
   # with `--nomigrations`. Of the ~5 min one runner used to take, ~2.5 was each
   # xdist worker replaying 400+ migrations to build its test DB; building the
@@ -71,13 +65,16 @@ jobs:
   # needs_migrations tests also run), and `makemigrations --check` runs on
   # shard 1 with the other fast static gates — once is enough.
   test-backend:
-    name: Backend pytest (${{ matrix.shard }}/3)
+    name: Backend pytest (${{ matrix.shard }}/2)
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
+    # Two shards, not three: the org runs at most 20 jobs at once, and three queue runs
+    # of 12 jobs each left jobs waiting 10-25 min for a runner to do 4-5 min of work.
+    # Each job pays ~1 min of setup, so fewer, longer jobs finish sooner overall.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -190,7 +187,7 @@ jobs:
         # log); a failure that passes alone reruns locally with the same PYTEST_SHARD and
         # `-p randomly --randomly-seed=<seed>`. The seed of `random` itself is left alone.
         env:
-          PYTEST_SHARD: ${{ matrix.shard }}/3
+          PYTEST_SHARD: ${{ matrix.shard }}/2
         run: >-
           uv run pytest -n auto --nomigrations -m "not needs_migrations and not nightly"
           -p randomly --randomly-dont-reset-seed --durations=15 --durations-min=5
@@ -205,145 +202,6 @@ jobs:
           name: backend-junit-${{ matrix.shard }}
           path: backend-junit-${{ matrix.shard }}.xml
           retention-days: 14
-
-  # The standalone in-repo packages. None of them touches Django or a
-  # database: each runs from its own dir against its own declared deps.
-  #
-  # One job, not a matrix of eight: together these take ~75-90s, which
-  # already finishes well inside `Backend pytest` (~3-5 min), so splitting
-  # them further cannot shorten the run — it would only pay checkout + uv
-  # setup eight times over and hold eight runners per PR.
-  test-runner-packages:
-    name: Runner packages
-    if: github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: true
-
-      - name: Set up Python
-        run: uv python install 3.13
-
-      # NOT for the packages, which each resolve their own env. runner/ec2 has
-      # no pyproject.toml, so `uv run` there walks UP and runs in the ROOT
-      # project's env — exactly as it did when these steps lived in the
-      # backend job after its `uv sync`. Synced here so the cloud_runner suite
-      # keeps seeing the same env it always has (see the note on that step).
-      - name: Sync root dependencies (cloud_runner suite runs in the root env)
-        run: uv sync --extra dev
-
-      # The root suite sets --ignore=packages, so each standalone in-repo package
-      # needs its own invocation from its own dir — otherwise its tests never run
-      # on a PR. Running from the package dir (rather than --project ../..) also
-      # resolves each package's OWN declared deps, so the dependency wiring is
-      # exercised rather than masked by the root env.
-      #
-      # canopy_cron holds the cron/DST slot math that the server's preview and the
-      # runner's firing SHARE — one implementation precisely so the UI can't say
-      # "Fridays" while the runner fires Thursdays. Its DST cases are the reason
-      # the extraction exists; they must actually execute somewhere.
-      - name: Run canopy_cron tests
-        working-directory: packages/canopy_cron
-        run: uv run --with pytest pytest -q
-
-      # The KB engine's own suite. The refused-card test writes card.results.json
-      # temp-then-rename, as the session protocol requires: an in-place write could be
-      # read half-written by the engine's 10 ms poll, which moved it to .bad and waited
-      # out its 10 s timeout. [prep] brings the curator toolkit's format readers, so their
-      # tests run too.
-      - name: Run canopy_kb tests
-        working-directory: packages/canopy_kb
-        run: uv run --extra prep --with pytest pytest -q
-
-      # The runner decides WHICH slot is due and fires it, so its suite is the only
-      # thing standing between a scheduling bug and a fleet that silently never
-      # fires (or fires a slot predating its schedule). Also covers the
-      # session-reuse regressions.
-      # -n logical: 1,392 tests, 85s serial → 33s on 4 workers (measured).
-      - name: Run canopy_runner tests
-        working-directory: runner/canopy_runner
-        run: uv run --with pytest --with pytest-xdist --with psutil pytest -n logical
-
-      # cloud_runner.py has a 48-test suite that had never run in CI — the file
-      # is loaded by path (it lives under a hyphenated dir and can't be imported
-      # as a package), which is presumably why it was missed. It executes turns
-      # for the whole cloud fleet and cannot be tested against live EC2, so this
-      # suite is the only gate it has.
-      #
-      # NOTE: this does NOT run in a bare env. runner/ec2 has no
-      # pyproject.toml, so uv discovers the ROOT project and Django et al. are
-      # importable here. That is fine: the stdlib-only invariant is checked
-      # against the module itself by tests/test_stdlib_only.py, not
-      # inferred from the env — a `--no-project` run would still have to carry
-      # canopy_transcript and yaml for the tests, which proves nothing.
-      #
-      # -n auto: at ~100s on one core this was the longest step in the job.
-      # Each test builds its own tmp state, so it splits cleanly (6/6 clean
-      # local runs under xdist). canopy_runner's suite stays serial: under
-      # xdist its pause-sentinel test failed 1 run in 10.
-      - name: Run cloud_runner tests
-        working-directory: runner/ec2
-        run: uv run --with pytest --with pytest-timeout --with pytest-xdist pytest -q -n auto
-
-      # canopy_transcript is the Claude Code transcript core BOTH runners execute
-      # against — ordinals, block extraction, payload caps, NUL scrubbing. It was
-      # extracted precisely because the two runners had drifted apart while each
-      # believed it was doing the same thing, so its suite is what keeps them
-      # honest. The composite-ordinal cases in particular guard a collision that
-      # would silently drop rows rather than fail.
-      - name: Run canopy_transcript tests
-        working-directory: packages/canopy_transcript
-        run: uv run --with pytest pytest -q
-
-      # canopy_listen records and transcribes meetings on a Mac. Its models only run on
-      # Apple Silicon, so CI runs the logic that decides when words are final, whose they
-      # are, and what lands on disk, with a fake recogniser (numpy only).
-      - name: Run canopy_listen tests
-        working-directory: packages/canopy_listen
-        run: uv run --with pytest pytest -q
-
-      # canopy_acp is the ACP client the CLOUD runner executes turns through.
-      # Its reducer is the piece that cannot be eyeballed: ACP's tool_call_update
-      # is a sparse PATCH, so a merge bug renders half-empty tool calls rather
-      # than failing, and the suite replays a recorded live sequence to catch it.
-      # The live-adapter tests skip unless ACP_ADAPTER_PATH is set (they need
-      # Node, Claude auth and tokens), so CI runs the protocol logic only.
-      - name: Run canopy_acp tests
-        working-directory: runner/canopy_acp
-        run: uv run --with pytest pytest -q
-
-      # canopy_agent_runs is the Django-free run-lifecycle core that apps/agent_runs
-      # imports directly (schemas, stores, the Drive client) — not dead code — yet its
-      # suite had never run in CI. `--extra drive` is required, not optional polish:
-      # the Drive google_client tests import googleapiclient, which lives in the
-      # package's optional `drive` group. Without it 10 tests fail on ImportError.
-      - name: Run canopy_agent_runs tests
-        working-directory: packages/canopy_agent_runs
-        run: uv run --extra drive --with pytest pytest
-
-      # canopy_runtime defines + validates capability.yaml (CapabilityManifest) and
-      # `publish-capabilities`, Django-free so an agent deploy can publish; its
-      # guardrails (extra="forbid", a --dir that cannot miss a manifest) must execute.
-      - name: Run canopy_runtime tests
-        working-directory: packages/canopy_runtime
-        run: uv run --with pytest pytest -q
-
-      # dimagi-canopy (sdk/python, import `canopy_sdk`) is the SDK every host
-      # embeds to implement its half of host grant contract v1 — the security
-      # code (ID-JAG and private_key_jwt verification, DPoP, single-use jtis,
-      # SSRF-safe fetches) a host would otherwise hand-write. Its suite carries
-      # every refusal path from connect-labs' implementation, so it must run on
-      # every PR; from its own dir, against its OWN declared deps (the `test`
-      # extra), so a dependency it forgot to declare fails here rather than in
-      # a host. The two halves are ALSO run against each other by the root
-      # suite (tests/test_sdk_round_trip.py).
-      - name: Run dimagi-canopy SDK tests
-        working-directory: sdk/python
-        run: uv run --extra test pytest -q
 
   # What SQLite cannot test: pgvector (the dormant KB vectors, kept working for a
   # corpus that turns them on — the HNSW index, the filtered nearest-neighbour
@@ -416,8 +274,11 @@ jobs:
           # A queue run whose PR adds a migration takes main's newest dump and applies
           # only the migrations it lacks (a push to main still replays them all).
           restore-keys: pg-testdb-v3-
+          # On push the job exists to save a dump main lacks: an exact hit needs nothing.
+          lookup-only: ${{ github.event_name == 'push' }}
 
       - name: Build the test DB (every migration) — or load the cached build
+        if: github.event_name != 'push' || steps.testdb.outputs.cache-hit != 'true'
         env:
           PGPASSWORD: postgres
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/test_canopy_web
@@ -467,7 +328,9 @@ jobs:
       # walk migrations (marked needs_migrations; each is deleted once its migration
       # deploys), then the PostgreSQL-only suites. One process each, not xdist:
       # every worker would build its own DB again (measured slower).
+      # Queue only. A push to main lands the very commit the queue just passed.
       - name: Run the migration tests
+        if: github.event_name == 'merge_group'
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
         # --durations: each of these walks the graph (~1 min apiece) and is deleted once
@@ -475,6 +338,7 @@ jobs:
         run: uv run pytest --ds=config.settings.pgtest --reuse-db --migrations -m needs_migrations -q --durations=20
 
       - name: Run the PostgreSQL suites
+        if: github.event_name == 'merge_group'
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
         run: >-
@@ -482,6 +346,130 @@ jobs:
           tests/test_kb_versions.py tests/test_project_mcp.py tests/test_canopy_vault_phase1b.py tests/test_slack_choices_pg.py
           tests/test_answering_snapshot.py tests/test_answering_settings_equivalence.py tests/test_answering_settings.py
           tests/test_claim_race_pg.py tests/test_db_pool_exhaustion_pg.py -q --durations=10
+
+      # The standalone in-repo packages, here and not in a job of their own: none of them
+      # touches Django or a database, and each runs from its own dir against its own
+      # declared deps, so they only need the uv env this job already synced. A job of
+      # their own held one more of the org's 20 runners per queue run (~1 min of setup
+      # for ~2.5 min of tests). Queue only: a push to main runs this job for its cache.
+      # The root suite sets --ignore=packages, so each standalone in-repo package
+      # needs its own invocation from its own dir — otherwise its tests never run
+      # on a PR. Running from the package dir (rather than --project ../..) also
+      # resolves each package's OWN declared deps, so the dependency wiring is
+      # exercised rather than masked by the root env.
+      #
+      # canopy_cron holds the cron/DST slot math that the server's preview and the
+      # runner's firing SHARE — one implementation precisely so the UI can't say
+      # "Fridays" while the runner fires Thursdays. Its DST cases are the reason
+      # the extraction exists; they must actually execute somewhere.
+      - name: Run canopy_cron tests
+        if: github.event_name == 'merge_group'
+        working-directory: packages/canopy_cron
+        run: uv run --with pytest pytest -q
+
+      # The KB engine's own suite. The refused-card test writes card.results.json
+      # temp-then-rename, as the session protocol requires: an in-place write could be
+      # read half-written by the engine's 10 ms poll, which moved it to .bad and waited
+      # out its 10 s timeout. [prep] brings the curator toolkit's format readers, so their
+      # tests run too.
+      - name: Run canopy_kb tests
+        if: github.event_name == 'merge_group'
+        working-directory: packages/canopy_kb
+        run: uv run --extra prep --with pytest pytest -q
+
+      # The runner decides WHICH slot is due and fires it, so its suite is the only
+      # thing standing between a scheduling bug and a fleet that silently never
+      # fires (or fires a slot predating its schedule). Also covers the
+      # session-reuse regressions.
+      # -n logical: 1,392 tests, 85s serial → 33s on 4 workers (measured).
+      - name: Run canopy_runner tests
+        if: github.event_name == 'merge_group'
+        working-directory: runner/canopy_runner
+        run: uv run --with pytest --with pytest-xdist --with psutil pytest -n logical
+
+      # cloud_runner.py has a 48-test suite that had never run in CI — the file
+      # is loaded by path (it lives under a hyphenated dir and can't be imported
+      # as a package), which is presumably why it was missed. It executes turns
+      # for the whole cloud fleet and cannot be tested against live EC2, so this
+      # suite is the only gate it has.
+      #
+      # NOTE: this does NOT run in a bare env. runner/ec2 has no
+      # pyproject.toml, so uv discovers the ROOT project and Django et al. are
+      # importable here. That is fine: the stdlib-only invariant is checked
+      # against the module itself by tests/test_stdlib_only.py, not
+      # inferred from the env — a `--no-project` run would still have to carry
+      # canopy_transcript and yaml for the tests, which proves nothing.
+      #
+      # -n auto: at ~100s on one core this was the longest step in the job.
+      # Each test builds its own tmp state, so it splits cleanly (6/6 clean
+      # local runs under xdist). canopy_runner's suite stays serial: under
+      # xdist its pause-sentinel test failed 1 run in 10.
+      - name: Run cloud_runner tests
+        if: github.event_name == 'merge_group'
+        working-directory: runner/ec2
+        run: uv run --with pytest --with pytest-timeout --with pytest-xdist pytest -q -n auto
+
+      # canopy_transcript is the Claude Code transcript core BOTH runners execute
+      # against — ordinals, block extraction, payload caps, NUL scrubbing. It was
+      # extracted precisely because the two runners had drifted apart while each
+      # believed it was doing the same thing, so its suite is what keeps them
+      # honest. The composite-ordinal cases in particular guard a collision that
+      # would silently drop rows rather than fail.
+      - name: Run canopy_transcript tests
+        if: github.event_name == 'merge_group'
+        working-directory: packages/canopy_transcript
+        run: uv run --with pytest pytest -q
+
+      # canopy_listen records and transcribes meetings on a Mac. Its models only run on
+      # Apple Silicon, so CI runs the logic that decides when words are final, whose they
+      # are, and what lands on disk, with a fake recogniser (numpy only).
+      - name: Run canopy_listen tests
+        if: github.event_name == 'merge_group'
+        working-directory: packages/canopy_listen
+        run: uv run --with pytest pytest -q
+
+      # canopy_acp is the ACP client the CLOUD runner executes turns through.
+      # Its reducer is the piece that cannot be eyeballed: ACP's tool_call_update
+      # is a sparse PATCH, so a merge bug renders half-empty tool calls rather
+      # than failing, and the suite replays a recorded live sequence to catch it.
+      # The live-adapter tests skip unless ACP_ADAPTER_PATH is set (they need
+      # Node, Claude auth and tokens), so CI runs the protocol logic only.
+      - name: Run canopy_acp tests
+        if: github.event_name == 'merge_group'
+        working-directory: runner/canopy_acp
+        run: uv run --with pytest pytest -q
+
+      # canopy_agent_runs is the Django-free run-lifecycle core that apps/agent_runs
+      # imports directly (schemas, stores, the Drive client) — not dead code — yet its
+      # suite had never run in CI. `--extra drive` is required, not optional polish:
+      # the Drive google_client tests import googleapiclient, which lives in the
+      # package's optional `drive` group. Without it 10 tests fail on ImportError.
+      - name: Run canopy_agent_runs tests
+        if: github.event_name == 'merge_group'
+        working-directory: packages/canopy_agent_runs
+        run: uv run --extra drive --with pytest pytest
+
+      # canopy_runtime defines + validates capability.yaml (CapabilityManifest) and
+      # `publish-capabilities`, Django-free so an agent deploy can publish; its
+      # guardrails (extra="forbid", a --dir that cannot miss a manifest) must execute.
+      - name: Run canopy_runtime tests
+        if: github.event_name == 'merge_group'
+        working-directory: packages/canopy_runtime
+        run: uv run --with pytest pytest -q
+
+      # dimagi-canopy (sdk/python, import `canopy_sdk`) is the SDK every host
+      # embeds to implement its half of host grant contract v1 — the security
+      # code (ID-JAG and private_key_jwt verification, DPoP, single-use jtis,
+      # SSRF-safe fetches) a host would otherwise hand-write. Its suite carries
+      # every refusal path from connect-labs' implementation, so it must run on
+      # every PR; from its own dir, against its OWN declared deps (the `test`
+      # extra), so a dependency it forgot to declare fails here rather than in
+      # a host. The two halves are ALSO run against each other by the root
+      # suite (tests/test_sdk_round_trip.py).
+      - name: Run dimagi-canopy SDK tests
+        if: github.event_name == 'merge_group'
+        working-directory: sdk/python
+        run: uv run --extra test pytest -q
 
   # The checks that only make sense on a PR, because they compare against the
   # PR's BASE — which a merge-group run does not have. On a PR these are the
@@ -522,7 +510,7 @@ jobs:
       - name: Sync dependencies
         run: uv sync --extra dev
 
-      # The same commands `Backend pytest (1/3)` runs; keep them in step.
+      # The same commands `Backend pytest (1/2)` runs; keep them in step.
       - name: Lint (ruff — pyflakes + lazy imports)
         run: uv run ruff check . --select F,PLC0415 --ignore F403,F405
 
@@ -801,7 +789,7 @@ jobs:
 
   test-backend-gate:
     name: Backend tests
-    needs: [test-backend, test-runner-packages, test-backend-postgres, pr-guards, pr-fast-checks]
+    needs: [test-backend, test-backend-postgres, test-frontend, test-e2e, pr-guards, pr-fast-checks, pr-frontend-checks]
     # always(): without it a failed `needs` SKIPS this job, and a skipped
     # required check counts as passing — the gate would wave failures through.
     # Not on push: there the suites do not run, and the commit already carries
@@ -810,7 +798,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every backend job passed
+      - name: Every job passed
         env:
           RESULTS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
@@ -822,7 +810,7 @@ jobs:
           # see the top of this file); everywhere else everything but them runs.
           # A job that was expected must have SUCCEEDED: skipped is not passed.
           on_pr = os.environ["EVENT"] == "pull_request"
-          pr_only = {"pr-guards", "pr-fast-checks"}
+          pr_only = {"pr-guards", "pr-fast-checks", "pr-frontend-checks"}
           bad = {}
           for job, n in needs.items():
               result = n["result"]
@@ -835,8 +823,8 @@ jobs:
               sys.exit(1)
           '
 
-  # `Frontend build` is the name the ruleset requires; like `Backend tests` it
-  # is a gate, so the suite itself can skip on a PR.
+  # `Frontend build` and `Browser suite (chat)` (below) are required by the ruleset until
+  # it requires `Backend tests` alone, which already covers both; then they go.
   test-frontend-gate:
     name: Frontend build
     needs: [test-frontend, pr-guards, pr-frontend-checks]
@@ -1141,8 +1129,7 @@ jobs:
           path: /tmp/e2edb.dump
           key: ${{ steps.e2edb.outputs.cache-primary-key }}
 
-  # `Browser suite (chat)` is the name the ruleset requires; like `Backend tests` it is a
-  # gate over the shards, so both must pass for the merge queue to merge.
+  # Required by the ruleset until it requires `Backend tests` alone (see `Frontend build`).
   test-e2e-gate:
     name: Browser suite (chat)
     needs: [test-e2e]
@@ -1160,13 +1147,11 @@ jobs:
           [ "$RESULT" = "success" ] || { echo "::error::a browser shard did not pass ($RESULT)"; exit 1; }
 
   test-frontend:
-    name: Frontend tests (${{ matrix.shard }}/2)
+    name: Frontend tests
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
+    # One job, not two shards: each shard was ~1-2 min of vitest behind ~1 min of setup,
+    # and on a 20-runner org the second runner cost more waiting than it saved.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1181,25 +1166,22 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Build
-        if: matrix.shard == 1
         working-directory: frontend
         run: npm run build
 
       - name: Run vitest
         working-directory: frontend
-        run: npm run test -- --shard=${{ matrix.shard }}/2
+        run: npm run test
 
       # The public product site (site/, Astro) — static pages served at / to
       # signed-out visitors. Built here so a broken page fails the PR, not the deploy.
       # Astro needs Node 22; a second setup-node caches the site's own lockfile.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: matrix.shard == 1
         with:
           node-version: '24'
           cache: 'npm'
           cache-dependency-path: site/package-lock.json
 
       - name: Build the public site
-        if: matrix.shard == 1
         working-directory: site
         run: npm ci --ignore-scripts && npm run build
