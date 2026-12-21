@@ -7407,8 +7407,10 @@ export interface paths {
          *     canopy-hosted mail domains, is a member of this workspace only and only as `app_member`,
          *     `viewer` or `editor`, is not staff, an agent's login or mailbox, or an agent's owner, and is not
          *     already a test account. Files an approval (`approval_url`) that a workspace OWNER who also
-         *     administers the agent approves with a passkey; approving marks the account a test account and
-         *     seals a token for it into the agent's vault under `vault_name` (never returned). The agent renews
+         *     administers the agent approves with a passkey; approving marks the account a test account. Then
+         *     run `canopy test-person token --workspace <slug> <user_id>` on a machine that runs the agent: it
+         *     makes the account's token and stores it in the agent's vault under `vault_name` (never returned;
+         *     this tool cannot store it). `canopy test-person adopt` files this request too. The agent renews
          *     it with `POST .../test-people/{user_id}/renew`; deleting or lapsing it releases it and never
          *     deletes the account. A workspace admin, or an agent whose own login is one, with a session or a
          *     personal access token (a caller, act-as or OAuth token is refused).
@@ -7434,22 +7436,49 @@ export interface paths {
         readonly get: operations["list_test_people"];
         readonly put?: never;
         /**
-         * Make a test person (its token goes to the requesting agent's vault)
-         * @description A new login for testing this workspace as one of its people would use it, e.g.
-         *     `{"email": "household-test@marshellis.com", "role": "app_member", "scope": {"apps": {"home":
-         *     "household"}}, "vault_name": "HOUSEHOLD_TEST_PAT"}`.
+         * Make a test person (its token is locked to the asking machine, which stores it)
+         * @description A new login for testing this workspace as one of its people would use it. **Run
+         *     `canopy test-person create` on a machine that runs the agent; this tool cannot store the
+         *     token** (409 `cli_required` without that machine's device proof, and nothing is made), e.g.
+         *     `canopy test-person create --workspace marshellis --email household-test@marshellis.com
+         *     --role app_member --scope '{"apps": {"home": "household"}}' --vault-name HOUSEHOLD_TEST_PAT`.
          *
          *     Made at once (no invite, no Google step), at an address on one of the workspace's VERIFIED
          *     canopy-hosted mail domains, never an existing canopy user (409). Role `app_member` (with a
          *     `scope` the app vouches for), `viewer` or `editor`; admin and owner are refused (403). Its
-         *     token is minted and stored in the REQUESTING agent's vault under `vault_name` (an agent's
-         *     own login: its own vault; a person names one they administer in `agent`) and is never
-         *     returned. Marked as a test everywhere: labelled on the members list, sent no notifications,
-         *     kept out of coaching, learning and analytics. It is removed at `expires_at` (default 30
-         *     days) unless renewed. A workspace admin or owner, or an agent whose own login is one, with a session or a
-         *     personal access token (a caller, act-as or OAuth token is refused).
+         *     token is locked to the asking machine alone (`mint`), which stores it `zk1` under the
+         *     REQUESTING agent's vault key as `vault_name` (`PUT /api/agents/{agent}/vault/mints/{id}`;
+         *     an agent's own login: its own vault; a person names one they administer in `agent`) within
+         *     15 minutes, or the test person is removed. It is never returned in the clear. Marked as a
+         *     test everywhere: labelled on the members list, sent no notifications, kept out of coaching,
+         *     learning and analytics. It is removed at `expires_at` (default 30 days) unless renewed. A
+         *     workspace admin or owner, or an agent whose own login is one, with a personal access token
+         *     (a caller, act-as or OAuth token is refused).
          */
         readonly post: operations["create_test_person"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspaces/{slug}/test-people/{user_id}/token": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A token for a test person whose agent's vault holds none (locked to the asking machine)
+         * @description Run `canopy test-person token --workspace <slug> <user_id>`: an ADOPTED test account's
+         *     token once its adoption was approved, or a made one's whose first token was never stored.
+         *     Locked to the asking machine, which stores it under the agent's vault key as on create (`mint`;
+         *     409 `cli_required` without its device proof). Refused (409) while the vault holds `vault_name`.
+         */
+        readonly post: operations["issue_test_person_token"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -7467,8 +7496,9 @@ export interface paths {
         readonly put?: never;
         /**
          * Renew a test person
-         * @description Push its expiry out to `expires_in_days` from now (default 30, at most 90); its token's too.
-         *     Like making one, never with a caller, act-as or OAuth token.
+         * @description Push its expiry out to `expires_in_days` from now (default 30, at most 90); its token's too
+         *     (no new value is made, so nothing is stored: `canopy test-person renew` calls this). Like making
+         *     one, never with a caller, act-as or OAuth token.
          */
         readonly post: operations["renew_test_person"];
         readonly delete?: never;
@@ -8308,6 +8338,37 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/agents/{slug}/vault/mints/{mint_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Store a value canopy-web made for this agent, encrypted under its vault key
+         * @description `{kv, value_zk}`: the value of mint `mint_id`, `zk1` under the agent's vault key at the
+         *     current `kv` (409 `zk_kv_mismatch` otherwise). Once (409 `mint_closed`), before it expires
+         *     (409 `mint_expired`), by the login that asked (404 otherwise), with the device proof of the
+         *     machine it was locked to (403 `foreign_device`). Add-only (409 `already_set`) unless the
+         *     value replaces (the agent's own login, whose rotation takes effect now: the old token works
+         *     24 h more). The `canopy` CLI calls this itself.
+         */
+        readonly put: operations["store_agent_vault_mint"];
+        readonly post?: never;
+        /**
+         * Give up a value canopy-web made for this agent: what it made is undone
+         * @description The machine could not store it: its token is revoked now (a test person made for it is
+         *     removed; a rotation is recorded failed and the current login stays). A value already stored
+         *     or undone: nothing to do. The `canopy` CLI calls this when storing fails.
+         */
+        readonly delete: operations["abandon_agent_vault_mint"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/agents/{slug}/vault/members": {
         readonly parameters: {
             readonly query?: never;
@@ -8697,13 +8758,17 @@ export interface paths {
         readonly put?: never;
         /**
          * An agent rotates its OWN canopy token because it may have leaked
-         * @description Call this the moment you think your canopy token (CANOPY_WEB_PAT) left
-         *     where it belongs — sent to a third-party host, pasted into a chat or a log,
-         *     committed. Same rotation as the schedule: a new token goes into your stored
-         *     CANOPY_WEB_PAT (each box picks it up at its next `canopy cred sync`), the old
-         *     one keeps working for 24 h so your other boxes don't break, then is revoked.
-         *     `reason` is recorded with the rotation and in the settings audit, where your
-         *     owner sees it. Only the agent's own login; anyone else gets a 403.
+         * @description Run `canopy agent rotate-own-login --reason "..."` the moment you think your canopy
+         *     token (CANOPY_WEB_PAT) left where it belongs — sent to a third-party host, pasted into a
+         *     chat or a log, committed. **This tool cannot store the new token**: without the device
+         *     proof of a machine that runs you it answers 409 `cli_required` and nothing changes.
+         *
+         *     The command asks here: a new token is made and locked to that machine alone (`mint`), which
+         *     stores it as your CANOPY_WEB_PAT under your vault key (`PUT .../vault/mints/{id}`) within 15
+         *     minutes. Only then does the rotation take effect: the old token keeps working for 24 h so your
+         *     other boxes catch up at their next `canopy cred sync`, then is revoked. Not stored in time, the
+         *     new token is revoked and the old one stays. `reason` is recorded with the rotation and in the
+         *     settings audit, where your owner sees it. Only the agent's own login; anyone else gets a 403.
          */
         readonly post: operations["rotate_own_pat"];
         readonly delete?: never;
@@ -38268,8 +38333,48 @@ export interface components {
             readonly reason: string;
         };
         /**
+         * AgentVaultMintOut
+         * @description A value canopy-web made at the agent's request, locked to the asking machine alone
+         *     (`apps/agents/credentials/agent_mints.py`). That machine opens `value_sealed` (zks1/zks3, its
+         *     own entry) with its device key, unwraps the vault key from `wrap` (its own copy at `kv`),
+         *     encrypts the value `zk1` under it, bound to `agent_id`, `name` and `kv`, and stores it with
+         *     `PUT /api/agents/{agent}/vault/mints/{id}` before `expires_at`. Never a plaintext.
+         */
+        readonly AgentVaultMintOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Agent */
+            readonly agent: string;
+            /** Agent Id */
+            readonly agent_id: string;
+            /** Name */
+            readonly name: string;
+            /** Kv */
+            readonly kv: number;
+            /** Value Sealed */
+            readonly value_sealed: string;
+            /** Wrap */
+            readonly wrap: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Replaces
+             * @default false
+             */
+            readonly replaces: boolean;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            readonly expires_at: string;
+        };
+        /**
          * TestPersonOut
-         * @description A test person. Its token is never shown: it is in `agent`'s vault under `vault_name`.
+         * @description A test person. Its token is never shown: it is in `agent`'s vault under `vault_name`, or,
+         *     right after it was made, locked to the machine that asked, which stores it (`mint`).
          */
         readonly TestPersonOut: {
             /** User Id */
@@ -38310,6 +38415,7 @@ export interface components {
              * Format: date-time
              */
             readonly expires_at: string;
+            readonly mint?: components["schemas"]["AgentVaultMintOut"] | null;
         };
         /**
          * TestPersonIn
@@ -41060,6 +41166,33 @@ export interface components {
             /** Values */
             readonly values?: readonly components["schemas"]["ZkValueIn"][];
         };
+        /** AgentVaultMintStoreOut */
+        readonly AgentVaultMintStoreOut: {
+            /** Name */
+            readonly name: string;
+            /** Kv */
+            readonly kv: number;
+            /**
+             * Stored At
+             * Format: date-time
+             */
+            readonly stored_at: string;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
+        };
+        /**
+         * AgentVaultMintStoreIn
+         * @description The value, `zk1` under the agent's vault key at `kv` (the current one).
+         */
+        readonly AgentVaultMintStoreIn: {
+            /** Kv */
+            readonly kv: number;
+            /** Value Zk */
+            readonly value_zk: string;
+        };
         /** VaultAgentLinkOut */
         readonly VaultAgentLinkOut: {
             /** Linked */
@@ -41517,18 +41650,13 @@ export interface components {
         };
         /**
          * OwnPatRotateOut
-         * @description The rotation the agent just triggered on its own login. Never a token.
+         * @description The agent's new login, locked to the machine that asked (`mint`), which stores it; the
+         *     rotation takes effect (the old token's 24 h overlap starts) when it is stored. Never a token.
          */
         readonly OwnPatRotateOut: {
-            /**
-             * Rotated At
-             * Format: date-time
-             */
-            readonly rotated_at: string;
-            /** Old Token Revoked After */
-            readonly old_token_revoked_after?: string | null;
             /** Detail */
             readonly detail: string;
+            readonly mint: components["schemas"]["AgentVaultMintOut"];
         };
         /** OwnPatRotateIn */
         readonly OwnPatRotateIn: {
@@ -78578,6 +78706,29 @@ export interface operations {
             };
         };
     };
+    readonly issue_test_person_token: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly user_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TestPersonOut"];
+                };
+            };
+        };
+    };
     readonly renew_test_person: {
         readonly parameters: {
             readonly query?: never;
@@ -79701,6 +79852,54 @@ export interface operations {
                 content: {
                     readonly "application/json": components["schemas"]["ZkStateOut"];
                 };
+            };
+        };
+    };
+    readonly store_agent_vault_mint: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly mint_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AgentVaultMintStoreIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AgentVaultMintStoreOut"];
+                };
+            };
+        };
+    };
+    readonly abandon_agent_vault_mint: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly mint_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

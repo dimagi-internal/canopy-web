@@ -9,6 +9,8 @@ from pydantic import Field
 
 from apps.common.schemas import StrictModel
 
+from .vault import AgentVaultMintOut
+
 
 # ---- shared ----
 class GoogleMintStartIn(StrictModel):
@@ -208,11 +210,11 @@ class OwnPatRotateIn(StrictModel):
 
 
 class OwnPatRotateOut(StrictModel):
-    """The rotation the agent just triggered on its own login. Never a token."""
+    """The agent's new login, locked to the machine that asked (`mint`), which stores it; the
+    rotation takes effect (the old token's 24 h overlap starts) when it is stored. Never a token."""
 
-    rotated_at: dt.datetime
-    old_token_revoked_after: dt.datetime | None = None
     detail: str
+    mint: AgentVaultMintOut
 
 
 class AgentCredentialAccessOut(StrictModel):

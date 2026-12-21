@@ -30,6 +30,7 @@ Start a test from these rather than writing a local copy:
 | the default tenant, or an idempotent member of it | the `default_workspace` fixture, `apps/workspaces/testing.py` (`a_user`, `a_workspace`, `a_member`) |
 | a runner enrolled in a workspace | `apps/harness/testing.py` |
 | two tenants side by side | `tests/fixtures/two_tenant_world.py` |
+| a box that runs an agent, holds its vault key and stores what canopy-web makes for it | `tests/fixtures/vault_mint.py::a_machine` |
 
 A suite that wants its own short name imports one under it
 (`from tests.fixtures.accounts import logged_in as _client`). A helper whose body differs, such

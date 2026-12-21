@@ -40,6 +40,7 @@ from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.device_proof import accept_device_proof
+from tests.fixtures.vault_mint import a_machine
 from tests.fixtures.aws_proof import ASSUMED, BODY, ENROLL, ENROLL_HTU, HTU, RESOLVE, ROLE, _active_role, _enroll, _proof
 
 pytestmark = [pytest.mark.django_db]
@@ -764,30 +765,62 @@ def test_the_management_command_runs_a_tick(fleet, agent_login):
 
 
 # ---- an agent rotating its own token (it leaked it) ------------------------------------
+# The new token is locked to the agent's machine, which stores it (credentials/agent_mints.py);
+# what a mint record allows and refuses is pinned in tests/test_agent_vault_mints.py.
+
+@pytest.fixture
+def machine(fleet, agent_login, monkeypatch):
+    return a_machine(fleet["agent"], fleet["user"], monkeypatch)
+
 
 def _rotate_own(raw, reason="sent to a third-party CDN by a link checker"):
     return Client().post("/api/agents/eva/pat-rotation/own", data={"reason": reason},
                          content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {raw}")
 
 
-def test_an_agent_rotates_its_own_token_at_once(fleet, agent_login):
-    res = _rotate_own(agent_login["raw"])
+def _rotate_and_store(machine, raw):
+    res = _rotate_own(raw)
     assert res.status_code == 200, res.content
-    body = res.json()
-    assert body["old_token_revoked_after"] and "Self-requested: sent to a third-party CDN" in body["detail"]
-    new_raw = _stored_pat(fleet)
+    mint = res.json()["mint"]
+    stored = machine.store(Client(HTTP_AUTHORIZATION=f"Bearer {raw}"), mint)
+    assert stored.status_code == 200, stored.content
+    # The agent learns from the store whether the leaked token is dying.
+    assert stored.json()["detail"].startswith("rotated: the old token stops working at")
+    return res, mint
+
+
+def test_an_agent_rotates_its_own_token_at_once(fleet, agent_login, machine):
+    res, mint = _rotate_and_store(machine, agent_login["raw"])
+    assert mint["name"] == "CANOPY_WEB_PAT" and mint["replaces"] is True
+    row = AgentCredential.objects.get(agent=fleet["agent"], name="CANOPY_WEB_PAT")
+    assert row.value_zk.startswith("zk1:")  # under the vault key, written by the agent's machine
+    new_raw = machine.read(row.value_zk, row.name)
     assert new_raw != agent_login["raw"] and PersonalToken.lookup(new_raw).user_id == agent_login["login"].pk
+    assert new_raw not in res.content.decode()
     # The leaked token keeps working only for the overlap, so the agent's other boxes catch up.
     old = PersonalToken.objects.get(pk=agent_login["token"].pk)
     assert old.expires_at is not None and old.expires_at - timezone.now() <= pat_rotation.OVERLAP
     row = AgentPatRotation.objects.get()
-    assert (row.trigger, row.actor_id) == ("self", agent_login["login"].pk)
+    assert (row.trigger, row.actor_id, row.status) == ("self", agent_login["login"].pk, "rotated")
+    assert "Self-requested: sent to a third-party CDN" in row.detail
     from apps.events.models import SettingChange
 
     assert SettingChange.objects.filter(operation="rotate_own_pat").exists()
+    assert SettingChange.objects.filter(operation="store_agent_vault_mint").exists()
 
 
-def test_a_login_that_once_signed_in_may_still_rotate_its_own(fleet, agent_login):
+def test_without_its_machine_nothing_rotates(fleet, agent_login, machine):
+    """The MCP tool path: no device proof, so nothing is made and the leaked token is untouched."""
+    machine.proving = False
+    res = _rotate_own(agent_login["raw"])
+    assert res.status_code == 409 and res.json()["error"] == "cli_required"
+    assert "canopy agent rotate-own-login" in res.json()["detail"]
+    assert PersonalToken.objects.filter(user=agent_login["login"]).count() == 1
+    assert PersonalToken.objects.get(pk=agent_login["token"].pk).expires_at is None
+    assert not AgentPatRotation.objects.exists()
+
+
+def test_a_login_that_once_signed_in_may_still_rotate_its_own(fleet, agent_login, machine):
     # The workspace-owner guard is against minting for someone else's account.
     get_user_model().objects.filter(pk=agent_login["login"].pk).update(last_login=timezone.now())
     assert _rotate_own(agent_login["raw"]).status_code == 200
@@ -809,14 +842,12 @@ def test_the_own_rotation_needs_a_reason(fleet, agent_login):
     assert _rotate_own(agent_login["raw"], reason="oops").status_code == 422
 
 
-def test_self_rotation_retires_the_token_it_was_called_with_when_none_is_known(fleet, agent_login):
+def test_self_rotation_retires_the_token_it_was_called_with_when_none_is_known(fleet, agent_login, machine):
     """A zero-knowledge vault that never rotated has nothing naming its current token;
     a self-rotation must not mint a new one and leave the LEAKED one live. The token the agent called with is the leaked one: retire it."""
     fleet["client"].put("/api/agents/eva/credentials", data={"values": {"CANOPY_WEB_PAT": "unreadable-sealed-value"}},
                         content_type="application/json")
-    res = _rotate_own(agent_login["raw"])
-    assert res.status_code == 200, res.content
-    assert res.json()["old_token_revoked_after"] is not None
+    _rotate_and_store(machine, agent_login["raw"])
     old = PersonalToken.objects.get(pk=agent_login["token"].pk)
     assert old.expires_at is not None and old.expires_at - timezone.now() <= pat_rotation.OVERLAP
     assert AgentPatRotation.objects.get().old_token_id == old.pk

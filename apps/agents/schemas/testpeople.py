@@ -6,6 +6,8 @@ from pydantic import Field
 
 from apps.common.schemas import StrictModel
 
+from .vault import AgentVaultMintOut
+
 
 class TestPersonIn(StrictModel):
     """A test person to make: its address (on a verified canopy-hosted mail domain of the
@@ -28,7 +30,8 @@ class TestPersonRenewIn(StrictModel):
 
 
 class TestPersonOut(StrictModel):
-    """A test person. Its token is never shown: it is in `agent`'s vault under `vault_name`."""
+    """A test person. Its token is never shown: it is in `agent`'s vault under `vault_name`, or,
+    right after it was made, locked to the machine that asked, which stores it (`mint`)."""
 
     user_id: int
     email: str
@@ -40,6 +43,8 @@ class TestPersonOut(StrictModel):
     adopted: bool = False
     created_at: dt.datetime
     expires_at: dt.datetime
+    #: Only on create and on a token request: the token, locked to the asking machine, to store.
+    mint: AgentVaultMintOut | None = None
 
 
 class TestAccountGoogleIn(StrictModel):

@@ -83,6 +83,9 @@ RULES: dict[str, str] = {
     "agents.AgentCredentialRead.runner": KEEP,
     "agents.AgentCredentialAlert.runner": KEEP,
     "agents.AgentGoogleMint.runner": KEEP,
+    # A value made for an agent and sealed to this box: a retired box cannot prove itself, so it
+    # is never stored, and the mint expiry sweep undoes it within 15 min (agent_mints).
+    "agents.AgentVaultMint.device_key": KEEP,
     "harness.RunnerCredentialRead.runner": KEEP,
     "harness.RunnerCredentialRead.device_key": KEEP,
     "harness.RunnerLeave.runner": KEEP,

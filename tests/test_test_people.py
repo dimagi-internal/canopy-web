@@ -4,7 +4,9 @@
 Security-sensitive: each refusal is pinned here — an address off the workspace's verified
 canopy-hosted mail domains, an existing account, an admin or owner role, a caller who is neither
 a workspace admin nor an agent acting for one, an agent reaching another agent's vault — and so is
-what a test person is: marked everywhere, its token only ever in the requesting agent's vault.
+what a test person is: marked everywhere, its token only ever in the requesting agent's vault — locked
+to the machine that asked until that machine stores it there, `zk1` under the vault key
+(`apps/agents/credentials/agent_mints.py`; the store itself is pinned in tests/test_agent_vault_mints.py).
 """
 from __future__ import annotations
 
@@ -32,6 +34,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces import testpeople as wtp
 from apps.workspaces.models import TestPerson, WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.vault_mint import a_machine
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -77,7 +80,7 @@ def _bearer(user) -> Client:
 
 
 @pytest.fixture
-def w():
+def w(monkeypatch):
     ws = a_workspace("family")
     owner = a_member(ws, email="mom@example.com", role=M.OWNER)
     _keyset(owner)
@@ -95,7 +98,10 @@ def w():
     c.force_login(owner)
     r = c.post(f"/api/workspace-apps/{ws.slug}/", {"manifest": _manifest()}, content_type=J)
     assert r.status_code == 201, r.content
-    return {"ws": ws, "owner": owner, "login": login, "agent": agent}
+    # The box the agent runs on: every request below carries its device proof.
+    machine = a_machine(agent, owner, monkeypatch)
+    agent.refresh_from_db()
+    return {"ws": ws, "owner": owner, "login": login, "agent": agent, "machine": machine}
 
 
 def _make(client, ws="family", **body):
@@ -105,16 +111,26 @@ def _make(client, ws="family", **body):
 
 
 def _captured_token(monkeypatch):
-    """The raw token on its way into the vault — the one place it exists."""
+    """The raw token on its way to the asking machine — the one place it exists on the server."""
     seen = {}
-    real = atp.set_agent_credentials
+    real = atp.agent_mints.mint
 
-    def spy(agent, values, **kw):
-        seen.update(values)
-        return real(agent, values, **kw)
+    def spy(agent, *, name, raw, **kw):
+        seen[name] = raw
+        return real(agent, name=name, raw=raw, **kw)
 
-    monkeypatch.setattr(atp, "set_agent_credentials", spy)
+    monkeypatch.setattr(atp.agent_mints, "mint", spy)
     return seen
+
+
+def _made(w, client=None, **body):
+    """Make one and store its token, as `canopy test-person create` does."""
+    client = client or _bearer(w["login"])
+    r = _make(client, **body)
+    assert r.status_code == 201, r.content
+    stored = w["machine"].store(client, r.json()["mint"])
+    assert stored.status_code == 200, stored.content
+    return r
 
 
 # ---- the one call ---------------------------------------------------------------------------
@@ -122,8 +138,7 @@ def _captured_token(monkeypatch):
 
 def test_an_agent_whose_login_is_a_workspace_admin_makes_an_app_member_test_person_in_one_call(w, monkeypatch):
     seen = _captured_token(monkeypatch)
-    r = _make(_bearer(w["login"]))
-    assert r.status_code == 201, r.content
+    r = _made(w)
     body = r.json()
     assert body["role"] == "app_member" and body["scope"] == HOME
     assert (body["agent"], body["vault_name"]) == ("scout", "HOUSEHOLD_TEST_PAT")
@@ -134,7 +149,9 @@ def test_an_agent_whose_login_is_a_workspace_admin_makes_an_app_member_test_pers
     assert (row.role, row.scope) == (M.GUEST, HOME)
     assert wtp.is_test(user)
     cred = AgentCredential.objects.get(agent=w["agent"], name="HOUSEHOLD_TEST_PAT")
-    assert cred.value_zk.startswith("zks1:")  # sealed; canopy-web cannot read it back
+    # Under the vault key, written by the machine that asked; canopy-web cannot read it back.
+    assert cred.value_zk.startswith("zk1:") and w["machine"].read(cred.value_zk, cred.name) == seen[cred.name]
+    assert body["mint"]["value_sealed"].startswith(("zks1:", "zks3:")) and seen[cred.name] not in str(body)
     # The token signs in as the test person, who lands in their one app.
     me = Client(HTTP_AUTHORIZATION=f"Bearer {seen['HOUSEHOLD_TEST_PAT']}").get("/api/me/").json()
     assert me["email"] == "house-test@family.example" and me["landing"] == "/w/family/apps/home/"
@@ -145,8 +162,8 @@ def test_an_agent_whose_login_is_a_workspace_admin_makes_an_app_member_test_pers
 def test_a_workspace_admin_person_names_an_agent_they_administer(w):
     c = _bearer(w["owner"])
     assert _make(c).status_code == 422  # no agent named: nowhere to put the token
-    r = _make(c, agent="scout")
-    assert r.status_code == 201, r.content
+    r = _made(w, c, agent="scout")
+    assert r.json()["agent"] == "scout"
 
 
 # ---- refusals ---------------------------------------------------------------------------------
@@ -277,7 +294,7 @@ def test_a_scope_the_app_does_not_vouch_for_is_refused(w):
 
 @pytest.fixture
 def tp(w):
-    assert _make(_bearer(w["login"])).status_code == 201
+    _made(w)
     return TestPerson.objects.get()
 
 
@@ -390,9 +407,23 @@ def test_adopting_files_an_approval_and_changes_nothing_until_an_owner_approves(
     assert req.status == "done", req.error
     tp = TestPerson.objects.get(user=adoptee)
     assert tp.adopted and tp.agent_slug == "scout"
-    assert AgentCredential.objects.get(agent=w["agent"], name="HOUSEHOLD_TEST_CANOPY_PAT").value_zk.startswith("zks1:")
+    # Approving made no token: the agent asks for one from its machine and stores it.
+    assert not seen and not AgentCredential.objects.filter(name="HOUSEHOLD_TEST_CANOPY_PAT").exists()
+    _token(w, tp)
+    cred = AgentCredential.objects.get(agent=w["agent"], name="HOUSEHOLD_TEST_CANOPY_PAT")
+    assert cred.value_zk.startswith("zk1:")
     me = Client(HTTP_AUTHORIZATION=f"Bearer {seen['HOUSEHOLD_TEST_CANOPY_PAT']}").get("/api/me/").json()
     assert me["email"] == ADOPTEE
+
+
+def _token(w, tp, client=None):
+    """`canopy test-person token`: ask for the test person's token and store it."""
+    client = client or _bearer(w["login"])
+    r = client.post(f"/api/workspaces/family/test-people/{tp.user_id}/token")
+    assert r.status_code == 201, r.content
+    stored = w["machine"].store(client, r.json()["mint"])
+    assert stored.status_code == 200, stored.content
+    return r
 
 
 def test_the_approval_needs_a_passkey_and_an_owner_who_administers_the_agent(w, adoptee):
@@ -442,7 +473,10 @@ def adopted(w, adoptee, monkeypatch):
     other_raw, _ = PersonalToken.create_for_user(user=adoptee, label="the account's own")
     req = _approve(_ask_adopt(_bearer(w["login"])).json()["approval_id"], w["owner"])
     assert req.status == "done", req.error
-    return {"tp": TestPerson.objects.get(user=adoptee), "raw": seen["HOUSEHOLD_TEST_CANOPY_PAT"], "own": other_raw}
+    tp = TestPerson.objects.get(user=adoptee)
+    _token(w, tp)
+    tp.refresh_from_db()
+    return {"tp": tp, "raw": seen["HOUSEHOLD_TEST_CANOPY_PAT"], "own": other_raw}
 
 
 def test_an_adopted_account_still_takes_invites_and_gets_mail(w, adopted):

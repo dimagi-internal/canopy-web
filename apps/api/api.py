@@ -367,6 +367,7 @@ from apps.agents.api_secret_requests import router as agent_secret_requests_rout
 from apps.agents.api_sender_trust import router as agent_sender_trust_router  # noqa: E402
 from apps.agents.api_vault_members import router as agent_vault_members_router  # noqa: E402
 from apps.agents.api_vault_zk import router as agent_vault_zk_router  # noqa: E402
+from apps.agents.api_vault_mints import router as agent_vault_mints_router  # noqa: E402
 from apps.agents.api_readiness import router as agent_readiness_router  # noqa: E402
 from apps.agents.api_access_list import defaults_router as agent_defaults_router  # noqa: E402
 from apps.agents.api_access_list import router as agent_access_list_router  # noqa: E402
@@ -581,6 +582,7 @@ api.add_router("/agents", agent_credentials_router)
 # The rest of an agent's secrets, split out of `api_credentials`. None of these paths can be
 # shadowed by `/{slug}/credentials/{name}` or shadow it, so their order among themselves is free.
 api.add_router("/agents", agent_vault_zk_router)
+api.add_router("/agents", agent_vault_mints_router)
 api.add_router("/agents", agent_vault_members_router)
 api.add_router("/agents", agent_secret_requests_router)
 api.add_router("/agents", agent_sender_trust_router)
