@@ -1,5 +1,6 @@
 import type { JSX } from 'react'
 import { Link } from 'react-router-dom'
+import { fmtDateTime } from '@/lib/format'
 import { runnerHref } from '@/lib/scopedLinks'
 import type { ParkedGroup } from './feedRules'
 
@@ -17,7 +18,16 @@ import type { ParkedGroup } from './feedRules'
  * back (its sessions move to another member after `fleets.failover_after`, or the
  * machine is replaced), so nothing is asked of you unless it stays down; a laptop
  * needs somebody to wake it.
+ *
+ * A pause with an end (`unpause_at`) is the box's own, not a person's: a Claude usage
+ * cap, say. "Resume it" was the wrong advice there (it would hit the cap again), so it
+ * says when the pause lifts and that nothing is asked of you.
  */
+export function pausedAdvice(runner: ParkedGroup['runner']): string {
+  if (!runner?.unpause_at) return ''
+  return `It resumes by itself at ${fmtDateTime(runner.unpause_at)} and these sessions carry on. Nothing for you to do.`
+}
+
 export function offlineAdvice(runner: ParkedGroup['runner']): string {
   if (runner?.fleet_name) {
     return `It is a cloud machine of ${runner.fleet_name}: canopy moves these sessions to another of its machines within a few minutes, or replaces it. Nothing for you to do unless it is still offline in 15 minutes; then tell the fleet's owner.`
@@ -52,8 +62,11 @@ export function RunnerNotice({ groups, testId = 'feed-parked' }: { groups: Parke
             )}
             .{' '}
             {g.reason === 'offline' && offlineAdvice(g.runner) ? <>{offlineAdvice(g.runner)} </> : null}
+            {g.reason === 'paused' && pausedAdvice(g.runner) ? <>{pausedAdvice(g.runner)} </> : null}
             <Link to={href} className="font-medium text-foreground underline underline-offset-2">
-              {g.reason === 'paused' ? 'Resume it from the runner →' : g.runner?.fleet_name ? 'See the machine →' : 'Open the runner →'}
+              {g.reason === 'paused'
+                ? pausedAdvice(g.runner) ? 'See the runner →' : 'Resume it from the runner →'
+                : g.runner?.fleet_name ? 'See the machine →' : 'Open the runner →'}
             </Link>
           </p>
         )

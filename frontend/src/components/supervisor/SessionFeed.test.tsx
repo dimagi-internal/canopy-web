@@ -289,6 +289,24 @@ describe('SessionFeed', () => {
     expect(laptop.textContent).toContain('Open the runner')
   })
 
+  it('says a pause that lifts by itself needs nothing from you, and never offers Resume', async () => {
+    listSessions.mockResolvedValue([
+      s('c1', { runner_online: false, runner_status: 'paused', runner_name: 'jj-mbp-cdp', feed_status: 'parked', waiting_on_you: true }),
+    ])
+    renderWithRouter(
+      <SessionFeed
+        agents={[{ slug: 'hal', name: 'Hal' } as never]}
+        runners={[{ id: 'r-l', name: 'jj-mbp-cdp', workspace: 'dimagi', kind: 'emdash',
+          paused_note: 'Claude usage cap', unpause_at: '2026-12-21T23:00:00Z' }]}
+      />,
+    )
+    const line = await screen.findByTestId('feed-parked-jj-mbp-cdp')
+    expect(line.textContent).toContain('Claude usage cap')
+    expect(line.textContent).toContain('resumes by itself')
+    expect(line.textContent).toContain('Nothing for you to do')
+    expect(line.textContent).not.toContain('Resume it')
+  })
+
   it('says a paused runner is paused, and still names an unknown one', async () => {
     listSessions.mockResolvedValue([
       s('p', { runner_online: false, runner_status: 'paused', runner_name: 'jj-mbp-cdp', feed_status: 'parked', waiting_on_you: true }),
