@@ -28,7 +28,9 @@ export const STEPS: Item[] = [
   {
     title: 'It records findings, not transcripts',
     body:
-      'A run records findings (a problem and where it comes from), practices, patterns and risks. Each comes with ' +
+      'A run records findings, practices, patterns and risks. A finding is either a problem and where it comes ' +
+      'from, or a genuine improvement: something that works and that the sessions show could be clearly better. ' +
+      'Each comes with ' +
       'how sure the learner is, what is at stake, and a prediction that can later be checked. When the same thing is ' +
       'seen again, the sighting is added to the finding already there, so a problem seen ten times is one finding ' +
       'seen ten times.',
@@ -44,7 +46,8 @@ export const STEPS: Item[] = [
   {
     title: 'People decide, then the loop acts',
     body:
-      'A person accepts or dismisses a finding. Accepted findings go to the agent that owns the fix, which ships it ' +
+      'A person, or an operator agent within its rails, accepts or dismisses a finding. Accepted findings go to ' +
+      'the agent that owns the fix, which ships it ' +
       'and records the change that fixed it: an agent can mark a finding done only by linking that change. Anything ' +
       'touching access, ' +
       'consent, money or messages to people always waits for a person. Automatic decisions run in shadow first and ' +
@@ -76,6 +79,13 @@ export const MEASURES: Item[] = [
     body:
       'The share of fixed problems that did not come back within 30 days of the fix. A fix whose problem comes back ' +
       'is flagged as a contradiction for a person to confirm, and the finding goes back to be worked again.',
+  },
+  {
+    title: 'Did the fix work, without anyone labelling it',
+    body:
+      'A fix can name a test that fails before it and passes after, and the one number it should move, such as an ' +
+      'agent\u2019s failed runs or a tool\u2019s error rate. Two weeks after the fix, Canopy compares the two weeks ' +
+      'before with the two weeks after and records whether the number improved, got worse or did not change.',
   },
   {
     title: 'The loop closes',
