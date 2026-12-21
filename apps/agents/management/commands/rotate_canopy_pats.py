@@ -12,7 +12,7 @@ from apps.agents.credentials import pat_rotation
 
 
 class Command(BaseCommand):
-    help = "Rotate due agent canopy-pats and revoke old tokens past their overlap."
+    help = "File a new login for approval for each due agent, and revoke old tokens past their overlap."
 
     def add_arguments(self, parser):
         parser.add_argument("--dry-run", action="store_true", help="List due agents; change nothing.")
@@ -25,4 +25,5 @@ class Command(BaseCommand):
             self.stdout.write(f"{len(due)} agent(s) due")
             return
         out = pat_rotation.tick()
-        self.stdout.write(f"rotated {out['rotated']}, failed {out['failed']}, revoked {out['revoked']}")
+        self.stdout.write(f"requested {out['requested']} (each waits for approval), failed {out['failed']}, "
+                          f"revoked {out['revoked']}")

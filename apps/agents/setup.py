@@ -171,9 +171,18 @@ def _first_reason(detail: str, limit: int = 160) -> str:
 
 
 def _canopy_login(agent: Agent, settings: str) -> dict | None:
-    """Its own canopy login (`CANOPY_WEB_PAT`) — one click on its Security tab makes it,
-    stores it sealed and turns on renewal."""
+    """Its own canopy login (`CANOPY_WEB_PAT`) — one click on its Security tab makes it and
+    files it for approval; approving stores it under the vault key and turns on renewal."""
     has = AgentCredential.objects.filter(agent=agent, name=CANOPY_PAT_REF).exists()
+    if not has:
+        from .credentials import pat_rotation  # noqa: PLC0415 — pat_rotation imports agents.services
+
+        waiting = pat_rotation.waiting(agent)
+        if waiting is not None and waiting["purpose"] == pat_rotation.LOGIN:
+            return _step("canopy_login", "Give it its canopy login", WAITING,
+                         f"Its login is made and waits for approval ({waiting['approval_key']}): someone who "
+                         "manages its vault approves it with a passkey, and it is stored in the vault.",
+                         href=waiting["approval_path"], action="Open the approval")
     return _step(
         "canopy_login", "Give it its canopy login", DONE if has else TODO,
         ("It signs in to canopy with its own login"

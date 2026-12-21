@@ -528,7 +528,8 @@ def classify(name: str, *, account: str, provider: str, agent_vault: bool) -> tu
 
     low = name.lower()
     if agent_vault and account == "agent" and name == pat_rotation.CANOPY_PAT_REF:
-        return "agent_pat", "canopy-web mints a new token for the agent's login (the old one is revoked after a day)"
+        return "agent_pat", ("canopy-web mints a new token for the agent's login and asks someone who manages the "
+                             "vault to approve it (the old one is revoked a day after)")
     if account == "delegated":
         return "delegated", "the person who delegated it gives the agent a new token and revokes the old one"
     if provider == "google" or any(w in low for w in ("gmail", "google", "oauth", "refresh")):
@@ -551,14 +552,17 @@ def reissue(item: RotationItem, vault: Vault) -> list[dict]:
         row = {"kind": kind, "name": e.name, "action": action, "status": "todo", "detail": "", "task": ""}
         if kind == "agent_pat":
             try:
-                pat_rotation.rotate(agent, trigger="campaign", actor=item.campaign.created_by)
-                row.update(status="done", detail="rotated")
+                filed = pat_rotation.rotate(agent, trigger="campaign", actor=item.campaign.created_by)
+                ask = pat_rotation.waiting(agent)
+                row.update(status="requested" if filed.status == filed.PENDING else "done",
+                           detail=(f"a new login waits for approval: {ask['approval_url']}" if ask else "rotated"))
             except pat_rotation.RotationRefused as exc:
                 row.update(status="todo", detail=f"not rotated automatically: {exc}")
             except Exception as exc:  # noqa: BLE001 — one failed reissue must not stop the list
                 logger.exception("rotation campaign: rotating %s's PAT failed", agent.slug)
                 row.update(status="todo", detail=f"not rotated automatically: {type(exc).__name__}")
-        if row["status"] != "done":
+        # A login waiting for approval is asked for by its approval, not a task.
+        if row["status"] not in ("done", "requested"):
             owner = (e.delegated_by.email if kind == "delegated" and e.delegated_by_id else None)
             row["task"] = _task(item, vault, row, owner)
         out.append(row)

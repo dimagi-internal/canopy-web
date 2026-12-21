@@ -3,7 +3,7 @@ import { Button } from 'canopy-ui/ui'
 
 import { getAgentCredentialStatus } from '@/api/agents'
 import {
-  getPatRotation, giveCanopyLogin, rotatePatNow, setPatRotation, type PatRotationOut,
+  getPatRotation, giveCanopyLogin, rotatePatNow, setPatRotation, type LoginWaitingOut, type PatRotationOut,
 } from '@/api/deviceKeys'
 import { getKeyset } from '@/api/vault'
 import { RecoveryCodeBox } from '@/components/vault/RecoveryCodeBox'
@@ -14,22 +14,29 @@ import { useUnlockPrompt } from '@/vault/UnlockPrompt'
 
 /**
  * The agent's own sign-in to canopy — how it reads its tasks, sends its email and
- * reports back. One click makes it and stores it straight in the vault (the browser
- * never sees it); canopy-web then renews it on a schedule, the old one working for
- * 24 hours after. Someone who has never set up their key does that first, inline: one
+ * reports back. One click makes it (the browser never sees it) and files it for
+ * approval: someone who manages the agent's vault approves it with a passkey, and
+ * their browser writes it into the vault under its key (`pat_rotation.py`). Renewals,
+ * scheduled or now, wait for the same approval; the current login keeps working until
+ * then, and for 24 hours after. Whoever clicked and may approve goes straight to the
+ * approval's page. Someone who has never set up their key does that first, inline: one
  * passkey touch and a recovery code to keep.
  *
- * One block: whether it exists, whether it renews, and one way to replace it now.
+ * One block: whether it exists, whether it renews, what waits for approval, and one way
+ * to replace it now.
  */
 
 // The variable name the agent's code reads it under (`apps/agents/credentials/pat_rotation.py::CANOPY_PAT_REF`).
 export const CANOPY_LOGIN_REF = 'CANOPY_WEB_PAT'
+
+const goTo = (path: string) => window.location.assign(path)
 
 export function AgentCanopyLogin({
   slug,
   canEdit,
   reloadKey = 0,
   onChanged,
+  go = goTo,
 }: {
   slug: string
   canEdit: boolean
@@ -37,6 +44,8 @@ export function AgentCanopyLogin({
   reloadKey?: number
   /** The login was made or replaced: the vault's table should show it. */
   onChanged?: () => void
+  /** Open a page (the approval's): the browser's own navigation unless a test stands in. */
+  go?: (path: string) => void
 }) {
   const [hasLogin, setHasLogin] = useState<boolean | null>(null)
   const [rotation, setRotation] = useState<PatRotationOut | null>(null)
@@ -44,6 +53,7 @@ export function AgentCanopyLogin({
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [code, setCode] = useState<PreparedRecovery | null>(null)
+  const [waitingNow, setWaiting] = useState<LoginWaitingOut | null>(null)
   const { prompt, element } = useUnlockPrompt()
 
   useEffect(() => {
@@ -73,8 +83,20 @@ export function AgentCanopyLogin({
     }
   }
 
+  /** A new login waits for approval: whoever may approve it goes there now; anyone else is told. */
+  const awaitApproval = (waiting: LoginWaitingOut | null | undefined) => {
+    if (waiting?.may_approve) go(waiting.approval_path)
+  }
+
   const mint = async () => {
     const out = await giveCanopyLogin(slug)
+    if (out.waiting) {
+      setRotation((r) => (r ? { ...r, waiting: out.waiting } : r))
+      setWaiting(out.waiting)
+      awaitApproval(out.waiting)
+      onChanged?.()
+      return
+    }
     setNote(out.rotation_enabled
       ? `Done — it signs in to canopy as ${out.user_email}, and the login renews itself.`
       : `Done — it signs in to canopy as ${out.user_email}.${out.rotation_note ? ` It won't renew on its own yet: ${out.rotation_note}` : ''}`)
@@ -112,11 +134,18 @@ export function AgentCanopyLogin({
   const replaceNow = () => {
     if (!window.confirm('Make a new login now? The old one keeps working for 24 hours.')) return
     // Renewing is the graceful way; with it off, making one afresh is the same thing.
-    if (rotation?.enabled) void run(async () => { setRotation(await rotatePatNow(slug)); onChanged?.() }, 'Could not make a new login.')
-    else void give()
+    if (rotation?.enabled) {
+      void run(async () => {
+        const out = await rotatePatNow(slug)
+        setRotation(out)
+        awaitApproval(out.waiting)
+        onChanged?.()
+      }, 'Could not make a new login.')
+    } else void give()
   }
 
   const last = rotation?.history[0]
+  const waiting = waitingNow ?? rotation?.waiting ?? null
   return (
     <section id="canopy-login" className="scroll-mt-6 space-y-2" data-testid="agent-canopy-login">
       <span id="cred-pat-rotation" />
@@ -132,7 +161,18 @@ export function AgentCanopyLogin({
         </p>
       )}
 
-      {canEdit && !hasLogin && hasLogin !== null && !code && (
+      {waiting && (
+        <p className="text-[12px] text-foreground" data-testid="canopy-login-waiting">
+          {waiting.purpose === 'canopy_login' ? 'Its login is made and' : 'A new login'} waits for someone who manages
+          its vault to approve it ({waiting.approval_key}); approving stores it in the vault
+          {waiting.purpose === 'canopy_login' ? '' : ', and the current one keeps working until then'}.{' '}
+          <a href={waiting.approval_path} className="text-primary underline" data-testid="canopy-login-approval">
+            {waiting.may_approve ? 'Approve it' : 'See the request'}
+          </a>
+        </p>
+      )}
+
+      {canEdit && !hasLogin && hasLogin !== null && !code && !waiting && (
         <Button size="sm" disabled={busy} onClick={() => void give()} data-testid="canopy-login-give">
           {busy ? 'Working…' : 'Give it its canopy login'}
         </Button>
@@ -154,7 +194,7 @@ export function AgentCanopyLogin({
             </label>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || !!waiting}
               onClick={replaceNow}
               data-testid="pat-rotate-now"
               className="min-h-11 rounded-md border border-input px-3 py-1 text-[12px] text-foreground hover:border-primary disabled:opacity-40 sm:min-h-0"
@@ -167,6 +207,7 @@ export function AgentCanopyLogin({
             {rotation.enabled && rotation.next_due_at ? ` · next ${new Date(rotation.next_due_at).toLocaleDateString()}` : ''}
             {!rotation.enabled && ' · it will stop working when it expires'}
             {last?.status === 'failed' && <span className="text-destructive"> · last attempt failed: {last.detail}</span>}
+            {last?.status === 'closed' && !waiting && <span> · the last new login was not approved: {last.detail}</span>}
           </p>
         </div>
       )}

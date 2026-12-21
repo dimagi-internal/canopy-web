@@ -734,12 +734,17 @@ class AgentPatRotation(models.Model):
     """One automatic (or on-demand) rotation of an agent's `canopy-pat`
     (`apps/agents/credentials/pat_rotation.py`).
 
-    The new token is written to the agent's `canopy-pat` AgentCredential; the
-    old one keeps working for the overlap (`revoke_after`, also set as its
-    `expires_at` so it dies even if nothing revokes it) and is then revoked."""
+    The new token waits in an `agent.credential_change` approval; once approved it is the
+    agent's `CANOPY_WEB_PAT` AgentCredential, and the old one keeps working for the overlap
+    (`revoke_after`, also set as its `expires_at` so it dies even if nothing revokes it) and
+    is then revoked."""
 
-    ROTATED, FAILED = "rotated", "failed"
-    STATUS_CHOICES = [(ROTATED, "Rotated"), (FAILED, "Failed")]
+    #: `pending`: a new token is minted and waits, sealed, in an `agent.credential_change` approval
+    #: (`AgentCredentialChange.minted_token` is `new_token`); `rotated` once approved; `closed` when
+    #: that request closed unapplied (its token revoked); `failed` when it could not be filed.
+    PENDING, ROTATED, CLOSED, FAILED = "pending", "rotated", "closed", "failed"
+    STATUS_CHOICES = [(PENDING, "Waiting for approval"), (ROTATED, "Rotated"), (CLOSED, "Not approved"),
+                      (FAILED, "Failed")]
 
     agent = models.ForeignKey(Agent, on_delete=models.CASCADE, related_name="pat_rotations")
     status = models.CharField(max_length=10, choices=STATUS_CHOICES)

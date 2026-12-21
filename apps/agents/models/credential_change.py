@@ -48,6 +48,13 @@ class AgentCredentialChange(models.Model):
     decided_at = models.DateTimeField(null=True, blank=True)
     #: Why approving did not apply it (`failed`), shown to whoever asked.
     error = models.TextField(blank=True, default="")
+    #: What canopy-web filed it for, when it filed it itself ("" for an agent's own ask):
+    #: `canopy_login` (the agent's first login) or `pat_rotation` (a new login replacing the old).
+    purpose = models.CharField(max_length=24, blank=True, default="")
+    #: The login token canopy-web minted for this request (its value is what `sealed` holds): applying
+    #: it retires the old login after the overlap; closing it unapplied revokes this one.
+    minted_token = models.ForeignKey("tokens.PersonalToken", null=True, blank=True, on_delete=models.SET_NULL,
+                                     related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
