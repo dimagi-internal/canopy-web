@@ -25,6 +25,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces.links import base_url
 
 from . import engagement, ideas, participants, proposals, services, work
+from .services import freshness
 from .api_proposals import resolve_task_ref
 from .credentials import workspace_vaults
 from .gates import (
@@ -296,7 +297,7 @@ def list_tasks(request: HttpRequest, slug: str, project: str = "", status: str =
         work.task_rows(AgentTask.objects.filter(services.task_read_q(request.user), board)),
         user=request.user, project="" if target is not None else project, status=status,
         waiting=waiting, ask=ask, batch=batch, parent=parent)
-    return [AgentTaskOut.model_validate(t) for t in qs]
+    return [AgentTaskOut.model_validate(t) for t in freshness.annotate_linked_work(qs)]
 
 
 @router.post("/{slug}/tasks/", response={201: list[AgentTaskOut], **refusals(422)},
@@ -341,6 +342,7 @@ def create_tasks(request: HttpRequest, slug: str, payload: list[AgentTaskIn]) ->
 def get_task(request: HttpRequest, slug: str, ref: str) -> AgentTaskDetailOut:
     agent = agent_for_read(request, slug)
     task = _get_task_or_404(agent, ref, request)
+    freshness.annotate_linked_work([task])
     # Built from the plain task shape: `task.actions` is a manager, not a list.
     return AgentTaskDetailOut(
         **AgentTaskOut.model_validate(task).model_dump(),

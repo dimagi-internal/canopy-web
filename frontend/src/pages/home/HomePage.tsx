@@ -193,7 +193,7 @@ export function HomePage(): JSX.Element {
     void refresh()
   }
 
-  async function onAct(item: AttentionRow, action: 'approve' | 'decline' | 'reply', comment = '') {
+  async function onAct(item: AttentionRow, action: 'approve' | 'decline' | 'reply' | 'handback', comment = '') {
     if (!item.target.key) return
     drop([item.key])
     try {
@@ -593,7 +593,7 @@ function SessionRow({ s, workspaceName, showAgent = true }: {
 function AttentionRow({ item, workspaceName, onAct, onHide }: {
   item: AttentionRow
   workspaceName?: string
-  onAct: (i: AttentionRow, a: 'approve' | 'decline' | 'reply', comment?: string) => Promise<void>
+  onAct: (i: AttentionRow, a: 'approve' | 'decline' | 'reply' | 'handback', comment?: string) => Promise<void>
   onHide: (items: AttentionRow[], days?: number) => Promise<void>
 }): JSX.Element {
   const [replying, setReplying] = useState(false)
@@ -632,6 +632,11 @@ function AttentionRow({ item, workspaceName, onAct, onHide }: {
           {canTask && item.actions.includes('decline') && (
             <button type="button" onClick={() => void onAct(item, 'decline')}
               className="rounded border border-border px-2 py-0.5 text-foreground-secondary hover:bg-muted">Decline</button>
+          )}
+          {canTask && item.actions.includes('handback') && (
+            <button type="button" onClick={() => void onAct(item, 'handback')}
+              title={item.agent_slug ? `You did what it was waiting on: ${nameOf(item.agent_slug)} checks it and carries on` : 'You did what it was waiting on'}
+              className="rounded bg-primary px-2 py-0.5 font-medium text-primary-foreground hover:bg-primary/90">Did my part</button>
           )}
           {canTask && item.actions.includes('reply') && (
             <button type="button" onClick={() => setReplying((v) => !v)}

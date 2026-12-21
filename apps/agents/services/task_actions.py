@@ -35,6 +35,9 @@ _EFFECT = {
     AgentTaskAction.SNOOZE: (False, None, False),
     AgentTaskAction.DUPLICATE: (True, AgentTask.DECLINED, False),
     AgentTaskAction.COMMENT: (False, None, False),  # words only: `_comment`
+    # "I did my part": the person the card waits on hands it back. Their step is
+    # finished, not the card, so it goes back in progress and the agent picks it up.
+    AgentTaskAction.HANDBACK: (True, AgentTask.IN_PROGRESS, True),
 }
 
 #: What may be done to a recurring template, which stays in backlog and never completes.
@@ -161,6 +164,9 @@ def act(task: AgentTask, *, action: str, comment: str = "", by: str, by_user=Non
         raise ClosedAskError(f"{name} is {task.status}, not in progress — nothing to nudge")
     if action == AgentTaskAction.NUDGE and task.agent_id is None:
         raise ClosedAskError(f"{name} is not assigned to an agent — there is nobody to nudge")
+    if action == AgentTaskAction.HANDBACK and (task.status not in LIVE_STATUSES or not (
+            task.waiting_on_user_id is not None or task.ask_is_open)):
+        raise ClosedAskError(f"{name} is not waiting on anyone — there is nothing to hand back")
 
     closes, status, follow_up = _EFFECT[action]
     if action == AgentTaskAction.REPLY:
@@ -172,6 +178,14 @@ def act(task: AgentTask, *, action: str, comment: str = "", by: str, by_user=Non
         # Nobody's queue to put it on, and no agent to start: the action is the
         # whole of it. Approving a person's task moves it to In progress.
         follow_up = False
+    elif (action in (AgentTaskAction.DONE, AgentTaskAction.DECLINE) and not by_agent_itself
+          and may_start_turns and getattr(by_user, "is_authenticated", False)):
+        # A person ending an agent's card: the row waits on the agent's queue, so
+        # the agent learns its card closed instead of finding out from the board.
+        # canopy's own closes (a schedule's nag) say nothing the agent must hear, and
+        # a screen's tick (a workspace app, a dynamic view: may_start_turns=False)
+        # never queues the agent.
+        follow_up = True
 
     row = AgentTaskAction(
         agent=task.agent, task=task, action=action, comment=comment, by=by,
@@ -186,6 +200,7 @@ def act(task: AgentTask, *, action: str, comment: str = "", by: str, by_user=Non
     job_review = task.job_schedule_id is not None
     starts_card_turn = task.agent_id is not None and not job_review and (
         action in (AgentTaskAction.APPROVE, AgentTaskAction.NUDGE)
+        or (action == AgentTaskAction.HANDBACK and not by_agent_itself)
         or (action == AgentTaskAction.REPLY and closes and not by_agent_itself)
         or (action == AgentTaskAction.REPLY and not closes and may_start_turns))
     if runs_on_approve and task.on_approve:
@@ -200,7 +215,8 @@ def act(task: AgentTask, *, action: str, comment: str = "", by: str, by_user=Non
         row.applied_at = timezone.now()
         row.save()
         answers = action == AgentTaskAction.REPLY and closes
-        turn, _created = enqueue_task_turn(task, action=row, kind="answer" if answers else None)
+        kind = "answer" if answers else ("handback" if action == AgentTaskAction.HANDBACK else None)
+        turn, _created = enqueue_task_turn(task, action=row, kind=kind)
         turns = [turn]
         task.dispatched_at = timezone.now()
         follow_up = False
@@ -208,6 +224,13 @@ def act(task: AgentTask, *, action: str, comment: str = "", by: str, by_user=Non
         task.ask_closed_at = timezone.now()
         # Answered: nobody is waiting on a person any more.
         task.waiting_on_user = None
+    if action in (AgentTaskAction.HANDBACK, AgentTaskAction.DONE, AgentTaskAction.DECLINE,
+                  AgentTaskAction.DUPLICATE):
+        # Their part is done, or the card is: either way it waits on nobody.
+        task.waiting_on_user = None
+    if action not in (AgentTaskAction.SNOOZE, AgentTaskAction.NUDGE):
+        # A person deciding, answering or handing back says where the card stands.
+        task.reported_at = timezone.now()
     if status:
         task.status = status
     elif runs_on_approve and turns:

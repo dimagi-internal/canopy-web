@@ -212,6 +212,8 @@ def test_every_action_is_deliberately_tiered():
                    # Triage's verbs decide what is on the board, as approve and decline do.
                    AgentTaskAction.ACCEPT, AgentTaskAction.BACKLOG, AgentTaskAction.SNOOZE,
                    AgentTaskAction.DUPLICATE,
+                   # The person a card waits on says they did their part; they may not be an editor.
+                   AgentTaskAction.HANDBACK,
                    # A comment is words only: any reader of the task, and it starts nothing.
                    AgentTaskAction.COMMENT}
     assert _EDITOR_ACTIONS | interaction == all_actions, (

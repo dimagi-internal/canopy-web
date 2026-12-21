@@ -526,6 +526,8 @@ class AgentTaskIn(StrictModel):
     rationale: str = ""
     source_url: str = Field(default="", max_length=500)
     plan: str = ""
+    #: How anyone can check this is done: a command, query or URL and what it must show.
+    done_when: str = ""
     due: dt.date | None = None
     links: list[AgentTaskLink] = Field(default_factory=list)
     notes: str = ""
@@ -629,6 +631,22 @@ class AgentTaskOut(StrictModel):
     rationale: str
     source_url: str
     plan: str
+    #: How anyone can check this is done: a command, query or URL and what it must show.
+    done_when: str = ""
+    #: What the last check of `done_when` found: pass, fail, unknown (could not check), or "" (never checked).
+    verified_state: str = ""
+    verified_at: dt.datetime | None = None
+    #: The evidence behind `verified_state`, or why it could not be checked.
+    verified_note: str = ""
+    #: When an agent or person last wrote where the card stands (status, next action, notes, the wait,
+    #: the check). Null: not since this field existed; read `created_at`.
+    reported_at: dt.datetime | None = None
+    #: When the newest turn started for this card last ran. Lists that compute it fill it; null otherwise.
+    linked_work_at: dt.datetime | None = None
+    #: Why an open card should be re-checked before anyone repeats it: `newer_work` (a turn for it ran
+    #: after it was last reported on), `wait_aging` (it has waited on a person for days with nothing
+    #: reported since), or "".
+    stale_reason: str = ""
     due: dt.date | None = None
     links: list[AgentTaskLink] = Field(default_factory=list)
     notes: str
@@ -689,6 +707,12 @@ class AgentTaskPatch(StrictModel):
     rationale: str | None = None
     source_url: str | None = Field(default=None, max_length=500)
     plan: str | None = None
+    #: How anyone can check this is done (a command, query or URL and what it must show). `""` clears it.
+    done_when: str | None = None
+    #: What a check of `done_when` just found. Writing it stamps `verified_at`; say what you saw in
+    #: `verified_note`. `unknown` means you could not check, which is not the same as `fail`.
+    verified_state: Literal["", "pass", "fail", "unknown"] | None = None
+    verified_note: str | None = None
     due: dt.date | None = None
     notes: str | None = None
     position: int | None = None
@@ -716,9 +740,11 @@ class AgentTaskActionIn(StrictModel):
     #: approve (start now) · decline · reply (a reply needs a comment) · nudge ·
     #: done · accept (→ todo) · backlog · snooze (comment: a date, default a
     #: week) · duplicate (comment: the key it duplicates) · comment (words only:
-    #: answers no ask, starts nothing). Field changes are a PATCH, not an action.
+    #: answers no ask, starts nothing) · handback (the person the card waits on
+    #: did their part: closes the ask, ends the wait, starts the agent's turn).
+    #: Field changes are a PATCH, not an action.
     action: Literal["approve", "decline", "reply", "nudge", "done", "accept", "backlog", "snooze",
-                    "duplicate", "comment"]
+                    "duplicate", "comment", "handback"]
     comment: str = ""
 
 

@@ -102,6 +102,8 @@ def upsert_turn(agent: Agent, data, initiator=None) -> Turn:
     extra_ref = dict(getattr(data, "origin_ref", None) or {})
     turn = _claim_dispatch_row(agent, data)
     if turn is not None:
+        # Keep the card the turn was dispatched for beside the ones the report names.
+        fields["task_ext_ids"] = list(dict.fromkeys([*(turn.task_ext_ids or []), *data.task_ext_ids]))
         # cli_session_id is unique per agent: a second turn closed from the same
         # reused session keeps its own (usually blank) id rather than colliding.
         if agent.turns.filter(cli_session_id=data.cli_session_id).exclude(pk=turn.pk).exists():

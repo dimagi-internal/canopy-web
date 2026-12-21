@@ -12,6 +12,8 @@ from .models import AgentTask
 
 _REASON = {AgentTask.ASK_REVIEW: "Approve or decline", AgentTask.ASK_QUESTION: "Question for you"}
 _ACTIONS = {AgentTask.ASK_REVIEW: ("approve", "decline", "reply"), AgentTask.ASK_QUESTION: ("reply",)}
+#: A card parked on you, with no question open: say you did your part, or reply.
+_YOUR_MOVE = ("handback", "reply")
 
 
 def items(request, *, slugs: set[str]) -> list[AttentionRow]:
@@ -35,7 +37,8 @@ def items(request, *, slugs: set[str]) -> list[AttentionRow]:
             project=t.project.name if t.project_id else "",
             url=scoped_path(ws, f"/tasks/{t.key}"),
             last_activity_at=t.updated_at,
-            actions=_ACTIONS.get(t.ask_kind, ("reply",)) if open_ask else ("reply",),
+            actions=(_ACTIONS.get(t.ask_kind, ("reply",)) if open_ask
+                     else _YOUR_MOVE if t.agent_id else ("reply",)),
             target={"agent": t.agent_slug or "", "task": t.ref, "key": t.key},
         ))
     return out

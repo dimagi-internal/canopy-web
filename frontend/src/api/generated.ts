@@ -33081,6 +33081,32 @@ export interface components {
             readonly source_url: string;
             /** Plan */
             readonly plan: string;
+            /**
+             * Done When
+             * @default
+             */
+            readonly done_when: string;
+            /**
+             * Verified State
+             * @default
+             */
+            readonly verified_state: string;
+            /** Verified At */
+            readonly verified_at?: string | null;
+            /**
+             * Verified Note
+             * @default
+             */
+            readonly verified_note: string;
+            /** Reported At */
+            readonly reported_at?: string | null;
+            /** Linked Work At */
+            readonly linked_work_at?: string | null;
+            /**
+             * Stale Reason
+             * @default
+             */
+            readonly stale_reason: string;
             /** Due */
             readonly due?: string | null;
             /** Links */
@@ -40155,6 +40181,11 @@ export interface components {
              * @default
              */
             readonly plan: string;
+            /**
+             * Done When
+             * @default
+             */
+            readonly done_when: string;
             /** Due */
             readonly due?: string | null;
             /** Links */
@@ -40460,6 +40491,32 @@ export interface components {
             readonly source_url: string;
             /** Plan */
             readonly plan: string;
+            /**
+             * Done When
+             * @default
+             */
+            readonly done_when: string;
+            /**
+             * Verified State
+             * @default
+             */
+            readonly verified_state: string;
+            /** Verified At */
+            readonly verified_at?: string | null;
+            /**
+             * Verified Note
+             * @default
+             */
+            readonly verified_note: string;
+            /** Reported At */
+            readonly reported_at?: string | null;
+            /** Linked Work At */
+            readonly linked_work_at?: string | null;
+            /**
+             * Stale Reason
+             * @default
+             */
+            readonly stale_reason: string;
             /** Due */
             readonly due?: string | null;
             /** Links */
@@ -40536,6 +40593,12 @@ export interface components {
             readonly source_url?: string | null;
             /** Plan */
             readonly plan?: string | null;
+            /** Done When */
+            readonly done_when?: string | null;
+            /** Verified State */
+            readonly verified_state?: ("" | "pass" | "fail" | "unknown") | null;
+            /** Verified Note */
+            readonly verified_note?: string | null;
             /** Due */
             readonly due?: string | null;
             /** Notes */
@@ -40573,7 +40636,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            readonly action: "approve" | "decline" | "reply" | "nudge" | "done" | "accept" | "backlog" | "snooze" | "duplicate" | "comment";
+            readonly action: "approve" | "decline" | "reply" | "nudge" | "done" | "accept" | "backlog" | "snooze" | "duplicate" | "comment" | "handback";
             /**
              * Comment
              * @default
@@ -46299,6 +46362,11 @@ export interface components {
              * @default
              */
             readonly plan: string;
+            /**
+             * Done When
+             * @default
+             */
+            readonly done_when: string;
             /** Due */
             readonly due?: string | null;
             /** Links */
@@ -46901,6 +46969,32 @@ export interface components {
             readonly source_url: string;
             /** Plan */
             readonly plan: string;
+            /**
+             * Done When
+             * @default
+             */
+            readonly done_when: string;
+            /**
+             * Verified State
+             * @default
+             */
+            readonly verified_state: string;
+            /** Verified At */
+            readonly verified_at?: string | null;
+            /**
+             * Verified Note
+             * @default
+             */
+            readonly verified_note: string;
+            /** Reported At */
+            readonly reported_at?: string | null;
+            /** Linked Work At */
+            readonly linked_work_at?: string | null;
+            /**
+             * Stale Reason
+             * @default
+             */
+            readonly stale_reason: string;
             /** Due */
             readonly due?: string | null;
             /** Links */
