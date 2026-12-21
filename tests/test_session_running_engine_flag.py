@@ -33,7 +33,7 @@ def _ctx():
     return user, ws, c
 
 
-def _binding(user, ws, *, agent_status, stale=False, interacted=None, key="echo-1"):
+def _binding(user, ws, *, agent_status, stale=False, interacted=None, key="echo-1", seen=None):
     session = Session.objects.create(workspace=ws, origin=Session.ORIGIN_RUNNER, title="disc")
     runner = Runner.objects.create(name="laptop", workspace=ws, location=Runner.LOCAL,
                                    status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
@@ -42,7 +42,7 @@ def _binding(user, ws, *, agent_status, stale=False, interacted=None, key="echo-
         session=session, runner=runner, session_key=key,
         agent_status=agent_status, agent_status_stale=stale,
         last_interacted_at=interacted or timezone.now(),
-        live_seen_at=timezone.now(),
+        live_seen_at=seen or timezone.now(),
     )
 
 
@@ -75,6 +75,33 @@ def test_dissent_cannot_resurrect_an_offline_runner():
     binding.runner.save(update_fields=["last_heartbeat_at"])
     assert binding.runner.live_status != Runner.ONLINE
     assert is_session_running(binding) is False
+
+
+def test_a_flag_the_runner_stopped_reporting_is_not_running():
+    """The box is online, but it dropped this session from its report months ago: the
+    "working" it last said is frozen on the binding, not an observation of now. Seen
+    live on an agent's Overview — 13 archived sessions from one online laptop, each
+    still "running", ranked above the chief-of-staff turn that ran that morning."""
+    user, ws, _ = _ctx()
+    months = timezone.now() - dt.timedelta(days=60)
+    _, frozen = _binding(user, ws, agent_status="working", interacted=months, seen=months)
+    assert frozen.runner.live_status == Runner.ONLINE
+    assert is_session_running(frozen) is False
+    # A frozen dissent is no better than a frozen "working".
+    _, dissent = _binding(user, ws, agent_status="completed", stale=True, key="echo-2",
+                          interacted=months, seen=months)
+    assert is_session_running(dissent) is False
+
+
+def test_a_frozen_flag_does_not_outrank_todays_session():
+    """The list ranks running above recency; a frozen flag must not buy that rank."""
+    user, ws, c = _ctx()
+    months = timezone.now() - dt.timedelta(days=60)
+    old, _ = _binding(user, ws, agent_status="working", interacted=months, seen=months)
+    today = Session.objects.create(workspace=ws, title="today", created_by=user)
+    rows = c.get("/api/canopy-sessions/?state=all&limit=1").json()
+    assert [r["id"] for r in rows] == [str(today.id)], rows
+    assert old.id != today.id
 
 
 def test_a_working_flag_does_not_need_the_dissent():

@@ -170,7 +170,9 @@ def _working_session(ws, runner, owner, key="hal-turn-1"):
 
     agent = Agent.objects.create(slug=f"a-{key}", name="A", workspace=ws, owner=owner)
     session = Session.objects.create(agent=agent, workspace=ws, origin=Session.ORIGIN_RUNNER, title=key)
-    RunnerBinding.objects.create(session=session, runner=runner, session_key=key, agent_status="working")
+    # The report that carries the flag stamps `live_seen_at` with it.
+    RunnerBinding.objects.create(session=session, runner=runner, session_key=key, agent_status="working",
+                                 live_seen_at=timezone.now())
     return session
 
 
