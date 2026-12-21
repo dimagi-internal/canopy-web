@@ -67,6 +67,7 @@ import abc
 import base64
 import codecs
 import contextlib
+import copy
 import datetime
 import fcntl
 import fnmatch
@@ -3088,6 +3089,28 @@ def _connection_mcp(runner_id: str, turn_id: str, slug: str, staged) -> tuple[st
     servers = [n for n in body.get("servers") or [] if isinstance(n, str) and _MCP_SERVER_NAME.fullmatch(n)]
     _log(f"connections.mcp agent={slug} turn={turn_id} servers={','.join(servers)} refused={len(disallowed)}")
     return config, disallowed
+
+
+def _with_connection_mcp(meta: dict | None, connection_mcp) -> dict | None:
+    """`meta` (a session's `_meta`, or None) with the connection MCP servers of
+    `connection_mcp` ((config path, tools to refuse), from `_connection_mcp`) added to
+    `claudeCode.options`: their servers beside any already there, their refused tools
+    beside any already refused. None when the config cannot be read (one warn line; the
+    turn runs without them, as under `claude -p` when the CLI fails)."""
+    path, refused = connection_mcp
+    try:
+        servers = json.loads(pathlib.Path(path).read_text()).get("mcpServers")
+    except (OSError, ValueError, AttributeError) as exc:
+        _log(f"warn: connections.mcp_unreadable config={path} reason={type(exc).__name__}")
+        return None
+    if not isinstance(servers, dict) or not servers:
+        return None
+    out = copy.deepcopy(meta) if meta else {}
+    options = out.setdefault("claudeCode", {}).setdefault("options", {})
+    options["mcpServers"] = {**(options.get("mcpServers") or {}), **servers}
+    if refused:
+        options["disallowedTools"] = sorted({*(options.get("disallowedTools") or ()), *refused})
+    return out
 
 
 def _drop_connection_mcp() -> None:
@@ -7102,7 +7125,7 @@ def run_acp(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
                    agent=agent_slug or "", executor="acp", session=session_id,
                    resume=resume or "", cwd=str(workdir),
                    relayed=isinstance(getattr(agent, "proc", None), RelayProc),
-                   lean=bool(getattr(agent, "_session_meta", None)) or None,
+                   lean=bool(getattr(_TURN_ENV, "lean", False)) or None,
                    streams=bool(getattr(_TURN_ENV, "live_text", None)) or None)
 
     started = time.time()
@@ -7125,8 +7148,16 @@ def run_acp(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
             _TURN_ENV.relay_turn = ""
         position, on_flushed = _acp_progress_hooks(turn_id) if relay_spawn else (None, None)
         extra = {k: v for k, v in (("ask_human", ask_human), ("spawn", relay_spawn)) if v is not None}
-        if getattr(_TURN_ENV, "lean", False) and _takes_kwarg(core.AcpAgent, "session_meta"):
+        takes_meta = _takes_kwarg(core.AcpAgent, "session_meta")
+        if getattr(_TURN_ENV, "lean", False) and takes_meta:
             extra["session_meta"] = _lean_session_meta(brief=getattr(_TURN_ENV, "page_brief", "") or "")
+        # The turn's connection MCP servers (`_connection_mcp`): `claude -p` takes them as
+        # `--mcp-config`, a session over ACP as `claudeCode.options` in its `_meta`.
+        connection_mcp = getattr(_TURN_ENV, "connection_mcp", None)
+        if connection_mcp and not SENSITIVE_DATA_MODE and takes_meta:
+            meta = _with_connection_mcp(extra.get("session_meta"), connection_mcp)
+            if meta is not None:
+                extra["session_meta"] = meta
         live = getattr(_TURN_ENV, "live_text", None)
         live_kw = {"on_text": live} if live is not None and _takes_kwarg(drive_turn, "on_text") else {}
         make_agent = core.AcpAgent
