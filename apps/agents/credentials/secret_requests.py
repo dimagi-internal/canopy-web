@@ -2,10 +2,14 @@
 
 
 The agent's session calls `request_agent_secret` (a route, so an MCP tool too)
-and the chat shows a seal card under that tool call. The card seals the value in
-the person's browser to the agent's endorsed recipients (`zks1`, zk-v1 §6/§7)
-and sends only that. Nothing here — model, route or tool result — ever carries a
-value: a request has a name, a reason and a status.
+and the chat shows a seal card under that tool call. A person who holds the
+agent's vault key (a current member wrap, `zk.current_member_wrap`) writes the
+value under it (`zk1`), so it enters the vault readable by every holder of the
+key (docs/architecture/vault.md § How a value enters a vault). Anyone else who
+may answer seals it in their browser to the agent's endorsed recipients
+(`zks1`, zk-v1 §6/§7). Only that ciphertext is sent. Nothing here — model,
+route or tool result — ever carries a value: a request has a name, a reason
+and a status.
 
 Who may answer (`may_answer`), the "secret writer" gate:
 
@@ -140,11 +144,18 @@ def may_answer(req, user) -> bool:
 
 
 def fulfil(req, *, kv: int, value_zk: str, user) -> None:
-    """Store a `zks1` value for the request's name, atomically with closing it."""
+    """Store a value for the request's name, atomically with closing it: `zk1` under the vault key
+    from someone who holds it at the current kv, else `zks1` sealed to the agent's readers."""
 
-    if not is_sealed(value_zk):
+    if value_zk.startswith(zk.ZK_PREFIX):
+        if zk.current_member_wrap(req.agent, user) is None or kv != req.agent.zk_kv:
+            raise RequestError(422, "sealed_only",
+                               "you hold no copy of the agent's current vault key: send the value sealed to its "
+                               "readers (zks1)")
+    elif not is_sealed(value_zk):
         raise RequestError(422, "sealed_only",
-                           "send the value sealed to the agent's readers (zks1) — never plaintext or zk1")
+                           "send the value under the vault key (zk1, if you hold it) or sealed to the agent's "
+                           "readers (zks1) — never plaintext")
     if not may_answer(req, user):
         raise RequestError(403, "forbidden", "you cannot answer this request")
     with transaction.atomic():

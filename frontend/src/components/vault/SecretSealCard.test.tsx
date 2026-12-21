@@ -10,12 +10,18 @@ const vault = vi.hoisted(() => ({
   getZkRecipients: vi.fn(),
 }))
 vi.mock('@/api/vault', () => vault)
-vi.mock('@/vault/operations', () => ({
+const ops = vi.hoisted(() => ({
   endorseReaders: vi.fn(),
   sealAndStore: vi.fn(),
   stepUpAndUnlock: vi.fn(),
+  storeUnderVaultKey: vi.fn(),
   unlockVaultKey: vi.fn(),
 }))
+vi.mock('@/vault/operations', () => ops)
+const trust = vi.hoisted(() => ({
+  assess: vi.fn(), changedKey: vi.fn(() => null), loadPins: vi.fn(() => []), newEndorsers: vi.fn(() => []), savePins: vi.fn(),
+}))
+vi.mock('@/vault/trust', () => trust)
 
 const { SecretSealCard } = await import('./SecretSealCard')
 
@@ -34,6 +40,37 @@ describe('SecretSealCard', () => {
     await waitFor(() => expect(field.value).toBe(PEM))
     expect(field.tagName).toBe('TEXTAREA')
     expect(vault.getKeyset).not.toHaveBeenCalled()
+  })
+
+  it('writes under the vault key when the person holds a copy of it, deciding about nobody', async () => {
+    const me = { userId: '7' }
+    vault.getKeyset.mockResolvedValue({ exists: true })
+    ops.stepUpAndUnlock.mockResolvedValue(me)
+    const d = { agent_id: '42', kv: 3, my_wrap: { v: 1 }, recipients: [], endorsements: [] }
+    vault.getZkRecipients.mockResolvedValue(d)
+    ops.storeUnderVaultKey.mockResolvedValue(true)
+    const stored = vi.fn()
+    render(<SecretSealCard slug="bailey" name="BAILEY_GH_APP_ID" onStored={stored} />)
+    fireEvent.change(screen.getByLabelText('Value for BAILEY_GH_APP_ID'), { target: { value: '12345' } })
+    fireEvent.click(screen.getByTestId('secret-seal-submit'))
+    expect((await screen.findByTestId('secret-seal-done')).textContent).toMatch(/under its vault key/)
+    expect(ops.storeUnderVaultKey).toHaveBeenCalledWith('bailey', 'BAILEY_GH_APP_ID', '12345', d, me, undefined)
+    expect(ops.sealAndStore).not.toHaveBeenCalled()
+    expect(stored).toHaveBeenCalledWith('BAILEY_GH_APP_ID')
+  })
+
+  it('seals to the readers, and says so, when the person holds no copy of the vault key', async () => {
+    const me = { userId: '7', publicJwk: {} }
+    vault.getKeyset.mockResolvedValue({ exists: true })
+    ops.stepUpAndUnlock.mockResolvedValue(me)
+    vault.getZkRecipients.mockResolvedValue({ agent_id: '42', kv: 3, my_wrap: null, recipients: [], endorsements: [] })
+    trust.assess.mockResolvedValue({ sealTo: [{}, {}], reachesAMachine: true, unconfirmed: [] })
+    render(<SecretSealCard slug="bailey" name="BAILEY_GH_APP_ID" />)
+    fireEvent.change(screen.getByLabelText('Value for BAILEY_GH_APP_ID'), { target: { value: '12345' } })
+    fireEvent.click(screen.getByTestId('secret-seal-submit'))
+    expect((await screen.findByTestId('secret-seal-sealed-note')).textContent).toMatch(/holds bailey's vault key/)
+    expect(ops.storeUnderVaultKey).not.toHaveBeenCalled()
+    expect(ops.sealAndStore).toHaveBeenCalled()
   })
 
   it('says plainly when the passkey check did not finish', async () => {

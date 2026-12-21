@@ -513,6 +513,17 @@ def my_wrap(agent, user):
     return AgentVaultWrap.objects.filter(agent=agent, kv=agent.zk_kv, kind="member", user=user).first()
 
 
+def current_member_wrap(agent, user):
+    """The caller's member wrap at the current kv, while they are still a member of the
+    agent's vault: who holds this may write a value as `zk1` under the vault key. None
+    for anyone else (an old copy left with someone removed from the vault counts for
+    nothing)."""
+    wrap = my_wrap(agent, user)
+    if wrap is None or getattr(user, "pk", None) not in member_ids(agent):
+        return None
+    return wrap
+
+
 def add_own_device_wraps(agent, *, kv: int, wraps: list, user) -> int:
     """A member of the agent's vault hands the vault key to their OWN machine, from their
     own copy: no manager, keeper or owner in the way of a teammate's new laptop.

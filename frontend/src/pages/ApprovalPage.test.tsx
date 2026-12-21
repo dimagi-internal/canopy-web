@@ -16,6 +16,11 @@ vi.mock('@/components/approvals/AwsSealedApprove', () => ({
     <div data-testid="aws-sealed-approve">{`${step.agent}:${step.request}:${renew ? 'renew' : 'approve'}`}</div>
   ),
 }))
+vi.mock('@/components/approvals/CredentialChangeApprove', () => ({
+  CredentialChangeApprove: ({ step }: { step: { agent: string; request: number } }) => (
+    <div data-testid="credential-change-approve">{`${step.agent}:${step.request}`}</div>
+  ),
+}))
 const here = { passkeys: true }
 const opened = vi.fn()
 vi.mock('@/auth/passkeyHere', () => ({
@@ -208,5 +213,14 @@ describe('ApprovalPage', () => {
     expect(plan.textContent).toContain('OLD_TOKEN: deleted')
     expect(screen.getByTestId('approval-theirs').textContent).toContain('CommCare moved to a newer pinned APK')
     expect(screen.getByTestId('approval-approve').textContent).toBe('Approve with your passkey')
+  })
+
+  it("a vault change that sets values is approved by the browser writing them under the vault key", async () => {
+    const step = { name: 'vault.credential_change', agent: 'ace', request: 5 }
+    get.mockResolvedValue({ ...CARD, kind: 'agent.credential_change', step_up: true, client_step: step })
+    open()
+    expect((await screen.findByTestId('credential-change-approve')).textContent).toBe('ace:5')
+    expect(screen.queryByTestId('approval-approve')).toBeNull()
+    expect(screen.getByTestId('approval-decline')).toBeTruthy()
   })
 })

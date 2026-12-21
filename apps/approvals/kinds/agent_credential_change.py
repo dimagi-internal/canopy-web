@@ -4,12 +4,17 @@ Filed by `POST /api/agents/{slug}/credential-requests` (`apps/approvals/api_cred
 never by hand: its one param is the server-made `AgentCredentialChange`, which holds the names, what
 happens to each, and each value sealed to the agent's readers. The bar is the one `PUT /credentials`
 sets — someone who manages the agent's vault (`credential_changes.may_manage`) — with a passkey touch
-made for this request, never an agent's login. The rules: `apps/agents/credentials/credential_changes.py`.
+made for this request, never an agent's login. A request that sets values has a `client_step`
+(`vault.credential_change`): in that same touch the approver's browser opens each sealed value and
+encrypts it under the vault key, and the approval carries those `zk1` values (`attachment`), which
+`execute` stores. The rules: `apps/agents/credentials/credential_changes.py`.
 """
 from __future__ import annotations
 
+from pydantic import Field, ValidationError
+
 from apps.agents.credentials import credential_changes as cc
-from apps.agents.credentials.zk import ZkError
+from apps.agents.credentials.zk import MAX_VALUE_ZK_LEN, ZkError
 from apps.agents.models import AgentCredentialChange
 from apps.approvals.models import ApprovalRequest
 from apps.common.schemas import StrictModel
@@ -28,6 +33,19 @@ _CLOSED = {ApprovalRequest.DECLINED: AgentCredentialChange.DECLINED,
 
 class Params(StrictModel):
     request: int
+
+
+class VaultKeyValue(StrictModel):
+    name: str = Field(max_length=120)
+    value_zk: str = Field(max_length=MAX_VALUE_ZK_LEN)
+
+
+class VaultKeyValues(StrictModel):
+    """What the approver's browser sends with its approval: each value the request sets, opened
+    from its sealed form and encrypted under the agent's vault key (`zk1`) at `kv`."""
+
+    kv: int
+    values: list[VaultKeyValue] = Field(max_length=cc.MAX_NAMES)
 
 
 def _row(pk: int) -> AgentCredentialChange:
@@ -52,8 +70,9 @@ class AgentCredentialChangeKind(Kind):
     needs = ("someone who manages the agent's vault (its admin and an owner or admin of its vault), "
              "with a passkey confirmation")
     does = ("Sets and deletes exactly the named values in the agent's own vault, as the agent asked. The "
-            "values were sealed to the agent's readers when it asked, so canopy-web never holds one in "
-            "plaintext and the approver never sees one, unless the agent filed it as non-secret configuration.")
+            "values were sealed to the agent's readers when it asked, and the approver's browser writes them "
+            "under the vault key, so canopy-web never holds one in plaintext and the approver never sees one, "
+            "unless the agent filed it as non-secret configuration.")
     step_up = True
 
     def describe(self, p: Params) -> Described:
@@ -67,8 +86,12 @@ class AgentCredentialChangeKind(Kind):
             summary=(f"{name} asks to change {len(row.changes)} value{'s' if len(row.changes) != 1 else ''} in its "
                      "own vault. Approving writes exactly these, as you; secret values stay hidden from everyone."),
             plan=[f"The agent {name} ({agent.workspace_id}) gets these changes in its own vault:", *lines,
-                  "Each new or changed value is stored exactly as the agent sent it, sealed to the agent's "
-                  "readers when it asked; canopy-web never held it in plaintext after that moment",
+                  ("Your browser opens each new or changed value and stores it encrypted under the agent's "
+                   "vault key, so every machine and person who holds that key can read it; canopy-web never "
+                   "held it in plaintext after the agent asked"
+                   if cc.needs_vault_key_values(row) else
+                   "Each new or changed value is stored exactly as the agent sent it, sealed to the agent's "
+                   "readers when it asked; canopy-web never held it in plaintext after that moment"),
                   "Recorded in the settings audit under your name",
                   "Approving needs your passkey, as changing the vault by hand does"],
             scopes=[f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"],
@@ -91,14 +114,39 @@ class AgentCredentialChangeKind(Kind):
             return f"the request is {row.status}"
         return cc.lapsed(row)
 
-    def execute(self, user, p: Params, request) -> dict:
+    def client_step(self, p: Params) -> dict | None:
+        row = _row(p.request)
+        if row.status != AgentCredentialChange.PENDING or not cc.needs_vault_key_values(row):
+            return None
+        return {"name": "vault.credential_change", "agent": row.agent.slug, "request": row.pk}
+
+    def attachment(self, p: Params, raw: dict | None) -> VaultKeyValues | None:
+        """A request that sets values is approved together with them, encrypted under the vault key
+        in the approver's browser: required for one, refused for one that only deletes (or whose
+        agent has no vault key yet). Checked before anything runs."""
+        row = _row(p.request)
+        if not cc.needs_vault_key_values(row):
+            return super().attachment(p, raw)
+        if not raw:
+            raise KindError("a change that sets values is approved with them written under the agent's vault key "
+                            "in your browser (the request's page does it)")
+        try:
+            got = VaultKeyValues.model_validate(raw)
+            cc.check_vault_key_values(row, got.kv, got.values)
+        except ValidationError as exc:
+            raise KindError(f"the values: {exc.errors()[0].get('msg', 'not valid')}") from exc
+        except cc.ChangeError as exc:
+            raise KindError(f"the values: {exc}") from exc
+        return got
+
+    def execute(self, user, p: Params, request, *, attachment: VaultKeyValues | None = None) -> dict:
         row = AgentCredentialChange.objects.select_for_update(of=("self",)).select_related("agent").filter(pk=p.request).first()
         if row is None or row.approval_id != request.pk:
             raise ExecError("This approval is not the one filed for that credential change.")
         if row.status != AgentCredentialChange.PENDING:
             raise ExecError(f"That credential change is {row.status}, not waiting for approval.")
         try:
-            done = cc.apply(row, user)
+            done = cc.apply(row, user, values=attachment.values if attachment is not None else None)
         except (ZkError, cc.ChangeError) as exc:
             raise ExecError(f"Nothing was changed: {exc}") from exc
         audit.note_change(scope=f"agent-credentials:{row.agent.slug}", before=done["before"], after=done["after"],

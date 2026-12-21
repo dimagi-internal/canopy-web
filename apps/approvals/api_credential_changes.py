@@ -3,7 +3,9 @@ manages that vault approves it.
 
 The rules are `apps/agents/credentials/credential_changes.py`'s module docstring. Asking files an
 approval of kind `agent.credential_change` (`kinds/agent_credential_change.py`), approved on its page
-with a passkey by someone who could make the change by hand. No route here returns a secret value.
+with a passkey by someone who could make the change by hand. No route here returns a secret value: the
+one that hands out a request's values (`…/sealed`) gives only the ciphertext sealed when it was filed,
+and only to someone who could approve it, whose browser writes them under the vault key.
 """
 from __future__ import annotations
 
@@ -75,6 +77,16 @@ class CredentialChangeOut(StrictModel):
     error: str = ""
     expires_at: dt.datetime | None = None
     created_at: dt.datetime
+
+
+class CredentialChangeSealedOut(StrictModel):
+    id: int
+    agent: str
+    #: The key version the values were sealed at; the approval sends them back under the vault key at it.
+    kv: int
+    #: `{name: sealed value}` for each name the request sets (`zks1`/`zks3`): ciphertext canopy-web
+    #: cannot open, sealed to the agent's readers when the request was filed.
+    values: dict[str, str]
 
 
 def _email(user) -> str:
@@ -195,3 +207,26 @@ def withdraw_credential_change(request: HttpRequest, slug: str, request_id: int)
         cc.close(row, AgentCredentialChange.CANCELLED, user=user)
     row.refresh_from_db()
     return _out(row)
+
+
+@router.get("/{slug}/credential-requests/{request_id}/sealed", response=CredentialChangeSealedOut,
+            summary="A pending credential change's values, as sealed when it was filed (ciphertext only)")
+# someone who could approve it (cc.may_manage): their browser opens each value sealed to them and
+# writes it under the vault key in the approval's one passkey touch
+@gate("agent-admin", "vault-admin", step_up="ciphertext only, sealed to the agent's readers; approving it "
+      "needs a passkey touch")
+def get_credential_change_sealed(request: HttpRequest, slug: str, request_id: int) -> CredentialChangeSealedOut:
+    """The values a pending request sets, exactly as sealed to the agent's readers when it was filed,
+    for someone who manages the agent's vault and so could approve it (403 otherwise). Their browser
+    opens each one with their own vault key and sends it back encrypted under the agent's vault key
+    as the approval's attachment. 404 for another agent's request; 409 for one no longer waiting."""
+    agent = _agent(request, slug)
+    if not cc.may_manage(agent, request.user):
+        raise HttpError(403, f"only someone who manages {agent.slug}'s vault, who could approve this, reads its values")
+    row = AgentCredentialChange.objects.select_related("agent", "approval").filter(agent=agent, pk=request_id).first()
+    if row is None:
+        raise HttpError(404, f"credential change request {request_id} not found")
+    _settle(row)
+    if row.status != AgentCredentialChange.PENDING:
+        raise HttpError(409, f"this credential change request is {row.status}, not waiting for approval")
+    return CredentialChangeSealedOut(id=row.pk, agent=agent.slug, kv=row.kv, values=dict(row.sealed or {}))

@@ -16,8 +16,9 @@ class AgentCredentialChange(models.Model):
     """An agent (or someone who may steer it) asking to set or delete named values in its own vault.
 
     Filed with an approval request of kind `agent.credential_change` (`approval`), which someone who
-    manages the agent's vault approves on its page with a passkey. Approving writes exactly
-    `sealed` (sets) and removes exactly `deletes`, as the approver."""
+    manages the agent's vault approves on its page with a passkey. Approving writes exactly the
+    names it sets, as the approver's browser encrypted them under the vault key from `sealed`
+    (`zk1`), and removes exactly its deletes, as the approver."""
 
     PENDING, APPLIED, FAILED, DECLINED, CANCELLED, EXPIRED = (
         "pending", "applied", "failed", "declined", "cancelled", "expired")

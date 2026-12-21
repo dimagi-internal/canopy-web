@@ -7,7 +7,7 @@ import {
   type SecretRequestOut,
   type ZkRecipientsOut,
 } from '@/api/vault'
-import { endorseReaders, sealAndStore, stepUpAndUnlock, unlockVaultKey, type Unlocked } from '@/vault/operations'
+import { endorseReaders, sealAndStore, stepUpAndUnlock, storeUnderVaultKey, unlockVaultKey, type Unlocked } from '@/vault/operations'
 import type { RsaJwk } from '@/vault/registry'
 import { assess, changedKey, loadPins, newEndorsers, savePins, type Assessment, type Endorser } from '@/vault/trust'
 import { isPasskeyRefusal, PASSKEY_NOT_COMPLETED } from '@/vault/prf'
@@ -20,10 +20,13 @@ import { PasskeyInBrowserNotice } from '@/auth/PasskeyInBrowserNotice'
  * Give an agent a secret — one field (pasted, or loaded from a file), sealed in
  * THIS browser.
  *
- * The value is sealed (`zks1`) to the agent's readers before anything leaves
- * the page, and only to readers vouched for by a key this browser trusts
- * (`@/vault/trust`): the person's own vault key, or someone they pinned. The
- * session that asked never sees it; neither does canopy-web.
+ * A person who holds the agent's vault key writes the value under it (`zk1`),
+ * so every holder of the key reads it, now and later. Anyone else seals it
+ * (`zks1`) to the agent's readers before anything leaves the page, and only to
+ * readers vouched for by a key this browser trusts (`@/vault/trust`): the
+ * person's own vault key, or someone they pinned; a machine approved later
+ * cannot read that until a holder of the key re-writes it. The session that
+ * asked never sees the value; neither does canopy-web.
  *
  * With `requestId` it answers an agent's request (the chat card); without, it
  * is an admin adding a declared secret (the setup checklist).
@@ -49,6 +52,7 @@ export function SecretSealCard({ slug, name, requestId, onStored }: {
   const [data, setData] = useState<ZkRecipientsOut | null>(null)
   const [verdict, setVerdict] = useState<Assessment | null>(null)
   const [sealedTo, setSealedTo] = useState(0)
+  const [underKey, setUnderKey] = useState(false)
 
   useEffect(() => {
     if (!requestId) return
@@ -118,6 +122,20 @@ export function SecretSealCard({ slug, name, requestId, onStored }: {
       }
       const d = await getZkRecipients(slug, requestId)
       setData(d)
+      // Holding the vault key, write under it: no one to decide about, nothing left to settle.
+      if (self && d.my_wrap) {
+        const plain = value
+        setValue('')
+        setPhase('sealing')
+        if (await storeUnderVaultKey(slug, name, plain, d, self, requestId)) {
+          setUnderKey(true)
+          setPhase('done')
+          if (requestId) setReq(await getSecretRequest(slug, requestId))
+          onStored?.(name)
+          return
+        }
+        setValue(plain)
+      }
       await decide(d, self)
     } catch (e) {
       setError(describe(e, 'Could not check who can read this agent'))
@@ -178,8 +196,14 @@ export function SecretSealCard({ slug, name, requestId, onStored }: {
         <ShieldCheck className="h-4 w-4 text-success" />
         <span>
           <span className="font-mono">{name}</span> is stored for <b>{slug}</b>
+          {underKey ? ' — under its vault key, written in your browser' : ''}
           {sealedTo ? ` — sealed in your browser to ${sealedTo} reader${sealedTo === 1 ? '' : 's'}` : ''}
-          {req?.fulfilled_by_email && !sealedTo ? ` by ${req.fulfilled_by_email}` : ''}. Nobody else saw it.
+          {req?.fulfilled_by_email && !sealedTo && !underKey ? ` by ${req.fulfilled_by_email}` : ''}. Nobody else saw it.
+          {sealedTo > 0 && (
+            <span className="block text-muted-foreground" data-testid="secret-seal-sealed-note">
+              Only those readers can open it until someone who holds {slug}&apos;s vault key writes it under the key.
+            </span>
+          )}
         </span>
       </div>
     )

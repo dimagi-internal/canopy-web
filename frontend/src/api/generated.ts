@@ -8446,9 +8446,11 @@ export interface paths {
         };
         readonly get?: never;
         /**
-         * Answer a secret request with a value sealed in the browser (zks1)
-         * @description `value_zk` must be `zks1:` — sealed to the agent's readers before it left
-         *     the page — at the agent's current `kv`. An admin may fill or replace; a
+         * Answer a secret request with a value encrypted in the browser (zk1 or zks1)
+         * @description `value_zk` is `zk1:` under the agent's vault key from a person who holds a
+         *     copy of it at the current `kv` (`my_wrap` on the recipients route), else
+         *     `zks1:`, sealed to the agent's readers before it left the page, at the
+         *     current `kv`. An admin may fill or replace; a
          *     person who can write to the request's chat may fill a MISSING value only
          *     (409 `value_exists`). An agent's own login can never answer. A browser
          *     needs a passkey step-up.
@@ -8473,7 +8475,9 @@ export interface paths {
          * @description For an admin, or for someone who may answer the open request named by
          *     `secret_request`. Verify each recipient's endorsement against a key you
          *     already trust BEFORE sealing to it (zk-v1 §7): this list is canopy-web's
-         *     claim, the endorsements are not.
+         *     claim, the endorsements are not. `my_wrap` is your own copy of the vault key
+         *     at `kv` while you are a member of the agent's vault: with it, write `zk1`
+         *     under the vault key instead of sealing.
          */
         readonly get: operations["get_agent_zk_recipients"];
         readonly put?: never;
@@ -9448,6 +9452,29 @@ export interface paths {
          *     dropped. By whoever asked or someone who could approve it (403 otherwise); 409 for one already closed.
          */
         readonly delete: operations["withdraw_credential_change"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/agents/{slug}/credential-requests/{request_id}/sealed": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A pending credential change's values, as sealed when it was filed (ciphertext only)
+         * @description The values a pending request sets, exactly as sealed to the agent's readers when it was filed,
+         *     for someone who manages the agent's vault and so could approve it (403 otherwise). Their browser
+         *     opens each one with their own vault key and sends it back encrypted under the agent's vault key
+         *     as the approval's attachment. 404 for another agent's request; 409 for one no longer waiting.
+         */
+        readonly get: operations["get_credential_change_sealed"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -41256,6 +41283,10 @@ export interface components {
             readonly declared: readonly string[];
             /** Stored */
             readonly stored: readonly string[];
+            /** My Wrap */
+            readonly my_wrap?: {
+                readonly [key: string]: unknown;
+            } | null;
         };
         /** ZkEndorsementsOut */
         readonly ZkEndorsementsOut: {
@@ -42823,6 +42854,19 @@ export interface components {
              * @description Why the agent needs this now, in your own words. Shown to the approver as yours.
              */
             readonly reason: string;
+        };
+        /** CredentialChangeSealedOut */
+        readonly CredentialChangeSealedOut: {
+            /** Id */
+            readonly id: number;
+            /** Agent */
+            readonly agent: string;
+            /** Kv */
+            readonly kv: number;
+            /** Values */
+            readonly values: {
+                readonly [key: string]: string;
+            };
         };
         /** ScheduleOut */
         readonly ScheduleOut: {
@@ -81202,6 +81246,29 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["CredentialChangeOut"];
+                };
+            };
+        };
+    };
+    readonly get_credential_change_sealed: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly request_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CredentialChangeSealedOut"];
                 };
             };
         };

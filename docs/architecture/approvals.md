@@ -75,7 +75,10 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   param is the server-made `AgentCredentialChange`, so the preview (each name as new, changed or
   deleted, with a length and fingerprint, never a secret value) is the server's. Only someone who
   could make the change by hand approves it (`credential_changes.may_manage`), with a passkey, and
-  approving writes exactly the sealed values and deletions filed. `Kind.closed` (also called for a
+  approving writes exactly the names and deletions filed. One that sets values has a `client_step`
+  (`vault.credential_change`): the approver's browser writes each value under the agent's vault key
+  on the approval's one passkey touch (`frontend/src/vault/credentialChange.ts`) and sends them as its
+  attachment, without which it is not approved. `Kind.closed` (also called for a
   failed handler, whose writes were rolled back) closes the request and drops its ciphertext
   ([vault.md](vault.md) § An agent asking to change its own vault).
 - **An outbound act a manual turn cannot approve itself is filed, never relayed.** In manual mode a

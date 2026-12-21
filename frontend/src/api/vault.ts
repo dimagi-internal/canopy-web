@@ -383,3 +383,15 @@ export type MyVaultGrantOut = Schemas['MyVaultGrantOut']
 export async function getMyVaultGrants(): Promise<MyVaultGrantsOut> {
   return need<MyVaultGrantsOut>(await apiV2.GET('/api/vault-grants/mine'), 'Could not load the vaults waiting on you')
 }
+
+// ---- an agent's request to change its own vault ----
+
+export type CredentialChangeSealedOut = Schemas['CredentialChangeSealedOut']
+
+/** A pending credential change's values as sealed when it was filed (ciphertext only), for
+ *  someone who could approve it: their browser writes them under the vault key with the approval. */
+export async function getCredentialChangeSealed(slug: string, id: number, workspace?: string):
+    Promise<CredentialChangeSealedOut> {
+  return need<CredentialChangeSealedOut>(await apiV2.GET('/api/agents/{slug}/credential-requests/{request_id}/sealed', {
+    params: { path: { slug, request_id: id } }, ...pinTo(workspace) }), 'Could not load the request\'s values')
+}

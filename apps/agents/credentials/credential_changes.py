@@ -15,14 +15,19 @@ The rules:
   also an owner or admin of its vault (`may_manage`, the bar of `vault_gates.vault_manager`) — with
   a passkey touch made for THAT request on its page (`Kind.step_up`). Never an agent's login, so
   never the agent asking.
-* **Zero-knowledge, as `PUT /credentials` from a token is:** a value is sealed to everyone who may
-  read the agent (`zk_seal.seal_for_agent`, `zks1` at the vault's current `kv`) the moment the
-  request is filed, and the plaintext is forgotten; the request keeps only that ciphertext
-  (`AgentCredentialChange.sealed`), which canopy-web cannot open, and drops it when the request
-  closes. Approving stores exactly that ciphertext (`zk.set_values`, which checks the `kv` and that
-  every recipient may still read the vault; a recipient removed since is dropped first,
-  `zk_seal.keep_only`). A vault whose key rotated since the request was filed cannot take it: the
-  request lapses and the agent asks again.
+* **Zero-knowledge, and written under the vault key when approved:** a value is sealed to
+  everyone who may read the agent (`zk_seal.seal_for_agent`, `zks1` at the vault's current `kv`)
+  the moment the request is filed, and the plaintext is forgotten; the request keeps only that
+  ciphertext (`AgentCredentialChange.sealed`), which canopy-web cannot open, and drops it when the
+  request closes. The approver manages the vault, so each value was sealed to them too: in the
+  same passkey touch that approves, their browser opens each one and encrypts it under the vault
+  key (`zk1`), and sends those as the approval's attachment (`check_vault_key_values`). Approving
+  stores exactly those (`zk.set_values`), so the value enters the vault under its key at the
+  moment it is made and every reader approved later can read it (docs/architecture/vault.md
+  § How a value enters a vault). A sealed request cannot be approved without them. An agent with
+  no vault key yet (kv 0) has no key to write under: its request stores the sealed values as
+  filed. A vault whose key rotated since the request was filed cannot take it: the request
+  lapses and the agent asks again.
 * **The approver never sees a secret value.** The preview names each key and says whether it is
   new, changed or deleted, with the value's length and a fingerprint (`fingerprint`: an HMAC keyed
   by the server, so a short value cannot be guessed from it; the requester gets the same fingerprint
@@ -198,10 +203,48 @@ def lapsed(row: AgentCredentialChange) -> str | None:
     return None
 
 
-def apply(row: AgentCredentialChange, user) -> dict:
-    """Write exactly what `row` asks, as `user`. Raises ZkError or ChangeError and writes nothing
-    (the caller runs it in a savepoint). Returns what was done, names only, with each name's state
-    before and after (`set` / `unset`) for the settings audit."""
+def needs_vault_key_values(row: AgentCredentialChange) -> bool:
+    """Whether approving `row` must bring its values encrypted under the vault key: it sets a
+    value, and the agent has a vault key to write under (kv > 0)."""
+    return bool(row.sealed) and row.kv > 0
+
+
+def check_vault_key_values(row: AgentCredentialChange, kv, values) -> list:
+    """The approver's `zk1` values for `row`, checked: exactly the names it sets, each once, at the
+    key version it was filed at, which is still the agent's, each a well-formed `zk1` value.
+    Returns what `apply` takes, or raises ChangeError. canopy-web cannot open them, so it checks
+    what it can: the AAD (agent, name, kv) binds each to its place, so one moved elsewhere fails
+    to open on every reader."""
+    if not isinstance(values, list) or not values:
+        raise ChangeError("send each value to set, encrypted under the vault key")
+    current = Agent.objects.filter(pk=row.agent_id).values_list("zk_kv", flat=True).first()
+    if kv != row.kv or kv != current:
+        raise ChangeError(f"the values are at key version {kv}, but the request was filed at {row.kv} and the "
+                          f"vault is at {current}; reload and try again", 409)
+    names = [getattr(v, "name", None) for v in values]
+    if len(set(names)) != len(names):
+        raise ChangeError("a name is sent twice")
+    wanted = set(row.names(SET))
+    if set(names) != wanted:
+        missing, extra = sorted(wanted - set(names)), sorted(set(names) - wanted)
+        raise ChangeError("send exactly the values this request sets"
+                          + (f"; missing: {', '.join(missing)}" if missing else "")
+                          + (f"; not in the request: {', '.join(map(str, extra))}" if extra else ""))
+    out = []
+    for v in values:
+        try:
+            out.append(_Value(v.name, zk.check_value_zk(v.value_zk, v.name)))
+        except ZkError as exc:
+            raise ChangeError(str(exc)) from exc
+    return out
+
+
+def apply(row: AgentCredentialChange, user, values: list | None = None) -> dict:
+    """Write exactly what `row` asks, as `user`: its values as the approver's browser encrypted them
+    under the vault key (`values`, from `check_vault_key_values`), or, for an agent with no vault key
+    yet, as sealed when filed. Raises ZkError or ChangeError and writes nothing (the caller runs it
+    in a savepoint). Returns what was done, names only, with each name's state before and after
+    (`set` / `unset`) for the settings audit."""
     agent = zk._locked(row.agent)
     accounts.refuse_delegated_names(agent, row.names())
     names = row.names()
@@ -210,15 +253,13 @@ def apply(row: AgentCredentialChange, user) -> dict:
     if row.sealed:
         if agent.zk_kv != row.kv:
             raise ChangeError("the agent's vault key was rotated after this was asked; ask again", 409)
-        allowed = (set().union(*(zk.device_targets(k) for k in zk.eligible_device_keys(agent)))
-                   | {("member", str(ks.user_id)) for ks in zk.eligible_members(agent)})
-        values = []
-        for name in row.names(SET):
-            value, _dropped = zk_seal.keep_only(row.sealed[name], allowed)
-            if not zk_seal.sealed_targets(value):
-                raise ChangeError(f"{name}: nobody it was sealed to may still read {agent.slug}; ask again", 409)
-            values.append(_Value(name, value))
-        zk.set_values(agent, kv=row.kv, values=values, user=user)
+        if needs_vault_key_values(row):
+            if not values:
+                raise ChangeError("approve it on its page: your browser writes each value under the vault key", 409)
+            writes = check_vault_key_values(row, row.kv, values)
+        else:
+            writes = _as_sealed(agent, row)
+        zk.set_values(agent, kv=row.kv, values=writes, user=user)
     AgentCredential.objects.filter(agent=agent, name__in=row.names(DELETE)).delete()
     if row.names(SET):
         from ..services import declare_credential_names  # cycle: services -> credentials  # noqa: PLC0415
@@ -231,6 +272,20 @@ def apply(row: AgentCredentialChange, user) -> dict:
     return {"set": row.names(SET), "deleted": row.names(DELETE),
             "new": [c["name"] for c in row.changes if c["action"] == SET and before[c["name"]] == "unset"],
             "before": before, "after": after}
+
+
+def _as_sealed(agent: Agent, row: AgentCredentialChange) -> list:
+    """An agent with no vault key yet (kv 0): its values as sealed when filed, less any recipient
+    who may no longer read it (`zk_seal.keep_only`)."""
+    allowed = (set().union(*(zk.device_targets(k) for k in zk.eligible_device_keys(agent)))
+               | {("member", str(ks.user_id)) for ks in zk.eligible_members(agent)})
+    out = []
+    for name in row.names(SET):
+        value, _dropped = zk_seal.keep_only(row.sealed[name], allowed)
+        if not zk_seal.sealed_targets(value):
+            raise ChangeError(f"{name}: nobody it was sealed to may still read {agent.slug}; ask again", 409)
+        out.append(_Value(name, value))
+    return out
 
 
 def close(row: AgentCredentialChange, status: str, *, user=None, error: str = "") -> None:
