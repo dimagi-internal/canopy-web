@@ -29,11 +29,11 @@ const DATA: PulseProductsOut = {
 }
 
 const getPulseProducts = vi.fn(async () => DATA)
-const decideArea = vi.fn(async () => {})
+const decideArea = vi.fn(async (_p: string, _k: string, _d: string) => {})
 vi.mock('@/api/products', async (orig) => ({
   ...(await orig<typeof import('@/api/products')>()),
   getPulseProducts: () => getPulseProducts(),
-  decideArea: (...a: unknown[]) => decideArea(...a),
+  decideArea: (p: string, k: string, d: string) => decideArea(p, k, d),
 }))
 
 const { ProductsView } = await import('./ProductsView')

@@ -55,7 +55,7 @@ def test_an_area_metric_is_an_outcome_signal_read_in_its_better_direction(world)
                 "area_metric:connect-labs/cea:top_share_pct"):
         with pytest.raises(ValueError):
             outcomes.check_signal(bad)
-    # Weeks of Mondays 2026-11-02 .. 2026-11-30; a fix on Monday 2026-11-16 compares 11-02 and 11-09 with 11-23.
+    # Five Monday weeks; a fix on the third Monday compares the two weeks before it with the one after.
     _weeks(world["product"], {"errors": [40, 40, 0, 5, 5], "actions": [10, 10, 10, 60, 60]}, dt.date(2026, 11, 2))
     at = dt.datetime(2026, 11, 16, 12, tzinfo=dt.UTC)
     now = dt.datetime(2026, 12, 20, tzinfo=dt.UTC)

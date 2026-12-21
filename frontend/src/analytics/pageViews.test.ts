@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-const recordPageViews = vi.fn(async () => {})
+const recordPageViews = vi.fn(async (_views: unknown) => {})
 vi.mock('@/api/products', () => ({ recordPageViews: (v: unknown) => recordPageViews(v) }))
 
 const { flushPageViews, notePageView, pendingPageViews, routeOf } = await import('./pageViews')
