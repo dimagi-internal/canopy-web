@@ -158,10 +158,12 @@ def _record(agent: Agent, mint_id, request) -> AgentVaultMint:
     return m
 
 
-def store(agent: Agent, mint_id, *, request, kv: int, value_zk: str) -> AgentVaultMint:
+def store(agent: Agent, mint_id, *, request, kv: int, value_zk: str) -> tuple[AgentVaultMint, str]:
     """Write the agent's `zk1` value for an open record: once, at the current kv, add-only unless
     the record replaces. Finishes what the record is for (a test person's vault entry, the
-    rotation's overlap). Raises MintRefused or ZkError; nothing is written then."""
+    rotation's overlap). Returns the record and what storing it did beyond the vault. Raises
+    MintRefused or ZkError; nothing is written then."""
+    detail = ""
     with transaction.atomic():
         agent = zk._locked(agent)
         m = _record(agent, mint_id, request)
@@ -184,12 +186,12 @@ def store(agent: Agent, mint_id, *, request, kv: int, value_zk: str) -> AgentVau
             tp.vault_value_sha = _sha(value_zk)
             tp.save(update_fields=["vault_value_sha"])
         elif m.purpose == AgentVaultMint.OWN_LOGIN:
-            _finish_rotation(agent, m, now)
+            detail = _finish_rotation(agent, m, now)
     audit.note_change(scope=f"agent:{agent.slug}/vault/{m.name}", before="", after=f"stored ({m.purpose})")
-    return m
+    return m, detail
 
 
-def _finish_rotation(agent: Agent, m: AgentVaultMint, now) -> None:
+def _finish_rotation(agent: Agent, m: AgentVaultMint, now) -> str:
     """The new login is in the vault: the old token keeps working for the overlap and is then
     revoked, as every rotation does (`pat_rotation`); every other long-lived token of the login
     ends with the overlap too."""
@@ -211,6 +213,10 @@ def _finish_rotation(agent: Agent, m: AgentVaultMint, now) -> None:
         new_token=m.token, revoke_after=revoke_after, actor=m.requested_by)
     Agent.objects.filter(pk=agent.pk).update(pat_rotated_at=now)
     transaction.on_commit(lambda: pat_rotation._event(agent, row))
+    if revoke_after is not None:
+        return f"rotated: the old token stops working at {revoke_after.isoformat()}"
+    return ("rotated, but the stored value was not a live token canopy-web knows of this login, so nothing "
+            "was revoked: find the leaked token in GET /api/tokens/ and revoke it")
 
 
 def abandon(agent: Agent, mint_id, *, request) -> None:

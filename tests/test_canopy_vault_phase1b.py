@@ -784,6 +784,8 @@ def _rotate_and_store(machine, raw):
     mint = res.json()["mint"]
     stored = machine.store(Client(HTTP_AUTHORIZATION=f"Bearer {raw}"), mint)
     assert stored.status_code == 200, stored.content
+    # The agent learns from the store whether the leaked token is dying.
+    assert stored.json()["detail"].startswith("rotated: the old token stops working at")
     return res, mint
 
 

@@ -853,3 +853,6 @@ class AgentVaultMintStoreOut(StrictModel):
     name: str
     kv: int
     stored_at: dt.datetime
+    #: What storing it did beyond the vault: for the agent's own login, the rotation (whether the
+    #: old token was found and when it stops working).
+    detail: str = ""

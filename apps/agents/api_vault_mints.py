@@ -51,12 +51,12 @@ def store_agent_vault_mint(request: HttpRequest, slug: str, mint_id: uuid.UUID,
     _bearer(request)
     agent = agent_for_read(request, slug)
     try:
-        m = agent_mints.store(agent, mint_id, request=request, kv=payload.kv, value_zk=payload.value_zk)
+        m, detail = agent_mints.store(agent, mint_id, request=request, kv=payload.kv, value_zk=payload.value_zk)
     except agent_mints.MintRefused as exc:
         raise _refused(exc) from exc
     except zk.ZkError as exc:
         raise zk_problem(exc) from exc
-    return AgentVaultMintStoreOut(name=m.name, kv=payload.kv, stored_at=m.stored_at)
+    return AgentVaultMintStoreOut(name=m.name, kv=payload.kv, stored_at=m.stored_at, detail=detail)
 
 
 @router.delete("/{slug}/vault/mints/{mint_id}", response={204: None},
