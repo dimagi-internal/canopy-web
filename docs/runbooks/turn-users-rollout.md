@@ -66,7 +66,10 @@ unused; the runners' own copies were never removed.
    its own user; sees the runner's paths; writes its home, session and clone; git works there; cannot see
    `/etc/canopy-runner`, the KMS broker, `~/.canopy`, another agent's clone or another home; sees the plugins
    read-only; sees every plugin marketplace (Claude Code loads none of a marketplace's plugins when its
-   folder is missing: a turn once ran with only its own agent's plugin and no canopy hooks); has the shared
+   folder is missing: a turn once ran with only its own agent's plugin and no canopy hooks); can make every
+   plugin's `~/.claude/plugins/data/<plugin>` (Claude Code makes it before a plugin's hooks and treats a hook
+   it cannot start as allowed, so canopy's guards were once silently off); canopy's gating guard exits 2 on a
+   refused command; has the shared
    toolchain; cannot reach instance metadata; on a locked runner reaches only its
    proxy; the runner reads what it wrote; the runner (not root) reads the relay's `host.json` and
    `exit.json`; and a line the runner writes to the turn's `in.sock` reaches the CLI's stdin (an ACP turn).

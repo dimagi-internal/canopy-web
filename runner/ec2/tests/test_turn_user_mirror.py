@@ -285,6 +285,8 @@ def test_a_mirror_spawn_mounts_the_agents_folders_and_its_files(tb, tmp_path):
     reply = broker._op_spawn({"turn": T, "slug": "ada", "argv": ["claude", "-p"], "cwd": cwd, "stdin": True,
                               "size": len(body)}, body, r)
     assert reply["ok"]
+    # The turn user's own, or Claude Code runs none of its plugins' hooks.
+    assert (tb.turn_home(root, r["id"], "ada") / tb.PLUGIN_DATA_REL).is_dir()
     unit = next(c for c in calls if c[0] == "systemd-run")
     props = [a.split("=", 1)[1] for a in unit if a.startswith("--property=")]
     rw = next(p for p in props if p.startswith("BindPaths="))
@@ -293,6 +295,32 @@ def test_a_mirror_spawn_mounts_the_agents_folders_and_its_files(tb, tmp_path):
     assert f":{caller}" in ro
     written = json.loads((pathlib.Path(reply["attempt"]) / "env.json").read_text())
     assert written["HOME"] == str(home) and written["GIT_CONFIG_KEY_0"] == "safe.directory"
+
+
+def test_a_turn_user_owns_its_plugin_data_folders(tb, tmp_path):
+    """Claude Code skips a plugin's hooks when it can't make data/<plugin>: canopy's guards were off."""
+    home = tmp_path / "home"
+    data = home / ".claude" / "plugins" / "data"
+    (data / "ace-ace").mkdir(parents=True)
+    os.chmod(data, 0o555)              # as systemd leaves it: not the turn user's to write
+    os.chmod(data / "ace-ace", 0o555)
+    dests = [".claude/plugins/cache", ".claude/plugins/data/ace-ace/node-deps", ".claude/settings.json"]
+    tb.own_plugin_data(home, dests, os.getuid(), os.getgid())
+    for d in (data, data / "ace-ace"):
+        assert d.stat().st_mode & 0o777 == 0o755 and d.stat().st_uid == os.getuid()
+    (data / "canopy-canopy").mkdir()
+    assert not (home / ".claude" / "plugins" / "cache").exists()   # only the data folders
+
+
+@pytest.mark.parametrize("link", [".claude", ".claude/plugins/data"])
+def test_plugin_data_never_follows_a_link_the_turn_left(tb, tmp_path, link):
+    home, outside = tmp_path / "home", tmp_path / "outside"
+    (home / link).parent.mkdir(parents=True)
+    outside.mkdir(mode=0o700)
+    (home / link).symlink_to(outside)
+    tb.own_plugin_data(home, [], os.getuid(), os.getgid())
+    assert not (home / link).is_symlink() and (home / tb.PLUGIN_DATA_REL).is_dir()
+    assert list(outside.iterdir()) == [] and outside.stat().st_mode & 0o777 == 0o700
 
 
 def test_a_spawn_with_a_runner_login_folder_is_refused(tb, tmp_path):
