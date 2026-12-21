@@ -199,8 +199,8 @@ class Agent(models.Model):
     # Reachable from Slack (apps/slack). Off by default and owner-only to flip:
     # it opens the agent to a new channel of people, which is a deliberate act.
     slack_enabled = models.BooleanField(default=False)
-    # Offered when a person starts a new chat or session (the new-chat menus and
-    # the default-agent chooser). Off for a specialist people reach another way —
+    # Offered when a person starts a new chat or session (the new-chat menus).
+    # Off for a specialist people reach another way —
     # by email, a team address or a link (the virtual board advisors): it stays
     # everywhere else (directory, settings, sharing, routing, its own page).
     # Operational state an admin sets from the board, never the self-publish upsert.

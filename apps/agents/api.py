@@ -986,7 +986,7 @@ def set_slack_enabled(request: HttpRequest, slug: str, payload: SlackEnabledIn) 
 @gate("agent-admin", setting=True)
 def set_general_purpose(request: HttpRequest, slug: str, payload: GeneralPurposeIn) -> AgentDetailOut:
     """Whether the agent is offered in the pickers that start a new chat or session
-    (and the default-agent chooser). Off for a specialist people reach another way —
+    (the new-chat menus). Off for a specialist people reach another way —
     by email, a team address or a link. It is left out of those pickers only: the
     directory, settings, sharing, routing and its own page still show it, and a chat
     started from its page still works. The agent's owner or an admin."""
