@@ -109,7 +109,7 @@ jobs:
       - name: Run the whole suite on PostgreSQL
         run: |
           set -o pipefail
-          uv run pytest --ds=config.settings.pgtest --reuse-db -n "$WORKERS" -m "not needs_migrations" \
+          uv run pytest --ds=config.settings.pgtest --reuse-db --migrations -n "$WORKERS" -m "not needs_migrations" \
             -q -rfE -p no:cacheprovider --timeout=600 --durations=20 2>&1 | tee /tmp/pytest.log
 
       - name: Report failures in the tracking issue

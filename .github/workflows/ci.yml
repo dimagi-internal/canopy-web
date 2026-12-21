@@ -451,13 +451,15 @@ jobs:
       - name: Run the migration tests
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
-        run: uv run pytest --ds=config.settings.pgtest --reuse-db -m needs_migrations -q
+        # --durations: each of these walks the graph (~1 min apiece) and is deleted once
+        # its migration deploys; the slowest list says which ones are still here.
+        run: uv run pytest --ds=config.settings.pgtest --reuse-db --migrations -m needs_migrations -q --durations=20
 
       - name: Run the PostgreSQL suites
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
         run: >-
-          uv run pytest --ds=config.settings.pgtest --reuse-db tests/test_kb_vectors_pg.py tests/test_kb_vectors.py
+          uv run pytest --ds=config.settings.pgtest --reuse-db --migrations tests/test_kb_vectors_pg.py tests/test_kb_vectors.py
           tests/test_kb_versions.py tests/test_project_mcp.py tests/test_canopy_vault_phase1b.py tests/test_slack_choices_pg.py
           tests/test_answering_snapshot.py tests/test_answering_settings_equivalence.py tests/test_answering_settings.py
           tests/test_claim_race_pg.py tests/test_db_pool_exhaustion_pg.py -q --durations=10
