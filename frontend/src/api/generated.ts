@@ -5632,6 +5632,31 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/agents/stored-login-uses": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Uses of agents' stored canopy logins: route, client, reason, last seen
+         * @description Every recorded use of an agent's stored canopy login (its long-lived
+         *     `CANOPY_WEB_PAT`, not a turn's or session's own login), aggregated per day, method,
+         *     route template, REST or MCP, client, address, the client's `X-Canopy-Login-Fallback`
+         *     reason and turn id; newest first. `since` is a date (default 30 days ago); `agent` a
+         *     slug narrows to one agent. Only agents in workspaces where the caller is an owner or
+         *     superuser; an `agent` outside them is 404. Never a token value.
+         */
+        readonly get: operations["agent_stored_login_uses"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/agents/{slug}/projects/propose/": {
         readonly parameters: {
             readonly query?: never;
@@ -34950,6 +34975,76 @@ export interface components {
             readonly project_slug?: string | null;
             /** Visibility */
             readonly visibility?: ("private" | "link") | null;
+        };
+        /**
+         * StoredLoginUseOut
+         * @description One day's uses of an agent's stored login, by one route, client, address and reason.
+         */
+        readonly StoredLoginUseOut: {
+            /** Agent */
+            readonly agent: string;
+            /**
+             * Agent Name
+             * @default
+             */
+            readonly agent_name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Token Id */
+            readonly token_id?: number | null;
+            /**
+             * Token Label
+             * @default
+             */
+            readonly token_label: string;
+            /**
+             * Day
+             * Format: date
+             */
+            readonly day: string;
+            /** Method */
+            readonly method: string;
+            /** Route */
+            readonly route: string;
+            /** Via */
+            readonly via: string;
+            /**
+             * Client
+             * @default
+             */
+            readonly client: string;
+            /**
+             * Ip
+             * @default
+             */
+            readonly ip: string;
+            /**
+             * Reason
+             * @default
+             */
+            readonly reason: string;
+            /**
+             * Turn Id
+             * @default
+             */
+            readonly turn_id: string;
+            /**
+             * First Seen
+             * Format: date-time
+             */
+            readonly first_seen: string;
+            /**
+             * Last Seen
+             * Format: date-time
+             */
+            readonly last_seen: string;
+            /** Count */
+            readonly count: number;
+            /**
+             * Last Status
+             * @default 0
+             */
+            readonly last_status: number;
         };
         /** ProjectBackerOut */
         readonly ProjectBackerOut: {
@@ -75801,6 +75896,30 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["SessionRotateTokenOut"];
+                };
+            };
+        };
+    };
+    readonly agent_stored_login_uses: {
+        readonly parameters: {
+            readonly query?: {
+                readonly since?: string | null;
+                readonly agent?: string;
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["StoredLoginUseOut"][];
                 };
             };
         };

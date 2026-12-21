@@ -363,6 +363,7 @@ from apps.agents.api_rotation_campaigns import router as rotation_campaigns_rout
 from apps.agents.api_credentials import router as agent_credentials_router  # noqa: E402
 from apps.agents.api_github import router as agent_github_router  # noqa: E402
 from apps.agents.api_pat_rotation import router as agent_pat_rotation_router  # noqa: E402
+from apps.agents.api_stored_login import router as agent_stored_login_router  # noqa: E402
 from apps.agents.api_secret_requests import router as agent_secret_requests_router  # noqa: E402
 from apps.agents.api_sender_trust import router as agent_sender_trust_router  # noqa: E402
 from apps.agents.api_vault_members import router as agent_vault_members_router  # noqa: E402
@@ -558,6 +559,7 @@ api.add_router("/sessions", sessions_router)
 # tenant URL /api/w/{ws}/agents/... is gated + stripped to this flat path by
 # apps.api.tenancy.WorkspaceResolveMiddleware, which also sets request.workspace_slug.
 # Before the agents router: `…/projects/propose/` must not be read as a project ref.
+api.add_router("/agents", agent_stored_login_router)  # uses of agents' stored canopy logins (before /{slug})
 api.add_router("/agents", proposals_router)  # proposed projects + backings
 api.add_router("/agents", checkins_project_router)  # a project's check-ins + its timeline
 # Before the agents router: `POST /stored` must never be read as a slug.

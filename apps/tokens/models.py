@@ -1043,3 +1043,50 @@ class HostReplyDelivery(models.Model):
             models.UniqueConstraint(fields=["turn"], condition=Q(ended=True),
                                     name="host_reply_one_end_per_turn"),
         ]
+
+
+class AgentStoredLoginUse(models.Model):
+    """Uses of an agent's STORED canopy login, aggregated (`apps/tokens/stored_login.py`).
+
+    The stored login is the agent's long-lived `PersonalToken` for `Agent.user` (the vault's
+    `CANOPY_WEB_PAT`, minted by `mint_agent_canopy_token` and renewed by `pat_rotation`), as
+    opposed to the login canopy-web issues for one turn or one session (a `TurnAgentToken`
+    row). It is a fallback under review: every use is recorded here so its owner can see
+    which are legitimate before it goes. Recording changes nothing and refuses nothing.
+
+    One row per (agent, token, day, method, route template, via, client, address, fallback
+    reason, turn id) — `key` is the sha256 of those — with when it was first and last seen
+    that day and how many times. Never a token value.
+    """
+
+    key = models.CharField(max_length=64, unique=True)
+    agent = models.ForeignKey("agents.Agent", on_delete=models.CASCADE, related_name="stored_login_uses")
+    token = models.ForeignKey(PersonalToken, on_delete=models.SET_NULL, null=True, blank=True,
+                              related_name="stored_login_uses")
+    day = models.DateField()
+    method = models.CharField(max_length=10)
+    #: The URL pattern the request matched (`api/agents/<slug>/…`), never the raw path.
+    route = models.CharField(max_length=300)
+    #: `rest`, or `mcp` for a canopy-web MCP tool call (its in-process REST request).
+    via = models.CharField(max_length=8, default="rest")
+    #: What the request said it is, as `PersonalToken.last_used_client`.
+    client = models.CharField(max_length=200, blank=True, default="")
+    ip = models.CharField(max_length=64, blank=True, default="")
+    #: The client's `X-Canopy-Login-Fallback`: why it used the stored login ("" when unsaid).
+    reason = models.CharField(max_length=64, blank=True, default="")
+    #: The client's `X-Canopy-Turn-Id`, when it sent one.
+    turn_id = models.CharField(max_length=64, blank=True, default="")
+    first_seen = models.DateTimeField()
+    last_seen = models.DateTimeField()
+    count = models.PositiveIntegerField(default=0)
+    #: The HTTP status of the last recorded use.
+    last_status = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        db_table = "agent_stored_login_uses"
+        ordering = ["-last_seen"]
+        indexes = [models.Index(fields=["agent", "-last_seen"]),
+                   models.Index(fields=["-last_seen"])]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"stored-login:{self.agent_id} {self.method} {self.route} x{self.count}"

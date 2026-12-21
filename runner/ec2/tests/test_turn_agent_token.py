@@ -34,7 +34,7 @@ def _file(mod):
 def test_the_turn_gets_its_own_login_in_env_and_a_private_file(box):
     box.answer(200, {"token": "turn-tok", "agent_slug": "eva", "turn_id": TID,
                      "expires_at": "2026-10-22T00:00:00Z"})
-    assert box._agent_token_env("rid", TURN) == {"CANOPY_WEB_PAT": "turn-tok"}
+    assert box._agent_token_env("rid", TURN) == {"CANOPY_WEB_PAT": "turn-tok", "CANOPY_LOGIN_FALLBACK": ""}
     assert box.calls == [("POST", f"/runners/rid/turns/{TID}/agent-token")]
     f = _file(box)
     assert f.read_text() == "turn-tok"
@@ -43,22 +43,23 @@ def test_the_turn_gets_its_own_login_in_env_and_a_private_file(box):
     assert not f.exists()
 
 
-@pytest.mark.parametrize("status,body", [
-    (404, None),                                     # an older canopy-web, or not this box's turn
-    (409, None),                                     # no login for this agent
-    (0, None),                                       # unreachable
-    (200, {"token": "x", "agent_slug": "hal"}),      # a login for some other agent
+@pytest.mark.parametrize("status,body,reason", [
+    (404, None, "turn-token-refused-404"),           # an older canopy-web, or not this box's turn
+    (409, None, "turn-token-refused-409"),           # no login for this agent
+    (0, None, "turn-token-error"),                   # unreachable
+    (503, None, "turn-token-error"),                 # canopy-web failing
+    (200, {"token": "x", "agent_slug": "hal"}, "turn-token-error"),  # a login for some other agent
 ])
-def test_any_refusal_falls_back_to_the_stored_pat(box, status, body):
+def test_any_refusal_falls_back_to_the_stored_pat_and_says_why(box, status, body, reason):
     box.answer(status, body)
-    assert box._agent_token_env("rid", TURN) == {}
+    assert box._agent_token_env("rid", TURN) == {"CANOPY_LOGIN_FALLBACK": reason}
     assert not _file(box).exists()
 
 
 def test_without_a_runner_token_it_does_not_ask(box, monkeypatch):
     monkeypatch.setattr(box, "_bearer", lambda min_life=0: "a-persons-pat")
     box.answer(200, {"token": "x", "agent_slug": "eva"})
-    assert box._agent_token_env("rid", TURN) == {}
+    assert box._agent_token_env("rid", TURN) == {"CANOPY_LOGIN_FALLBACK": "no-runner-token"}
     assert box.calls == []
 
 
@@ -72,7 +73,7 @@ def test_an_agentless_turn_or_a_hostile_id_gets_nothing(box, turn):
 def test_opt_out(box, monkeypatch):
     monkeypatch.setenv("CANOPY_TURN_AGENT_TOKEN", "0")
     box.answer(200, {"token": "x", "agent_slug": "eva"})
-    assert box._agent_token_env("rid", TURN) == {}
+    assert box._agent_token_env("rid", TURN) == {"CANOPY_LOGIN_FALLBACK": "opted-out"}
 
 
 def test_the_turn_login_wins_over_the_agents_stored_pat(cloud_runner, monkeypatch, tmp_path):
