@@ -5632,6 +5632,31 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/agents/stored-login-uses": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Uses of agents' stored canopy logins: route, client, reason, last seen
+         * @description Every recorded use of an agent's stored canopy login (its long-lived
+         *     `CANOPY_WEB_PAT`, not a turn's or session's own login), aggregated per day, method,
+         *     route template, REST or MCP, client, address, the client's `X-Canopy-Login-Fallback`
+         *     reason and turn id; newest first. `since` is a date (default 30 days ago); `agent` a
+         *     slug narrows to one agent. Only agents in workspaces where the caller is an owner or
+         *     superuser; an `agent` outside them is 404. Never a token value.
+         */
+        readonly get: operations["agent_stored_login_uses"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/agents/{slug}/projects/propose/": {
         readonly parameters: {
             readonly query?: never;
@@ -6465,11 +6490,12 @@ export interface paths {
         readonly put?: never;
         /**
          * Give the agent its canopy login, stored in its Canopy vault
-         * @description Mint the agent's own canopy token, store it as its canopy login, sealed to the
-         *     people and machines that may read the agent, and turn on automatic rotation. Only
-         *     for an agent on the Canopy vault (409 otherwise, or when nobody could open the
-         *     stored token yet). Changes a secret, so a browser needs a fresh passkey step-up.
-         *     The owner or an admin.
+         * @description Mint the agent's own canopy token and file it for approval as its canopy login
+         *     (`waiting`: the approval's page, and whether you may approve it). Someone who manages the
+         *     agent's vault approves it with a passkey; their browser writes it into the vault under its
+         *     key, and automatic rotation turns on. Declined or expired, the token is revoked. While one
+         *     waits, calling again returns it. 409 when nobody could open the stored token yet. Changes a
+         *     secret, so a browser needs a fresh passkey step-up. The owner or an admin.
          */
         readonly post: operations["give_agent_canopy_login"];
         readonly delete?: never;
@@ -6771,6 +6797,30 @@ export interface paths {
          *     the agent's `/<slug>` command in the Slack app when canopy manages it.
          */
         readonly patch: operations["set_slack_enabled"];
+        readonly trace?: never;
+    };
+    readonly "/api/agents/{slug}/general-purpose": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Offer an agent when someone starts a new chat or session, or not
+         * @description Whether the agent is offered in the pickers that start a new chat or session
+         *     (the new-chat menus). Off for a specialist people reach another way —
+         *     by email, a team address or a link. It is left out of those pickers only: the
+         *     directory, settings, sharing, routing and its own page still show it, and a chat
+         *     started from its page still works. The agent's owner or an admin.
+         */
+        readonly patch: operations["set_general_purpose"];
         readonly trace?: never;
     };
     readonly "/api/agents/{slug}/test-vault-key": {
@@ -8709,9 +8759,10 @@ export interface paths {
          * @description `{enabled, period_days}` (default 30, 1-365). This route only records the
          *     setting: while it is on, canopy-web mints a new token for the agent's own
          *     canopy login every `period_days` (counted from the last rotation, else from
-         *     when the credential was last written), stores it in the agent's
-         *     `CANOPY_WEB_PAT` credential (a runner picks it up at its next
-         *     `canopy cred sync`), keeps the old token valid for 24 h and then revokes it.
+         *     when the credential was last written) and files it for approval (`waiting`);
+         *     once someone who manages the vault approves it, it is the agent's
+         *     `CANOPY_WEB_PAT` (a runner picks it up at its next `canopy cred sync`), and
+         *     the old token stays valid for 24 h and is then revoked.
          *     The agent's token expires after the PAT default lifetime, so `period_days`
          *     is silently lowered to 14 days short of that and the token is always
          *     replaced first. Turning it on is refused (nothing is saved) with 409 when
@@ -8736,9 +8787,12 @@ export interface paths {
         /**
          * Rotate this agent's canopy login now
          * @description The same rotation the schedule does, now, whether or not rotation is on:
-         *     a new token as the canopy login, the old one valid for 24 h then revoked. It
-         *     changes a secret, so from a browser it needs a fresh passkey step-up (403
-         *     `step_up_required`); a token may call it. The owner or an admin.
+         *     a new token is minted and filed for approval (`waiting`: the approval's page,
+         *     and whether you may approve it). Once approved it is the canopy login and the
+         *     old one stays valid for 24 h, then is revoked; until then the old one keeps
+         *     working. While one waits, calling again returns it. It changes a secret, so
+         *     from a browser it needs a fresh passkey step-up (403 `step_up_required`); a
+         *     token may call it. The owner or an admin.
          */
         readonly post: operations["rotate_pat_now"];
         readonly delete?: never;
@@ -13379,6 +13433,29 @@ export interface paths {
          *     week never changes.
          */
         readonly get: operations["workspace_pulse"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspaces/{slug}/pulse/products": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The products this workspace's tree owns, their areas and each area's weeks
+         * @description Every product owned by this workspace or one below it the caller is a member of, with its areas (status,
+         *     description, evidence, any proposal waiting for an owner) and each area's last `weeks` (1-26) weeks: its requests,
+         *     actions or views, people, errors, the busiest person's share (never who) and error classes, flagged spike, growth
+         *     or drop by the busy-areas rule. Counts only.
+         */
+        readonly get: operations["workspace_pulse_products"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -20252,8 +20329,14 @@ export interface paths {
          *     managed child, your agent's own login reports for it (the turn's agent, or the
          *     agent that dispatched it, by `turn_id` or `session_id`), accountable to the
          *     person behind the turn that dispatched it. A person names the session with
-         *     `session_id` and reports themselves. `final: false` sends an interim update;
-         *     the work carries on.
+         *     `session_id` and reports themselves.
+         *
+         *     `kind` says what the report is, so the parent can tell a finished piece of work from
+         *     one waiting on it: `progress` (an update; the work carries on), `blocked` (it cannot
+         *     go on until someone decides: say what, and the options; send it the moment you are
+         *     stuck, rather than asking a person on this session's own page), `decided` (a call was
+         *     made: say what and by whom) or `final` (the work is finished). Unsaid, `final: false`
+         *     is `progress` and anything else `final`.
          *
          *     409 for a session that was not started from another conversation, or whose
          *     parent is closed; 403 for someone who may not write in the parent.
@@ -20900,7 +20983,10 @@ export interface paths {
         readonly put?: never;
         /**
          * Answer the dialog an agent is blocked on
-         * @description Approve or refuse a permission prompt from the web.
+         * @description Answer the dialog an agent is blocked on: an `AskUserQuestion` (`option`, or
+         *     `selections` for several questions) or a permission prompt. `option: null` refuses.
+         *     The agent managing a child session may answer the child's question this way; a
+         *     person's answer in a managed child is told to the conversation managing it.
          *
          *     A refusal is a 200 with `ok:false` and a stable reason, not a 4xx: the dialog
          *     can go stale between the phone rendering it and a thumb reaching it, and the
@@ -23406,6 +23492,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/run/area-usage": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The weekly area numbers of the products this run's workspace owns
+         * @description For a turn in a learning run: the products owned by the workspace the run was started for, or by one above it,
+         *     with each area's numbers for the last `weeks` (1-26) Monday weeks (requests, actions, people, sessions, errors,
+         *     error classes, p95, views, the busiest person's share). Counts only: no person, no id, no words. Read them with
+         *     the sessions: a finding may say it is `about` an area (`area:<product>/<key>`) and name the number its fix should
+         *     move (`outcome_signal` `area_metric:<product>/<key>:<metric>`).
+         */
+        readonly get: operations["brain_run_area_usage"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/run/emit": {
         readonly parameters: {
             readonly query?: never;
@@ -24041,6 +24151,230 @@ export interface paths {
         readonly get: operations["brain_levels"];
         readonly put?: never;
         readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/products": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The products your workspaces own, with their areas
+         * @description Every product owned by a workspace in scope (pinned: it and the ones below it you are in; unpinned: your one
+         *     organisation's), each with its areas (proposed, confirmed and retired), what is proposed for them, and whether you
+         *     may change them.
+         */
+        readonly get: operations["list_products"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/products/{slug}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * One product and its areas
+         * @description The product, its owning workspace and repos, and every area: its status, description, matchers (code, docs,
+         *     routes, MCP tools, events, agents), where it came from, its evidence, and any change proposed for it.
+         */
+        readonly get: operations["get_product"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/products/{slug}/changes": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Every change to a product's areas, newest first
+         * @description The append-only log of the product's areas: what was proposed, created, edited, confirmed, rejected or retired,
+         *     by whom (and the agent that acted for them), before and after.
+         */
+        readonly get: operations["list_product_area_changes"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/products/{slug}/areas": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Add an area to a product
+         * @description A new area of the product, confirmed at once, or held as a proposal (`propose`) for an owner to confirm. Ground
+         *     it in code (`matchers.code`) and say how its use is seen (routes, MCP tools, events, agents). A retired key is
+         *     never reused.
+         */
+        readonly post: operations["create_product_area"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/products/{slug}/areas/{key}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Change an area's name, description, matchers or evidence
+         * @description Change the area at once (its key never changes). A change proposed for it by an import stays for its own
+         *     decision.
+         */
+        readonly patch: operations["update_product_area"];
+        readonly trace?: never;
+    };
+    readonly "/api/products/{slug}/areas/{key}/retire": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Retire an area
+         * @description The area is gone from the product: kept, with its numbers, and its key never reused.
+         */
+        readonly post: operations["retire_product_area"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/products/{slug}/areas/{key}/decide": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Confirm or reject what is proposed for an area
+         * @description Confirm or reject the proposal on this area: a proposed new area (rejecting removes it; the change log keeps
+         *     it), or a change waiting on a confirmed one (new words or matchers, or retiring it).
+         */
+        readonly post: operations["decide_product_area"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/products/{slug}/import": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Import a product's area manifest as proposals
+         * @description Read the product's `.canopy/product-areas.yaml` (YAML or JSON) and propose the difference: areas it names that
+         *     canopy does not hold (held as proposed), changes to held areas, and held areas it no longer names (proposed for
+         *     retiring). Nothing confirmed changes until an owner decides each (`decide_product_area`). Every area must name
+         *     the code that implements it.
+         */
+        readonly post: operations["import_product_areas"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/products/{slug}/area-usage": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A product's weekly area usage
+         * @description The last `weeks` (1-26) Monday weeks of the product's area numbers, oldest first: every metric it has, per area
+         *     (canopy's own counts or the product's report; the product's own wins where both exist), and the error classes.
+         *     Counts only: no person, no id, no words.
+         */
+        readonly get: operations["get_area_usage"];
+        readonly put?: never;
+        /**
+         * Store a product's weekly area usage (counts only)
+         * @description One week of the product's area numbers, as its `GET /api/analytics/area-usage` returns them: counts per area
+         *     from the closed metrics (requests, actions, people, sessions, errors, error_classes, p95_ms, views, top_share_pct),
+         *     and `unmapped.requests`. Anything else is refused: an unknown field or metric, a value that is not a
+         *     non-negative int, an error class that is not a class name. Posting a week again replaces it. Areas canopy holds no
+         *     live area for are not stored (`unknown`): import the manifest first.
+         */
+        readonly post: operations["post_area_usage"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/me/page-views": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Record the pages your browser showed (route patterns only)
+         * @description The SPA's batch of page views: each a page's route PATTERN (one of the SPA's pages, `/w/:workspace/brain`),
+         *     the workspace it was in and how many times. A pattern that is not a page, or a workspace you are not in, is
+         *     dropped. Stored as `page.view` facts (you as the actor, the pattern and a count; never a URL, an id or a query):
+         *     what canopy's own product areas count their views from.
+         */
+        readonly post: operations["record_page_views"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -35042,6 +35376,76 @@ export interface components {
             /** Visibility */
             readonly visibility?: ("private" | "link") | null;
         };
+        /**
+         * StoredLoginUseOut
+         * @description One day's uses of an agent's stored login, by one route, client, address and reason.
+         */
+        readonly StoredLoginUseOut: {
+            /** Agent */
+            readonly agent: string;
+            /**
+             * Agent Name
+             * @default
+             */
+            readonly agent_name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Token Id */
+            readonly token_id?: number | null;
+            /**
+             * Token Label
+             * @default
+             */
+            readonly token_label: string;
+            /**
+             * Day
+             * Format: date
+             */
+            readonly day: string;
+            /** Method */
+            readonly method: string;
+            /** Route */
+            readonly route: string;
+            /** Via */
+            readonly via: string;
+            /**
+             * Client
+             * @default
+             */
+            readonly client: string;
+            /**
+             * Ip
+             * @default
+             */
+            readonly ip: string;
+            /**
+             * Reason
+             * @default
+             */
+            readonly reason: string;
+            /**
+             * Turn Id
+             * @default
+             */
+            readonly turn_id: string;
+            /**
+             * First Seen
+             * Format: date-time
+             */
+            readonly first_seen: string;
+            /**
+             * Last Seen
+             * Format: date-time
+             */
+            readonly last_seen: string;
+            /** Count */
+            readonly count: number;
+            /**
+             * Last Status
+             * @default 0
+             */
+            readonly last_status: number;
+        };
         /** ProjectBackerOut */
         readonly ProjectBackerOut: {
             /**
@@ -36364,6 +36768,11 @@ export interface components {
              */
             readonly slack_enabled: boolean;
             /**
+             * General Purpose
+             * @default true
+             */
+            readonly general_purpose: boolean;
+            /**
              * Source
              * @default repo
              * @enum {string}
@@ -36714,6 +37123,11 @@ export interface components {
              */
             readonly slack_enabled: boolean;
             /**
+             * General Purpose
+             * @default true
+             */
+            readonly general_purpose: boolean;
+            /**
              * Source
              * @default repo
              * @enum {string}
@@ -36972,8 +37386,9 @@ export interface components {
         };
         /**
          * AgentCanopyLoginOut
-         * @description `POST /canopy-login`: the agent's canopy login was made (or reused), its token
-         *     stored sealed in its vault, rotation turned on when it could be. Never the token.
+         * @description `POST /canopy-login`: the agent's canopy login was made (or reused) and its token minted,
+         *     waiting in an approval (`waiting`): approving it writes the token into the vault under its key
+         *     and turns rotation on. Never the token.
          */
         readonly AgentCanopyLoginOut: {
             /** User Email */
@@ -36989,6 +37404,34 @@ export interface components {
              * @default
              */
             readonly rotation_note: string;
+            readonly waiting?: components["schemas"]["LoginWaitingOut"] | null;
+        };
+        /**
+         * LoginWaitingOut
+         * @description A new canopy login canopy-web minted for the agent, waiting in an approval: approving writes it
+         *     into the vault under its key; until then the current login keeps working.
+         */
+        readonly LoginWaitingOut: {
+            /** Purpose */
+            readonly purpose: string;
+            /** Approval Id */
+            readonly approval_id: number;
+            /** Approval Key */
+            readonly approval_key: string;
+            /** Approval Path */
+            readonly approval_path: string;
+            /** Approval Url */
+            readonly approval_url: string;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            readonly requested_at: string;
+            /**
+             * May Approve
+             * @default false
+             */
+            readonly may_approve: boolean;
         };
         /** AgentOwnerIn */
         readonly AgentOwnerIn: {
@@ -37237,6 +37680,15 @@ export interface components {
         readonly SlackEnabledIn: {
             /** Slack Enabled */
             readonly slack_enabled: boolean;
+        };
+        /**
+         * GeneralPurposeIn
+         * @description Whether an agent is offered when someone starts a new chat or session. Its
+         *     own endpoint, like SlackEnabledIn: the agent-repo upsert must not set it.
+         */
+        readonly GeneralPurposeIn: {
+            /** General Purpose */
+            readonly general_purpose: boolean;
         };
         /**
          * TestVaultKeyOut
@@ -41655,7 +42107,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            readonly status: "rotated" | "failed";
+            readonly status: "pending" | "rotated" | "closed" | "failed";
             /** Trigger */
             readonly trigger: string;
             /**
@@ -41697,6 +42149,7 @@ export interface components {
              * @default []
              */
             readonly history: readonly components["schemas"]["PatRotationEventOut"][];
+            readonly waiting?: components["schemas"]["LoginWaitingOut"] | null;
         };
         /**
          * PatRotationIn
@@ -49761,7 +50214,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            readonly kind: "agent" | "tool" | "project";
+            readonly kind: "agent" | "tool" | "project" | "area";
             /** Key */
             readonly key: string;
             /** Label */
@@ -49886,6 +50339,98 @@ export interface components {
             readonly tables?: components["schemas"]["PulseTablesOut"] | null;
             readonly areas?: components["schemas"]["PulseAreasOut"] | null;
             readonly scope: components["schemas"]["PulseScopeOut"];
+        };
+        /** PulseAreaRuleOut */
+        readonly PulseAreaRuleOut: {
+            /** Baseline Weeks */
+            readonly baseline_weeks: number;
+            /** Spike Ratio */
+            readonly spike_ratio: number;
+            /** Min Change */
+            readonly min_change: number;
+            /** Min People */
+            readonly min_people: number;
+            /** Growth Weeks */
+            readonly growth_weeks: number;
+        };
+        /** PulseAreaUsageOut */
+        readonly PulseAreaUsageOut: {
+            /** Unit */
+            readonly unit: string;
+            /** Work */
+            readonly work: readonly number[];
+            /** People */
+            readonly people: readonly (number | null)[];
+            /** Errors */
+            readonly errors: readonly (number | null)[];
+            /** Top Share Pct */
+            readonly top_share_pct: readonly (number | null)[];
+            /** Error Classes */
+            readonly error_classes: {
+                readonly [key: string]: number;
+            };
+            /** Sources */
+            readonly sources: readonly string[];
+            /** Flags */
+            readonly flags: readonly components["schemas"]["PulseAreaFlagOut"][];
+        };
+        /** PulseProductAreaOut */
+        readonly PulseProductAreaOut: {
+            /** Key */
+            readonly key: string;
+            /** Name */
+            readonly name: string;
+            /** Description */
+            readonly description: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "proposed" | "confirmed";
+            /** Provenance */
+            readonly provenance: string;
+            /** Evidence */
+            readonly evidence: readonly string[];
+            /** Proposal */
+            readonly proposal: boolean;
+            /** Pending */
+            readonly pending?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Entity */
+            readonly entity: string;
+            readonly usage?: components["schemas"]["PulseAreaUsageOut"] | null;
+        };
+        /** PulseProductOut */
+        readonly PulseProductOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Repos */
+            readonly repos: readonly string[];
+            /** Description */
+            readonly description: string;
+            /** May Manage */
+            readonly may_manage: boolean;
+            /** Proposals */
+            readonly proposals: number;
+            /** Areas */
+            readonly areas: readonly components["schemas"]["PulseProductAreaOut"][];
+            /** Unmapped */
+            readonly unmapped?: readonly number[] | null;
+        };
+        /** PulseProductsOut */
+        readonly PulseProductsOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Weeks */
+            readonly weeks: readonly components["schemas"]["PulseWeekOut"][];
+            /** Products */
+            readonly products: readonly components["schemas"]["PulseProductOut"][];
+            readonly rule: components["schemas"]["PulseAreaRuleOut"];
         };
         /**
          * MemberAdminDetail
@@ -59462,6 +60007,12 @@ export interface components {
              */
             readonly final: boolean;
             /**
+             * Kind
+             * @default
+             * @enum {string}
+             */
+            readonly kind: "progress" | "blocked" | "decided" | "final" | "";
+            /**
              * Turn Id
              * @default
              */
@@ -60298,11 +60849,33 @@ export interface components {
             /** Workspace */
             readonly workspace: string;
         };
+        /**
+         * QueuedBehindOut
+         * @description The turn a send waits behind: the agent reads the message only when it ends.
+         */
+        readonly QueuedBehindOut: {
+            /**
+             * Turn Id
+             * Format: uuid
+             */
+            readonly turn_id: string;
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+        };
         /** SendOut */
         readonly SendOut: {
             /** Turn Id */
             readonly turn_id: string | null;
             readonly message: components["schemas"]["MessageOut"];
+            readonly queued_behind?: components["schemas"]["QueuedBehindOut"] | null;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
         };
         /** SendIn */
         readonly SendIn: {
@@ -64483,6 +65056,44 @@ export interface components {
              */
             readonly stopped: string;
         };
+        /** AreaUsageOut */
+        readonly AreaUsageOut: {
+            /** Key */
+            readonly key: string;
+            /** Name */
+            readonly name: string;
+            /** Status */
+            readonly status: string;
+            /** Weeks */
+            readonly weeks: readonly components["schemas"]["AreaWeekOut"][];
+        };
+        /** AreaWeekOut */
+        readonly AreaWeekOut: {
+            /**
+             * Week Start
+             * Format: date
+             */
+            readonly week_start: string;
+            /** Metrics */
+            readonly metrics: {
+                readonly [key: string]: number;
+            };
+            /** Error Classes */
+            readonly error_classes: {
+                readonly [key: string]: number;
+            };
+        };
+        /** ProductUsageOut */
+        readonly ProductUsageOut: {
+            /** Product */
+            readonly product: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Weeks */
+            readonly weeks: readonly string[];
+            /** Areas */
+            readonly areas: readonly components["schemas"]["AreaUsageOut"][];
+        };
         /** BrainEmitOut */
         readonly BrainEmitOut: {
             /** Id */
@@ -64847,7 +65458,7 @@ export interface components {
         readonly BrainOutcomeOut: {
             /**
              * Signal
-             * @description agent_failed_runs:<agent> or mcp_tool_errors:<tool, or prefix*>.
+             * @description agent_failed_runs:<agent>, mcp_tool_errors:<tool, or prefix*> or area_metric:<product>/<area>:<metric>.
              */
             readonly signal: string;
             /**
@@ -64870,17 +65481,17 @@ export interface components {
         readonly BrainOutcomeWindow: {
             /**
              * Bad
-             * @description Failed or lost runs, or MCP calls that came back an error.
+             * @description Failed or lost runs, or MCP calls that came back an error; for an area metric, its sum over the window's whole weeks.
              */
             readonly bad: number;
             /**
              * Total
-             * @description Finished runs, or MCP calls.
+             * @description Finished runs, or MCP calls; for an area metric, the whole weeks counted (its requests, for errors as a share of them).
              */
             readonly total: number;
             /**
              * Rate
-             * @description bad / total, or null with none.
+             * @description bad / total, or null with none: for an area metric, its mean per week (or its error rate).
              */
             readonly rate?: number | null;
             /**
@@ -65236,7 +65847,7 @@ export interface components {
             readonly refs?: readonly string[];
             /**
              * Outcome Signal
-             * @description The number the fix should move, put on the finding's body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.
+             * @description The number the fix should move, put on the finding's body: `agent_failed_runs:<agent slug>`, `mcp_tool_errors:<tool, or prefix*>` or `area_metric:<product>/<area>:<metric>`.
              */
             readonly outcome_signal?: string | null;
         };
@@ -66870,6 +67481,312 @@ export interface components {
             readonly stale_days: number;
             /** Levels */
             readonly levels: readonly components["schemas"]["BrainLevel"][];
+        };
+        /** AreaPendingOut */
+        readonly AreaPendingOut: {
+            /** Name */
+            readonly name?: string | null;
+            /** Description */
+            readonly description?: string | null;
+            /** Matchers */
+            readonly matchers?: {
+                readonly [key: string]: readonly string[];
+            } | null;
+            /**
+             * Retire
+             * @default false
+             */
+            readonly retire: boolean;
+            /**
+             * Provenance
+             * @default
+             */
+            readonly provenance: string;
+        };
+        /** ProductAreaOut */
+        readonly ProductAreaOut: {
+            /** Key */
+            readonly key: string;
+            /** Name */
+            readonly name: string;
+            /** Description */
+            readonly description: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "proposed" | "confirmed" | "retired";
+            /** Matchers */
+            readonly matchers: {
+                readonly [key: string]: readonly string[];
+            };
+            /**
+             * Provenance
+             * @enum {string}
+             */
+            readonly provenance: "manifest" | "usage" | "person";
+            /** Evidence */
+            readonly evidence: readonly string[];
+            readonly pending?: components["schemas"]["AreaPendingOut"] | null;
+            /**
+             * Proposed By
+             * @default
+             */
+            readonly proposed_by: string;
+            /**
+             * Decided By
+             * @default
+             */
+            readonly decided_by: string;
+            /** Decided At */
+            readonly decided_at?: string | null;
+            /** Entity */
+            readonly entity: string;
+        };
+        /** ProductOut */
+        readonly ProductOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Repos */
+            readonly repos: readonly string[];
+            /** Description */
+            readonly description: string;
+            /** May Manage */
+            readonly may_manage: boolean;
+            /** Areas */
+            readonly areas: readonly components["schemas"]["ProductAreaOut"][];
+            /** Proposals */
+            readonly proposals: number;
+        };
+        /** AreaChangeOut */
+        readonly AreaChangeOut: {
+            /** Area Key */
+            readonly area_key: string;
+            /** Action */
+            readonly action: string;
+            /** Via */
+            readonly via: string;
+            /** By */
+            readonly by: string;
+            /** Agent */
+            readonly agent: string;
+            /** By For */
+            readonly by_for: string;
+            /** Before */
+            readonly before: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** After */
+            readonly after: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            readonly at: string;
+        };
+        /** ProductAreaIn */
+        readonly ProductAreaIn: {
+            /**
+             * Key
+             * @description Kebab-case, stable; a retired key is never reused.
+             */
+            readonly key: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * Description
+             * @default
+             */
+            readonly description: string;
+            /**
+             * Matchers
+             * @description Any of code, docs, routes, mcp_tools, events, agents: lists of globs, path prefixes or names.
+             */
+            readonly matchers?: {
+                readonly [key: string]: readonly string[];
+            };
+            /**
+             * Evidence
+             * @description References it rests on (code:<path>, doc:<path>, finding:<id>).
+             */
+            readonly evidence?: readonly string[];
+            /**
+             * Propose
+             * @description Hold it as a proposal for an owner to confirm instead of confirming it.
+             * @default false
+             */
+            readonly propose: boolean;
+            /**
+             * Provenance
+             * @default person
+             * @enum {string}
+             */
+            readonly provenance: "usage" | "person";
+        };
+        /** ProductAreaPatchIn */
+        readonly ProductAreaPatchIn: {
+            /** Name */
+            readonly name?: string | null;
+            /** Description */
+            readonly description?: string | null;
+            /** Matchers */
+            readonly matchers?: {
+                readonly [key: string]: readonly string[];
+            } | null;
+            /** Evidence */
+            readonly evidence?: readonly string[] | null;
+        };
+        /** AreaDecideOut */
+        readonly AreaDecideOut: {
+            readonly area: components["schemas"]["ProductAreaOut"] | null;
+        };
+        /** AreaDecideIn */
+        readonly AreaDecideIn: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            readonly decision: "confirm" | "reject";
+        };
+        /** ManifestDiffAreaOut */
+        readonly ManifestDiffAreaOut: {
+            /** Key */
+            readonly key: string;
+            /** Name */
+            readonly name: string;
+        };
+        /** ManifestImportOut */
+        readonly ManifestImportOut: {
+            /** Product */
+            readonly product: string;
+            /** New */
+            readonly new: readonly components["schemas"]["ManifestDiffAreaOut"][];
+            /** Changed */
+            readonly changed: readonly components["schemas"]["ManifestDiffAreaOut"][];
+            /** Gone */
+            readonly gone: readonly components["schemas"]["ManifestDiffAreaOut"][];
+            /** Unchanged */
+            readonly unchanged: readonly string[];
+            /** Retired */
+            readonly retired: readonly string[];
+        };
+        /** ManifestImportIn */
+        readonly ManifestImportIn: {
+            /**
+             * Manifest
+             * @description The product's `.canopy/product-areas.yaml` as YAML or JSON text, or the object it parses to.
+             */
+            readonly manifest: string | {
+                readonly [key: string]: unknown;
+            };
+        };
+        /** AreaUsageStoredOut */
+        readonly AreaUsageStoredOut: {
+            /** Product */
+            readonly product: string;
+            /**
+             * Week Start
+             * Format: date
+             */
+            readonly week_start: string;
+            /** Stored */
+            readonly stored: number;
+            /** Unknown */
+            readonly unknown: readonly string[];
+        };
+        /** AreaMetricsIn */
+        readonly AreaMetricsIn: {
+            /** Requests */
+            readonly requests?: number | null;
+            /** Actions */
+            readonly actions?: number | null;
+            /** People */
+            readonly people?: number | null;
+            /** Sessions */
+            readonly sessions?: number | null;
+            /** Errors */
+            readonly errors?: number | null;
+            /** Error Classes */
+            readonly error_classes?: {
+                readonly [key: string]: number;
+            } | null;
+            /** P95 Ms */
+            readonly p95_ms?: number | null;
+            /** Views */
+            readonly views?: number | null;
+            /** Top Share Pct */
+            readonly top_share_pct?: number | null;
+        };
+        /** AreaUsageAreaIn */
+        readonly AreaUsageAreaIn: {
+            /** Key */
+            readonly key: string;
+            readonly metrics: components["schemas"]["AreaMetricsIn"];
+        };
+        /** AreaUsageIn */
+        readonly AreaUsageIn: {
+            /** Product */
+            readonly product: string;
+            /**
+             * Week Start
+             * Format: date
+             */
+            readonly week_start: string;
+            /** Generated At */
+            readonly generated_at?: string | null;
+            /**
+             * Source
+             * @description Where the product counted from (audit_trail, umami): checked, not stored.
+             */
+            readonly source?: readonly string[];
+            /** Areas */
+            readonly areas: readonly components["schemas"]["AreaUsageAreaIn"][];
+            readonly unmapped?: components["schemas"]["UnmappedIn"] | null;
+        };
+        /** UnmappedIn */
+        readonly UnmappedIn: {
+            /** Requests */
+            readonly requests?: number | null;
+            /** Top Prefixes */
+            readonly top_prefixes?: readonly components["schemas"]["UnmappedPrefixIn"][];
+        };
+        /** UnmappedPrefixIn */
+        readonly UnmappedPrefixIn: {
+            /** Prefix */
+            readonly prefix: string;
+            /** Requests */
+            readonly requests: number;
+        };
+        /** PageViewsOut */
+        readonly PageViewsOut: {
+            /** Recorded */
+            readonly recorded: number;
+        };
+        /** PageViewIn */
+        readonly PageViewIn: {
+            /**
+             * Route
+             * @description The page's route pattern (`/w/:workspace/brain`), never its URL.
+             */
+            readonly route: string;
+            /** Workspace */
+            readonly workspace: string;
+            /**
+             * N
+             * @default 1
+             */
+            readonly n: number;
+        };
+        /** PageViewsIn */
+        readonly PageViewsIn: {
+            /** Views */
+            readonly views: readonly components["schemas"]["PageViewIn"][];
         };
         /** KnowledgeAboutOut */
         readonly KnowledgeAboutOut: {
@@ -76027,6 +76944,30 @@ export interface operations {
             };
         };
     };
+    readonly agent_stored_login_uses: {
+        readonly parameters: {
+            readonly query?: {
+                readonly since?: string | null;
+                readonly agent?: string;
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["StoredLoginUseOut"][];
+                };
+            };
+        };
+    };
     readonly propose_project: {
         readonly parameters: {
             readonly query?: never;
@@ -77634,6 +78575,32 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["SlackEnabledOut"];
+                };
+            };
+        };
+    };
+    readonly set_general_purpose: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["GeneralPurposeIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AgentDetailOut"];
                 };
             };
         };
@@ -87156,6 +88123,30 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["WorkspacePulseOut"];
+                };
+            };
+        };
+    };
+    readonly workspace_pulse_products: {
+        readonly parameters: {
+            readonly query?: {
+                readonly weeks?: number;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PulseProductsOut"];
                 };
             };
         };
@@ -98767,6 +99758,46 @@ export interface operations {
             };
         };
     };
+    readonly brain_run_area_usage: {
+        readonly parameters: {
+            readonly query?: {
+                readonly weeks?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["ProductUsageOut"][];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly brain_emit: {
         readonly parameters: {
             readonly query?: never;
@@ -100128,6 +101159,501 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly list_products: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["ProductOut"][];
+                };
+            };
+        };
+    };
+    readonly get_product: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductOut"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly list_product_area_changes: {
+        readonly parameters: {
+            readonly query?: {
+                readonly area?: string;
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["AreaChangeOut"][];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly create_product_area: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProductAreaIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductAreaOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly update_product_area: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProductAreaPatchIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductAreaOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly retire_product_area: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductAreaOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly decide_product_area: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AreaDecideIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AreaDecideOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly import_product_areas: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ManifestImportIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ManifestImportOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly get_area_usage: {
+        readonly parameters: {
+            readonly query?: {
+                readonly weeks?: number;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductUsageOut"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly post_area_usage: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AreaUsageIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AreaUsageStoredOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly record_page_views: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PageViewsIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PageViewsOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

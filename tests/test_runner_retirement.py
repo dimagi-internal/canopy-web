@@ -37,6 +37,7 @@ pytestmark = pytest.mark.django_db
 
 # ── every table is decided ───────────────────────────────────────────────────
 
+@pytest.mark.guard
 def test_every_table_pointing_at_a_runner_or_its_key_has_a_rule():
     """A table added later that points at a runner or a device key must say what retiring the
     runner does to it (`retirement.RULES`): forgetting is how retired machines stayed in vaults."""

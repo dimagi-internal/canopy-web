@@ -58,9 +58,9 @@ from apps.harness.models import (
     TurnTranscript,
 )
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 from tests.fixtures.session_world import grant_coaching
 from tests.token_helpers import pat_token
-from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -771,6 +771,7 @@ OWN_RECORD = {  # a thing someone made and has its own delete; it only says whic
 }
 
 
+@pytest.mark.guard
 def test_every_table_pointing_at_a_session_or_turn_is_placed():
     placed = WORDS | IDS_ONLY | OWN_RECORD
     found = set()

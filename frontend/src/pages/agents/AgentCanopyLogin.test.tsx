@@ -27,7 +27,49 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+const WAITING = { purpose: 'canopy_login', approval_id: 9, approval_key: 'APR-9', approval_path: '/w/family/approvals/9',
+                  approval_url: 'https://c/w/family/approvals/9', requested_at: '2026-12-21T10:00:00Z', may_approve: true }
+
 describe('AgentCanopyLogin', () => {
+  it('files the login for approval, and sends whoever may approve it straight to its page', async () => {
+    stored(false)
+    dk.getPatRotation.mockResolvedValue({ ...ROTATION, enabled: false, waiting: null })
+    vault.getKeyset.mockResolvedValue({ exists: true })
+    dk.giveCanopyLogin.mockResolvedValue({ user_email: 'scout@marshellis.com', created_user: true, token_id: 1,
+                                           rotation_enabled: false, waiting: WAITING })
+    const go = vi.fn()
+    render(<AgentCanopyLogin slug="scout" canEdit go={go} />)
+    fireEvent.click(await screen.findByTestId('canopy-login-give'))
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/w/family/approvals/9'))
+    expect((await screen.findByTestId('canopy-login-waiting')).textContent).toMatch(/waits for someone who manages its vault.*APR-9/)
+    expect(screen.queryByTestId('canopy-login-give')).toBeNull()
+  })
+
+  it('shows a login waiting for someone else to approve, with a link, and sends nobody anywhere', async () => {
+    stored(true)
+    const waiting = { ...WAITING, purpose: 'pat_rotation', may_approve: false }
+    dk.getPatRotation.mockResolvedValue({ ...ROTATION, waiting })
+    const go = vi.fn()
+    render(<AgentCanopyLogin slug="scout" canEdit go={go} />)
+    const shown = await screen.findByTestId('canopy-login-waiting')
+    expect(shown.textContent).toMatch(/A new login waits.*current one keeps working/)
+    expect(screen.getByTestId('canopy-login-approval').getAttribute('href')).toBe('/w/family/approvals/9')
+    expect(screen.getByTestId('canopy-login-approval').textContent).toBe('See the request')
+    expect((screen.getByTestId('pat-rotate-now') as HTMLButtonElement).disabled).toBe(true)
+    expect(go).not.toHaveBeenCalled()
+  })
+
+  it('making a new login now goes to its approval when the clicker may approve it', async () => {
+    stored(true)
+    dk.getPatRotation.mockResolvedValue({ ...ROTATION, waiting: null })
+    dk.rotatePatNow.mockResolvedValue({ ...ROTATION, waiting: { ...WAITING, purpose: 'pat_rotation' } })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const go = vi.fn()
+    render(<AgentCanopyLogin slug="scout" canEdit go={go} />)
+    fireEvent.click(await screen.findByTestId('pat-rotate-now'))
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/w/family/approvals/9'))
+  })
+
   it('offers its login in one click when it has none', async () => {
     stored(false)
     dk.getPatRotation.mockResolvedValue({ ...ROTATION, enabled: false })

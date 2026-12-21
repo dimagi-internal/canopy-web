@@ -521,6 +521,12 @@ def build(turn, *, reader_user=None) -> dict:
         # goes quiet without reporting back is flagged for a decision
         # (apps/canopy_sessions/ownership.py). null otherwise. Additive: no VERSION bump.
         "managed_child": _managed_child(turn),
+        # THE MANAGED CHILDREN THIS CONVERSATION IS MANAGING (sessions dispatched from it
+        # `ownership: managed`), when it has open ones: {children: [{session_id, title, url, state,
+        # question?, last_report?}], do}. `state` is canopy's own reading
+        # (`canopy_sessions.child_signals.state_of`): waiting_on_a_decision, working, finished,
+        # reported, silent or needs_judgment. null otherwise. Additive: no VERSION bump.
+        "managed_children": _managed_children(turn),
         # THE CANOPY TOOLS THAT FIT THIS TURN'S SITUATION (`apps/harness/situations.py`):
         # {situations, tools: [{name, use_when}]} — a Slack channel thread's
         # `take_session_offline`, a child session's `report_back_to_parent`. The plugin's
@@ -539,9 +545,30 @@ def _managed_child(turn) -> dict | None:
         "parent_session_id": str(session.parent_session_id) if session.parent_session_id else None,
         "owner_agent": session.owner_agent.slug if session.owner_agent_id else None,
         "reported_back": session.reported_back_at is not None,
-        "report_back": ("You own this work to done. When it is finished, report its outcome to the "
-                        "conversation it came from: report_back_to_parent with this turn_id and a summary "
-                        "(final: false for an interim update)." if session.parent_session_id else ""),
+        "report_back": ("You own this work to done, and the conversation it came from is the one you "
+                        "answer to: report_back_to_parent with this turn_id, a summary and its `kind` — "
+                        "`blocked` the moment you need a decision (say what, and the options) rather than "
+                        "asking a person on this session's own page, `decided` when a call is made, "
+                        "`progress` for an update, `final` when the work is finished. Messages to other "
+                        "sessions are not reports." if session.parent_session_id else ""),
+    }
+
+
+def _managed_children(turn) -> dict | None:
+    from apps.canopy_sessions import child_signals  # noqa: PLC0415 — harness ↛ canopy_sessions at import
+
+    session = getattr(turn, "chat_session", None) or getattr(turn, "canopy_session", None)
+    if session is None:
+        return None
+    children = child_signals.children_of(session)
+    if not children:
+        return None
+    return {
+        "children": children,
+        "do": ("You manage these. Close one as soon as its work is finished and nothing more is queued "
+               "(close_session). Answer one waiting on a decision (answer_menu) when it is yours to make, or put "
+               "it to the person here. One that went silent: read where it stands, then close it, send it "
+               "what it needs, or tell the person what is waiting on them."),
     }
 
 
@@ -549,7 +576,10 @@ def _situational_tools(turn, cs) -> dict:
     from . import situations  # noqa: PLC0415 — as its neighbours
 
     try:
-        return situations.envelope_block(situations.facts_of_turn(turn, slack=_slack_location(cs)))
+        from apps.canopy_sessions import child_signals  # noqa: PLC0415 — as `_managed_children`
+
+        return situations.envelope_block(situations.facts_of_turn(
+            turn, slack=_slack_location(cs), managing=child_signals.is_managing(cs)))
     except Exception:  # noqa: BLE001 — a hint never costs a turn its envelope
         logger.warning("situational tools for turn %s could not be worked out", turn.pk, exc_info=True)
         return {"situations": [], "tools": []}

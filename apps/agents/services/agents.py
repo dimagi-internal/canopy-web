@@ -13,7 +13,6 @@ from ..definition import agent_definition_key, siblings
 from ..models import Agent, AgentSkill, AgentSync
 from ._base import _aware
 from .projects import task_read_q
-from .agent_credentials import set_agent_credentials
 
 # ---- agents ----
 #: What an agent IS on its boxes: the code they clone and what they install with
@@ -237,11 +236,13 @@ def mint_agent_canopy_token(agent: Agent, actor, *, email: str = "", label: str 
 
 
 def give_agent_canopy_login(agent: Agent, actor, *, email: str = "") -> dict:
-    """The agent's canopy login in one step: mint
-    its token (`mint_agent_canopy_token`), store it as its login (`pat_rotation.CANOPY_PAT_REF`) sealed to whoever
-    may read the agent (`zks1`), and turn on automatic rotation. The raw
-    token never leaves this function — the browser button that calls it has no use for
-    it, and a response that carried it would put a live login in a page's memory.
+    """The agent's canopy login in one step: mint its token (`mint_agent_canopy_token`) and file it
+    for approval as its login (`pat_rotation.CANOPY_PAT_REF`), sealed to whoever may read the agent,
+    as an `agent.credential_change` (`pat_rotation.file_login`). Approving it writes the token into
+    the vault under its key and turns on automatic rotation (`pat_rotation.on_applied`); closing it
+    unapplied revokes the token. The raw token never leaves this function — the browser button that
+    calls it has no use for it, and a response that carried it would put a live login in a page's
+    memory. While one waits, asking again returns it.
 
     Refuses BEFORE minting when nobody could read the stored token yet (no vault key,
     no approved machine): a token minted and then not storable would be a live login
@@ -257,20 +258,25 @@ def give_agent_canopy_login(agent: Agent, actor, *, email: str = "") -> dict:
         raise AgentTokenRefused(
             "nobody can open this agent's secrets yet — set up your key under Settings → "
             "Security → You (one passkey touch), then try again", 409)
+    waiting = pat_rotation.waiting(agent, actor)
+    if waiting is not None:
+        return {"user_email": agent.user.email if agent.user_id else "", "created_user": False, "token_id": 0,
+                "rotation_enabled": agent.pat_rotation_enabled, "rotation_note": "", "waiting": waiting}
     with transaction.atomic():
         raw, token, user, created = mint_agent_canopy_token(
             agent, actor, email=email, label=f"{agent.slug} agent")
-        set_agent_credentials(agent, {pat_rotation.CANOPY_PAT_REF: raw}, user=actor)
+        try:
+            pat_rotation.file_login(agent, raw, token, purpose=pat_rotation.LOGIN, actor=actor,
+                                    reason=f"{getattr(actor, 'email', '') or 'someone'} gave {agent.slug} its "
+                                           "canopy login")
+        except pat_rotation.RotationRefused as exc:
+            raise AgentTokenRefused(str(exc), exc.status) from exc
         del raw
-        agent.refresh_from_db()
-        rotation = pat_rotation.enable_refusal(agent, actor)
-        if rotation is None and not agent.pat_rotation_enabled:
-            agent.pat_rotation_enabled = True
-            agent.pat_rotation_enabled_by = actor
-            agent.save(update_fields=["pat_rotation_enabled", "pat_rotation_enabled_by", "updated_at"])
+    agent.refresh_from_db()
     return {"user_email": user.email, "created_user": created, "token_id": token.pk,
             "rotation_enabled": agent.pat_rotation_enabled,
-            "rotation_note": "" if rotation is None else str(rotation)}
+            "rotation_note": "" if agent.pat_rotation_enabled else "it is turned on when the login is approved",
+            "waiting": pat_rotation.waiting(agent, actor)}
 
 
 def agent_detail(agent: Agent) -> dict:
@@ -295,6 +301,7 @@ def agent_detail(agent: Agent) -> dict:
         "cli_models": dict(agent.cli_models or {}),
         "turn_mode": agent.turn_mode,
         "slack_enabled": agent.slack_enabled,
+        "general_purpose": agent.general_purpose,
         "created_at": agent.created_at,
         "updated_at": agent.updated_at,
         "sync_count": agent.syncs.count(),

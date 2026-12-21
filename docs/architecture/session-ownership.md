@@ -71,6 +71,30 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   When its agent closes out a turn (`POST /api/agents/{slug}/turns/`) without having reported back
   since that turn started, canopy relays the close-out's title and summary (none for a sensitive
   conversation) as a final report, once per turn (`lineage_api.relay_closeout`).
+* **A report says what it is** (`ReportBackIn.kind`, `lineage_api.KINDS`): `progress`, `blocked` (it
+  cannot go on until someone decides; the parent's agent is told to make the call or put it to the
+  person in the parent), `decided` (a call was made, and by whom) or `final`. Only `final` stamps
+  `reported_back_at`. Unsaid, `final: false` is `progress` and anything else `final`
+  (`lineage_api.report_kind`).
+* **The parent hears a managed child as it happens** (`apps/canopy_sessions/child_signals.py`, module
+  docstring), never by having to look. A dialog going up in the child (`session_menu_changed` with
+  `new_ask`) is told to the parent with its question and options, once per ask, so its agent can
+  answer it (`answer_menu`; the managing agent's login is an editor of the child) or put it to the
+  person there; the person is still pushed it. A person answering it in the child is told to the parent
+  as their decision (`child_signals.tell_answered`, from the `answer-menu` route; never the managing
+  agent's own answer). A child turn that ends done with nothing queued, running or waiting, and no report
+  of any kind during it, is told to the parent at once, once per turn (`child_signals.tell_idle`, on
+  `turn_closed`; `child_signals.idle_tick`, run with the reaper, is the backstop for a reply that had not
+  arrived; never for a sensitive child, whose words cannot be read to tell idle from just started); one
+  that reported `final` is closed at once when `ownership.reap` is sure. A sensitive child's words are
+  never repeated.
+* **A managed child's message to a session other than its parent is not a report.** The send route
+  names the calling session from the plugin's provenance headers (`child_signals.caller_session`), keeps
+  a record on the child (`child_signals.SIDE_SENDS_KEY`) that the idle message names, and answers the
+  sender with a `note` saying its parent heard nothing (`child_signals.side_send_note`).
+* **The parent's envelope says where each child stands**: `managed_children`
+  (`caller_context._managed_children`, `child_signals.state_of`), and the `managing` situation offers
+  `answer_menu` and `close_session` beside every prompt (`harness.situations`).
 * **A failed child tells its parent, once** (`apps/canopy_sessions/child_failed.py`). When a
   `managed` child's turn ends `failed` or `lost`, its open parent gets one message as a turn there:
   which child and how it ended, never its words. It is canopy's own message, accountable to the person

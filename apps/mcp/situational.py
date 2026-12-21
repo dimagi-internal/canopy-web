@@ -125,7 +125,10 @@ def situational_tools(claims: dict) -> list:
     if turn is None:
         return []
     cs = turn.chat_session if turn.chat_session_id else None
-    facts = situations.facts_of_turn(turn, slack=location_of(cs) if cs is not None else None)
+    from apps.canopy_sessions import child_signals  # noqa: PLC0415 — as `location_of`
+
+    facts = situations.facts_of_turn(turn, slack=location_of(cs) if cs is not None else None,
+                                     managing=child_signals.is_managing(cs))
     return situations.tools_for(situations.situations(facts))
 
 

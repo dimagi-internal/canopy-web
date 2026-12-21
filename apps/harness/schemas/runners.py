@@ -12,7 +12,7 @@ from django.utils import timezone
 from ninja import Schema
 from pydantic import Field
 
-from .. import canopy_release, machine_names, runner_behind, runner_refresh
+from .. import canopy_release, machine_names, runner_behind, runner_refresh, stored_agents
 from .. import clis as cli_vocab
 from ..runner_requirements import is_sensitive_data_box
 
@@ -423,7 +423,12 @@ class RunnerCliOut(Schema):
 def github_readiness(obj) -> list[tuple[str, str, str]]:
     """`(slug, status, detail)` of `delegations.readiness` for each agent the box
     runs, by slug. Uses what `api_runners_fleet.prime_github_readiness` stamped on
-    the row when a listing read the lot; a row it was not called on reads its own."""
+    the row when a listing read the lot; a row it was not called on reads its own.
+
+    A stored agent (its definition hosted by canopy-web, no GitHub repo; a virtual
+    team member such as a board advisor) has no token to lend by design, so it has
+    no `github.<slug>` row at all: listing it red told a person to fix a thing that
+    is not broken (`stored_agents`)."""
     from apps.agents.credentials import delegations
 
     from ..routing import agents_routed_to_of
@@ -435,6 +440,8 @@ def github_readiness(obj) -> list[tuple[str, str, str]]:
     memo = {} if memo is None else memo
     out = []
     for agent in routed:
+        if stored_agents.is_stored(agent):
+            continue
         if agent.pk not in memo:
             memo[agent.pk] = delegations.readiness(agent)
         out.append((agent.slug, *memo[agent.pk]))

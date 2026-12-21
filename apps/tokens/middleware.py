@@ -34,7 +34,7 @@ from collections.abc import Callable
 
 from django.http import HttpRequest, HttpResponse
 
-from apps.tokens import kinds
+from apps.tokens import kinds, stored_login
 from apps.tokens.models import stamp_last_used
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,9 @@ class BearerTokenAuthMiddleware:
                 act_as_call_log(request, grant, getattr(response, "status_code", 0))
             except Exception:  # noqa: BLE001 — the log must not undo the request
                 logger.exception("act-as: could not log a REST call")
+        # An agent's STORED login (not a turn's or session's own) is a fallback under
+        # review: every use, REST or MCP tool call, is recorded. Never refuses, never raises.
+        stored_login.note_request(request, response)
         return response
 
     @staticmethod

@@ -62,8 +62,8 @@ class PulseAreaFlagOut(StrictModel):
 
 
 class PulseAreaOut(StrictModel):
-    kind: Literal["agent", "tool", "project"]
-    # An agent's slug, a tool family (`areas.tool_family`) or a project's id.
+    kind: Literal["agent", "tool", "project", "area"]
+    # An agent's slug, a tool family (`areas.tool_family`), a project's id or a product area (`<product>/<key>`).
     key: str
     label: str
     # Its page, from the site root (`/w/<ws>/agents/<slug>`); "" when it is gone.
@@ -71,7 +71,8 @@ class PulseAreaOut(StrictModel):
     # The learners aimed at it (a system learner `about_agent`, a project learner); null for a tool family, which no
     # learner can be aimed at.
     learners: list[str] | None
-    # One per shown week, oldest first: runs (calls for a tool), distinct people, failures.
+    # One per shown week, oldest first: runs (calls for a tool; a product area's requests, actions or views),
+    # distinct people, failures.
     work: list[int]
     people: list[int]
     failed: list[int]
@@ -112,3 +113,61 @@ class PulseOrganisationOut(StrictModel):
 class SystemPulseOut(StrictModel):
     weeks: list[PulseWeekOut]
     organisations: list[PulseOrganisationOut]
+
+
+class PulseAreaUsageOut(StrictModel):
+    # Which number `work` is: requests, actions or views (the first the area reports); "" with none.
+    unit: str
+    # One per shown week, oldest first; null where the week did not report it.
+    work: list[int]
+    people: list[int | None]
+    errors: list[int | None]
+    # The share (0-100) of the week's use from the area's busiest person: one power user, never named.
+    top_share_pct: list[int | None]
+    # The newest shown week's error classes (class name -> count).
+    error_classes: dict[str, int]
+    # Who counted it: canopy (its own fact log) and/or the product (its report).
+    sources: list[str]
+    flags: list[PulseAreaFlagOut]
+
+
+class PulseProductAreaOut(StrictModel):
+    key: str
+    name: str
+    description: str
+    status: Literal["proposed", "confirmed"]
+    provenance: str
+    evidence: list[str]
+    # Something waits for an owner's decision: the area itself (proposed) or a change to it (`pending`).
+    proposal: bool
+    pending: dict | None = None
+    entity: str
+    usage: PulseAreaUsageOut | None = None
+
+
+class PulseProductOut(StrictModel):
+    slug: str
+    name: str
+    workspace: str
+    repos: list[str]
+    description: str
+    may_manage: bool
+    proposals: int
+    areas: list[PulseProductAreaOut]
+    # Requests no area claims, per shown week (the product's `unmapped`), when it reports them.
+    unmapped: list[int] | None = None
+
+
+class PulseAreaRuleOut(StrictModel):
+    baseline_weeks: int
+    spike_ratio: float
+    min_change: int
+    min_people: int
+    growth_weeks: int
+
+
+class PulseProductsOut(StrictModel):
+    workspace: str
+    weeks: list[PulseWeekOut]
+    products: list[PulseProductOut]
+    rule: PulseAreaRuleOut

@@ -85,6 +85,10 @@ BRAIN_AUDIT_LABELLED = "brain.audit.labelled"
 BRAIN_FINDING_EVIDENCED = "brain.finding.evidenced"
 #: A finding done was set back to open or accepted (`apps/brain/findings.py`): the people saying the fix did not do it.
 BRAIN_FINDING_REOPENED = "brain.finding.reopened"
+#: A person viewed pages of canopy's web app (`apps/products/api.py::record_page_views`, batched by the browser):
+#: `meta.route` is the page's route PATTERN (`/w/:workspace/brain`, one of the SPA's pages), never the URL, an id or a
+#: query; `meta.n` how many views the batch held. What canopy's own product areas count their views from.
+PAGE_VIEW = "page.view"
 KINDS = (TURN_ENQUEUED, TURN_FINISHED, CHAT_SESSION_CREATED, CHAT_MESSAGE, SETTING_CHANGED, MCP_CALL,
          RUNNER_INVITED, RUNNER_INVITATION_APPROVED, RUNNER_PAIRED, RUNNER_PAIRING_APPROVED, RUNNER_REKEYED,
          RUNNER_FLEET_SCALED, RUNNER_FLEET_REPLACED, RUNNER_FLEET_TREE_RETIRED, RUNNER_FLEET_CHARTERED,
@@ -92,7 +96,7 @@ KINDS = (TURN_ENQUEUED, TURN_FINISHED, CHAT_SESSION_CREATED, CHAT_MESSAGE, SETTI
          COACHING_NOTE_SENT, COACHING_REPLY, COACHING_FINDING_ROUTED,
          TASK_DONE, BRAIN_FINDING_RAISED, BRAIN_FINDING_DECIDED, BRAIN_FINDING_DONE, BRAIN_FINDING_SHADOWED,
          BRAIN_PREDICTION_CHECKED, BRAIN_RUN_FINISHED, BRAIN_AUDIT_LABELLED, BRAIN_FINDING_EVIDENCED,
-         BRAIN_FINDING_REOPENED)
+         BRAIN_FINDING_REOPENED, PAGE_VIEW)
 
 
 def _actor_kind(actor, agent=None) -> str:

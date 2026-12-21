@@ -40,7 +40,9 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   `turnStatus.ts::QUIET_AFTER_MS`; Slack edits its line only when something changes.
 - **Whether a follow-up rides the running turn** is `turn_status.midturn_of`, the
   holder-side half of `routing.may_ride`; the composer words it
-  (`turnStatus.ts::composerPlaceholder`).
+  (`turnStatus.ts::composerPlaceholder`). A send that waits instead says so in its answer
+  (`SendOut.queued_behind` and `note`, from `routing_orders.blocking_turn`), so an agent
+  steering another session knows its message is not read until that turn ends.
 - **Context meter.** The window size is inferred, not reported: the transcript's model
   id never carries `[1m]`, so the bound runner's model setting
   (`SessionOut.runner_model`) decides, with a reading past 200k proving 1M

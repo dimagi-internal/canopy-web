@@ -200,6 +200,7 @@ EXCLUDED: dict[str, str] = {
     "declare_run_input": _BROWSER,
     "vapid_public_key": _BROWSER,
     "subscribe": _BROWSER,
+    "record_page_views": _BROWSER,
     "unsubscribe": _BROWSER,
     "attachment_content": _BYTES,
     # MCP Apps: a rendered View's plumbing. NOT noise here —
@@ -501,6 +502,8 @@ FORWARDED_HEADERS = (
     "x-canopy-parent-turn", "x-canopy-parent-session", "x-canopy-parent-task",
     "x-canopy-parent-host", "x-canopy-claude-session",
     "x-canopy-acts-as", "x-canopy-turn-id",
+    # Why a client used an agent's stored login (`apps/tokens/stored_login.py`); a code.
+    "x-canopy-login-fallback",
 )
 
 

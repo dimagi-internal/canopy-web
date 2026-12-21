@@ -360,7 +360,7 @@ jobs:
     # This job is the merge queue's critical path, and its cost is the walk-back migration tests
     # (`-m needs_migrations`): each re-renders the project state for every operation it replays, about a minute
     # apiece and growing with every model. So each is deleted once its migration deploys (CLAUDE.md § Migrations).
-    # A PR that adds a migration misses the test DB cache and replays every migration first (about 4 minutes).
+    # A PR that adds a migration restores main's newest test DB and applies only its own.
     timeout-minutes: 25
     services:
       postgres:
@@ -401,7 +401,7 @@ jobs:
       # production engine (the proof every migration applies —
       # tests/test_migrations_apply.py) and saves a dump; a queue run on the same
       # inputs restores it in seconds (a merge_group ref reads main's caches). A
-      # PR that adds a migration misses the key and replays for real.
+      # PR that adds a migration restores main's newest dump and applies its own on top.
       # The dump is written and read by pg_dump/pg_restore run from the SAME image as
       # the service (see `pgc` below), not the runner's: `ubuntu-latest` ships a PG18
       # client, and a PG18 archive carries `SET transaction_timeout`, which a PG16
@@ -413,6 +413,9 @@ jobs:
         with:
           path: /tmp/testdb.dump
           key: pg-testdb-v3-${{ hashFiles('apps/**/migrations/*.py', 'sdk/python/src/**/migrations/*.py', 'config/settings/*.py', 'uv.lock', 'pyproject.toml') }}
+          # A queue run whose PR adds a migration takes main's newest dump and applies
+          # only the migrations it lacks (a push to main still replays them all).
+          restore-keys: pg-testdb-v3-
 
       - name: Build the test DB (every migration) — or load the cached build
         env:
@@ -420,20 +423,36 @@ jobs:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/test_canopy_web
           DJANGO_SETTINGS_MODULE: config.settings.pgtest
           HIT: ${{ steps.testdb.outputs.cache-hit }}
+          MATCHED: ${{ steps.testdb.outputs.cache-matched-key }}
+          EVENT: ${{ github.event_name }}
         run: |
           pgc() { docker run --rm --network host -e PGPASSWORD -v /tmp:/tmp pgvector/pgvector:pg18 "$@"; }
-          psql -h localhost -U postgres -c "CREATE DATABASE test_canopy_web"
-          if [ "$HIT" = "true" ] && pgc pg_restore -h localhost -U postgres -d test_canopy_web --no-owner --exit-on-error /tmp/testdb.dump; then
-            echo "::notice::Restored the migrated test DB (migrations unchanged since main built it)."
-          else
-            # A cached dump that will not restore must not eject the queue: replay the
-            # migrations for real (the same coverage a cache miss gets) and rebuild.
-            if [ "$HIT" = "true" ]; then
+          fresh() {
+            psql -h localhost -U postgres -c "DROP DATABASE IF EXISTS test_canopy_web"
+            psql -h localhost -U postgres -c "CREATE DATABASE test_canopy_web"
+          }
+          fresh
+          # An older dump (a partial key) only off main: a push replays every migration,
+          # which is the proof the whole graph applies from nothing.
+          restored=false
+          if [ "$HIT" = "true" ] || { [ -n "$MATCHED" ] && [ "$EVENT" != "push" ]; }; then
+            if pgc pg_restore -h localhost -U postgres -d test_canopy_web --no-owner --exit-on-error /tmp/testdb.dump; then
+              restored=true
+              echo "::notice::Restored the migrated test DB ($MATCHED)."
+            else
+              # A cached dump that will not restore must not eject the queue: replay the
+              # migrations for real (the same coverage a cache miss gets).
               echo "::warning::The cached test DB dump failed to restore; replaying every migration instead."
-              psql -h localhost -U postgres -c "DROP DATABASE test_canopy_web"
-              psql -h localhost -U postgres -c "CREATE DATABASE test_canopy_web"
+              fresh
             fi
-            uv run python manage.py migrate --noinput
+          fi
+          if [ "$HIT" != "true" ]; then
+            if ! uv run python manage.py migrate --noinput; then
+              [ "$restored" = "true" ] || exit 1
+              echo "::warning::The migrations would not apply onto the older dump; replaying every migration instead."
+              fresh
+              uv run python manage.py migrate --noinput
+            fi
             pgc pg_dump -h localhost -U postgres -Fc -f /tmp/testdb.dump test_canopy_web
           fi
 
@@ -486,7 +505,7 @@ jobs:
     name: PR fast checks
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -558,19 +577,13 @@ jobs:
         run: |
           CHANGED=$(git diff --name-only --diff-filter=d "$BASE_SHA"...HEAD \
             | grep -E '^(tests|apps/[^/]+/tests)/(.*/)?test_[^/]*\.py$' || true)
-          uv run pytest -n auto --nomigrations -m "not needs_migrations" -q \
-            tests/test_lazy_import_baseline.py \
-            tests/test_layered_app_imports.py \
-            tests/test_no_test_module_imports.py \
-            tests/test_architecture_boundary.py \
-            tests/test_canopy_cli_routes_exist.py \
-            tests/test_code_text_is_current.py \
-            tests/test_claude_md_budget.py \
-            tests/test_docs_evidence.py \
-            tests/test_turn_context_words.py \
-            tests/test_personal_project_never_leaks.py \
-            tests/test_app_members_never_leak.py \
-            $CHANGED
+          # Every guard (a ratchet over the source, docs or a registry) runs here,
+          # so one breaks its own PR instead of ejecting every merge-queue entry
+          # behind it. The guard marker picks them: a new guard needs no edit here.
+          uv run pytest -n auto -q -m "guard and not slow_guard and not needs_migrations"
+          if [ -n "$CHANGED" ]; then
+            uv run pytest -n auto -q -m "not needs_migrations" $CHANGED
+          fi
 
   pr-guards:
     name: PR guards
@@ -718,6 +731,16 @@ jobs:
         run: |
           if [ -z "$FILES" ]; then echo "No source files changed."; exit 0; fi
           npx vitest related --run --passWithNoTests $FILES
+
+      # A convention test reads the whole source tree, not an import, so `related` never
+      # picks it, and a break showed up first in the merge queue. Every test file that
+      # walks the source runs here (about 25s), found by what it calls: a new one needs no edit.
+      - name: Vitest (every test that walks the source)
+        if: steps.changed.outputs.mode == 'related'
+        working-directory: frontend
+        run: |
+          WALKERS=$(grep -rlE 'readdirSync|globSync|import\.meta\.glob' src --include='*.test.ts' --include='*.test.tsx')
+          npx vitest run $WALKERS
 
       # The slow-runner model (docs/architecture/testing.md § Frontend tests) on the test
       # files this PR adds or edits: every mocked API answers 300 ms late, so a test that
@@ -987,6 +1010,9 @@ jobs:
         with:
           path: /tmp/e2edb.dump
           key: e2e-db-v1-${{ hashFiles('apps/**/migrations/*.py', 'sdk/python/src/**/migrations/*.py', 'config/settings/*.py', 'uv.lock', 'pyproject.toml') }}
+          # A PR that adds a migration takes main's newest dump; `migrate` below then
+          # applies only the migrations it lacks.
+          restore-keys: e2e-db-v1-
 
       # Its own step, so the migrations are not counted against the suite's server
       # start-up limit and their output is in the log. The backend script's own
@@ -998,19 +1024,29 @@ jobs:
           SECRET_KEY: e2e-secret-key
           DEBUG: "True"
           PGPASSWORD: e2e
-          HIT: ${{ steps.e2edb.outputs.cache-hit }}
+          MATCHED: ${{ steps.e2edb.outputs.cache-matched-key }}
         run: |
           pgc() { docker run --rm --network host -e PGPASSWORD -v /tmp:/tmp pgvector/pgvector:pg18 "$@"; }
-          if [ "$HIT" = "true" ]; then
+          fresh() {
+            psql -h 127.0.0.1 -U e2e -d postgres -c "DROP DATABASE canopy_e2e"
+            psql -h 127.0.0.1 -U e2e -d postgres -c "CREATE DATABASE canopy_e2e"
+          }
+          restored=false
+          if [ -n "$MATCHED" ]; then
             if pgc pg_restore -h 127.0.0.1 -U e2e -d canopy_e2e --no-owner --exit-on-error /tmp/e2edb.dump; then
-              echo "::notice::Restored the migrated e2e DB (migrations unchanged since main built it)."
+              restored=true
+              echo "::notice::Restored the migrated e2e DB ($MATCHED)."
             else
               echo "::warning::The cached e2e DB dump failed to restore; replaying every migration instead."
-              psql -h 127.0.0.1 -U e2e -d postgres -c "DROP DATABASE canopy_e2e"
-              psql -h 127.0.0.1 -U e2e -d postgres -c "CREATE DATABASE canopy_e2e"
+              fresh
             fi
           fi
-          uv run python manage.py migrate --noinput
+          if ! uv run python manage.py migrate --noinput; then
+            [ "$restored" = "true" ] || exit 1
+            echo "::warning::The migrations would not apply onto the older dump; replaying every migration instead."
+            fresh
+            uv run python manage.py migrate --noinput
+          fi
 
       - name: Run this shard's specs
         id: run

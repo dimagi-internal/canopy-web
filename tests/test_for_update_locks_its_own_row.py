@@ -12,7 +12,11 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from tests._source import iter_app_sources
+
+pytestmark = pytest.mark.guard
 
 BARE = re.compile(r"select_for_update\(\)\s*\.\s*select_related")
 

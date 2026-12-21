@@ -30,6 +30,7 @@ from django.db.models.functions import Coalesce
 from apps.harness.models import Runner, Turn
 
 from . import staleness, transcript_read
+from .models import Session
 from .serializers import pending_menu
 
 WORKING = "working"
@@ -145,6 +146,33 @@ def prime_working_runners(rows) -> list:
         rid = getattr(s, "_working_runner_id", None)
         if rid is not None:
             s._working_runner = found.get(pk(rid))
+    return rows
+
+
+#: A child's turn in these states means it is still on its parent's work (NEEDS_HUMAN
+#: is the child's own dialog: that child is somebody's move, not its parent's wait).
+CHILD_WORKING = (Turn.QUEUED, Turn.CLAIMED, Turn.RUNNING)
+
+
+def prime_children_working(rows) -> list:
+    """`rows`, each given `_children_working`: how many of its managed children
+    (`parent_session` it, `ownership=managed`) are open — not archived, settled or
+    reaped — with a turn that drives them queued or in flight. ONE query for the page.
+    A parent whose agent ended its turn to wait on these is working, not the person's
+    move (`feed.move_of`)."""
+    rows = list(rows)
+    if not rows:
+        return rows
+    from .ownership import MANAGED  # noqa: PLC0415 — ownership imports session_state at load
+
+    counts = dict(
+        Session.objects.filter(parent_session_id__in=[s.pk for s in rows], ownership=MANAGED)
+        .exclude(status=Session.ARCHIVED).exclude(reap_state__in=("settled", "reaped"))
+        .filter(Exists(staleness.driving_turns().filter(status__in=CHILD_WORKING)))
+        .order_by().values("parent_session_id").annotate(n=Count("pk"))
+        .values_list("parent_session_id", "n"))
+    for s in rows:
+        s._children_working = counts.get(s.pk, 0)
     return rows
 
 

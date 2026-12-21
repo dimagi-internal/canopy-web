@@ -1,5 +1,6 @@
 import { VaultSection } from '@/components/vault/VaultSection'
 import { AgentCanopyLogin } from '@/pages/agents/AgentCanopyLogin'
+import { AgentStoredLoginUses } from '@/pages/agents/AgentStoredLoginUses'
 import { AgentTestVaultKeySection } from '@/pages/agents/AgentTestVaultKeySection'
 
 // What is about the AGENT, not its vault: how it signs in to canopy (its login, and how
@@ -22,6 +23,7 @@ export function AgentSecurityPanel({
   return (
     <div data-testid="agent-security">
       <AgentCanopyLogin slug={agent.slug} canEdit={canEdit} reloadKey={reloadKey} onChanged={onChanged} />
+      <AgentStoredLoginUses slug={agent.slug} />
       <div className="mt-4">
         <VaultSection id="agent-test-key" title="Test vault key" anchors={['cred-test-vault-key']}
           summary="for testing only">

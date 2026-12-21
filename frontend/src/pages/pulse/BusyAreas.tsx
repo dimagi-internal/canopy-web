@@ -6,10 +6,10 @@ import { Td, Th } from '@/components/DataTable'
 import { Sparkline } from './PulseLens'
 import { weekLabel } from './pulseMath'
 
-// BUSY AREAS: agents, MCP tool families and projects whose week was far above (or below) the weeks before it.
+// BUSY AREAS: agents, MCP tool families, projects and product areas whose week was far above (or below) the weeks before it.
 // The server flags them (`apps/pulse/areas.py`) and sends the rule's numbers, so this card only says them.
 
-const KIND: Record<PulseAreaOut['kind'], string> = { agent: 'Agent', tool: 'Tools', project: 'Project' }
+const KIND: Record<PulseAreaOut['kind'], string> = { agent: 'Agent', tool: 'Tools', project: 'Project', area: 'Area' }
 const FLAG: Record<PulseAreaOut['flags'][number]['kind'], { word: string; tone: string }> = {
   spike: { word: 'Spike', tone: 'text-warning' },
   growth: { word: 'Growing', tone: 'text-warning' },

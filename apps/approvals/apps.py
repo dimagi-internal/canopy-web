@@ -11,6 +11,12 @@ class ApprovalsConfig(AppConfig):
         # Delivery happens on commit of the filing; this is the backstop for one that was lost (a
         # restart between the commit and the send), and the clock that expires what nobody decided.
         ticks.register("approvals.backstop", _backstop, 60)
+        # An agent's credential change files its approval through this (agents sits below approvals).
+        from apps.agents.credentials import credential_changes  # noqa: PLC0415 — ready(): models loaded
+
+        from .api_credential_changes import file_approval  # noqa: PLC0415 — ready(): models loaded
+
+        credential_changes.register_filer(file_approval)
 
 
 def _backstop() -> None:

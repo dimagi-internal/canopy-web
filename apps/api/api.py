@@ -363,6 +363,7 @@ from apps.agents.api_rotation_campaigns import router as rotation_campaigns_rout
 from apps.agents.api_credentials import router as agent_credentials_router  # noqa: E402
 from apps.agents.api_github import router as agent_github_router  # noqa: E402
 from apps.agents.api_pat_rotation import router as agent_pat_rotation_router  # noqa: E402
+from apps.agents.api_stored_login import router as agent_stored_login_router  # noqa: E402
 from apps.agents.api_secret_requests import router as agent_secret_requests_router  # noqa: E402
 from apps.agents.api_sender_trust import router as agent_sender_trust_router  # noqa: E402
 from apps.agents.api_vault_members import router as agent_vault_members_router  # noqa: E402
@@ -495,6 +496,7 @@ from apps.slack.session_api import router as slack_session_router  # noqa: E402
 from apps.storyboards.api import router as storyboards_router  # noqa: E402
 from apps.system.api import router as system_router  # noqa: E402
 from apps.pulse.api import system_router as pulse_system_router  # noqa: E402
+from apps.products.api import router as products_router  # noqa: E402
 from apps.pulse.api import workspace_router as pulse_workspace_router  # noqa: E402
 from apps.threads.api import router as threads_router  # noqa: E402
 from apps.timeline.api import router as timeline_router  # noqa: E402
@@ -559,6 +561,7 @@ api.add_router("/sessions", sessions_router)
 # tenant URL /api/w/{ws}/agents/... is gated + stripped to this flat path by
 # apps.api.tenancy.WorkspaceResolveMiddleware, which also sets request.workspace_slug.
 # Before the agents router: `…/projects/propose/` must not be read as a project ref.
+api.add_router("/agents", agent_stored_login_router)  # uses of agents' stored canopy logins (before /{slug})
 api.add_router("/agents", proposals_router)  # proposed projects + backings
 api.add_router("/agents", checkins_project_router)  # a project's check-ins + its timeline
 # Before the agents router: `POST /stored` must never be read as a slug.
@@ -712,6 +715,7 @@ api.add_router("", brain_groups_router)  # /api/brain/workspaces/…/groups/: pr
 api.add_router("", brain_graph_router)  # /api/workspaces/{slug}/graph: how work, people and projects relate
 api.add_router("", brain_state_router)  # /api/brain/state: the brain as it stands, for the /brain page
 api.add_router("", brain_levels_router)  # /api/brain/levels: how Brain is doing at each level, for its managers
+api.add_router("", products_router)  # /api/products/*: products, their areas and area usage; /api/me/page-views
 api.add_router("", brain_knowledge_router)  # /api/brain/knowledge/*: what canopy knows, fact by fact, as you may see it
 api.add_router("", brain_manage_router)  # /api/brain/learning-reads, /learners/…: a workspace manages its learning
 api.add_router("", brain_router)  # /api/me/learning/: a person's consent to canopy learning

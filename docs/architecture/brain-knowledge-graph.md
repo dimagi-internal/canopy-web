@@ -24,7 +24,8 @@ procedure) reads and writes layer 3 through the API and never reaches past it.
 ## Model
 
 * **Entity** (`KnowledgeEntity`): one per (namespace, type, key), across workspaces. Types are closed
-  (`vocabulary.ENTITY_TYPES`): person, agent, project, group, workspace, repo, change, and the derived problem,
+  (`vocabulary.ENTITY_TYPES`): person, agent, project, group, workspace, repo, change, area (a product's area,
+  `area:<product>/<key>`, `products.md`), and the derived problem,
   practice, pattern, risk. A derived entity stores no name: its words are its output's and are shown through the
   output's rule. `merged_into` is entity resolution (two keys, one thing).
 * **Fact** (`KnowledgeAssertion`): subject, predicate, object or a small literal value. Predicates are closed
@@ -138,7 +139,7 @@ The graph serves dedicated Brain runs and questions someone asks; it is not put 
 ## Writing it beyond projection
 
 * **Learners state what a finding touches** in `body.facts` (`[{predicate, object}]`, at most 10): `about`, `affects`
-  or `belongs_to` an agent, repo, project or learning group, checked at emit (`project.check_stated`): the agent must
+  or `belongs_to` an agent, repo, project, learning group or product area, checked at emit (`project.check_stated`): the agent must
   exist, the project be in the run's workspaces, and never a person (what is learned about a person is an output about
   them, under their own class). An aggregate pattern states none.
 * **Agents record what they took up**: `POST /api/w/<ws>/brain/knowledge/learned {output, taken}` (MCP

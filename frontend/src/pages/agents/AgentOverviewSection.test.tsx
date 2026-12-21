@@ -81,9 +81,32 @@ describe('AgentOverviewSection', () => {
     // path relative to /overview, which landed on /overview/tasks.
     expect(screen.getByRole('link', { name: 'Open in Tasks →' }).getAttribute('href'))
       .toBe('/w/dimagi/agents/hal/tasks?tab=waiting')
-    expect(listSessions).toHaveBeenCalledWith('all', { workspace: 'dimagi', agent: 'hal', limit: 5 })
+    expect(listSessions).toHaveBeenCalledWith('all', { workspace: 'dimagi', agent: 'hal', reply: true, limit: 50 })
     expect(screen.getByRole('link', { name: 'Approve the deploy' }).getAttribute('href')).toBe('/w/dimagi/tasks/T7')
     expect(screen.getByRole('link', { name: 'Fix the agents page' }).getAttribute('href')).toBe('/w/dimagi/sessions/s1')
+  })
+
+  it('orders sessions as /ide does — your move first, then newest — not as the server ranks them', async () => {
+    // The server ranks "running" first; an old session it still calls running must
+    // not push out the one that ran today. Five slots, seven sessions.
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+    const done = { move: 'done' as const }
+    listTasks.mockResolvedValue([])
+    listSessions.mockResolvedValue([
+      { id: 'old-running', title: 'Old, still flagged running', running: true, last_activity_at: ago(60), attention: done },
+      { id: 'week', title: 'Last week', last_activity_at: ago(7), attention: done },
+      { id: 'today', title: 'Chief of staff turn', last_activity_at: ago(0), attention: done },
+      { id: 'yours-new', title: 'Asked you yesterday', last_activity_at: ago(1), attention: { move: 'yours' } },
+      { id: 'yours-old', title: 'Asked you last month', last_activity_at: ago(30), attention: { move: 'yours' } },
+      { id: 'two-days', title: 'Two days ago', last_activity_at: ago(2), attention: done },
+      { id: 'month', title: 'Last month', last_activity_at: ago(31), attention: done },
+    ].map((s) => ({ ...s, workspace: 'dimagi', agent_slug: 'hal' })))
+    renderPage()
+    const region = await screen.findByRole('region', { name: 'Recent sessions' })
+    await waitFor(() => expect(region.querySelectorAll('a[href^="/w/dimagi/sessions/"]').length).toBe(5))
+    const shown = [...region.querySelectorAll('a[href^="/w/dimagi/sessions/"]')].map((a) => a.getAttribute('href')?.split('/').pop())
+    // Your move, the longest-waiting first; then the rest newest first.
+    expect(shown).toEqual(['yours-old', 'yours-new', 'today', 'two-days', 'week'])
   })
 
   it('Ask Hal starts a session with the words as its first message, then opens it', async () => {

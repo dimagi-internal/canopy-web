@@ -80,8 +80,14 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     managed child, your agent's own login reports for it (the turn's agent, or the
     agent that dispatched it, by `turn_id` or `session_id`), accountable to the
     person behind the turn that dispatched it. A person names the session with
-    `session_id` and reports themselves. `final: false` sends an interim update;
-    the work carries on.
+    `session_id` and reports themselves.
+
+    `kind` says what the report is, so the parent can tell a finished piece of work from
+    one waiting on it: `progress` (an update; the work carries on), `blocked` (it cannot
+    go on until someone decides: say what, and the options; send it the moment you are
+    stuck, rather than asking a person on this session's own page), `decided` (a call was
+    made: say what and by whom) or `final` (the work is finished). Unsaid, `final: false`
+    is `progress` and anything else `final`.
 
     409 for a session that was not started from another conversation, or whose
     parent is closed; 403 for someone who may not write in the parent.
@@ -111,7 +117,7 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
         child = _session_by(request, turn_id=payload.turn_id, session_id=payload.session_id)
         asker, initiator = user, who.for_request(request, via=REPORT_VIA)
     try:
-        report = report_back(child, asker=asker, summary=payload.summary, final=payload.final,
+        report = report_back(child, asker=asker, summary=payload.summary, final=payload.final, kind=payload.kind,
                              initiator=initiator, agent=agent)
     except ReportRefusedError as e:
         raise HttpError(e.status, str(e)) from None
@@ -398,12 +404,35 @@ class ReportRefusedError(Exception):
         self.status = status
 
 
-def report_prompt(child: Session, asker, summary: str, *, final: bool, agent=None, relayed: bool = False) -> str:
+#: What a report is (`ReportBackIn.kind`). `final` ends the work (it stamps
+#: `Session.reported_back_at`); the others leave it running.
+PROGRESS, BLOCKED, DECIDED, FINAL = "progress", "blocked", "decided", "final"
+KINDS = (PROGRESS, BLOCKED, DECIDED, FINAL)
+
+#: What the parent's agent is told each kind of report means, and what to do with it.
+_STATE = {
+    FINAL: "The work there is finished.",
+    PROGRESS: "This is an interim update; the work carries on separately.",
+    BLOCKED: ("The work there is BLOCKED: it cannot go on until the decision in the report is made. Make "
+              "it yourself if it is within what you were asked to do, and send the answer to that session; "
+              "otherwise put the question to the person here, plainly, as a decision that is waiting on them, "
+              "and pass their answer on."),
+    DECIDED: ("A decision was made there, recorded in the report. Say it here as a decision: what was "
+              "decided, by whom, and what it changes. The work carries on."),
+}
+
+
+def report_kind(kind: str = "", *, final: bool = True) -> str:
+    """The kind a report is: `kind` when given, else `final` or `progress` from `final`."""
+    return kind if kind in KINDS else (FINAL if final else PROGRESS)
+
+
+def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, agent=None,
+                  relayed: bool = False) -> str:
     name = (getattr(asker, "get_full_name", lambda: "")() or getattr(asker, "email", "") or "Someone").strip()
     url = links.scoped_url_or_none(child.workspace_id, f"/sessions/{child.pk}") or ""
     where = f" ({url})" if url else ""
-    state = ("The work there is finished." if final
-             else "This is an interim update; the work carries on separately.")
+    state = _STATE[report_kind(kind)]
     if relayed:
         who_said = (f"A session {agent.name if agent is not None else 'an agent'} was managing for this "
                     f"conversation{where} closed out its turn "
@@ -414,22 +443,26 @@ def report_prompt(child: Session, asker, summary: str, *, final: bool, agent=Non
     else:
         who_said = (f"{name} took part of this conversation into a separate session{where} "
                     "and is reporting its outcome here.")
+    head = "REPORT BACK" if kind in (FINAL, PROGRESS) else f"REPORT BACK ({kind.upper()})"
     return (
-        f"REPORT BACK. {who_said} {state} Reply in this conversation with the report "
+        f"{head}. {who_said} {state} Reply in this conversation with the report "
         "below, as its outcome: you may tighten the wording, but keep every result, decision, link "
         "and open question, and do not pick the work up here unless someone asks you to.\n\n"
         f"<report from_session=\"{child.pk}\">\n{summary.strip()}\n</report>"
     )
 
 
-def report_back(child: Session, *, asker, summary: str, final: bool = True, initiator=None, agent=None,
-                relayed: bool = False, client_id: str = ""):
+def report_back(child: Session, *, asker, summary: str, final: bool = True, kind: str = "", initiator=None,
+                agent=None, relayed: bool = False, client_id: str = ""):
     """Send `child`'s outcome to its parent as a turn there, asked by `asker` — the
     person whose work it is, who must be able to write in the parent. Returns the
-    parent's new turn. `initiator` is the asker as this request knows them
+    parent's new turn. `kind` is what the report is (`KINDS`; unsaid, `final` decides
+    between `final` and `progress`). `initiator` is the asker as this request knows them
     (default: a user report, `REPORT_VIA`); `agent` the agent reporting for a managed
     child; `relayed` a close-out canopy relays for it. A final report stamps
     `Session.reported_back_at`, which tells the reaper the work is done."""
+    kind = report_kind(kind, final=final)
+    final = kind == FINAL
     if not (summary or "").strip():
         raise ReportRefusedError(422, "a summary is required: it is what the parent conversation gets")
     parent = child.parent_session if child.parent_session_id else None
@@ -445,7 +478,7 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, init
     try:
         _message, turn = send_paths.send_from(
             "rest", session=parent,
-            text=report_prompt(child, asker, summary, final=final, agent=agent, relayed=relayed),
+            text=report_prompt(child, asker, summary, kind=kind, agent=agent, relayed=relayed),
             user=asker, client_id=client_id or f"{REPORT_VIA}-{uuid.uuid4().hex}",
             runner_requirements=(), chat_surface=False, initiator=initiator)
     except send_paths.NotInIt as e:
@@ -456,7 +489,7 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, init
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=child.pk)
         meta = dict(locked.metadata or {})
-        entry = {"at": time.time(), "by": asker.pk, "final": bool(final),
+        entry = {"at": time.time(), "by": asker.pk, "final": bool(final), "kind": kind,
                  "turn": str(turn.pk) if turn is not None else ""}
         if agent is not None:
             entry["agent"] = agent.slug

@@ -212,7 +212,12 @@ def test_after_a_rotation_every_secret_is_on_the_reissue_list_and_the_pat_is_rot
     calls = []
     from apps.agents.credentials import pat_rotation
 
-    monkeypatch.setattr(pat_rotation, "rotate", lambda agent, **kw: calls.append((agent.slug, kw["trigger"])))
+    def rotate(agent, **kw):
+        calls.append((agent.slug, kw["trigger"]))
+        return SimpleNamespace(status="pending", PENDING="pending")
+
+    monkeypatch.setattr(pat_rotation, "rotate", rotate)
+    monkeypatch.setattr(pat_rotation, "waiting", lambda agent, viewer=None: {"approval_url": "https://c/approvals/9"})
     AgentCredential.objects.filter(agent=v.agent, name="kindora").update(provider="other")
     c = _start(v, "when_ready")
     _person_rsa(v)
@@ -223,7 +228,9 @@ def test_after_a_rotation_every_secret_is_on_the_reissue_list_and_the_pat_is_rot
     item = _item(c)
     assert item.settled
     rows = {r["name"]: r for r in item.reissue}
-    assert rows["CANOPY_WEB_PAT"]["kind"] == "agent_pat" and rows["CANOPY_WEB_PAT"]["status"] == "done"
+    # A new login waits for approval: its approval asks for it, not a board task.
+    assert rows["CANOPY_WEB_PAT"]["kind"] == "agent_pat" and rows["CANOPY_WEB_PAT"]["status"] == "requested"
+    assert "https://c/approvals/9" in rows["CANOPY_WEB_PAT"]["detail"] and not rows["CANOPY_WEB_PAT"]["task"]
     assert calls == [("eva", "campaign")]
     assert rows["kindora"]["kind"] == "secret" and rows["kindora"]["status"] == "todo"
     task = AgentTask.objects.get(key=rows["kindora"]["task"])

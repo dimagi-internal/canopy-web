@@ -14,7 +14,11 @@ from __future__ import annotations
 import ast
 import pathlib
 
+import pytest
+
 import conftest
+
+pytestmark = pytest.mark.guard
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 

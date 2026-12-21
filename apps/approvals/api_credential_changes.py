@@ -151,17 +151,24 @@ def request_credential_change(request: HttpRequest, slug: str, payload: Credenti
     own = agent.is_own_login(request.user)
     try:
         with transaction.atomic():
-            row = cc.create(agent, changes=changes, sealed=sealed, kv=kv, reason=payload.reason.strip(),
-                            requested_by=None if own else request.user)
-            approval, _ = services.create(
-                kind=SLUG, params={"request": row.pk}, requested_by_agent=agent if own else None,
-                requested_by_user=None if own else request.user, reason=row.reason,
-                expires_in_hours=PENDING_HOURS, idempotency_key=f"{SLUG}:{row.pk}")
-            row.approval = approval
-            row.save(update_fields=["approval"])
-    except services.ApprovalError as exc:
+            row = cc.file(agent, changes=changes, sealed=sealed, kv=kv, reason=payload.reason.strip(),
+                          requested_by=None if own else request.user)
+    except cc.ChangeError as exc:
         raise HttpError(exc.status, str(exc)) from exc
     return Status(201, _out(row))
+
+
+def file_approval(row: AgentCredentialChange, *, by_agent: bool):
+    """`credential_changes.register_filer`'s function: the approval for a new request, asked by the
+    agent itself (its own login, or canopy-web for it) or by the person who filed it."""
+    try:
+        approval, _ = services.create(
+            kind=SLUG, params={"request": row.pk}, requested_by_agent=row.agent if by_agent else None,
+            requested_by_user=None if by_agent else row.requested_by, reason=row.reason,
+            expires_in_hours=PENDING_HOURS, idempotency_key=f"{SLUG}:{row.pk}")
+    except services.ApprovalError as exc:
+        raise cc.ChangeError(str(exc), exc.status) from exc
+    return approval
 
 
 @router.get("/{slug}/credential-requests", response=list[CredentialChangeOut],

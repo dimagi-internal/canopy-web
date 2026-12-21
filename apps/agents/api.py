@@ -89,6 +89,7 @@ from .schemas import (
     AgentSyncOut,
     AgentTurnIn,
     AgentTurnOut,
+    GeneralPurposeIn,
     RepoCheckIn,
     RepoCheckOut,
     RepositoryIn,
@@ -590,11 +591,12 @@ def mint_agent_canopy_token(request: HttpRequest, slug: str, payload: AgentCanop
 # The same mint, stored sealed and never returned. Browser: + passkey step-up.
 @gate("agent-admin", setting=True, step_up=True)
 def give_agent_canopy_login(request: HttpRequest, slug: str, payload: AgentCanopyTokenIn) -> Status:
-    """Mint the agent's own canopy token, store it as its canopy login, sealed to the
-    people and machines that may read the agent, and turn on automatic rotation. Only
-    for an agent on the Canopy vault (409 otherwise, or when nobody could open the
-    stored token yet). Changes a secret, so a browser needs a fresh passkey step-up.
-    The owner or an admin."""
+    """Mint the agent's own canopy token and file it for approval as its canopy login
+    (`waiting`: the approval's page, and whether you may approve it). Someone who manages the
+    agent's vault approves it with a passkey; their browser writes it into the vault under its
+    key, and automatic rotation turns on. Declined or expired, the token is revoked. While one
+    waits, calling again returns it. 409 when nobody could open the stored token yet. Changes a
+    secret, so a browser needs a fresh passkey step-up. The owner or an admin."""
 
     agent = agent_for_admin(request, slug)
     refused = minting_refusal(request)
@@ -978,6 +980,25 @@ def set_slack_enabled(request: HttpRequest, slug: str, payload: SlackEnabledIn) 
     agent.save(update_fields=["slack_enabled", "updated_at"])
     status, detail = command_sync.sync(agent)
     return SlackEnabledOut(slack_enabled=agent.slack_enabled, command_status=status, command_detail=detail)
+
+
+@router.patch("/{slug}/general-purpose", response=AgentDetailOut,
+              summary="Offer an agent when someone starts a new chat or session, or not")
+@gate("agent-admin", setting=True)
+def set_general_purpose(request: HttpRequest, slug: str, payload: GeneralPurposeIn) -> AgentDetailOut:
+    """Whether the agent is offered in the pickers that start a new chat or session
+    (the new-chat menus). Off for a specialist people reach another way —
+    by email, a team address or a link. It is left out of those pickers only: the
+    directory, settings, sharing, routing and its own page still show it, and a chat
+    started from its page still works. The agent's owner or an admin."""
+
+    agent = agent_for_admin(request, slug)
+    before = {"general_purpose": agent.general_purpose}
+    agent.general_purpose = payload.general_purpose
+    agent.save(update_fields=["general_purpose", "updated_at"])
+    audit.note_change(scope=f"agent:{agent.slug}/general-purpose", before=before,
+                      after={"general_purpose": agent.general_purpose})
+    return _detail(request, agent)
 
 
 @router.get("/{slug}/test-vault-key", response=TestVaultKeyOut,

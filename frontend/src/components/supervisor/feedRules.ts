@@ -87,6 +87,12 @@ export type ParkedRunnerInfo = {
   status_note?: string | null
   ready_note?: string | null
   paused_note?: string | null
+  /** Set when it is a machine of a cloud fleet: canopy moves its sessions or replaces it. */
+  fleet_name?: string | null
+  /** `cloud`, or a laptop's engine (`emdash`, …): who has to act when it is offline. */
+  kind?: string | null
+  /** When a pause lifts by itself (`Runner.unpause_at`): a usage-cap pause, say. Null for a person's pause. */
+  unpause_at?: string | null
 }
 
 /** One runner the feed is holding sessions back for. */

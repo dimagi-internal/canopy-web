@@ -36,6 +36,7 @@ SLACK_THREAD = "slack_thread"
 SLACK_CHANNEL_THREAD = "slack_channel_thread"
 NOT_IN_SLACK = "not_in_slack"
 CHILD_SESSION = "child_session"
+MANAGING = "managing"
 AGENT_TASK = "agent_task"
 ON_PAGE = "on_page"
 
@@ -48,6 +49,7 @@ SITUATIONS: dict[str, str] = {
     SLACK_CHANNEL_THREAD: "the conversation is a thread in a Slack channel, not a DM",
     NOT_IN_SLACK: "the conversation is not in Slack",
     CHILD_SESSION: "the conversation was started from another one (dispatched, branched, taken offline, forked)",
+    MANAGING: "the conversation is managing open child sessions it dispatched (`ownership: managed`)",
     AGENT_TASK: "the turn holds an agent task a caller waits on for a structured result",
     ON_PAGE: "the person is looking at a canopy page that declared what is on screen",
 }
@@ -81,9 +83,18 @@ TOOLS: tuple[SituationalTool, ...] = (
         "disconnect detach stop posting slack thread unbind"),
     SituationalTool(
         "report_back_to_parent", (CHILD_SESSION,),
-        "the person says to report back: sends the outcome to the conversation this one came from "
-        "(`final: false` for an interim update)",
-        "report back outcome parent conversation channel thread"),
+        "you need a decision, a call was made, the work is finished, or the person says to report back: "
+        "sends it to the conversation this one came from, with `kind` blocked, decided, progress or final",
+        "report back outcome parent conversation channel thread blocked decision"),
+    SituationalTool(
+        "answer_menu", (MANAGING,),
+        "a session you manage is waiting on a decision that is yours to make: answers its dialog with the "
+        "option's number (or put the question to the person here first)",
+        "answer question dialog child session waiting decision"),
+    SituationalTool(
+        "close_session", (MANAGING,),
+        "a session you manage has finished its work and nothing more is queued: close it",
+        "close finished child session done"),
     SituationalTool(
         "share_session_to_slack", (NOT_IN_SLACK, PERSON_PRESENT),
         "you are asked to share or post this work in a Slack channel (a broadcast, or `bind` to carry on "
@@ -129,14 +140,17 @@ class Facts:
     #: `apps/slack/location.location_of` for the conversation, or None.
     slack: dict | None = None
     child_session: bool = False
+    #: The conversation has open managed children (the caller reads it; this module reads no rows).
+    managing: bool = False
     agent_task: bool = False
     on_page: bool = False
 
 
-def facts_of_turn(turn, *, slack: dict | None) -> Facts:
+def facts_of_turn(turn, *, slack: dict | None, managing: bool = False) -> Facts:
     """The facts of `turn`. `slack` is its conversation's Slack location (the caller
     reads it with `apps/slack/location.location_of`; the harness does not import Slack
-    for it). A pure read of loaded rows."""
+    for it); `managing`, whether it has open managed children
+    (`canopy_sessions.child_signals.is_managing`). A pure read of loaded rows."""
     from . import initiator as who  # noqa: PLC0415 — keep this module free of model imports at load
 
     cs = turn.chat_session if getattr(turn, "chat_session_id", None) else None
@@ -150,6 +164,7 @@ def facts_of_turn(turn, *, slack: dict | None) -> Facts:
         in_conversation=cs is not None,
         slack=slack,
         child_session=bool(cs is not None and cs.parent_session_id),
+        managing=managing,
         agent_task=bool(ref.get("agent_task")),
         on_page=bool(isinstance(state, dict) and state.get("resource")),
     )
@@ -172,6 +187,8 @@ def situations(facts: Facts) -> list[str]:
         held.add(NOT_IN_SLACK)
     if facts.child_session:
         held.add(CHILD_SESSION)
+    if facts.managing:
+        held.add(MANAGING)
     if facts.agent_task:
         held.add(AGENT_TASK)
     if facts.on_page:

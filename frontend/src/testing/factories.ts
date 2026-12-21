@@ -41,7 +41,7 @@ export function makeAgent(over: Partial<AgentOut> = {}): AgentOut {
   return {
     id: 1, slug: 'hal', name, display_name: name, description: '', persona: '',
     email: '', google_account: '', avatar_url: '', created_at: AT, updated_at: AT,
-    turn_mode: 'manual', clis: [], slack_enabled: false, source: 'repo',
+    turn_mode: 'manual', clis: [], slack_enabled: false, general_purpose: true, source: 'repo',
     ...over,
   }
 }

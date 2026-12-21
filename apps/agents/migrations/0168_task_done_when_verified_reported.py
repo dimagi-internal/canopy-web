@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
 
-    dependencies = [('agent_runs', '0003_widen_status'), ('agents', '0165_agent_vault_mint'), ('harness', '0170_drop_credential_set'), ('workspaces', '0022_test_person_adopted'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]
+    dependencies = [('agent_runs', '0003_widen_status'), ('agents', '0167_agentcredentialchange_minted_token_and_more'), ('harness', '0170_drop_credential_set'), ('workspaces', '0022_test_person_adopted'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]
 
     operations = [
         migrations.AddField(

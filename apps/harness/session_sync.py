@@ -524,6 +524,7 @@ def record_session(
         turn = turn or _turn_of_agent_thread(agent, thread_key, runner)
         turn = turn or _mail_turn_on_thread(agent, thread_key, runner)
         link_turn_session(turn, binding.session)
+        _title_after_mail_thread(turn, binding.session, thread_key=thread_key, session_key=session_key)
         _reopen_for_mail(turn, binding.session)
         _admit_mail_people(turn, binding.session)
         # A session now exists in some CLI's store: hold the conversation to it.
@@ -580,6 +581,28 @@ def _mail_turn_on_thread(agent, thread_key: str, runner: Runner):
     return (Turn.objects.filter(origin=Turn.ORIGIN_EMAIL, claimed_by=runner, chat_session__agent=agent,
                                 origin_ref__thread_id=thread_id, status__in=list(EXECUTING))
             .order_by("-created_at").first())
+
+
+def _title_after_mail_thread(turn, session, *, thread_key: str, session_key: str) -> None:
+    """A mail turn's work session is named after its thread ("Ep 101"), not the
+    runner's task name ("c-ep-101-e1e2"), which only means something in emdash's
+    sidebar. Only a generated title is replaced (empty, the thread key or the task
+    name); one a person typed is kept. Flagged so a successor keeps it
+    (`transcript_ingest._move_binding_to_successor`)."""
+    if turn is None or turn.origin != Turn.ORIGIN_EMAIL or turn.chat_session_id is None:
+        return
+    if turn.chat_session_id == session.pk:
+        return
+    subject = (Session.objects.filter(pk=turn.chat_session_id)
+               .values_list("title", flat=True).first() or "").strip()
+    current = (session.title or "").strip()
+    if not subject or current == subject or current not in {"", thread_key, session_key}:
+        return
+    from apps.canopy_sessions.transcript_ingest import MAIL_TITLE_KEY  # noqa: PLC0415 — cycle: transcript_ingest -> harness
+
+    session.title = subject[:200]
+    session.metadata = {**(session.metadata or {}), MAIL_TITLE_KEY: True}
+    session.save(update_fields=["title", "metadata", "updated_at"])
 
 
 def _reopen_for_mail(turn, session) -> None:
@@ -867,8 +890,12 @@ def _unlinked_chat_binding(runner: Runner, s, project: str):
     its finish), so the task is bound to that turn's chat instead. Only a chat this
     runner's turn ran in, whose worktree project is the task's, and that is not
     already bound to a task — never a second conversation's."""
+    # Not a MAIL turn: its `chat_session` is the thread's anchor, which never runs
+    # anything (`mail_anchor`). Bound here, the anchor showed the laptop as its
+    # runner for good and stopped being an anchor; the task is the work session's.
     turn = (Turn.objects.select_related("chat_session")
             .filter(claimed_by=runner, session_key=s.emdash_task, chat_session__isnull=False)
+            .exclude(origin=Turn.ORIGIN_EMAIL)
             .order_by("-created_at").first())
     if turn is None:
         return None

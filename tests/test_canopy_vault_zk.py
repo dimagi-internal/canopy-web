@@ -971,14 +971,35 @@ def test_pat_rotation_seals_the_new_token_and_retires_the_one_it_minted(fleet):
     Agent.objects.filter(pk=fleet.agent.pk).update(user=login)
     assert _enable(fleet).status_code == 200
     assert pat_rotation.enable_refusal(_agent(fleet), fleet.user) is None
-    first = pat_rotation.rotate(_agent(fleet), trigger="manual", actor=fleet.user)
+    first = _rotated(fleet)
     assert first.status == AgentPatRotation.ROTATED and first.old_token is None
-    raw = ref.open_sealed_value(_stored("CANOPY_WEB_PAT"), _aid(fleet), "CANOPY_WEB_PAT", "device",
-                                fleet.device.ecdh_jkt, fleet.ecdh)
+    # Approving wrote it under the vault key (zk1), so every holder of the key reads it.
+    stored = _stored("CANOPY_WEB_PAT")
+    assert stored.startswith("zk1:")
+    raw = ref.decrypt_value(fleet.vk, _aid(fleet), "CANOPY_WEB_PAT", 1, stored)
     assert hashlib.sha256(raw.encode()).hexdigest() == first.new_token.token_hash
-    second = pat_rotation.rotate(_agent(fleet), trigger="manual", actor=fleet.user)
+    second = _rotated(fleet)
     assert second.old_token_id == first.new_token_id and second.revoke_after is not None
     assert PersonalToken.objects.filter(user=login, revoked_at__isnull=True).count() == 2
+
+
+def _rotated(fleet):
+    """Rotate now and approve it as the owner's browser does: each sealed value opened with their key
+    and written under the vault key."""
+    from apps.agents.models import AgentCredentialChange
+    from tests.fixtures.passkey_confirm import approve_approval
+
+    row = pat_rotation.rotate(_agent(fleet), trigger="manual", actor=fleet.user)
+    assert row.status == AgentPatRotation.PENDING
+    change = AgentCredentialChange.objects.get(agent=fleet.agent, status="pending")
+    values = [{"name": n, "value_zk": ref.encrypt_value(
+        fleet.vk, _aid(fleet), n, change.kv,
+        ref.open_sealed_value(v, _aid(fleet), n, "member", str(fleet.user.pk), fleet.member_priv), os.urandom(12))}
+        for n, v in change.sealed.items()]
+    res = approve_approval(fleet.user, change.approval_id, attachment={"kv": change.kv, "values": values})
+    assert res.status_code == 200 and res.json()["status"] == "done", res.content
+    row.refresh_from_db()
+    return row
 
 
 # ---- approve = wrap ---------------------------------------------------------------------

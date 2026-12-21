@@ -1229,9 +1229,22 @@ class TurnRanAsOut(Schema):
     note: str = ""
 
 
+class QueuedBehindOut(Schema):
+    """The turn a send waits behind: the agent reads the message only when it ends."""
+    turn_id: uuid.UUID
+    #: When that turn started (claimed), else when it was queued.
+    since: dt.datetime
+
+
 class SendOut(Schema):
     turn_id: uuid.UUID | None
     message: MessageOut
+    #: Set when the message waits behind a turn already running in the session, which this
+    #: session's runner cannot deliver into: the agent sees it only when that turn ends.
+    queued_behind: QueuedBehindOut | None = None
+    #: What the sender should know about where the message went (a wait, or a managed child
+    #: messaging a session other than its parent). "" when nothing.
+    note: str = ""
 
 
 class SessionNotifyIn(Schema):
@@ -1755,8 +1768,11 @@ class ReportBackIn(Schema):
     #: Markdown: the outcome, for people who did not follow the work — what was
     #: decided, built or changed, links, and what is still open.
     summary: str
-    #: False for an interim update; the work carries on.
+    #: False for an interim update; the work carries on. `kind`, when given, decides instead.
     final: bool = True
+    #: What this report is: `progress` (the work carries on), `blocked` (it cannot go on until
+    #: someone decides), `decided` (a call was made) or `final` (finished). "" — from `final`.
+    kind: Literal["progress", "blocked", "decided", "final", ""] = ""
     #: An agent's own live turn in the child session (the caller envelope's `turn_id`). Tried first.
     turn_id: str = ""
     session_id: str = ""

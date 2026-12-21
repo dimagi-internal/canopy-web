@@ -307,6 +307,7 @@ def test_a_draft_written_as_the_agent_moves_with_it_and_can_still_be_sent(m):
     assert d.workspace_id == "dst" and up.workspace_id == "dst"
 
 
+@pytest.mark.guard
 def test_every_agent_scoped_table_with_its_own_workspace_is_in_the_move(m):
     """A new table with an agent and its own workspace FK must join the move
     (`apps/agents/move.py::register`) or say here why not — else every moved

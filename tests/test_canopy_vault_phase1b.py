@@ -557,7 +557,15 @@ def test_reading_a_stored_ref_the_agent_does_not_declare_raises_no_alert(proven_
     assert _alerts("undeclared-ref") == []
 
 
-def test_a_burst_of_reads_alerts_once(proven_box, fleet, settings):
+def test_a_burst_of_reads_alerts_once(proven_box, fleet, settings, monkeypatch):
+    from types import SimpleNamespace
+
+    from apps.agents.credentials import vault_alerts
+
+    # The count is per 5-minute window on the wall clock: six reads that straddle a
+    # window boundary would restart it. One instant for the alert code alone.
+    frozen = timezone.now()
+    monkeypatch.setattr(vault_alerts, "timezone", SimpleNamespace(now=lambda: frozen))
     settings.CANOPY_VAULT_READ_BURST_LIMIT = 3
     for _ in range(6):
         assert _resolve(fleet).status_code == 200
@@ -602,6 +610,17 @@ def agent_login(fleet):
                         content_type="application/json")
     fleet["agent"].refresh_from_db()
     return {"login": login, "raw": raw, "token": token}
+
+
+def _approve_waiting(fleet):
+    """Approve the login request waiting for the agent, as its owner on the approval's page."""
+    from apps.agents.models import AgentCredentialChange
+    from tests.fixtures.passkey_confirm import approve_approval
+
+    change = AgentCredentialChange.objects.get(agent=fleet["agent"], status="pending")
+    res = approve_approval(fleet["user"], change.approval_id)
+    assert res.status_code == 200 and res.json()["status"] == "done", res.content
+    return change
 
 
 def _stored_pat(fleet) -> str:
@@ -656,7 +675,12 @@ def test_a_due_rotation_mints_writes_overlaps_then_revokes(fleet, agent_login):
             pat_rotated_at=timezone.now() - dt.timedelta(days=31))
 
     due()
-    assert pat_rotation.tick() == {"rotated": 1, "failed": 0, "revoked": 0}
+    assert pat_rotation.tick() == {"requested": 1, "failed": 0, "revoked": 0}
+    # Nothing changes until it is approved: the stored login is the old one, and no second is filed.
+    assert _stored_pat(fleet) == agent_login["raw"]
+    assert AgentPatRotation.objects.get().status == "pending"
+    assert pat_rotation.tick()["requested"] == 0
+    _approve_waiting(fleet)
     agent = Agent.objects.get(pk=fleet["agent"].pk)
     first_raw = _stored_pat(fleet)
     assert first_raw != agent_login["raw"]
@@ -669,11 +693,12 @@ def test_a_due_rotation_mints_writes_overlaps_then_revokes(fleet, agent_login):
     assert AgentPatRotation.objects.get().old_token_id is None and agent.pat_rotated_at is not None
     assert "1 other long-lived token" in AgentPatRotation.objects.get().detail
     # Not due again yet.
-    assert pat_rotation.tick()["rotated"] == 0
+    assert pat_rotation.tick()["requested"] == 0
 
     # The next rotation retires the one it minted last: it works only for the overlap.
     due()
-    assert pat_rotation.tick()["rotated"] == 1
+    assert pat_rotation.tick()["requested"] == 1
+    _approve_waiting(fleet)
     second_raw = _stored_pat(fleet)
     old = PersonalToken.objects.get(pk=first.pk)
     assert PersonalToken.lookup(first_raw) is not None and old.expires_at is not None
@@ -694,7 +719,9 @@ def test_rotation_never_revokes_a_token_that_is_not_the_agents(fleet, agent_logi
     fleet["client"].put("/api/agents/eva/credentials", data={"values": {"CANOPY_WEB_PAT": fleet["pat"]}},
                         content_type="application/json")
     row = pat_rotation.rotate(fleet["agent"], trigger="manual", actor=fleet["user"])
-    assert row.old_token_id is None and row.revoke_after is None
+    _approve_waiting(fleet)
+    row.refresh_from_db()
+    assert row.status == "rotated" and row.old_token_id is None and row.revoke_after is None
     assert PersonalToken.lookup(fleet["pat"]) is not None
     assert PersonalToken.lookup(fleet["pat"]).expires_at != timezone.now() + pat_rotation.OVERLAP
 
@@ -716,6 +743,7 @@ def test_rotation_leaves_turn_tokens_and_other_peoples_tokens(fleet, agent_login
     TurnAgentToken.objects.create(turn=turn, runner=runner, token=turn_tok)
     _, long_tok = PersonalToken.create_for_user(user=login, label="cloud-ec2-1", ttl_days=0)
     pat_rotation.rotate(fleet["agent"], trigger="manual", actor=fleet["user"])
+    _approve_waiting(fleet)
     assert PersonalToken.objects.get(pk=turn_tok.pk).expires_at == turn_end
     assert PersonalToken.objects.get(pk=long_tok.pk).expires_at is not None
     assert PersonalToken.lookup(fleet["pat"]).expires_at is None or \
@@ -735,7 +763,7 @@ def test_a_refused_rotation_is_recorded_and_backs_off(fleet, agent_login):
 def test_disabled_agents_are_never_rotated(fleet, agent_login):
     Agent.objects.filter(pk=fleet["agent"].pk).update(
         pat_rotated_at=timezone.now() - dt.timedelta(days=400))
-    assert pat_rotation.tick()["rotated"] == 0
+    assert pat_rotation.tick()["requested"] == 0
 
 
 def test_rotate_now_needs_a_step_up_from_a_browser(fleet, agent_login):
@@ -745,8 +773,18 @@ def test_rotate_now_needs_a_step_up_from_a_browser(fleet, agent_login):
     grant_step_up(fleet["client"])
     res = fleet["client"].post("/api/agents/eva/pat-rotation/rotate")
     assert res.status_code == 200, res.content
-    assert res.json()["history"][0]["status"] == "rotated"
+    body = res.json()
+    assert body["history"][0]["status"] == "pending"
+    # Whoever clicked and may approve is sent to the approval's page.
+    assert body["waiting"]["purpose"] == "pat_rotation" and body["waiting"]["may_approve"] is True
+    assert body["waiting"]["approval_path"].endswith(f"/approvals/{body['waiting']['approval_id']}")
+    # Asking again returns the one waiting.
+    again = fleet["client"].post("/api/agents/eva/pat-rotation/rotate").json()
+    assert again["waiting"]["approval_id"] == body["waiting"]["approval_id"]
+    assert _stored_pat(fleet) == agent_login["raw"]
+    _approve_waiting(fleet)
     assert _stored_pat(fleet) != agent_login["raw"]
+    assert fleet["client"].get("/api/agents/eva/pat-rotation").json()["waiting"] is None
 
 
 def test_the_management_command_runs_a_tick(fleet, agent_login):
@@ -761,7 +799,53 @@ def test_the_management_command_runs_a_tick(fleet, agent_login):
     call_command("rotate_canopy_pats", "--dry-run", stdout=out)
     assert "due: eva" in out.getvalue()
     call_command("rotate_canopy_pats", stdout=out)
-    assert "rotated 1" in out.getvalue()
+    assert "requested 1" in out.getvalue()
+
+
+def test_a_declined_rotation_revokes_the_new_token_and_keeps_the_old(fleet, agent_login):
+    from apps.agents.models import AgentCredentialChange
+    from apps.approvals import services as approvals
+
+    row = pat_rotation.rotate(fleet["agent"], trigger="manual", actor=fleet["user"])
+    change = AgentCredentialChange.objects.get(agent=fleet["agent"], status="pending")
+    assert change.purpose == "pat_rotation" and change.minted_token_id == row.new_token_id
+    assert PersonalToken.objects.get(pk=row.new_token_id).revoked_at is None
+    approvals.decide(change.approval_id, fleet["user"], "decline")
+    row.refresh_from_db()
+    assert row.status == "closed" and "declined" in row.detail
+    assert PersonalToken.objects.get(pk=row.new_token_id).revoked_at is not None
+    # The old login works, and is still the stored one.
+    assert PersonalToken.lookup(agent_login["raw"]) is not None
+    assert _stored_pat(fleet) == agent_login["raw"]
+
+
+def test_after_a_closed_request_the_schedule_waits_before_asking_again(fleet, agent_login):
+    from apps.agents.models import AgentCredentialChange
+    from apps.approvals import services as approvals
+
+    Agent.objects.filter(pk=fleet["agent"].pk).update(
+        pat_rotation_enabled=True, pat_rotation_enabled_by=fleet["user"],
+        pat_rotated_at=timezone.now() - dt.timedelta(days=31))
+    assert pat_rotation.tick()["requested"] == 1
+    change = AgentCredentialChange.objects.get(agent=fleet["agent"], status="pending")
+    approvals.decide(change.approval_id, fleet["user"], "decline")
+    assert pat_rotation.tick()["requested"] == 0
+    later = timezone.now() + pat_rotation.RETRY_AFTER + dt.timedelta(minutes=1)
+    assert [a.slug for a in pat_rotation.due_agents(later)] == ["eva"]
+
+
+def test_an_expired_rotation_request_revokes_its_token(fleet, agent_login):
+    from apps.agents.models import AgentCredentialChange
+    from apps.approvals import services as approvals
+    from apps.approvals.models import ApprovalRequest
+
+    row = pat_rotation.rotate(fleet["agent"], trigger="manual", actor=fleet["user"])
+    change = AgentCredentialChange.objects.get(agent=fleet["agent"], status="pending")
+    ApprovalRequest.objects.filter(pk=change.approval_id).update(expires_at=timezone.now() - dt.timedelta(minutes=1))
+    approvals.expire_due()
+    row.refresh_from_db()
+    assert row.status == "closed"
+    assert PersonalToken.objects.get(pk=row.new_token_id).revoked_at is not None
 
 
 # ---- an agent rotating its own token (it leaked it) ------------------------------------

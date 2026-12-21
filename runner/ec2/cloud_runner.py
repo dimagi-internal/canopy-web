@@ -8411,24 +8411,28 @@ def _agent_token_env(runner_id: str, turn: dict) -> dict:
         MCP headers helper, which never sees a secret-looking variable but does see
         CANOPY_TURN_ID. Removed when the turn ends (`_remove_agent_token`).
     Any refusal — an older canopy-web, no runner token, an agent with no login —
-    is logged and the turn runs as it did before. Opt out: CANOPY_TURN_AGENT_TOKEN=0."""
+    is logged and the turn runs as it did before. Opt out: CANOPY_TURN_AGENT_TOKEN=0.
+
+    When it falls back, the env says why in CANOPY_LOGIN_FALLBACK (a short code the canopy
+    CLI and MCP headers helper send as `X-Canopy-Login-Fallback`, so canopy-web records why
+    each use of the stored login happened); with a turn login it is set empty."""
     slug = _turn_agent_slug(turn)
     turn_id = str(turn.get("id") or "")
     if not slug or not _CHAT_ID.match(turn_id):
         return {}
     if os.environ.get("CANOPY_TURN_AGENT_TOKEN", "1").strip() == "0":
-        return {}
+        return {LOGIN_FALLBACK_ENV: "opted-out"}
     if not _bearer().startswith("crt_"):
         _log(f"turn {turn_id[:8]}: no runner token, so no turn-scoped login — {slug} "
              f"acts with its stored canopy-pat")
-        return {}
+        return {LOGIN_FALLBACK_ENV: "no-runner-token"}
     status, body = _api("POST", f"/runners/{runner_id}/turns/{turn_id}/agent-token")
     body = body if isinstance(body, dict) else {}
     token = str(body.get("token") or "") if status == 200 else ""
     if not token or body.get("agent_slug") != slug:
         _log(f"turn {turn_id[:8]}: no turn-scoped login (HTTP {status}) — {slug} acts "
              f"with its stored canopy-pat")
-        return {}
+        return {LOGIN_FALLBACK_ENV: _login_fallback_reason(status)}
     d = AGENT_TOKEN_ROOT / "turn"
     try:
         _write_private_text(d / f"{turn_id}.token", token)
@@ -8444,7 +8448,21 @@ def _agent_token_env(runner_id: str, turn: dict) -> dict:
         _log(f"warn: could not leave turn {turn_id[:8]}'s login for its MCP helper: {exc}")
     _log(f"turn {turn_id[:8]}: {slug} acts with a turn-scoped canopy login "
          f"(expires {body.get('expires_at') or '?'})")
-    return {"CANOPY_WEB_PAT": token}
+    return {"CANOPY_WEB_PAT": token, LOGIN_FALLBACK_ENV: ""}
+
+
+#: Why a turn acts with its agent's STORED canopy login rather than its own: the canopy CLI
+#: and MCP headers helper send it as `X-Canopy-Login-Fallback` (canopy-web records each use).
+LOGIN_FALLBACK_ENV = "CANOPY_LOGIN_FALLBACK"
+
+
+def _login_fallback_reason(status) -> str:
+    """`turn-token-refused-<status>` when canopy-web answered no, else `turn-token-error`."""
+    try:
+        code = int(status)
+    except (TypeError, ValueError):
+        code = 0
+    return f"turn-token-refused-{code}" if 400 <= code < 500 else "turn-token-error"
 
 
 def _remove_agent_token(turn_id: str) -> None:

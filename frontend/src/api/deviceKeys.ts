@@ -53,6 +53,7 @@ export async function getCredentialReads(slug: string, name: string): Promise<Ag
 
 export type AgentCredentialAlertOut = Schemas['AgentCredentialAlertOut']
 export type PatRotationOut = Schemas['PatRotationOut']
+export type LoginWaitingOut = Schemas['LoginWaitingOut']
 
 /** Read-anomaly alerts on this agent's secrets, newest first. */
 export async function getCredentialAlerts(slug: string): Promise<AgentCredentialAlertOut[]> {

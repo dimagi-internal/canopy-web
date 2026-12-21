@@ -149,6 +149,16 @@ def test_github_readiness_reports_a_stored_agent_as_having_nothing_to_check(flee
     assert "stored agent" in rows["connect-helper"]["detail"]
 
 
+def test_a_stored_agent_has_no_github_row_in_the_runners_health(fleet, stored):
+    """The health a person reads (`RunnerOut.health_checks`) is recomputed from the rows;
+    a stored agent needs no token, so it is not listed as a failure to go and fix."""
+    from apps.harness.schemas.runners import github_readiness
+
+    stored.add("connect-helper")
+    RunnerAssignment.objects.create(agent=fleet.helper, runner=fleet.cloud, rank=0)
+    assert "connect-helper" not in {slug for slug, _s, _d in github_readiness(fleet.cloud)}
+
+
 def test_a_laptop_is_never_asked_to_clone_a_stored_agent(fleet, stored):
     stored.add("connect-helper")
     r = _runner_client(fleet.laptop).post(

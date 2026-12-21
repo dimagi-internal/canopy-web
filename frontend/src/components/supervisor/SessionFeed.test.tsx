@@ -266,6 +266,47 @@ describe('SessionFeed', () => {
     expect(screen.queryByTestId('feed-card-d1')).toBeNull()
   })
 
+  it('tells a person a cloud fleet machine is canopy\'s to bring back, and a laptop is theirs to wake', async () => {
+    listSessions.mockResolvedValue([
+      s('f1', { runner_online: false, runner_status: 'stale', runner_name: 'dimagi-fleet-1-0c9d', feed_status: 'parked' }),
+      s('l1', { runner_online: false, runner_status: 'stale', runner_name: 'jj-mbp-cdp', feed_status: 'parked' }),
+    ])
+    renderWithRouter(
+      <SessionFeed
+        agents={[{ slug: 'hal', name: 'Hal' } as never]}
+        runners={[
+          { id: 'r-f', name: 'dimagi-fleet-1-0c9d', workspace: 'dimagi', kind: 'cloud', fleet_name: 'dimagi-fleet-1' },
+          { id: 'r-l', name: 'jj-mbp-cdp', workspace: 'dimagi', kind: 'emdash' },
+        ]}
+      />,
+    )
+    const fleet = await screen.findByTestId('feed-parked-dimagi-fleet-1-0c9d')
+    expect(fleet.textContent).toContain('cloud machine of dimagi-fleet-1')
+    expect(fleet.textContent).toContain('Nothing for you to do')
+    expect(fleet.textContent).toContain('See the machine')
+    const laptop = screen.getByTestId('feed-parked-jj-mbp-cdp')
+    expect(laptop.textContent).toContain('wake it, or start its runner')
+    expect(laptop.textContent).toContain('Open the runner')
+  })
+
+  it('says a pause that lifts by itself needs nothing from you, and never offers Resume', async () => {
+    listSessions.mockResolvedValue([
+      s('c1', { runner_online: false, runner_status: 'paused', runner_name: 'jj-mbp-cdp', feed_status: 'parked', waiting_on_you: true }),
+    ])
+    renderWithRouter(
+      <SessionFeed
+        agents={[{ slug: 'hal', name: 'Hal' } as never]}
+        runners={[{ id: 'r-l', name: 'jj-mbp-cdp', workspace: 'dimagi', kind: 'emdash',
+          paused_note: 'Claude usage cap', unpause_at: '2026-12-21T23:00:00Z' }]}
+      />,
+    )
+    const line = await screen.findByTestId('feed-parked-jj-mbp-cdp')
+    expect(line.textContent).toContain('Claude usage cap')
+    expect(line.textContent).toContain('resumes by itself')
+    expect(line.textContent).toContain('Nothing for you to do')
+    expect(line.textContent).not.toContain('Resume it')
+  })
+
   it('says a paused runner is paused, and still names an unknown one', async () => {
     listSessions.mockResolvedValue([
       s('p', { runner_online: false, runner_status: 'paused', runner_name: 'jj-mbp-cdp', feed_status: 'parked', waiting_on_you: true }),

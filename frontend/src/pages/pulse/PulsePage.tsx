@@ -7,6 +7,7 @@ import { Td, Th } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
 import { toneText } from 'canopy-ui/lib'
 import { BusyAreas } from './BusyAreas'
+import { ProductsView } from './ProductsView'
 import { MeasureName, PulseLens, Sparkline } from './PulseLens'
 import { formatChange, formatValue, headlineIndex, movers, trend, weekLabel, type Mover } from './pulseMath'
 
@@ -26,6 +27,7 @@ const RANGES = [
 const VIEWS = [
   { value: 'trends', label: 'Trends' },
   { value: 'all', label: 'All measures' },
+  { value: 'products', label: 'Products' },
 ] as const
 
 export function PulsePage(): JSX.Element {
@@ -52,7 +54,8 @@ export function PulsePage(): JSX.Element {
       </header>
       {error ? <p className="text-[13px] text-destructive">{error.message}</p>
         : !data ? <p className="text-[13px] text-muted-foreground">Loading…</p>
-          : view === 'trends' ? <Trends p={data} /> : <Pulse p={data} />}
+          : view === 'trends' ? <Trends p={data} />
+            : view === 'products' ? <ProductsView slug={slug} weeks={Number(weeks)} /> : <Pulse p={data} />}
     </div>
   )
 }

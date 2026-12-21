@@ -11,6 +11,10 @@ from __future__ import annotations
 import pathlib
 import re
 
+import pytest
+
+pytestmark = pytest.mark.guard
+
 CLAUDE_MD = pathlib.Path(__file__).resolve().parent.parent / "CLAUDE.md"
 CEILING = 60_000
 # A date or a PR reference is history: what changed and when lives in GitHub.

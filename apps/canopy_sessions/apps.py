@@ -15,6 +15,7 @@ class CanopySessionsConfig(AppConfig):
         from . import signals  # noqa: F401  (Message projection receiver)
         from . import autotitle  # noqa: F401  (auto-title receiver)
         from . import child_failed  # noqa: F401, PLC0415 — ready(): a failed managed child tells its parent
+        from . import child_signals  # noqa: F401, PLC0415 — ready(): a managed child's ask, answer and idle reach its parent
         # Shared chat secrets past their 30 minutes are deleted off-request, so the
         # ciphertext goes even if nobody reads the chat again.
         from apps.common import ticks
