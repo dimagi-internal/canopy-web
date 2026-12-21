@@ -130,7 +130,7 @@ class HookListener:
     def __init__(self, *, port: int, nonce: str, resolve_session, forward,
                  read_menu=None, resolve_task=None, menu_store=None,
                  on_usage_limit=None, on_stop=None, on_signed_out=None, on_answered=None,
-                 on_api_error=None, keep_awake=None):
+                 on_api_error=None, on_capped_session=None, keep_awake=None):
         self.port = port
         self.nonce = nonce
         # Injected: called with a `Stop` payload and its (project, task) keys —
@@ -143,6 +143,11 @@ class HookListener:
         # caller pauses it until the reset. Fired once per cap record.
         self._on_usage_limit = on_usage_limit
         self._last_cap_record = ""
+        # Injected: called with (payload, keys, cap message, cap record id) right after
+        # `on_usage_limit` paused the box, so a canopy turn whose session the cap
+        # answered can go back in the queue for another runner. Never when the pause
+        # failed: canopy-web requeues only while this runner is paused.
+        self._on_capped_session = on_capped_session
         # Injected, like `on_usage_limit`: called with the CLI's message when a
         # session here ends on "Not logged in · Please run /login" — the box's one
         # login is gone, so the box stops claiming — and `on_answered` when one
@@ -350,6 +355,10 @@ class HookListener:
                 return
             self._last_cap_record = hit[0]
             self._on_usage_limit(hit[1])
+            if self._on_capped_session is not None and self._resolve_task is not None:
+                keys = self._resolve_task(payload.get("cwd") or "")
+                if keys:
+                    self._on_capped_session(payload, keys, hit[1], hit[0])
         except Exception:  # noqa: BLE001 — a hook must never see a failure
             logger.warning("usage-limit check failed (non-fatal)", exc_info=True)
 

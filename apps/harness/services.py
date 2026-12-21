@@ -1055,6 +1055,56 @@ def requeue_capped(turn: Turn, *, attempt: str, note: str = "") -> bool:
     return True
 
 
+#: How long after a laptop turn read DONE its session's cap may still send it back.
+CAPPED_SESSION_WINDOW = dt.timedelta(minutes=30)
+
+#: Origins whose `chat_session` is a conversation of its own (a chat, a mail thread):
+#: their follow-up routing is that conversation's, so they are not moved off it here.
+_OWN_CONVERSATION_ORIGINS = {Turn.ORIGIN_CANOPY_WEB_CHAT, Turn.ORIGIN_EMAIL, Turn.ORIGIN_SLACK}
+
+
+def requeue_capped_session(turn: Turn, *, attempt: str, note: str = "") -> bool:
+    """Queue again an agent turn its laptop already finished, because the Claude usage
+    limit answered the session it opened before the agent did anything. False (and
+    nothing written) when it may not be.
+
+    `requeue_capped` covers a turn still running; a laptop turn reads DONE the moment
+    its emdash session exists, so the cap that answers seconds later found nothing to
+    requeue and the work silently never happened. The runner vouches that the cap was
+    the session's whole answer (`capped_before_any_reply`) and has paused itself, so
+    the turn goes back as itself, off that session, to a runner that can do it.
+
+    Same limits as `requeue_capped`: once, only while the runner is paused, never a
+    stopped turn, a drill, a job or a rider. Plus: DONE within `CAPPED_SESSION_WINDOW`,
+    and not a chat, mail or Slack turn, whose conversation is not this one to move."""
+    runner = Runner.objects.filter(pk=turn.claimed_by_id).first()
+    if (runner is None or not runner.paused or turn.status != Turn.DONE
+            or turn.finished_at is None
+            or timezone.now() - turn.finished_at > CAPPED_SESSION_WINDOW
+            or turn.origin in _OWN_CONVERSATION_ORIGINS
+            or (turn.chat_session_id and turn.chat_session_id != turn.canopy_session_id)
+            or turn.rides_turn_id or turn.job or capped_before(turn) or stop_asked(turn)
+            or RunnerDrill.objects.filter(turn=turn).exists()):
+        return False
+    if sensitivity.is_sensitive(turn):
+        note = sensitivity.withheld_note(note)
+    ref = {**(turn.origin_ref or {}), CAPPED_ATTEMPT: attempt}
+    # Guarded on the finish this report is about, so a late one never moves another run.
+    moved = Turn.objects.filter(
+        pk=turn.pk, status=Turn.DONE, claimed_by=runner, finished_at=turn.finished_at,
+    ).update(status=Turn.QUEUED, claimed_by=None, claimed_at=None, lease_expires_at=None,
+             started_at=None, finished_at=None, session_key="", cli="", chat_session=None,
+             canopy_session=None, origin_ref=ref, result_note=note)
+    if not moved:
+        return False
+    turn.refresh_from_db()
+    append_events(turn, [{"kind": "status", "payload": {
+        "status": Turn.QUEUED, "requeued_after": "usage_limit", "runner": runner.name,
+        "detail": note}}])
+    revoke_for_turn(turn.pk)
+    return True
+
+
 def _back_in_queue(turn: Turn, runner: Runner, attempt: str, note: str) -> bool:
     ref = {**(turn.origin_ref or {}), CAPPED_ATTEMPT: attempt}
     if turn.rides_turn_id:

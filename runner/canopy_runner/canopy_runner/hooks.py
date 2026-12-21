@@ -726,6 +726,48 @@ def report_api_error(client: Client, payload: dict, keys, text: str) -> None:
     threading.Thread(target=post, daemon=True, name="api-error-report").start()
 
 
+def report_capped_session(client: Client, payload: dict, keys, text: str, record: str,
+                          *, background: bool = True) -> None:
+    """A canopy-launched session hit the usage cap before the agent did anything: ask
+    canopy-web to queue its turn again, so another runner does the work.
+
+    A laptop turn reads DONE the moment its session exists, so the cap that answers a
+    moment later would otherwise leave the work undone with nobody told. Called after
+    the box paused itself (canopy-web requeues only while it is paused, or the next
+    claim would land on the same capped login). Only when the cap was the session's
+    whole answer (`capped_before_any_reply`), so nothing runs twice; `record` (the
+    cap's transcript record) makes a re-read of the same cap one request. Best-effort,
+    off the hook's thread."""
+    from canopy_transcript.usage_limit import capped_before_any_reply
+
+    from . import caller
+
+    path = payload.get("transcript_path")
+    if not isinstance(path, str) or not path or not capped_before_any_reply(path):
+        return
+    turn_id = ""
+    for _project, task in keys:
+        turn_id = caller.turn_for_task(task)
+        if turn_id:
+            break
+    if not turn_id:
+        return  # a session canopy did not launch: nothing to queue again
+
+    note = ("This runner's Claude credential reached its usage limit before the agent "
+            f"did anything, so the turn went back in the queue: {text.strip()}")[:500]
+
+    def post():
+        try:
+            client.requeue_capped_turn(turn_id, attempt=record or "cap", note=note)
+        except Exception:  # noqa: BLE001
+            logger.warning("could not queue capped turn %s again", turn_id, exc_info=True)
+
+    if background:
+        threading.Thread(target=post, daemon=True, name="capped-turn-requeue").start()
+    else:
+        post()
+
+
 def send_owner_ask(client: Client, payload: dict, keys, *, profile_root=None,
                    background: bool = True) -> None:
     """A caller's session just ended a turn: if its final message carries the
@@ -817,6 +859,8 @@ def start_hook_listener(cfg: Config, client: Client):
         on_answered=lambda: note_signed_in(cfg),
         on_stop=lambda payload, keys: send_owner_ask(client, payload, keys),
         on_api_error=lambda payload, keys, text: report_api_error(client, payload, keys, text),
+        on_capped_session=lambda payload, keys, text, record: report_capped_session(
+            client, payload, keys, text, record),
     )
     listener.bind_sender(
         lambda session_id, events: client.post_session_stream(

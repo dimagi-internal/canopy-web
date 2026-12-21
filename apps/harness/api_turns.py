@@ -59,6 +59,7 @@ from .schemas import (
     TranscriptAppendIn,
     TranscriptAppendOut,
     TurnAbortIn,
+    TurnCappedIn,
     LiveTextIn,
     LiveTextOut,
     PageBriefOut,
@@ -514,6 +515,23 @@ def finish_turn(request: HttpRequest, turn_id: uuid.UUID, payload: TurnFinishIn)
         if exc.status == 422:
             raise HttpError(422, exc.detail) from exc
         raise ProblemError(exc.status, exc.title, detail=exc.detail) from exc
+
+
+@router.post("/turns/{turn_id}/capped", response=TurnOut)
+@gate("runner", kind="turn")  # the box that claimed it
+def capped_turn(request: HttpRequest, turn_id: uuid.UUID, payload: TurnCappedIn):
+    """A laptop turn reads DONE once its session exists; when the usage cap then answered
+    that session before the agent did anything, its runner (paused for the cap first)
+    asks for the turn to be queued again so another runner does the work. Idempotent:
+    the same `attempt` reported twice is one requeue. 409 when it may not be queued
+    again (see `services.requeue_capped_session`)."""
+    turn = reporting_turn_or_404(request, turn_id)
+    if (services.requeue_capped_session(turn, attempt=payload.attempt, note=payload.note)
+            or services.capped_before(turn) == payload.attempt):
+        turn.refresh_from_db()
+        return turn
+    raise ProblemError(409, "Turn not requeued",
+                       detail="only a recently finished agent turn of a paused runner, once")
 
 
 def _abortable_turn_or_404(request: HttpRequest, turn_id: uuid.UUID) -> Turn:

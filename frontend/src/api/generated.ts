@@ -18900,6 +18900,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/turns/{turn_id}/capped": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Capped Turn
+         * @description A laptop turn reads DONE once its session exists; when the usage cap then answered
+         *     that session before the agent did anything, its runner (paused for the cap first)
+         *     asks for the turn to be queued again so another runner does the work. Idempotent:
+         *     the same `attempt` reported twice is one requeue. 409 when it may not be queued
+         *     again (see `services.requeue_capped_session`).
+         */
+        readonly post: operations["capped_turn"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/turns/{turn_id}/abort": {
         readonly parameters: {
             readonly query?: never;
@@ -57639,6 +57663,20 @@ export interface components {
             readonly capped_attempt: string;
         };
         /**
+         * TurnCappedIn
+         * @description A turn its runner finished whose session the usage cap answered before the agent
+         *     did anything (`services.requeue_capped_session`).
+         */
+        readonly TurnCappedIn: {
+            /** Attempt */
+            readonly attempt: string;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
+        };
+        /**
          * TurnAbortIn
          * @description End a turn FAILED because it cannot do its work (`turn_abort.abort`).
          */
@@ -94090,6 +94128,32 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["TurnFinishIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TurnOut"];
+                };
+            };
+        };
+    };
+    readonly capped_turn: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly turn_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["TurnCappedIn"];
             };
         };
         readonly responses: {

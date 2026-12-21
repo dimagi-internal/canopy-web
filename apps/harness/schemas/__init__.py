@@ -298,6 +298,7 @@ from .turns import (  # noqa: F401
     TranscriptAppendIn,
     TranscriptAppendOut,
     TurnAbortIn,
+    TurnCappedIn,
     TurnEventCountOut,
     PageBriefOut,
     LiveTextIn,
