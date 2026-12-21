@@ -418,6 +418,22 @@ def _need(user, ws, cap):
         raise HttpError(403, "not allowed")
 
 
+def _own_mailbox(user, t) -> bool:
+    """`t` is a thread of the agent whose own canopy login `user` is."""
+    r = t.route
+    return (t.owner_id is None and r is not None and r.agent_id is not None
+            and r.agent.user_id is not None and r.agent.user_id == getattr(user, "pk", None))
+
+
+def _need_on_thread(user, ws, t) -> None:
+    """`agent.work` to act on an agent's thread, except the agent itself on its own mailbox: an
+    agent's login is a viewer in its workspace (`give_agent_canopy_login`), and answering its own
+    mail as itself needs no role. Every other rule on the act still applies (`_agent_full`,
+    `caller_thread`)."""
+    if not _own_mailbox(user, t):
+        _need(user, ws, perms.AGENT_WORK)
+
+
 def _agent_full(user, route) -> None:
     """THE rule (`turn_context.resolve_turn_context`) decides what a person may make this agent do; mail needs FULL."""
     if route is None:
@@ -952,10 +968,10 @@ def delete_mail_draft(request: HttpRequest, workspace: str, draft_id: str):
 def reply_mail_thread(request: HttpRequest, workspace: str, uuid: str, payload: MailReplyIn) -> dict:
     """Reply as the thread's agent, or — on your own kept mail — as your own address."""
     ws = workspace_for(request.user, workspace)
-    _need(request.user, ws, perms.AGENT_WORK)
     _check_scoped_recipients(request.user, payload.to, payload.cc, payload.bcc)
     t = _thread(ws, uuid, request.user)
     caller_thread.confine(request, t)
+    _need_on_thread(request.user, ws, t)
     sender = _thread_sender(t, request.user)
     to = payload.to or _reply_recipients(t)
     if not to:
@@ -1005,7 +1021,7 @@ def set_mail_thread_state(request: HttpRequest, workspace: str, uuid: str, paylo
 def _may_change(user, ws, t) -> None:
     """Your own forwarded mail needs no agent rights; an agent's needs FULL on that agent."""
     if t.owner_id is None:
-        _need(user, ws, perms.AGENT_WORK)
+        _need_on_thread(user, ws, t)
         _agent_full(user, t.route)
 
 
