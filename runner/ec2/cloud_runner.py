@@ -7162,10 +7162,8 @@ def run_acp(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
                 extra["session_meta"] = meta
         live = getattr(_TURN_ENV, "live_text", None)
         live_kw = {"on_text": live} if live is not None and _takes_kwarg(drive_turn, "on_text") else {}
-        make_agent = core.AcpAgent
-        if extra:
-            def make_agent(**kwargs):
-                return core.AcpAgent(**extra, **kwargs)
+        def make_agent(**kwargs):
+            return _keeping_initialize(core.AcpAgent(**extra, **kwargs))
         reducer = core.UpdateReducer()
         res = drive_turn(
             prompt, make_agent=make_agent, reducer=reducer, emit=emit,
@@ -10827,12 +10825,52 @@ RIDER_STEER_TIMEOUT_SECONDS = 30
 _ACP_STEERING: bool | None = None
 
 
+#: claude-agent-acp's steering request (`canopy_acp.client.STEER_METHOD`). Named here
+#: too because the canopy_acp this daemon imported can be a start older than this file:
+#: a new daemon imports it for the turns it adopts BEFORE its bootstrap moves the clone
+#: to the deployed sha, so the module it holds is the previous deploy's until it restarts.
+STEER_METHOD = "_session/steering"
+
+
+def _keeping_initialize(agent):
+    """`agent`, with its `initialize` result kept on it as `init_result` (which a
+    canopy_acp older than steering does not keep), so `_note_acp_steering` can read it."""
+    start = agent.start
+
+    def start_and_keep():
+        init = start()
+        agent.init_result = init if isinstance(init, dict) else {}
+        return init
+
+    agent.start = start_and_keep
+    return agent
+
+
+def _advertises_steering(init: dict) -> bool:
+    """The adapter's `initialize` result says it takes the steering request."""
+    meta = (init or {}).get("_meta") or {}
+    return bool(isinstance(meta, dict) and (meta.get("steering") or {}).get("supported"))
+
+
 def _note_acp_steering(agent) -> None:
     """Remember whether the adapter that just started advertises steering. An adapter
     attached after a restart did not initialize here, so it says nothing."""
     global _ACP_STEERING  # noqa: PLW0603 — one fact about this box, read by the heartbeat
-    if getattr(agent, "init_result", None):
-        _ACP_STEERING = bool(getattr(agent, "supports_steering", False))
+    init = getattr(agent, "init_result", None)
+    if init:
+        _ACP_STEERING = _advertises_steering(init)
+
+
+def _acp_steer(agent, text: str):
+    """Send `text` into `agent`'s running turn: `AcpAgent.steer` where the imported
+    canopy_acp has it, else the same request over its connection."""
+    if hasattr(agent, "steer"):
+        return agent.steer(text)
+    return agent.conn.request(STEER_METHOD, {
+        "sessionId": agent.session_id,
+        "prompt": [{"type": "text", "text": text}],
+        "_meta": {"steering": {"idleBehavior": "promptRequired"}},
+    })
 
 
 def midturn_version() -> int:
@@ -10862,7 +10900,7 @@ def _rider_refusal(turn: dict, agent) -> str:
     """Why `turn` cannot ride its running turn on this box, or ""."""
     if agent is None:
         return "its running turn is not running on this box's ACP executor"
-    if not hasattr(agent, "steer") or not getattr(agent, "session_id", ""):
+    if not (hasattr(agent, "steer") or hasattr(agent, "conn")) or not getattr(agent, "session_id", ""):
         return "the running turn's session cannot take a follow-up"
     if any(r.get("id") for r in (turn.get("origin_ref") or {}).get("attachments") or []):
         # Attachments are fetched into a turn's own directory as it starts.
@@ -10881,7 +10919,7 @@ def deliver_rider(turn: dict) -> bool:
     reason = _rider_refusal(turn, agent)
     if not reason:
         try:
-            outcome = (agent.steer(_rider_prompt(turn))
+            outcome = (_acp_steer(agent, _rider_prompt(turn))
                        .result(timeout=RIDER_STEER_TIMEOUT_SECONDS) or {}).get("outcome")
         except Exception as exc:  # noqa: BLE001 — any failure leaves the message for later
             outcome, reason = None, f"the adapter did not take it ({str(exc)[:160]})"

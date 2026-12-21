@@ -168,3 +168,51 @@ def test_an_adapter_attached_after_a_restart_does_not_change_what_the_box_report
     box._acp_register(HOST, attached)
 
     assert box._ACP_STEERING is True
+
+
+class _OldConn:
+    def __init__(self):
+        self.sent = []
+
+    def request(self, method, params):
+        self.sent.append((method, params))
+        return _Pending({"outcome": "injected"})
+
+
+class _OldAgent:
+    """An AcpAgent from a canopy_acp older than steering: no `steer`, no
+    `init_result`. A new daemon imports canopy_acp for the turns it adopts before
+    its bootstrap moves the clone to the deployed sha, so it runs this one until its
+    next restart."""
+
+    def __init__(self, init):
+        self.session_id = "acp-session-1"
+        self.conn = _OldConn()
+        self._init = init
+
+    def start(self):
+        return self._init
+
+
+def test_an_older_canopy_acp_still_reports_and_delivers(box, monkeypatch):
+    monkeypatch.setattr(box, "_ACP_STEERING", None)
+    agent = box._keeping_initialize(_OldAgent({"_meta": {"steering": {"supported": True}}}))
+    agent.start()
+    box._acp_register(HOST, agent)
+    assert box._heartbeat_body([])["midturn"] == box.MIDTURN_VERSION
+
+    assert box.deliver_rider(_rider()) is True
+
+    ((method, params),) = agent.conn.sent
+    assert method == "_session/steering"
+    assert params["sessionId"] == "acp-session-1"
+    assert params["_meta"] == {"steering": {"idleBehavior": "promptRequired"}}
+    assert "Stop: the plan changed." in params["prompt"][0]["text"]
+
+
+def test_an_older_adapter_that_does_not_steer_keeps_the_box_off(box, monkeypatch):
+    monkeypatch.setattr(box, "_ACP_STEERING", None)
+    agent = box._keeping_initialize(_OldAgent({"protocolVersion": 1}))
+    agent.start()
+    box._acp_register(HOST, agent)
+    assert box._heartbeat_body([])["midturn"] == 0
