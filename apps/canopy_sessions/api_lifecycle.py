@@ -434,12 +434,17 @@ def send(request: HttpRequest, session_id: uuid.UUID, payload: SendIn):
 def _waits_behind(turn) -> tuple[dict | None, str]:
     """(the running turn a just-queued `turn` waits behind, the sender's note), or (None, "").
     A runner that delivers into a running turn never makes one wait (`routing_orders.blocking_turn`)."""
-    if turn is None or turn.status != Turn.QUEUED:
+    if turn is None:
+        return None, ""
+    # As it is now: a runner can claim it between the send and this note, and a
+    # claimed turn waits behind nothing (least of all itself).
+    turn.refresh_from_db(fields=["status"])
+    if turn.status != Turn.QUEUED:
         return None, ""
     from apps.harness import routing_orders  # noqa: PLC0415 — as the claim's own rule
 
     held = routing_orders.blocking_turn(turn)
-    if held is None:
+    if held is None or held.pk == turn.pk:
         return None, ""
     since = held.claimed_at or held.created_at
     mins = max(0, int((timezone.now() - since).total_seconds() // 60))

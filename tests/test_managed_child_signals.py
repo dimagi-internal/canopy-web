@@ -222,6 +222,20 @@ def test_a_send_behind_a_running_turn_says_it_waits(w):
                                            content_type="application/json").json()["queued_behind"] is None
 
 
+def test_a_send_already_claimed_is_never_queued_behind_itself(w):
+    """A box can claim the message between the send and its note; the note then
+    found the message's own running turn and said it waited behind it."""
+    from apps.canopy_sessions import api_lifecycle
+
+    child = _managed_child(w)
+    turn = Turn.objects.create(chat_session=child, origin=Turn.ORIGIN_API, prompt="go", status=Turn.QUEUED,
+                               idempotency_key=uuid.uuid4().hex)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, claimed_by=w["box"],
+                                           claimed_at=timezone.now())
+    assert turn.status == Turn.QUEUED  # the send's own copy, as the route holds it
+    assert api_lifecycle._waits_behind(turn) == (None, "")
+
+
 # -- the parent's envelope ----------------------------------------------------------------------
 
 def test_the_parent_s_envelope_says_where_each_child_stands(w):
