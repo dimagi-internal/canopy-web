@@ -106,3 +106,33 @@ export function movers(lenses: readonly { key: string; measures: readonly PulseM
     .sort((a, b) => b.weight - a.weight).slice(0, limit)
   return { better: pick('success'), worse: pick('destructive') }
 }
+
+/** Which way a measure is heading over several whole weeks, said in one word. */
+export interface Trend {
+  verdict: 'rising' | 'falling' | 'steady'
+  /** Good news, bad news or neither, from the measure's own `better`; `steady` is always neutral. */
+  tone: StatusTone
+  /** The average of the newest `span` whole weeks, and of the `span` weeks before them. */
+  recent: number
+  before: number
+  span: number
+}
+
+/** A trend, not a week: the average of the newest whole weeks (up to three) against the same number of
+ *  weeks before them, so one odd week does not read as a turn. The week still growing never counts.
+ *  It is `steady` unless the move clears the same floor `movers` uses and, for a count, a tenth of
+ *  where it was. `null` when there are fewer than two whole weeks with a value. */
+export function trend(values: readonly (number | null)[], weeks: readonly PulseWeekOut[],
+  unit: Unit, better: Better, maxSpan = 3): Trend | null {
+  const whole = values.filter((v, i): v is number => v !== null && !weeks[i]?.partial)
+  const span = Math.min(maxSpan, Math.floor(whole.length / 2))
+  if (span < 1) return null
+  const mean = (xs: number[]) => Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10
+  const recent = mean(whole.slice(-span))
+  const before = mean(whole.slice(-2 * span, -span))
+  const delta = Math.round((recent - before) * 10) / 10
+  const relative = before === 0 ? (delta === 0 ? 0 : 1) : Math.abs(delta) / Math.abs(before)
+  const moved = Math.abs(delta) >= FLOOR[unit] && (unit === 'percent' || relative >= 0.1)
+  if (!moved) return { verdict: 'steady', tone: 'neutral', recent, before, span }
+  return { verdict: delta > 0 ? 'rising' : 'falling', tone: changeTone(delta, better), recent, before, span }
+}

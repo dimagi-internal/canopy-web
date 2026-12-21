@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { changeTone, formatChange, formatValue, headline, headlineIndex, movers, weekLabel } from './pulseMath'
+import { changeTone, formatChange, formatValue, headline, headlineIndex, movers, trend, weekLabel } from './pulseMath'
 
 const week = (start: string, partial = false) => ({ start, end: start, partial })
 
@@ -58,5 +58,33 @@ describe('what moved', () => {
     expect(better.map((x) => x.key)).toEqual(['came_back'])
     expect(worse.map((x) => x.key)).toEqual(['new_people', 'failed'])
     expect(worse[0]).toMatchObject({ value: 1, delta: -11, tone: 'destructive', href: 'brain' })
+  })
+})
+
+describe('trend', () => {
+  const W = (n: number, partialLast = true) => Array.from({ length: n }, (_, i) => ({
+    start: `2026-10-${String(i + 1).padStart(2, '0')}`, end: '', partial: partialLast && i === n - 1 }))
+
+  it('averages the newest three whole weeks against the three before, leaving the growing week out', () => {
+    const t = trend([10, 10, 10, 14, 14, 14, 1], W(7), 'count', 'up')
+    expect(t).toMatchObject({ verdict: 'rising', tone: 'success', recent: 14, before: 10, span: 3 })
+  })
+
+  it('says falling, and bad news, when a measure that should rise goes down', () => {
+    expect(trend([18, 18, 18, 15, 15, 12], W(6, false), 'count', 'up')).toMatchObject({ verdict: 'falling', tone: 'destructive' })
+  })
+
+  it('says rising is bad news for a measure that should fall', () => {
+    expect(trend([29, 29, 28, 51], W(4, false), 'count', 'down')).toMatchObject({ verdict: 'rising', tone: 'destructive', span: 2 })
+  })
+
+  it('calls a small move steady', () => {
+    expect(trend([200, 202, 201, 203, 199, 204], W(6, false), 'count', 'up')?.verdict).toBe('steady')
+    expect(trend([10, 10, 10, 10, 10, 11], W(6, false), 'count', 'up')?.tone).toBe('neutral')
+  })
+
+  it('has nothing to say with fewer than two whole weeks', () => {
+    expect(trend([5, 7], W(2), 'count', 'up')).toBeNull()
+    expect(trend([null, null, 3], W(3), 'count', 'up')).toBeNull()
   })
 })

@@ -43,9 +43,32 @@ function renderPage() {
   renderWithRouter(<PulsePage />, { at: '/w/dimagi/pulse', path: '/w/:workspace/pulse' })
 }
 
+async function renderAll() {
+  renderPage()
+  await screen.findByTestId('pulse-trends')
+  fireEvent.click(screen.getByRole('radio', { name: 'All measures' }))
+}
+
 describe('the pulse page', () => {
-  it('draws the lenses it is sent, with the headline from the last whole week and its change', async () => {
+  it('opens on trends: one line per lens, the way it is heading, and nothing else', async () => {
     renderPage()
+    const org = await screen.findByTestId('pulse-trend-org')
+    expect(within(org).getByText('People on 3+ days').closest('a')?.getAttribute('href')).toBe('/w/dimagi/settings/members')
+    expect(within(org).getByText('Rising').className).toContain('text-success')     // 4 → 6 whole weeks, more is better
+    expect(within(org).getByText(/Last week: 6 on average, against 4 the week before/)).toBeTruthy()
+    expect(screen.queryByTestId('pulse-trend-you')).toBeNull()                     // activity alone has no way to be better
+    expect(screen.queryByTestId('pulse-lens-org')).toBeNull()
+    expect(screen.queryByTestId('pulse-moved')).toBeNull()
+  })
+
+  it('shows every measure a tap away', async () => {
+    await renderAll()
+    expect(await screen.findByTestId('pulse-lens-org')).toBeTruthy()
+    expect(screen.queryByTestId('pulse-trends')).toBeNull()
+  })
+
+  it('draws the lenses it is sent, with the headline from the last whole week and its change', async () => {
+    await renderAll()
     const org = await screen.findByTestId('pulse-lens-org')
     expect(within(org).getByText('Is it spreading and sticking — and what got done?')).toBeTruthy()
     expect(screen.queryByTestId('pulse-lens-builder')).toBeNull()
@@ -58,7 +81,7 @@ describe('the pulse page', () => {
   })
 
   it('leads with what moved most, linked to where to look into it', async () => {
-    renderPage()
+    await renderAll()
     const moved = await screen.findByTestId('pulse-moved')
     const better = within(moved).getByText('People on 3+ days')
     expect(better.closest('a')?.getAttribute('href')).toBe('/w/dimagi/settings/members')
@@ -67,7 +90,7 @@ describe('the pulse page', () => {
   })
 
   it('reads again for another range', async () => {
-    renderPage()
+    await renderAll()
     await screen.findByTestId('pulse-lens-org')
     fireEvent.click(screen.getByRole('radio', { name: 'Quarter' }))
     await vi.waitFor(() => expect(getWorkspacePulse).toHaveBeenLastCalledWith('dimagi', 13))
@@ -84,7 +107,7 @@ describe('the pulse page', () => {
         people: [],
       },
     })
-    renderPage()
+    await renderAll()
     const agents = await screen.findByTestId('pulse-agents')
     expect(within(agents).getByText('hal')).toBeTruthy()
     expect(screen.getByTestId('pulse-scope').textContent).toContain('you run 2')
@@ -106,7 +129,7 @@ describe('the pulse page', () => {
         ],
       },
     })
-    renderPage()
+    await renderAll()
     const card = await screen.findByTestId('pulse-areas')
     expect(within(card).getByText(/at least 2× the mean of the 4 before it/)).toBeTruthy()
     const row = within(card).getByTestId('pulse-area-agent-labsdata')
@@ -118,7 +141,7 @@ describe('the pulse page', () => {
   })
 
   it('shows no busy areas to a member', async () => {
-    renderPage()
+    await renderAll()
     await screen.findByTestId('pulse-lens-org')
     expect(screen.queryByTestId('pulse-areas')).toBeNull()
   })
