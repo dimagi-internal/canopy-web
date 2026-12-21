@@ -46,10 +46,11 @@ FADE_DAYS = 21
 #: How long an open finding stays fresh, by what kind of thing it is (`fade_days_for`: its body's `type`, else its
 #: `signal`): friction and a missing provision are fixed or worked around within weeks, so unseen for three they are
 #: gone; a skill gap, an over-claim or drift from what was asked shows only when that kind of work comes round again, so
-#: six weeks; a design finding is about how canopy is built and stays true until someone changes it, so a quarter.
+#: six weeks; a design finding is about how canopy is built and stays true until someone changes it, so a quarter, and so
+#: does an improvement (something that works and could work better), which no run re-seeing does not make less true.
 FADE_BY_TYPE = {"friction": 21, "provision": 21, "permission": 21, "failure": 21,
                 "skill": 45, "over_claim": 45, "intent_drift": 45, "dropped_step": 45, "wrong_fact": 45,
-                "repeated_manual_work": 45, "design": 90}
+                "repeated_manual_work": 45, "design": 90, "improvement": 90}
 #: How long a dismissed finding stays dismissed: a repeat of it in that time folds into it as a sighting (`findings`);
 #: after it, a repeat is news again.
 DISMISS_COOLDOWN_DAYS = 60

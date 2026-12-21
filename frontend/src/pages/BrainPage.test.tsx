@@ -328,9 +328,9 @@ describe('BrainPage', () => {
     await waitFor(() => expect(screen.queryByTestId('brain-audit-7')).toBeNull())
     expect(labelBrainAudit).toHaveBeenCalledWith('dimagi', 7, { verdict: 'right', issue_types: [] })
     const session = screen.getByTestId('brain-audit-8')
-    expect(within(session).getByRole('button', { name: 'Save what went wrong' }).hasAttribute('disabled')).toBe(true)
+    expect(within(session).getByRole('button', { name: 'Save what you saw' }).hasAttribute('disabled')).toBe(true)
     fireEvent.click(within(session).getByLabelText('A wrong fact'))
-    fireEvent.click(within(session).getByRole('button', { name: 'Save what went wrong' }))
+    fireEvent.click(within(session).getByRole('button', { name: 'Save what you saw' }))
     await waitFor(() => expect(labelBrainAudit).toHaveBeenCalledWith('dimagi', 8, { verdict: 'issues', issue_types: ['wrong_fact'] }))
   })
 

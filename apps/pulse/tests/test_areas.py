@@ -39,9 +39,10 @@ def test_a_week_far_above_its_last_four_from_several_people_is_a_spike():
     assert (flag.value, flag.baseline) == (142, 25.0)
 
 
-def test_a_spike_needs_size_as_well_as_ratio_and_more_than_a_couple_of_people():
+def test_a_spike_needs_size_as_well_as_ratio_and_one_power_user_is_enough():
     assert _kinds([2, 2, 2, 2, 20]) == []                                 # tripled, but only 18 more
-    assert _kinds([25, 25, 25, 25, 142], people=[1, 1, 1, 1, 2]) == []    # one person's script, not many people's
+    assert _kinds([25, 25, 25, 25, 142], people=[1, 1, 1, 1, 1]) == [(4, areas.SPIKE)]   # one power user counts
+    assert _kinds([25, 25, 25, 25, 142], people=[1, 1, 1, 1, 0]) == []    # no person behind it: a script
     assert _kinds([60, 60, 60, 60, 100]) == []                            # 40 more, but not twice the baseline
 
 
