@@ -888,6 +888,45 @@ def make_dir(path: pathlib.Path, uid: int, gid: int, mode: int) -> None:
     os.chmod(path, mode)
 
 
+PLUGIN_DATA_REL = ".claude/plugins/data"
+
+
+def own_plugin_data(home: pathlib.Path, dests: list, uid: int, gid: int) -> None:
+    """The turn user's own ~/.claude/plugins/data, and each plugin's folder in it that a mount
+    (`dests`, relative to the home) sits under.
+
+    Claude Code makes data/<plugin>-<marketplace> before it runs ANY of that plugin's hooks, and a
+    hook it cannot start counts as allowed. Left to systemd, the folders above a mount are root's,
+    so that mkdir failed and every plugin hook, canopy's gating guard included, was silently off.
+
+    The home is the turn user's to write, so every step is opened without following a link, and
+    anything there that isn't a folder is replaced (refusing would run the turn as the runner)."""
+    data = PLUGIN_DATA_REL.split("/")
+    wanted = {tuple(data)}
+    for dest in dests:
+        parts = pathlib.PurePath(dest).parts
+        if list(parts[:len(data)]) == data and len(parts) > len(data) + 1:
+            wanted.add(parts[:len(data) + 1])
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    for parts in sorted(wanted):
+        fd = os.open(home, flags)
+        try:
+            for part in parts:
+                try:
+                    nfd = os.open(part, flags, dir_fd=fd)
+                except OSError:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(part, dir_fd=fd)
+                    os.mkdir(part, 0o755, dir_fd=fd)
+                    nfd = os.open(part, flags, dir_fd=fd)
+                os.close(fd)
+                fd = nfd
+            os.fchown(fd, uid, gid)
+            os.fchmod(fd, 0o755)
+        finally:
+            os.close(fd)
+
+
 def load_runners(path: str | None = None) -> dict:
     """uid -> {id, user, home, uid, gid} for each runner on this machine."""
     try:
@@ -981,6 +1020,10 @@ class TurnBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
                 rw = [(str(home), str(runner_home)), *rw]
             self.egress(uid, int(runner.get("uid") or 0), runner_locked(rid), run=self.run)
             binds = self.share(self.root, rid, runner, run=self.run)
+            try:
+                own_plugin_data(home, [os.path.relpath(d, runner_home) for _s, d in binds], uid, gid)
+            except OSError as exc:
+                raise Refused(f"Couldn't make the turn's plugin data folder ({exc.strerror}).") from None
             if mirror:
                 binds = [*binds, *snapshot_files(turn_file_paths(env, argv), runner, attempt, uid, gid,
                                                  run=self.run)]
@@ -1283,6 +1326,33 @@ out["marketplaces_missing"] = sorted(
     n for n, e in (known.items() if isinstance(known, dict) else [])
     if not os.path.isfile(os.path.join(str((e or {}).get("installLocation") or "/nonexistent"),
                                        ".claude-plugin", "marketplace.json")))
+# Claude Code makes this folder before any of a plugin's hooks, and skips the hook when it can't.
+installed = {}
+try:
+    installed = json.load(open(os.path.join(home, ".claude", "plugins", "installed_plugins.json")))["plugins"]
+except Exception:
+    pass
+def plugin_data(name):
+    d = os.path.join(home, ".claude", "plugins", "data", name.replace("@", "-"))
+    os.makedirs(d, exist_ok=True); write(os.path.join(d, ".probe")); os.unlink(os.path.join(d, ".probe"))
+out["plugin_data_denied"] = sorted(n for n in installed if not can(lambda: plugin_data(n)))
+# canopy's gating guard, run as its hook is: a refused command must exit 2 and a plain one 0.
+out["has_canopy"] = "canopy@canopy" in installed
+def guard(command):
+    entry = installed["canopy@canopy"]
+    root = (entry[0] if isinstance(entry, list) else entry)["installPath"]
+    return subprocess.run(["sh", os.path.join(root, "hooks", "python.sh"), "--guard",
+                           os.path.join(root, "agent-core", "gating_guard.py"), "--session"],
+                          input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": os.getcwd(),
+                                            "session_id": "self-check", "tool_input": {"command": command}}),
+                          env={**os.environ, "CLAUDE_PLUGIN_ROOT": root, "CANOPY_AGENT": "turn-self-check"},
+                          capture_output=True, text=True, timeout=30).returncode
+out["guard"] = []
+if out["has_canopy"]:
+    try:
+        out["guard"] = [guard("cat /etc/canopy-runner/runner.env"), guard("echo hi")]
+    except Exception as exc:
+        out["guard"] = [str(exc)[:200]]
 git = subprocess.run(["git", "-C", os.path.join(home, "agents", "turn-self-check"), "status", "--porcelain"],
                      capture_output=True, text=True)
 out["git"] = git.returncode == 0
@@ -1423,6 +1493,11 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
             missing = got.get("marketplaces_missing") or []
             check(not missing, f"sees every plugin marketplace ({got.get('marketplaces', 0)}) "
                                f"{('missing: ' + ', '.join(missing[:5])) if missing else ''}".rstrip())
+            denied = got["plugin_data_denied"]
+            check(not denied, "can make every plugin's data folder, so Claude Code runs their hooks "
+                              f"{('denied: ' + ', '.join(denied[:5])) if denied else ''}".rstrip())
+            if got["has_canopy"]:
+                check(got["guard"] == [2, 0], f"canopy's gating guard blocks a refused command {got['guard']}")
         if current_shared := (_shared_env().current_gen(SHARED_PREFIX) if _shared_env() else None):
             seen = got["claude"] or "no claude"
             check(bool(got["claude"]), f"has the shared toolchain ({current_shared.name}: {seen})")
