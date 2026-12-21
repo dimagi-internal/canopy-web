@@ -58,8 +58,11 @@ PRECEDENCE, first match wins (`move_of` is written in this order):
   9. working the newest turn failed or was lost, delayed `failed`
  10. working the person spoke last and nothing picked it up, delayed `unpicked` —
              or "waiting for <runner>" when its box is paused/offline (`_held_or`)
- 11. yours   the agent spoke last
- 12. done    nothing has been said in it yet
+ 11. working managed children it dispatched are still running ("N managed sessions
+             running"): the agent ended its turn to wait for them, and they report
+             back here — unless the agent handed back explicitly asking (`asks`)
+ 12. yours   the agent spoke last
+ 13. done    nothing has been said in it yet
 
 That is yours(blocking) > working > yours > done, with two deliberate refinements: a
 box that cannot move (1) outranks even a blocking `yours`, and an explicit close (7)
@@ -174,6 +177,9 @@ class Facts:
     #: The failure investigation holding the newest turn: `(id, handled_by)`, or None
     #: (`faults.mark_investigations`, once per page).
     investigation: tuple[int, str] | None = None
+    #: Its open managed children with a turn queued or in flight
+    #: (`session_state.prime_children_working`, once per page).
+    children_working: int = 0
 
 
 def _verdict(move: str, why: str = "", *, qualifier: str = "", blocking: bool = False,
@@ -251,11 +257,20 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
     # 10.
     if f.person_spoke_last:
         return _held_or(f, UNPICKED, parked)
-    # 11.
+    # 11. The agent dispatched managed work and ended its turn to wait for it: the
+    # children report back here, so nothing is the person's yet — unless it asked.
+    if f.children_working and qualifier_of(f) != ASKS:
+        return _verdict(WORKING, children_why(f.children_working))
+    # 12.
     if f.agent_spoke_last:
         return _verdict(YOURS, qualifier=qualifier_of(f))
-    # 12.
+    # 13.
     return _verdict(DONE, NOTHING_SAID)
+
+
+def children_why(n: int) -> str:
+    """`why` of a session waiting on its running managed children."""
+    return f"{n} managed session{'' if n == 1 else 's'} running"
 
 
 def unseen(f: Facts) -> bool:
@@ -390,6 +405,7 @@ def facts_of(session, binding, *, waiting_on_you: bool, agent_spoke_last: bool, 
         seen_at=getattr(session, "_seen_at", None),
         runner_name=runner.name if runner is not None else "",
         investigation=getattr(session, "_investigation", None),
+        children_working=int(getattr(session, "_children_working", 0) or 0),
     )
 
 

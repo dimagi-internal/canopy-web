@@ -524,6 +524,10 @@ def prime_page(rows, *, reply: bool, viewer=None) -> list:
         from . import faults  # noqa: PLC0415 — faults reads feed, which reads this module
 
         faults.mark_investigations(rows)
+        # Managed children still running (`feed.Facts.children_working`): one query.
+        from . import session_state  # noqa: PLC0415 — session_state reads this module
+
+        session_state.prime_children_working(rows)
     return rows
 
 
