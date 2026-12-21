@@ -65,10 +65,10 @@ describe('ProductsView', () => {
     await waitFor(() => expect(getPulseProducts).toHaveBeenCalledTimes(2))
   })
 
-  it('lets a manager link the connected site the product signs with', async () => {
+  it('lets a manager link the host site the product signs with', async () => {
     renderWithRouter(<ProductsView slug="connect" weeks={8} />)
     fireEvent.click(await screen.findByRole('button', { name: 'How it reports' }))
-    fireEvent.change(await screen.findByLabelText('Connected site'), { target: { value: 'labs-site' } })
+    fireEvent.change(await screen.findByLabelText('Host site'), { target: { value: 'labs-site' } })
     await waitFor(() => expect(linkProductSite).toHaveBeenCalledWith('connect-labs', 'labs-site'))
   })
 

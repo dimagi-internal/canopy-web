@@ -7,9 +7,9 @@ The import name is `canopy_sdk` and does not change with the distribution name.
 **A product reports its area usage with the site key it already has.**
 
 - New `canopy_sdk.products`: `ProductClient` (`report_week`, `propose_areas`, `areas`, `usage`) for canopy's product
-  API (`/api/product/v1/`). It signs each request with a connected site's own key (`ProductClient.from_host(config,
+  API (`/api/product/v1/`). It signs each request with a host site's own key (`ProductClient.from_host(config,
   product)`), so no new secret exists, or sends a product key (`key="cprk_..."`) for a product that is not a
-  connected site.
+  host site.
 - The wire, both halves: `request_token` / `verify_request`, `typ` `canopy-product-request+jwt`, at most 60 s,
   single-use, bound to the URL and the exact body.
 

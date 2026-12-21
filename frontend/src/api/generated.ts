@@ -24257,8 +24257,8 @@ export interface paths {
         readonly options?: never;
         readonly head?: never;
         /**
-         * Change a product: its name, description, repositories, or the connected site it reports as
-         * @description Only what is given changes. `site` links a connected site of the product's workspace: requests that site signs
+         * Change a product: its name, description, repositories, or the host site it reports as
+         * @description Only what is given changes. `site` links a host site of the product's workspace: requests that site signs
          *     with its own key may then report for this product and read its areas and numbers back; "" unlinks it, at once.
          *     Owners and admins of the product's workspace only.
          */
@@ -24273,7 +24273,7 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * How a product reports to canopy: its connected site, its keys, its last report
+         * How a product reports to canopy: its host site, its keys, its last report
          * @description Owners and admins of the product's workspace only.
          */
         readonly get: operations["get_product_connection"];
@@ -67887,7 +67887,7 @@ export interface components {
             readonly repos?: readonly string[];
             /**
              * Site
-             * @description The connected site it reports as (Settings › Host sites), by name; empty for none.
+             * @description The host site it reports as (Settings › Host sites), by name; empty for none.
              * @default
              */
             readonly site: string;
@@ -67902,7 +67902,7 @@ export interface components {
             readonly repos?: readonly string[] | null;
             /**
              * Site
-             * @description A connected site of the product's workspace, by name; "" unlinks it.
+             * @description A host site of the product's workspace, by name; "" unlinks it.
              */
             readonly site?: string | null;
         };

@@ -1,11 +1,11 @@
 """Who a product API call (`/api/product/v1/`) speaks for: ONE product, proven one of two ways.
 
-  a connected site   `Authorization: Bearer <JWS>`, signed with the site's own key: the one canopy already checks its
+  a host site   `Authorization: Bearer <JWS>`, signed with the site's own key: the one canopy already checks its
                      visitor assertions with (`tokens.AppCredential`: its JWKS URL or pasted public keys). The product
                      named must be LINKED to that site (`Product.site`, set by an owner or admin of the product's
                      workspace, a site of that same workspace). canopy holds no secret for it. The wire and its checks
                      are the SDK's (`canopy_sdk.products`): bound to this URL and this exact body, 60 s, used once.
-  a product key      `Authorization: Bearer cprk_…` (`ProductKey`), for a product that is not a connected site.
+  a product key      `Authorization: Bearer cprk_…` (`ProductKey`), for a product that is not a host site.
 
 Both reach the same routes and nothing else, and neither is a person. A site not linked to the product, an unknown
 product and another workspace's product get one answer, so a site learns nothing about which products exist."""
@@ -99,5 +99,5 @@ class ProductAuth:
         if scheme.lower() == "bearer" and token.count(".") == 2:
             return _by_site(request, token.strip())
         raise ProblemError(401, "A product's own credential is required", type_=TYPE_AUTH,
-                           detail="This is a product's own API: sign the request with its connected site's key, or "
+                           detail="This is a product's own API: sign the request with its host site's key, or "
                                   "send a product key (`Authorization: Bearer cprk_...`).")

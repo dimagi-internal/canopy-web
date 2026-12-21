@@ -18,10 +18,10 @@ On the product's card, **How it reports**, choose one:
 
 | | When | What canopy holds |
 |---|---|---|
-| **Connected site** (preferred) | the product is, or can be, a site connected to canopy ([Settings › Host sites](host-sites.md)): it publishes a public key | only the public key. Nothing secret is handed over; the product rotates its key itself by publishing the next one |
+| **Host site** (preferred) | the product is, or can be, a site connected to canopy ([Settings › Host sites](host-sites.md)): it publishes a public key | only the public key. Nothing secret is handed over; the product rotates its key itself by publishing the next one |
 | **Product key** (`cprk_…`) | anything else: a script, a hosted tool, a product with no site | a hash. The key is shown once; keep it in the product's own secrets, wherever it runs |
 
-A connected site needs no agent, no page and no OAuth settings to report: its name and its public key (a JWKS URL, or a
+A host site needs no agent, no page and no OAuth settings to report: its name and its public key (a JWKS URL, or a
 pasted PEM) are enough. The site must be registered in the product's own workspace. Unlinking a site, revoking it or
 revoking a key stops it at once. Both credentials open the four calls below, for that one product, and nothing else.
 

@@ -125,10 +125,10 @@ def create_product(request: HttpRequest, payload: ProductIn) -> Status:
 
 
 @router.patch("/products/{slug}", response={200: ProductOut, **refusals(403, 404, 422)},
-              summary="Change a product: its name, description, repositories, or the connected site it reports as")
+              summary="Change a product: its name, description, repositories, or the host site it reports as")
 @gate("brain.manage", setting=True)
 def update_product(request: HttpRequest, slug: str, payload: ProductPatchIn) -> dict:
-    """Only what is given changes. `site` links a connected site of the product's workspace: requests that site signs
+    """Only what is given changes. `site` links a host site of the product's workspace: requests that site signs
     with its own key may then report for this product and read its areas and numbers back; "" unlinks it, at once.
     Owners and admins of the product's workspace only."""
     p = _product(request, slug)
@@ -141,7 +141,7 @@ def update_product(request: HttpRequest, slug: str, payload: ProductPatchIn) -> 
 
 
 @router.get("/products/{slug}/connection", response={200: ProductConnectionOut, **refusals(403, 404)},
-            summary="How a product reports to canopy: its connected site, its keys, its last report")
+            summary="How a product reports to canopy: its host site, its keys, its last report")
 @gate("brain.manage")
 def get_product_connection(request: HttpRequest, slug: str) -> dict:
     """Owners and admins of the product's workspace only."""

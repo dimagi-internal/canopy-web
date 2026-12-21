@@ -7,7 +7,7 @@ recognise, each with its weekly numbers. `docs/architecture/products.md`.
                came from (a manifest, usage, a person) and its status: proposed until an owner confirms it, retired
                when it is gone (a retired key is never reused). An open change to a confirmed area waits in `pending`.
   AreaChange   the append-only log of every change to an area: who proposed, who decided, before and after.
-  ProductKey   a product's own credential (`cprk_`), for one that is not a connected site (`Product.site`): it speaks for the PRODUCT, not a person, and reaches only
+  ProductKey   a product's own credential (`cprk_`), for one that is not a host site (`Product.site`): it speaks for the PRODUCT, not a person, and reaches only
                `/api/product/v1/` (that product's in/out API: report usage, propose its manifest, read its areas and
                numbers back). Minted and revoked by the product workspace's owners and admins; only its hash is kept.
   AreaWeek     one number of one area for one week: a metric from a closed list, a non-negative int, and where it came
@@ -37,7 +37,7 @@ class Product(models.Model):
     description = models.TextField(blank=True, default="")
     #: The sha256 of the last manifest imported, so the same manifest is not proposed again.
     manifest_sha = models.CharField(max_length=64, blank=True, default="")
-    #: The connected site it speaks as (Settings › Host sites): a request that site signs with its own key may report
+    #: The host site it speaks as (Settings › Host sites): a request that site signs with its own key may report
     #: for this product (`product_auth`). A site of the same workspace, linked by its owners or admins; none = a product
     #: key, or it does not report.
     site = models.ForeignKey("tokens.AppCredential", null=True, blank=True, on_delete=models.SET_NULL,

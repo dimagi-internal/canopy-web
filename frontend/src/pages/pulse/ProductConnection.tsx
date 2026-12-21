@@ -8,7 +8,7 @@ import {
 import { useLoad } from '@/hooks/useLoad'
 import { scopedPath } from '@/lib/scopedLinks'
 
-// How a product reports to canopy, for the people who manage it: the connected site whose own signing key speaks for it
+// How a product reports to canopy, for the people who manage it: the host site whose own signing key speaks for it
 // (preferred: canopy holds no secret), or product keys. And adding a product. `docs/architecture/connecting-a-product.md`.
 
 const GUIDE = 'https://github.com/dimagi-internal/canopy-web/blob/main/docs/architecture/connecting-a-product.md'
@@ -46,11 +46,11 @@ function Connection({ product, workspace }: { product: string; workspace: string
     <div className="mt-2 space-y-3 rounded-md border border-border p-3 text-[12px]" data-testid={`product-connection-${product}`}>
       <p className="text-muted-foreground">
         Last report: {when(c.last_report_at)}
-        {c.last_report_via === 'site' ? ', signed by its connected site' : c.last_report_via === 'key' ? ', with a product key' : ''}.{' '}
+        {c.last_report_via === 'site' ? ', signed by its host site' : c.last_report_via === 'key' ? ', with a product key' : ''}.{' '}
         <a href={GUIDE} target="_blank" rel="noreferrer" className="text-primary hover:underline">Setup guide</a>
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor={`site-${product}`} className="font-medium text-foreground">Connected site</label>
+        <label htmlFor={`site-${product}`} className="font-medium text-foreground">Host site</label>
         <select id={`site-${product}`} value={c.site} disabled={busy}
                 className="h-7 rounded-md border border-border bg-background px-2 text-foreground"
                 onChange={(e) => { const site = e.target.value; void act(() => linkProductSite(product, site)) }}>
@@ -67,7 +67,7 @@ function Connection({ product, workspace }: { product: string; workspace: string
           <span className="font-medium text-foreground">Product keys</span>
           <Button size="xs" variant="outline" disabled={busy}
                   onClick={() => void act(async () => { setMade((await mintProductKey(product, '')).key) })}>Make a key</Button>
-          <span className="text-muted-foreground">For a product that is not a connected site.</span>
+          <span className="text-muted-foreground">For a product that is not a host site.</span>
         </div>
         {made && (
           <p className="flex flex-wrap items-center gap-2 text-foreground">

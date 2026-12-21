@@ -15,7 +15,7 @@ confirm them. Works for any product, inside canopy's organisation or not::
 
     client.propose_areas({"product": "my-product", "name": "My product",
                           "areas": [{"key": "reports", "name": "Reports"}]})
-    client.report_week("2026-12-14", {"reports": {"requests": 120, "people": 9, "errors": 1}})
+    client.report_week(monday, {"reports": {"requests": 120, "people": 9, "errors": 1}})  # the week's Monday
     client.areas()
     client.usage(weeks=4)
 

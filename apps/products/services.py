@@ -43,7 +43,7 @@ def _repos(raw) -> list[str]:
 
 
 def sites_of(workspace_id: str):
-    """The live connected sites a product of `workspace_id` may speak as."""
+    """The live host sites a product of `workspace_id` may speak as."""
     return AppCredential.objects.filter(workspace_id=workspace_id, revoked_at__isnull=True)
 
 
@@ -53,7 +53,7 @@ def _site(workspace_id: str, name: str):
         return None
     site = sites_of(workspace_id).filter(name=name).first()
     if site is None:
-        raise AreaError(f"{workspace_id} has no connected site named {name!r}: connect it in Settings › Host sites")
+        raise AreaError(f"{workspace_id} has no host site named {name!r}: connect it in Settings › Host sites")
     return site
 
 
@@ -71,7 +71,7 @@ def create_product(*, workspace_id: str, slug: str, name: str, description: str 
 
 
 def edit_product(product: Product, *, name=None, description=None, repos=None, site=None) -> Product:
-    """Change what is given; `site` is a connected site's name, "" to unlink."""
+    """Change what is given; `site` is a host site's name, "" to unlink."""
     if name is not None or description is not None:
         product.name, product.description = _texts(product.name if name is None else name,
                                                    product.description if description is None else description)

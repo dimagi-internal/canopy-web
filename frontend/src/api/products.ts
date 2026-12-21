@@ -31,17 +31,17 @@ export async function createProduct(body: { workspace: string; slug: string; nam
   ensureOk(res, 'Failed to add the product')
 }
 
-/** How a product reports to canopy: its connected site, its keys, its last report (its managers only). */
+/** How a product reports to canopy: its host site, its keys, its last report (its managers only). */
 export async function getProductConnection(product: string): Promise<ProductConnectionOut> {
   const res = await apiV2.GET('/api/products/{slug}/connection', { params: { path: { slug: product } } })
   ensureOk(res, 'Failed to load how the product reports')
   return res.data as unknown as ProductConnectionOut
 }
 
-/** Link the connected site whose signed requests speak for the product; '' unlinks it. */
+/** Link the host site whose signed requests speak for the product; '' unlinks it. */
 export async function linkProductSite(product: string, site: string): Promise<void> {
   const res = await apiV2.PATCH('/api/products/{slug}', { params: { path: { slug: product } }, body: { site } })
-  ensureOk(res, 'Failed to change the connected site')
+  ensureOk(res, 'Failed to change the host site')
 }
 
 export async function listProductKeys(product: string): Promise<ProductKeyOut[]> {

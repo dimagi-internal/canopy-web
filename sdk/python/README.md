@@ -800,7 +800,7 @@ CANOPY_HOST = {..., "SURFACES": {"workers": {
 
 `canopy_sdk.products.ProductClient` sends canopy a product's weekly counts per area and proposes its areas, signed with
 the key your site already has (`ProductClient.from_host(config, "my-product")`), or with a product key when it is not a
-connected site. Counts only, never a person. Steps and the wire: `docs/architecture/connecting-a-product.md` in canopy-web.
+host site. Counts only, never a person. Steps and the wire: `docs/architecture/connecting-a-product.md` in canopy-web.
 
 ## The live probe (optional, recommended)
 

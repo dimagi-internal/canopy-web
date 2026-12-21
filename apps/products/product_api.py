@@ -5,7 +5,7 @@
     OUT  GET  /api/product/v1/areas        its areas as canopy holds them (proposed, confirmed, retired)
          GET  /api/product/v1/area-usage   its numbers as canopy holds them (`?weeks=1..26`)
 
-The caller speaks for ONE product and no person (`product_auth`): a connected site signing with its own key, or a
+The caller speaks for ONE product and no person (`product_auth`): a host site signing with its own key, or a
 product key (`cprk_`, `request.product_key`, set by the bearer middleware, which also confines it to this prefix). It
 can confirm nothing, change nothing confirmed, and read nothing but its own product's areas and numbers. One contract
 for every product: `docs/architecture/products.md` § The product API; how to connect one:

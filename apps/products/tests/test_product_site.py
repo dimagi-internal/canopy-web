@@ -1,4 +1,4 @@
-"""A product that is a connected site reports with the key it already signs with (`product_auth`): real signed requests,
+"""A product that is a host site reports with the key it already signs with (`product_auth`): real signed requests,
 built by the SDK's own client, through the real routes. And the owners' side: add a product, link its site."""
 from __future__ import annotations
 

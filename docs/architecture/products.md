@@ -8,7 +8,7 @@ can show which areas are busy. Code: `apps/products/`. Routes: `apps/products/ap
 
 ## Model
 
-* `Product`: a slug, a name, its owning workspace, its repos, the connected site it reports as (`site`). An owner or
+* `Product`: a slug, a name, its owning workspace, its repos, the host site it reports as (`site`). An owner or
   admin adds one (`create_product`) and changes it (`update_product`). The data migration
   `apps/products/migrations/0002_seed_products.py` seeds `canopy` (repos canopy and canopy-web, workspace `strategy`),
   `connect-labs` and `ace-web` (workspace `connect`), where those workspaces exist.
@@ -78,10 +78,10 @@ A product talks to canopy as itself, never with a person's or an agent's login. 
 the steps for its side are [connecting-a-product.md](connecting-a-product.md). It proves which product it is one of two
 ways (`apps/products/product_auth.py`, whose docstring is the rule):
 
-* **as a connected site** (preferred): each request is signed with the site's own key, the one canopy already checks its
+* **as a host site** (preferred): each request is signed with the site's own key, the one canopy already checks its
   visitor assertions with ([host-sites.md](host-sites.md)), and the site is linked to the product (`Product.site`). canopy
   holds no secret for it. Only a site of the product's own workspace can be linked.
-* **with a product key** (`ProductKey`, prefix `cprk_`), for a product that is not a connected site.
+* **with a product key** (`ProductKey`, prefix `cprk_`), for a product that is not a host site.
 
 Either speaks for one `Product`, which belongs to one workspace, so what it may do follows from that and nothing else.
 
