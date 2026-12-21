@@ -221,6 +221,9 @@ SHARED_PREFIX = pathlib.Path(os.environ.get("CANOPY_SHARED_PREFIX", "/opt/canopy
 #: agent's, as the runner has them), plugins' built node deps, and uv's Pythons. NOT
 #: plugins/data/<plugin>/ itself, where a plugin may keep state of its own.
 PLUGIN_SHARE = (".claude/plugins/cache", ".claude/plugins/data/*/node-deps", ".local/share/uv/python",
+                # A git marketplace's clone (canopy's): Claude Code loads none of a marketplace's
+                # plugins when its folder is missing ("Marketplace … failed to load: cache-miss").
+                ".claude/plugins/marketplaces",
                 # Files: which plugins are installed and on, so the turn's Claude Code loads them.
                 ".claude/settings.json", ".claude/plugins/installed_plugins.json",
                 ".claude/plugins/known_marketplaces.json")
@@ -325,6 +328,67 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
         return []
 
 
+#: Where a turn sees the manifest-only copy of each marketplace that lives outside the shared
+#: folders: in an agent's clone (~/agents/<slug>, every other one hidden from the turn) or in
+#: ~/.claude/plugins/agent-deps. A marketplace's plugins load from the cache; Claude Code only
+#: needs the marketplace's folder to exist with its .claude-plugin/marketplace.json.
+MANIFESTS_REL = ".claude/plugins/marketplace-manifests"
+KNOWN_MARKETPLACES_REL = ".claude/plugins/known_marketplaces.json"
+MAX_MANIFEST = 1 << 20
+_MARKETPLACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
+def _farm_manifests(tmp: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid: int, run,
+                    runner_id: str) -> None:
+    """Give the farm a known_marketplaces.json of its own whose marketplaces the turn can see:
+    a git marketplace in the shared marketplaces folder stays as it is; any other gets a copy of
+    its manifest (read AS THE RUNNER, so root reads nothing the runner could not) under
+    MANIFESTS_REL, and the entry points there. Appends that folder to `rels`. Leaves an entry
+    unchanged when its manifest cannot be read: that marketplace's plugins fail as before."""
+    key = f"f:{KNOWN_MARKETPLACES_REL}"
+    if key not in rels:
+        return
+    known_path = tmp / str(rels.index(key)) / pathlib.PurePath(KNOWN_MARKETPLACES_REL).name
+    try:
+        known = json.loads(known_path.read_text())
+    except (OSError, ValueError):
+        return
+    if not isinstance(known, dict):
+        return
+    shared = home / ".claude" / "plugins" / "marketplaces"
+    gen = tmp / str(len(rels))
+    gen.mkdir(mode=0o755)
+    seen_at = home / MANIFESTS_REL
+    for name, entry in known.items():
+        if not (isinstance(entry, dict) and isinstance(name, str) and _MARKETPLACE.fullmatch(name)):
+            continue
+        loc = entry.get("installLocation")
+        if not isinstance(loc, str) or not os.path.isabs(loc) or _under(loc, shared):
+            continue
+        res = run(["head", "-c", str(MAX_MANIFEST + 1), "--",
+                   os.path.join(loc, ".claude-plugin", "marketplace.json")],
+                  user=uid, group=gid, extra_groups=[], capture_output=True, text=True, timeout=30)
+        if res.returncode != 0 or len(res.stdout) > MAX_MANIFEST:
+            continue
+        try:
+            manifest = json.loads(res.stdout)
+        except ValueError:
+            continue
+        dest = gen / name / ".claude-plugin"
+        dest.mkdir(mode=0o755, parents=True)
+        os.chmod(gen / name, 0o755)
+        (dest / "marketplace.json").write_text(json.dumps(manifest))
+        os.chmod(dest / "marketplace.json", 0o644)
+        entry["installLocation"] = str(seen_at / name)
+        if isinstance(entry.get("source"), dict) and entry["source"].get("source") == "directory":
+            entry["source"]["path"] = str(seen_at / name)
+    # The copied file is a hard link to the runner's own: replace the link, never write through it.
+    known_path.unlink()
+    known_path.write_text(json.dumps(known, indent=2))
+    os.chmod(known_path, 0o644)
+    rels.append(f"g:{MANIFESTS_REL}")
+
+
 #: Farms being made, so two turns starting at once make one.
 _FARMING: set = set()
 _FARMING_LOCK = threading.Lock()
@@ -353,6 +417,8 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
             if res.returncode != 0:
                 _log(f"runner {runner_id}: no plugin farm ({(res.stderr or '').strip()[:200]})")
                 return False
+        rels = list(rels)
+        _farm_manifests(tmp, home, rels, uid, gid, run, runner_id)
         (tmp / ".done").write_text("\n".join(rels) + "\n")
         if (farm / ".done").exists():
             return True
@@ -374,8 +440,8 @@ def _farm_binds(farm: pathlib.Path, home: pathlib.Path) -> list[tuple[str, str]]
     for i, rel in enumerate(rels):
         if rel.startswith("f:"):
             out.append((str(farm / str(i) / pathlib.PurePath(rel[2:]).name), str(home / rel[2:])))
-        else:
-            out.append((str(farm / str(i)), str(home / rel)))
+        else:   # a copied folder, or one the farm made itself ("g:")
+            out.append((str(farm / str(i)), str(home / rel.removeprefix("g:"))))
     return out
 
 
@@ -1195,6 +1261,16 @@ out["sees_other_homes"] = sorted(d for d in os.listdir("/home") if d != os.path.
 cache = os.path.join(home, ".claude", "plugins", "cache")
 out["plugins"] = os.path.isdir(cache) and bool(os.listdir(cache))
 out["writes_plugins"] = can(lambda: write(os.path.join(cache, ".probe")))
+known = {}
+try:
+    known = json.load(open(os.path.join(home, ".claude", "plugins", "known_marketplaces.json")))
+except Exception:
+    pass
+out["marketplaces"] = len(known) if isinstance(known, dict) else 0
+out["marketplaces_missing"] = sorted(
+    n for n, e in (known.items() if isinstance(known, dict) else [])
+    if not os.path.isfile(os.path.join(str((e or {}).get("installLocation") or "/nonexistent"),
+                                       ".claude-plugin", "marketplace.json")))
 git = subprocess.run(["git", "-C", os.path.join(home, "agents", "turn-self-check"), "status", "--porcelain"],
                      capture_output=True, text=True)
 out["git"] = git.returncode == 0
@@ -1330,6 +1406,11 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         check(not got["sees_other_homes"], f"cannot see other homes {got['sees_other_homes'] or ''}".rstrip())
         if (home / ".claude" / "plugins" / "cache").is_dir():
             check(got["plugins"] and not got["writes_plugins"], "sees the runner's plugins, read-only")
+            # Claude Code loads none of a marketplace's plugins when its folder is missing: a turn
+            # with every file in place ran with only its own agent's plugin, and no canopy hooks.
+            missing = got.get("marketplaces_missing") or []
+            check(not missing, f"sees every plugin marketplace ({got.get('marketplaces', 0)}) "
+                               f"{('missing: ' + ', '.join(missing[:5])) if missing else ''}".rstrip())
         if current_shared := (_shared_env().current_gen(SHARED_PREFIX) if _shared_env() else None):
             seen = got["claude"] or "no claude"
             check(bool(got["claude"]), f"has the shared toolchain ({current_shared.name}: {seen})")

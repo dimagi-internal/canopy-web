@@ -65,7 +65,9 @@ unused; the runners' own copies were never removed.
    what it found, and removes it all. **Every line must be PASS.** It checks, among others: the probe runs as
    its own user; sees the runner's paths; writes its home, session and clone; git works there; cannot see
    `/etc/canopy-runner`, the KMS broker, `~/.canopy`, another agent's clone or another home; sees the plugins
-   read-only; has the shared toolchain; cannot reach instance metadata; on a locked runner reaches only its
+   read-only; sees every plugin marketplace (Claude Code loads none of a marketplace's plugins when its
+   folder is missing: a turn once ran with only its own agent's plugin and no canopy hooks); has the shared
+   toolchain; cannot reach instance metadata; on a locked runner reaches only its
    proxy; the runner reads what it wrote; the runner (not root) reads the relay's `host.json` and
    `exit.json`; and a line the runner writes to the turn's `in.sock` reaches the CLI's stdin (an ACP turn).
    Those last two are read AS THE RUNNER on purpose: root reads anything, and a 0600 `host.json` once had
@@ -78,7 +80,8 @@ unused; the runners' own copies were never removed.
 1. Pick a low-stakes agent whose turns you can see (a personal one, or hal). Set
    `RUNNER_TURN_USERS_AGENTS=<slug>`, restart `canopy-runners.service` and the runners.
 2. Give it a turn that reads its repo, runs git, uses a plugin skill and the canopy CLI, and has it print
-   `id -un`: it must be `ct-<runner>-<slug>`, not the runner's user. (The turn's events say `"relayed": true`;
+   `id -un`: it must be `ct-<runner>-<slug>`, not the runner's user. It must also see the `canopy:` skills and
+   canopy-web tools, and a command a canopy rail denies must be refused by the HOOK, not only by the OS. (The turn's events say `"relayed": true`;
    a turn whose turn-user relay never started is cleared and relayed as the runner, and logs
    `its turn user's relay did not start`.) Root's minute job also stops any turn-user attempt the runner no
    longer tracks. While it runs:
