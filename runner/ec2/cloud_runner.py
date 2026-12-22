@@ -2652,6 +2652,7 @@ def _stage_salesforce(slug: str) -> pathlib.Path | None:
         with os.fdopen(fd, "w") as fh:
             fh.write(creds)
         os.replace(tmp, target)
+        _open_staged(slug)
         return home
     except OSError as exc:
         _log(f"warn: could not stage {slug}'s Salesforce credential ({exc})")
@@ -2749,6 +2750,7 @@ def _stage_delegated_google(slug: str, *, now: float | None = None) -> list[str]
                 raise RuntimeError(" ".join((res.stderr or "").split())[-300:] or f"exit {res.returncode}")
         except Exception as exc:  # noqa: BLE001 — the turn runs; it is told by the CLI's refusal
             _log(f"warn: {slug}: could not stage the Google account {account} delegated to it ({exc})")
+    _open_staged(slug)
     return accounts
 
 
@@ -3075,6 +3077,7 @@ def _restage_connections(turn_id: str, *, now: float | None = None) -> None:
             _stage_connection_token(runner_id, turn_id, slug, provider, now=now, refresh=True)
         except Exception as exc:  # noqa: BLE001 — never cost the lease its heartbeat
             _stage_failed_line(slug, provider, turn_id, f"re-stage: {exc}")
+    _open_staged(slug)
 
 
 # ── connections as MCP servers (docs/architecture/vault-connections.md) ──
@@ -16805,9 +16808,19 @@ def turn_user_adoptions(slug: str, cwd, env: dict, *, home: pathlib.Path | None 
     out.append(("transcripts", _encode_project_dir(pathlib.Path(cwd_s))))
     if env.get("GOG_HOME") and os.path.normpath(env["GOG_HOME"]) == os.path.normpath(str(home / ".gog" / slug)):
         out.append(("gog", ""))
-    if os.path.isdir(home / f".{slug}"):
-        out.append(("dot", ""))
+    out.append(("connections", ""))   # there or not: one connected mid-turn is staged into it
+    out += [(kind, "") for kind, rel in (("dot", f".{slug}"), ("delegated", f".canopy/delegated/{slug}"),
+                                         ("coach", f".canopy/coach/{slug}")) if os.path.isdir(home / rel)]
     return out
+
+
+def _open_staged(slug: str) -> None:
+    """Let the agent's running turns read the logins just staged for it (each a 0600 file, whose
+    mode masks what the turn broker granted on the folder)."""
+    for kind in ("delegated", "connections"):
+        folder = pathlib.Path.home() / ".canopy" / kind / slug
+        if _adopted_link(folder):
+            open_to_runner(_tree_of(folder))
 
 
 def _require_worktree_of(path: pathlib.Path, clone: pathlib.Path) -> None:
@@ -17119,10 +17132,11 @@ OPEN_FILES_BUDGET = 10.0
 
 
 def open_to_runner(tree: pathlib.Path, deadline: float | None = None) -> int:
-    """Give the runner back what the folder's ACL already grants it, on this user's own files under
-    `tree`. A file made 0600 (Claude Code's transcripts, a keyring) or a folder made 0700 or 0755
-    has a mode that masks the ACL: the runner could not read the conversation, so its reply never
-    reached canopy-web, nor clean the folder up. Links are not followed. -> how many it changed."""
+    """Give the other user (the runner; for `_open_staged`, the turn user) what the folder's ACL
+    already grants it, on this user's own files under `tree`. A file made 0600 (Claude Code's
+    transcripts, a keyring, a staged login) or a folder made 0700 or 0755 has a mode that masks
+    the ACL: the runner could not read the conversation, so its reply never reached canopy-web,
+    nor clean the folder up. Links are not followed. -> how many it changed."""
     uid, changed = os.getuid(), 0
 
     def fix(path: str) -> None:
