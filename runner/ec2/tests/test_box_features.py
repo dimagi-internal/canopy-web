@@ -32,8 +32,9 @@ class Recorder:
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
-def _apply(cr, tmp_path, server, *, boot=False, idle=True, hands_off=0, signalled=None, stale=False):
-    # `hand_off`, `kill` and `broker_stale` are ALWAYS stubbed: RUNNERS' homes and the broker's
+def _apply(cr, tmp_path, server, *, boot=False, idle=True, hands_off=0, signalled=None, stale=False,
+           shared_stale=False):
+    # `hand_off`, `kill` and the `*_stale` checks are ALWAYS stubbed: RUNNERS' homes and the broker's
     # folder are real paths on a runner box, and the real ones would find, and signal, that
     # box's own supervisor, or read its installed broker.
     run = Recorder()
@@ -41,7 +42,7 @@ def _apply(cr, tmp_path, server, *, boot=False, idle=True, hands_off=0, signalle
                     fetch=lambda: server, idle=lambda u: idle,
                     hand_off=lambda u: hands_off if u["id"] == "dimagi" else 0,
                     kill=lambda pid, sig: (signalled if signalled is not None else []).append((pid, sig)),
-                    broker_stale=lambda: stale)
+                    broker_stale=lambda: stale, shared_stale=lambda: shared_stale)
     return run
 
 
@@ -173,6 +174,9 @@ def test_the_box_wide_pieces_are_installed_when_a_feature_needs_them(cloud_runne
     # New code reached the box by handoff, root's setup still owed: the broker follows it.
     _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}}, stale=True)
     assert seen == [("tb", "1")]
+    seen.clear()
+    _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}}, shared_stale=True)
+    assert seen == [("se", "1")]                                              # and so does the toolchain
     seen.clear()
     _apply(cloud_runner, tmp_path, {}, stale=True)                           # no turn users: left alone
     _apply(cloud_runner, tmp_path, {}, stale=True)

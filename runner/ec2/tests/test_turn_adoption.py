@@ -386,7 +386,8 @@ def _fake_adapter(tmp_path: pathlib.Path, gate: pathlib.Path) -> list[str]:
             msg = json.loads(line)
             m, i = msg.get("method"), msg.get("id")
             if m == "initialize":
-                send({{"jsonrpc": "2.0", "id": i, "result": {{"protocolVersion": 1}}}})
+                send({{"jsonrpc": "2.0", "id": i, "result": {{"protocolVersion": 1,
+                      "_meta": {{"steering": {{"supported": True}}}}}}}})
             elif m == "session/new":
                 send({{"jsonrpc": "2.0", "id": i, "result": {{"sessionId": "s1"}}}})
             elif m == "session/prompt":
@@ -415,11 +416,13 @@ def test_an_acp_turn_survives_its_daemon_and_is_finished_by_the_next(cr, tmp_pat
     monkeypatch.setattr(cr, "_transcript_fault", lambda *a, **k: None)
     monkeypatch.setattr(cr, "_ask_human_for_turn", lambda *a, **k: None)
     monkeypatch.setattr(cr, "TRANSCRIPT_FLUSH_SECONDS", 0.1)
+    monkeypatch.setattr(cr, "_ACP_STEERING", None)  # as a new daemon starts
     emitted: list = []
     gate.write_text("go")
     ok, text, sid = cr._adopt_acp(TURN, cr.RelayProc.attach(attempt), emitted.extend, tmp_path,
                                   {"turn": {"id": TURN}, "started_at": time.time()})
     assert (ok, text, sid) == (True, "hello world", "s1")
+    assert cr._ACP_STEERING is True  # a message can still be sent into the turn it took over
     assert [e["payload"]["text"] for e in emitted if e["kind"] == "assistant"] == ["hello world"]
 
 

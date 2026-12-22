@@ -49,8 +49,14 @@ LIVE_RUNNER_ENV = (
 )
 _BOX_DIR = tempfile.mkdtemp(prefix="no-live-runner-")
 atexit.register(shutil.rmtree, _BOX_DIR, ignore_errors=True)
-for _name in LIVE_RUNNER_ENV:
+for _name in LIVE_RUNNER_ENV + ("RUNNER_TURN_USERS", "RUNNER_TURN_USERS_AGENTS", "RUNNER_SHARED_ENV"):
     os.environ.pop(_name, None)
+# A turn's shell also carries its agent's real credentials, and a failing assertion about an
+# environment prints that environment into the turn's transcript. So no test sees one.
+SECRET_ENV_SUFFIXES = ("TOKEN", "SECRET", "PASSWORD", "_KEY", "_PAT")
+for _name in list(os.environ):
+    if _name.upper().endswith(SECRET_ENV_SUFFIXES) or _name.startswith("GIT_CONFIG_"):
+        os.environ.pop(_name)
 os.environ["RUNNER_HOME"] = os.path.join(_BOX_DIR, "runner-home")
 os.environ["STATE_FILE"] = os.path.join(_BOX_DIR, "home", ".canopy-cloud-runner.json")
 CANOPY_STANDIN = os.path.join(_STANDIN_DIR, "canopy")
