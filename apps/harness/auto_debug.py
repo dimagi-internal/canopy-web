@@ -539,6 +539,7 @@ def _trigger(inv: FailureInvestigation, turn: Turn, debugger, now, *, alert=None
         prompt=render_prompt(inv, turn, riders, alert=alert),
         origin_ref={
             "auto_debug": inv.pk,
+            "session_title": session_title(inv, turn),
             "carries": [r.pk for r in riders],
             "failed_turn": str(turn.pk),
             "alert": alert.pk if alert is not None else None,
@@ -866,6 +867,26 @@ def sync_alert(inv, *, by=None, payload: dict | None = None, close: bool = True)
 def _resolution_payload(inv, *, deploy: str, merged=None) -> dict:
     return {"cause": (inv.resolution_note or "")[:2000], "pr": inv.fix_pr,
             "merged": merged, "fix_commit": inv.fix_commit, "deploy": deploy}
+
+
+#: What a session title says happened, by how the failure's note reads. First match wins.
+_TITLE_REASONS = (
+    (re.compile(r"turn ended: cancelled"), "cut off"),
+    (re.compile(r"stopped in the middle of its work"), "stopped mid-work"),
+    (re.compile(r"Couldn't confirm your message was delivered"), "may have missed a message"),
+    (re.compile(r"failed on the agent's credentials"), "was refused a login"),
+)
+
+
+def session_title(inv: FailureInvestigation, turn: Turn) -> str:
+    """The debug session's name: "Investigate #<id>: Ada run cut off". It never quotes
+    the note: that can be a private chat's words, and a title is read by more people
+    than the investigation is."""
+    note = inv.sample_note or ""
+    reason = next((said for pattern, said in _TITLE_REASONS if pattern.search(note)), "")
+    agent = turn.acting_agent
+    who = f"{agent.name} run" if agent else "run"
+    return f"Investigate #{inv.pk}: {who} {reason or 'failed'}"
 
 
 def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=None) -> str:
