@@ -405,11 +405,12 @@ def readable_title(text: str) -> str:
 
 
 def turn_session_title(turn, proposed: str = "") -> str:
-    """What a session started by `turn` is called: the email's subject, else its
+    """What a session started by `turn` is called: the title canopy gave the turn
+    (`auto_debug.session_title`), else the email's subject, else its
     schedule's name, else a readable form of what the runner proposed (or of the
     prompt), else "<Agent> turn". Never a bare command."""
     ref = turn.origin_ref or {}
-    for key in ("subject", "schedule_name"):
+    for key in ("session_title", "subject", "schedule_name"):
         value = ref.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()[:200]

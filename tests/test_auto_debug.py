@@ -18,7 +18,7 @@ from apps.agents.models import Agent
 from apps.attention.models import Alert, AlertEvent
 from apps.canopy_sessions.models import Session
 from apps.events.models import Event
-from apps.harness import auto_debug, claim, services
+from apps.harness import auto_debug, claim, services, session_sync
 from apps.harness import initiator as who
 from apps.harness.models import FailureInvestigation, Runner, RunnerDrill, Turn, TurnEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -111,6 +111,18 @@ def test_a_failed_turn_triggers_the_debugger_with_a_self_contained_prompt(ada, w
     assert alert.status == Alert.OPEN and alert.handler_agent_id == ada.pk and alert.handler_user_id is None
     assert debug.origin_ref["alert"] == alert.pk and f"It is alert {alert.pk}, assigned to you" in body
     assert not alert.events.filter(kind=AlertEvent.NOTIFIED).exists()
+
+
+@pytest.mark.parametrize("note, said", [
+    ("Secret plans.\n\nturn ended: cancelled (the adapter's own: canopy sent no cancel)", "ACE run cut off"),
+    (NOT_RECEIVED.format(task="c-1"), "ACE run may have missed a message"),
+    ("Secret plans went wrong", "ACE run failed"),
+])
+def test_the_debug_session_is_named_for_the_investigation_without_quoting_the_note(ada, ws, runner, note, said):
+    ace = Agent.objects.create(slug="ace", name="ACE", workspace=ws)
+    _fail(ace, runner, note)
+    inv, debug = FailureInvestigation.objects.get(), _debug_turns().get()
+    assert session_sync.turn_session_title(debug, debug.prompt) == f"Investigate #{inv.pk}: {said}"
 
 
 def test_the_same_failure_on_other_agents_and_sessions_only_counts(ada, ws, runner):
