@@ -4,10 +4,10 @@ import { Button, StatusBadge } from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 
 import {
-  askFix, getFixPlan, listBrainOutputs, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
+  askFix, getFixPlan, listBrainOutputs, OUTPUTS_READ, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
 } from '@/api/brain'
 import { relativeAge } from '@/lib/relativeAge'
-import { scopedPath } from '@/lib/scopedLinks'
+import { sessionHref } from './brain/parts'
 import { LineageStrip, Sightings } from './BrainFindingViz'
 
 // The Findings tab of the brain page: what learning found, as a list to scan and a finding to act on. Each finding is
@@ -16,8 +16,6 @@ import { LineageStrip, Sightings } from './BrainFindingViz'
 // to fix it (`brain.fixes`, the button saying exactly what that starts and the brief it sends), or say it is already
 // fixed or not worth fixing. Everything else a run wrote is behind "More about this finding". The filters are
 // dropdowns over status, severity and where the fix belongs, plus a text search.
-
-const sessionHref = (workspace: string, id: string) => scopedPath(workspace, `/sessions/${id}`)
 
 /** "over_claim" → "Over claim": a key or enum value in plain words. */
 export function plain(key: string): string {
@@ -168,6 +166,8 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
           </div>
           <p className="text-xs text-muted-foreground" role="status">
             {shown.length} of {all.length} shown, most severe first, then the most recently seen.
+            {(rows?.length ?? 0) >= OUTPUTS_READ && ` Only the newest ${OUTPUTS_READ} are read; older ones are not in this list.`}
+            {asked > 0 && !rows?.some((o) => o.id === asked) && ' The finding this link names is not in it.'}
           </p>
           {live.length === 0 && faded.length === 0 ? (
             <p className="text-xs text-muted-foreground">None match these filters.</p>

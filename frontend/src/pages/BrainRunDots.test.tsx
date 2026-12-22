@@ -23,4 +23,12 @@ describe('RunDots', () => {
     render(<RunDots runs={[{ run: 1, health: 'ok', served: 2, unreceived: 0, problems: [], created_at: at }]} />)
     expect(screen.getByText('clean')).toBeTruthy()
   })
+
+  it('counts a run that failed, and not one still running', () => {
+    render(<RunDots runs={[
+      { run: 3, health: 'running', served: 0, unreceived: 0, problems: [], created_at: at },
+      { run: 2, health: 'failed', served: 0, unreceived: 0, problems: [], created_at: at },
+    ]} />)
+    expect(screen.getByText('1 of 2 not clean')).toBeTruthy()
+  })
 })

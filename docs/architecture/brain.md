@@ -400,7 +400,7 @@ hand-checked list; the plumbing is tested with a rule standing in for the model.
 (by the same rule as every session read): ids, titles and how each tie was made, never a word of a transcript. It is what a
 project history reads instead of re-deriving the selection.
 
-## The brain page (`/w/<ws>/brain`; `frontend/src/pages/BrainPage.tsx`, `apps/brain/state.py`, `api_state.py`)
+## The brain page (`/w/<ws>/brain`; `frontend/src/pages/BrainPage.tsx`, its setup tab in `pages/brain/`, `apps/brain/state.py`, `api_state.py`)
 
 A workspace's view of the brain, among the health dashboard's views and linked from Settings → Learning (the flat
 `/brain` redirects to the active workspace's). Every read is pinned (`/api/w/<ws>/brain/…`) and covers `<ws>` and the

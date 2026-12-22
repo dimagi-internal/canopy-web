@@ -28,18 +28,17 @@ export function ProductConnection({ product, workspace }: { product: string; wor
 }
 
 function Connection({ product, workspace }: { product: string; workspace: string }): JSX.Element {
-  const [nonce, setNonce] = useState(0)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [made, setMade] = useState('')
-  const { data, error } = useLoad(
-    () => Promise.all([getProductConnection(product), listProductKeys(product)]), [product, nonce])
+  const { data, error, reload } = useLoad(
+    () => Promise.all([getProductConnection(product), listProductKeys(product)]), [product])
   const act = async (run: () => Promise<void>) => {
     setBusy(true); setErr('')
-    try { await run(); setNonce((n) => n + 1) } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+    try { await run(); reload() } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
-  if (error) return <p className="text-[12px] text-destructive">{error.message}</p>
-  if (!data) return <p className="text-[12px] text-muted-foreground">Loading…</p>
+  const failed = error && <p className="text-[12px] text-destructive">{error.message}</p>
+  if (!data) return failed || <p className="text-[12px] text-muted-foreground">Loading…</p>
   const [c, keys] = data
   const live = keys.filter((k) => !k.revoked_at)
   return (
@@ -85,6 +84,7 @@ function Connection({ product, workspace }: { product: string; workspace: string
           ))}
         </ul>
       </div>
+      {failed}
       {err && <p role="alert" className="text-destructive">{err}</p>}
     </div>
   )

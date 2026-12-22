@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { enabled } from '@/testing/interact'
 import { renderWithRouter } from '@/testing/render'
 
@@ -30,7 +30,7 @@ vi.mock('@/api/brain', () => ({
   getBrainScorecard, getFixPlan, askFix, getBrainReview, getBrainAudits, labelBrainAudit,
   getBrainState, getBrainLinks, getBrainRuns, listBrainOutputs, runTargetNow, addTarget, removeTarget, setLearningReads,
   listLearningGroups, createLearningGroup, deleteLearningGroup,
-  configureLearner, acknowledgeFlag, setOutputStatus, setTargetBudget, whyNotRead,
+  configureLearner, acknowledgeFlag, setOutputStatus, setTargetBudget, whyNotRead, OUTPUTS_READ: 300,
 }))
 
 const { BrainPage } = await import('./BrainPage')
@@ -531,5 +531,40 @@ describe('BrainPage', () => {
     await waitFor(() => expect(configureLearner).toHaveBeenCalledWith('dimagi', 'system-learning', {
       operators: ['ada', 'trellis'], entry: '/canopy:brain-learn',
     }))
+  })
+
+  it('keeps the runs a person loaded when an open run is polled, and reads the setup again when it ends', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let state = 'open'
+      setup(true)
+      getBrainRuns.mockImplementation(async (_ws: string, before: number) => before
+        ? { runs: [{ ...RUN, id: 1, learner: 'older-run' }], next_before: 1, done: true }
+        : { runs: [{ ...RUN, id: 3, state }], next_before: 3, done: false })
+      fireEvent.click(await screen.findByRole('button', { name: /Load more runs/ }))
+      expect(await screen.findByText(/older-run/)).toBeTruthy()
+      const [states, cards] = [getBrainState.mock.calls.length, getBrainScorecard.mock.calls.length]
+      state = 'done'
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+      expect(screen.getByText(/older-run/)).toBeTruthy()
+      await waitFor(() => expect(getBrainState.mock.calls.length).toBeGreaterThan(states))
+      expect(getBrainScorecard.mock.calls.length).toBeGreaterThan(cards)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the setup on screen when reading it again fails', async () => {
+    setup(true)
+    const button = (await screen.findAllByRole('button', { name: 'Run now' }))[0]
+    getBrainState.mockRejectedValue(new Error('canopy is restarting'))
+    fireEvent.click(button)
+    expect(await screen.findByText('canopy is restarting')).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Targets' })).toBeTruthy()
+  })
+
+  it('says so when a link names a finding that is not in the list', async () => {
+    setup(false, '/w/dimagi/brain?tab=findings&finding=999')
+    expect(await screen.findByText(/The finding this link names is not in it/)).toBeTruthy()
   })
 })
