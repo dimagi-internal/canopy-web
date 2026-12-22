@@ -193,6 +193,17 @@ from .runner_protocol import (  # noqa: F401
     SessionMenuOut,
     SessionSubagentsIn,
 )
+from .machines import (  # noqa: F401
+    MachineAgentOut,
+    MachineDetailOut,
+    MachineFleetOut,
+    MachineOut,
+    MachinePointOut,
+    MachineRunnerOut,
+    MachineSamplesIn,
+    MachineSamplesOut,
+    MachineTurnOut,
+)
 from .runners import (  # noqa: F401
     BoxEgressIn,
     BoxEgressOut,

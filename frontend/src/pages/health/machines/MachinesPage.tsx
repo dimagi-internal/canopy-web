@@ -1,0 +1,175 @@
+import { useMemo, useState, type JSX } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { Segmented, StatusBadge } from 'canopy-ui/ui'
+
+import { listMachines, type MachineFleetOut, type MachineOut } from '@/api/machines'
+import { Td, Th, Tr } from '@/components/DataTable'
+import { TimeChart, type ChartSeries } from '@/components/timeChart/TimeChart'
+import { createChartSync, type TimeSelection } from '@/components/timeChart/timeRangeSelection'
+import { usePolled } from '@/hooks/usePolled'
+import { relativeAge } from '@/lib/relativeAge'
+import { scopedPath } from '@/lib/scopedLinks'
+import { HealthViews } from '../HealthViews'
+import { MachineRangeBar, useMachineRange } from './MachineRangeBar'
+import { chartPoints, machineState, most, percent, recorded, size } from './machineWords'
+
+// THE CLOUD MACHINES: each one now, and over time, on the same axes so they compare.
+// Drawn from the minute samples every cloud runner sends (`GET /api/harness/machines/`).
+// People's own computers are not measured.
+
+export function MachinesPage(): JSX.Element {
+  const { workspace = '' } = useParams()
+  const { range, key, zoom, search } = useMachineRange()
+  const { data, error } = usePolled(() => listMachines(workspace, range),
+    { ms: range.until ? null : 60_000, deps: [workspace, key] })
+  return (
+    <div>
+      <HealthViews title="Machines" />
+      <MachineRangeBar />
+      {data ? <Fleet fleet={data} workspace={workspace} search={search} onZoom={zoom} />
+        : error ? <p className="text-[13px] text-destructive">{error.message}</p>
+          : <p className="text-[13px] text-muted-foreground">Loading…</p>}
+    </div>
+  )
+}
+
+type Metric = 'memory' | 'cpu' | 'turns' | 'disk'
+const METRICS: { value: Metric; label: string }[] = [
+  { value: 'memory', label: 'Memory' }, { value: 'cpu', label: 'Processor' },
+  { value: 'turns', label: 'Turns' }, { value: 'disk', label: 'Disk' },
+]
+const LINES: Record<Metric, { series: ChartSeries[]; format: (n: number) => string; stacked?: boolean }> = {
+  memory: {
+    stacked: true, format: size,
+    series: [{ key: 'other_mb', label: 'everything else', stroke: 'stroke-muted-foreground', fill: 'fill-muted-foreground' },
+      { key: 'turns_mb', label: 'turns', stroke: 'stroke-info', fill: 'fill-info' }],
+  },
+  cpu: { format: percent, series: [{ key: 'cpu_pct', label: 'busy', stroke: 'stroke-info', fill: 'fill-info' }] },
+  turns: { format: (n) => String(Math.round(n * 10) / 10), series: [{ key: 'turns', label: 'at once', stroke: 'stroke-info', fill: 'fill-info' }] },
+  disk: { format: size, series: [{ key: 'disk_used_mb', label: 'used', stroke: 'stroke-info', fill: 'fill-info' }] },
+}
+
+/** One scale for every machine, so a taller line is a busier machine. */
+function axisTop(metric: Metric, machines: readonly MachineOut[]): number {
+  if (metric === 'cpu') return 100
+  const points = machines.flatMap((m) => m.points)
+  if (metric === 'memory') return most(points.map((p) => p.mem_total_mb))
+  if (metric === 'disk') return most(points.map((p) => p.disk_total_mb))
+  return most(points.map((p) => p.turn_cap ?? p.turns))
+}
+
+function Fleet({ fleet, workspace, search, onZoom }: {
+  fleet: MachineFleetOut
+  workspace: string
+  search: string
+  onZoom: (s: TimeSelection) => void
+}): JSX.Element {
+  const [metric, setMetric] = useState<Metric>('memory')
+  const [sync] = useState(createChartSync)
+  const machines = fleet.machines
+  const drawn = useMemo(() => machines.filter((m) => m.points.length)
+    .map((m) => ({ m, points: chartPoints(m.points) })), [machines])
+  if (!machines.length) return <p className="text-[13px] text-muted-foreground">No cloud machine serves this workspace.</p>
+  const to = (m: MachineOut) => `${scopedPath(workspace, `/machines/${m.key}`)}${search}`
+  const start = Date.parse(fleet.since), end = Date.parse(fleet.until)
+  return (
+    <div className="space-y-6">
+      <section aria-label="Now" className="overflow-x-auto">
+        <table className="w-full min-w-[860px] text-[12px]" data-testid="machines">
+          <thead><Tr head="plain">
+            <Th density="cozy-gap">Machine</Th><Th density="cozy-gap">Now</Th>
+            <Th density="cozy-gap" align="right">Memory used</Th><Th density="cozy-gap" align="right">Least free</Th>
+            <Th density="cozy-gap" align="right">Processor</Th><Th density="cozy-gap" align="right">Turns now</Th>
+            <Th density="cozy-gap" align="right">Disk free</Th><Th density="cozy-gap" align="right">Turns in range</Th>
+            <Th density="cozy-gap" align="right">Killed, out of memory</Th><Th density="cozy">Recorded</Th>
+          </Tr></thead>
+          <tbody>
+            {machines.map((m) => {
+              const state = machineState(m)
+              return (
+                <Tr key={m.key} rule="bottom-last">
+                  <Td density="cozy-gap" nowrap>
+                    <Link to={to(m)} className="font-medium text-primary hover:underline">{m.name}</Link>
+                    <span className="block text-[11px] text-muted-foreground">
+                      {m.runners.map((r) => r.workspace).filter((w, i, all) => w && all.indexOf(w) === i).join(', ')}
+                      {m.cpus ? ` · ${m.cpus} cores` : ''}
+                    </span>
+                  </Td>
+                  <Td density="cozy-gap"><StatusBadge tone={state.tone} dot>{state.text}</StatusBadge></Td>
+                  <Td density="cozy-gap" align="right" numeric nowrap>{m.now ? `${size(m.now.mem_used_mb)} of ${size(m.now.mem_total_mb)}` : '—'}</Td>
+                  <Td density="cozy-gap" align="right" numeric nowrap>{size(m.lowest_available_mb)}</Td>
+                  <Td density="cozy-gap" align="right" numeric>{percent(m.now?.cpu_pct)}</Td>
+                  <Td density="cozy-gap" align="right" numeric nowrap>{m.now ? `${m.now.turns} of ${m.now.turn_cap ?? '—'}` : '—'}</Td>
+                  <Td density="cozy-gap" align="right" numeric nowrap>{size(m.now?.disk_free_mb)}</Td>
+                  <Td density="cozy-gap" align="right" numeric>{m.turns}</Td>
+                  <Td density="cozy-gap" align="right" numeric>{m.first_sample_at ? m.oom_kills : '—'}</Td>
+                  <Td density="cozy" tone="secondary" nowrap>{recorded(m)}</Td>
+                </Tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </section>
+
+      <section aria-label="Over time">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[13px] font-semibold text-foreground">Over time</h2>
+          <Segmented label="What to draw" value={metric} options={METRICS} onChange={setMetric} />
+        </div>
+        {!drawn.length && <p className="text-[12px] text-muted-foreground">No machine has recorded anything in this range.</p>}
+        <div className="grid gap-x-6 gap-y-4 lg:grid-cols-2">
+          {drawn.map(({ m, points }) => (
+            <TimeChart key={m.key} title={m.name} points={points} startMs={start} endMs={end} stepMs={fleet.step_seconds * 1000}
+                       max={axisTop(metric, machines)} sync={sync} onSelect={onZoom} height={110}
+                       marks={m.points.filter((p) => p.oom_kills).map((p) => ({ t: Date.parse(p.at), label: 'killed' }))}
+                       {...LINES[metric]} />
+          ))}
+        </div>
+      </section>
+
+      <Agents fleet={fleet} />
+      <p className="text-[12px] text-muted-foreground">
+        Each cloud machine records itself once a minute; a shaded stretch is time nothing was recorded.
+        History is kept {fleet.keep_days} days. {firstWords(machines)}
+      </p>
+    </div>
+  )
+}
+
+function firstWords(machines: readonly MachineOut[]): string {
+  const first = machines.map((m) => m.first_sample_at).filter((a): a is string => !!a).sort()[0]
+  return first ? `The oldest sample here is from ${relativeAge(first, new Date(), { words: true })}.` : ''
+}
+
+/** What each agent's turns really hold, which is what a limit per turn should be set from. */
+function Agents({ fleet }: { fleet: MachineFleetOut }): JSX.Element {
+  return (
+    <section aria-label="Memory by agent" className="overflow-x-auto">
+      <h2 className="text-[13px] font-semibold text-foreground">Memory a turn takes, by agent</h2>
+      <p className="mb-2 text-[12px] text-muted-foreground">
+        Each turn’s highest moment, counting everything it started. “Measured” is how many of the turns reported it.
+      </p>
+      {fleet.agents.length === 0 ? <p className="text-[12px] text-muted-foreground">No turns ran in this range.</p> : (
+        <table className="w-full max-w-3xl text-[12px]" data-testid="machine-agents">
+          <thead><Tr head="plain">
+            <Th density="compact-gap">Agent</Th><Th density="compact-gap" align="right">Turns</Th>
+            <Th density="compact-gap" align="right">Measured</Th><Th density="compact-gap" align="right">Half stay under</Th>
+            <Th density="compact-gap" align="right">9 in 10 stay under</Th><Th density="compact" align="right">Largest</Th>
+          </Tr></thead>
+          <tbody>
+            {fleet.agents.map((a) => (
+              <Tr key={a.agent} rule="bottom-last">
+                <Td density="compact-gap">{a.agent || 'No agent'}</Td>
+                <Td density="compact-gap" align="right" numeric>{a.turns}</Td>
+                <Td density="compact-gap" align="right" numeric>{a.measured}</Td>
+                <Td density="compact-gap" align="right" numeric>{size(a.median_peak_mb)}</Td>
+                <Td density="compact-gap" align="right" numeric>{size(a.p90_peak_mb)}</Td>
+                <Td density="compact" align="right" numeric>{size(a.max_peak_mb)}</Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  )
+}

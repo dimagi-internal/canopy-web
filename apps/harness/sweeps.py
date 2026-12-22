@@ -183,6 +183,9 @@ def nudge_stale_handoffs() -> None:
 def register() -> None:
     from apps.common import ticks
 
+    from . import machine_samples  # noqa: PLC0415 — cycle: machine_samples -> turn_queries -> services
+
+    ticks.register("harness.prune_machine_samples", machine_samples.prune, 3600)
     ticks.register("harness.queue_sweeps", queue_sweeps, queue_sweeps_every_s)
     ticks.register("harness.wake_due_runners", wake_due_runners, queue_sweeps_every_s)
     ticks.register("harness.note_waiting_turns", note_waiting_turns, 60)

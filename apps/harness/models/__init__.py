@@ -35,6 +35,7 @@ from .fleet import (  # noqa: F401
     RunnerInvitation,
     RunnerPairing,
 )
+from .machine_sample import MachineSample  # noqa: F401
 from .runner import (  # noqa: F401
     HEARTBEAT_ONLINE_WINDOW,
     SERVES,

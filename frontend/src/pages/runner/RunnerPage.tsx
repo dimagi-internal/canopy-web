@@ -116,6 +116,9 @@ export function RunnerPage(): JSX.Element {
       subtitle={`A runner on ${runner.machine ? `the machine ${runner.machine}` : runner.kind === 'cloud' ? 'a cloud machine' : 'a computer'}, owned by ${runner.owner_email ?? 'no one'}, in ${runner.workspace ?? 'no workspace'}.`}
       actions={<>
         <RunnerRefreshButton runner={runner} onChanged={setRunner} />
+        {runner.kind === 'cloud' && (
+          <Link to={scopedPath(workspace, `/machines/${runner.instance_id || runner.id}`)} className="text-primary hover:underline">Its machine over time →</Link>
+        )}
         <Link to={`/supervisor?tab=runners`} className="text-primary hover:underline">Live status →</Link>
         <Link to={scopedPath(workspace, `/settings/topology?runner=${runner.id}`)} className="text-primary hover:underline">
           On the fleet map →

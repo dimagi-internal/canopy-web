@@ -166,6 +166,7 @@ EXCLUDED: dict[str, str] = {
     "runner_heartbeat": _RUNNER,
     "claim_turn": _RUNNER,
     "claim_rider": _RUNNER,
+    "post_machine_samples": _RUNNER,
     "resolve_session": _RUNNER,
     "record_session": _RUNNER,
     "report_sessions": _RUNNER,

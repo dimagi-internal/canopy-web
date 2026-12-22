@@ -156,3 +156,18 @@ def runner_or_404(
     if runner is None:
         raise HttpError(404, "runner not found")
     return runner
+
+
+def machine_runners(request: HttpRequest):
+    """The CLOUD runners whose machines this caller may look at: those of the workspaces a
+    list on this request spans (`request_workspace_slugs`, so a pin covers the workspaces
+    below it), living there or serving there. A retired one of these workspaces is included,
+    so a machine that is gone keeps its history. Nothing to a host site."""
+    from apps.embedding import delegation  # noqa: PLC0415 — as api_runners_fleet: embedding imports harness
+
+    if delegation.offered_for(request) is not None:
+        return Runner.objects.none()
+    slugs = wsvc.request_workspace_slugs(request)
+    return (Runner.objects.filter(kind=Runner.CLOUD)
+            .filter(Q(workspace_id__in=slugs) | _runners_serving_q(slugs))
+            .select_related("fleet", "fleet_tree", "workspace"))

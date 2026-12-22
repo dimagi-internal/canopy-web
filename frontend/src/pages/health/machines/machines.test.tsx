@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { MachineDetailOut, MachineOut, MachineTurnOut } from '@/api/machines'
+import { MachinePage } from './MachinePage'
+import { MachinesPage } from './MachinesPage'
+import { chartPoints, lanes, machineState, rangeOf, recorded, size } from './machineWords'
+
+const api = vi.hoisted(() => ({ listMachines: vi.fn(), getMachine: vi.fn() }))
+vi.mock('@/api/machines', () => api)
+afterEach(() => cleanup())
+
+const T0 = Date.parse('2026-12-22T10:00:00Z')
+const iso = (min: number) => new Date(T0 + min * 60_000).toISOString()
+const point = (min: number, extra = {}) => ({
+  at: iso(min), mem_total_mb: 15360, mem_used_mb: 6144, mem_available_min_mb: 9000, turns_mb: 2048, swap_used_mb: 0,
+  cpu_pct: 40, cpu_wait_pct: 2, memory_wait_pct: 0, io_wait_pct: 1, disk_free_mb: 50000, disk_total_mb: 97000,
+  oom_kills: 0, turns: 2, turn_cap: 10, blocked_minutes: 0, ...extra,
+})
+const machine = (extra: Partial<MachineOut> = {}): MachineOut => ({
+  key: 'i-1', name: 'fleet · machine 07fce6', cpus: 4, not_claiming: [], turns: 2, oom_kills: 0, lowest_available_mb: 9000,
+  recorded_minutes: 59, expected_minutes: 60, first_sample_at: iso(0), now: point(59), points: [point(0), point(1)],
+  runners: [{ id: 'r1', name: 'box', workspace: 'dimagi', status: 'online', paused: false, last_heartbeat_at: iso(59), claim: 'claiming' }],
+  ...extra,
+})
+const turn = (id: string, extra: Partial<MachineTurnOut> = {}): MachineTurnOut => ({
+  id, agent: 'ada', runner_id: 'r1', status: 'done', origin: 'manual', started_at: iso(0), finished_at: iso(20),
+  session_id: 's1', session_workspace: 'dimagi', title: 'The weekly review', content_hidden: false,
+  memory_use: { peak_mb: 1800, average_mb: 1200, processes_at_peak: 35, top: [{ name: 'node', mb: 764 }] },
+  memory: [[T0 / 1000, 900], [T0 / 1000 + 60, 1700]], ...extra,
+})
+
+const show = (path: string) => render(
+  <MemoryRouter initialEntries={[path]}><Routes>
+    <Route path="/w/:workspace/machines" element={<MachinesPage />} />
+    <Route path="/w/:workspace/machines/:key" element={<MachinePage />} />
+  </Routes></MemoryRouter>)
+
+describe('the words', () => {
+  it('says what a machine is doing', () => {
+    const state = (status: string, extra = {}) => machineState(machine({ runners: [{ ...machine().runners[0], status }], ...extra })).text
+    expect(state('online')).toBe('taking work')
+    expect(state('online', { not_claiming: ['memory'] })).toBe('full: low on memory')
+    expect(state('stale', { not_claiming: ['memory'] })).toBe('not answering')
+    expect(state('retired')).toBe('gone')
+  })
+  it('says how complete the record is, and never rounds a hole away', () => {
+    expect(recorded(machine({ recorded_minutes: 1439, expected_minutes: 1440 }))).toBe('99% of 24 h')
+    expect(recorded(machine({ first_sample_at: null }))).toBe('nothing yet')
+  })
+  it('keeps a range out of bounds from the address out', () => {
+    expect(rangeOf(new URLSearchParams('hours=9999&until=x'))).toEqual({ hours: 24, until: null })
+  })
+  it('counts what no turn holds, and leaves an unread fact unread', () => {
+    const [a, b] = chartPoints([point(0), point(1, { mem_used_mb: null, disk_free_mb: null })])
+    expect(a.v.other_mb).toBe(4096)
+    expect(b.v.other_mb).toBeNull()
+    expect(b.v.disk_used_mb).toBeNull()
+    expect([size(900), size(1536), size(null)]).toEqual(['900 MB', '1.5 GB', '—'])
+  })
+  it('puts turns that overlap on rows of their own', () => {
+    const rows = lanes([{ from: 5, to: 9 }, { from: 0, to: 4 }, { from: 3, to: 6 }])
+    expect(rows.map((r) => r.length)).toEqual([2, 1])
+  })
+})
+
+describe('the pages', () => {
+  it('lists each machine, draws the ones with a history, and links on with the range', async () => {
+    api.listMachines.mockResolvedValue({
+      since: iso(0), until: iso(60), step_seconds: 60, keep_days: 30,
+      machines: [machine(), machine({ key: 'i-2', name: 'quiet', points: [], now: null, first_sample_at: null })],
+      agents: [{ agent: 'ada', turns: 3, measured: 2, median_peak_mb: 1500, p90_peak_mb: 1800, max_peak_mb: 1800 }],
+    })
+    show('/w/dimagi/machines?hours=6')
+    const link = await screen.findByRole('link', { name: 'fleet · machine 07fce6' })
+    expect(link.getAttribute('href')).toBe('/w/dimagi/machines/i-1?hours=6')
+    expect(api.listMachines).toHaveBeenCalledWith('dimagi', { hours: 6, until: null })
+    expect(screen.getAllByRole('img')).toHaveLength(1)
+    expect(screen.getByText('nothing yet')).toBeTruthy()
+    expect(screen.getByTestId('machine-agents').textContent).toContain('1.8 GB')
+  })
+
+  it('opens a turn to what it held and the session it was, and names no private one', async () => {
+    const d: MachineDetailOut = {
+      since: iso(0), until: iso(60), step_seconds: 60, machine: machine(), turns_cut: false,
+      turns: [turn('t1'), turn('t2', { session_id: null, title: '', content_hidden: true, memory_use: {}, memory: [] })],
+      outside_turns: [{ name: 'python3', mb: 300 }],
+    }
+    api.getMachine.mockResolvedValue(d)
+    show('/w/dimagi/machines/i-1')
+    fireEvent.click(await screen.findByRole('button', { name: 'ada, 1.8 GB: The weekly review' }))
+    const facts = screen.getByTestId('turn-facts')
+    expect(facts.textContent).toContain('node 764 MB')
+    expect(facts.querySelector('a')!.getAttribute('href')).toBe('/w/dimagi/sessions/s1')
+    fireEvent.click(screen.getByRole('button', { name: 'ada, not measured' }))
+    expect(screen.getByTestId('turn-facts').textContent).toContain('Private')
+    expect(screen.getByText('python3 300 MB')).toBeTruthy()
+  })
+})

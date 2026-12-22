@@ -177,4 +177,5 @@ from . import api_runners_fleet  # noqa: E402,F401
 from . import api_runners_lifecycle  # noqa: E402,F401
 from . import api_runners_holds  # noqa: E402,F401
 from . import api_runners_protocol  # noqa: E402,F401
+from . import api_machines  # noqa: E402,F401
 # isort: on
