@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MachineDetailOut, MachineOut, MachineTurnOut } from '@/api/machines'
 import { MachinePage } from './MachinePage'
 import { MachinesPage } from './MachinesPage'
-import { chartPoints, lanes, machineState, rangeOf, recorded, size } from './machineWords'
+import { chartPoints, lanes, machineState, memoryTop, rangeOf, recorded, size } from './machineWords'
 
 const api = vi.hoisted(() => ({ listMachines: vi.fn(), getMachine: vi.fn() }))
 vi.mock('@/api/machines', () => api)
@@ -53,10 +53,11 @@ describe('the words', () => {
   it('keeps a range out of bounds from the address out', () => {
     expect(rangeOf(new URLSearchParams('hours=9999&until=x'))).toEqual({ hours: 24, until: null })
   })
-  it('counts what no turn holds, and leaves an unread fact unread', () => {
-    const [a, b] = chartPoints([point(0), point(1, { mem_used_mb: null, disk_free_mb: null })])
-    expect(a.v.other_mb).toBe(4096)
-    expect(b.v.other_mb).toBeNull()
+  it('draws swap beside what is in use, and leaves an unread fact unread', () => {
+    const [a, b] = chartPoints([point(0), point(1, { mem_used_mb: null, turns_mb: 20000, swap_used_mb: 9000, disk_free_mb: null })])
+    expect([a.v.mem_used_mb, a.v.swap_used_mb, b.v.mem_used_mb, b.v.swap_used_mb]).toEqual([6144, 0, null, 9000])
+    expect(memoryTop([point(0)])).toBe(15360)
+    expect(memoryTop([point(0, { turns_mb: 20000 })])).toBe(20000)
     expect(b.v.disk_used_mb).toBeNull()
     expect([size(900), size(1536), size(null)]).toEqual(['900 MB', '1.5 GB', '—'])
   })

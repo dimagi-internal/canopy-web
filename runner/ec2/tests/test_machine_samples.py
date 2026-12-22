@@ -80,3 +80,33 @@ def test_what_canopy_web_did_not_take_is_sent_again(box, monkeypatch, status, le
     box._send_machine_samples("r1")
     assert sent == [("/runners/r1/machine-samples", {"samples": [{"at": 1}, {"at": 2}]})]
     assert len(box._MACHINE_SAMPLES) == left
+
+
+def test_every_clock_minute_gets_one_sample_however_long_a_look_takes(box, monkeypatch):
+    clock = {"now": 6_000_057.0}
+    taken = []
+
+    class Sampler:
+        def look(self):
+            clock["now"] += 0.7   # reading a busy box is not free
+
+        def sample(self):
+            taken.append(int(clock["now"] // 60))
+            return {"at": clock["now"]}
+
+    def sleep(seconds):
+        clock["now"] += seconds
+        box._stop = clock["now"] > 6_000_057 + 3 * 3600
+
+    monkeypatch.setattr(box, "_stop", False)
+    monkeypatch.setattr(box, "_MachineSampler", Sampler)
+    monkeypatch.setattr(box, "_send_machine_samples", lambda runner_id: None)
+    monkeypatch.setattr(box.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(box.time, "sleep", sleep)
+    box._watch_machine("r1")
+    assert len(taken) >= 179 and taken == list(range(taken[0], taken[0] + len(taken)))
+
+
+def test_a_node_program_is_called_node(box):
+    _proc(box.proc, 40, 1, "MainThread", 100, os.getuid())
+    assert box._process_memory()[40][1] == "node"

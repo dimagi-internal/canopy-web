@@ -11,7 +11,7 @@ import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
 import { HealthViews } from '../HealthViews'
 import { MachineRangeBar, useMachineRange } from './MachineRangeBar'
-import { chartPoints, machineState, most, percent, recorded, size } from './machineWords'
+import { chartPoints, machineState, MEMORY_LINES, memoryTop, most, percent, recorded, size } from './machineWords'
 
 // THE CLOUD MACHINES: each one now, and over time, on the same axes so they compare.
 // Drawn from the minute samples every cloud runner sends (`GET /api/harness/machines/`).
@@ -38,12 +38,8 @@ const METRICS: { value: Metric; label: string }[] = [
   { value: 'memory', label: 'Memory' }, { value: 'cpu', label: 'Processor' },
   { value: 'turns', label: 'Runs' }, { value: 'disk', label: 'Disk' },
 ]
-const LINES: Record<Metric, { series: ChartSeries[]; format: (n: number) => string; stacked?: boolean }> = {
-  memory: {
-    stacked: true, format: size,
-    series: [{ key: 'other_mb', label: 'everything else', stroke: 'stroke-muted-foreground', fill: 'fill-muted-foreground' },
-      { key: 'turns_mb', label: 'runs', stroke: 'stroke-info', fill: 'fill-info' }],
-  },
+const LINES: Record<Metric, { series: ChartSeries[]; format: (n: number) => string }> = {
+  memory: { format: size, series: MEMORY_LINES },
   cpu: { format: percent, series: [{ key: 'cpu_pct', label: 'busy', stroke: 'stroke-info', fill: 'fill-info' }] },
   turns: { format: (n) => String(Math.round(n * 10) / 10), series: [{ key: 'turns', label: 'at once', stroke: 'stroke-info', fill: 'fill-info' }] },
   disk: { format: size, series: [{ key: 'disk_used_mb', label: 'used', stroke: 'stroke-info', fill: 'fill-info' }] },
@@ -53,7 +49,7 @@ const LINES: Record<Metric, { series: ChartSeries[]; format: (n: number) => stri
 function axisTop(metric: Metric, machines: readonly MachineOut[]): number {
   if (metric === 'cpu') return 100
   const points = machines.flatMap((m) => m.points)
-  if (metric === 'memory') return most(points.map((p) => p.mem_total_mb))
+  if (metric === 'memory') return memoryTop(points)
   if (metric === 'disk') return most(points.map((p) => p.disk_total_mb))
   return most(points.map((p) => p.turn_cap ?? p.turns))
 }

@@ -23,8 +23,6 @@ interface Props {
   max: number
   format: (n: number) => string
   sync: ChartSync
-  /** Draw the series on top of each other as filled layers, first at the bottom. */
-  stacked?: boolean
   /** A line across the plot at a value that matters (a limit). */
   limit?: { value: number; label: string }
   /** Moments to mark (a process killed). */
@@ -53,7 +51,7 @@ export function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
  *  chart sharing `sync`; dragging across chooses that range. Arrow keys move the moment.
  *  Time in which nothing was recorded is shaded, never drawn through. */
 export function TimeChart({
-  title, points, series, startMs, endMs, stepMs, max, format, sync, stacked = false, limit, marks = [], onSelect,
+  title, points, series, startMs, endMs, stepMs, max, format, sync, limit, marks = [], onSelect,
   height = 120, shadeGaps = true, summary,
 }: Props): JSX.Element {
   const [box, width] = useWidth()
@@ -84,24 +82,21 @@ export function TimeChart({
     sync.set({ hover: points[Math.min(points.length - 1, Math.max(0, i))].t })
   }
 
-  // A stacked layer sits on the ones before it.
-  const upTo = (p: ChartPoint, i: number) =>
-    stacked ? series.slice(0, i + 1).reduce((n, s) => n + (p.v[s.key] ?? 0), 0) : p.v[series[i].key]
-  const paths = series.map((s, i) => {
+  const paths = series.map((s) => {
+    const at = (p: ChartPoint) => y(p.v[s.key] ?? 0).toFixed(1)
     const runs = unbroken(points.filter((p) => p.v[s.key] != null), stepMs)
     const line = runs.map((run) => {
-      const pts = run.map((p) => `${x(p.t).toFixed(1)},${y(upTo(p, i) ?? 0).toFixed(1)}`)
+      const pts = run.map((p) => `${x(p.t).toFixed(1)},${at(p)}`)
       // One lone sample is still seen: a dash one step wide.
       if (run.length === 1) pts.push(`${Math.max(x(run[0].t + stepMs), x(run[0].t) + 2).toFixed(1)},${pts[0].split(',')[1]}`)
       return `M${pts.join('L')}`
     }).join('')
     const area = !s.fill ? '' : runs.map((run) => {
       const last = run.length === 1 ? Math.max(x(run[0].t + stepMs), x(run[0].t) + 2) : x(run[run.length - 1].t)
-      const upper = [...run.map((p) => `${x(p.t).toFixed(1)},${y(upTo(p, i) ?? 0).toFixed(1)}`),
-        ...(run.length === 1 ? [`${last.toFixed(1)},${y(upTo(run[0], i) ?? 0).toFixed(1)}`] : [])]
-      const floor = (p: ChartPoint) => y(stacked && i > 0 ? upTo(p, i - 1) ?? 0 : 0).toFixed(1)
-      const lower = [`${last.toFixed(1)},${floor(run[run.length - 1])}`,
-        ...[...run].reverse().map((p) => `${x(p.t).toFixed(1)},${floor(p)}`)]
+      const upper = [...run.map((p) => `${x(p.t).toFixed(1)},${at(p)}`),
+        ...(run.length === 1 ? [`${last.toFixed(1)},${at(run[0])}`] : [])]
+      const floor = y(0).toFixed(1)
+      const lower = [`${last.toFixed(1)},${floor}`, `${x(run[0].t).toFixed(1)},${floor}`]
       return `M${[...upper, ...lower].join('L')}Z`
     }).join('')
     return { s, line, area }

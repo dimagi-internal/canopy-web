@@ -7212,7 +7212,9 @@ def _process_memory() -> dict[int, tuple[int, str, int, int]]:
         try:
             kb = sum(int(f[k].split()[0]) for k in ("RssAnon", "RssShmem", "VmSwap") if k in f)
             uid = int(f["Uid"].split()[0]) if "Uid" in f else -1
-            out[int(d.name)] = (int(f["PPid"]), f["Name"].strip(), kb, uid)
+            name = f["Name"].strip()
+            # Node names its main thread, and so its process, this.
+            out[int(d.name)] = (int(f["PPid"]), "node" if name == "MainThread" else name, kb, uid)
         except (KeyError, ValueError, IndexError):
             continue
     return out
@@ -7406,14 +7408,17 @@ def _send_machine_samples(runner_id: str) -> None:
 
 def _watch_machine(runner_id: str) -> None:
     sampler = _MachineSampler()
-    due = time.monotonic() + MACHINE_SAMPLE_SECONDS
+    # By the clock, not "a minute since the last": that drifts a few seconds each time, until a
+    # clock minute has no sample and the chart shows a hole that never was.
+    last = time.time() // MACHINE_SAMPLE_SECONDS
     while not _stop:
         time.sleep(min(5.0, MACHINE_SAMPLE_SECONDS))
         try:
             sampler.look()
-            if time.monotonic() < due:
+            now = time.time() // MACHINE_SAMPLE_SECONDS
+            if now == last:
                 continue
-            due = time.monotonic() + MACHINE_SAMPLE_SECONDS
+            last = now
             _MACHINE_SAMPLES.append(sampler.sample())
             _send_machine_samples(runner_id)
         except Exception as exc:  # noqa: BLE001 — a measurement never costs the box anything
