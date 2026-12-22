@@ -70,7 +70,8 @@ function Meanings({ p }: { p: PulseProductOut }): JSX.Element {
           </div>
         ))}
         <dt className="text-foreground">By agents</dt>
-        <dd>The part of the use that was AI agents or other software, including one working for a person.</dd>
+        <dd>How much of the use was AI agents or other software, including one working for a person, rather than people
+          using it themselves.</dd>
       </dl>
     </details>
   )

@@ -121,7 +121,8 @@ class PulseAreaUsageOut(StrictModel):
     unit: str
     # One per shown week, oldest first; null where the week did not report it (`work` is then 0: read `reports`).
     work: list[int]
-    # The part of `work` that was people using it themselves, and the part that was agents; null where not told apart.
+    # How much people used it themselves, and how much agents did: each side's largest of requests, actions and views,
+    # so the two are compared with each other, not with `work`. Null where the product does not tell them apart.
     by_people: list[int | None]
     by_agents: list[int | None]
     people: list[int | None]

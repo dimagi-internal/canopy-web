@@ -5,8 +5,8 @@ Who sees what is Pulse's rule (`service`): the products owned by the workspaces 
 (the adoption lens's scope), every area with its status, description and evidence, and its weekly numbers (counts
 only: `products.AreaWeek`, canopy's own or the product's report). Proposals waiting for a decision are listed with
 whether the viewer may decide them. An area's WORK, the series a flag judges, is the first of its requests, actions
-and views it has, with the part of it that was people and the part that was agents where the product tells them apart;
-its people and errors ride beside it, and `top_share_pct` is the share of its use from its busiest person: one power
+and views it has, with how much people used it themselves and how much agents did where the product tells them apart
+(`_side`); its people and errors ride beside it, and `top_share_pct` is the share of its use from its busiest person: one power
 user, never named.
 
 A flag says use changed, so it needs weeks that can be compared (`_comparable`): it and its baseline all counted, whole
@@ -41,8 +41,12 @@ def _metric(s: usage.AreaSeries | None, metric: str, n: int) -> list[int | None]
     return list(s.values[metric]) if s is not None and metric in s.values else [None] * n
 
 
-def _part(s: usage.AreaSeries | None, actor: str, metric: str, n: int) -> list[int | None]:
-    return list(s.by_actor.get(actor, {}).get(metric, [None] * n)) if s is not None else [None] * n
+def _side(s: usage.AreaSeries | None, actor: str, n: int) -> list[int | None]:
+    """How much `actor`'s side used the area each week: the largest of its `WORK` counts. They overlap (an action is
+    often a request too), so they are not added; and one alone may leave a side out (canopy's requests are all agents',
+    its page views all people's)."""
+    held = [vals for metric, vals in s.by_actor.get(actor, {}).items() if metric in WORK] if s is not None else []
+    return [max((x for x in week if x is not None), default=None) for week in zip(*held, strict=True)] or [None] * n
 
 
 def _comparable(states: list[str], how: list[int], i: int) -> bool:
@@ -80,8 +84,8 @@ def judged(products: list[Product], shown: list[Week], *, now=None) -> tuple[dic
                  if _comparable(states, versions, f.index)]
         out[key] = {
             "unit": metric, "work": work[skip:],
-            "by_people": _part(s, pv.PERSON, metric, len(weeks))[skip:],
-            "by_agents": _part(s, pv.AGENT, metric, len(weeks))[skip:], "people": _metric(s, pv.PEOPLE, len(weeks))[skip:],
+            "by_people": _side(s, pv.PERSON, len(weeks))[skip:],
+            "by_agents": _side(s, pv.AGENT, len(weeks))[skip:], "people": _metric(s, pv.PEOPLE, len(weeks))[skip:],
             "errors": _metric(s, pv.ERRORS, len(weeks))[skip:],
             "top_share_pct": _metric(s, pv.TOP_SHARE_PCT, len(weeks))[skip:],
             "error_classes": s.error_classes[-1] if s.error_classes else {},

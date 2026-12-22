@@ -64,7 +64,8 @@ are checked and never stored. Posting a week again replaces the whole week, exce
 
 What keeps a number honest when it is read:
 
-* **People and agents.** `metrics` is the total; `by_actor` the parts, never more than it. Pulse shows the agents' share.
+* **People and agents.** `metrics` is the total; `by_actor` the parts, never more than it. Pulse shows the agents' share of the two
+  sides, each its largest of requests, actions and views (`pulse.products._side`).
 * **What may be added up.** `vocabulary.KIND`: only a `sum` (requests, actions, errors, views). Different people or
   sessions, a percentile and a share may not be, across areas or weeks (`metrics[].adds_up`).
 * **How it was counted.** A metric's definition carries a version. Weeks either side of a new version are never compared:
