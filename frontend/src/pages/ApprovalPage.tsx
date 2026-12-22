@@ -1,10 +1,12 @@
 import { useEffect, useState, type JSX } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { scopedPath } from '@/lib/scopedLinks'
 import { Button } from 'canopy-ui/ui'
 import { approveWithPasskey, decideApproval, getApproval, type ApprovalCard } from '@/api/approvals'
 import { openInBrowser, PASSKEY_IN_BROWSER, passkeysWorkHere, useWhileAway } from '@/auth/passkeyHere'
 import { AwsSealedApprove } from '@/components/approvals/AwsSealedApprove'
 import { CredentialChangeApprove } from '@/components/approvals/CredentialChangeApprove'
+import { FleetNewKeyApprove } from '@/components/approvals/FleetNewKeyApprove'
 
 const OUTCOME: Record<ApprovalCard['status'], string> = {
   pending: 'Waiting',
@@ -87,6 +89,9 @@ export function ApprovalPage(): JSX.Element | null {
   // An agent's own vault change: this browser writes its values under the vault key.
   const vaultStep = card.client_step?.name === 'vault.credential_change'
     ? { agent: String(card.client_step.agent), request: Number(card.client_step.request) } : null
+  // Machines this person approved have a new key: this browser checks their proof and signs.
+  const newKeyStep = card.client_step?.name === 'fleet.new_key'
+    ? { fleet: String(card.client_step.fleet), charters: (card.client_step.charters as string[]).map(String) } : null
 
   const decide = async (decision: 'approve' | 'decline', choice = '') => {
     setBusy(true)
@@ -110,7 +115,7 @@ export function ApprovalPage(): JSX.Element | null {
     <div className="max-w-2xl space-y-4" data-testid="approval-card">
       <section className="rounded-lg border border-border bg-card p-5" aria-label="The request">
         <p className="text-[12px] text-muted-foreground" data-testid="approval-kind">
-          {card.kind_label} · asked by {card.requested_by || 'someone'}
+          {card.kind_label} · asked by {card.requested_by || (newKeyStep ? 'canopy' : 'someone')}
         </p>
         <h1 className="mt-1 text-lg font-semibold text-foreground">{card.title}</h1>
 
@@ -203,6 +208,8 @@ export function ApprovalPage(): JSX.Element | null {
               <AwsSealedApprove card={card} step={sealedStep} comment={comment.trim()} onCard={setCard} />
             ) : vaultStep && passkeysWorkHere() ? (
               <CredentialChangeApprove card={card} step={vaultStep} comment={comment.trim()} onCard={setCard} />
+            ) : newKeyStep && passkeysWorkHere() ? (
+              <FleetNewKeyApprove card={card} step={newKeyStep} comment={comment.trim()} onCard={setCard} />
             ) : card.step_up && !passkeysWorkHere() ? (
               <Button
                 variant={inBrowser || chosen === 'decline' ? 'outline' : 'default'}
@@ -252,6 +259,14 @@ export function ApprovalPage(): JSX.Element | null {
           <b>{OUTCOME[card.status]}</b> — {card.outcome}
           {card.decided?.comment && <span className="block text-muted-foreground">“{card.decided.comment}”</span>}
           {card.status === 'failed' && <p className="mt-1 text-destructive">{card.error}</p>}
+          {card.status === 'done' && newKeyStep && (
+            <p className="mt-1 text-muted-foreground" data-testid="approval-new-key-finish">
+              Closed this page before it finished?{' '}
+              <Link className="underline" to={scopedPath(card.workspace, `/settings/topology/fleets/${newKeyStep.fleet}`)}>
+                Finish on the fleet&rsquo;s page
+              </Link>
+            </p>
+          )}
           {card.status === 'done' && sealedStep && passkeysWorkHere() && (
             <div className="mt-3">
               <AwsSealedApprove card={card} step={sealedStep} comment="" renew onCard={setCard} />

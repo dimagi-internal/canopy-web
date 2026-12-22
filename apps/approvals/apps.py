@@ -1,4 +1,8 @@
+import logging
+
 from django.apps import AppConfig
+
+logger = logging.getLogger(__name__)
 
 
 class ApprovalsConfig(AppConfig):
@@ -21,6 +25,11 @@ class ApprovalsConfig(AppConfig):
 
 def _backstop() -> None:
     from . import delivery, services  # noqa: PLC0415 — models are not importable at module load
+    from .kinds import fleet_new_key  # noqa: PLC0415 — as above
 
+    try:
+        fleet_new_key.file_due()
+    except Exception:  # noqa: BLE001 — never costs the delivery and expiry below
+        logger.exception("approvals: could not ask about fleets' new keys")
     delivery.deliver_missed()
     services.expire_due()

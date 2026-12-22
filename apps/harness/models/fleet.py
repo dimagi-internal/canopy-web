@@ -420,6 +420,12 @@ class FleetCharter(models.Model):
     #: only the ECDH key. It lives and ends with the charter.
     rsa_kid = models.CharField(max_length=64, blank=True, default="", db_default="")
     rsa_sig = models.CharField(max_length=128, blank=True, default="", db_default="")
+    #: One of the fleet's machines vouched to the signer, with the ECDH key this charter
+    #: approved, that `rsa_vouch_kid` is the fleet's RSA key (`fleet_vouches.py`). Only the
+    #: signer's browser can check `rsa_vouch`; it grants nothing.
+    rsa_vouch_kid = models.CharField(max_length=64, blank=True, default="", db_default="")
+    rsa_vouch = models.CharField(max_length=64, blank=True, default="", db_default="")
+    rsa_vouched_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     withdrawn_at = models.DateTimeField(null=True, blank=True)
     withdrawn_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,

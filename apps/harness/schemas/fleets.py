@@ -325,6 +325,18 @@ class FleetCharterOut(Schema):
     #: The fleet RSA key this approval also covers, and the signature that says so; blank = only the P-256 key.
     rsa_kid: str = ""
     rsa_sig: str = ""
+    #: The rest of what was signed, so the signer's browser can check its own approval.
+    fleet_id: str = ""
+    aws_account: str = ""
+    role_arn: str = ""
+    owner: str = ""
+    #: The fleet's machines' proof to the signer that `rsa_vouch_kid` is the fleet's RSA key,
+    #: made with the key this approval names (`fleet_vouches`); blank until one answers.
+    rsa_vouch_kid: str = ""
+    rsa_vouch: str = ""
+    #: False once the signer replaced the vault key that signed this: they can add nothing to it,
+    #: only withdraw it and approve the fleet again.
+    signer_key_current: bool = True
 
 
 class FleetCharterOfferOut(Schema):

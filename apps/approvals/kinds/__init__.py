@@ -63,6 +63,10 @@ class Kind:
     #: a recent step-up for something else is not one. Only the web page can supply it: `decide`, a Slack
     #: click and an alert button are refused.
     step_up: bool = False
+    #: Approving with that touch also counts as a step-up of the browser session, as any passkey
+    #: confirmation does: for a kind whose page goes on, right after, to write what was approved
+    #: through routes that need one (`fleet.new_key`), so the person is not asked to touch twice.
+    steps_up_session: bool = False
     #: Addressed to ONE person, about their own authority (an agent acting as them): only that person
     #: sees or decides it, whatever their workspaces, on its personal page (`/approvals/<id>`); it is
     #: filed only by its own route, never `POST /api/approvals/`. `approvers` names that person.
@@ -211,6 +215,7 @@ def _load() -> None:
         return
     from . import (  # noqa: F401, PLC0415 — registers the kinds
         agent_act_as, agent_admin, agent_aws_role, agent_credential_change, agent_outbound, agent_turns,
+        fleet_new_key,
         test_account_adopt, vault_attach, workspace_members)
 
     _loaded = True

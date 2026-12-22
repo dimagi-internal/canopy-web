@@ -40,6 +40,12 @@ The approval is the ECDH key's, once:
   `fleet.sh` printed from KMS with the page's first. Until then the members keep reading with
   their ECDH key.
 
+- A **fleet charter** signed before the fleet had an RSA key: once the RSA key is approved (above) and the
+  fleet's runners have a canopy CLI that vouches (`fleet_vouch`), a member vouches for it on its next keeper
+  pass and the charter's signer gets one approval in canopy ("Your cloud machines have a new key") covering
+  every organisation they approved the fleet for. There is nothing to run or compare. Until it is approved,
+  keepers wrap P-256 to the fleet, unless a trusted person endorsed its RSA key for that agent.
+
 ## Steps
 
 Prerequisites: canopy-web deployed with this change, and the runners on canopy CLI 0.2.989 or
@@ -101,7 +107,3 @@ later (`manage.py crypto_coverage` → `rsa.runners.reads_v3`).
 
 - A runner invitation (`up.sh`) does not carry the RSA key yet, so a NEW box's RSA key is one
   approval after its pairing ("adding an RSA key"), not part of the pairing's.
-- Nothing adds the RSA key to a fleet charter signed before the fleet had one: whoever approved the
-  fleet runs `canopy fleet approve <fleet>` again (`--tree` for another organisation it serves) and
-  approves once more; the page signs only for the new key. Until then keepers wrap P-256 to the
-  fleet, unless a trusted person endorsed its RSA key for that agent.

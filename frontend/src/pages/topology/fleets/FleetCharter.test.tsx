@@ -11,13 +11,16 @@ const api = { getFleetCharter: vi.fn(), getFleetCharterVaults: vi.fn(), signFlee
 vi.mock('@/api/runnerFleets', () => api)
 vi.mock('@/vault/operations', () => ({ unlockVaultKey: vi.fn() }))
 const unlock = vi.fn()
+const vouchedFor = vi.fn()  // its own rules: vault/charterVouch.test.ts
+vi.mock('@/vault/charterVouch', () => ({ vouchedFor: (...a: unknown[]) => vouchedFor(...a) }))
 vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: () => unlock(), element: null }) }))
 const ops = { changeAgentRecord: vi.fn(), withMyCharters: vi.fn() }
 const ws = { changeWorkspaceRecord: vi.fn() }
 vi.mock('@/vault/agentKeyOps', () => ops)
 vi.mock('@/vault/workspaceVault', () => ws)
 
-const { FleetCharter, writeIntoVaults } = await import('./FleetCharter')
+const { FleetCharter } = await import('./FleetCharter')
+const { writeIntoVaults, writeMine } = await import('@/vault/charterVaults')
 const { charterRsaMsg } = await import('@/vault/charterRsa')
 const { kid } = await import('@/vault/registry')
 const { generateKeyPair, jkt, verifySignature } = await import('@/vault/zk')
@@ -54,6 +57,11 @@ describe('FleetCharter', () => {
     expect(await screen.findByTestId('fleet-charter-match')).toBeTruthy()
     expect((screen.getByTestId('fleet-charter-approve') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText(/canopy fleet approve/)).toBeTruthy()
+  })
+
+  it('shows the fingerprint of the key it signs for, whatever text canopy-web sends', async () => {
+    show()
+    expect((await screen.findByTestId('fleet-charter-fingerprint')).textContent).toBe('KMSK EY')
   })
 
   it('offers to write my approval again once it is mine', async () => {
@@ -123,15 +131,54 @@ describe('FleetCharter and the fleet’s RSA key', () => {
     expect(await verifySignature(w.me.publicJwk, second, charterRsaMsg({ ...w.o, sig: first }, w.rsa_kid))).toBe(true)
   })
 
-  it('offers no Approve for an RSA key KMS does not hold, and asks for a comparison it was not given', async () => {
+  it('offers no Approve for an RSA key KMS does not hold', async () => {
     const w = await web(record())
     page(`?kms=${w.o.ecdh_jkt}&kmsrsa=another&tree=own`)
     expect(await screen.findByTestId('fleet-charter-kms-mismatch')).toBeTruthy()
     expect(screen.queryByTestId('fleet-charter-approve')).toBeNull()
-    cleanup()
-    page(`?kms=${w.o.ecdh_jkt}&tree=own`)  // a canopy CLI from before RSA keys
-    expect(await screen.findByTestId('fleet-charter-match')).toBeTruthy()
-    expect((screen.getByTestId('fleet-charter-approve') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('waits for the machines to vouch for a new key, and never asks me to compare it', async () => {
+    await web(record())
+    page()
+    expect((await screen.findByTestId('fleet-charter-rsa-needed')).textContent).toMatch(/Waiting for the machines/)
+    expect(screen.queryByTestId('fleet-charter-match')).toBeNull()
+    expect(screen.queryByTestId('fleet-charter-approve')).toBeNull()
+  })
+
+  it('approves a vouched key with one unlock, only once the proof checks out', async () => {
+    const w = await web(null)
+    w.o.mine = record({ rsa_vouch_kid: w.rsa_kid, rsa_vouch: 'MAC' })
+    vouchedFor.mockReset().mockResolvedValue(false)
+    page()
+    ;(await screen.findByTestId('fleet-charter-approve')).click()
+    expect((await screen.findByTestId('fleet-charter-error')).textContent).toMatch(/nothing was approved/)
+    expect(api.signFleetCharterRsa).not.toHaveBeenCalled()
+    vouchedFor.mockResolvedValue(true)
+    screen.getByTestId('fleet-charter-approve').click()
+    await waitFor(() => expect(w.written.length).toBe(1))
+    expect(vouchedFor.mock.calls[1].slice(1)).toEqual([expect.objectContaining({ rsa_vouch: 'MAC' }), w.o.ecdh_public_jwk, w.rsa_kid, RSA])
+  })
+
+  it('signs nothing when my approval vanishes between the page and the click', async () => {
+    // canopy-web shows a vouched approval (no comparison asked), then drops it: the proof would be skipped.
+    const w = await web(null)
+    w.o.mine = record({ id: 'c1', rsa_vouch_kid: w.rsa_kid, rsa_vouch: 'junk' })
+    page()
+    const button = await screen.findByTestId('fleet-charter-approve')
+    w.o.mine = null
+    button.click()
+    expect((await screen.findByTestId('fleet-charter-error')).textContent).toMatch(/Nothing was approved/)
+    expect(api.signFleetCharter).not.toHaveBeenCalled()
+    expect(api.signFleetCharterRsa).not.toHaveBeenCalled()
+  })
+
+  it('says what to do when I replaced the vault key that signed my approval', async () => {
+    const w = await web(null)
+    w.o.mine = record({ rsa_vouch_kid: w.rsa_kid, rsa_vouch: 'MAC', signer_key_current: false })
+    page()
+    expect((await screen.findByTestId('fleet-charter-rsa-needed')).textContent).toMatch(/withdraw the approval/)
+    expect(screen.queryByTestId('fleet-charter-approve')).toBeNull()
   })
 
   it('counts a vault as not written when the approval does not come back', async () => {
@@ -140,6 +187,15 @@ describe('FleetCharter and the fleet’s RSA key', () => {
     page()
     ;(await screen.findByTestId('fleet-charter-finish')).click()
     expect((await screen.findByTestId('fleet-charter-failed')).textContent).toBe('hal')
+  })
+})
+
+describe('writeMine', () => {
+  it('counts a vault whose record refuses the approval as not written: saving would drop it', async () => {
+    ops.withMyCharters.mockReset().mockImplementation(() => async (b: { charters: object[] }) => { b.charters.push({ sig: 'v1' }) })
+    const change = writeMine({} as never, (c) => c.sig === 'v1')({ kind: 'agent', slug: 'hal' } as never)
+    await expect(change({ charters: [] } as never, ['v1'])).rejects.toThrow(/refuses/)
+    await expect(change({ charters: [] } as never, ['other'])).resolves.toBeUndefined()
   })
 })
 
