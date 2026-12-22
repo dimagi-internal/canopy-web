@@ -1,8 +1,8 @@
 """Claude for a host site, through canopy: Anthropic's own API at a canopy address.
 
-canopy forwards a site's request to Anthropic with canopy's key and hands the answer back as it
-came, so the site uses Anthropic's own SDK, model ids and documentation, and holds no Anthropic
-key. A canopy superuser turns it on for the site first::
+A canopy runner makes the call on its Claude subscription, so the site uses Anthropic's own SDK,
+model ids and documentation, and holds no Anthropic key. No agent, page or conversation is
+involved. A canopy superuser turns it on for the site first::
 
     import anthropic
     from canopy_sdk import claude
@@ -10,9 +10,9 @@ key. A canopy superuser turns it on for the site first::
     client = anthropic.Anthropic(**claude.client_options(host_config))
     client.messages.create(model="claude-sonnet-5-6", max_tokens=1024, messages=[...])
 
-``anthropic.AsyncAnthropic`` takes the same options. Served: ``POST /v1/messages`` (streaming too),
-``POST /v1/messages/count_tokens`` and ``GET /v1/models``. Never pass ``api_key`` beside them:
-Anthropic's SDK then sends the key instead.
+``anthropic.AsyncAnthropic`` takes the same options. Served: ``messages.create`` and
+``messages.stream``; canopy's ``docs/architecture/site-claude.md`` lists what differs from
+Anthropic's own. Never pass ``api_key`` beside them: Anthropic's SDK then sends the key instead.
 
 For a site that is not in Python: base URL ``<canopy>/api/sites/anthropic`` and ``Authorization:
 Bearer <JWS>``, a compact JWS signed with the site's key, ``typ`` ``canopy-claude+jwt``, claims

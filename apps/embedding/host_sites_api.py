@@ -117,7 +117,7 @@ class HostSiteOut(Schema):
     #: How many contact tokens the site may mint a minute; null = the deployment's
     #: default. Only a canopy superuser sets it.
     contact_token_issuer_limit: int | None = None
-    #: The site may call Anthropic's API on canopy's key (`/api/sites/anthropic`). Only a
+    #: The site may call Claude on canopy's subscriptions (`/api/sites/anthropic`). Only a
     #: canopy superuser sets it; changing the site's keys clears it.
     may_call_claude: bool = False
     #: Where canopy POSTs the agent's replies in this site's contacts' conversations
@@ -167,7 +167,7 @@ class UpdateIn(Schema):
     #: minute, for a relay site that carries many people's conversations; 0 puts it
     #: back to the deployment's default.
     contact_token_issuer_limit: int | None = Field(None, ge=0, le=100_000)
-    #: Superusers only (403 otherwise): let this site call Anthropic's API on canopy's key.
+    #: Superusers only (403 otherwise): let this site call Claude on canopy's subscriptions.
     may_call_claude: bool | None = None
     #: Where canopy POSTs the agent's replies to this site's contacts ("" to stop). It
     #: receives their conversations, so changing it needs a person at a browser who just
@@ -354,7 +354,7 @@ def update_host_site(request: HttpRequest, slug: str, app_id: int,
         # The budget bounds the contacts a leaked signing key can create, across canopy.
         raise HttpError(403, "only a canopy superuser sets a site's contact token budget")
     if payload.may_call_claude is not None and not request.user.is_superuser:
-        # canopy pays for the calls.
+        # The calls spend the usage every agent runs on.
         raise HttpError(403, "only a canopy superuser decides which sites may call Claude")
     keys_before = (app.jwks_url, list(app.public_keys or []))
     try:
@@ -385,7 +385,7 @@ def update_host_site(request: HttpRequest, slug: str, app_id: int,
         app.asserts_verified_email = trust
     claude = payload.may_call_claude
     if claude is None and new_signer:
-        claude = False  # the same: whoever holds the new keys would spend canopy's money
+        claude = False  # the same: whoever holds the new keys would spend canopy's usage
     if claude is not None and claude != app.may_call_claude:
         type(app).objects.filter(pk=app.pk).update(may_call_claude=claude)
         app.may_call_claude = claude

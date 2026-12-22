@@ -18039,6 +18039,46 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/model-calls/{call_id}/take": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Take Model Call
+         * @description Take a model call this runner was offered. 404 once another runner has it, or it is over.
+         */
+        readonly post: operations["take_model_call"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runners/{runner_id}/model-calls/{call_id}/parts": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Post Model Call Part
+         * @description The next part of the answer to a call this runner took. Relayed, never stored.
+         */
+        readonly post: operations["post_model_call_part"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/resolve-session": {
         readonly parameters: {
             readonly query?: never;
@@ -56678,6 +56718,47 @@ export interface components {
              */
             readonly rest: string;
         };
+        /** ModelCallOut */
+        readonly ModelCallOut: {
+            /** Body */
+            readonly body: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Betas
+             * @default
+             */
+            readonly betas: string;
+        };
+        /** ModelCallPartOut */
+        readonly ModelCallPartOut: {
+            /** Listening */
+            readonly listening: boolean;
+        };
+        /** ModelCallError */
+        readonly ModelCallError: {
+            /** Status */
+            readonly status: number;
+            /** Type */
+            readonly type: string;
+            /** Message */
+            readonly message: string;
+        };
+        /** ModelCallPartIn */
+        readonly ModelCallPartIn: {
+            /** Seq */
+            readonly seq: number;
+            /** Events */
+            readonly events?: readonly {
+                readonly [key: string]: unknown;
+            }[];
+            /**
+             * Done
+             * @default false
+             */
+            readonly done: boolean;
+            readonly error?: components["schemas"]["ModelCallError"] | null;
+        };
         /** ForkPlanOut */
         readonly ForkPlanOut: {
             /** Session Key */
@@ -93600,6 +93681,56 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    readonly take_model_call: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+                readonly call_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ModelCallOut"];
+                };
+            };
+        };
+    };
+    readonly post_model_call_part: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+                readonly call_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ModelCallPartIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ModelCallPartOut"];
+                };
             };
         };
     };

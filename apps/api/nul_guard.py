@@ -25,7 +25,7 @@ from .errors import TYPE_VALIDATION, UNSTORABLE_DETAIL, UNSTORABLE_TITLE, proble
 
 _NUL = "\x00"
 _ESCAPED_NUL = b"\\u0000"
-#: Anthropic's API passed through (apps/host_grants/site_claude.py): nothing of the body is stored.
+#: A model call's body, Anthropic's to judge (apps/host_grants/site_claude.py): nothing of the body is stored.
 _PASSED_THROUGH = "/api/sites/anthropic/"
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 

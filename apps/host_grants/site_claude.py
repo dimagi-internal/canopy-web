@@ -1,29 +1,27 @@
-"""Anthropic's API for an authorized host site, on canopy's key: `/api/sites/anthropic/v1/…`.
+"""Anthropic's Messages API for an authorized host site, on canopy's Claude subscriptions:
+`POST /api/sites/anthropic/v1/messages`.
 
-A pass-through, not an API of canopy's own. The site points Anthropic's SDK here
-(`canopy_sdk.claude`); the body, the query, the `anthropic-*` headers, the status, the errors and
-the event stream cross unread and unchanged, so a new model or parameter needs no change here.
-canopy replaces the credential and nothing else:
+A mirror, not an API of canopy's own. The site points Anthropic's SDK here (`canopy_sdk.claude`)
+and gets Anthropic's messages, event stream and errors. A runner's Claude Code makes the call on
+its subscription login, as it does for every turn (`apps/harness/model_calls.py`): the site names
+no agent and needs no page, tools or conversation.
 
-- the site proves itself with a short-lived token signed by its own key (`canopy_sdk.claude`),
-  which never goes upstream;
-- a canopy superuser must have turned `AppCredential.may_call_claude` on, since canopy pays;
-- `ENDPOINTS` are the calls that keep nothing. Files, batches and the rest hold objects that
-  belong to the KEY, so on canopy's one key a site could list another's.
+- The site proves itself with a short-lived token signed by its own key (`canopy_sdk.claude`).
+- A canopy superuser must have turned `AppCredential.may_call_claude` on: the calls spend the
+  same usage the agents run on.
+- What crosses changed is listed in docs/architecture/site-claude.md § Not mirrored. A field that
+  could not be honoured is refused (`REFUSED`), never dropped.
 
 Each call leaves a `SiteClaudeCall` row (site, model, tokens, outcome), never the prompt or answer.
-docs/architecture/site-claude.md.
+How a call is answered is `model_calls.answer`'s business alone, so another backend goes there.
 """
 from __future__ import annotations
 
 import json
 import logging
-import re
-import ssl
 import time
-from functools import cache
+import uuid
 
-import httpx2
 from asgiref.sync import sync_to_async
 from canopy_sdk import claude as wire
 from canopy_sdk.contract import ContractError
@@ -33,51 +31,48 @@ from django.http import HttpRequest, HttpResponse, JsonResponse, StreamingHttpRe
 from django.views.decorators.csrf import csrf_exempt
 
 from apps.embedding import assertions
+from apps.harness import model_calls
 from apps.tokens.models import AppCredential, SiteClaudeCall
 
 from . import client_identity, site_agents
 
 logger = logging.getLogger(__name__)
 
-UPSTREAM = "https://api.anthropic.com"
-ENDPOINTS = (
-    ("POST", re.compile(r"v1/messages")),
-    ("POST", re.compile(r"v1/messages/count_tokens")),
-    ("GET", re.compile(r"v1/models")),
-    ("GET", re.compile(r"v1/models/[A-Za-z0-9][A-Za-z0-9._:@-]*")),
-)
-#: Anthropic's own limit on a Messages request.
-MAX_BODY = 32 * 1024 * 1024
-#: Its SDKs' default: a long answer is quiet until it is done.
-TIMEOUT = httpx2.Timeout(600, connect=10)
-#: Set by the SDK because it holds a token, not a key; upstream sees canopy's key.
+PATH = "v1/messages"
+#: What Claude Code can carry (`canopy_acp.model_call.SETTINGS_LIMIT`), which answers for itself
+#: when the escaping takes a smaller body past it.
+MAX_BODY = 2 * 1024 * 1024
+#: Set by the SDK because it holds a token, not a key.
 TOKEN_BETA = "oauth-2025-04-20"
-_REQUEST_HEADERS = ("content-type", "accept", "user-agent")
-_RESPONSE_HEADERS = ("content-type", "request-id", "retry-after", "retry-after-ms", "cache-control")
-#: The most of a plain JSON answer kept to read its usage from.
-_USAGE_BYTES = 8 * 1024 * 1024
+#: Fields refused, and why: they spend beyond the plan, or name things the ACCOUNT holds, which
+#: every site shares.
+REFUSED = {
+    "speed": "fast mode is billed beyond the subscription",
+    "service_tier": "the subscription has one tier",
+    "container": "containers belong to the account",
+    "thread": "message threads belong to the account",
+}
+USAGE = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+
+def _error(kind: str, message: str) -> dict:
+    return {"type": "error", "error": {"type": kind, "message": message}}
 
 
 class Refused(Exception):  # noqa: N818 — named as site_agents.SiteAgentsRefused
-    """canopy's own refusal, in Anthropic's error shape so its SDK raises its own exceptions."""
+    """Answered in Anthropic's error shape, so its SDK raises its own exceptions."""
 
     def __init__(self, status: int, kind: str, message: str):
         super().__init__(message)
         self.status, self.kind, self.message = status, kind, message
 
     def response(self) -> JsonResponse:
-        return JsonResponse({"type": "error", "error": {"type": self.kind, "message": f"canopy: {self.message}"}},
-                            status=self.status)
+        return JsonResponse(_error(self.kind, self.message), status=self.status)
 
 
 def audiences() -> list[str]:
     bases = [client_identity.public_base(), getattr(settings, "CANOPY_PUBLIC_BASE_URL", "") or ""]
     return list(dict.fromkeys(wire.base_url(b) for b in bases if b))
-
-
-def _key() -> str:
-    value = (settings.SITE_CLAUDE_API_KEY or "").strip()
-    return "" if value == "PLACEHOLDER" else value
 
 
 def authorize(authorization: str) -> AppCredential:
@@ -100,148 +95,167 @@ def authorize(authorization: str) -> AppCredential:
     return app
 
 
-def _forwarded(request: HttpRequest) -> dict[str, str]:
-    headers = {k.lower(): v for k, v in request.headers.items()}
-    out = {k: v for k, v in headers.items()
-           if k in _REQUEST_HEADERS or k.startswith(("anthropic-", "x-stainless-"))}
-    # Which workspace is the key's business, and the key is canopy's.
-    out.pop("anthropic-workspace-id", None)
-    betas = [b for b in (x.strip() for x in out.pop("anthropic-beta", "").split(",")) if b and b != TOKEN_BETA]
-    if betas:
-        out["anthropic-beta"] = ",".join(betas)
-    # Uncompressed, so the usage can be read off the bytes passing through.
-    return {**out, "accept-encoding": "identity", "x-api-key": _key()}
+def _request(raw: bytes) -> dict:
+    """The body, checked only for what would otherwise be answered wrongly: Claude Code fills in
+    a model or `max_tokens` the site left out. Everything else is Anthropic's to judge."""
+    def invalid(message: str) -> Refused:
+        return Refused(400, "invalid_request_error", message)
 
-
-class _Usage:
-    """Reads the model and token counts off the answer's bytes as they pass."""
-
-    FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-
-    def __init__(self, content_type: str):
-        self._sse = content_type.startswith("text/event-stream")
-        self._buf = b""
-        self.model, self.error, self.tokens = "", "", {}
-
-    def feed(self, chunk: bytes) -> None:
-        if self._sse:
-            *lines, self._buf = (self._buf + chunk).split(b"\n")
-            for line in lines:
-                if line.startswith(b"data:") and (b'"usage"' in line or b'"error"' in line):
-                    self._read(line[5:])
-        elif len(self._buf) < _USAGE_BYTES:
-            self._buf += chunk
-
-    def done(self) -> None:
-        if not self._sse:
-            self._read(self._buf)
-
-    def _read(self, raw: bytes) -> None:
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            return
-        if not isinstance(data, dict):
-            return
-        # A stream's first event carries the message; its last ones the running totals.
-        message = data["message"] if isinstance(data.get("message"), dict) else data
-        if isinstance(message.get("model"), str):
-            self.model = message["model"][:120]
-        if data.get("type") == "error" and isinstance(data.get("error"), dict):
-            self.error = str(data["error"].get("type") or "error")[:60]
-        usage = message.get("usage")
-        if isinstance(usage, dict):
-            self.tokens.update({f: usage[f] for f in self.FIELDS
-                                if isinstance(usage.get(f), int) and usage[f] >= 0})
-
-
-def _record(app: AppCredential, endpoint: str, status: int, started: float, usage: _Usage | None = None,
-            error: str = "") -> None:
-    SiteClaudeCall.objects.create(
-        app=app, app_name=app.name, endpoint=endpoint[:120], status=status,
-        model=usage.model if usage else "", error=error or (usage.error if usage else ""),
-        ms=int((time.monotonic() - started) * 1000), **(usage.tokens if usage else {}))
-
-
-async def _log(*args, **kw) -> None:
     try:
-        await sync_to_async(_record)(*args, **kw)
+        body = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise invalid("the body is not JSON") from exc
+    if not isinstance(body, dict):
+        raise invalid("the body is not an object")
+    if not isinstance(body.get("model"), str) or not body["model"] or body["model"].startswith("-"):
+        raise invalid("model: a model id is required")
+    if not isinstance(body.get("messages"), list) or not body["messages"]:
+        raise invalid("messages: at least one message is required")
+    if type(body.get("max_tokens")) is not int or body["max_tokens"] < 1:
+        raise invalid("max_tokens: a positive integer is required")
+    for field, why in REFUSED.items():
+        if body.get(field) is not None:
+            raise invalid(f"{field} is not served through canopy: {why}")
+    # Claude Code sends its own, which names the account it is signed in as.
+    body.pop("metadata", None)
+    return body
+
+
+class Answer:
+    """Anthropic's `Message`, put together from its events: the answer to a call that does not
+    stream, and what the log says of any call."""
+
+    def __init__(self):
+        self.message: dict = {}
+        self._json: dict[int, str] = {}
+
+    @property
+    def model(self) -> str:
+        return str(self.message.get("model") or "")[:120]
+
+    def tokens(self) -> dict[str, int]:
+        usage = self.message.get("usage") or {}
+        return {f: usage[f] for f in USAGE if type(usage.get(f)) is int and usage[f] >= 0}
+
+    def add(self, event: dict) -> None:
+        kind = event.get("type")
+        if kind == "message_start":
+            self.message = {**event["message"], "content": []}
+        elif kind == "content_block_start":
+            self.message["content"].append(dict(event["content_block"]))
+        elif kind == "content_block_delta":
+            self._delta(event["index"], event["delta"])
+        elif kind == "content_block_stop" and event["index"] in self._json:
+            self.message["content"][event["index"]]["input"] = json.loads(self._json.pop(event["index"]) or "{}")
+        elif kind == "message_delta":
+            self.message.update({k: v for k, v in event["delta"].items()})
+            self.message["usage"] = {**(self.message.get("usage") or {}),
+                                     **{k: v for k, v in (event.get("usage") or {}).items() if v is not None}}
+            self.message.update({k: v for k, v in event.items() if k not in ("type", "delta", "usage")})
+
+    def _delta(self, index: int, delta: dict) -> None:
+        block, kind = self.message["content"][index], delta.get("type")
+        if kind == "input_json_delta":
+            self._json[index] = self._json.get(index, "") + delta["partial_json"]
+        elif kind == "citations_delta":
+            block["citations"] = [*(block.get("citations") or []), delta["citation"]]
+        elif kind == "signature_delta":
+            block["signature"] = delta["signature"]
+        else:  # text_delta, thinking_delta: the field is named for the kind
+            for field, value in delta.items():
+                if field != "type" and isinstance(value, str):
+                    block[field] = (block.get(field) or "") + value
+
+
+def _record(app: AppCredential, status: int, started: float, answer: Answer, error: str) -> None:
+    SiteClaudeCall.objects.create(
+        app=app, app_name=app.name, endpoint=PATH, status=status, model=answer.model, error=error[:60],
+        ms=int((time.monotonic() - started) * 1000), **answer.tokens())
+
+
+async def _log(*args) -> None:
+    try:
+        await sync_to_async(_record)(*args)
     except Exception:  # noqa: BLE001 — a lost row must not lose the site its answer
         logger.exception("site claude: could not record a call")
-
-
-@cache
-def _tls() -> ssl.SSLContext:
-    return httpx2.create_ssl_context()
-
-
-def _client() -> httpx2.AsyncClient:
-    return httpx2.AsyncClient(base_url=UPSTREAM, timeout=TIMEOUT, verify=_tls(), follow_redirects=False)
 
 
 @csrf_exempt
 async def anthropic_api(request: HttpRequest, path: str) -> HttpResponse:
     try:
-        return await _pass_through(request, path)
+        response = await _messages(request, path)
     except Refused as exc:
-        return exc.response()
+        response = exc.response()
+    response["request-id"] = f"req_canopy_{uuid.uuid4().hex}"
+    return response
 
 
-async def _pass_through(request: HttpRequest, path: str) -> HttpResponse:
+async def _messages(request: HttpRequest, path: str) -> HttpResponse:
     started = time.monotonic()
     app = await sync_to_async(authorize)(request.headers.get("Authorization", ""))
-    if not any(request.method == m and rx.fullmatch(path) for m, rx in ENDPOINTS):
+    if request.method != "POST" or path != PATH:
         raise Refused(404, "not_found_error", f"{request.method} /{path} is not served through canopy")
-    if not _key():
-        raise Refused(503, "api_error", "no Anthropic key is configured")
-    # Not `request.body`: that stops at DATA_UPLOAD_MAX_MEMORY_SIZE, far under Anthropic's limit.
-    body = request.read(MAX_BODY + 1)
-    if len(body) > MAX_BODY:
-        raise Refused(413, "request_too_large", "the request is over 32 MB")
+    # Not `request.body`: that stops at DATA_UPLOAD_MAX_MEMORY_SIZE.
+    raw = request.read(MAX_BODY + 1)
+    if len(raw) > MAX_BODY:
+        raise Refused(413, "request_too_large", "the request is over 2 MB")
+    body = _request(raw)
+    stream = bool(body.pop("stream", False))
+    betas = ",".join(b for b in (x.strip() for x in request.headers.get("anthropic-beta", "").split(","))
+                     if b and b != TOKEN_BETA)
 
-    client = _client()
-    query = request.META.get("QUERY_STRING", "")
+    answer = Answer()
+    batches = model_calls.answer(app.workspace_id, {"body": body, "betas": betas})
+
+    async def events():
+        """Every event, folded into `answer` as it passes; the call is logged however it ends."""
+        status, error = 200, "interrupted"
+        try:
+            async for batch in batches:
+                for event in batch:
+                    answer.add(event)
+                yield batch
+            error = ""
+        except model_calls.Failed as exc:
+            status, error = exc.status, exc.kind
+            raise
+        finally:
+            await batches.aclose()
+            await _log(app, status, started, answer, error)
+
+    parts = events()
     try:
-        upstream = await client.send(
-            client.build_request(request.method, f"/{path}" + (f"?{query}" if query else ""),
-                                 content=body or None, headers=_forwarded(request)), stream=True)
-    except httpx2.HTTPError as exc:
-        await client.aclose()
-        timed_out = isinstance(exc, httpx2.TimeoutException)
-        status = 504 if timed_out else 502
-        await _log(app, path, status, started, error=type(exc).__name__)
-        raise Refused(status, "timeout_error" if timed_out else "api_error",
-                      f"Anthropic could not be reached ({type(exc).__name__})") from exc
-    except BaseException:
-        await client.aclose()
-        raise
-    if upstream.status_code == 401:
-        # canopy's key, not the site's token: as a 401 the site would go looking for a fault it cannot have.
-        await upstream.aclose()
-        await client.aclose()
-        logger.error("site claude: Anthropic refused canopy's key")
-        await _log(app, path, 503, started, error="canopy_key_refused")
-        raise Refused(503, "api_error", "Anthropic refused canopy's key; canopy's operators must replace it")
-
-    usage = _Usage(upstream.headers.get("content-type", ""))
+        # Until there is an event, a failure can still be the HTTP status Anthropic would give.
+        first = await anext(parts)
+        while not first:
+            first = await anext(parts)
+        if not stream:
+            async for _ in parts:
+                pass
+            return JsonResponse(answer.message)
+    except model_calls.Failed as exc:
+        raise Refused(exc.status, exc.kind, exc.message) from exc
+    except StopAsyncIteration:
+        raise Refused(502, "api_error", "the answer was empty") from None
+    finally:
+        if not stream:
+            await parts.aclose()
 
     async def relay():
-        error = "interrupted"
         try:
-            async for chunk in upstream.aiter_raw():
-                usage.feed(chunk)
-                yield chunk
-            usage.done()
-            error = ""
+            yield b"".join(map(_sse, first))
+            async for batch in parts:
+                yield b"".join(map(_sse, batch or [{"type": "ping"}]))
+        except model_calls.Failed as exc:
+            yield _sse(_error(exc.kind, exc.message))
         finally:
-            await upstream.aclose()
-            await client.aclose()
-            await _log(app, path, upstream.status_code, started, usage, error=error)
+            await parts.aclose()
 
-    response = StreamingHttpResponse(relay(), status=upstream.status_code)
-    del response["Content-Type"]
-    for name, value in upstream.headers.items():
-        if name.lower() in _RESPONSE_HEADERS or name.lower().startswith(("anthropic-", "x-should-retry")):
-            response[name] = value
+    response = StreamingHttpResponse(relay(), content_type="text/event-stream; charset=utf-8")
+    response["Cache-Control"] = "no-cache"
     response["X-Accel-Buffering"] = "no"
     return response
+
+
+def _sse(event: dict) -> bytes:
+    return f"event: {event.get('type')}\ndata: {json.dumps(event, separators=(',', ':'))}\n\n".encode()

@@ -1,8 +1,9 @@
 # Claude for host sites (`/api/sites/anthropic`)
 
 A host site that calls Claude itself (a review, a classification, its own streaming assistant)
-calls it through canopy instead of holding an Anthropic key. This is Anthropic's API, not one of
-canopy's: the site uses Anthropic's SDK, model ids and documentation.
+calls it through canopy, on the Claude subscriptions canopy's runners are signed in with. This is
+Anthropic's Messages API, not one of canopy's: the site uses Anthropic's SDK, model ids and
+documentation. It names no agent and needs no page, tools or conversation.
 
 ```python
 import anthropic
@@ -13,45 +14,70 @@ client.messages.create(model="claude-sonnet-5-6", max_tokens=1024, messages=[...
 ```
 
 The wire for a site that is not in Python is in the docstring of `sdk/python/src/canopy_sdk/claude.py`.
-Code: `apps/host_grants/site_claude.py` (the rules are its module docstring).
+
+## How a call is answered
+
+1. `apps/host_grants/site_claude.py` checks the site's signed token and that the site is authorized.
+2. `apps/harness/model_calls.py` offers the call to the online cloud runners in the runner list of the
+   site's workspace, over their control channel. The frame carries an id only. The first with room takes it.
+3. The runner (`cloud_runner._serve_site_call`) has Claude Code make the call
+   (`runner/canopy_acp/canopy_acp/model_call.py`): signed in as for any turn, with no agent, tool, plugin
+   or saved session.
+4. Anthropic's own events come back in numbered parts and go to the site as they arrive, or as one message.
+
+To answer calls some other way, replace `model_calls.answer`; nothing before it knows about runners.
 
 ## Rules
 
-- **Nothing is translated.** Body, query, `anthropic-*` headers, status, error body, rate-limit headers and
-  the event stream cross as they are, and canopy does not parse a request. Don't add aliases, defaults or
-  validation here: a new model or parameter must work the day Anthropic ships it.
-- **The credential is swapped.** The site's signed token stops at canopy; canopy's key
-  (`SITE_CLAUDE_API_KEY`) goes upstream and never comes back.
+- **The request is a body, never a prompt.** It reaches Claude Code as `CLAUDE_CODE_EXTRA_BODY`. As a
+  prompt, `@/path` in a site's text would be replaced by that file off the runner, and sent.
+- **Claude Code makes the call.** canopy never reads a login's token to call Anthropic itself.
+- **Never an API key.** `_site_call_logins` leaves out every API key on a runner. A capped login hands over
+  to the runner's next one; with none left the site gets a 429.
+- **Nothing is translated or defaulted.** A new parameter must work the day Claude Code's API does. A field
+  that could not be honoured is refused with a 400 (`site_claude.REFUSED`), never dropped.
 - **Off by default, per site.** `AppCredential.may_call_claude` is set by a canopy superuser
-  (`PATCH /api/workspaces/{slug}/host-sites/{id}`), because canopy pays, and is cleared when the site's
-  signing keys or key URL change. It is read on every call, so turning it off is immediate.
-- **Only calls that keep nothing** (`site_claude.ENDPOINTS`): messages, token counts, models. Files, message
-  batches and the rest store objects under the KEY, so sites sharing canopy's key could read each other's.
-  Serving one needs per-site ownership first.
-- **Logged without content.** One `SiteClaudeCall` row per call that reached Anthropic: site, model, tokens
-  (cache reads and writes apart), outcome. Never a prompt or an answer.
-- **No limit of canopy's own.** Anthropic's rate limits and the spend limit on the key's Console workspace
-  apply to all sites together. Give the key its own workspace there, with a limit.
-- **Data terms are the key's.** What Anthropic retains is set on that key's organization; this path does not
-  check it, unlike `canopy.ai.complete` ([app-ai.md](app-ai.md)).
+  (`PATCH /api/workspaces/{slug}/host-sites/{id}`), because the calls spend the usage agents run on. It is
+  cleared when the site's signing keys or key URL change, and read on every call.
+- **Agents come first.** A runner answers at most `SITE_CALLS_MAX` of these at once (0 turns it off there),
+  beside its turns. The plan's usage itself is shared: nothing holds a part of it back for agents.
+- **Logged without content.** One `SiteClaudeCall` row per call offered to a runner: site, model, tokens,
+  outcome. The request waits in the cache for `OFFER_SECONDS` at most, and on the runner in a private
+  temporary folder until the call ends.
+- **Data terms are the subscription's.** A sensitive-data runner is never asked, since those run on an API key.
+
+## Not mirrored
+
+| | |
+|---|---|
+| Endpoints | only `POST /v1/messages`. Token counts, models, files and batches are a 404 |
+| `system` | follows two lines Claude Code always sends (its version, and that Claude is an agent on its SDK). Blocks are joined into one text, and their `cache_control` is Claude Code's |
+| `metadata` | Claude Code's own is sent |
+| `speed`, `service_tier`, `container`, `thread` | refused |
+| Size | 2 MB, JSON escaping included, against Anthropic's 32 MB. Shrink large photos first |
+| `anthropic-version` | Claude Code's |
+| Response headers | `request-id` is canopy's; there are no rate-limit headers |
+| Effort | Claude Code's default for the model, when the site sets none |
 
 ## When it fails
 
-canopy's own refusals have Anthropic's error shape, with a message that starts `canopy:`.
+Every error has Anthropic's shape, so its SDK raises its own exceptions and retries what it would.
 
 | Status | Means |
 |---|---|
-| 401 | the site's token: missing, expired, wrong key or wrong address |
-| 403 | the site is not authorized |
-| 404 | an endpoint that is not served |
-| 503 | canopy holds no key, or Anthropic refused canopy's key (logged as an error) |
-| 502 / 504 | Anthropic could not be reached, or was silent for 10 minutes |
+| 400, 404 | the request, in Anthropic's words, or a field or endpoint not served here |
+| 401 / 403 | the site's token is missing, expired, wrong key or wrong address / the site is not authorized |
+| 413 | over the size above |
+| 429 | every subscription login on the runner that took it is at its limit |
+| 503 | no runner in the workspace's list is online, or its logins need a person |
+| 529 | no runner had room within `OFFER_SECONDS`, or Anthropic is overloaded |
+| 502 / 504 | the runner stopped reporting / no answer in 10 minutes |
+
+A long answer should stream: a load balancer may close a request that is silent for a minute.
 
 ## Setting it up
 
-1. Put an Anthropic key in the `canopy-web/site-claude-api-key` secret and restart the service. The secret is
-   born `PLACEHOLDER`, which reads as off. Make the key in one Console workspace: Anthropic answers 400 to a
-   key scoped to the whole organization.
+1. The site's workspace has cloud runners in its runner list, on a release that has this.
 2. A superuser sets `may_call_claude` on the site.
 3. The site installs `dimagi-canopy` 0.44 or later and builds its client as above, with no `api_key`:
    Anthropic's SDK would send that instead.

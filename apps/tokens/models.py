@@ -386,8 +386,8 @@ class AppCredential(models.Model):
     #: busy one needs more than a widget does. Only a canopy superuser sets it: the
     #: budget is what bounds the contacts a leaked signing key can create.
     contact_token_issuer_limit = models.PositiveIntegerField(null=True, blank=True)
-    #: The site may call Anthropic's API on canopy's key (`apps/host_grants/site_claude.py`).
-    #: canopy pays, so only a canopy superuser sets it; changing the site's keys clears it.
+    #: The site may call Claude on canopy's subscriptions (`apps/host_grants/site_claude.py`).
+    #: It spends the usage agents run on, so only a canopy superuser sets it; changing the site's keys clears it.
     may_call_claude = models.BooleanField(default=False)
     #: Where canopy POSTs the agent's replies in this site's contacts' conversations
     #: (`apps/host_grants/reply_relay.py`): a relay site that carries those
@@ -1096,20 +1096,20 @@ class AgentStoredLoginUse(models.Model):
 
 
 class SiteClaudeCall(models.Model):
-    """One call a host site made to Anthropic through canopy (`apps/host_grants/site_claude.py`):
+    """One call a host site made to Claude through canopy (`apps/host_grants/site_claude.py`):
     which site, which model, what it used and how it ended. Never the prompt or the answer."""
 
     app = models.ForeignKey(AppCredential, on_delete=models.SET_NULL, null=True, blank=True,
                             related_name="claude_calls")
     #: The site's name as it was, so what it spent outlives its registration.
     app_name = models.CharField(max_length=100, db_index=True)
-    #: `v1/messages`, `v1/models`, …
+    #: Which of Anthropic's endpoints: `v1/messages`.
     endpoint = models.CharField(max_length=120)
     #: The model that answered; blank when none did.
     model = models.CharField(max_length=120, blank=True, default="")
     #: The HTTP status the site got.
     status = models.PositiveSmallIntegerField()
-    #: Anthropic's error type, or canopy's word for why no answer completed.
+    #: Anthropic's error type, or `interrupted` when the site hung up.
     error = models.CharField(max_length=60, blank=True, default="")
     input_tokens = models.PositiveIntegerField(default=0)
     output_tokens = models.PositiveIntegerField(default=0)

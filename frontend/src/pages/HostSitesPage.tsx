@@ -192,8 +192,8 @@ export function HostSitesPage(): JSX.Element | null {
                     </p>
                   )}
                   {app.may_call_claude && (
-                    // Set by a canopy superuser, never here: canopy pays for the calls.
-                    <p className="text-xs text-primary">May call Claude on canopy's key</p>
+                    // Set by a canopy superuser, never here: it spends the usage agents run on.
+                    <p className="text-xs text-primary">May call Claude on canopy's subscriptions</p>
                   )}
                 </div>
                 {isOwner && !app.revoked && (

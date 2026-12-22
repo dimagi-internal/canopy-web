@@ -233,14 +233,6 @@ Resources:
       Name: canopy-web/vapid-private-key
       SecretString: "PLACEHOLDER"
 
-  # canopy's Anthropic key for host sites' Claude calls (apps/host_grants/site_claude.py).
-  # Born "PLACEHOLDER", which the app reads as off (503).
-  SiteClaudeApiKey:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: canopy-web/site-claude-api-key
-      SecretString: "PLACEHOLDER"
-
   # The GitHub App's client secret. The client ID is NOT here: GitHub publishes
   # it and it appears in every authorize URL the browser visits, so it is a
   # plain container env var below. Only the secret half needs this treatment,
@@ -647,7 +639,6 @@ Resources:
             - { Name: SLACK_CLIENT_SECRET, ValueFrom: !Ref SlackClientSecret }
             - { Name: SLACK_SIGNING_SECRET, ValueFrom: !Ref SlackSigningSecret }
             - { Name: FIELD_ENCRYPTION_KEY, ValueFrom: !Ref FieldEncryptionKey }
-            - { Name: SITE_CLAUDE_API_KEY, ValueFrom: !Ref SiteClaudeApiKey }
           LogConfiguration:
             LogDriver: awslogs
             Options:

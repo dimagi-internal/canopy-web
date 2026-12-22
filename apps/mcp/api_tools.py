@@ -160,6 +160,8 @@ EXCLUDED: dict[str, str] = {
     "runner_github_readiness": _RUNNER,
     "runner_agents": _RUNNER,
     "claim_runner_mint": _RUNNER,
+    "take_model_call": _RUNNER,
+    "post_model_call_part": _RUNNER,
     "post_runner_mint_url": _RUNNER,
     "post_runner_mint_entry": _RUNNER,
     "post_runner_mint_result": _RUNNER,
