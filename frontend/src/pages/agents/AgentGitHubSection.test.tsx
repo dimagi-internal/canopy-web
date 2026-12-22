@@ -54,6 +54,8 @@ describe('AgentGitHubSection', () => {
       .toBe(UNSET.create_url)
     expect(screen.getByTestId('github-setup').textContent).toContain('dimagi-internal/echo')
     expect((screen.getByLabelText('GitHub token') as HTMLInputElement).type).toBe('password')
+    // 1Password otherwise takes the box for a sign-in form and offers to sign in to canopy.
+    expect(screen.getByLabelText('GitHub token').getAttribute('data-1p-ignore')).toBe('true')
   })
 
   it('gives an admin the paste box too, and says whose token is in force', async () => {

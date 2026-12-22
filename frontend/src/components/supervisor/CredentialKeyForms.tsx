@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { PASTED_SECRET } from '@/lib/pastedSecret'
 
 /** A token's or key's name, edited in place. Neither can say whose it is, so a
  *  person names it. */
@@ -76,7 +77,7 @@ export function ReplaceKey({ entryKey, disabled, isSet = true, onSave }: {
   }
   return (
     <div className="flex gap-2">
-      <input type="password" autoComplete="off" autoFocus value={value} onChange={(e) => setValue(e.target.value)}
+      <input {...PASTED_SECRET} autoFocus value={value} onChange={(e) => setValue(e.target.value)}
         placeholder="paste the new key" aria-label="New API key" className={inputClass} />
       <button type="button" disabled={disabled || !value.trim()} className={saveClass}
         onClick={async () => {
@@ -103,7 +104,7 @@ export function NewApiKey({ disabled, onSave, onCancel }: {
       <input value={name} onChange={(e) => setName(e.target.value)} placeholder="name (optional), e.g. ZDR org key"
         maxLength={200} aria-label="Name" className={inputClass.replace('font-mono ', '')} />
       <div className="flex gap-2">
-        <input type="password" autoComplete="off" autoFocus value={value} onChange={(e) => setValue(e.target.value)}
+        <input {...PASTED_SECRET} autoFocus value={value} onChange={(e) => setValue(e.target.value)}
           placeholder="paste the API key" aria-label="API key" className={inputClass} />
         <button type="button" disabled={disabled || !value.trim()} data-testid="cred-new-api-key-save" className={saveClass}
           onClick={async () => {

@@ -14,6 +14,7 @@ import { PasskeyInBrowserNotice } from "@/auth/PasskeyInBrowserNotice";
 import { kid, type RsaJwk } from "@/vault/registry";
 import { sealTo as sealToTargets, type WriteTarget } from "@/vault/writers";
 import { fingerprint, jkt } from "@/vault/zk";
+import { PASTED_SECRET } from '@/lib/pastedSecret'
 
 /**
  * "Secrets", opened from the chat's session menu: what this chat holds, and a
@@ -251,8 +252,7 @@ export function ShareSecretForm({ sessionId, agentSlug, onDone }: {
           <label className="block space-y-1">
             <span className="text-muted-foreground">Value</span>
             <input
-              type="password"
-              autoComplete="new-password"
+              {...PASTED_SECRET}
               value={value}
               onChange={(e) => setValue(e.target.value)}
               data-testid="secret-value"
