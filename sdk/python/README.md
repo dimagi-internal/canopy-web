@@ -26,10 +26,10 @@ with the sdist and wheel attached):
 
 ```
 # requirements.txt / pyproject — from the tag
-dimagi-canopy @ git+https://github.com/dimagi-internal/canopy-web@dimagi-canopy-v0.42.0#subdirectory=sdk/python
+dimagi-canopy @ git+https://github.com/dimagi-internal/canopy-web@dimagi-canopy-v0.43.0#subdirectory=sdk/python
 
 # or from the Release's wheel
-dimagi-canopy @ https://github.com/dimagi-internal/canopy-web/releases/download/dimagi-canopy-v0.42.0/dimagi_canopy-0.42.0-py3-none-any.whl
+dimagi-canopy @ https://github.com/dimagi-internal/canopy-web/releases/download/dimagi-canopy-v0.43.0/dimagi_canopy-0.43.0-py3-none-any.whl
 ```
 
 Add the `django` extra (`dimagi-canopy[django] @ ...`) for `canopy_sdk.django`,
@@ -795,6 +795,12 @@ CANOPY_HOST = {..., "SURFACES": {"workers": {
   statement's `aud`. canopy refuses a surface resource on another origin than your registered
   MCP server's.
 - A `record_uri` may be under your site's `PERSON_SCHEME` or any surface's `person_scheme`.
+
+## A product: report which parts of it are used
+
+`canopy_sdk.products.ProductClient` sends canopy a product's weekly counts per area and proposes its areas, signed with
+the key your site already has (`ProductClient.from_host(config, "my-product")`), or with a product key when it is not a
+host site. Counts only, never a person. Steps and the wire: `docs/architecture/connecting-a-product.md` in canopy-web.
 
 ## The live probe (optional, recommended)
 

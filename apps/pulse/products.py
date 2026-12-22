@@ -88,6 +88,12 @@ def view(request, slugs: list[str], shown: list[Week]) -> list[dict]:
     return out
 
 
+def may_add(request, slug: str) -> bool:
+    """May the viewer add a product to `slug` (`products.api.create_product`'s rule)?"""
+    actor, _why = actor_mod.resolve(request)
+    return actor is not None and actor.may_manage(slug)
+
+
 def busy(slugs: list[str], shown: list[Week]) -> list[dict]:
     """Product areas flagged in a shown week, as busy areas of kind `area` (`areas.busy`'s shape)."""
     products = list(Product.objects.filter(workspace_id__in=sorted(slugs)))

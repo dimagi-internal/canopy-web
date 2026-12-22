@@ -11,9 +11,10 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.tokens.models import AppCredential
 from apps.workspaces import permissions as perms
 from apps.workspaces.models import Workspace
 
@@ -28,6 +29,58 @@ class AreaError(ValueError):
 
 class AreaConflict(AreaError):
     """The change conflicts with what is held (a key taken, nothing to decide)."""
+
+
+class ProductTaken(AreaConflict):
+    """Another product has the slug."""
+
+
+def _repos(raw) -> list[str]:
+    out = [str(r).strip() for r in raw or []]
+    if any(not v.MATCHER.match(r) for r in out):
+        raise AreaError("repos are repository names")
+    return list(dict.fromkeys(out))
+
+
+def sites_of(workspace_id: str):
+    """The live host sites a product of `workspace_id` may speak as."""
+    return AppCredential.objects.filter(workspace_id=workspace_id, revoked_at__isnull=True)
+
+
+def _site(workspace_id: str, name: str):
+    name = (name or "").strip()
+    if not name:
+        return None
+    site = sites_of(workspace_id).filter(name=name).first()
+    if site is None:
+        raise AreaError(f"{workspace_id} has no host site named {name!r}: connect it in Settings › Host sites")
+    return site
+
+
+def create_product(*, workspace_id: str, slug: str, name: str, description: str = "", repos=None,
+                   site: str = "") -> Product:
+    if not v.is_key(slug or ""):
+        raise AreaError("slug is kebab-case")
+    name, description = _texts(name, description)
+    try:
+        with transaction.atomic():
+            return Product.objects.create(slug=slug, name=name, description=description, repos=_repos(repos),
+                                          workspace_id=workspace_id, site=_site(workspace_id, site))
+    except IntegrityError as e:
+        raise ProductTaken(f"the slug {slug!r} is taken; choose another") from e
+
+
+def edit_product(product: Product, *, name=None, description=None, repos=None, site=None) -> Product:
+    """Change what is given; `site` is a host site's name, "" to unlink."""
+    if name is not None or description is not None:
+        product.name, product.description = _texts(product.name if name is None else name,
+                                                   product.description if description is None else description)
+    if repos is not None:
+        product.repos = _repos(repos)
+    if site is not None:
+        product.site = _site(product.workspace_id, site)
+    product.save(update_fields=["name", "description", "repos", "site", "updated_at"])
+    return product
 
 
 def readable_slugs(user, slugs) -> set[str]:

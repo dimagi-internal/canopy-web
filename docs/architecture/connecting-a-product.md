@@ -1,0 +1,100 @@
+# Connecting a product
+
+How any product, yours or a partner's, reports to canopy which parts of it people use. canopy's own rules about what it
+holds and who may see it are in [products.md](products.md).
+
+A product sends **counts per area per week**: requests, actions, people, sessions, errors. Never who, an id, an address
+or a message: a report carrying any other field is refused whole. In return its owners see, in **Pulse › Products**, how
+each area is used week by week, and canopy's learning can weigh what people say against what they do.
+
+## 1. Add the product
+
+An owner or admin of the workspace that owns it adds it in **Pulse › Products › Add a product** (`create_product`). Its
+slug is fixed and unique across canopy.
+
+## 2. Say who speaks for it
+
+On the product's card, **How it reports**, choose one:
+
+| | When | What canopy holds |
+|---|---|---|
+| **Host site** (preferred) | the product is, or can be, a site connected to canopy ([Settings › Host sites](host-sites.md)): it publishes a public key | only the public key. Nothing secret is handed over; the product rotates its key itself by publishing the next one |
+| **Product key** (`cprk_…`) | anything else: a script, a hosted tool, a product with no site | a hash. The key is shown once; keep it in the product's own secrets, wherever it runs |
+
+A host site needs no agent, no page and no OAuth settings to report: its name and its public key (a JWKS URL, or a
+pasted PEM) are enough. The site must be registered in the product's own workspace. Unlinking a site, revoking it or
+revoking a key stops it at once. Both credentials open the four calls below, for that one product, and nothing else.
+
+## 3. Propose its areas
+
+An area is a part a user would recognise; most products have 5 to 20. Propose them once, and again when they change. An
+owner confirms each on the product's card; numbers are kept for a proposed area too.
+
+```yaml
+product: my-product
+name: My product
+areas:
+  - key: reports            # kebab-case, stable: a retired key is never reused
+    name: Reports
+    description: Build and share a report.
+    routes: [/reports/*]    # optional, as are code, docs, mcp_tools, events, agents
+```
+
+The lists say what grounds an area. A product whose source is private leaves `code` out.
+
+## 4. Send each week
+
+Once a week is over (weeks start on Monday, UTC), send it. Sending it again replaces it, so a retry or a backfill is safe.
+
+In Python, `canopy_sdk.products` does all of it:
+
+```python
+from datetime import date, timedelta
+from canopy_sdk.products import ProductClient
+
+client = ProductClient("my-product", canopy_url="https://canopy.dimagi.com",
+                       site_name="my-site", signing_key=PRIVATE_KEY_PEM, workspace="my-workspace")
+# a site that already uses the SDK:   ProductClient.from_host(host_config, "my-product")
+# with a product key instead:         ProductClient("my-product", canopy_url=..., key="cprk_...")
+
+monday = date.today() - timedelta(days=date.today().weekday() + 7)   # the last whole week's Monday
+client.propose_areas(open("product-areas.yaml").read())
+client.report_week(monday, {"reports": {"requests": 120, "actions": 14, "people": 9, "errors": 1}},
+                   unmapped_requests=7)
+client.areas()          # the areas canopy holds, and which are confirmed
+client.usage(weeks=4)   # the numbers as canopy holds them
+```
+
+In anything else, four HTTPS calls under `https://canopy.dimagi.com/api/product/v1`:
+
+| Call | Body |
+|---|---|
+| `POST /manifest` | `{"manifest": <the YAML text, or the object>}` |
+| `POST /area-usage` | `{"product": "my-product", "week_start": "<Monday, YYYY-MM-DD>", "areas": [{"key": "reports", "metrics": {"requests": 120}}], "unmapped": {"requests": 7}}` |
+| `GET /areas` | |
+| `GET /area-usage?weeks=4` | |
+
+`unknown` in the answer lists area keys canopy holds no area for: propose them, then send the week again. The metrics are
+`requests`, `actions`, `people`, `sessions`, `errors`, `error_classes` (class names to counts), `p95_ms`, `views` and
+`top_share_pct` (the busiest person's share, never who).
+
+**With a product key**, send `Authorization: Bearer cprk_…`.
+
+**Signing**, send `Authorization: Bearer <JWS>`: a compact JWS made for each request with the site's private key (RSA-4096
+`PS256`, or `EdDSA` / `ES256`), header `typ` `canopy-product-request+jwt` and `kid`, claims:
+
+| Claim | |
+|---|---|
+| `iss` | the site's name in canopy |
+| `product` | the product's slug |
+| `aud` | the URL called, without its query |
+| `iat`, `exp` | at most 60 seconds apart |
+| `jti` | unique: a request is used once |
+| `body_sha256` | hex SHA-256 of the exact body sent; of nothing for a GET |
+| `canopy_workspace` | the workspace the site is registered in (needed when two workspaces use one site name) |
+
+## When it is refused
+
+`detail` starts with a code: `not_linked` (link the site on the product's card), `unknown_issuer` (no such site in that
+workspace, or revoked), `bad_signature` (canopy's keys for the site do not match), `wrong_audience`, `wrong_body`,
+`expired`, `replayed`, `rate_limited`. A 422 names what is wrong in the report or the areas.

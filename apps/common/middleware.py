@@ -54,6 +54,7 @@ PUBLIC_PATH_PREFIXES = (
     "/api/sites/capability-leases",  # auth=None — self-enforces: a request signed by the site's own registered key, for a pool the agent named that site on (apps/capabilities/site_leases.py)
     "/api/sites/contacts",       # auth=None — self-enforces: a request signed by the site's own registered key, writing only that site's own people (apps/host_grants/contact_records_api.py); also /erase
     "/api/sites/runner-attestations",  # auth=None — self-enforces: a request signed by the site's own registered key, carrying a runner's single-use device-key proof (apps/host_grants/runner_attestations_api.py)
+    "/api/product/v1/",          # self-enforces (apps/products/product_auth.py): a product key, or a request signed by the registered key of the site linked to that product
     "/api/runner-sessions/",     # auth=None — self-enforces: an approved device key's proof (apps/harness/api_runner_sessions.py)
     "/api/harness/runners/pair-by-role",  # auth=None — self-enforces: the box's instance-role proof + an invitation its creator approved behind a passkey (apps/harness/api_runner_invitations.py)
     "/api/harness/runners/box-egress",  # auth=None — self-enforces: the box's instance-role proof; returns only that machine's runners' egress lock (apps/harness/api_box_egress.py)
@@ -316,8 +317,6 @@ class LoginRequiredMiddleware:
             request.user.is_authenticated
             or (getattr(request, "hcp_access", None) is not None
                 and request.path.startswith("/api/hcp/v1/"))
-            or (getattr(request, "product_key", None) is not None
-                and request.path.startswith("/api/product/v1/"))
             or _is_public(request.path)
             or _is_public_page(request.path)
             or is_verification_path(request.path)

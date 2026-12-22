@@ -24247,7 +24247,13 @@ export interface paths {
          */
         readonly get: operations["list_products"];
         readonly put?: never;
-        readonly post?: never;
+        /**
+         * Add a product to a workspace you manage
+         * @description A product people use, owned by `workspace`: what its areas, numbers and reports hang on. Name the connected
+         *     `site` it reports as, if it has one; otherwise make it a key (`mint_product_key`). Owners and admins of the
+         *     workspace only.
+         */
+        readonly post: operations["create_product"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -24267,6 +24273,32 @@ export interface paths {
          *     routes, MCP tools, events, agents), where it came from, its evidence, and any change proposed for it.
          */
         readonly get: operations["get_product"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Change a product: its name, description, repositories, or the host site it reports as
+         * @description Only what is given changes. `site` links a host site of the product's workspace: requests that site signs
+         *     with its own key may then report for this product and read its areas and numbers back; "" unlinks it, at once.
+         *     Owners and admins of the product's workspace only.
+         */
+        readonly patch: operations["update_product"];
+        readonly trace?: never;
+    };
+    readonly "/api/products/{slug}/connection": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * How a product reports to canopy: its host site, its keys, its last report
+         * @description Owners and admins of the product's workspace only.
+         */
+        readonly get: operations["get_product_connection"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -24513,13 +24545,13 @@ export interface paths {
         };
         /**
          * This product's area numbers as canopy holds them
-         * @description The last `weeks` (1-26) weeks of the key's product's numbers, as its owners see them in Pulse.
+         * @description The last `weeks` (1-26) weeks of the calling product's numbers, as its owners see them in Pulse.
          */
         readonly get: operations["product_get_area_usage"];
         readonly put?: never;
         /**
          * Report one week of this product's area usage (counts only)
-         * @description The contract's weekly report for the key's own product: counts per area from the closed metrics, and
+         * @description The contract's weekly report for the calling product: counts per area from the closed metrics, and
          *     `unmapped.requests`. Anything identifying is refused whole. Posting a week again replaces it.
          */
         readonly post: operations["product_post_area_usage"];
@@ -24560,7 +24592,7 @@ export interface paths {
         };
         /**
          * This product's areas as canopy holds them
-         * @description Every area canopy holds for the key's product, with its status and whether a change waits on its owners: what
+         * @description Every area canopy holds for the calling product, with its status and whether a change waits on its owners: what
          *     the product's analytics should map requests to.
          */
         readonly get: operations["product_get_areas"];
@@ -50630,6 +50662,8 @@ export interface components {
             readonly weeks: readonly components["schemas"]["PulseWeekOut"][];
             /** Products */
             readonly products: readonly components["schemas"]["PulseProductOut"][];
+            /** May Add */
+            readonly may_add: boolean;
             readonly rule: components["schemas"]["PulseAreaRuleOut"];
         };
         /**
@@ -67873,6 +67907,72 @@ export interface components {
             readonly areas: readonly components["schemas"]["ProductAreaOut"][];
             /** Proposals */
             readonly proposals: number;
+        };
+        /** ProductIn */
+        readonly ProductIn: {
+            /**
+             * Workspace
+             * @description The workspace that owns it: you manage learning there.
+             */
+            readonly workspace: string;
+            /**
+             * Slug
+             * @description Kebab-case, unique across canopy, and never changed.
+             */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * Description
+             * @default
+             */
+            readonly description: string;
+            /**
+             * Repos
+             * @description Its repositories, if you want them named.
+             */
+            readonly repos?: readonly string[];
+            /**
+             * Site
+             * @description The host site it reports as (Settings › Host sites), by name; empty for none.
+             * @default
+             */
+            readonly site: string;
+        };
+        /** ProductPatchIn */
+        readonly ProductPatchIn: {
+            /** Name */
+            readonly name?: string | null;
+            /** Description */
+            readonly description?: string | null;
+            /** Repos */
+            readonly repos?: readonly string[] | null;
+            /**
+             * Site
+             * @description A host site of the product's workspace, by name; "" unlinks it.
+             */
+            readonly site?: string | null;
+        };
+        /**
+         * ProductConnectionOut
+         * @description How the product reports to canopy, for the people who manage it.
+         */
+        readonly ProductConnectionOut: {
+            /** Product */
+            readonly product: string;
+            /** Site */
+            readonly site: string;
+            /** Sites */
+            readonly sites: readonly string[];
+            /** Keys */
+            readonly keys: number;
+            /** Last Report At */
+            readonly last_report_at: string | null;
+            /**
+             * Last Report Via
+             * @enum {string}
+             */
+            readonly last_report_via: "" | "site" | "key";
         };
         /** AreaChangeOut */
         readonly AreaChangeOut: {
@@ -101659,6 +101759,57 @@ export interface operations {
             };
         };
     };
+    readonly create_product: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProductIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly get_product: {
         readonly parameters: {
             readonly query?: never;
@@ -101677,6 +101828,99 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ProductOut"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly update_product: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProductPatchIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly get_product_connection: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductConnectionOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Not Found */
@@ -102288,6 +102532,33 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly product_post_area_usage: {
@@ -102321,8 +102592,35 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Unprocessable Content */
             readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -102363,8 +102661,35 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Unprocessable Content */
             readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -102394,6 +102719,33 @@ export interface operations {
             };
             /** @description Unauthorized */
             readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

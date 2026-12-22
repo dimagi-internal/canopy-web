@@ -5,6 +5,7 @@ import { decideArea, getPulseProducts, type PulseProductAreaOut, type PulseProdu
 import type { PulseWeekOut } from '@/api/pulse'
 import { Td, Th } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
+import { AddProduct, ProductConnection } from './ProductConnection'
 import { Sparkline } from './PulseLens'
 import { weekLabel } from './pulseMath'
 
@@ -25,15 +26,15 @@ export function ProductsView({ slug, weeks }: { slug: string; weeks: number }): 
   const { data, error } = useLoad(() => getPulseProducts(slug, weeks), [slug, weeks, nonce])
   if (error) return <p className="text-[13px] text-destructive">{error.message}</p>
   if (!data) return <p className="text-[13px] text-muted-foreground">Loading…</p>
-  if (data.products.length === 0) {
-    return <p className="text-[13px] text-muted-foreground" data-testid="pulse-products-empty">
-      No product is owned by a workspace here.</p>
-  }
+  const reload = () => setNonce((n) => n + 1)
   return (
     <div className="space-y-6" data-testid="pulse-products">
-      {data.products.map((p) => (
-        <Product key={p.slug} p={p} weeks={data.weeks} onChanged={() => setNonce((n) => n + 1)} />
-      ))}
+      {data.products.length === 0 && (
+        <p className="text-[13px] text-muted-foreground" data-testid="pulse-products-empty">
+          No product is owned by a workspace here.</p>
+      )}
+      {data.products.map((p) => <Product key={p.slug} p={p} weeks={data.weeks} onChanged={reload} />)}
+      {data.may_add && <AddProduct workspace={slug} onAdded={reload} />}
     </div>
   )
 }
@@ -68,6 +69,7 @@ function Product({ p, weeks, onChanged }: {
           </tbody>
         </table>
       </div>
+      {p.may_manage && <ProductConnection product={p.slug} workspace={p.workspace} />}
     </section>
   )
 }

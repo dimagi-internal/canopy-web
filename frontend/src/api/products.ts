@@ -21,6 +21,49 @@ export async function decideArea(product: string, key: string, decision: 'confir
   ensureOk(res, 'Failed to decide the proposal')
 }
 
+export type ProductConnectionOut = components['schemas']['ProductConnectionOut']
+export type ProductKeyOut = components['schemas']['ProductKeyOut']
+export type ProductKeyMintedOut = components['schemas']['ProductKeyMintedOut']
+
+/** Add a product to a workspace you manage. */
+export async function createProduct(body: { workspace: string; slug: string; name: string; description: string }): Promise<void> {
+  const res = await apiV2.POST('/api/products', { body: { ...body, repos: [], site: '' } })
+  ensureOk(res, 'Failed to add the product')
+}
+
+/** How a product reports to canopy: its host site, its keys, its last report (its managers only). */
+export async function getProductConnection(product: string): Promise<ProductConnectionOut> {
+  const res = await apiV2.GET('/api/products/{slug}/connection', { params: { path: { slug: product } } })
+  ensureOk(res, 'Failed to load how the product reports')
+  return res.data as unknown as ProductConnectionOut
+}
+
+/** Link the host site whose signed requests speak for the product; '' unlinks it. */
+export async function linkProductSite(product: string, site: string): Promise<void> {
+  const res = await apiV2.PATCH('/api/products/{slug}', { params: { path: { slug: product } }, body: { site } })
+  ensureOk(res, 'Failed to change the host site')
+}
+
+export async function listProductKeys(product: string): Promise<ProductKeyOut[]> {
+  const res = await apiV2.GET('/api/products/{slug}/keys', { params: { path: { slug: product } } })
+  ensureOk(res, 'Failed to load the keys')
+  return res.data as unknown as ProductKeyOut[]
+}
+
+/** A new product key. Its value is in this answer and never again. */
+export async function mintProductKey(product: string, label: string): Promise<ProductKeyMintedOut> {
+  const res = await apiV2.POST('/api/products/{slug}/keys', { params: { path: { slug: product } }, body: { label } })
+  ensureOk(res, 'Failed to make a key')
+  return res.data as unknown as ProductKeyMintedOut
+}
+
+export async function revokeProductKey(product: string, id: number): Promise<void> {
+  const res = await apiV2.POST('/api/products/{slug}/keys/{key_id}/revoke', {
+    params: { path: { slug: product, key_id: id } },
+  })
+  ensureOk(res, 'Failed to revoke the key')
+}
+
 export interface PageView { route: string; workspace: string; n: number }
 
 /** The browser's batch of page views: route patterns only, never a URL. */
