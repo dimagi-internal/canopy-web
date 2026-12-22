@@ -120,6 +120,8 @@ class HostSiteOut(Schema):
     #: The site may call Claude on canopy's subscriptions (`/api/sites/anthropic`). Only a
     #: canopy superuser sets it; changing the site's keys clears it.
     may_call_claude: bool = False
+    #: The caller is a canopy superuser, so may change `may_call_claude`.
+    can_set_may_call_claude: bool = False
     #: Where canopy POSTs the agent's replies in this site's contacts' conversations
     #: (reply push, for a site that relays them over its own channel); null = none.
     reply_webhook_url: str | None = None
@@ -204,7 +206,7 @@ def _set_by(app: AppCredential) -> str | None:
     return (who.email or who.get_username()) if who is not None else None
 
 
-def _out(app: AppCredential) -> HostSiteOut:
+def _out(app: AppCredential, user) -> HostSiteOut:
     return HostSiteOut(
         id=app.pk,
         name=app.name,
@@ -228,6 +230,7 @@ def _out(app: AppCredential) -> HostSiteOut:
         asserts_verified_email=app.asserts_verified_email,
         contact_token_issuer_limit=app.contact_token_issuer_limit,
         may_call_claude=app.may_call_claude,
+        can_set_may_call_claude=user.is_superuser,
         reply_webhook_url=app.reply_webhook_url or None,
         reply_webhook_set_by=_set_by(app),
         reply_mode=app.reply_mode,
@@ -300,7 +303,7 @@ def _app_or_404(request: HttpRequest, slug: str, app_id: int) -> AppCredential:
 def list_host_sites(request: HttpRequest, slug: str) -> list[HostSiteOut]:
     """Every site this workspace has connected, with what each may do."""
     try:
-        return [_out(a) for a in embed_apps.apps_for(request.user, slug)]
+        return [_out(a, request.user) for a in embed_apps.apps_for(request.user, slug)]
     except embed_apps.EmbedAppError as exc:
         raise _refuse(exc)
 
@@ -331,7 +334,7 @@ def register_host_site(request: HttpRequest, slug: str, payload: ConnectIn) -> S
         raise _refuse(exc)
     audit(event=EmbedAuditLog.CONNECT, request=request, app=app, actor=request.user,
           detail=f"origins={app.frame_origins()} agents={payload.agents}")
-    return Status(201, _out(app))
+    return Status(201, _out(app, request.user))
 
 
 @host_sites_router.patch("/{slug}/host-sites/{int:app_id}", response=HostSiteOut,
@@ -404,7 +407,7 @@ def update_host_site(request: HttpRequest, slug: str, app_id: int,
                  f"token_budget={app.contact_token_issuer_limit} "
                  f"claude={app.may_call_claude} "
                  f"reply_push={app.reply_webhook_url or ''}:{app.reply_mode}")
-    return _out(app)
+    return _out(app, request.user)
 
 
 class ConnectionCheckOut(Schema):

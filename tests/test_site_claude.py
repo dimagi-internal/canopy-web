@@ -406,8 +406,11 @@ def test_only_a_superuser_lets_a_site_call_claude_and_new_keys_end_it(w):
     def patch(**body):
         return client.patch(url, data=body, content_type="application/json")
 
+    listed = "/api/workspaces/acme/host-sites"
+    assert client.get(listed).json()[0]["can_set_may_call_claude"] is False
     assert patch(may_call_claude=True).status_code == 403
     get_user_model().objects.filter(pk=w["owner"].pk).update(is_superuser=True)
+    assert client.get(listed).json()[0]["can_set_may_call_claude"] is True
     assert patch(may_call_claude=True).json()["may_call_claude"] is True
     assert patch(origins=["https://example.org"]).json()["may_call_claude"] is True
     new = public_pem(generate_private_key("EdDSA"))

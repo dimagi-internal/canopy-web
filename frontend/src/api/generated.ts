@@ -49984,6 +49984,11 @@ export interface components {
              * @default false
              */
             readonly may_call_claude: boolean;
+            /**
+             * Can Set May Call Claude
+             * @default false
+             */
+            readonly can_set_may_call_claude: boolean;
             /** Reply Webhook Url */
             readonly reply_webhook_url?: string | null;
             /** Reply Webhook Set By */

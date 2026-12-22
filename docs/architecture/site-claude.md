@@ -78,6 +78,6 @@ A long answer should stream: a load balancer may close a request that is silent 
 ## Setting it up
 
 1. The site's workspace, or one above it, has cloud runners in its runner order, on a release that has this.
-2. A superuser sets `may_call_claude` on the site.
+2. A superuser presses **Allow Claude calls** on the site in Settings → Host sites (`may_call_claude`).
 3. The site installs `dimagi-canopy` 0.44 or later and builds its client as above, with no `api_key`:
    Anthropic's SDK would send that instead.

@@ -192,8 +192,23 @@ export function HostSitesPage(): JSX.Element | null {
                     </p>
                   )}
                   {app.may_call_claude && (
-                    // Set by a canopy superuser, never here: it spends the usage agents run on.
                     <p className="text-xs text-primary">May call Claude on canopy's subscriptions</p>
+                  )}
+                  {app.can_set_may_call_claude && !app.revoked && (
+                    // Canopy superusers only: it spends the usage every agent runs on.
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="mt-1"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(() =>
+                          updateHostSite(slug, app.id, { may_call_claude: !app.may_call_claude }),
+                        )
+                      }
+                    >
+                      {app.may_call_claude ? 'Stop Claude calls' : 'Allow Claude calls'}
+                    </Button>
                   )}
                 </div>
                 {isOwner && !app.revoked && (
