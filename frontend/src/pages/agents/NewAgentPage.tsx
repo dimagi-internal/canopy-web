@@ -17,6 +17,7 @@ import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { scopedPath } from '../../lib/scopedLinks'
 import { rememberedOwner, remember, Step, Field, RepoState, Problem } from './NewAgentParts'
 import { PageHeader } from '@/components/PageHeader'
+import { PASTED_SECRET } from '@/lib/pastedSecret'
 
 /**
  * Create an agent — the web half of `/canopy:create-agent`.
@@ -268,8 +269,7 @@ export function NewAgentPage(): JSX.Element {
         )}
         <Field label="GitHub token">
           <Input
-            type="password"
-            autoComplete="off"
+            {...PASTED_SECRET}
             value={token}
             onChange={(e) => setToken(e.target.value)}
             placeholder="github_pat_…"

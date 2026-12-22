@@ -10,6 +10,7 @@ import {
 import { useAuth } from '@/auth/AuthProvider'
 import { Button } from 'canopy-ui/ui'
 import { AccountRow, type PillTone } from '@/pages/agents/AccountRow'
+import { PASTED_SECRET } from '@/lib/pastedSecret'
 
 // GitHub is a PERSON's identity, delegated to this one agent — its owner's, or one of
 // its admins' — not an account of the agent's own. The person makes a fine-grained token
@@ -145,8 +146,7 @@ export function AgentGitHubSection({ slug }: { slug: string }) {
           </ol>
           <div className="flex flex-wrap items-center gap-2">
             <input
-              type="password"
-              autoComplete="off"
+              {...PASTED_SECRET}
               aria-label="GitHub token"
               value={token}
               onChange={(e) => setToken(e.target.value)}

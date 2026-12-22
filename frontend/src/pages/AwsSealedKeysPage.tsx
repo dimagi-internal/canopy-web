@@ -14,6 +14,7 @@ import type { Unlocked } from '@/vault/userKey'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
 import { sealTo, type WriteTarget } from '@/vault/writers'
 import { fingerprint, jkt, type Recipient } from '@/vault/zk'
+import { PASTED_SECRET } from '@/lib/pastedSecret'
 
 /**
  * Sealed AWS keys (`/aws-keys`, superusers): register each labs role's OWN AWS key, sealed in this
@@ -154,8 +155,8 @@ export function AwsSealedKeysPage(): JSX.Element {
           <input id="aws-akid" value={akid} onChange={(e) => setAkid(e.target.value)} autoComplete="off"
                  className="rounded-md border border-input bg-input px-2 py-1 font-mono" />
           <label htmlFor="aws-secret" className="text-muted-foreground">Secret access key</label>
-          <input id="aws-secret" type="password" value={secret} onChange={(e) => setSecret(e.target.value)}
-                 autoComplete="off" className="rounded-md border border-input bg-input px-2 py-1 font-mono" />
+          <input id="aws-secret" {...PASTED_SECRET} value={secret} onChange={(e) => setSecret(e.target.value)}
+                 className="rounded-md border border-input bg-input px-2 py-1 font-mono" />
         </div>
         {!agent && (
           <div className="mt-3" data-testid="aws-sealed-holders">

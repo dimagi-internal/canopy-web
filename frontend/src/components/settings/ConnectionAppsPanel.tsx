@@ -10,6 +10,7 @@ import { ApiError } from '@/api/problem'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { Button, CopyButton, Input } from 'canopy-ui/ui'
+import { PASTED_SECRET } from '@/lib/pastedSecret'
 
 /**
  * The OAuth clients ("apps") people and agents in this workspace connect with,
@@ -301,9 +302,8 @@ function AppCard({
           <span>Client secret</span>
           <Input
             id={id('client-secret')}
-            type="password"
+            {...PASTED_SECRET}
             value={secret}
-            autoComplete="new-password"
             placeholder={app.has_secret ? 'Saved — leave blank to keep' : ''}
             onChange={(e) => setSecret(e.target.value)}
           />

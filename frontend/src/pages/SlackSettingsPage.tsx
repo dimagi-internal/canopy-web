@@ -17,6 +17,7 @@ import { relativeAge } from '@/lib/relativeAge'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { PageHeader } from '@/components/PageHeader'
+import { PASTED_SECRET } from '@/lib/pastedSecret'
 
 // The workspace's Slack connection, and the one credential that lets canopy
 // keep the Slack app's `/<agent>` commands in step with each agent's Slack
@@ -186,8 +187,7 @@ export function SlackSettingsPage(): JSX.Element {
               </ol>
               <div className="flex gap-2">
                 <input
-                  type="password"
-                  autoComplete="off"
+                  {...PASTED_SECRET}
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
                   placeholder="xoxe-1-…"
