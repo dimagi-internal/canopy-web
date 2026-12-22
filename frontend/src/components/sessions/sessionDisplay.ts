@@ -30,6 +30,8 @@ export type Attention = {
   why?: string
   qualifier?: string
   blocking?: boolean
+  /** Something is running right now: the only thing a spinner or a green dot may show. */
+  running?: boolean
   delayed?: Delay | null
   unseen?: boolean
 }
@@ -143,7 +145,8 @@ export function runningState(
  * Runner: the bound runner, else the one its latest turn ran on, else the one
  * it was asked to start on.
  */
-/** The verdict in words and a tone: working → running, yours → asking, done → idle.
+/** The verdict in words and a tone: working → running when something is (`running`), else
+ *  held; yours → asking, done → idle.
  *  A blocking `yours` reads "waiting on you"; an unknown qualifier reads plain "your
  *  move", never "finished". A fault is not a move: it rides on `working` as `delayed`. */
 export function attentionStatus(a: Attention): Pick<SessionDisplay, 'tone' | 'label' | 'move' | 'why' | 'delayed'> {
@@ -151,7 +154,7 @@ export function attentionStatus(a: Attention): Pick<SessionDisplay, 'tone' | 'la
   switch (a.move) {
     case 'working':
       return {
-        tone: 'running',
+        tone: a.running ? 'running' : 'held',
         label: why === 'queued' ? 'queued' : 'working',
         move: 'working',
         why: why === 'queued' ? '' : why,
@@ -168,9 +171,9 @@ export function attentionStatus(a: Attention): Pick<SessionDisplay, 'tone' | 'la
               ? 'your move · finished'
               : 'your move',
         move: 'yours',
-        // A dialog's "waiting on your answer" says nothing the label does not; the
-        // person's own held text says what to do about it.
-        why: a.blocking && why !== 'waiting on your answer' ? why : '',
+        // A dialog's "waiting on your answer" says nothing the label does not; any other
+        // reason (held text, work that stopped partway) says what to do about it.
+        why: why !== 'waiting on your answer' ? why : '',
         delayed: null,
       }
     default:

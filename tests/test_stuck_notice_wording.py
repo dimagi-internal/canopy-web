@@ -98,13 +98,13 @@ def test_the_waiting_notice_uses_no_jargon(w):
 
 # --- who is on it: the session's own verdict ------------------------------------
 
-def test_an_investigation_holding_it_is_named_with_its_page_and_agrees_with_the_marker(w, ada):
+def test_an_investigation_holding_it_is_named_with_its_page(w, ada):
     turn = _over(w, Turn.FAILED, result_note="exit 1")
     inv = _investigation(w, turn)
     base_tick()
     _subject, body = _body()
-    delayed = feed.move_of(feed.facts_for(w["anchor"], viewer=w["jj"]))["delayed"]
-    assert delayed == {"kind": "failed", "why": "last turn failed", "handled_by": "Ada", "investigation_id": inv.pk}
+    verdict = feed.move_of(feed.facts_for(w["anchor"], viewer=w["jj"]))
+    assert (verdict["move"], verdict["why"]) == ("yours", feed.STOPPED_PARTWAY)
     assert "Who is on it: Ada is looking into why it failed." in body
     assert "What you need to do: Nothing, to get the problem fixed: Ada is on it." in body
     assert f"See the investigation: http://localhost:8000/w/dimagi/investigations/{inv.pk}" in body
@@ -224,8 +224,6 @@ def test_one_down_computer_is_one_notice_however_many_conversations_wait_on_it(w
 
 def test_no_notice_while_canopy_is_about_to_retry_it(w, monkeypatch):
     _over(w, Turn.FAILED)
-    monkeypatch.setattr(stuck, "_verdict", lambda turn, now: {"move": "working", "delayed": {
-        "kind": "failed", "why": "last turn failed", "handled_by": "canopy", "investigation_id": None}})
     monkeypatch.setattr(faults, "retry_plan", lambda *a, **k: "retried")
     assert base_tick() == 0
     assert mail.outbox == []

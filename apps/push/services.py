@@ -409,13 +409,14 @@ def _worth_a_push(session, user) -> bool:
     (not `finished`, unless the session asked for every completion) — the verdict the
     feed shows (`feed.attention`). So a run nobody attended that finished on its own
     (`done`), one housekeeping settled before this fires, or a fault the fleet owns
-    (`working`, `delayed`: a failed turn, a stall) never buzzes a phone.
+    (`working`, `delayed`) never buzzes a phone. Nor does work that stopped partway: its
+    person is told that once, by the `stuck_message` alert or its investigation's.
     The quiet-timer is what orders this after `housekeeping.settle_after_turn`: the settle
     runs on the turn's own commit, this minutes later."""
     from apps.canopy_sessions import feed
 
     verdict = feed.move_of(feed.facts_for(session, user))
-    if verdict["move"] != feed.YOURS:
+    if verdict["move"] != feed.YOURS or verdict["why"] == feed.STOPPED_PARTWAY:
         return False
     return verdict["qualifier"] != feed.FINISHED or session.notify_every_completion
 

@@ -546,9 +546,9 @@ function groupSessions(rows: ChatSession[]) {
     const g = groups.get(key) ?? { key, isAgent: false, isBundle: Boolean(s.bundle), asking: 0, running: 0, rows: [] }
     g.rows.push(s)
     g.isAgent ||= s.agent_slug === key
-    const state = sessionState(s)
-    if (sessionDisplay(s).tone === 'asking') g.asking += 1
-    if (state === 'working') g.running += 1
+    const { tone } = sessionDisplay(s)
+    if (tone === 'asking') g.asking += 1
+    if (tone === 'running') g.running += 1
     groups.set(key, g)
   }
   return [...groups.values()]

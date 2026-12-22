@@ -60467,6 +60467,11 @@ export interface components {
              * @default false
              */
             readonly blocking: boolean;
+            /**
+             * Running
+             * @default false
+             */
+            readonly running: boolean;
             readonly delayed?: components["schemas"]["SessionDelayOut"] | null;
             /**
              * Unseen

@@ -18,6 +18,7 @@ stale exactly when a runner dies.
 from __future__ import annotations
 
 import dataclasses
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -217,17 +218,34 @@ def rejection(turn: Turn) -> str | None:
 ENDED_PREFIX = "turn ended: "
 #: That line when nobody asked for the stop: the runner restarted under the turn, or the agent died.
 UNASKED_STOP = "canopy sent no cancel"
+#: The runner's whole note when it came back to find the turn's process dead (`cloud_runner`,
+#: adoption): "[runner] the turn's process … is gone / was gone …".
+_PROCESS_GONE = re.compile(r"\[runner\] the turn's process (?:\(pid \d+\) is|was) gone\b")
 CUT_OFF = ("it was cut off partway, and nobody stopped it. Its last step may have run. "
-           "Send a message to carry on.")
+           "If it does not pick up again by itself in a minute or two, send a message to carry on.")
+
+
+def _last_line(turn: Turn) -> str:
+    return (turn.result_note or "").strip().rsplit("\n", 1)[-1].strip()
+
+
+def cut_off(turn: Turn) -> bool:
+    """`turn` failed because its process stopped under it, and nobody asked for that. Never
+    true of a sensitive turn: its note is withheld, so there is nothing to tell it from."""
+    last = _last_line(turn)
+    return turn.status == Turn.FAILED and (
+        (last.startswith(ENDED_PREFIX) and UNASKED_STOP in last) or _PROCESS_GONE.match(last) is not None)
 
 
 def failure(turn: Turn) -> str | None:
     """Why a failed turn failed. The agent's own words before the runner's reason are its work,
     already in the conversation, and must not be shown as the error."""
     note = (turn.result_note or "").strip()
-    last = note.rsplit("\n", 1)[-1].strip()
-    if last.startswith(ENDED_PREFIX):
-        note = CUT_OFF if UNASKED_STOP in last else last
+    last = _last_line(turn)
+    if cut_off(turn):
+        note = CUT_OFF
+    elif last.startswith(ENDED_PREFIX):
+        note = last
     return note[:DETAIL_MAX] or None
 
 
