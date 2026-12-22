@@ -1,33 +1,34 @@
-"""orjson-backed renderer + problem+json content-type override."""
+"""The API's JSON renderer (pydantic-core's writer) + problem+json content-type override."""
 from __future__ import annotations
 
 import json
 
-import orjson
 from django.core.serializers.json import DjangoJSONEncoder
 from ninja.renderers import BaseRenderer
+from pydantic_core import PydanticSerializationError, to_json
 
 
-def orjson_bytes(data) -> bytes:
-    """`data` as orjson writes it. Raises `orjson.JSONEncodeError` on what orjson
-    cannot write: an integer past 64 bits, or nesting deeper than 254."""
-    return orjson.dumps(data, option=orjson.OPT_NON_STR_KEYS | orjson.OPT_UTC_Z)
+def json_bytes(data) -> bytes:
+    """`data` as compact JSON: UTC as `Z`, NaN and infinity as `null`. Raises
+    `PydanticSerializationError` on what it cannot write: nesting deeper than 254,
+    text that is not valid Unicode, or a type it does not know."""
+    return to_json(data, inf_nan_mode="null")
 
 
-class OrjsonRenderer(BaseRenderer):
+class JsonRenderer(BaseRenderer):
     media_type = "application/json"
 
     def render(self, request, data, *, response_status):
         try:
-            return orjson_bytes(data)
-        except orjson.JSONEncodeError:
-            # Free-form JSON a caller stored (a jsonb payload) may hold what orjson
-            # refuses — JSON allows an integer of any size and PostgreSQL keeps it.
-            # The standard encoder writes it; it is slower, so it is only the fallback.
+            return json_bytes(data)
+        except PydanticSerializationError:
+            # Free-form JSON a caller stored (a jsonb payload) may nest deeper than
+            # `json_bytes` writes. The standard encoder writes it; it is slower, so it is
+            # only the fallback.
             return json.dumps(data, cls=DjangoJSONEncoder, ensure_ascii=False).encode()
 
 
-class ProblemJsonRenderer(OrjsonRenderer):
+class ProblemJsonRenderer(JsonRenderer):
     """Used by the global error handler — sets `application/problem+json`."""
 
     media_type = "application/problem+json"
