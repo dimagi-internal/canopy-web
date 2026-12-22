@@ -18,8 +18,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture
 def cloud():
     user, ws, agent, session, runner = midturn_ctx()
-    Runner.objects.filter(pk=runner.pk).update(
-        kind=Runner.CLOUD, health={"checks": [{"name": "claim", "status": "ok", "detail": "claiming"}]})
+    Runner.objects.filter(pk=runner.pk).update(kind=Runner.CLOUD)
     runner.refresh_from_db()
     client = Client()
     client.force_login(user)
@@ -58,7 +57,7 @@ def test_the_list_draws_each_machine_and_says_how_complete_the_record_is(cloud):
           + [_sample(ago_min=1, not_claiming="memory", mem_available_min_mb=300)])
     got = client.get("/api/harness/machines/?hours=1").json()
     (m,) = got["machines"]
-    assert m["key"] == str(runner.pk) and m["runners"][0]["claim"] == "claiming"
+    assert m["key"] == str(runner.pk)
     assert got["step_seconds"] == 60 and len(m["points"]) == 5
     assert (m["recorded_minutes"], m["expected_minutes"]) == (5, 10)
     assert m["oom_kills"] == 1 and m["lowest_available_mb"] == 300 and m["turns"] == 1
@@ -66,6 +65,20 @@ def test_the_list_draws_each_machine_and_says_how_complete_the_record_is(cloud):
     assert m["points"][-1]["blocked_minutes"] == 1
     assert got["agents"] == [{"agent": agent.slug, "turns": 1, "measured": 1, "median_peak_mb": 1800,
                               "p90_peak_mb": 1800, "max_peak_mb": 1800}]
+
+
+def test_what_plugins_start_is_counted_over_the_turns_that_said(cloud):
+    _u, _ws, _a, session, runner, client = cloud
+    server = lambda mb, calls: {"plugin": "ace", "name": "ace-gdrive", "mb": mb, "calls": calls}  # noqa: E731
+    uses = [{"peak_mb": 900, "servers": [server(170, 0)]}, {"peak_mb": 900, "servers": [server(200, 3)]},
+            {"peak_mb": 900, "servers": []}, {"peak_mb": 900}]
+    now = timezone.now()
+    for i, use in enumerate(uses):
+        Turn.objects.create(chat_session=session, claimed_by=runner, status=Turn.DONE, idempotency_key=f"k{i}",
+                            started_at=now - dt.timedelta(minutes=9), finished_at=now, memory_use=use)
+    assert client.get("/api/harness/machines/?hours=1").json()["servers"] == {
+        "turns": 3, "median_unused_mb": 0,
+        "servers": [{"plugin": "ace", "name": "ace-gdrive", "started": 2, "used": 1, "median_mb": 170}]}
 
 
 def test_two_runners_on_one_box_are_one_machine(cloud):

@@ -11,7 +11,7 @@ import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
 import { HealthViews } from '../HealthViews'
 import { MachineRangeBar, useMachineRange } from './MachineRangeBar'
-import { chartPoints, machineState, MEMORY_LINES, memoryTop, most, percent, recorded, size } from './machineWords'
+import { chartPoints, machineState, MEMORY_LINES, memoryTop, most, percent, PROCESSOR_LINES, recorded, size } from './machineWords'
 
 // THE CLOUD MACHINES: each one now, and over time, on the same axes so they compare.
 // Drawn from the minute samples every cloud runner sends (`GET /api/harness/machines/`).
@@ -40,7 +40,7 @@ const METRICS: { value: Metric; label: string }[] = [
 ]
 const LINES: Record<Metric, { series: ChartSeries[]; format: (n: number) => string }> = {
   memory: { format: size, series: MEMORY_LINES },
-  cpu: { format: percent, series: [{ key: 'cpu_pct', label: 'busy', stroke: 'stroke-info', fill: 'fill-info' }] },
+  cpu: { format: percent, series: PROCESSOR_LINES },
   turns: { format: (n) => String(Math.round(n * 10) / 10), series: [{ key: 'turns', label: 'at once', stroke: 'stroke-info', fill: 'fill-info' }] },
   disk: { format: size, series: [{ key: 'disk_used_mb', label: 'used', stroke: 'stroke-info', fill: 'fill-info' }] },
 }
@@ -94,7 +94,10 @@ function Fleet({ fleet, workspace, search, onZoom }: {
                   <Td density="cozy-gap"><StatusBadge tone={state.tone} dot>{state.text}</StatusBadge></Td>
                   <Td density="cozy-gap" align="right" numeric nowrap>{m.now ? `${size(m.now.mem_used_mb)} of ${size(m.now.mem_total_mb)}` : '—'}</Td>
                   <Td density="cozy-gap" align="right" numeric nowrap>{size(m.lowest_available_mb)}</Td>
-                  <Td density="cozy-gap" align="right" numeric>{percent(m.now?.cpu_pct)}</Td>
+                  <Td density="cozy-gap" align="right" numeric nowrap>
+                    {percent(m.now?.cpu_pct)}
+                    {(m.now?.cpu_wait_pct ?? 0) >= 10 && <span className="block text-[11px] text-warning">work waited {percent(m.now?.cpu_wait_pct)}</span>}
+                  </Td>
                   <Td density="cozy-gap" align="right" numeric nowrap>{m.now ? `${m.now.turns} of ${m.now.turn_cap ?? '—'}` : '—'}</Td>
                   <Td density="cozy-gap" align="right" numeric nowrap>{size(m.now?.disk_free_mb)}</Td>
                   <Td density="cozy-gap" align="right" numeric>{m.turns}</Td>
@@ -124,6 +127,7 @@ function Fleet({ fleet, workspace, search, onZoom }: {
       </section>
 
       <Agents fleet={fleet} />
+      <PluginServers servers={fleet.servers} />
       <p className="text-[12px] text-muted-foreground">
         Each cloud machine records itself once a minute; a shaded stretch is time nothing was recorded.
         History is kept {fleet.keep_days} days. {firstWords(machines)}
@@ -161,6 +165,39 @@ function Agents({ fleet }: { fleet: MachineFleetOut }): JSX.Element {
                 <Td density="compact-gap" align="right" numeric>{size(a.median_peak_mb)}</Td>
                 <Td density="compact-gap" align="right" numeric>{size(a.p90_peak_mb)}</Td>
                 <Td density="compact" align="right" numeric>{size(a.max_peak_mb)}</Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  )
+}
+
+/** What plugins start with every run, against how many of the runs called it. */
+function PluginServers({ servers: s }: { servers: MachineFleetOut['servers'] }): JSX.Element | null {
+  if (!s.turns) return null
+  return (
+    <section aria-label="Plugin servers" className="overflow-x-auto">
+      <h2 className="text-[13px] font-semibold text-foreground">Servers that plugins start with a run</h2>
+      <p className="mb-2 text-[12px] text-muted-foreground">
+        Over {s.turns} runs that recorded it. A typical run holds {size(s.median_unused_mb)} for servers it never calls.
+      </p>
+      {s.servers.length > 0 && (
+        <table className="w-full max-w-3xl text-[12px]" data-testid="plugin-servers">
+          <thead><Tr head="plain">
+            <Th density="compact-gap">Plugin</Th><Th density="compact-gap">Server</Th>
+            <Th density="compact-gap" align="right">Runs that started it</Th>
+            <Th density="compact-gap" align="right">Runs that used it</Th>
+            <Th density="compact" align="right">Typical memory</Th>
+          </Tr></thead>
+          <tbody>
+            {s.servers.map((v) => (
+              <Tr key={`${v.plugin}/${v.name}`} rule="bottom-last">
+                <Td density="compact-gap">{v.plugin}</Td><Td density="compact-gap">{v.name}</Td>
+                <Td density="compact-gap" align="right" numeric>{v.started}</Td>
+                <Td density="compact-gap" align="right" numeric>{v.used}</Td>
+                <Td density="compact" align="right" numeric>{size(v.median_mb)}</Td>
               </Tr>
             ))}
           </tbody>

@@ -309,7 +309,8 @@ def _problem_out(p: ProductProblem, names: dict[int, str]) -> dict:
     person = inv is not None and inv.status == inv.ESCALATED
     has = names.get(inv.handler_id, "") if person else (inv.agent.name or inv.agent.slug) if inv and inv.agent else ""
     return {"id": p.pk, "kind": p.kind, "type": p.type, "file": p.file, "function": p.function, "line": p.line,
-            "area": p.area_key, "frames": p.frames, "request_id": p.request_id, "count": p.count, "days": p.days,
+            "area": p.area_key, "frames": p.frames, "request_id": p.request_id, "count": p.count,
+            "days": problems.shown_days(p),
             "first_seen_at": p.first_seen_at, "last_seen_at": p.last_seen_at, "first_release": p.first_release,
             "last_release": p.last_release, "status": p.status, "why": p.why, "returns": p.returns,
             "decided_at": p.decided_at, "decided_by": names.get(p.decided_by_id, ""), "decided_note": p.decided_note,

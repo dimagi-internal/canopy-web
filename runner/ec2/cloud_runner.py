@@ -7248,6 +7248,89 @@ def _process_memory() -> dict[int, tuple[int, str, int, int]]:
     return out
 
 
+# Which of its plugins' own MCP servers a turn started, what each held, and how often it was
+# called: Claude starts every one with the session, so this is what a turn pays for having a
+# plugin on. Only the plugin's and the server's names leave the box, never a command line.
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
+_PLUGIN_SERVERS: tuple[int, dict[tuple[str, str], str]] = (0, {})
+
+
+def _plugin_servers() -> dict[tuple[str, str], str]:
+    """{(plugin, the file its server runs): the server's name}, off the installed manifests."""
+    global _PLUGIN_SERVERS
+    listing = pathlib.Path.home() / ".claude" / "plugins" / "installed_plugins.json"
+    try:
+        stamp = listing.stat().st_mtime_ns
+        if stamp == _PLUGIN_SERVERS[0]:
+            return _PLUGIN_SERVERS[1]
+        installed = json.loads(listing.read_text())["plugins"]
+        roots = {key.partition("@")[0]: pathlib.Path(rows[0]["installPath"]) for key, rows in installed.items()}
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return {}
+    out: dict[tuple[str, str], str] = {}
+    for plugin, root in roots.items():
+        for name in (".claude-plugin/plugin.json", ".mcp.json"):
+            try:
+                servers = json.loads((root / name).read_text())["mcpServers"]
+                for server, how in servers.items():
+                    if how.get("command") and how.get("args"):
+                        out[plugin, pathlib.PurePath(str(how["args"][-1])).name] = str(server)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue
+    _PLUGIN_SERVERS = (stamp, out)
+    return out
+
+
+def _server_of(pid: int, servers: dict[tuple[str, str], str]) -> tuple[str, str] | None:
+    """The (plugin, server) this process was started as, or None. The turn may see its plugins
+    at another path than this user does, so the path only has to name the plugin and the file."""
+    try:
+        # npm joins its arguments with spaces.
+        said = (PROC_ROOT / str(pid) / "cmdline").read_text(errors="replace").replace("\0", " ").split()
+    except OSError:
+        return None
+    for path in map(pathlib.PurePath, reversed(said)):
+        for plugin in path.parts[:-1]:
+            if server := servers.get((plugin, path.name)):
+                return plugin, server
+    return None
+
+
+def _servers_held(procs: dict, children: dict, tree: list[int]) -> dict[tuple[str, str], int]:
+    """{(plugin, server): kB} of the plugin servers in this turn's tree."""
+    servers = _plugin_servers()
+    out: dict[tuple[str, str], int] = {}
+    for pid in tree if servers else ():
+        parent, name, *_ = procs[pid]
+        if name in _SHELLS or parent not in procs or procs[parent][1] != "claude":
+            continue
+        if (key := _server_of(pid, servers)) is None:
+            continue
+        todo, kb = [pid], 0
+        while todo:
+            p = todo.pop()
+            kb += procs[p][2]
+            todo.extend(children.get(p, ()))
+        out[key] = out.get(key, 0) + kb
+    return out
+
+
+def _note_server_calls(turn_id: str, events) -> None:
+    """Count this turn's calls to plugin servers (`mcp__plugin_<plugin>_<server>__<tool>`)."""
+    called = [m.group(1) for e in events or () if isinstance(e, dict) and e.get("kind") == "tool_start"
+              if (m := re.match(r"mcp__(plugin_.+?)__", str((e.get("payload") or {}).get("name") or "")))]
+    if not called:
+        return
+    with _TURN_MEMORY_LOCK:
+        if (rec := _TURN_MEMORY.get(turn_id)) is None:
+            return
+        calls = dict(rec.get("calls") or {})
+        for name in called:
+            rec["unsaved"] = rec.get("unsaved") or name not in calls
+            calls[name] = calls.get(name, 0) + 1
+        rec["calls"] = calls
+
+
 def _unit_peak_kb(pid: int) -> int | None:
     """The kernel's peak for the unit `pid` runs in, when that unit is one turn's own."""
     try:
@@ -7284,6 +7367,7 @@ def _sample_turn_memory() -> None:
         held.update(tree)
         total = sum(procs[p][2] for p in tree)
         unit = _unit_peak_kb(root)
+        servers = _servers_held(procs, children, tree)
         keep = None
         with _TURN_MEMORY_LOCK:
             rec = _TURN_MEMORY.get(turn_id)
@@ -7300,8 +7384,13 @@ def _sample_turn_memory() -> None:
                 rec.update(peak_kb=total, processes=len(tree), turns=running,
                            top=_largest(procs, tree))
                 if total - rec.get("kept_kb", 0) >= MEMORY_KEEP_STEP_KB:
-                    rec["kept_kb"] = total
-                    keep = {k: v for k, v in rec.items() if k not in ("pid", "now_kb")}
+                    rec["kept_kb"], rec["unsaved"] = total, True
+            # Each server at its own highest; a list, because the state file is JSON.
+            seen = {(p, s): kb for p, s, kb in rec.get("servers") or ()}
+            rec["unsaved"] = rec.get("unsaved") or not servers.keys() <= seen.keys()
+            rec["servers"] = [[*k, max(servers.get(k, 0), seen.get(k, 0))] for k in sorted(seen.keys() | servers.keys())]
+            if rec.pop("unsaved", False):
+                keep = {k: v for k, v in rec.items() if k not in ("pid", "now_kb")}
         # Only a turn that has a state already: writing one here would make a finished
         # turn's folder again, or one for a turn nothing will adopt.
         d = _turn_dir(turn_id) if keep else None
@@ -7473,6 +7562,11 @@ def _turn_memory_take(turn_id: str) -> dict | None:
         out["box_available_min_mb"] = rec["avail_kb"] // 1024
     if "unit_kb" in rec:
         out["unit_peak_mb"] = rec["unit_kb"] // 1024
+    calls = rec.get("calls") or {}
+    out["servers"] = [
+        {"plugin": p, "name": s, "mb": kb // 1024,
+         "calls": calls.get(re.sub(r"[^A-Za-z0-9_-]", "_", f"plugin_{p}_{s}"), 0)}
+        for p, s, kb in rec.get("servers") or ()]
     return out
 
 
@@ -18098,6 +18192,7 @@ def _adopt_turn(runner_id: str, turn_id: str, state: dict) -> None:
     executor = state.get("executor") or "cli"
 
     def emit(events, _tid=turn_id):
+        _note_server_calls(_tid, events)
         _api("POST", f"/turns/{_tid}/events", {"events": events})
 
     _TURN_ENV.relay_turn = turn_id
@@ -18581,6 +18676,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
             _adopt_resume_transcript(cwd, resume_id, _turn_agent_slug(turn))
 
         def emit(events, _tid=turn_id):
+            _note_server_calls(_tid, events)
             _api("POST", f"/turns/{_tid}/events", {"events": events})
 
         # Record the turn's session the moment it exists, so the binding is live

@@ -95,9 +95,17 @@ export function lanes<T extends { from: number; to: number }>(bars: readonly T[]
   return rows
 }
 
+/** How busy the processor was, and the most of the time something had to wait for it. A machine
+ *  near 100% with nothing waiting is well used; one where work waits is too small for its runs. */
+export const PROCESSOR_LINES: ChartSeries[] = [
+  { key: 'cpu_pct', label: 'busy', stroke: 'stroke-info', fill: 'fill-info' },
+  { key: 'cpu_wait', label: 'time work waited for it', stroke: 'stroke-special' },
+]
+
 /** What a runner reports of a turn at its end (`harness/memory_use.py`), typed. */
 export const memoryUse = (t: MachineTurnOut) => t.memory_use as {
   peak_mb?: number; average_mb?: number; processes_at_peak?: number; top?: { name: string; mb: number }[]
+  servers?: { plugin: string; name: string; mb: number; calls: number }[]
 }
 
 /** The most a turn held: as reported at its end, else (still running) as sampled so far. */

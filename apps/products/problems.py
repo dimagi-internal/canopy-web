@@ -34,7 +34,10 @@ logger = logging.getLogger(__name__)
 NEVER, REPORTING, STOPPED = "never", "reporting", "stopped"
 #: Without a report for this long, a product has stopped: six of the client's intervals, so a deploy is not silence.
 SILENT_AFTER = dt.timedelta(seconds=6 * wire.INTERVAL_SECONDS)
-DAYS_KEPT = 30
+#: Daily counts kept: the longest stretch of weeks Pulse shows, with the weeks before it they are judged by.
+DAYS_KEPT = 30 * 7
+#: Of those, the ones the problems page is given.
+DAYS_SHOWN = 30
 #: An ignored problem is work again past this many in a day, and this many times its usual day.
 JUMP_LEAST, JUMP_TIMES = 100, 10
 JUMP_LOOKBACK = 14
@@ -42,7 +45,7 @@ JUMP_LOOKBACK = 14
 JUMP_QUIET = dt.timedelta(days=1)
 #: Problems kept per product: past this a new one is refused (and said so), and fixed ones are forgotten first.
 MOST_PROBLEMS = 2000
-FORGET_FIXED_AFTER = dt.timedelta(days=180)
+FORGET_FIXED_AFTER = dt.timedelta(days=DAYS_KEPT)
 #: A report's times are clamped to this: a product's clock is its own.
 OLDEST = dt.timedelta(days=2)
 RECENT_REPORTS = 200
@@ -112,6 +115,7 @@ def _count(product: Product, report: dict, now: dt.datetime) -> Taken:
         got.test, feed.last_test_at = True, now
     if real or not got.test:
         feed.first_report_at = feed.first_report_at or now
+        feed.quiet_days = _quiet_days(feed, now)
         feed.last_report_at = now
         feed.release = report["release"] or feed.release
         _speaks_again(product, now)
@@ -136,6 +140,20 @@ def _count(product: Product, report: dict, now: dt.datetime) -> Taken:
         if work and row not in got.work:
             got.work.append(row)
     return got
+
+
+def _quiet_days(feed: ErrorFeed, now: dt.datetime) -> list[str]:
+    """The feed's quiet days, with those between its last report and this one when it had stopped in between."""
+    oldest, days = (now - dt.timedelta(days=DAYS_KEPT)).date().isoformat(), set(feed.quiet_days)
+    if feed.last_report_at and now - feed.last_report_at > SILENT_AFTER:
+        first, last = (at.astimezone(dt.timezone.utc).date() for at in (feed.last_report_at, now))
+        span = min((last - first).days, DAYS_KEPT)
+        days |= {(last - dt.timedelta(days=i)).isoformat() for i in range(span + 1)}
+    return sorted(d for d in days if d > oldest)
+
+
+def shown_days(row: ProductProblem, now: dt.datetime | None = None) -> dict[str, int]:
+    return _trimmed(row.days, now or timezone.now(), DAYS_SHOWN)
 
 
 def _add(product, row, fp, given, release, areas, now) -> tuple[ProductProblem, bool]:
@@ -183,8 +201,8 @@ def _jumped(row: ProductProblem, now: dt.datetime) -> bool:
     return row.days.get(today.isoformat(), 0) > max(JUMP_LEAST, JUMP_TIMES * usual)
 
 
-def _trimmed(days: dict, now: dt.datetime) -> dict:
-    oldest = (now - dt.timedelta(days=DAYS_KEPT)).date().isoformat()
+def _trimmed(days: dict, now: dt.datetime, kept: int = DAYS_KEPT) -> dict:
+    oldest = (now - dt.timedelta(days=kept)).date().isoformat()
     return {d: n for d, n in sorted(days.items()) if d > oldest}
 
 
