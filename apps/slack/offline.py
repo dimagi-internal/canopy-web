@@ -50,6 +50,7 @@ from .services import (
     resolve_principal,
     session_url,
     thread_key,
+    thread_title,
 )
 from .share import _slack_user
 
@@ -151,7 +152,8 @@ def take_offline(parent: Session, user, ask: str = "", *, slack_user_id: str = "
         return OfflineResult(FAILED, f"Slack refused the direct message: {e.error}.", http=502)
     dm_key = thread_key(installation.team_id, dm, root_ts)
     child = session_services.create_session(
-        workspace=parent.workspace, created_by=user, agent=agent, title=f"Offline: {title}"[:200],
+        workspace=parent.workspace, created_by=user, agent=agent,
+        title=f"Offline: {thread_title(installation, title)}"[:200],
         relation=lineage.BRANCH, parent={"session": parent, **({"turn": origin_turn} if origin_turn else {})},
         metadata={
             SLACK_THREAD_KEY: dm_key, "slack_team": installation.team_id, "slack_channel": dm,

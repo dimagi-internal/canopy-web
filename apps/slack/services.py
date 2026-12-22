@@ -46,6 +46,7 @@ from apps.harness import clis, sensitivity
 from apps.harness import initiator as who
 from apps.harness.ledger import append_events
 from apps.harness.models import Turn
+from apps.harness.session_sync import readable_title
 from apps.workspaces import links
 from apps.workspaces import services as wsvc
 
@@ -267,6 +268,26 @@ def strip_mentions(text: str, bot_user_id: str) -> str:
     def repl(m: re.Match) -> str:
         return "" if m.group(1) == bot_user_id else f"@{m.group(1)}"
     return client.unescape(re.sub(r"\s+", " ", _MENTION.sub(repl, text or "")).strip())
+
+
+#: What `strip_mentions` leaves of someone else's mention, and Slack's link markup.
+_BARE_MENTION = re.compile(r"(?<![\w@])@([UW][A-Z0-9]{8,})\b")
+_CHANNEL_LINK = re.compile(r"<#[A-Z0-9]+\|([^<>]+)>")
+_LABELLED_LINK = re.compile(r"<[^<>|\s]+\|([^<>]+)>")
+_BARE_LINK = re.compile(r"<(https?://[^<>|\s]+)>")
+
+
+def thread_title(installation: SlackInstallation | None, text: str) -> str:
+    """The name of a session started by this message: people by name rather than Slack
+    id, links by their label, and one sentence of it (`readable_title`). Asks Slack for
+    each name, so never call it inside a transaction."""
+    def name(m: re.Match) -> str:
+        found = client.display_name(slack_profile(installation, m.group(1))) if installation else ""
+        return found or "someone"
+
+    text = _BARE_MENTION.sub(name, _MENTION.sub(r"@\1", text or ""))
+    text = _BARE_LINK.sub(r"\1", _LABELLED_LINK.sub(r"\1", _CHANNEL_LINK.sub(r"#\1", text)))
+    return readable_title(text) or "Slack thread"
 
 
 def agent_list(installation: SlackInstallation) -> str:
@@ -696,7 +717,7 @@ def thread_session(*, agent: Agent, principal: Principal, key: str, inbound: Inb
         _sync_audience(existing, inbound, principal)
         return existing, False
     session = _new_thread_session(agent=agent, principal=principal, key=key, inbound=inbound,
-                                  title=title, cli=cli)
+                                  title=thread_title(installation_for(inbound.team_id), title), cli=cli)
     _sync_audience(session, inbound, principal)
     return session, True
 
@@ -1099,6 +1120,7 @@ def restart_from_click(installation: SlackInstallation, *, slack_user_id: str, c
         return _fork_confined(installation, closed, agent, principal, inbound, prompt, named=True)
     started = (f":arrow_forward: <@{slack_user_id}> started a new session with `{agent.slug}` "
                "from this thread. Reply in the thread to continue it.")
+    title = thread_title(installation, prompt)
     with transaction.atomic():
         # Locked: a double click, or two people clicking, start one session.
         Session.objects.select_for_update().get(pk=closed.pk)
@@ -1108,7 +1130,7 @@ def restart_from_click(installation: SlackInstallation, *, slack_user_id: str, c
         if live is None:
             session = _new_thread_session(agent=agent, principal=principal, key=key,
                                           inbound=replace(inbound, follow=False),
-                                          title=prompt or "Slack thread", cli=closed.cli)
+                                          title=title, cli=closed.cli)
     if session is None:
         _resolve_restart_notice(installation, channel_id, message_ts,
                                 f":arrow_forward: A new session with `{agent.slug}` was started from "
