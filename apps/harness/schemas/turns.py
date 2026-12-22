@@ -197,6 +197,9 @@ class TurnOut(Schema):
     # The plugin versions the turn ran with, `{plugin key: {"version", "sha"}}`, as its
     # runner read them off its plugin cache before Claude started. {} = not recorded.
     loaded_plugins: dict = {}
+    # The memory its processes used on the box, in MB (`harness.memory_use`): `peak_mb`,
+    # `average_mb`, what was running at the peak (`top`). {} = not measured.
+    memory_use: dict = {}
     parent_turn_id: uuid.UUID | None = None
     parent_session_id: uuid.UUID | None = None
     parent_task: str = ""
@@ -608,6 +611,9 @@ class TurnFinishIn(Schema):
     # plugin cache after the claim installed the agent's clone. Optional; an older runner
     # sends none and the turn's `loaded_plugins` stays {} (not recorded).
     loaded_plugins: dict | None = None
+    # The memory the turn's processes used, as the runner sampled it (`harness.memory_use`
+    # names the keys). Optional; without it the turn's `memory_use` stays {} (not measured).
+    memory_use: dict | None = None
     # With status `failed`: the Claude usage limit was the turn's ONLY output (no text,
     # no thinking, no tool call), so its message was not worked on and goes back in the
     # queue, once (`services.requeue_capped`). The value is the runner's id for this

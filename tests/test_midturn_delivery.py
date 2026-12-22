@@ -48,6 +48,32 @@ def test_a_follow_up_is_claimed_into_the_running_turn():
     assert claim_event.payload["rides_turn"] == str(first.pk)
 
 
+def test_a_full_box_is_offered_only_messages_for_the_turns_it_runs():
+    """A box at its limit asks for riders alone: an ordinary turn would strand claimed on it."""
+    from django.test import Client
+
+    user, ws, agent, session, runner = _ctx()
+    other = type(session).objects.create(workspace=ws, created_by=user, agent=agent, title="other")
+    waiting = _send(other, "k0", "a new conversation's message")
+    assert claim.claim_next_turn(runner, riders_only=True) is None, "it runs nothing to ride"
+    first = _send(session, "k1", "make the slide")
+    Turn.objects.filter(pk=first.pk).update(
+        status=Turn.RUNNING, claimed_by=runner, claimed_at=timezone.now(),
+        lease_expires_at=timezone.now() + _dt.timedelta(minutes=10))
+    assert claim.claim_next_turn(runner, riders_only=True) is None, "no message for it yet"
+    follow_up = _send(session, "k2", "skip the PR checks")
+
+    client = Client()
+    client.force_login(user)
+    got = client.post(f"/api/harness/runners/{runner.pk}/claim-riders")
+    assert got.status_code == 200, got.content
+    assert got.json()["id"] == str(follow_up.pk) and got.json()["rides_turn_id"] == str(first.pk)
+    assert client.post(f"/api/harness/runners/{runner.pk}/claim-riders").status_code == 204
+    waiting.refresh_from_db()
+    assert waiting.status == Turn.QUEUED
+    assert claim.claim_next_turn(runner) == waiting, "a box with room still takes it"
+
+
 def test_the_claimed_turn_tells_the_runner_what_it_rides():
     from apps.harness.claim_payload import issue_credentials
 

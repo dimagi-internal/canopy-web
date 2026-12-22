@@ -98,13 +98,28 @@ def claim_turn(request: HttpRequest, runner_id: uuid.UUID, paused: str = ""):
     their queued turns so nothing is claimed-then-released. Omitted by older runners
     (backward-compatible: no exclusions). `X-Canopy-Acts-As: editor|viewer` claims in
     that lower mode: a turn the runner's owner started runs as that role."""
+    return _claim(request, runner_id, paused)
+
+
+@router.post("/runners/{runner_id}/claim-riders", response={200: ClaimedTurnOut, 204: None})
+@gate("runner", kind="runner-protocol", step_up="runner protocol")
+def claim_rider(request: HttpRequest, runner_id: uuid.UUID, paused: str = ""):
+    """Claim the next message for a conversation this runner is running now, to deliver into
+    that running turn (`rides_turn_id` is always set), and nothing else. A runner at its own
+    limit of turns or memory asks here instead of `claim`: such a message starts no new turn."""
+    # A route of its own, not a flag on `claim`: a server too old to know the flag would
+    # ignore it and hand a full box an ordinary turn, where this is a 404.
+    return _claim(request, runner_id, paused, riders_only=True)
+
+
+def _claim(request: HttpRequest, runner_id: uuid.UUID, paused: str, *, riders_only: bool = False):
     runner = runner_or_404(request, runner_id)
     exclude = [s for s in (p.strip() for p in paused.split(",")) if s]
     from apps.workspaces import role_cap
 
     # A runner may claim in a lower mode it put itself in (X-Canopy-Acts-As).
     turn = claim.claim_next_turn(runner, exclude_slugs=exclude or None,
-                                    acts_as=role_cap.header_cap(request))
+                                    acts_as=role_cap.header_cap(request), riders_only=riders_only)
     if turn is None:
         return Status(204, None)
     # The same credentials the WebSocket claim carries — see `claim_payload.py`,

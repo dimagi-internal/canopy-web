@@ -354,6 +354,7 @@ function TurnRow({
           <Row label="Mode" value={t.turn_mode ? `${t.turn_mode}${t.turn_mode_basis ? ` (${t.turn_mode_basis})` : ""}` : ""} />
           <Row label="Runner" value={t.claimed_by_name ?? ""} />
           <Row label="Plugins loaded" value={t.claimed_by_name ? loadedPluginsText(t.loaded_plugins) : ""} testId="session-info-turn-plugins" />
+          <Row label="Memory used" value={t.claimed_by_name && t.finished_at ? memoryUseText(t.memory_use) : ""} testId="session-info-turn-memory" />
           <Row label="Claude session" value={t.session_id} mono copy />
           <Row label="Claimed" value={when(t.claimed_at)} />
           <Row label="Finished" value={when(t.finished_at)} />
@@ -381,6 +382,18 @@ export function loadedPluginsText(v: unknown): string {
   return Object.entries(v as Record<string, { version?: string; sha?: string }>)
     .map(([key, p]) => `${key} ${p?.version || "?"}${p?.sha ? ` (${p.sha.slice(0, 8)})` : ""}`)
     .join("\n");
+}
+
+const mb = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${n} MB`);
+
+/** What a run's processes used on its machine, and which programs held it at the peak.
+ *  A run its runner did not measure reads "not recorded". */
+export function memoryUseText(v: unknown): string {
+  const m = (v ?? {}) as { peak_mb?: number; average_mb?: number; top?: { name: string; mb: number }[] };
+  if (!m.peak_mb) return "not recorded";
+  const average = m.average_mb ? `, ${mb(m.average_mb)} on average` : "";
+  const top = (m.top ?? []).map((p) => `${p.name} ${mb(p.mb)}`).join(", ");
+  return `${mb(m.peak_mb)} at its peak${average}${top ? `\nAt the peak: ${top}` : ""}`;
 }
 
 function when(iso: string | null | undefined): string {

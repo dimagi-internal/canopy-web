@@ -196,6 +196,32 @@ def test_loaded_plugins_are_cleaned_and_bounded(client, agent):
                for v in kept.values())
 
 
+def test_the_finish_records_the_memory_the_turn_used(client, agent):
+    """What the runner sampled is kept, bounded to the known facts; the heavier report wins, so
+    a finish sent twice, or a lighter second attempt, never lowers it."""
+    tid = _claimed_turn(client, agent)
+    sent = {"peak_mb": 3738, "average_mb": 950.7, "samples": 40, "processes_at_peak": 48,
+            "turns_at_peak": 7, "box_available_min_mb": 6000, "unit_peak_mb": -1, "secret": "x",
+            "top": [{"name": "python3", "mb": 2700, "args": "--token"}, "bad"] + [{"name": "n", "mb": 1}] * 9}
+    first = client.post(f"/api/harness/turns/{tid}/finish", {"status": "done", "memory_use": sent},
+                        content_type="application/json")
+    assert first.status_code == 200, first.content
+    kept = first.json()["memory_use"]
+    assert kept["top"][0] == {"name": "python3", "mb": 2700} and len(kept.pop("top")) == 4
+    assert kept == {"peak_mb": 3738, "average_mb": 950, "samples": 40, "processes_at_peak": 48,
+                    "turns_at_peak": 7, "box_available_min_mb": 6000}
+    client.post(f"/api/harness/turns/{tid}/finish", {"status": "done", "memory_use": {"peak_mb": 10}},
+                content_type="application/json")
+    assert client.get(f"/api/harness/turns/{tid}").json()["memory_use"]["peak_mb"] == 3738
+
+
+def test_a_turn_no_runner_measured_has_no_memory_use(client, agent):
+    tid = _claimed_turn(client, agent)
+    fin = client.post(f"/api/harness/turns/{tid}/finish", {"status": "done", "memory_use": {"average_mb": 5}},
+                      content_type="application/json")
+    assert fin.status_code == 200 and fin.json()["memory_use"] == {}
+
+
 def test_finish_with_cancelled_status_is_accepted(client, agent):
     # C1: the runner's own cancel_turn interrupt calls client.finish(...,
     # status="cancelled") — the finish route must accept it, not 422 (which

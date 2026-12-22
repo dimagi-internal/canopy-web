@@ -16,7 +16,7 @@ from django.db import transaction
 from django.db.models import Q
 from pydantic import ValidationError
 
-from . import latency, routing, services
+from . import latency, memory_use, routing, services
 from .models import Runner, Turn
 from .schemas import HeartbeatIn, TurnFinishIn
 
@@ -196,6 +196,7 @@ def finish(turn: Turn, payload: TurnFinishIn) -> Turn:
     # reply push that finishing starts reads them.
     _record_latency(turn, payload.latency)
     _record_loaded_plugins(turn, payload.loaded_plugins)
+    memory_use.record(turn, payload.memory_use)
     if turn.status in Turn.TERMINAL:
         return turn  # idempotent finish
     # Read the state BEFORE finishing: a non-terminal result is ambiguous. It
