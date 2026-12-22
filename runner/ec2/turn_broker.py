@@ -237,6 +237,8 @@ FARMS_KEPT = 2
 #: Which way of making a farm made this one: a farm made another way is never reused or served.
 FARM_LAYOUT = "v:2"
 FARM_MIN_AGE_SECONDS = 24 * 3600
+#: Longer than any farm takes to make (its copies time out first).
+FARM_MAKING_SECONDS = 2 * 3600
 
 
 def _shared_env():
@@ -533,6 +535,11 @@ def _prune_farms(share: pathlib.Path, *, keep: str, now: float | None = None) ->
     for f in farms[FARMS_KEPT:]:
         if f.name != keep and now - f.stat().st_mtime > FARM_MIN_AGE_SECONDS:
             shutil.rmtree(f, ignore_errors=True)
+    # One being made when the broker was restarted: nothing else removes it.
+    for f in share.iterdir():
+        if f.name.startswith(".") and f.is_dir() and not f.is_symlink() \
+                and now - f.stat().st_mtime > FARM_MAKING_SECONDS:
+            shutil.rmtree(f, ignore_errors=True)
 
 
 # ── an agent's own folders: adopted, and seen at the runner's paths ──────────
@@ -559,6 +566,11 @@ ADOPT_KINDS = {
     "gog": (".gog/{slug}", None),
     # What an agent keeps for itself between turns: ~/.<slug>.
     "dot": (".{slug}", None),
+    # Its lent logins and its connections' tokens, which the runner refreshes while the turn runs, and
+    # its coaching ledger. Whole folders: a file replaced mid-turn is seen by the turn.
+    "delegated": (".canopy/delegated/{slug}", None),
+    "connections": (".canopy/connections/{slug}", None),
+    "coach": (".canopy/coach/{slug}", None),
     # The files a person sent with one turn (`name` is the turn).
     "attachments": ("work/attachments/{name}", _TURN),
 }
@@ -572,7 +584,9 @@ CWD_KINDS = ("session", "worktree", "agent")
 ORPHAN_KINDS = ("session", "worktree", "transcripts")
 #: Where both the runner and the turn user leave 0600 files, whose mode masks the folder's ACL:
 #: shared again at every adopt, so a turn reads what one run as the runner left.
-REGRANT_KINDS = ("transcripts", "gog", "dot")
+REGRANT_KINDS = ("transcripts", "gog", "dot", "delegated", "connections", "coach")
+#: An agent's own folders beside its clone, mounted in every turn of its that has them.
+OWN_KINDS = ("gog", "dot", "delegated", "connections", "coach")
 #: An orphan is kept this long before it goes: a turn may still have it mounted.
 ADOPTED_GRACE_SECONDS = 24 * 3600
 
@@ -783,7 +797,7 @@ def mirror_binds(root: pathlib.Path, runner: dict, slug: str, cwd: str) -> tuple
                 found = (kind, name)
     if found is None:
         raise Refused("A turn runs inside a folder of its own agent's.")
-    want = [("agent", ""), ("gog", ""), ("dot", "")]
+    want = [("agent", ""), *((kind, "") for kind in OWN_KINDS)]
     if found[0] != "agent":
         want.append(found)
     want.append(("transcripts", encode_project_dir(os.path.normpath(cwd))))
@@ -985,6 +999,21 @@ def maintain(root: pathlib.Path, runners, *, run=subprocess.run, now: float | No
 
 TURN_FILE_ENV = ("CANOPY_AGENT_ENV_FILE", "CANOPY_CALLER")
 TURN_FILE_FLAGS = ("--mcp-config",)
+
+
+def turn_login_paths(home: pathlib.Path, turn: str, env: dict) -> list[str]:
+    """The canopy login files the runner left for this turn, those there are: its own login, a
+    colleague's (a turn they asked for runs as them) and its chat's key. canopy's MCP servers find
+    them by path; without its own a turn acted with the agent's stored login, and one a colleague
+    asked for was refused."""
+    root = home / ".canopy"
+    named = [("agent-token/turn", turn, "token"), ("scoped/turn", env.get("CANOPY_SCOPED_TURN") or "", "token"),
+             ("chat/chat", env.get("CANOPY_CHAT_SESSION") or "", "key")]
+    paths = [root / folder / f"{name}.{ext}" for folder, name, ext in named if _LOGIN_NAME.fullmatch(name)]
+    return [str(p) for p in paths if os.path.lexists(p)]
+
+
+_LOGIN_NAME = re.compile(r"[0-9a-fA-F-]{8,64}")
 
 
 def turn_file_paths(env: dict, argv: list) -> list[str]:
@@ -1240,8 +1269,8 @@ class TurnBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             self.egress(uid, int(runner.get("uid") or 0), runner_locked(rid), run=self.run)
             binds = self.share(self.root, rid, runner, run=self.run)
             if mirror:
-                binds = [*binds, *snapshot_files(turn_file_paths(env, argv), runner, attempt, uid, gid,
-                                                 run=self.run)]
+                files = [*turn_file_paths(env, argv), *turn_login_paths(runner_home, turn, env)]
+                binds = [*binds, *snapshot_files(files, runner, attempt, uid, gid, run=self.run)]
             try:
                 under = [os.path.relpath(d, runner_home) for _s, d in [*rw, *binds]
                          if d != str(runner_home) and _under(d, runner_home)]
@@ -1540,6 +1569,9 @@ out["sees_other_state"] = can(lambda: os.listdir(decoy))
 def private(p):
     with os.fdopen(os.open(p, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f: f.write("probe")
 out["writes_transcript"] = can(lambda: private(os.path.join(transcripts, "probe.jsonl")))
+logins = os.path.join(home, ".canopy", "agent-token", "turn")
+out["logins"] = sorted(os.listdir(logins)) if os.path.isdir(logins) else []
+out["reads_login"] = bool(out["logins"]) and can(lambda: open(os.path.join(logins, out["logins"][0])).read())
 out["writes_tmp"] = can(lambda: write("/tmp/kept"))
 out["writes_beside"] = can(lambda: os.makedirs(os.path.join(home, ".local", "share", "uv", "tools"), exist_ok=True))
 commit = subprocess.run(["git", "-c", "user.name=probe", "-c", "user.email=probe@localhost", "commit", "-q",
@@ -1707,6 +1739,7 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
     broker._lock = threading.Lock()
     turn = "00000000-0000-4000-8000-" + f"{int(time.time()) % 10**12:012d}"
     stdin_turn = "00000000-0000-4000-8001-" + turn[-12:]
+    login = home / ".canopy" / "agent-token" / "turn" / f"{turn}.token"
     decoy = agent_state(root, runner_id, f"{slug}-other")
     transcripts = encode_project_dir(str(home / "work" / "sessions" / session))
     try:
@@ -1727,6 +1760,7 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
                 check(False, f"adopt {kind}: {exc}")
         _root_dirs(decoy)   # another agent's state, as `adopt` closes it
         close_state(decoy, "", runner["user"])
+        as_runner(["sh", "-c", 'umask 077; mkdir -p "${1%/*}" && echo none > "$1"', "sh", str(login)])
         locked = runner_locked(runner_id)
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "PROBE_PROXY_PORT": str(egress_port(uid)) if locked else ""}
         cwd = str(home / "work" / "sessions" / session)
@@ -1764,6 +1798,8 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         check(not got["sees_device_key"], "cannot see the runner's ~/.canopy (device key)")
         tried = others[0] if others else "none to try"
         check(not got["sees_other_agent"], f"cannot see another agent's clone ({tried})")
+        check(got["reads_login"] and got["logins"] == [login.name],
+              "reads its own canopy login and sees no other turn's")
         check(not got["sees_other_state"], "cannot see another agent's adopted folders")
         check(got["commits"], f"commits in a worktree made after its clone was adopted {got['commit_err']}".rstrip())
         check(got["writes_beside"], "makes files beside what is mounted in its home (uv's tools)")
@@ -1820,6 +1856,7 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         as_runner(["rm", "-rf", str(agent), str(home / "work" / "sessions" / session)])
         shutil.rmtree(agent_state(root, runner_id, slug), ignore_errors=True)
         shutil.rmtree(decoy, ignore_errors=True)
+        as_runner(["rm", "-f", str(login)])
         as_runner(["rm", "-rf", str(home / ".claude" / "projects" / transcripts)])
     failed = [w for ok, w in results if not ok]
     print(f"\n{len(results) - len(failed)} passed, {len(failed)} failed")

@@ -438,15 +438,70 @@ def test_a_conversations_tmp_goes_when_idle(tb, tmp_path):
     assert tb.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=full) == ["ada/tmp/-repo"]
 
 
+def test_a_turn_is_given_its_own_canopy_logins_and_no_other_turns(tb, tmp_path):
+    root = tmp_path / ".canopy"
+    chat = "633a89ff-fa04-415b-aef9-c0998e0bc027"
+    other = T.replace("0f3c", "1f3c")
+    for rel in (f"agent-token/turn/{T}.token", f"agent-token/turn/{other}.token", f"chat/chat/{chat}.key",
+                f"scoped/turn/{T}.token"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("x")
+    assert tb.turn_login_paths(tmp_path, T, {}) == [str(root / f"agent-token/turn/{T}.token")]
+    env = {"CANOPY_SCOPED_TURN": T, "CANOPY_CHAT_SESSION": chat}
+    assert tb.turn_login_paths(tmp_path, T, env) == [
+        str(root / f"agent-token/turn/{T}.token"), str(root / f"scoped/turn/{T}.token"),
+        str(root / f"chat/chat/{chat}.key")]
+    assert tb.turn_login_paths(tmp_path, T.replace("0f3c", "2f3c"), {"CANOPY_CHAT_SESSION": "../../x"}) == []
+
+
+def test_an_agents_lent_logins_are_mounted_and_no_others(tb, tmp_path):
+    root, r, home, cwd = _adopted(tb, tmp_path)
+    (home / ".canopy" / "delegated" / "eva").mkdir(parents=True)
+    tb.adopt(root, r, "ada", "connections", grant=_no_acl)
+    tb.adopt(root, r, "ada", "delegated", grant=_no_acl)
+    _binds, dests = tb.mirror_binds(root, r, "ada", cwd)
+    assert {str(home / ".canopy" / k / "ada") for k in ("connections", "delegated")} <= set(dests)
+    assert not any("eva" in d for d in dests)
+
+
+def test_a_half_made_farm_is_cleared(tb, tmp_path):
+    (tmp_path / ".abc.1.2").mkdir()
+    tb._prune_farms(tmp_path, keep="x")
+    assert (tmp_path / ".abc.1.2").is_dir()                       # one being made now
+    tb._prune_farms(tmp_path, keep="x", now=time.time() + tb.FARM_MAKING_SECONDS + 60)
+    assert not (tmp_path / ".abc.1.2").exists()
+
+
 # ── the runner's half ────────────────────────────────────────────────────────
+
+def test_a_login_staged_mid_turn_is_opened_to_the_turn(cloud_runner, monkeypatch, tmp_path):
+    home, turns = tmp_path / "home", tmp_path / "turns"
+    monkeypatch.setattr(cloud_runner.pathlib.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(turns))
+    folder = turns / "dimagi" / "agents" / "eva" / "delegated" / "_"
+    (folder / "google").mkdir(parents=True)
+    (home / ".canopy" / "delegated").mkdir(parents=True)
+    (home / ".canopy" / "delegated" / "eva").symlink_to(folder)
+    own = home / ".canopy" / "delegated" / "ada"                    # not adopted: left private
+    own.mkdir()
+    for f in (folder / "google" / "a.json", own / "a.json"):
+        f.write_text("{}")
+        os.chmod(f, 0o600)
+    cloud_runner._open_staged("eva")
+    cloud_runner._open_staged("ada")
+    assert (folder / "google" / "a.json").stat().st_mode & 0o777 == 0o660
+    assert (own / "a.json").stat().st_mode & 0o777 == 0o600
+
 
 def test_a_turn_with_no_chat_and_its_own_folder_are_adopted(cloud_runner, tmp_path):
     home = tmp_path / "h"
     cwd = home / "work" / "agents" / "hal" / "0f3c2a1e"
-    (home / ".hal").mkdir(parents=True)
+    for own in (".hal", ".canopy/delegated/hal", ".canopy/coach/hal", ".canopy/delegated/eva"):
+        (home / own).mkdir(parents=True)
     got = cloud_runner.turn_user_adoptions("hal", cwd, {}, home=home, work_dir=str(home / "work"))
     assert got == [("agent", ""), ("worktree", "0f3c2a1e"),
-                   ("transcripts", cloud_runner._encode_project_dir(cwd)), ("dot", "")]
+                   ("transcripts", cloud_runner._encode_project_dir(cwd)), ("connections", ""),
+                   ("dot", ""), ("delegated", ""), ("coach", "")]
     with pytest.raises(OSError):   # another agent's
         cloud_runner.turn_user_adoptions("eva", cwd, {}, home=home, work_dir=str(home / "work"))
 
@@ -562,11 +617,12 @@ def test_what_a_turn_adopts_follows_its_cwd(cloud_runner, tmp_path):
     home, work = tmp_path / "h", str(tmp_path / "h" / "work")
     got = cloud_runner.turn_user_adoptions("hal", home / "work" / "sessions" / "abc" / "sub",
                                            {"GOG_HOME": str(home / ".gog" / "hal")}, home=home, work_dir=work)
-    assert [k for k, _n in got] == ["agent", "session", "transcripts", "gog"]
+    assert [k for k, _n in got] == ["agent", "session", "transcripts", "gog", "connections"]
     assert got[1] == ("session", "abc")
     assert got[2] == ("transcripts", cloud_runner._encode_project_dir(home / "work" / "sessions" / "abc" / "sub"))
     assert [k for k, _n in cloud_runner.turn_user_adoptions("hal", home / "agents" / "hal", {}, home=home,
-                                                            work_dir=work)] == ["agent", "transcripts"]
+                                                            work_dir=work)] == ["agent", "transcripts",
+                                                                                "connections"]
     with pytest.raises(OSError):
         cloud_runner.turn_user_adoptions("hal", home / "agents" / "eva", {}, home=home, work_dir=work)
     with pytest.raises(OSError):
