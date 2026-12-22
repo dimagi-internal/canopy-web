@@ -6,12 +6,14 @@ const approveSealedGrant = vi.fn()
 const machinesToSealTo = vi.fn()
 const makeSealedSession = vi.fn()
 const putSealedSession = vi.fn()
+const vouchForMachineKeys = vi.fn()
 const unlock = vi.fn()
 const getAwsGrant = vi.fn()
 vi.mock('@/aws/sealedSession', () => ({
   approveSealedGrant: (...a: unknown[]) => approveSealedGrant(...a),
   machinesToSealTo: (...a: unknown[]) => machinesToSealTo(...a),
   makeSealedSession: (...a: unknown[]) => makeSealedSession(...a),
+  vouchForMachineKeys: (...a: unknown[]) => vouchForMachineKeys(...a),
   SealedSessionError: class extends Error {},
 }))
 vi.mock('@/api/awsSealed', () => ({
@@ -67,6 +69,21 @@ describe('AwsSealedApprove', () => {
     expect([...approveSealedGrant.mock.calls[1][2]]).toEqual(['9'])
   })
 
+  it('shows an RSA key nobody confirmed, then approves with it confirmed', async () => {
+    approveSealedGrant
+      .mockResolvedValueOnce({ kind: 'keys', keys: [{ kid: 'onqU6Y2Z79oG9qiX', machines: ['fleet-1', 'fleet-2'] }] })
+      .mockResolvedValueOnce({ kind: 'approved', card: CARD, session: SESSION })
+    render(<AwsSealedApprove card={CARD} step={STEP} comment="" onCard={() => undefined} />)
+    fireEvent.click(screen.getByTestId('aws-sealed-run'))
+    const prompt = await screen.findByTestId('confirm-machine-keys')
+    expect(prompt.textContent).toContain('ONQU 6Y2Z 79OG 9QIX')
+    expect(prompt.textContent).toContain('fleet-1, fleet-2')
+    fireEvent.click(screen.getByTestId('confirm-machine-keys-accept'))
+    await waitFor(() => expect(screen.getByTestId('aws-sealed-done')).toBeTruthy())
+    expect([...approveSealedGrant.mock.calls[1][4]]).toEqual(['onqU6Y2Z79oG9qiX'])
+    expect(screen.queryByTestId('confirm-machine-keys')).toBeNull()
+  })
+
   it('a refusal says why and leaves the button to try again', async () => {
     approveSealedGrant.mockRejectedValue(new Error('The passkey step was unsuccessful.'))
     render(<AwsSealedApprove card={CARD} step={STEP} comment="" onCard={() => undefined} />)
@@ -78,7 +95,7 @@ describe('AwsSealedApprove', () => {
   it('renewing makes new keys with one touch and hands them over, never approving again', async () => {
     getAwsGrant.mockResolvedValue(grant(120, 20))
     unlock.mockResolvedValue({ userId: '7', publicJwk: {} })
-    machinesToSealTo.mockResolvedValue({ to: [{ kind: 'device', target: 't', publicJwk: {} }] })
+    machinesToSealTo.mockResolvedValue({ to: [{ kind: 'device', target: 't', publicJwk: {} }], vouch: ['k1'] })
     makeSealedSession.mockResolvedValue(SESSION)
     putSealedSession.mockResolvedValue({})
     render(<AwsSealedApprove card={{ ...CARD, status: 'done', can_decide: false }} step={STEP} comment="" renew
@@ -88,6 +105,7 @@ describe('AwsSealedApprove', () => {
     expect(unlock).toHaveBeenCalledTimes(1)
     expect(approveSealedGrant).not.toHaveBeenCalled()
     expect(putSealedSession).toHaveBeenCalledWith('ace', 5, { value_zk: 'zks1:x', expires_at: '2030-01-01T01:00:00Z' })
+    expect(vouchForMachineKeys.mock.calls[0][2]).toEqual(['k1'])
   })
 
   it('an approved grant whose keys last as long as it does says so, with no button to press', async () => {

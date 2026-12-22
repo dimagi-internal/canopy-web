@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { generateKeyPair, jkt, openSealedValue } from '@/vault/zk'
+import { kid } from '@/vault/registry'
+import { b64u, endorse, generateKeyPair, jkt, openSealedValue } from '@/vault/zk'
 
 const putSealedKey = vi.fn()
 const roles = vi.fn()
@@ -11,8 +12,11 @@ vi.mock('@/api/awsSealed', () => ({
   listSealedKeyHolders: () => holders(),
   putSealedKey: (...a: unknown[]) => putSealedKey(...a),
   deleteSealedKey: vi.fn(),
-  getAgentMachines: vi.fn(),
+  getAgentMachines: () => getAgentMachines(),
 }))
+const getAgentMachines = vi.fn()
+const addZkEndorsements = vi.fn()
+vi.mock('@/api/vault', async (real) => ({ ...(await real<object>()), addZkEndorsements: (...a: unknown[]) => addZkEndorsements(...a) }))
 const unlock = vi.fn()
 vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: () => unlock(), element: null }) }))
 
@@ -48,5 +52,36 @@ describe('AwsSealedKeysPage', () => {
     expect(opened).toEqual({ AccessKeyId: 'AKIAEXAMPLEEXAMPLE12', SecretAccessKey: 'not-a-real-secret' })
     // The form clears once the save comes back, a render after the call.
     await waitFor(() => expect((screen.getByLabelText('Secret access key') as HTMLInputElement).value).toBe(''))
+  })
+
+  it('a standing agent\'s machine with an RSA key nobody confirmed: shown first, then sealed to and vouched for', async () => {
+    const me = await generateKeyPair()
+    const box = await generateKeyPair()
+    const target = await jkt(box.publicJwk)
+// Sealed to, never opened here: any 4096-bit odd modulus serves as the public key.
+    const publicJwk = { kty: 'RSA' as const, n: b64u(new Uint8Array(512).fill(0xff)), e: 'AQAB' }
+    const rsa = { publicJwk, kid: await kid(publicJwk) }
+    roles.mockResolvedValue([{ ...ROLE, standing: ['ada'], standing_bindings: { ada: 'aws-role:labs-readwrite@ada' } }])
+    holders.mockResolvedValue([])
+    getAgentMachines.mockResolvedValue({
+      agent: 'ada', agent_id: '5', kv: 0, declared: [], stored: [],
+      recipients: [{ kind: 'device', target, label: 'fleet-1 · key', public_jwk: box.publicJwk, key_jkt: target, rsa_public_jwk: rsa.publicJwk,
+                     rsa_kid: rsa.kid, kem_algs: ['rsa-oaep-4096', 'ecdh-es'], reads_v3: true }],
+      endorsements: [{ ...(await endorse(me.scalar, me.publicJwk, '5', 'device', target, box.publicJwk)), by: '7',
+                       by_email: 'jj@dimagi.com', by_public_jwk: me.publicJwk }],
+    })
+    unlock.mockResolvedValue({ userId: '7', privateKey: me.privateKey, publicJwk: me.publicJwk, scalar: me.scalar })
+    putSealedKey.mockResolvedValue({})
+    addZkEndorsements.mockResolvedValue({ stored: 1 })
+    render(<AwsSealedKeysPage />)
+    fireEvent.change(await screen.findByLabelText('Role'), { target: { value: 'labs-readwrite' } })
+    fireEvent.change(screen.getByLabelText('Sealed to'), { target: { value: 'ada' } })
+    fireEvent.change(screen.getByLabelText('Access key id'), { target: { value: 'AKIAEXAMPLEEXAMPLE12' } })
+    fireEvent.change(screen.getByLabelText('Secret access key'), { target: { value: 'not-a-real-secret' } })
+    fireEvent.click(screen.getByTestId('aws-sealed-seal'))
+    fireEvent.click(await screen.findByTestId('confirm-machine-keys-accept'))
+    await waitFor(() => expect(addZkEndorsements).toHaveBeenCalled())
+    expect((putSealedKey.mock.calls[0][1] as { value_zk: string }).value_zk.startsWith('zks3:')).toBe(true)
+    expect(addZkEndorsements.mock.calls[0]).toMatchObject(['ada', [{ kind: 'device', target: rsa.kid, v: 3 }]])
   })
 })

@@ -2,7 +2,7 @@
 // (docs/architecture/vault-crypto.md § Writers): RSA-4096 to a machine whose RSA key a trusted person
 // endorsed (v3), P-256 to one without, in one zks3; zks1 while a machine's CLI cannot read
 // zk-v3. The vectors' RSA key stands in for the machine's: no RSA key is generated here.
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import zkRaw from '../../../docs/vault/zk-v3/zk_v3_vectors.json?raw'
 import type { AwsSealedHolder, AwsSealing } from '@/api/awsSealed'
 import type { ZkRecipientsOut } from '@/api/vault'
@@ -10,14 +10,17 @@ import { bindRsaKey, rsaKeyFromPkcs8 } from '@/vault/keysetV3'
 import { endorseMsgV3, openSealedValue } from '@/vault/registry'
 import type { Unlocked } from '@/vault/userKey'
 import { sealTo } from '@/vault/writers'
-import { endorse, generateKeyPair, jkt, openSealedValue as openZks1, sealValue, signWithScalar, unb64u } from '@/vault/zk'
-import { holderTarget, machinesToSealTo, makeSealedSession } from './sealedSession'
+import { charterMsg, endorse, generateKeyPair, jkt, openSealedValue as openZks1, sealValue, signCharter, signWithScalar, unb64u } from '@/vault/zk'
+import { approveSealedGrant, holderTarget, machinesToSealTo, makeSealedSession, vouchForMachineKeys, type ApproveDeps } from './sealedSession'
 
 // STS is not what this suite is about (sts.test.ts is): the session it answers is fixed.
 vi.mock('./sts', () => ({
   assumeRole: vi.fn(async () => ({ Version: 1, AccessKeyId: 'ASIAMINTED', SecretAccessKey: 's', SessionToken: 't',
                                    Expiration: '2030-01-01T01:00:00Z' })),
 }))
+
+const addZkEndorsements = vi.fn()
+vi.mock('@/api/vault', async (real) => ({ ...(await real<object>()), addZkEndorsements: (...a: unknown[]) => addZkEndorsements(...a) }))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the vectors file, read as JSON
 const I = (JSON.parse(zkRaw) as { inputs: Record<string, any> }).inputs
@@ -118,5 +121,83 @@ describe('sealing a role key to its approvers', () => {
     const forged = { ...jj.holder, rsa_binding: { sig_alg: 'es256', by_kid: 'x', sig: 'y' } } as AwsSealedHolder
     const value = await sealTo('k', 'aws-role:r', 'AWS_ACCESS_KEY', 0, [holderTarget(forged)])
     expect(value.startsWith('zks1:')).toBe(true)
+  })
+})
+
+// A fleet: two machines, one shared key pair, whose P-256 key the approver vouched for (directly or
+// by charter) before the RSA key existed. canopy-web refuses a P-256 copy to it (the downgrade guard).
+describe('a trusted machine whose RSA key nobody has vouched for', () => {
+  beforeEach(() => { addZkEndorsements.mockReset().mockResolvedValue({ stored: 1 }) })
+
+  async function fleet(opts: { by?: 'endorsement' | 'charter'; readsV3?: boolean } = {}) {
+    const me = await generateKeyPair()
+    const unlocked = { userId: '7', privateKey: me.privateKey, publicJwk: me.publicJwk, scalar: me.scalar } as Unlocked
+    const rsa = await rsaKeyFromPkcs8(unb64u(I.rsa_device_pkcs8_b64u))
+    const box = await generateKeyPair()
+    const target = await jkt(box.publicJwk)
+    const by = { by: '7', by_email: 'jj@dimagi.com', by_public_jwk: me.publicJwk }
+    const row = (name: string) => ({
+      kind: 'device', target, label: `${name} · ${name} (fleet runner key)`, public_jwk: box.publicJwk, key_jkt: target,
+      rsa_public_jwk: rsa.publicJwk, rsa_kid: rsa.kid, kem_algs: BOTH, reads_v3: opts.readsV3 ?? true })
+    const fields = { tree_root: 'dimagi', fleet_id: 'f', ecdh_jkt: target, aws_account: '1', role_arn: 'arn', owner: 'jj@dimagi.com',
+                     issued_at: '2026-12-10T12:19:27Z' }
+    const charter = await signCharter(me.scalar, me.publicJwk, fields, box.publicJwk)
+    const machines = {
+      agent: 'ada', agent_id: AGENT, kv: 0, declared: [], stored: [], recipients: [row('fleet-1'), row('fleet-2')],
+      endorsements: opts.by === 'charter' ? []
+        : [{ ...(await endorse(me.scalar, me.publicJwk, AGENT, 'device', target, box.publicJwk)), ...by }] as object[],
+      tree_root: 'dimagi', charters: opts.by === 'charter' ? [{ statement: charterMsg(fields), ...by, ...charter }] : [],
+    }
+    const decide = (confirmed = new Set<string>()) =>
+      machinesToSealTo(machines as unknown as ZkRecipientsOut, { userId: '7', publicJwk: me.publicJwk }, new Set(), confirmed)
+    return { me, unlocked, rsa, target, by, machines, decide }
+  }
+
+  it.each(['endorsement', 'charter'] as const)('vouched for by %s: asks once for the shared key, then seals RSA to it', async (by) => {
+    const w = await fleet({ by })
+    expect(await w.decide()).toEqual({ keys: [{ kid: w.rsa.kid, machines: ['fleet-1', 'fleet-2'] }] })
+    const then = await w.decide(new Set([w.rsa.kid]))
+    if (!('to' in then)) throw new Error('expected machines to seal to')
+    expect(then.vouch).toEqual([w.rsa.kid])
+    const value = await sealTo('{}', 'aws-grant:5', 'AWS_SESSION', 0, then.to)
+    expect(value.startsWith('zks3:')).toBe(true)
+    expect(await openSealedValue(value, 'aws-grant:5', 'AWS_SESSION', 'device', w.rsa.kid,
+                                 { kty: 'RSA', privateKey: w.rsa.privateKey, publicJwk: w.rsa.publicJwk })).toBe('{}')
+  })
+
+  it.each(['endorsement', 'charter'] as const)('vouched for by %s: the stored endorsement means it is not asked again', async (by) => {
+    const w = await fleet({ by })
+    await vouchForMachineKeys(w.machines as unknown as ZkRecipientsOut, w.unlocked, [w.rsa.kid])
+    const [slug, items] = addZkEndorsements.mock.calls[0] as [string, object[]]
+    expect(slug).toBe('ada')
+    w.machines.endorsements.push(...items.map((e) => ({ ...e, ...w.by })))
+    const out = await w.decide()
+    expect('to' in out && [out.vouch, out.to.map((t) => t.rsa?.kid)]).toEqual([[], [w.rsa.kid]])
+  })
+
+  it('confirming one key never lets canopy-web swap in another', async () => {
+    const w = await fleet()
+    expect(await w.decide(new Set(['some-other-kid']))).toHaveProperty('keys')
+  })
+
+  it('is not asked while a machine cannot read zks3: canopy-web takes zks1 then', async () => {
+    const w = await fleet({ readsV3: false })
+    expect(await w.decide()).toMatchObject({ vouch: [], to: [{ target: w.target }] })
+  })
+
+  it('is asked before any challenge or touch', async () => {
+    const w = await fleet()
+    const begin = vi.fn()
+    const out = await approveSealedGrant(9, '', new Set(), {
+      keyset: async () => ({ user_id: '7', public_jwk: w.me.publicJwk }), sealing: async () => ({ machines: w.machines }), begin,
+    } as unknown as ApproveDeps)
+    expect(out).toMatchObject({ kind: 'keys', keys: [{ kid: w.rsa.kid }] })
+    expect(begin).not.toHaveBeenCalled()
+  })
+
+  it('an endorsement canopy-web refuses does not undo the approval', async () => {
+    const w = await fleet()
+    addZkEndorsements.mockRejectedValue(new Error('403'))
+    await expect(vouchForMachineKeys(w.machines as unknown as ZkRecipientsOut, w.unlocked, [w.rsa.kid])).resolves.toBeUndefined()
   })
 })

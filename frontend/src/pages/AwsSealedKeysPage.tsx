@@ -5,8 +5,9 @@ import {
   type AwsSealedHolder, type AwsSealedRole,
 } from '@/api/awsSealed'
 import type { ZkRecipientsOut } from '@/api/vault'
-import { holderTarget, machinesToSealTo, SealedSessionError } from '@/aws/sealedSession'
+import { holderTarget, machinesToSealTo, SealedSessionError, vouchForMachineKeys, type MachineKey } from '@/aws/sealedSession'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { ConfirmMachineKeysPrompt } from '@/components/vault/ConfirmMachineKeysPrompt'
 import { TrustPeoplePrompt } from '@/components/vault/TrustPeoplePrompt'
 import { savePins, trustPerson, type Endorser } from '@/vault/trust'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
@@ -33,6 +34,7 @@ export function AwsSealedKeysPage(): JSX.Element {
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [people, setPeople] = useState<Endorser[] | null>(null)
+  const [keys, setKeys] = useState<MachineKey[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
 
@@ -45,7 +47,7 @@ export function AwsSealedKeysPage(): JSX.Element {
   if (!roles) return <div className="h-32 max-w-3xl animate-pulse rounded-lg bg-muted" />
   const current = roles.find((r) => r.role === role)
 
-  const seal = async (accept = new Set<string>()) => {
+  const seal = async (accept = new Set<string>(), confirmed = new Set<string>()) => {
     setBusy(true)
     setError(null)
     setSaved(null)
@@ -57,13 +59,15 @@ export function AwsSealedKeysPage(): JSX.Element {
       const me = await vault.unlock()
       const self = { userId: me.userId, publicJwk: me.publicJwk }
       let to: WriteTarget[]
+      let vouch = async () => undefined as void
       if (agent) {
-        const decided = await machinesToSealTo(await getAgentMachines(agent) as ZkRecipientsOut, self, accept)
-        if ('people' in decided) {
-          setPeople(decided.people)
-          return
-        }
+        const machines = await getAgentMachines(agent) as ZkRecipientsOut
+        const decided = await machinesToSealTo(machines, self, accept, confirmed)
+        setPeople('people' in decided ? decided.people : null)
+        setKeys('keys' in decided ? decided.keys : null)
+        if (!('to' in decided)) return
         to = decided.to
+        vouch = () => vouchForMachineKeys(machines, me, decided.vouch)
       } else {
         to = []
         for (const h of holders.filter((x) => chosen.has(x.user_id) || x.user_id === me.userId)) {
@@ -75,9 +79,11 @@ export function AwsSealedKeysPage(): JSX.Element {
         }
       }
       setPeople(null)
+      setKeys(null)
       const plaintext = JSON.stringify({ AccessKeyId: akid.trim(), SecretAccessKey: secret.trim() })
       const valueZk = await sealTo(plaintext, binding, current.key_name ?? 'AWS_ACCESS_KEY', 0, to)
       await putSealedKey(role, { access_key_id: akid.trim(), value_zk: valueZk, agent })
+      await vouch()
       setSecret('')
       setSaved(`${role}${agent ? ` for ${agent}` : ''}: sealed to ${to.length} ${agent ? 'machine' : 'person'}${to.length === 1 ? '' : agent ? 's' : 's'}.`)
       await load()
@@ -163,6 +169,12 @@ export function AwsSealedKeysPage(): JSX.Element {
           <div className="mt-3">
             <TrustPeoplePrompt people={people} whose={`${agent}'s`} busy={busy}
                                onAccept={(ids) => void seal(new Set(ids))} />
+          </div>
+        )}
+        {keys && (
+          <div className="mt-3">
+            <ConfirmMachineKeysPrompt keys={keys} whose={`${agent}'s`} busy={busy}
+                                      onConfirm={(kids) => void seal(new Set(), new Set(kids))} />
           </div>
         )}
         {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
