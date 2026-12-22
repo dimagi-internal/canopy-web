@@ -144,6 +144,16 @@ def test_normalization_strips_ids_paths_numbers_and_names():
     assert "hasn't" in auto_debug.normalize_note("it hasn't shown up in that session's transcript")
 
 
+def test_one_fault_that_stops_many_turns_is_one_investigation():
+    """The agent's own words come before "turn ended: …" and differ in every turn; so does
+    the agent's name, which is not the start of "adapter"."""
+    ended = "turn ended: cancelled (the adapter's own: canopy sent no cancel; adapter version unknown)"
+    a = auto_debug.normalize_note(f"All 81 tests pass.\n\n{ended}", known={"ada": "<agent>"})
+    b = auto_debug.normalize_note(f"Reading the logs.\nNext I'll look.\n\n{ended}", known={"hal": "<agent>"})
+    assert a == b == auto_debug.normalize_note(ended)
+    assert a != auto_debug.normalize_note("All 81 tests pass.\n\nturn ended: refusal (the model's own)")
+
+
 def test_each_undelivered_cause_is_its_own_investigation():
     """The runner's "Couldn't confirm…" note ends with WHY recovery gave up
     (execute._NOT_RECEIVED_CAUSES). Different causes must not merge under one

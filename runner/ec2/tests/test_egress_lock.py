@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import pathlib
 import subprocess
 
@@ -250,6 +251,18 @@ def test_a_runner_with_a_live_relay_is_never_idle_whatever_its_marker_says(cloud
     assert not cloud_runner.runner_idle(runner, now=lambda: 9999.0, proc=proc)
     relay(tmp_path / "another-runner" / ".canopy-runner" / "turns" / "t1" / "attempt-1")
     assert cloud_runner.runner_idle(runner, now=lambda: 1030.0, proc=proc)
+
+
+@pytest.mark.parametrize("text", ["", '{"count": 7, "at"', "[]", '{"count": 0}x'])
+def test_a_marker_that_cannot_be_read_is_not_idle_until_it_is_old(cloud_runner, tmp_path, text):
+    runner = {**RUNNERS[0], "home": str(tmp_path)}
+    (tmp_path / ".canopy-runner").mkdir()
+    marker = tmp_path / ".canopy-runner" / "in-flight"
+    marker.write_text(text)
+    os.utime(marker, (1000.0, 1000.0))
+    none = tmp_path / "proc"
+    assert not cloud_runner.runner_idle(runner, now=lambda: 1030.0, proc=none)
+    assert cloud_runner.runner_idle(runner, now=lambda: 1200.0, proc=none)
 
 
 def test_a_locked_runners_env_carries_its_own_proxy(cloud_runner):

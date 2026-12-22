@@ -162,6 +162,9 @@ _HEX = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{6,}\b", re.I)
 _NAME = re.compile(r"\b(?=[\w-]*\d)[a-z0-9]+(?:-[a-z0-9]+){2,}\b", re.I)
 _NUMBER = re.compile(r"\b\d+(?:\.\d+)?\b")
 _SPACE = re.compile(r"\s+")
+# How the ACP driver ends the note of a turn that stopped for a reason of its own
+# (`canopy_acp.turn`). What comes before it is the agent's own words, different in every turn.
+_TURN_ENDED = re.compile(r"(?:\A|\n)(turn ended: [^\n]+)\s*\Z")
 
 
 # ---- what a failure IS -----------------------------------------------------------
@@ -172,11 +175,17 @@ def normalize_note(note: str, *, known: dict[str, str] | None = None) -> str:
 
     `known` maps literal values (this turn's runner name, session key, agent
     slug) to the placeholder they become — replaced first, so a name the generic
-    patterns would miss still cannot split one fault into many fingerprints."""
+    patterns would miss still cannot split one fault into many fingerprints. Whole
+    words only: an agent called `ada` is not in "adapter".
+
+    A note ending in the driver's "turn ended: …" is that line alone, so one fault that
+    stops many turns is one investigation."""
     text = note or ""
+    if ended := _TURN_ENDED.search(text):
+        text = ended.group(1)
     for value, placeholder in sorted((known or {}).items(), key=lambda kv: -len(kv[0])):
         if value and len(value) >= 3:
-            text = re.sub(re.escape(value), placeholder, text, flags=re.IGNORECASE)
+            text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", placeholder, text, flags=re.IGNORECASE)
     text = _QUOTED.sub("<q>", text)
     text = _URL.sub("<url>", text)
     text = _UUID.sub("<uuid>", text)
