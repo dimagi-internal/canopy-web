@@ -566,7 +566,7 @@ ADOPT_KINDS = {
     "gog": (".gog/{slug}", None),
     # What an agent keeps for itself between turns: ~/.<slug>.
     "dot": (".{slug}", None),
-    # Its lent logins and connected apps' tokens, which the runner refreshes while the turn runs, and
+    # Its lent logins and its connections' tokens, which the runner refreshes while the turn runs, and
     # its coaching ledger. Whole folders: a file replaced mid-turn is seen by the turn.
     "delegated": (".canopy/delegated/{slug}", None),
     "connections": (".canopy/connections/{slug}", None),
