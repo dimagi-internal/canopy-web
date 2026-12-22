@@ -205,6 +205,19 @@ def test_a_turn_file_is_copied_as_the_runner_and_handed_to_the_turn(tb, tmp_path
     assert any(a[0] == "cp" and u == r["uid"] for a, u in calls)       # copied AS the runner
 
 
+def test_a_per_turn_files_folder_is_mounted_so_no_empty_file_is_left_per_turn(tb):
+    home = pathlib.Path("/home/cu")
+    c = "/home/cu/.canopy"
+    files = [("/a/files/0/e.env", "/run/canopy/1001/e.env"), ("/a/files/1/t.json", f"{c}/caller/t.json"),
+             ("/a/files/2/t.json", f"{c}/mcp/ada/t.json"), ("/a/files/3/t.token", f"{c}/agent-token/turn/t.token"),
+             ("/a/files/4/x.json", f"{c}/x.json"), ("/a/files/5/c.key", f"{c}/chat/chat/c.key")]
+    assert tb.folder_mounts(files, home) == [
+        files[0], ("/a/files/1", f"{c}/caller"), ("/a/files/2", f"{c}/mcp/ada"),
+        ("/a/files/3", f"{c}/agent-token/turn"), files[4], ("/a/files/5", f"{c}/chat/chat")]
+    two = [("/a/files/0/t.json", f"{c}/caller/t.json"), ("/a/files/1/u.json", f"{c}/caller/u.json")]
+    assert tb.folder_mounts(two, home) == two       # one folder can't be mounted over the other
+
+
 def test_a_file_outside_the_runners_own_places_is_refused(tb, tmp_path):
     r = _runner(tmp_path)
     (tmp_path / "attempt").mkdir()
@@ -298,7 +311,7 @@ def test_a_mirror_spawn_mounts_the_agents_folders_and_its_files(tb, tmp_path):
     writable = next(p for p in props if p.startswith("ReadWritePaths="))
     assert f"-{tb.adopted_path(root, r['id'], 'ada', 'agent')}" in writable.split()
     ro = next(p for p in props if p.startswith("BindReadOnlyPaths="))
-    assert f":{caller}" in ro
+    assert f"/files/0:{caller.parent}" in ro.split("=", 1)[1]
     written = json.loads((pathlib.Path(reply["attempt"]) / "env.json").read_text())
     assert written["HOME"] == str(home) and written["GIT_CONFIG_KEY_0"] == "safe.directory"
 
