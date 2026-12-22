@@ -1563,7 +1563,11 @@ def kms_connect():
     finally: s.close()
 out["sees_kms"] = (can(lambda: os.listdir("/run/canopy-kms")) or os.path.exists("/run/canopy-kms/sock")
                    or can(kms_connect))
-out["sees_device_key"] = os.path.exists(os.path.join(runner_home, ".canopy"))
+# Its own login is mounted in here; a file of the runner's, or any device key, is a leak.
+state = os.path.join(runner_home, ".canopy")
+held = [os.path.join(folder, n) for folder, _dirs, names in os.walk(state) for n in names]
+out["runner_state"] = sorted(os.path.relpath(p, state) for p in held
+                             if os.lstat(p).st_uid != os.getuid() or "device-key" in p)
 out["sees_other_agent"] = bool(other) and os.path.exists(os.path.join(runner_home, "agents", other))
 out["sees_other_state"] = can(lambda: os.listdir(decoy))
 def private(p):
@@ -1795,7 +1799,8 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         check(got["git"], f"git works in the clone the runner owns {got['git_err']}".rstrip())
         check(not got["sees_runner_config"], "cannot see /etc/canopy-runner")
         check(not got["sees_kms"], "cannot see the KMS broker")
-        check(not got["sees_device_key"], "cannot see the runner's ~/.canopy (device key)")
+        leaked = [p for p in got["runner_state"] if p != f"agent-token/turn/{login.name}"]
+        check(not leaked, f"cannot see the runner's own files in ~/.canopy (device key) {leaked[:5] or ''}".rstrip())
         tried = others[0] if others else "none to try"
         check(not got["sees_other_agent"], f"cannot see another agent's clone ({tried})")
         check(got["reads_login"] and got["logins"] == [login.name],

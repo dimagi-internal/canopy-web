@@ -250,6 +250,28 @@ def test_the_probe_asks_whether_it_can_reach_the_kms_broker_not_whether_the_path
     assert 'os.listdir("/run/canopy-kms")' in probe and "/run/canopy-kms/sock" in probe
 
 
+def test_the_probe_lists_the_runners_own_files_in_canopy_state_not_that_the_folder_exists(tb, monkeypatch, tmp_path):
+    """A turn's own login is mounted in ~/.canopy, so the folder is there on a sound box."""
+    import os
+
+    state = tmp_path / ".canopy"
+    for name in ("agent-token/turn/t.token", "device-key/key.pem", "own.json"):
+        (state / name).parent.mkdir(parents=True, exist_ok=True)
+        (state / name).write_text("x")
+    start = tb._PROBE.index("state = os.path.join(runner_home")
+    code = tb._PROBE[start:tb._PROBE.index('out["sees_other_agent"]')]
+
+    def seen():
+        out = {}
+        exec(code, {"os": os, "out": out, "runner_home": str(tmp_path)})
+        return out["runner_state"]
+
+    assert seen() == ["device-key/key.pem"]
+    me = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: me + 1)   # nothing here is the turn user's own now
+    assert seen() == ["agent-token/turn/t.token", "device-key/key.pem", "own.json"]
+
+
 # ── the box checks itself ─────────────────────────────────────────────────────
 
 @pytest.fixture
