@@ -92,8 +92,6 @@ class ProductArea(models.Model):
     #: What the product's manifest last said of it ({name, description, kind, matchers}); null when it never named it.
     #: Where the area differs from this, a person changed it, and their word stands (`services.import_manifest`).
     manifest = models.JSONField(null=True, blank=True)
-    #: Read by nothing: dropped once no running release has it in its queries.
-    pending = models.JSONField(null=True, blank=True)
     #: Who added it, and who last changed it and when; null when canopy did (its own manifest) or the product.
     proposed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                     related_name="+")
