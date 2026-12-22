@@ -23,7 +23,9 @@ refused (404, 403, a bad request) is not a problem; an upstream service refusing
 ## One record per problem
 
 `ProductProblem` is keyed on (class, own file, own function). The line and the release are not in the key: a problem does
-not become a new one because code above it moved. No occurrence is stored; `days` counts the last 30 days.
+not become a new one because code above it moved. No occurrence is stored; `days` counts each day of the last 30 weeks
+(the page shows 30 days), and `ErrorFeed.quiet_days` names the days the product stopped reporting for part of, whose
+counts are not whole.
 
 | Work is started when | |
 |---|---|

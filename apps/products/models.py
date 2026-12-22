@@ -247,6 +247,9 @@ class ErrorFeed(models.Model):
     release = models.CharField(max_length=64, blank=True, default="")
     #: The ids of the latest reports, so one sent again is counted once.
     recent_reports = models.JSONField(default=list, blank=True)
+    #: The days (UTC) it stopped reporting for part of, back to `problems.DAYS_KEPT`: a count of errors on one of them
+    #: is not the whole day's.
+    quiet_days = models.JSONField(default=list, blank=True)
 
 
 class ProductProblem(models.Model):
