@@ -29,6 +29,7 @@ export function Row({
   mono,
   copy,
   href,
+  target,
   testId,
 }: {
   label: string;
@@ -36,6 +37,7 @@ export function Row({
   mono?: boolean;
   copy?: boolean;
   href?: string;
+  target?: "_blank";
   testId?: string;
 }) {
   if (!value) return null;
@@ -44,7 +46,7 @@ export function Row({
       <dt className="text-muted-foreground">{label}</dt>
       <dd className={`flex min-w-0 items-start gap-1 ${mono ? "font-mono text-[11px]" : ""}`}>
         {href ? (
-          <a href={href} className="break-all text-primary hover:underline">{value}</a>
+          <a href={href} target={target} rel="noreferrer" className="break-all text-primary hover:underline">{value}</a>
         ) : (
           <span className={`min-w-0 whitespace-pre-wrap ${mono ? "break-all" : "break-words"}`}>{value}</span>
         )}

@@ -24,3 +24,11 @@ def test_web_view_has_a_ui_delegate_for_every_browser_dialog():
     assert "web.navigationDelegate = self" in text
     missing = [m for m in DELEGATE_METHODS if m not in text]
     assert not missing, f"WKUIDelegate methods missing from the Mac app: {missing}"
+
+
+def test_a_link_to_another_app_is_handed_to_macos():
+    """WebKit cannot load `slack://`; allowing the navigation makes the click do nothing."""
+    text = SOURCE.read_text()
+    policy = text.split("decidePolicyFor navigationAction", 1)[1].split("createWebViewWith configuration", 1)[0]
+    assert "NSWorkspace.shared.open(url)" in policy
+    assert "target.isMainFrame" in policy, "a framed document must not launch apps"
