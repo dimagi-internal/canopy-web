@@ -7,7 +7,7 @@ export interface AgentChoice {
   readonly workspace?: string | null
 }
 
-export const AGENT_PICKER_CLASS = 'rounded-md border border-input bg-input px-2 py-1 text-[13px] text-foreground'
+export const AGENT_PICKER_CLASS = 'rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground'
 
 /** THE agent dropdown. Every screen that has a person choose an agent uses it, so they all behave alike:
  *

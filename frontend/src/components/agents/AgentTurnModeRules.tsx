@@ -151,7 +151,7 @@ export function AgentTurnModeRules({
           <button
             type="button"
             onClick={() => setAdding(true)}
-            className="w-fit rounded-md border border-input bg-input px-2 py-0.5 text-[11px] text-foreground-secondary hover:border-primary hover:text-primary"
+            className="w-fit rounded-md border border-input bg-background px-2 py-0.5 text-[11px] text-foreground-secondary hover:border-primary hover:text-primary"
             data-testid="turn-mode-rules-add-toggle"
           >
             + Add rule
@@ -206,14 +206,14 @@ function AddTurnModeRule({
           placeholder={actorless ? 'no person behind this channel' : 'anyone, or an address'}
           aria-label="Person"
           autoFocus
-          className="min-w-40 flex-1 rounded border border-input bg-input px-1.5 py-0.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground disabled:opacity-50"
+          className="min-w-40 flex-1 rounded border border-input bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground disabled:opacity-50"
         />
         <span className="text-[11px] text-muted-foreground">on</span>
         <select
           value={source}
           onChange={(e) => setSource(e.target.value)}
           aria-label="Channel"
-          className="rounded border border-input bg-input px-1 py-0.5 font-mono text-[11px] text-foreground"
+          className="rounded border border-input bg-background px-1 py-0.5 font-mono text-[11px] text-foreground"
         >
           <option value="">any channel</option>
           {ROUTABLE_SOURCES.map((s) => (

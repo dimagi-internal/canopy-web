@@ -54,7 +54,7 @@ export function AgentCanopyUserControl({
             type="button"
             disabled={busy || !agentEmail}
             onClick={() => void save(true)}
-            className="rounded-md border border-border bg-input px-3 py-1 text-[12px] font-medium text-foreground hover:border-primary disabled:opacity-40"
+            className="rounded-md border border-input bg-background px-3 py-1 text-[12px] font-medium text-foreground hover:border-primary disabled:opacity-40"
           >
             {agentEmail ? `Link ${agentEmail}` : 'Set its email to link a login'}
           </button>

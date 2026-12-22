@@ -18,7 +18,7 @@ import { Td, Th, Tr } from '@/components/DataTable'
 // anything that does. The server says which (`can_edit`, `can_give_write`) and refuses the rest in its
 // own words, shown beside the form. Every write takes a passkey touch (the API client asks for it).
 
-const FIELD = 'rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground'
+const FIELD = 'rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground'
 const SMALL_BTN = 'px-2 text-primary hover:underline disabled:opacity-40'
 
 type Draft = {

@@ -95,7 +95,7 @@ export function RuleRowView({
                 }}
                 aria-label={`Add a kind of work to the ${source} rule`}
                 title="Route another kind of work the same way"
-                className="w-9 rounded border border-input bg-input px-1 py-0.5 text-[11px] text-foreground-secondary"
+                className="w-9 rounded border border-input bg-background px-1 py-0.5 text-[11px] text-foreground-secondary"
               >
                 <option value="">+</option>
                 {addable.map((s) => (
@@ -126,7 +126,7 @@ export function RuleRowView({
                   mutate((rows) => forEachKey(rows, senderKeys, (acc, key) => nextRulesForActor(acc, key, v)))
               }}
               aria-label={`Sender for the ${source} rule`}
-              className="w-full rounded border border-input bg-input px-1.5 py-0.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground"
+              className="w-full rounded border border-input bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground"
             />
           )}
         </Cell>
@@ -136,7 +136,7 @@ export function RuleRowView({
             {m.runners.map((r, i) => (
               <span
                 key={r.runner_id}
-                className="flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded border border-input bg-input px-1.5 py-0.5 text-[11px]"
+                className="flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded border border-input bg-background px-1.5 py-0.5 text-[11px]"
                 data-testid={`rule-runner-${testId}-${r.runner_name}`}
               >
                 {m.runners.length > 1 && (
@@ -190,7 +190,7 @@ export function RuleRowView({
                 }}
                 aria-label={`Add a runner to the ${source} rule`}
                 title="Add a runner to this rule"
-                className="w-9 rounded border border-input bg-input px-1 py-0.5 text-[11px] text-foreground-secondary"
+                className="w-9 rounded border border-input bg-background px-1 py-0.5 text-[11px] text-foreground-secondary"
               >
                 <option value="">+</option>
                 {unused.map((f) => (

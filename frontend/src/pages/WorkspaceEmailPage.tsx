@@ -35,7 +35,7 @@ import { AgentPicker } from '@/components/agents/AgentPicker'
 // `can_share` on an owned domain and picks which workspaces (and their children) share it.
 
 const field =
-  'min-h-11 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground sm:min-h-0'
+  'min-h-11 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0'
 const primary =
   'min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40 sm:min-h-0'
 const secondary =

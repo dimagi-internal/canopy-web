@@ -22,7 +22,7 @@ export const mailButton =
   'min-h-11 rounded-md border border-border px-2.5 py-1 text-[12px] text-foreground hover:bg-muted disabled:opacity-40 sm:min-h-0'
 export const mailPrimary =
   'min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40 sm:min-h-0'
-export const mailInput = 'rounded-md border border-input bg-input px-2 py-1 text-[13px] text-foreground'
+export const mailInput = 'rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground'
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 

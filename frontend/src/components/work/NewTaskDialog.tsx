@@ -10,7 +10,7 @@ import { createTask, type Task, type TaskStatus } from '@/api/work'
 import { PRIORITIES, STATUS_ORDER, agentName, statusName } from './meta'
 import type { Directory } from './useDirectory'
 
-const FIELD = 'h-8 w-full rounded border border-input bg-input px-2 text-[13px] text-foreground'
+const FIELD = 'h-8 w-full rounded border border-input bg-background px-2 text-[13px] text-foreground'
 
 export interface NewTaskDefaults {
   /** A project address (`<ws>/<handle>`). */

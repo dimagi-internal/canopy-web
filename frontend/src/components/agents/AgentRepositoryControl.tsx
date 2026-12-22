@@ -47,9 +47,9 @@ export function AgentRepositoryControl({ slug, initialUrl, initialRef, canEdit }
     <form onSubmit={save} className="flex flex-wrap items-center gap-2" data-testid="agent-repository">
       <input value={url} onChange={(e) => { setUrl(e.target.value); setDone(false) }} aria-label="Repository URL"
              placeholder="https://github.com/dimagi/muse"
-             className="min-h-9 min-w-0 flex-1 rounded-md border border-border bg-input px-2.5 font-mono text-[13px]" />
+             className="min-h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-[13px]" />
       <input value={ref} onChange={(e) => { setRef(e.target.value); setDone(false) }} aria-label="Branch"
-             placeholder="main" className="min-h-9 w-28 rounded-md border border-border bg-input px-2.5 font-mono text-[13px]" />
+             placeholder="main" className="min-h-9 w-28 rounded-md border border-input bg-background px-2.5 font-mono text-[13px]" />
       <button type="submit" disabled={!dirty || busy || !url.trim()}
               className="min-h-9 rounded-md border border-border px-3 text-[13px] text-foreground disabled:opacity-50">
         {busy ? 'Saving…' : 'Save'}

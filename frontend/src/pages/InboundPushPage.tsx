@@ -351,7 +351,7 @@ export function InboundPushPage(): JSX.Element | null {
             <label className="space-y-1 text-sm">
               <span className="text-muted-foreground">Agent</span>
               <select
-                className="h-9 rounded border border-input bg-input px-2 text-sm text-foreground"
+                className="h-9 rounded border border-input bg-background px-2 text-sm text-foreground"
                 value={newAgent}
                 onChange={(e) => setNewAgent(e.target.value)}
               >

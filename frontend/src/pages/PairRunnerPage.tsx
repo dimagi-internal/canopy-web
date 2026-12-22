@@ -173,7 +173,7 @@ export function PairRunnerPage(): JSX.Element | null {
                 <select
                   value={workspace}
                   onChange={(e) => setWorkspace(e.target.value)}
-                  className="min-h-9 rounded-md border border-input bg-input px-2 text-foreground"
+                  className="min-h-9 rounded-md border border-input bg-background px-2 text-foreground"
                 >
                   {pairing.workspaces.map((w) => (
                     <option key={w.slug} value={w.slug}>
@@ -189,7 +189,7 @@ export function PairRunnerPage(): JSX.Element | null {
                   onChange={(e) => setName(e.target.value)}
                   maxLength={63}
                   spellCheck={false}
-                  className="min-h-9 rounded-md border border-input bg-input px-2 font-mono text-foreground"
+                  className="min-h-9 rounded-md border border-input bg-background px-2 font-mono text-foreground"
                 />
                 <span className="text-[12px] text-muted-foreground">
                   Lowercase letters, digits and dashes, starting with a letter.

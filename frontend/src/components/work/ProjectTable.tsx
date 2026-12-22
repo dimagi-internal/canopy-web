@@ -118,7 +118,7 @@ export function ProjectFilters({
         aria-label="Status"
         value={quick.includes(status) ? '' : status}
         onChange={(e) => onStatus((e.target.value || 'open') as ProjectStatusFilter)}
-        className="rounded border border-input bg-input px-1.5 py-1 text-[12px] text-foreground"
+        className="rounded border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
       >
         <option value="">Any status</option>
         {PROJECT_STATUSES.map((s) => (
@@ -133,7 +133,7 @@ export function ProjectFilters({
         onChange={(e) => onQ(e.target.value)}
         placeholder="Filter projects"
         aria-label="Filter projects"
-        className="min-w-0 rounded border border-input bg-input px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
+        className="min-w-0 rounded border border-input bg-background px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
       />
       <label className="inline-flex items-center gap-1 text-muted-foreground">
         Sort
@@ -141,7 +141,7 @@ export function ProjectFilters({
           aria-label="Sort"
           value={sort}
           onChange={(e) => onSort(e.target.value as ProjectSort)}
-          className="rounded border border-input bg-input px-1.5 py-1 text-[12px] text-foreground"
+          className="rounded border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
         >
           <option value="updated">Last updated</option>
           <option value="target">Target date</option>

@@ -63,11 +63,11 @@ function UnlockForm({ ask, onFinish }: { ask: UnlockAsk; onFinish: (choice: Unlo
         <div className="flex flex-wrap items-center gap-2">
           <input type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)}
                  autoComplete="current-password" aria-label="Vault passphrase" placeholder="Passphrase"
-                 className="min-h-11 w-full rounded-md border border-input bg-input px-2 py-1 text-foreground sm:min-h-0 sm:w-64" />
+                 className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 text-foreground sm:min-h-0 sm:w-64" />
           {ask.needsSecretKey && (
             <input value={secretKey} onChange={(e) => setSecretKey(e.target.value)} autoComplete="off"
                    spellCheck={false} aria-label="Secret Key" placeholder="CV1-…  (from your Emergency Kit)"
-                   className="min-h-11 w-full rounded-md border border-input bg-input px-2 py-1 font-mono text-foreground sm:min-h-0 sm:w-72" />
+                   className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 font-mono text-foreground sm:min-h-0 sm:w-72" />
           )}
           <button type="submit" disabled={!passphrase || (ask.needsSecretKey && !secretKey.trim())}
                   data-testid="vault-unlock-passphrase"

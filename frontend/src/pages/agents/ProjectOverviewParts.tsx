@@ -143,7 +143,7 @@ export function AddIdea({
             onChange={(e) => setQuote(e.target.value)}
             rows={3}
             maxLength={2000}
-            className="mt-2 w-full rounded-md border border-input bg-input px-2 py-1.5 text-[13px] text-foreground"
+            className="mt-2 w-full rounded-md border border-input bg-background px-2 py-1.5 text-[13px] text-foreground"
           />
           {error && <p className="mt-1 text-[12px] text-destructive">{error}</p>}
           <div className="mt-2 flex gap-2">

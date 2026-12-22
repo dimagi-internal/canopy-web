@@ -110,8 +110,9 @@ describe('the pulse page', () => {
     expect(chart.getAttribute('aria-valuetext')).toMatch(/: 4$/)
     fireEvent.keyDown(chart, { key: 'ArrowRight' })
     fireEvent.keyDown(chart, { key: 'ArrowRight' })
-    expect(chart.getAttribute('aria-valuetext')).toMatch(/: 2$/)
-    expect(within(org).getByText(/so far/)).toBeTruthy()
+    expect(chart.getAttribute('aria-valuetext')).toMatch(/: 6$/)            // the growing week is said, never drawn
+    expect(within(org).queryByTestId('pulse-week-people_regular-2')).toBeNull()
+    expect(within(org).getByText(/This week so far: 2\./)).toBeTruthy()
   })
 
   it('offers what to do next, and asks for a fix in one tap', async () => {
@@ -165,32 +166,31 @@ describe('the pulse page', () => {
     expect(getWorkspacePulse).not.toHaveBeenCalled()
   })
 
+  it('says which measures have nothing yet instead of drawing empty rows', async () => {
+    getWorkspacePulse.mockResolvedValueOnce({ ...MEMBER, lenses: [{ ...ORG, measures: [...ORG.measures,
+      measure('merged', 'Changes merged', [null, null, null])] }] })
+    await renderAll()
+    expect((await screen.findByTestId('pulse-empty-org')).textContent).toBe('Nothing counted yet for Changes merged.')
+    expect(screen.queryByTestId('pulse-measure-merged')).toBeNull()
+  })
+
   it('shows every measure a tap away', async () => {
     await renderAll()
     expect(await screen.findByTestId('pulse-lens-org')).toBeTruthy()
     expect(screen.queryByTestId('pulse-trends')).toBeNull()
   })
 
-  it('draws the lenses it is sent, with the headline from the last whole week and its change', async () => {
+  it('draws the lenses it is sent, with the change the overview says', async () => {
     await renderAll()
     const org = await screen.findByTestId('pulse-lens-org')
     expect(within(org).getByText('Is it spreading and sticking — and what got done?')).toBeTruthy()
     expect(screen.queryByTestId('pulse-lens-builder')).toBeNull()
     const regular = within(org).getByTestId('pulse-measure-people_regular')
-    expect(within(regular).getByText('+2')).toBeTruthy()             // 6 last week vs 4 the week before
+    expect(within(regular).getByText('+2').className).toContain('text-success')
     const failed = within(org).getByTestId('pulse-measure-failed_pct')
-    expect(within(failed).getByText('−1.5 pts').className).toContain('text-success')   // fewer failures is good
-    expect(screen.getAllByText('so far').length).toBeGreaterThan(0)
+    expect(within(failed).getByText('+1.5 pts').className).toContain('text-destructive')   // the same word as the overview
+    expect(screen.getAllByText('So far').length).toBeGreaterThan(0)
     expect(screen.queryByTestId('pulse-agents')).toBeNull()
-  })
-
-  it('leads with what moved most, linked to where to look into it', async () => {
-    await renderAll()
-    const moved = await screen.findByTestId('pulse-moved')
-    const better = within(moved).getByText('People on 3+ days')
-    expect(better.closest('a')?.getAttribute('href')).toBe('/w/dimagi/settings/members')
-    expect(within(moved).getByText('+2')).toBeTruthy()
-    expect(within(moved).getByText('Runs that failed')).toBeTruthy()
   })
 
   it('reads again for another range', async () => {

@@ -448,7 +448,7 @@ export function ChatSessionsPanel({
               onChange={(e) => setAgentFilter(e.target.value)}
               data-testid="sessions-agent-filter"
               className={clsx(
-                'min-h-11 rounded-md border border-input bg-input px-1.5 py-0.5 sm:min-h-0',
+                'min-h-11 rounded-md border border-input bg-background px-1.5 py-0.5 sm:min-h-0',
                 agentFilter ? 'font-medium text-primary' : 'text-foreground-secondary',
               )}
             >

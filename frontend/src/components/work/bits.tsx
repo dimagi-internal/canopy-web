@@ -303,7 +303,7 @@ export function LabelPicker({
             }}
             placeholder="New label…"
             aria-label="New label"
-            className="w-full rounded border border-input bg-input px-1.5 py-0.5 text-[12px] text-foreground placeholder:text-placeholder"
+            className="w-full rounded border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground placeholder:text-placeholder"
           />
         </div>
       )}

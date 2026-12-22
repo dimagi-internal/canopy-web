@@ -36,7 +36,7 @@ export function AddRepoToRunnerDialog({
               <select
                 value={runnerId}
                 onChange={(e) => setPicked(e.target.value)}
-                className="h-7 rounded-md border border-input bg-input px-1.5 text-[12px] text-foreground"
+                className="h-7 rounded-md border border-input bg-background px-1.5 text-[12px] text-foreground"
                 data-testid="add-repo-runner"
               >
                 {laptops.map((r) => (

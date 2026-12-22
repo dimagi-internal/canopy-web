@@ -68,7 +68,7 @@ export function DefaultAgentPicker({
         value={app.default_agent ?? ''}
         disabled={busy}
         onChange={(e) => onChange(e.target.value)}
-        className="rounded border border-input bg-input px-2 py-1 text-xs text-foreground"
+        className="rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
       >
         <option value="">No default (the visitor picks)</option>
         {app.agents.map((a) => (
@@ -107,7 +107,7 @@ export function HostGrantFields({
           value={issuer}
           onChange={(e) => onIssuer(e.target.value)}
           placeholder="https://labs.connect.dimagi.com"
-          className="w-full rounded-md border border-input bg-input px-3 py-2 font-mono text-[11px] text-foreground"
+          className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] text-foreground"
         />
       </label>
       <label className="block space-y-1">
@@ -116,7 +116,7 @@ export function HostGrantFields({
           value={resource}
           onChange={(e) => onResource(e.target.value)}
           placeholder="https://labs.connect.dimagi.com/mcp/"
-          className="w-full rounded-md border border-input bg-input px-3 py-2 font-mono text-[11px] text-foreground"
+          className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] text-foreground"
         />
       </label>
     </div>
@@ -202,7 +202,7 @@ export function ReplyPushEditor({
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://labs.connect.dimagi.com/messaging/canopy/replies/"
-            className="w-full rounded-md border border-input bg-input px-3 py-2 font-mono text-[11px] text-foreground"
+            className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] text-foreground"
           />
         </label>
         <label className="block space-y-1">
@@ -211,7 +211,7 @@ export function ReplyPushEditor({
             aria-label="Reply mode"
             value={mode}
             onChange={(e) => setMode(e.target.value === 'stream' ? 'stream' : 'final')}
-            className="rounded border border-input bg-input px-2 py-2 text-xs text-foreground"
+            className="rounded border border-input bg-background px-2 py-2 text-xs text-foreground"
           >
             <option value="final">final: one post when a run ends</option>
             <option value="stream">stream: each reply as it lands</option>

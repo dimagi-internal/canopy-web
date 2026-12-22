@@ -425,7 +425,7 @@ function MilestoneSelect({
       disabled={disabled}
       aria-label="Milestone"
       onChange={(e) => onChange(e.target.value)}
-      className="rounded border border-input bg-input px-1.5 py-0.5 text-[12px] text-foreground"
+      className="rounded border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground"
     >
       <option value="">None</option>
       {ms.map((m) => (
@@ -542,7 +542,7 @@ function AddSubtask({ onAdd }: { onAdd: (title: string) => Promise<void> }): JSX
         onChange={(e) => setTitle(e.target.value)}
         placeholder="Add a subtask…"
         aria-label="New subtask"
-        className="min-w-0 flex-1 rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder"
+        className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder"
       />
       <Button size="sm" variant="outline" type="submit" disabled={busy || !title.trim()}>
         Add
@@ -626,7 +626,7 @@ function Relations({
             value={kind}
             onChange={(e) => setKind(e.target.value as typeof kind)}
             aria-label="Relation"
-            className="rounded border border-input bg-input px-1.5 py-1 text-[12px] text-foreground"
+            className="rounded border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
           >
             <option value="blocked_by">Blocked by</option>
             <option value="blocks">Blocks</option>
@@ -638,7 +638,7 @@ function Relations({
             onChange={(e) => setOther(e.target.value)}
             placeholder="Task key, e.g. DIM-12"
             aria-label="Other task"
-            className="w-40 rounded border border-input bg-input px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
+            className="w-40 rounded border border-input bg-background px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
           />
           <Button size="sm" variant="outline" type="submit" disabled={!other.trim()}>
             Relate
@@ -734,7 +734,7 @@ function Activity({ task, nameOf, onAct }: { task: TaskDetail; nameOf: NameOf; o
                 ? `Reply — ${nameOf(task.agent_slug)} reads it…`
                 : 'Leave a comment…'
           }
-          className="w-full rounded border border-input bg-input px-2 py-1.5 text-[13px] text-foreground placeholder:text-placeholder"
+          className="w-full rounded border border-input bg-background px-2 py-1.5 text-[13px] text-foreground placeholder:text-placeholder"
         />
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           <Button size="sm" type="submit" disabled={busy || !reply.trim()}>

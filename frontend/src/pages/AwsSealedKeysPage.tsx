@@ -141,22 +141,22 @@ export function AwsSealedKeysPage(): JSX.Element {
         <div className="mt-2 grid gap-2 sm:grid-cols-[8rem_1fr]">
           <label htmlFor="aws-role" className="text-muted-foreground">Role</label>
           <select id="aws-role" value={role} onChange={(e) => { setRole(e.target.value); setAgent('') }}
-                  className="rounded-md border border-input bg-input px-2 py-1">
+                  className="rounded-md border border-input bg-background px-2 py-1">
             <option value="">Choose…</option>
             {roles.map((r) => <option key={r.role} value={r.role}>{r.role}</option>)}
           </select>
           <label htmlFor="aws-for" className="text-muted-foreground">Sealed to</label>
           <select id="aws-for" value={agent} onChange={(e) => setAgent(e.target.value)}
-                  className="rounded-md border border-input bg-input px-2 py-1">
+                  className="rounded-md border border-input bg-background px-2 py-1">
             <option value="">The people who approve grants</option>
             {(current?.standing ?? []).map((a) => <option key={a} value={a}>{a}&rsquo;s machines (standing)</option>)}
           </select>
           <label htmlFor="aws-akid" className="text-muted-foreground">Access key id</label>
           <input id="aws-akid" value={akid} onChange={(e) => setAkid(e.target.value)} autoComplete="off"
-                 className="rounded-md border border-input bg-input px-2 py-1 font-mono" />
+                 className="rounded-md border border-input bg-background px-2 py-1 font-mono" />
           <label htmlFor="aws-secret" className="text-muted-foreground">Secret access key</label>
           <input id="aws-secret" {...PASTED_SECRET} value={secret} onChange={(e) => setSecret(e.target.value)}
-                 className="rounded-md border border-input bg-input px-2 py-1 font-mono" />
+                 className="rounded-md border border-input bg-background px-2 py-1 font-mono" />
         </div>
         {!agent && (
           <div className="mt-3" data-testid="aws-sealed-holders">

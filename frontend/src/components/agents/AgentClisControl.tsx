@@ -91,7 +91,7 @@ export function AgentClisControl({ slug, initialClis, initialModels, canEdit }: 
                 <Td density="cozy">
                   <input value={models[cli] ?? ''} disabled={!on} aria-label={`${cliLabel(cli)} model`}
                          onChange={(e) => { touch(); setModels((m) => ({ ...m, [cli]: e.target.value })) }}
-                         className="min-h-8 w-48 rounded-md border border-border bg-input px-2 font-mono text-[12px] disabled:opacity-50" />
+                         className="min-h-8 w-48 rounded-md border border-input bg-background px-2 font-mono text-[12px] disabled:opacity-50" />
                 </Td>
                 <Td density="cozy" align="right">
                   {on && rank > 0 && (

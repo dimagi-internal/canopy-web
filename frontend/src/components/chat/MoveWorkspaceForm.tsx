@@ -51,7 +51,7 @@ export function MoveWorkspaceForm({
           value={target}
           onChange={(e) => setTarget(e.target.value)}
           data-testid="move-workspace-select"
-          className="rounded-md border border-input bg-input px-2 py-1 text-[13px] text-foreground"
+          className="rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground"
         >
           {options.map((t) => (
             <option key={t.slug} value={t.slug}>

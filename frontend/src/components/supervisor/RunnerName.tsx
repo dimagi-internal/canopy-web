@@ -65,7 +65,7 @@ export function RunnerName({
               }}
               aria-label="Runner name"
               data-testid="runner-name-input"
-              className="w-56 rounded-md border border-input bg-input px-2 py-0.5 text-[12px] text-foreground placeholder:text-muted-foreground"
+              className="w-56 rounded-md border border-input bg-background px-2 py-0.5 text-[12px] text-foreground placeholder:text-muted-foreground"
             />
             <button
               type="button"

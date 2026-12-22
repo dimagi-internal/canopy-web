@@ -174,7 +174,7 @@ export function BetaRequestPage(): JSX.Element {
                   id="beta-workspace"
                   value={chosen?.slug}
                   onChange={(e) => setSlug(e.target.value)}
-                  className="rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground"
+                  className="rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
                 >
                   {targets.map((w) => (
                     <option key={w.slug} value={w.slug}>
@@ -189,7 +189,7 @@ export function BetaRequestPage(): JSX.Element {
                   id="beta-role"
                   value={effectiveRole}
                   onChange={(e) => setRole(e.target.value as BetaInviteRole)}
-                  className="rounded border border-input bg-input px-2 py-1 text-[13px] capitalize text-foreground"
+                  className="rounded border border-input bg-background px-2 py-1 text-[13px] capitalize text-foreground"
                 >
                   {roles.map((r) => (
                     <option key={r} value={r}>

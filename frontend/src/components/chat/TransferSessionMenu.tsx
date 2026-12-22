@@ -104,7 +104,7 @@ export function TransferSessionMenu({
               value={selectedRunnerId}
               onChange={(e) => setSelectedRunnerId(e.target.value)}
               disabled={loading}
-              className="rounded-md border border-input bg-input px-1.5 py-1 text-[12px] text-foreground"
+              className="rounded-md border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
               data-testid="transfer-runner-select"
             >
               <option value="">{loading ? 'Loading runners…' : 'Pick a runner'}</option>
@@ -152,7 +152,7 @@ export function TransferSessionMenu({
               onChange={(e) => setBrief(e.target.value)}
               placeholder="What the new runner needs to know"
               rows={2}
-              className="resize-none rounded-md border border-input bg-input px-1.5 py-1 text-[12px] text-foreground"
+              className="resize-none rounded-md border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
               data-testid="transfer-brief"
             />
           </label>

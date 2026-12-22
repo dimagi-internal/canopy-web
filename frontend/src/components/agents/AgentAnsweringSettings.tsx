@@ -19,8 +19,8 @@ import { Td, Th, Tr } from '@/components/DataTable'
 // Live state on canopy-web: agent admins edit it here, and anyone who can see the agent can read it.
 // Who may use each is the access list on the Roles tab, not this.
 
-const FIELD = 'rounded-md border border-border bg-input px-2 py-1 text-[12px] text-foreground'
-const BUTTON = 'rounded-md border border-border bg-input px-3 py-1 text-[12px] font-medium text-foreground hover:border-primary disabled:opacity-50'
+const FIELD = 'rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground'
+const BUTTON = 'rounded-md border border-input bg-background px-3 py-1 text-[12px] font-medium text-foreground hover:border-primary disabled:opacity-50'
 const QUIET = 'text-[12px] text-muted-foreground underline hover:text-foreground disabled:opacity-50'
 const DANGER = 'text-[12px] text-muted-foreground underline hover:text-destructive disabled:opacity-50'
 /** The canopy app's own widget is registered as a site under this name. */

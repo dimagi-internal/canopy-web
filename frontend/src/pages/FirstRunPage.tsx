@@ -250,7 +250,7 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
                         onChange={(e) => setNotes((prev) => ({ ...prev, [ws.slug]: e.target.value }))}
                         maxLength={1000}
                         placeholder="Optional note to the admins — who you are, what you need"
-                        className="min-w-0 flex-1 rounded border border-input bg-input px-2 py-1.5 text-[13px] text-foreground"
+                        className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1.5 text-[13px] text-foreground"
                       />
                       <button
                         type="button"
@@ -282,7 +282,7 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
               onChange={(e) => setSlug(e.target.value)}
               placeholder="acme"
               required
-              className="mt-1 w-full rounded border border-input bg-input px-2 py-1.5 text-[13px] text-foreground"
+              className="mt-1 w-full rounded border border-input bg-background px-2 py-1.5 text-[13px] text-foreground"
             />
             <p className="mt-1 text-[11px] text-muted-foreground">
               Used in every URL: /w/&lt;address&gt;. Lowercase letters, numbers and dashes.
@@ -297,7 +297,7 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Acme"
-              className="mt-1 w-full rounded border border-input bg-input px-2 py-1.5 text-[13px] text-foreground"
+              className="mt-1 w-full rounded border border-input bg-background px-2 py-1.5 text-[13px] text-foreground"
             />
           </div>
           {error ? <p className="text-[13px] text-destructive">{error}</p> : null}

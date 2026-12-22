@@ -41,7 +41,7 @@ export interface VaultMembersIds {
 }
 
 const inputClass =
-  'min-h-11 w-full rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground sm:min-h-0 sm:w-64'
+  'min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0 sm:w-64'
 
 export function VaultMembers({
   label,
@@ -131,7 +131,7 @@ export function VaultMembers({
               aria-label={`Add a person to ${label}`} className={inputClass} />
             {pickRole && (
               <select value={role} onChange={(e) => setRole(e.target.value as 'member' | 'admin')} aria-label="Role"
-                className="min-h-11 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground sm:min-h-0">
+                className="min-h-11 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0">
                 <option value="member">Member</option>
                 <option value="admin">Admin</option>
               </select>

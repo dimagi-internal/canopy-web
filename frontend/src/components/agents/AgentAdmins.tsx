@@ -87,7 +87,7 @@ export function AgentAdmins({
             value={adding}
             onChange={(e) => setAdding(e.target.value)}
             aria-label="Make an agent admin"
-            className="rounded-md border border-input bg-input px-2 py-0.5 text-[12px] text-foreground"
+            className="rounded-md border border-input bg-background px-2 py-0.5 text-[12px] text-foreground"
           >
             <option value="">+ Make an agent admin…</option>
             {grantable.map((r) => (

@@ -56,7 +56,7 @@ import {
 } from './viewState'
 import { errorText } from '../../api/problem'
 
-const SELECT = 'h-7 rounded border border-input bg-input px-1.5 text-[12px] text-foreground'
+const SELECT = 'h-7 rounded border border-input bg-background px-1.5 text-[12px] text-foreground'
 const COUNT_KEYS = ['agent', 'project', 'status', 'waiting', 'assignee', 'created_by', 'label', 'priority', 'category', 'kind'] as const
 const COUNT_DEBOUNCE_MS = 800
 
@@ -554,7 +554,7 @@ export function TasksView({
           onClick={() => setFiltersOpen((on) => !on)}
           className={cn(
             'inline-flex h-7 items-center gap-1 rounded border px-2 sm:hidden',
-            activeFilters ? 'border-primary/40 bg-primary/10 text-primary' : 'border-input bg-input text-foreground',
+            activeFilters ? 'border-primary/40 bg-primary/10 text-primary' : 'border-input bg-background text-foreground',
           )}
         >
           <ListFilter className="size-3.5" aria-hidden="true" />
@@ -783,7 +783,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
     return () => clearTimeout(t)
   }, [draft, value])
   return (
-    <label className="inline-flex h-7 items-center gap-1 rounded border border-input bg-input px-1.5 text-muted-foreground">
+    <label className="inline-flex h-7 items-center gap-1 rounded border border-input bg-background px-1.5 text-muted-foreground">
       <Search className="size-3.5" aria-hidden="true" />
       <input
         value={draft}

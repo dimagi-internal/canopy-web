@@ -46,13 +46,13 @@ export function CredentialName({ entryKey, name, disabled, onSave }: {
       placeholder="e.g. ZDR org key"
       maxLength={200}
       data-testid={`cred-name-input-${entryKey}`}
-      className="min-w-0 flex-1 rounded-md border border-input bg-input px-2 py-0.5 text-[12px] text-foreground placeholder:text-muted-foreground"
+      className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-0.5 text-[12px] text-foreground placeholder:text-muted-foreground"
     />
   )
 }
 
 export const inputClass =
-  'min-w-0 flex-1 rounded-md border border-input bg-input px-2 py-1 font-mono text-[12px] text-foreground placeholder:text-muted-foreground'
+  'min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 font-mono text-[12px] text-foreground placeholder:text-muted-foreground'
 
 export const saveClass =
   'rounded-md bg-primary px-2.5 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40'

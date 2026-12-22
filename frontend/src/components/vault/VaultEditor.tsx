@@ -265,7 +265,7 @@ export function VaultEditor({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`Search ${entries.length} secret${entries.length === 1 ? '' : 's'}…`}
             aria-label="Search secrets"
-            className="min-h-11 w-full rounded-md border border-input bg-input py-1 pl-7 pr-2 text-[12px] text-foreground placeholder:text-muted-foreground sm:min-h-0"
+            className="min-h-11 w-full rounded-md border border-input bg-background py-1 pl-7 pr-2 text-[12px] text-foreground placeholder:text-muted-foreground sm:min-h-0"
           />
         </label>
         {badge}
@@ -301,7 +301,7 @@ export function VaultEditor({
                     onKeyDown={(e) => e.key === 'Escape' && close()}
                     placeholder="NAME"
                     aria-label="New secret name"
-                    className="min-h-11 w-full rounded-md border border-input bg-input px-2 py-1 font-mono text-[12px] text-foreground placeholder:text-muted-foreground sm:min-h-0 sm:w-56"
+                    className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 font-mono text-[12px] text-foreground placeholder:text-muted-foreground sm:min-h-0 sm:w-56"
                   />
                   <div className="min-w-48 flex-1">
                     {valueInput('New secret value', () => add(), false)}

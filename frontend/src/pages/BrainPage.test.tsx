@@ -290,7 +290,7 @@ describe('BrainPage', () => {
       .toBe('/w/dimagi/sessions/s1'))
     const runs = screen.getByRole('region', { name: 'Runs' })
     expect(await within(runs).findByText(/\+1 you do not read/)).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Setup and audit' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'Setup and audit' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull()   // not this workspace's owner
     expect(screen.queryByRole('form', { name: 'Add a target' })).toBeNull()
     const aimed = screen.getByRole('region', { name: 'Targets' })
@@ -301,16 +301,16 @@ describe('BrainPage', () => {
   it('opens on this week: the few findings to decide, and no other reads until a tab is chosen', async () => {
     setup(false, '/w/dimagi/brain')
     const review = await screen.findByTestId('brain-review')
-    expect(screen.getByRole('tab', { name: 'This week' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'This week' }).getAttribute('aria-checked')).toBe('true')
     expect(within(review).getByText(/The 1 of 3 open findings you can decide/)).toBeTruthy()
     expect(within(review).getByText('The runner idles without a delegation')).toBeTruthy()
     expect(getBrainReview).toHaveBeenCalledWith('dimagi')
     expect(listBrainOutputs).not.toHaveBeenCalled()
     expect(getBrainState).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('tab', { name: 'Findings' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Findings' }))
     expect(await screen.findByRole('region', { name: 'Findings' })).toBeTruthy()
     expect(listBrainOutputs).toHaveBeenCalledWith('dimagi')
-    fireEvent.click(screen.getByRole('tab', { name: 'Setup and audit' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Setup and audit' }))
     expect(await screen.findByRole('region', { name: 'Consent' })).toBeTruthy()
   })
 

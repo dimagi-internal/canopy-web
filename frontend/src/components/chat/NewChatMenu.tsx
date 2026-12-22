@@ -315,7 +315,7 @@ export function NewChatMenu({
                 // What Auto does is a hover hint, not a line of text: a long runner-order
                 // explanation stretched the whole menu across the screen.
                 title={pending.kind === 'agent' && selectedRunnerId === '' && autoSummary ? `Auto: ${autoSummary}` : undefined}
-                className="rounded-md border border-input bg-input px-1.5 py-1 text-[12px] text-foreground"
+                className="rounded-md border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
                 data-testid="run-on-select"
               >
                 <option value="">Auto</option>
@@ -348,7 +348,7 @@ export function NewChatMenu({
                 <select
                   value={selectedCli}
                   onChange={(e) => setSelectedCli(e.target.value)}
-                  className="rounded-md border border-input bg-input px-1.5 py-1 text-[12px] text-foreground"
+                  className="rounded-md border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
                   data-testid="new-chat-cli"
                 >
                   {(pending.agent.clis ?? []).map((cli, i) => (

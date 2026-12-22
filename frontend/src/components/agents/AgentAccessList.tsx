@@ -250,7 +250,7 @@ function OwnLine({
             disabled={busy}
             aria-label={`Role for ${line.who}`}
             onChange={(e) => onPatch({ role: e.target.value })}
-            className="rounded-md border border-input bg-input px-1.5 py-0.5 text-[12px] text-foreground"
+            className="rounded-md border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground"
           >
             {assignable(roles).map((r) => (
               <option key={r.role} value={r.role} disabled={r.contains_write && addressOnly}>

@@ -26,7 +26,7 @@ const KIND_LABEL: Record<string, string> = {
   plugin: 'Plugin',
 }
 
-const FIELD = 'rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder'
+const FIELD = 'rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder'
 
 /** The one line that gives Claude Code every project's toolbox (the canopy plugin already has it). */
 export function connectCommand(origin: string): string {

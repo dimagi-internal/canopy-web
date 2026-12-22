@@ -84,7 +84,7 @@ export function HoldStopPanel({
           placeholder="Why? (optional, shown to everyone while it is on)"
           maxLength={500}
           data-testid={`${testid}-note`}
-          className="rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
+          className="rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
         />
       )}
 

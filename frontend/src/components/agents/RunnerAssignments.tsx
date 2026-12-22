@@ -226,7 +226,7 @@ export function RunnerAssignments({
         <button
           type="button"
           onClick={() => setMenuOpen((v) => !v)}
-          className="rounded-md border border-input bg-input px-2 py-1 text-[11px] text-foreground-secondary hover:border-primary hover:text-primary"
+          className="rounded-md border border-input bg-background px-2 py-1 text-[11px] text-foreground-secondary hover:border-primary hover:text-primary"
           data-testid="runner-assignments-add-toggle"
         >
           + add

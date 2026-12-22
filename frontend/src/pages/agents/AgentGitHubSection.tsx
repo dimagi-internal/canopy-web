@@ -151,7 +151,7 @@ export function AgentGitHubSection({ slug }: { slug: string }) {
               value={token}
               onChange={(e) => setToken(e.target.value)}
               placeholder={gh.set ? 'set — paste to replace' : 'github_pat_…'}
-              className="min-h-11 w-full rounded-md border border-input bg-input px-2 py-1 font-mono text-[12px] text-foreground sm:min-h-0 sm:w-72"
+              className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 font-mono text-[12px] text-foreground sm:min-h-0 sm:w-72"
             />
             <Button size="sm" disabled={busy || !token.trim()} onClick={() => void run(() => setAgentGitHub(slug, token))}>
               {busy ? 'Checking…' : 'Save'}

@@ -188,7 +188,7 @@ function StatusControl({ detail, onChange }: { detail: ProjectDetail; onChange: 
       aria-label="Project status"
       value={detail.status}
       onChange={(e) => onChange(e.target.value)}
-      className="rounded border border-input bg-input px-1.5 py-0.5 text-[12px] text-foreground"
+      className="rounded border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground"
     >
       {PROJECT_STATUSES.filter((s) => s.value !== 'proposed').map((s) => (
         <option key={s.value} value={s.value}>
@@ -329,7 +329,7 @@ function PrimaryScreenField({
     onSave({ label: label.trim(), url: url.trim(), kind: 'primary', waiting_on: '' })
     setEditing(false)
   }
-  const field = 'rounded border border-input bg-input px-1.5 py-0.5 text-[12px] text-foreground placeholder:text-placeholder'
+  const field = 'rounded border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground placeholder:text-placeholder'
   return (
     <form onSubmit={submit} className="flex flex-wrap items-center gap-1.5" data-testid="primary-screen-form">
       <input aria-label="Main screen name" placeholder="Home" value={label} onChange={(e) => setLabel(e.target.value)} className={`${field} w-24`} />
