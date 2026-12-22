@@ -89,6 +89,9 @@ export interface Assessment {
   /** Everyone else the server named, with why. */
   unconfirmed: (ZkRecipientOut & { why: string })[]
   endorsers: Endorser[]
+  /** Machines' RSA keys someone trusted endorsed (v3), by the machine's ECDH thumbprint — whether or
+   *  not its ECDH key is endorsed too: a fleet's is vouched for by a charter (`aws/charters.ts`). */
+  machineRsa: Map<string, TrustedRsa>
   /** A machine reads it: without one, no runner can until a holder of the vault key re-locks it
    *  under the key (`/settings/vault-grants`). */
   reachesAMachine: boolean
@@ -190,12 +193,16 @@ export async function assess(data: ZkRecipientsOut, opts: { self?: Self | null; 
     }
     else unconfirmed.push({ ...r, why: 'not confirmed by anyone you trust yet' })
   }
-  return { agentId: data.agent_id, kv: data.kv, sealTo, unconfirmed, endorsers: [...endorsers.values()],
+  const machineRsa = new Map<string, TrustedRsa>()
+  for (const { r, rsa } of rsaReal.values()) {
+    if (r.kind === 'device' && rsaTrusted.has(keyOf('device', r.target))) machineRsa.set(r.target, rsa)
+  }
+  return { agentId: data.agent_id, kv: data.kv, sealTo, unconfirmed, endorsers: [...endorsers.values()], machineRsa,
            reachesAMachine: sealTo.some((r) => r.kind === 'device') }
 }
 
 /** A recipient's RSA key as the server names it, checked against its kid; null when it has none. */
-async function rsaOfRecipient(r: ZkRecipientOut): Promise<TrustedRsa | null> {
+export async function rsaOfRecipient(r: ZkRecipientOut): Promise<TrustedRsa | null> {
   if (!r.rsa_kid || !r.rsa_public_jwk) return null
   try {
     const pub = r.rsa_public_jwk as unknown as RsaJwk

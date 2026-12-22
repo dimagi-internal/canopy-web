@@ -3,8 +3,12 @@ import { Button } from 'canopy-ui/ui'
 import type { ApprovalCard } from '@/api/approvals'
 import { getAwsGrant, getSealing, putSealedSession, type AwsRoleRequest } from '@/api/awsSealed'
 import { getKeyset } from '@/api/vault'
-import { approveSealedGrant, machinesToSealTo, makeSealedSession, SealedSessionError, type SealedSession } from '@/aws/sealedSession'
+import {
+  approveSealedGrant, machinesToSealTo, makeSealedSession, SealedSessionError, vouchForMachineKeys,
+  type MachineKey, type SealedSession,
+} from '@/aws/sealedSession'
 import type { ZkRecipientsOut } from '@/api/vault'
+import { ConfirmMachineKeysPrompt } from '@/components/vault/ConfirmMachineKeysPrompt'
 import { TrustPeoplePrompt } from '@/components/vault/TrustPeoplePrompt'
 import type { Endorser } from '@/vault/trust'
 import { unlockVaultKey } from '@/vault/userKey'
@@ -48,6 +52,8 @@ export function AwsSealedApprove({ card, step, comment, renew = false, onCard }:
   const [error, setError] = useState<string | null>(null)
   const [people, setPeople] = useState<Endorser[] | null>(null)
   const [accept, setAccept] = useState<Set<string>>(new Set())
+  const [keys, setKeys] = useState<MachineKey[] | null>(null)
+  const [confirmed, setConfirmed] = useState<Set<string>>(new Set())
   const [done, setDone] = useState<SealedSession | null>(null)
 
   const [grant, setGrant] = useState<AwsRoleRequest | null>(null)
@@ -60,35 +66,38 @@ export function AwsSealedApprove({ card, step, comment, renew = false, onCard }:
     return () => { live = false }
   }, [renew, step.agent, step.request])
 
-  const approve = async (trusted: Set<string>) => {
+  const approve = async (trusted: Set<string>, kids: Set<string>) => {
     const out = await approveSealedGrant(card.id, comment, trusted, {
       keyset: getKeyset,
       sealing: () => getSealing(step.agent, step.request),
       unlockByPassphrase: (ks) => unlockVaultKey((ask) => passphrase.prompt({ ...ask, passkey: false }), ks),
-    })
-    if (out.kind === 'trust') return setPeople(out.people)
-    setPeople(null)
+    }, kids)
+    setPeople(out.kind === 'trust' ? out.people : null)
+    setKeys(out.kind === 'keys' ? out.keys : null)
+    if (out.kind !== 'approved') return
     setDone(out.session)
     onCard(out.card)
   }
 
-  const makeNewKeys = async (trusted: Set<string>) => {
+  const makeNewKeys = async (trusted: Set<string>, kids: Set<string>) => {
     const sealing = await getSealing(step.agent, step.request)
     const me = await vault.unlock()
-    const decided = await machinesToSealTo(sealing.machines as unknown as ZkRecipientsOut,
-                                           { userId: me.userId, publicJwk: me.publicJwk }, trusted)
-    if ('people' in decided) return setPeople(decided.people)
-    setPeople(null)
+    const machines = sealing.machines as unknown as ZkRecipientsOut
+    const decided = await machinesToSealTo(machines, { userId: me.userId, publicJwk: me.publicJwk }, trusted, kids)
+    setPeople('people' in decided ? decided.people : null)
+    setKeys('keys' in decided ? decided.keys : null)
+    if (!('to' in decided)) return
     const session = await makeSealedSession(sealing, me, decided.to)
     await putSealedSession(step.agent, step.request, { value_zk: session.valueZk, expires_at: session.expiresAt })
+    await vouchForMachineKeys(machines, me, decided.vouch)
     setDone(session)
   }
 
-  const run = async (trusted = accept) => {
+  const run = async (trusted = accept, kids = confirmed) => {
     setBusy(true)
     setError(null)
     try {
-      await (renew ? makeNewKeys(trusted) : approve(trusted))
+      await (renew ? makeNewKeys(trusted, kids) : approve(trusted, kids))
     } catch (e) {
       setError(e instanceof SealedSessionError || e instanceof Error ? e.message : 'Something went wrong')
     } finally {
@@ -121,6 +130,13 @@ export function AwsSealedApprove({ card, step, comment, renew = false, onCard }:
           const next = new Set([...accept, ...ids])
           setAccept(next)
           void run(next)
+        }} />
+      )}
+      {keys && (
+        <ConfirmMachineKeysPrompt keys={keys} whose={`${step.agent}'s`} busy={busy} onConfirm={(kids) => {
+          const next = new Set([...confirmed, ...kids])
+          setConfirmed(next)
+          void run(accept, next)
         }} />
       )}
       {error && <p className="text-sm text-destructive" data-testid="aws-sealed-error">{error}</p>}

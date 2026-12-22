@@ -11,19 +11,23 @@
  *      gets nothing and nobody is asked to trust anyone while a challenge ticks. A fleet machine counts
  *      when a trusted person's fleet charter for the agent's tree names its key (`charters.ts`): fleet
  *      boxes are vouched for per tree, never per device. RSA-4096 to a machine
- *      whose RSA key carries an endorsement v3 by someone trusted (`zks3`), else P-256; `zks1` while a
- *      machine's CLI cannot read zk-v3 (`writers.sealTo`);
+ *      whose RSA key carries an endorsement v3 by someone trusted (`zks3`), P-256 to one with no RSA
+ *      key; `zks1` while a machine's CLI cannot read zk-v3 (`writers.sealTo`). A machine whose RSA key
+ *      nobody trusted has endorsed is neither: canopy-web refuses a P-256 copy to it (the downgrade
+ *      guard), so the approver confirms that key by its fingerprint first (`MachineKey`), and their
+ *      endorsement is stored afterwards so they are asked once per agent;
  *   4. send the assertion with the sealed session (`attachment`): the server approves and stores it
  *      in one transaction, so a grant is never approved without its keys.
  * A keyset with no passkey seal opens with the passphrase first, then the touch approves.
  */
 import { finishPasskeyApproval, beginPasskeyApproval, type ApprovalCard } from '@/api/approvals'
 import type { AwsSealedHolder, AwsSealing } from '@/api/awsSealed'
-import type { VaultKeysetOut, ZkRecipientsOut } from '@/api/vault'
+import { addZkEndorsements, type VaultKeysetOut, type ZkRecipientsOut } from '@/api/vault'
+import { endorseRsa } from '@/vault/endorsements'
 import { touchWithPrf } from '@/vault/prf'
-import { assess, changedKey, loadPins, newEndorsers, type Endorser, type Self } from '@/vault/trust'
+import { assess, changedKey, loadPins, newEndorsers, rsaOfRecipient, type Endorser, type Self } from '@/vault/trust'
 import { prfCreds, unlockWithTouch, type Unlocked } from '@/vault/userKey'
-import type { RsaJwk } from '@/vault/registry'
+import { RSA_OAEP_4096, type RsaJwk } from '@/vault/registry'
 import { sealTo, type WriteTarget } from '@/vault/writers'
 import type { PublicJwk } from '@/vault/zk'
 import { openSealedValue } from '@/vault/registry'
@@ -36,9 +40,15 @@ export interface SealedSession { valueZk: string; expiresAt: string }
 
 export const selfOf = (ks: VaultKeysetOut): Self => ({ userId: ks.user_id, publicJwk: ks.public_jwk as unknown as PublicJwk })
 
-/** The machines to seal to, or the people the approver must decide about first. */
-export async function machinesToSealTo(machines: ZkRecipientsOut, self: Self, accept: Set<string>):
-    Promise<{ to: WriteTarget[] } | { people: Endorser[] }> {
+/** An RSA key the machines named hold, that nobody this browser trusts has vouched for. */
+export interface MachineKey { kid: string; machines: string[] }
+
+/** The machines to seal to, or what the approver must decide first: the people who vouched for
+ *  them, or the machines' RSA keys. `confirmed`: the kids of RSA keys the approver has confirmed;
+ *  those used are handed back as `vouch`, to endorse once the vault key is open. */
+export async function machinesToSealTo(machines: ZkRecipientsOut, self: Self, accept: Set<string>,
+                                       confirmed: Set<string> = new Set()):
+    Promise<{ to: WriteTarget[]; vouch: string[] } | { people: Endorser[] } | { keys: MachineKey[] }> {
   const pins = loadPins()
   const a = await assess(machines, { self, pins, accept })
   // Fleet machines are vouched for by their tree's charter, not per device (`charters.ts`).
@@ -51,12 +61,53 @@ export async function machinesToSealTo(machines: ZkRecipientsOut, self: Self, ac
   const devices: WriteTarget[] = a.sealTo.filter((r) => r.kind === 'device')
   const have = new Set(devices.map((d) => d.target))
   devices.push(...fleet.to.filter((d) => !have.has(d.target)))
-  if (devices.length) return { to: devices }
+  if (devices.length) return withRsaKeys(machines, devices, a.machineRsa, confirmed)
   const people = [...newEndorsers(a)]
   for (const p of fleet.people) if (p.status === 'new' && !people.some((q) => q.by === p.by)) people.push(p)
   if (people.length) return { people }
   throw new SealedSessionError('No machine that runs this agent has a key anyone you trust has vouched for, so '
     + 'its keys cannot be sealed to it. An admin of the agent vouches for its machines on the agent\'s vault page.')
+}
+
+/** `devices` with the RSA key each is sealed to: one endorsed by someone trusted, or one the approver
+ *  confirmed. Any other RSA key a machine has is asked about, never used and never passed over. */
+async function withRsaKeys(machines: ZkRecipientsOut, devices: WriteTarget[],
+                           trusted: Awaited<ReturnType<typeof assess>>['machineRsa'], confirmed: Set<string>):
+    Promise<{ to: WriteTarget[]; vouch: string[] } | { keys: MachineKey[] }> {
+  // A machine that cannot read zks3 makes the whole value zks1, which has no RSA entry to ask about.
+  if (!devices.every((d) => d.readsV3 === true)) return { to: devices, vouch: [] }
+  const to: WriteTarget[] = []
+  const vouch = new Set<string>()
+  const ask = new Map<string, MachineKey>()
+  for (const d of devices) {
+    const rows = machines.recipients.filter((r) => r.kind === 'device' && r.target === d.target)
+    const named = (await Promise.all(rows.map(rsaOfRecipient))).filter((k) => k !== null)
+    const rsa = d.rsa ?? trusted.get(d.target) ?? named.find((k) => confirmed.has(k.kid))
+    if (rsa) {
+      if (!d.rsa && !trusted.has(d.target)) vouch.add(rsa.kid)
+      to.push({ ...d, rsa })
+      continue
+    }
+    to.push(d)
+    if (!named.length || !d.kemAlgs?.includes(RSA_OAEP_4096)) continue
+    // A fleet's machines share one key: one question, naming each of them.
+    const kid = named[named.length - 1].kid
+    const names = rows.map((r) => (r.label ?? '').split(' · ')[0]).filter(Boolean)
+    ask.set(kid, { kid, machines: [...new Set([...(ask.get(kid)?.machines ?? []), ...names])] })
+  }
+  return ask.size ? { keys: [...ask.values()] } : { to, vouch: [...vouch] }
+}
+
+/** Store my endorsement (v3) of each RSA key I just confirmed, so no writer has to ask me again.
+ *  Never throws: the keys are already made, and without it the next approval only asks once more. */
+export async function vouchForMachineKeys(machines: ZkRecipientsOut, me: Unlocked, kids: string[]): Promise<void> {
+  if (!kids.length) return
+  try {
+    const items = await Promise.all(kids.map((k) => endorseRsa(me, machines.agent_id, 'device', k, k)))
+    await addZkEndorsements(machines.agent, items)
+  } catch {
+    // Asked again at the next approval.
+  }
 }
 
 /** A role key's holder (an approver) as a writer seals to them, once their P-256 key is trusted:
@@ -99,12 +150,14 @@ export interface ApproveDeps {
   unlock?: typeof unlockWithTouch
   finish?: typeof finishPasskeyApproval
   fetcher?: typeof fetch
+  vouch?: typeof vouchForMachineKeys
 }
 
-export type Approved = { kind: 'trust'; people: Endorser[] } | { kind: 'approved'; card: ApprovalCard; session: SealedSession }
+export type Approved = { kind: 'trust'; people: Endorser[] } | { kind: 'keys'; keys: MachineKey[] } | { kind: 'approved'; card: ApprovalCard; session: SealedSession }
 
 /** Approve sealed grant `cardId` with ONE passkey touch, its session made and sealed here and sent with it. */
-export async function approveSealedGrant(cardId: number, comment: string, accept: Set<string>, deps: ApproveDeps):
+export async function approveSealedGrant(cardId: number, comment: string, accept: Set<string>, deps: ApproveDeps,
+                                         confirmed: Set<string> = new Set()):
     Promise<Approved> {
   const begin = deps.begin ?? beginPasskeyApproval
   const touch = deps.touch ?? touchWithPrf
@@ -112,8 +165,10 @@ export async function approveSealedGrant(cardId: number, comment: string, accept
   const finish = deps.finish ?? finishPasskeyApproval
   const ks = await deps.keyset()
   const sealing = await deps.sealing()
-  const decided = await machinesToSealTo(sealing.machines as unknown as ZkRecipientsOut, selfOf(ks), accept)
+  const machines = sealing.machines as unknown as ZkRecipientsOut
+  const decided = await machinesToSealTo(machines, selfOf(ks), accept, confirmed)
   if ('people' in decided) return { kind: 'trust', people: decided.people }
+  if ('keys' in decided) return { kind: 'keys', keys: decided.keys }
   const creds = prfCreds(ks)
   // No passkey opens this keyset: the passphrase first, so no challenge waits while it is typed.
   let me = creds.length ? null : await deps.unlockByPassphrase(ks)
@@ -129,5 +184,6 @@ export async function approveSealedGrant(cardId: number, comment: string, accept
   const session = await makeSealedSession(sealing, me, decided.to, deps.fetcher)
   const card = await finish(cardId, touched.credential, {
     comment, attachment: { value_zk: session.valueZk, expires_at: session.expiresAt } })
+  await (deps.vouch ?? vouchForMachineKeys)(machines, me, decided.vouch)
   return { kind: 'approved', card, session }
 }

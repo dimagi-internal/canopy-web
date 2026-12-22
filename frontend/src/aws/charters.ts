@@ -79,7 +79,8 @@ export async function charteredMachines(data: ChartersIn, opts: { self: Self; pi
   for (const e of changed) e.covers.forEach((c) => trustedKeys.delete(c.slice('device:'.length)))
   const to: WriteTarget[] = [...trustedKeys].map((k) => {
     const r = devices.get(k) as ZkRecipientOut
-    // P-256 only: a charter names the fleet's ECDH key, not an RSA one.
+    // P-256 only: a charter names the fleet's ECDH key, not an RSA one. Its RSA key needs its own
+    // endorsement or the approver's confirmation (`sealedSession.ts::machinesToSealTo`).
     return { kind: 'device', target: r.target, publicJwk: r.public_jwk as Jwk,
              ...(r.kem_algs ? { kemAlgs: r.kem_algs } : {}), ...(r.reads_v3 != null ? { readsV3: r.reads_v3 } : {}) }
   })
