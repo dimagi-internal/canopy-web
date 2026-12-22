@@ -25,6 +25,7 @@ from apps.embedding.extension import ext_panel
 from apps.common.site_verification import google_site_verification
 from apps.embedding.views_embed import embed_app, embed_app_js, embed_chat, embed_sign_off, embed_widget_js
 from apps.contacts import hcp_oauth_views
+from apps.host_grants.site_claude import anthropic_api
 from apps.oauth_server import views as views_mcp_oauth
 from apps.oauth_server import views_oauth
 from apps.oauth_server.views_oauth import client_metadata as oauth_client_metadata
@@ -117,6 +118,9 @@ urlpatterns = [
     path("api/hcp/.well-known/oauth-authorization-server", hcp_oauth_views.metadata),
     path(".well-known/oauth-authorization-server/api/hcp", hcp_oauth_views.metadata),
     path("api/hcp/.well-known/mcp-manifest", hcp_oauth_views.mcp_manifest),
+    # Anthropic's API for an authorized host site (apps/host_grants/site_claude.py). A bare
+    # async view: it relays a stream, and its schema is Anthropic's, not canopy's.
+    path("api/sites/anthropic/<path:path>", anthropic_api, name="site-claude"),
     path(".well-known/hcp-configuration", hcp_oauth_views.root_discovery),
     path(".well-known/oauth-authorization-server", views_oauth.authorization_server_metadata),
     path(".well-known/oauth-authorization-server/<path:rest>", views_oauth.authorization_server_metadata),

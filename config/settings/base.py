@@ -449,6 +449,11 @@ APP_AI_LOCATION = env("APP_AI_LOCATION", default="global")
 APP_AI_PER_HOUR = env.int("APP_AI_PER_HOUR", default=120)
 APP_AI_PER_DAY = env.int("APP_AI_PER_DAY", default=600)
 
+# --- Claude for host sites (apps/host_grants/site_claude.py) ---
+# canopy's Anthropic key, used only to pass an authorized site's calls through. Empty or
+# "PLACEHOLDER" = off (503).
+SITE_CLAUDE_API_KEY = env("SITE_CLAUDE_API_KEY", default="")
+
 # --- Knowledge-base search reranker (apps/agents/kb_rerank.py) ---
 # Orders KB search's word and card matches: a Vertex AI ranking API model (e.g.
 # `semantic-ranker-default@latest`), memory's identity. Empty = off. Needs the Discovery

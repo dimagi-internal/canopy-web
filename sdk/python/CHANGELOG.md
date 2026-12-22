@@ -2,6 +2,16 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.44.0 — 2026-12-22
+
+**A site calls Claude through canopy, with Anthropic's own SDK and no Anthropic key.**
+
+- New `canopy_sdk.claude`: `anthropic.Anthropic(**claude.client_options(config))` (or `AsyncAnthropic`) talks to
+  canopy's pass-through of Anthropic's API (`/api/sites/anthropic`), signing with the key the site already has.
+  Requests and answers are Anthropic's own, streaming included. A canopy superuser authorizes the site first.
+- The wire, both halves: `access_token` / `verify_token`, `typ` `canopy-claude+jwt`, at most 15 minutes, reusable
+  until it expires. The `anthropic` package is imported only when `SiteCredentials` is called.
+
 ## 0.43.0 — 2026-12-21
 
 **A product reports its area usage with the site key it already has.**

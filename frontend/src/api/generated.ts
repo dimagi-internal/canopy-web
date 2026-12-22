@@ -49934,6 +49934,11 @@ export interface components {
             readonly asserts_verified_email: boolean;
             /** Contact Token Issuer Limit */
             readonly contact_token_issuer_limit?: number | null;
+            /**
+             * May Call Claude
+             * @default false
+             */
+            readonly may_call_claude: boolean;
             /** Reply Webhook Url */
             readonly reply_webhook_url?: string | null;
             /** Reply Webhook Set By */
@@ -50048,6 +50053,8 @@ export interface components {
             readonly asserts_verified_email?: boolean | null;
             /** Contact Token Issuer Limit */
             readonly contact_token_issuer_limit?: number | null;
+            /** May Call Claude */
+            readonly may_call_claude?: boolean | null;
             /** Reply Webhook Url */
             readonly reply_webhook_url?: string | null;
             /** Reply Mode */

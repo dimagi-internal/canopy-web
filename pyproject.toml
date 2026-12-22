@@ -30,6 +30,8 @@ dependencies = [
     "orjson>=3.10",
     "google-api-python-client>=2.120,<3.0",
     "google-auth>=2.29,<3.0",
+    # Relays a host site's Claude calls as a stream (apps/host_grants/site_claude.py).
+    "httpx2>=2.13,<3.0",
     # Not capped at <4.0, deliberately. The subscription machinery
     # canopy needs for page invalidation lives in the low-level `mcp` SDK, and
     # FastMCP 3.3 pulls SDK 1.27 which does not have it: no
@@ -135,6 +137,8 @@ dev = [
     # exercises the same redis.asyncio API surface without a real Redis instance.
     "fakeredis>=2.23,<3.0",
     "pytest-xdist>=3.6,<4.0",
+    # TEST-ONLY: tests/test_site_claude.py drives the pass-through with Anthropic's own SDK.
+    "anthropic>=1.17,<2.0",
     # The backend CI job runs the suite in a random order (`-p randomly`, off by default in
     # addopts below) so a test that depends on another's leftovers fails at PR time.
     "pytest-randomly>=4.1,<5.0",

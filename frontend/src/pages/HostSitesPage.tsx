@@ -191,6 +191,10 @@ export function HostSitesPage(): JSX.Element | null {
                       Trusted for visitors' email — they can choose to let agents remember them
                     </p>
                   )}
+                  {app.may_call_claude && (
+                    // Set by a canopy superuser, never here: canopy pays for the calls.
+                    <p className="text-xs text-primary">May call Claude on canopy's key</p>
+                  )}
                 </div>
                 {isOwner && !app.revoked && (
                   // This workspace's own registration. Another workspace using
