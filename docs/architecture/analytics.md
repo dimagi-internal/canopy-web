@@ -94,6 +94,10 @@ that surface's rule.
   never a node.
 - **Projects and tasks** ask `project_read_q` / `task_read_q`. A project tie (`SourceLink`) shows its tier,
   layer and evidence; `rejected` only when it is the viewer's own call, as `list_project_sessions` hides it.
+- **Replay** shows the graph as it grew over the window. A node or tie carries `first`, when it began, where a row
+  says so (a session, a task, an output, a turn, a membership); `relationGraph.ts::timeline` gives everything else its
+  moment: a person, an agent or a project appears with its first tie, and a tie never before both its ends. The graph
+  is read and laid out once, and the replay only hides what was not there yet, so nothing moves.
 - **Reporting lines** only for a person as themselves (`acting_person.refusal`), never through MCP, and as
   `list_reporting` shows them: an owner every line of the workspaces they own, anyone else the lines they
   are in. **Coaching**: the program (`list_coaches`) to any member; who a coach reads from the coach's

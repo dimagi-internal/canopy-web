@@ -193,3 +193,41 @@ export function present(data: Pick<WorkspaceGraphOut, 'nodes' | 'edges'>): {
     workspaces: [...new Set(data.nodes.filter((n) => n.type === 'workspace').map((n) => n.ref))].sort(),
   }
 }
+
+/** Every node and edge of `view` with the moment (ms) it appeared, so the graph can be shown as it was at any time. A
+ *  person, an agent or a project has no moment of its own: it appears with the first tie that says when it began, or
+ *  from the start when none does. An edge is never there before both its ends. */
+export interface Timeline {
+  start: number
+  end: number
+  nodes: Map<string, number>
+  edges: Map<string, number>
+}
+
+export const edgeKey = (e: Pick<GraphEdgeOut, 'source' | 'target' | 'kind' | 'proposed'>): string =>
+  `${e.source}>${e.target}>${e.kind}>${e.proposed ? 1 : 0}`
+
+const NEVER_SAID = -Infinity
+
+export function timeline(view: View, since: string, now: number = Date.now()): Timeline {
+  const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NEVER_SAID)
+  const own = new Map(view.nodes.map((n) => [n.id, ms(n.first)]))
+  const nodes = new Map(own)
+  const tied = new Map<string, number>()
+  const began = view.edges.map((e) => Math.max(ms(e.first), own.get(e.source) ?? NEVER_SAID, own.get(e.target) ?? NEVER_SAID))
+  view.edges.forEach((e, i) => {
+    if (began[i] === NEVER_SAID) return
+    for (const id of [e.source, e.target]) tied.set(id, Math.min(tied.get(id) ?? Infinity, began[i]))
+  })
+  for (const [id, at] of own) if (at === NEVER_SAID) nodes.set(id, tied.get(id) ?? NEVER_SAID)
+  const edges = new Map(view.edges.map((e, i) =>
+    [edgeKey(e), Math.max(began[i], nodes.get(e.source) ?? NEVER_SAID, nodes.get(e.target) ?? NEVER_SAID)]))
+  return { start: Date.parse(since), end: now, nodes, edges }
+}
+
+/** How many of each type of node are there at `at`, for the words beside the replay. */
+export function countsAt(view: View, t: Timeline, at: number): Partial<Record<NodeType, number>> {
+  const out: Partial<Record<NodeType, number>> = {}
+  for (const n of view.nodes) if ((t.nodes.get(n.id) ?? NEVER_SAID) <= at) out[n.type] = (out[n.type] ?? 0) + 1
+  return out
+}

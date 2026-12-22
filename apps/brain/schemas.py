@@ -468,6 +468,8 @@ class GraphNodeOut(StrictModel):
     workspace: str = Field(description="Where it lives; blank for a person.")
     ref: str
     at: dt.datetime | None = Field(None, description="Its latest activity in the window, when it has one.")
+    first: dt.datetime | None = Field(None, description="When it came to be, for a session, a task or an output; null "
+                                      "for what is there before its ties (a person, an agent, a project, a workspace).")
     weight: int = Field(description="How many edges it has in this graph.")
     sensitive: bool = Field(False, description="A sensitive session: drawn with no title and nothing derived.")
     status: str = Field("", description="A task's status; an output's kind.")
@@ -479,7 +481,9 @@ class GraphEdgeOut(StrictModel):
     kind: Literal["participates", "started", "ran", "dispatched_from", "linked", "reports_to", "coaches",
                   "derived_from", "about", "within"]
     weight: float = Field(description="Turns, for `ran`, `participates` and `dispatched_from`; else 1.")
-    at: dt.datetime | None = None
+    at: dt.datetime | None = Field(None, description="Its latest activity.")
+    first: dt.datetime | None = Field(None, description="When it began (its first turn, the day someone joined); null "
+                                      "when nothing says, and then it is as old as the newer of its two ends.")
     tier: str = Field("", description="A `linked` edge's tier: core, adjacent, candidate, or rejected (your own call).")
     how: str = Field("", description="A `linked` edge's layer (dispatched, signals, judged, declared); a "
                                      "`reports_to` edge's workspace.")

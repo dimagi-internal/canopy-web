@@ -5,10 +5,13 @@ workspace owner), sealed sessions drawn as the network page draws a thread, the 
 nothing, and the cost staying flat as sessions grow."""
 from __future__ import annotations
 
+import datetime as dt
+
 import pytest
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject, AgentTask
 from apps.brain import associate, graph, sources
@@ -262,3 +265,23 @@ def test_every_brain_read_goes_through_the_one_sourced_function(w):
                           source="preview:1")
     live = graph.build(w["alice"], ["acme"], as_person=True, source=graph.LIVE)
     assert live["edges"] == graph.build(w["alice"], ["acme"], as_person=True)["edges"]
+
+
+def test_each_thing_says_when_it_began_where_a_row_says_so(w):
+    began = timezone.now() - dt.timedelta(days=9)
+    Session.objects.filter(pk=w["session"].pk).update(created_at=began)
+    turns = [Turn.objects.create(agent=w["lead"], canopy_session=w["session"], origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                                 prompt="x", idempotency_key=f"first-{d}") for d in (3, 7)]
+    for turn, days in zip(turns, (3, 7), strict=True):
+        Turn.objects.filter(pk=turn.pk).update(created_at=timezone.now() - dt.timedelta(days=days))
+    body = _get(client(w["alice"]))
+    s = f"session:{w['session'].pk}"
+    node = {n["id"]: n for n in body["nodes"]}
+    assert dt.datetime.fromisoformat(node[s]["first"]) == began
+    assert node["agent:eva"]["first"] is None and node[f"person:{w['alice'].pk}"]["first"] is None
+    edge = {(e["source"], e["target"], e["kind"]): e for e in body["edges"]}
+    ran = edge[("agent:eva", s, "ran")]
+    assert (timezone.now() - dt.datetime.fromisoformat(ran["first"])).days == 7       # the earliest turn, not the last
+    assert ran["first"] < ran["at"]
+    assert dt.datetime.fromisoformat(edge[(f"person:{w['alice'].pk}", s, "started")]["first"]) == began
+    assert edge[(s, f"project:{w['project'].pk}", "linked")]["first"] is None          # a tie remade says nothing

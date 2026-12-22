@@ -67171,8 +67171,16 @@ export interface components {
              * @description Turns, for `ran`, `participates` and `dispatched_from`; else 1.
              */
             readonly weight: number;
-            /** At */
+            /**
+             * At
+             * @description Its latest activity.
+             */
             readonly at?: string | null;
+            /**
+             * First
+             * @description When it began (its first turn, the day someone joined); null when nothing says, and then it is as old as the newer of its two ends.
+             */
+            readonly first?: string | null;
             /**
              * Tier
              * @description A `linked` edge's tier: core, adjacent, candidate, or rejected (your own call).
@@ -67223,6 +67231,11 @@ export interface components {
              * @description Its latest activity in the window, when it has one.
              */
             readonly at?: string | null;
+            /**
+             * First
+             * @description When it came to be, for a session, a task or an output; null for what is there before its ties (a person, an agent, a project, a workspace).
+             */
+            readonly first?: string | null;
             /**
              * Weight
              * @description How many edges it has in this graph.
