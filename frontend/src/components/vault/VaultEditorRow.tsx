@@ -11,6 +11,10 @@ import type { VaultEntry } from './VaultEditor'
 // One row of the vault table, and the badge that says how values are held. The table (search, add,
 // the draft being edited) is `VaultEditor`; this only draws what a row shows and the buttons on it.
 
+/** The name column wraps: table cells don't by default, and one long flag would push the table
+ *  past its box, so it scrolls sideways and hides the names. */
+export const NAME_CELL = 'min-w-32 whitespace-normal font-mono text-foreground [overflow-wrap:anywhere]'
+
 export function VaultRow({ entry: e, lastUsed, revealed, canEdit, busy, detailsOpen, onChange, onReveal, onDelete, onDetails }: {
   entry: VaultEntry
   lastUsed: ReactNode
@@ -38,13 +42,15 @@ export function VaultRow({ entry: e, lastUsed, revealed, canEdit, busy, detailsO
           activate()
         })}
       >
-        <TableCell className="font-mono text-foreground">
-          {e.name}
-          {e.flag && (
-            <span className={`ml-2 rounded border px-1.5 py-0.5 font-sans text-[10px] ${toneClasses(e.flag.tone)}`}>
-              {e.flag.label}
-            </span>
-          )}
+        <TableCell className={NAME_CELL}>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>{e.name}</span>
+            {e.flag && (
+              <span className={`rounded border px-1.5 py-0.5 font-sans text-[10px] ${toneClasses(e.flag.tone)}`}>
+                {e.flag.label}
+              </span>
+            )}
+          </div>
           {e.note && (
             <div className="mt-0.5 font-sans text-[11px] text-muted-foreground" data-testid={`vault-note-${e.name}`}>
               {e.note.href
@@ -61,7 +67,7 @@ export function VaultRow({ entry: e, lastUsed, revealed, canEdit, busy, detailsO
         <TableCell className="hidden text-muted-foreground sm:table-cell">{lastUsed}</TableCell>
         <TableCell className="text-right">
           {canEdit && (
-            <div className="flex justify-end gap-1">
+            <div className="flex flex-wrap justify-end gap-1 @2xl:flex-nowrap">
               {onDetails && (
                 <Button
                   size="sm"
