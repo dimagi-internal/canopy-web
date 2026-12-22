@@ -97,8 +97,11 @@ def brain_read(request: HttpRequest, after: int = 0, limit: int = 3, index: int 
 def brain_run_area_usage(request: HttpRequest, weeks: int = 8) -> list[dict]:
     """For a turn in a learning run: the products owned by the workspace the run was started for, or by one above it,
     with each area's numbers for the last `weeks` (1-26) Monday weeks (requests, actions, people, sessions, errors,
-    error classes, p95, views, the busiest person's share). Counts only: no person, no id, no words. Read them with
-    the sessions: a finding may say it is `about` an area (`area:<product>/<key>`) and name the number its fix should
+    error classes, p95, views, the busiest person's share), and under `by_actor` how much of it was people using it
+    themselves and how much agents: a busy area may be agents alone. Before you call a move real, read `reports`: a
+    week that is not `complete` is not a whole week, and weeks whose `versions` of a metric differ were counted
+    differently. Add up only a metric whose `adds_up` is true. Counts only: no person, no id. Read them with the
+    sessions: a finding may say it is `about` an area (`area:<product>/<key>`) and name the number its fix should
     move (`outcome_signal` `area_metric:<product>/<key>:<metric>`)."""
     run, _turn = _run_of(request)
     return [product_usage(p, weeks) for p in products_services.owned_by_tree(run.scope)] if run.scope else []

@@ -2,6 +2,22 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.44.0 — 2026-12-22
+
+**A product's report says who used it, what its numbers mean and how whole the week is.**
+
+- `ProductClient.report_week`: an area takes `by_actor` (`person`, `agent`: how much of its totals was people using it
+  themselves and how much was agents); new `definitions` (what each metric counts, with a version to raise when the way
+  of counting changes), `areas_version` (`manifest_version(manifest)`), `counted_at` (now, when not given) and
+  `complete`. Nothing already sent changes meaning.
+- canopy now replaces the WHOLE week a report names: an area left out of it loses its numbers for that week. Send every
+  area each time, with its zeros.
+- A signed request is also bound to its method and query (`method`, `query_sha256`). `verify_request(method=, query=)`
+  checks them when present; `require_bound=True` refuses a request without them. canopy will require them: signing
+  through `ProductClient` needs only this upgrade; a caller of `request_token` passes `method=` and `query=`.
+- `ProductClient.usage` returns `metrics` (what each counts, whether it adds up) and `reports` (how each week was
+  counted).
+
 ## 0.43.0 — 2026-12-21
 
 **A product reports its area usage with the site key it already has.**

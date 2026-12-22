@@ -12,7 +12,9 @@ recognise, each with its weekly numbers. `docs/architecture/products.md`.
                numbers back). Minted and revoked by the product workspace's owners and admins; only its hash is kept.
   AreaWeek     one number of one area for one week: a metric from a closed list, a non-negative int, and where it came
                from (canopy counting itself, or the product reporting). Counts only: nothing here can hold an id, an
-               email or a sentence (`vocabulary`).
+               email or a sentence (`vocabulary`). `actor` splits a total between people and agents, where known.
+  AreaReport   the record of a week being counted: when, whether the week was over, how each number was counted and
+               from which list of areas. What tells a real change from a half-finished week or a new way of counting.
 """
 from __future__ import annotations
 
@@ -146,6 +148,8 @@ class AreaWeek(models.Model):
     metric = models.CharField(max_length=16, choices=[(m, m) for m in v.METRICS])
     #: Only for `error_class`: the class name (`vocabulary.is_error_class`); "" otherwise.
     dim = models.CharField(max_length=100, blank=True, default="")
+    #: "" the area's total; `person` or `agent` the part of it that is theirs (`vocabulary.ACTORS`), where reported.
+    actor = models.CharField(max_length=8, blank=True, default="", db_default="")
     value = models.PositiveBigIntegerField()
     source = models.CharField(max_length=8, choices=SOURCES)
     received_at = models.DateTimeField(auto_now=True)
@@ -153,21 +157,24 @@ class AreaWeek(models.Model):
     class Meta:
         ordering = ["product", "week_start", "area_key", "metric"]
         constraints = [
-            models.UniqueConstraint(fields=["product", "area_key", "week_start", "metric", "dim", "source"],
+            models.UniqueConstraint(fields=["product", "area_key", "week_start", "metric", "dim", "actor", "source"],
                                     name="area_week_one_value"),
             models.CheckConstraint(condition=models.Q(metric__in=list(v.METRICS)), name="area_week_closed_metric"),
             models.CheckConstraint(condition=models.Q(source__in=["canopy", "product"]), name="area_week_source"),
             models.CheckConstraint(condition=models.Q(metric="error_class") | models.Q(dim=""),
                                    name="area_week_dim_only_for_error_class"),
+            models.CheckConstraint(condition=models.Q(actor="") | models.Q(actor__in=list(v.ACTORS),
+                                                                           metric__in=list(v.SPLIT_METRICS)),
+                                   name="area_week_actor"),
         ]
         indexes = [models.Index(fields=["product", "week_start"], name="area_week_by_week")]
 
     def save(self, *args, **kwargs):
-        check_week(self.area_key, self.week_start, self.metric, self.dim, self.value)
+        check_week(self.area_key, self.week_start, self.metric, self.dim, self.value, self.actor)
         super().save(*args, **kwargs)
 
 
-def check_week(area_key, week_start, metric, dim, value) -> None:
+def check_week(area_key, week_start, metric, dim, value, actor="") -> None:
     """ValidationError unless this is a storable area week: the one check every writer and `AreaWeek.save` ask."""
     if not v.is_area_key(area_key):
         raise ValidationError(f"area key {str(area_key)[:70]!r} is not kebab-case")
@@ -180,8 +187,45 @@ def check_week(area_key, week_start, metric, dim, value) -> None:
             raise ValidationError(f"{str(dim)[:70]!r} is not a class name")
     elif dim:
         raise ValidationError("only error_class carries a class name")
+    if actor and (actor not in v.ACTORS or metric not in v.SPLIT_METRICS):
+        raise ValidationError(f"only {', '.join(v.SPLIT_METRICS)} are split, between {' and '.join(v.ACTORS)}")
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= v.MAX_VALUE:
         raise ValidationError("a value is a non-negative int")
+
+
+class AreaReport(models.Model):
+    """One count of a product's week. The newest of a (product, week, source) describes the numbers held (`AreaWeek`).
+
+    A week that is over keeps every different report of it, so a change made by re-sending it can be seen; the same
+    report again only moves `received_at`. A week still under way is provisional: its next report takes its place."""
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="reports")
+    week_start = models.DateField()
+    source = models.CharField(max_length=8, choices=AreaWeek.SOURCES)
+    #: How the product proved itself (`site`, `key`), or "" (canopy's own count, or a manager storing it).
+    via = models.CharField(max_length=8, blank=True, default="")
+    #: When the numbers were counted, and when canopy last received them.
+    counted_at = models.DateTimeField()
+    received_at = models.DateTimeField()
+    #: Whether the week was over when it was counted, and the product did not say otherwise.
+    complete = models.BooleanField()
+    #: Where the product counted from (`audit_trail`, `umami`).
+    counted_from = models.JSONField(default=list, blank=True)
+    #: {metric: {"version": int, "means": str}}: what it says each number counts. A new version is a new way of
+    #: counting, so numbers either side of it are not compared. A metric it says nothing about has version 0.
+    definitions = models.JSONField(default=dict, blank=True)
+    #: The list of areas it counted with: its manifest's sha256, the product's own word or the one canopy last imported.
+    areas_version = models.CharField(max_length=64, blank=True, default="")
+    areas = models.PositiveIntegerField()
+    #: The sha256 of the numbers and everything said about them.
+    digest = models.CharField(max_length=64)
+
+    class Meta:
+        ordering = ["-pk"]
+        indexes = [models.Index(fields=["product", "week_start", "source"], name="area_report_by_week")]
+
+    def version(self, metric: str) -> int:
+        return int((self.definitions.get(metric) or {}).get("version") or 0)
 
 
 class ProductKey(models.Model):

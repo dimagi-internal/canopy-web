@@ -18,7 +18,7 @@ from apps.events import activity
 from apps.events.models import Activity
 from apps.products import canopy_usage, page_routes, scheduler, services
 from apps.products import manifest as mf
-from apps.products.models import AreaWeek, Product, ProductArea
+from apps.products.models import AreaReport, AreaWeek, Product, ProductArea
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 User = get_user_model()
@@ -91,13 +91,22 @@ def test_canopys_week_is_counted_from_the_fact_log(canopy):
     Session.objects.create(workspace=canopy["ws"], agent=None,
                            activity={"mcp_tools": {"mcp__other_server__brain_read": 4}})
     stored = canopy_usage.refresh(now=dt.datetime(2026, 12, 17, tzinfo=dt.UTC), weeks=1)
-    got = {m: n for m, n in AreaWeek.objects.filter(week_start=dt.date(2026, 12, 14), area_key="brain")
-           .values_list("metric", "value")}
-    assert stored == len(got)
+    rows = AreaWeek.objects.filter(week_start=dt.date(2026, 12, 14), area_key="brain")
+    got = {m: n for m, n in rows.filter(actor="").values_list("metric", "value")}
+    assert stored == rows.count()
     assert got == {"requests": 8, "actions": 3, "errors": 1, "views": 3, "people": 2, "sessions": 1,
                    "top_share_pct": round(100 * 8 / 11)}
+    # MCP calls are agents' use, whoever they work for; opening the page is the person's own.
+    split = {(a, m): n for a, m, n in rows.exclude(actor="").values_list("actor", "metric", "value")}
+    assert split == {("agent", "requests"): 8, ("person", "requests"): 0, ("agent", "actions"): 3,
+                     ("person", "actions"): 0, ("agent", "errors"): 1, ("person", "errors"): 0,
+                     ("agent", "views"): 0, ("person", "views"): 3, ("agent", "people"): 1, ("person", "people"): 1}
     canopy_usage.refresh(now=dt.datetime(2026, 12, 17, tzinfo=dt.UTC), weeks=1)
-    assert AreaWeek.objects.filter(area_key="brain").count() == len(got)        # idempotent
+    assert AreaWeek.objects.filter(area_key="brain").count() == stored        # idempotent
+    [report] = AreaReport.objects.all()
+    assert report.complete is False and report.version("requests") == 1       # the week is still running
+    canopy_usage.refresh(now=dt.datetime(2026, 12, 22, tzinfo=dt.UTC))        # and is whole once it is over
+    assert AreaReport.objects.get(week_start=dt.date(2026, 12, 14)).complete is True
 
 
 # ---- page views --------------------------------------------------------------------------------------------------

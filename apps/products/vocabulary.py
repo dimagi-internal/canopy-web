@@ -41,6 +41,35 @@ PAYLOAD_METRICS = (REQUESTS, ACTIONS, PEOPLE, SESSIONS, ERRORS, P95_MS, VIEWS, T
 #: Which way is better, for an outcome signal (`brain.outcomes`) and a screen: errors and slowness down, use up.
 BETTER = {REQUESTS: "up", ACTIONS: "up", PEOPLE: "up", SESSIONS: "up", VIEWS: "up", ERRORS: "down",
           ERROR_CLASS_METRIC: "down", P95_MS: "down", TOP_SHARE_PCT: "down"}
+#: What kind of number each metric is. Only a `sum` may be added across areas or weeks: the same person or session is
+#: behind many of them, and a percentile or a share of two weeks is not the sum, nor the mean, of theirs.
+SUM, DISTINCT, PERCENTILE, SHARE = "sum", "distinct", "percentile", "share"
+KIND = {REQUESTS: SUM, ACTIONS: SUM, ERRORS: SUM, ERROR_CLASS_METRIC: SUM, VIEWS: SUM, PEOPLE: DISTINCT,
+        SESSIONS: DISTINCT, P95_MS: PERCENTILE, TOP_SHARE_PCT: SHARE}
+#: What each metric counts when a product does not say (a report's `definitions` says it for that product).
+MEANS = {
+    REQUESTS: "Requests to the area, web and API.",
+    ACTIONS: "Things done there that change something.",
+    PEOPLE: "Different people who used it.",
+    SESSIONS: "Different sessions or conversations that used it.",
+    ERRORS: "Requests that failed.",
+    P95_MS: "The time 95% of its requests finished within, in milliseconds.",
+    VIEWS: "Page views.",
+    TOP_SHARE_PCT: "The share of its use that came from its busiest person.",
+}
+
+#: Who a split number is of: a `person` using the product themselves, through its own interface, or an `agent`: an AI
+#: agent or other software calling it, one working for a person included. "" is everyone, the area's total.
+EVERYONE, PERSON, AGENT = "", "person", "agent"
+ACTORS = (PERSON, AGENT)
+#: The metrics that may be split by actor.
+SPLIT_METRICS = (REQUESTS, ACTIONS, PEOPLE, SESSIONS, ERRORS, VIEWS)
+
+#: What a product says a metric counts: words about the number, never about a person (no address fits).
+MEANING = re.compile(r"^[^@\x00-\x1f]{1,300}$")
+#: Where a product counted from (`audit_trail`, `umami`), as kept.
+COUNTED_FROM = re.compile(r"^[a-z][a-z0-9_.-]{0,39}$")
+
 #: The largest value a metric may carry: a count past this is a bug, not a week.
 MAX_VALUE = 10**12
 
@@ -64,6 +93,10 @@ def is_error_class(value: str) -> bool:
         return False
     name = value.rsplit(".", 1)[-1]
     return sum(c.isupper() for c in name) >= 2 or name.endswith(_FAILURE_ENDINGS)
+
+
+def adds_up(metric: str) -> bool:
+    return KIND.get(metric) == SUM
 
 
 def is_monday(day: dt.date) -> bool:

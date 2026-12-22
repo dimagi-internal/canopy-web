@@ -15,6 +15,10 @@ matchers (`vocabulary.matches`, `route_matches`):
             through a canopy MCP server
   top_share_pct  the share of the area's use (requests, actions, views) from its busiest person: one power user
 
+Each total is split (`_Area.add`): a person using canopy's own pages, or asking an agent for a run themselves, is
+`person`; every call over MCP, and what an agent, a schedule or canopy starts, is `agent`. `people` is split the same
+way, so an agent working for someone counts them on the agents' side only.
+
 A metric an area has no matcher for is not sent (it cannot be measured), never a 0. `refresh` stores the result as
 `AreaWeek` rows of source `canopy` (`usage.store`); a tick runs it (`scheduler`)."""
 from __future__ import annotations
@@ -31,7 +35,7 @@ from apps.events.models import Activity
 
 from . import usage
 from . import vocabulary as v
-from .models import AreaWeek, Product, ProductArea
+from .models import AreaReport, AreaWeek, Product, ProductArea
 
 CANOPY = "canopy"
 #: Verbs of a tool that only reads (`canopy_sessions.activity._READ_VERBS`, the footprint's rule).
@@ -42,6 +46,16 @@ READ_VERBS = ("get_", "list_", "query_", "read_", "kb_", "open_", "count_", "sea
               "workspace_analytics", "workspace_health", "system_pulse", "agent_access", "agent_roster", "overview")
 #: The weeks a first refresh fills.
 FIRST_WEEKS = 12
+#: What canopy's own numbers count (`AreaReport.definitions`): raise a version with the way its number is counted.
+DEFINITIONS = {
+    v.REQUESTS: {"version": 1, "means": "Calls to its MCP tools, by a person's own AI client or a canopy agent."},
+    v.ACTIONS: {"version": 1, "means": "MCP calls that change something, runs of its agents, and its own events."},
+    v.VIEWS: {"version": 1, "means": "Opens of its pages in the canopy web app."},
+    v.ERRORS: {"version": 1, "means": "MCP calls that came back an error, and runs that failed or were lost."},
+    v.PEOPLE: {"version": 1, "means": "Different people behind any of its use; agents are not people."},
+    v.SESSIONS: {"version": 1, "means": "Chat sessions begun that week that called its MCP tools."},
+    v.TOP_SHARE_PCT: {"version": 1, "means": "The share of its calls, runs and views from its busiest person."},
+}
 
 
 def bare_tool(name: str) -> tuple[str, str]:
@@ -70,8 +84,9 @@ class _Area:
         self.agents = m.get("agents") or []
         self.routes = [r for r in (m.get("routes") or []) if not r.startswith("/api/")]
         self.events = m.get("events") or []
-        self.n: Counter = Counter()
-        self.people: Counter = Counter()
+        self.n: Counter = Counter()                      # (metric, actor) -> count
+        self.people: Counter = Counter()                 # person -> how much of the use is theirs
+        self.sides: dict[str, set] = {a: set() for a in v.ACTORS}
         self.sessions = 0
 
     def tool(self, name: str) -> bool:
@@ -86,26 +101,37 @@ class _Area:
     def event(self, kind: str) -> bool:
         return any(v.matches(p, kind) for p in self.events)
 
-    def by(self, row, n: int) -> None:
+    def add(self, metric: str, row, n: int, *, over_mcp: bool = False) -> None:
+        """`n` of `metric`, on the side of whoever did it."""
+        self.n[(metric, _side(row, over_mcp))] += n
+
+    def by(self, row, n: int, *, over_mcp: bool = False) -> None:
         if row["actor_kind"] == Activity.USER and row["actor_id"]:
             self.people[row["actor_id"]] += n
+            self.sides[_side(row, over_mcp)].add(row["actor_id"])
 
     def rows(self) -> list[usage.Row]:
+        measured = {v.ACTIONS: self.tools or self.agents or self.events, v.REQUESTS: self.tools,
+                    v.ERRORS: self.tools or self.agents, v.VIEWS: self.routes}
         out: list[usage.Row] = []
-        if self.tools or self.agents or self.events:
-            out.append((self.key, v.ACTIONS, "", self.n[v.ACTIONS]))
+        for metric, has in measured.items():
+            if has:
+                parts = {a: self.n[(metric, a)] for a in v.ACTORS}
+                out.append(usage.Row(self.key, metric, sum(parts.values())))
+                out += [usage.Row(self.key, metric, n, actor=a) for a, n in parts.items()]
         if self.tools:
-            out.append((self.key, v.REQUESTS, "", self.n[v.REQUESTS]))
-            out.append((self.key, v.SESSIONS, "", self.sessions))
-        if self.tools or self.agents:
-            out.append((self.key, v.ERRORS, "", self.n[v.ERRORS]))
-        if self.routes:
-            out.append((self.key, v.VIEWS, "", self.n[v.VIEWS]))
-        out.append((self.key, v.PEOPLE, "", len(self.people)))
+            out.append(usage.Row(self.key, v.SESSIONS, self.sessions))
+        out.append(usage.Row(self.key, v.PEOPLE, len(self.people)))
+        out += [usage.Row(self.key, v.PEOPLE, len(who), actor=a) for a, who in self.sides.items()]
         total = sum(self.people.values())
         if total:
-            out.append((self.key, v.TOP_SHARE_PCT, "", round(100 * max(self.people.values()) / total)))
+            out.append(usage.Row(self.key, v.TOP_SHARE_PCT, round(100 * max(self.people.values()) / total)))
         return out
+
+
+def _side(row, over_mcp: bool) -> str:
+    themselves = row["actor_kind"] in (Activity.USER, Activity.CONTACT) and not over_mcp
+    return v.PERSON if themselves else v.AGENT
 
 
 def count_week(areas: list[ProductArea], start: dt.datetime, end: dt.datetime) -> list[usage.Row]:
@@ -121,20 +147,20 @@ def count_week(areas: list[ProductArea], start: dt.datetime, end: dt.datetime) -
             tool = bare_tool(str(row["meta__tool"] or ""))[1]
             for a in held:
                 if tool and a.tool(tool):
-                    a.n[v.REQUESTS] += row["n"]
-                    a.n[v.ACTIONS] += row["n"] if is_write(tool) else 0
-                    a.n[v.ERRORS] += row["n"] if row["meta__ok"] is False else 0
-                    a.by(row, row["n"])
+                    a.add(v.REQUESTS, row, row["n"], over_mcp=True)
+                    a.add(v.ACTIONS, row, row["n"] if is_write(tool) else 0, over_mcp=True)
+                    a.add(v.ERRORS, row, row["n"] if row["meta__ok"] is False else 0, over_mcp=True)
+                    a.by(row, row["n"], over_mcp=True)
     if any(a.agents for a in held):
         for row in (facts.filter(kind__in=(activity.TURN_ENQUEUED, activity.TURN_FINISHED)).exclude(agent_slug="")
                     .values("kind", "agent_slug", "meta__status", *who).annotate(n=Count("id"))):
             for a in held:
                 if a.agent(row["agent_slug"]):
                     if row["kind"] == activity.TURN_ENQUEUED:
-                        a.n[v.ACTIONS] += row["n"]
+                        a.add(v.ACTIONS, row, row["n"])
                         a.by(row, row["n"])
                     elif row["meta__status"] in ("failed", "lost"):
-                        a.n[v.ERRORS] += row["n"]
+                        a.add(v.ERRORS, row, row["n"])
     if any(a.routes for a in held):
         for row in (facts.filter(kind=activity.PAGE_VIEW).values("meta__route", "meta__n", *who)
                     .annotate(c=Count("id"))):
@@ -142,14 +168,14 @@ def count_week(areas: list[ProductArea], start: dt.datetime, end: dt.datetime) -
             each = row["meta__n"] if isinstance(row["meta__n"], int) and row["meta__n"] > 0 else 1
             for a in held:
                 if a.route(route):
-                    a.n[v.VIEWS] += each * row["c"]
+                    a.add(v.VIEWS, row, each * row["c"])
                     a.by(row, each * row["c"])
     if any(a.events for a in held):
         skip = (activity.MCP_CALL, activity.TURN_ENQUEUED, activity.TURN_FINISHED, activity.PAGE_VIEW)
         for row in facts.exclude(kind__in=skip).values("kind", *who).annotate(n=Count("id")):
             for a in held:
                 if a.event(row["kind"]):
-                    a.n[v.ACTIONS] += row["n"]
+                    a.add(v.ACTIONS, row, row["n"])
                     a.by(row, row["n"])
     if any(a.tools for a in held):
         for tools in (Session.objects.filter(created_at__gte=start, created_at__lt=end).exclude(activity={})
@@ -169,7 +195,7 @@ def _midnight(day: dt.date) -> dt.datetime:
 
 def refresh(*, now=None, weeks: int | None = None) -> int:
     """Count and store canopy's area weeks: the week the clock is in and the one before it (a finished week does not
-    change, but facts arrive late), or `FIRST_WEEKS` when none is stored yet. Returns rows stored; 0 when there is no
+    change, but facts arrive late), or `FIRST_WEEKS` when no count is recorded yet. Returns rows stored; 0 when there is no
     `canopy` product or it has no live area."""
     product = Product.objects.filter(slug=CANOPY).first()
     if product is None:
@@ -180,11 +206,12 @@ def refresh(*, now=None, weeks: int | None = None) -> int:
     now = now or timezone.now()
     this = usage.monday_of(now.astimezone(dt.UTC).date())
     if weeks is None:
-        weeks = 2 if AreaWeek.objects.filter(product=product, source=AreaWeek.CANOPY).exists() else FIRST_WEEKS
+        weeks = 2 if AreaReport.objects.filter(product=product, source=AreaWeek.CANOPY).exists() else FIRST_WEEKS
     stored = 0
-    keys = {a.key for a in areas}
     for n in range(max(1, weeks)):
         monday = this - dt.timedelta(weeks=n)
         rows = count_week(areas, _midnight(monday), _midnight(monday + dt.timedelta(weeks=1)))
-        stored += usage.store(product, monday, AreaWeek.CANOPY, rows, areas=keys)
+        usage.store(product, monday, AreaWeek.CANOPY, rows, now=now,
+                    counted=usage.Counted(counted_from=("activity",), definitions=DEFINITIONS))
+        stored += len(rows)
     return stored

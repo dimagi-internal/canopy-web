@@ -12,7 +12,7 @@ from django.test import Client
 
 from apps.products import manifest as mf
 from apps.products import vocabulary as v
-from apps.products.models import AreaChange, AreaWeek, Product, ProductArea
+from apps.products.models import AreaChange, AreaReport, AreaWeek, Product, ProductArea
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 User = get_user_model()
@@ -205,6 +205,110 @@ def test_a_report_with_anything_identifying_or_unknown_is_refused_whole(world, b
     r = post(world["owner"], "/products/connect-labs/area-usage", {**REPORT, **bad})
     assert r.status_code == 422, r.content
     assert AreaWeek.objects.count() == 0
+
+
+def _area(world, key="cea", **kw):
+    return ProductArea.objects.create(product=world["product"], key=key, name=key, status=kw.get("status", "confirmed"))
+
+
+def _send(world, *areas, **more):
+    body = {"product": "connect-labs", "week_start": "2026-12-14", "generated_at": "2026-12-21T10:00:00Z",
+            "areas": [{"key": k, "metrics": m, **(x[0] if x else {})} for k, m, *x in areas], **more}
+    return post(world["owner"], "/products/connect-labs/area-usage", body)
+
+
+def _held():
+    return {(r.area_key, r.metric, r.actor): r.value for r in AreaWeek.objects.all()}
+
+
+@pytest.mark.django_db
+def test_sending_a_week_again_replaces_all_of_it_but_a_retired_areas_numbers(world):
+    _area(world), _area(world, "maps"), _area(world, "gone")
+    assert _send(world, ("cea", {"requests": 5, "errors": 1}), ("maps", {"requests": 7}),
+                 ("gone", {"requests": 9})).status_code == 200
+    ProductArea.objects.filter(key="gone").update(status="retired")
+    r = _send(world, ("cea", {"requests": 6}))
+    assert r.status_code == 200 and r.json()["complete"] is True
+    assert _held() == {("cea", "requests", ""): 6, ("gone", "requests", ""): 9}
+    # A report with nothing canopy knows would empty the week: it changes nothing.
+    assert _send(world, ("nope", {"requests": 1}), unmapped={"requests": 3}).json()["stored"] == 0
+    assert _held()[("cea", "requests", "")] == 6
+
+
+@pytest.mark.django_db
+def test_people_and_agents_are_kept_apart_and_the_total_stays_the_total(world):
+    _area(world)
+    split = {"by_actor": {"person": {"requests": 10, "people": 3}, "agent": {"requests": 90, "people": 2}}}
+    assert _send(world, ("cea", {"requests": 100, "people": 4}, split)).status_code == 200
+    assert _held() == {("cea", "requests", ""): 100, ("cea", "requests", "person"): 10,
+                       ("cea", "requests", "agent"): 90, ("cea", "people", ""): 4, ("cea", "people", "person"): 3,
+                       ("cea", "people", "agent"): 2}
+    body = client(world["viewer"]).get("/api/w/connect/products/connect-labs/area-usage?weeks=26").json()
+    [week] = [w for w in body["areas"][0]["weeks"] if w["metrics"]]
+    assert week["metrics"] == {"requests": 100, "people": 4}
+    assert week["by_actor"] == {"person": {"requests": 10, "people": 3}, "agent": {"requests": 90, "people": 2}}
+    adds_up = {m["metric"]: m["adds_up"] for m in body["metrics"]}
+    assert adds_up["requests"] and not (adds_up["people"] or adds_up["p95_ms"] or adds_up["sessions"])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("metrics", "split"), [
+    ({"requests": 10}, {"person": {"requests": 6}, "agent": {"requests": 5}}),   # more than the total
+    ({"people": 1}, {"person": {"people": 2}}),
+    ({"actions": 10}, {"person": {"requests": 6}}),                              # no total to be part of
+    ({"requests": 10}, {"robot": {"requests": 6}}),
+    ({"p95_ms": 10}, {"person": {"p95_ms": 6}}),
+])
+def test_a_split_that_is_not_part_of_its_total_is_refused(world, metrics, split):
+    _area(world)
+    assert _send(world, ("cea", metrics, {"by_actor": split})).status_code == 422
+    assert not AreaWeek.objects.exists() and not AreaReport.objects.exists()
+
+
+@pytest.mark.django_db
+def test_every_report_is_recorded_with_how_whole_the_week_was_and_what_it_counted(world):
+    _area(world)
+    says = {"requests": {"version": 1, "means": "Web requests."}}
+    part = {"generated_at": "2026-12-17T00:00:00Z", "definitions": says}
+    assert _send(world, ("cea", {"requests": 5}), **part).json()["complete"] is False
+    assert _send(world, ("cea", {"requests": 9}), definitions=says, source=["audit_trail", "no one's words"],
+                 areas_version="abc").json()["complete"] is True
+    [report] = AreaReport.objects.all()                 # the half-finished count gave way to the whole one
+    assert (report.counted_from, report.areas_version, report.version("requests")) == (["audit_trail"], "abc", 1)
+    assert _send(world, ("cea", {"requests": 9}), definitions=says, source=["audit_trail"],
+                 areas_version="abc").status_code == 200
+    assert AreaReport.objects.count() == 1              # the same again is not another count
+    says = {"requests": {"version": 2, "means": "Web requests and agent calls."}}
+    assert _send(world, ("cea", {"requests": 90}), definitions=says).status_code == 200
+    assert AreaReport.objects.count() == 2              # a finished week changed: both are kept
+    body = client(world["viewer"]).get("/api/w/connect/products/connect-labs/area-usage?weeks=26").json()
+    [row] = [r for r in body["reports"] if r["week_start"] == "2026-12-14"]
+    assert row["state"] == "complete" and row["versions"] == {"requests": 2}
+    assert {r["state"] for r in body["reports"] if r["week_start"] < "2026-12-14"} == {"none"}
+    assert "Web requests and agent calls." in {m["means"] for m in body["metrics"]}
+    assert _send(world, ("cea", {"requests": 9}), complete=False).json()["complete"] is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bad", [
+    {"generated_at": "2026-12-01T00:00:00Z"},                                      # before the week
+    {"definitions": {"clicks": {"version": 1, "means": "Clicks."}}},
+    {"definitions": {"requests": {"version": 0, "means": "Requests."}}},
+    {"definitions": {"requests": {"version": 1, "means": "Requests by someone@x.org."}}},
+    {"areas_version": "two words"},
+])
+def test_what_a_report_says_of_itself_is_checked(world, bad):
+    _area(world)
+    assert _send(world, ("cea", {"requests": 1}), **bad).status_code == 422
+
+
+@pytest.mark.django_db
+def test_an_older_count_does_not_replace_a_later_one(world):
+    _area(world)
+    assert _send(world, ("cea", {"requests": 9})).status_code == 200
+    r = _send(world, ("cea", {"requests": 5}), generated_at="2026-12-17T00:00:00Z")
+    assert r.status_code == 422 and "later count" in r.json()["detail"]
+    assert _held() == {("cea", "requests", ""): 9}
 
 
 @pytest.mark.django_db

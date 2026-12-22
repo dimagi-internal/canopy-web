@@ -60,19 +60,21 @@ class ProductActor:
              summary="Report one week of this product's area usage (counts only)")
 @gate("product-key", kind="telemetry")
 def product_post_area_usage(request: HttpRequest, payload: AreaUsageIn) -> dict:
-    """The contract's weekly report for the calling product: counts per area from the closed metrics, and
-    `unmapped.requests`. Anything identifying is refused whole. Posting a week again replaces it."""
+    """The contract's weekly report for the calling product: counts per area from the closed metrics (split between
+    people and agents where it can), `unmapped.requests`, and what the numbers mean. Anything identifying is refused
+    whole. Posting a week again replaces all of it."""
     p = _product(request)
     if payload.product != p.slug:
         raise ProblemError(422, "The report was not stored", type_=TYPE_VALIDATION,
                            detail=f"this product is {p.slug!r}, not {payload.product!r}")
     try:
-        got = usage.ingest(p, payload.model_dump())
+        got = usage.ingest(p, payload.model_dump(), via=request.auth.via)
     except (usage.UsageError, ValidationError) as e:
         raise ProblemError(422, "The report was not stored", type_=TYPE_VALIDATION,
                            detail=str(getattr(e, "message", e))) from e
     _reported(request)
-    return {"product": p.slug, "week_start": got.week_start, "stored": len(got.rows), "unknown": got.unknown}
+    return {"product": p.slug, "week_start": got.week_start, "stored": len(got.rows), "unknown": got.unknown,
+            "complete": got.complete}
 
 
 @router.post("/v1/manifest", response={200: ManifestImportOut, **refusals(401, 403, 409, 422, 429)},

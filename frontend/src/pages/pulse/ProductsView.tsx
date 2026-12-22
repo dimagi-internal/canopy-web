@@ -39,10 +39,48 @@ export function ProductsView({ slug, weeks }: { slug: string; weeks: number }): 
   )
 }
 
+/** The share of an area's use in week `at` that was agents, 0-100; null where the product does not tell them apart. */
+export function agentShare(u: PulseProductAreaOut['usage'], at: number): number | null {
+  const people = u?.by_people[at], agents = u?.by_agents[at]
+  if (people == null || agents == null || people + agents === 0) return null
+  return Math.round((100 * agents) / (people + agents))
+}
+
+/** What the reader should know about week `at` before reading its numbers; '' when it was counted whole. */
+export function weekCaveat(p: PulseProductOut, at: number): string {
+  const r = p.reports[at]
+  if (!r || r.state === 'none') return 'It has not reported that week.'
+  return r.state === 'partial' ? 'Part of that week is missing from its count.' : ''
+}
+
+const METRIC_WORD: Record<string, string> = {
+  requests: 'Requests', actions: 'Actions', people: 'People', sessions: 'Sessions', errors: 'Errors',
+  p95_ms: 'Slowest 5%', views: 'Views', top_share_pct: 'Top share',
+}
+
+function Meanings({ p }: { p: PulseProductOut }): JSX.Element {
+  return (
+    <details className="text-[12px] text-muted-foreground">
+      <summary className="cursor-pointer">What these numbers count</summary>
+      <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1">
+        {p.metrics.map((m) => (
+          <div key={m.metric} className="contents">
+            <dt className="text-foreground">{METRIC_WORD[m.metric] ?? m.metric}</dt>
+            <dd>{m.means}{m.adds_up ? '' : ' Not to be added up across areas or weeks.'}</dd>
+          </div>
+        ))}
+        <dt className="text-foreground">By agents</dt>
+        <dd>The part of the use that was AI agents or other software, including one working for a person.</dd>
+      </dl>
+    </details>
+  )
+}
+
 function Product({ p, weeks, onChanged }: {
   p: PulseProductOut; weeks: readonly PulseWeekOut[]; onChanged: () => void
 }): JSX.Element {
   const at = lastWhole(weeks)
+  const caveat = weekCaveat(p, at)
   return (
     <section aria-label={p.name} className="space-y-3 rounded-lg border border-border bg-card p-4"
              data-testid={`pulse-product-${p.slug}`}>
@@ -52,12 +90,14 @@ function Product({ p, weeks, onChanged }: {
           {p.description} Owned by {p.workspace}.
           {p.proposals > 0 ? ` ${p.proposals} proposal${p.proposals === 1 ? '' : 's'} to decide.` : ''}
           {' '}Numbers for the week of {weeks[at] ? weekLabel(weeks[at]) : '—'}; top share is the busiest person’s part of it.
+          {caveat && <span className="text-warning"> {caveat}</span>}
         </p>
       </header>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px] text-[12px] [&_td]:pr-3 [&_th]:pr-3">
+        <table className="w-full min-w-[780px] text-[12px] [&_td]:pr-3 [&_th]:pr-3">
           <thead className="text-left text-muted-foreground">
             <tr><Th>Area</Th><Th density="none">Status</Th><Th density="none" align="right">Use</Th>
+              <Th density="none" align="right">By agents</Th>
               <Th density="none" align="right">People</Th><Th density="none" align="right">Top share</Th>
               <Th density="none" align="right">Errors</Th><Th density="none" hideBelow="sm">Weeks</Th>
               <Th density="none">Flag</Th></tr>
@@ -69,6 +109,7 @@ function Product({ p, weeks, onChanged }: {
           </tbody>
         </table>
       </div>
+      <Meanings p={p} />
       {p.may_manage && <ProductConnection product={p.slug} workspace={p.workspace} />}
     </section>
   )
@@ -78,6 +119,8 @@ function AreaRow({ a, at, product, onChanged }: {
   a: PulseProductAreaOut; at: number; product: PulseProductOut; onChanged: () => void
 }): JSX.Element {
   const u = a.usage
+  const reported = product.reports[at]?.state !== 'none'
+  const agents = agentShare(u, at)
   const flag = u?.flags[u.flags.length - 1]
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -107,7 +150,8 @@ function AreaRow({ a, at, product, onChanged }: {
           </div>
         )}
       </Td>
-      <Td density="none" numeric align="right" title={u?.unit}>{u ? (u.work[at] ?? '—') : '—'}</Td>
+      <Td density="none" numeric align="right" title={u?.unit}>{u && reported ? (u.work[at] ?? '—') : '—'}</Td>
+      <Td density="none" numeric align="right">{agents != null ? `${agents}%` : '—'}</Td>
       <Td density="none" numeric align="right">{u?.people[at] ?? '—'}</Td>
       <Td density="none" numeric align="right">{u?.top_share_pct[at] != null ? `${u.top_share_pct[at]}%` : '—'}</Td>
       <Td density="none" numeric align="right">{u?.errors[at] ?? '—'}</Td>

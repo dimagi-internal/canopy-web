@@ -45,6 +45,20 @@ def test_a_request_is_good_for_its_own_url_and_body_only(key, kw, code):
     assert exc.value.code == code
 
 
+def test_a_request_is_good_for_its_own_method_and_query_only(key):
+    token = _token(key, method="get", query="weeks=2")
+    _verify(token, key, method="GET", query="weeks=2", require_bound=True)
+    for kw, code in (({"method": "POST", "query": "weeks=2"}, "wrong_method"),
+                     ({"method": "GET", "query": "weeks=26"}, "wrong_query")):
+        with pytest.raises(products.ProductError) as exc:
+            _verify(token, key, **kw)
+        assert exc.value.code == code
+    _verify(_token(key), key, method="GET")          # one without them passes until they are required
+    with pytest.raises(products.ProductError) as exc:
+        _verify(_token(key), key, method="GET", require_bound=True)
+    assert exc.value.code == "incomplete"
+
+
 def test_another_key_an_old_request_and_another_kind_of_token_are_refused(key):
     other = generate_private_key("EdDSA")
     contact = contacts.update_token("shop-site", key, AUD, [{"sub": "a", "version": 1}])
@@ -75,11 +89,25 @@ def test_the_client_signs_what_it_sends(key):
     client.usage(weeks=2)
     method, url, body, headers = sent[0]
     assert (method, url) == ("POST", AUD)
-    assert json.loads(body)["areas"] == [{"key": "cart", "metrics": {"requests": 3}}]
-    _verify(headers["Authorization"].removeprefix("Bearer "), key, body=body)
+    sent_body = json.loads(body)
+    assert sent_body["areas"] == [{"key": "cart", "metrics": {"requests": 3}}] and sent_body["generated_at"]
+    _verify(headers["Authorization"].removeprefix("Bearer "), key, body=body, method="POST", require_bound=True)
     method, url, body, headers = sent[1]
     assert (method, url, body) == ("GET", AUD + "?weeks=2", b"")
-    _verify(headers["Authorization"].removeprefix("Bearer "), key, body=b"")
+    _verify(headers["Authorization"].removeprefix("Bearer "), key, body=b"", method="GET", query="weeks=2",
+            require_bound=True)
+
+
+def test_a_report_says_who_used_it_and_what_it_counted():
+    sent = []
+    client = products.ProductClient("shop", canopy_url=CANOPY, key="cprk_x",
+                                    send=lambda _m, _u, body, _h: sent.append(json.loads(body)) or (200, b"{}"))
+    says = {"requests": {"version": 1, "means": "Web requests."}}
+    client.report_week("2026-12-14", {"cart": {"requests": 3, "by_actor": {"person": {"requests": 1}}}},
+                       definitions=says, areas_version=products.manifest_version("product: shop"), complete=False)
+    [body] = sent
+    assert body["areas"] == [{"key": "cart", "metrics": {"requests": 3}, "by_actor": {"person": {"requests": 1}}}]
+    assert body["definitions"] == says and len(body["areas_version"]) == 64 and body["complete"] is False
 
 
 def test_the_client_sends_a_product_key_and_names_canopys_refusal():
