@@ -1078,6 +1078,22 @@ def snapshot_files(paths: list, runner: dict, attempt: pathlib.Path, turn_uid: i
     return out
 
 
+#: Folders of the runner's ~/.canopy that hold only files named for one turn or chat.
+PER_TURN_FOLDER = re.compile(r"agent-token/turn|scoped/turn|chat/chat|caller|mcp/[a-z0-9][a-z0-9-]*")
+
+
+def folder_mounts(files: list, runner_home: pathlib.Path) -> list[tuple[str, str]]:
+    """`snapshot_files`' mounts, with a per-turn file's FOLDER mounted rather than the file. A file's
+    mount point is an empty file systemd leaves in the agent's home: one per turn, for good, naming
+    the turn to every later one. A folder's is the same folder each time."""
+    state = runner_home / ".canopy"
+    parents = [os.path.dirname(dest) for _src, dest in files]
+    return [(os.path.dirname(src), parent)
+            if parents.count(parent) == 1 and _under(parent, state)
+            and PER_TURN_FOLDER.fullmatch(os.path.relpath(parent, state)) else (src, dest)
+            for (src, dest), parent in zip(files, parents, strict=True)]
+
+
 def git_safe_env(env: dict) -> dict:
     """The turn user runs git in a clone the runner owns: tell git it's safe (no `dubious
     ownership`), added after whatever GIT_CONFIG_* the runner already set."""
@@ -1270,7 +1286,8 @@ class TurnBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             binds = self.share(self.root, rid, runner, run=self.run)
             if mirror:
                 files = [*turn_file_paths(env, argv), *turn_login_paths(runner_home, turn, env)]
-                binds = [*binds, *snapshot_files(files, runner, attempt, uid, gid, run=self.run)]
+                copies = snapshot_files(files, runner, attempt, uid, gid, run=self.run)
+                binds = [*binds, *folder_mounts(copies, runner_home)]
             try:
                 under = [os.path.relpath(d, runner_home) for _s, d in [*rw, *binds]
                          if d != str(runner_home) and _under(d, runner_home)]
