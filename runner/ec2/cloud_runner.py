@@ -4043,13 +4043,20 @@ def runner_has_relays(runner: dict, *, proc: pathlib.Path = pathlib.Path("/proc"
 def runner_idle(runner: dict, *, now=time.time, proc: pathlib.Path = pathlib.Path("/proc")) -> bool:
     """No turn in flight on this runner: its in-flight marker says 0, or is stale
     (older than 120 s: its runner is not running its loop), AND no turn's relay is alive
-    in its unit: an idle runner is restarted outright, which would kill it."""
+    in its unit: an idle runner is restarted outright, which would kill it. A fresh marker
+    that cannot be read is not idle: the next look, a minute later, decides."""
     if runner_has_relays(runner, proc=proc):
         return False
-    doc = _read_json(pathlib.Path(runner["home"]) / ".canopy-runner" / "in-flight")
-    if not doc:
+    marker = pathlib.Path(runner["home"]) / ".canopy-runner" / "in-flight"
+    try:
+        written = marker.stat().st_mtime
+    except OSError:
         return True
-    return int(doc.get("count") or 0) == 0 or now() - float(doc.get("at") or 0) > 120
+    doc = _read_json(marker)
+    try:
+        return int(doc["count"]) == 0 or now() - float(doc["at"]) > 120
+    except (KeyError, TypeError, ValueError):
+        return now() - written > 120
 
 
 def runner_hands_off(runner: dict, *, now=time.time, proc: pathlib.Path = pathlib.Path("/proc")) -> int:
@@ -4178,7 +4185,8 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
         run(["systemctl", "start", "--no-block", "canopy-turn-self-check.service"], capture_output=True)
     for runner in restart:
         _log(f"egress-sync: {runner['id']} {'locked' if applied[runner['id']] else 'unlocked'}, "
-             f"features {features.get(runner['id'])}; restarting it")
+             f"features {features.get(runner['id'])}; idle, restarting it (in-flight marker: "
+             f"{_read_json(pathlib.Path(runner['home']) / '.canopy-runner' / 'in-flight') or 'none'})")
         run(["systemctl", "restart", "--no-block", f"canopy-runner@{runner['id']}.service"], capture_output=True)
     for runner, pid in handoffs:
         _log(f"egress-sync: {runner['id']} busy, features {features.get(runner['id'])}; handing it off "
