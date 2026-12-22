@@ -12,12 +12,16 @@ past their tier can leak through a field someone forgets to drop.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+
+from apps.brain import person
 from apps.events import analytics
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import areas, measures
+from . import areas, measures, trends
+from . import opportunities as next_up
 from . import products as product_areas
 from .counts import Counts, count
 from .weeks import MAX_WEEKS, Week, recent
@@ -26,13 +30,22 @@ from .weeks import MAX_WEEKS, Week, recent
 TABLE_ROWS = 20
 
 
-def _lenses(lenses, counts: dict[str, Counts], shown: list[Week], earlier: Counts | None) -> list[dict]:
-    keys = [w.key for w in shown]
-    return [{"key": lens.key, "label": lens.label, "question": lens.question,
-             "measures": [{"key": m.key, "label": m.label, "unit": m.unit, "better": m.better, "help": m.help,
-                           "headline": m.headline, "href": m.href,
-                           "values": measures.series(m, counts, keys, earlier)} for m in measures.of_lens(lens)]}
-            for lens in lenses]
+def _lenses(lenses, counts: dict[str, Counts], shown: list[Week], earlier: Counts | None,
+            behind: Callable[[measures.Measure], list[dict]] = lambda m: []) -> list[dict]:
+    """Each lens with its measures: every week's value, which way it is heading (`trends.of`) and the agents `behind`
+    it, for a viewer who may see them."""
+    keys, partial = [w.key for w in shown], [w.partial for w in shown]
+    out = []
+    for lens in lenses:
+        rows = []
+        for m in measures.of_lens(lens):
+            values = measures.series(m, counts, keys, earlier)
+            rows.append({"key": m.key, "label": m.label, "unit": m.unit, "better": m.better, "help": m.help,
+                         "headline": m.headline, "href": m.href, "values": values,
+                         "trend": trends.of(values, partial, unit=m.unit, better=m.better), "agents": behind(m)})
+        out.append({"key": lens.key, "label": lens.label, "question": lens.question,
+                    "lead": trends.lead(lens, rows), "measures": rows})
+    return out
 
 
 def _counted(slugs, weeks: list[Week], **kw) -> tuple[dict[str, Counts], Counts]:
@@ -67,20 +80,27 @@ def _week_out(w: Week) -> dict:
 def workspace(user, root: Workspace, *, weeks: int, now=None) -> dict:
     counted, shown = _weeks(weeks, now)
     members = _readable(user, root, perms.READ)
-    org, org_before = _counted(members, counted)
+    admins = _readable(user, root, perms.LOGS_READ) if perms.can(user, root, perms.LOGS_READ) else []
+    runs_all = set(admins) == set(members)              # one scope: counted once, and its agents may be named
+    org, org_before = _counted(members, counted, brain=runs_all)
     mine, mine_before = _counted(members, counted, actor_id=user.pk)
-    lenses = _lenses([measures.ORG], org, shown, org_before)
-    runs_it = perms.can(user, root, perms.LOGS_READ)
-    admins: list[str] = []
-    tables = busy = None
-    if runs_it:
-        admins = _readable(user, root, perms.LOGS_READ)
-        built, built_before = _counted(admins, counted)
-        lenses += _lenses([measures.BUILDER, measures.LEARNING], built, shown, built_before)
+    lenses, tables, busy = [], None, None
+    if not admins:
+        lenses += _lenses([measures.ORG], org, shown, org_before)
+    else:
+        built, built_before = (org, org_before) if runs_all else _counted(admins, counted)
+        work = areas.count_areas(admins, areas.with_baseline(shown))
+        names = areas.agent_names({key for kind, key in work if kind == areas.AGENT})
+
+        def behind(m: measures.Measure) -> list[dict]:
+            return trends.agents_behind(m, work, shown, names)
+
+        lenses += _lenses([measures.ORG], org, shown, org_before, behind if runs_all else lambda m: [])
+        lenses += _lenses([measures.BUILDER, measures.LEARNING], built, shown, built_before, behind)
         week = last_complete(shown)
         t = analytics.tables(admins, since=week.start, until=week.end)
         tables = {"week": week.start.date(), "agents": t["agents"][:TABLE_ROWS], "people": t["users"][:TABLE_ROWS]}
-        busy = areas.busy(admins, shown, root_slug=root.slug, viewer=user)
+        busy = areas.busy(work, shown, root_slug=root.slug, viewer=user)
         merged = busy["areas"] + product_areas.busy(admins, shown)
         merged.sort(key=lambda a: (-a["flags"][-1]["week"].toordinal(), -a["flags"][-1]["value"], a["kind"], a["key"]))
         busy["areas"] = merged[:areas.MOST_AREAS]
@@ -101,6 +121,14 @@ def products(request, root: Workspace, *, weeks: int, now=None) -> dict:
             "rule": {"baseline_weeks": areas.BASELINE_WEEKS, "spike_ratio": areas.SPIKE_RATIO,
                      "min_change": areas.MIN_CHANGE, "min_people": areas.MIN_PEOPLE,
                      "growth_weeks": areas.GROWTH_WEEKS}}
+
+
+def opportunities(request, root: Workspace, *, repo: str | None, limit: int, now=None) -> dict:
+    """What the caller could do next in `root`'s tree (`opportunities.view`). As the person themselves only: a turn's
+    or an agent's token reads none."""
+    if not person.is_person(request):
+        return {"workspace": root.slug, "open": 0, "places": [], "opportunities": []}
+    return next_up.view(request.user, root, _readable(request.user, root, perms.READ), repo=repo, limit=limit, now=now)
 
 
 def organisations() -> list[Workspace]:

@@ -86,6 +86,12 @@ CATALOG: tuple[Model, ...] = (
     Model("members", "/workspaces/{workspace}/members/", "The workspace's members and their roles."),
     Model("analytics", "/workspaces/{workspace}/analytics", "Turns, chats, messages, tokens and people over time.",
           ("days", "tree")),
+    Model("pulse", "/workspaces/{workspace}/pulse",
+          "The workspace week by week: `lenses` of measures, each with one value per week in `weeks`, which way is "
+          "better, its `trend` (rising, falling or steady, and whether that is good) and the `agents` behind it. What "
+          "comes back depends on the viewer; read the last week that is not `partial`.", ("weeks",)),
+    Model("pulse_products", "/workspaces/{workspace}/pulse/products",
+          "The products the workspace owns, their areas, and each area's use week by week.", ("weeks",)),
     Model("health", "/workspaces/{workspace}/health", "What is not set up right across the workspace."),
     Model("network", "/workspaces/{workspace}/network", "Who works with whom, through which threads.",
           ("days", "tree")),

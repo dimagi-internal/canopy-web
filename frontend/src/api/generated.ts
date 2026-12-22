@@ -13434,6 +13434,8 @@ export interface paths {
          *     work no person started, the Brain learning loop, how much rests on one person) with per-agent and
          *     per-person tables for the newest week that is over, and the **busy areas**: agents, MCP tool families and
          *     projects whose week was far above (or below) the four weeks before it, each with the learners aimed at it.
+         *     Every measure says which way it is heading (`trend`: the newest whole weeks, up to three, against as many before)
+         *     and, for a caller who runs every workspace counted, the `agents` most of it came from.
          *     The newest week is `partial`. Counted from the analytics fact log, which retention does not purge, so a finished
          *     week never changes.
          */
@@ -13461,6 +13463,30 @@ export interface paths {
          *     or drop by the busy-areas rule. Counts only.
          */
         readonly get: operations["workspace_pulse_products"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspaces/{slug}/pulse/opportunities": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * What you could do next here: the open findings you may decide, best first
+         * @description The best `limit` (1-20) open findings of this workspace and the ones below it that you may decide, each with what
+         *     is wrong, the fix, whether you may ask its agent to make it, and `because`: what in the pulse it is about (an agent
+         *     most failed runs came from, or how long it has waited). `places` counts all of them by the repository the fix
+         *     belongs in; `repo` narrows to one (empty for those that name none). As yourself only: a turn's or an agent's token
+         *     reads none.
+         */
+        readonly get: operations["workspace_pulse_opportunities"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -50636,8 +50662,23 @@ export interface components {
             readonly label: string;
             /** Question */
             readonly question: string;
+            /** Lead */
+            readonly lead: string;
             /** Measures */
             readonly measures: readonly components["schemas"]["PulseMeasureOut"][];
+        };
+        /** PulseMeasureAgentOut */
+        readonly PulseMeasureAgentOut: {
+            /** Agent */
+            readonly agent: string;
+            /** Name */
+            readonly name: string;
+            /** Href */
+            readonly href: string;
+            /** Recent */
+            readonly recent: number;
+            /** Before */
+            readonly before: number;
         };
         /** PulseMeasureOut */
         readonly PulseMeasureOut: {
@@ -50649,7 +50690,7 @@ export interface components {
              * Unit
              * @enum {string}
              */
-            readonly unit: "count" | "percent" | "days" | "ratio";
+            readonly unit: "count" | "percent" | "days" | "ratio" | "number";
             /**
              * Better
              * @enum {string}
@@ -50669,6 +50710,12 @@ export interface components {
             readonly href: string;
             /** Values */
             readonly values: readonly (number | null)[];
+            readonly trend?: components["schemas"]["PulseTrendOut"] | null;
+            /**
+             * Agents
+             * @default []
+             */
+            readonly agents: readonly components["schemas"]["PulseMeasureAgentOut"][];
         };
         /** PulseScopeOut */
         readonly PulseScopeOut: {
@@ -50688,6 +50735,25 @@ export interface components {
             readonly agents: readonly components["schemas"]["AnalyticsAgentOut"][];
             /** People */
             readonly people: readonly components["schemas"]["AnalyticsUserOut"][];
+        };
+        /** PulseTrendOut */
+        readonly PulseTrendOut: {
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            readonly verdict: "rising" | "falling" | "steady";
+            /**
+             * Tone
+             * @enum {string}
+             */
+            readonly tone: "good" | "bad" | "";
+            /** Recent */
+            readonly recent: number;
+            /** Before */
+            readonly before: number;
+            /** Span */
+            readonly span: number;
         };
         /** PulseWeekOut */
         readonly PulseWeekOut: {
@@ -50873,6 +50939,299 @@ export interface components {
             /** May Add */
             readonly may_add: boolean;
             readonly rule: components["schemas"]["PulseAreaRuleOut"];
+        };
+        /** BrainFixRef */
+        readonly BrainFixRef: {
+            /**
+             * Kind
+             * @description pr | commit | task | test | link: what kind of reference it is.
+             */
+            readonly kind: string;
+            /**
+             * Url
+             * @description Where it is: the pull request, commit or link, a task's page (`/w/<ws>/tasks/<key>`), or a test's file on its repository's default branch (the test id, when one was named, after `#`).
+             */
+            readonly url: string;
+        };
+        /**
+         * BrainOutcomeOut
+         * @description Whether the number a done finding names moved after its fix (`apps/brain/outcomes.py`).
+         */
+        readonly BrainOutcomeOut: {
+            /**
+             * Signal
+             * @description agent_failed_runs:<agent>, mcp_tool_errors:<tool, or prefix*> or area_metric:<product>/<area>:<metric>.
+             */
+            readonly signal: string;
+            /**
+             * Derived
+             * @description Read from `fix_belongs.agent`, as the finding names no outcome_signal.
+             * @default false
+             */
+            readonly derived: boolean;
+            /** @description The 14 days before the day it was marked done. */
+            readonly before: components["schemas"]["BrainOutcomeWindow"];
+            /** @description The 14 days starting the day after it was marked done. */
+            readonly after: components["schemas"]["BrainOutcomeWindow"];
+            /**
+             * Verdict
+             * @description improved | no_change | worse | too_few (under 20 in a window) | waiting (the after window has not ended): a two-proportion z-test at the 5% level.
+             */
+            readonly verdict: string;
+        };
+        /** BrainOutcomeWindow */
+        readonly BrainOutcomeWindow: {
+            /**
+             * Bad
+             * @description Failed or lost runs, or MCP calls that came back an error; for an area metric, its sum over the window's whole weeks.
+             */
+            readonly bad: number;
+            /**
+             * Total
+             * @description Finished runs, or MCP calls; for an area metric, the whole weeks counted (its requests, for errors as a share of them).
+             */
+            readonly total: number;
+            /**
+             * Rate
+             * @description bad / total, or null with none: for an area metric, its mean per week (or its error rate).
+             */
+            readonly rate?: number | null;
+            /**
+             * Start
+             * Format: date
+             * @description Its first UTC day.
+             */
+            readonly start: string;
+            /**
+             * End
+             * Format: date
+             * @description The UTC day after its last.
+             */
+            readonly end: string;
+        };
+        /** BrainOutputAgent */
+        readonly BrainOutputAgent: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+        };
+        /** BrainOutputOut */
+        readonly BrainOutputOut: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Learner
+             * @description The slug of the learning feature that produced it.
+             */
+            readonly learner: string;
+            /** Kind */
+            readonly kind: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Subject Type */
+            readonly subject_type: string;
+            /** Subject */
+            readonly subject: string;
+            /** Title */
+            readonly title: string;
+            /** Body */
+            readonly body: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * State
+             * @description active | stale (a source it came from was removed).
+             */
+            readonly state: string;
+            /**
+             * Status
+             * @description open | accepted | dismissed | done: where it stands with the people who act on it.
+             * @default open
+             */
+            readonly status: string;
+            /** Status At */
+            readonly status_at?: string | null;
+            /**
+             * Status By
+             * @description Who set its status.
+             * @default
+             */
+            readonly status_by: string;
+            /**
+             * Key
+             * @description What makes a repeat the same thing: a repeat folds into an open or accepted one.
+             * @default
+             */
+            readonly key: string;
+            /**
+             * Seen
+             * @description How many emits folded into it, the first included.
+             * @default 1
+             */
+            readonly seen: number;
+            /** Last Seen At */
+            readonly last_seen_at?: string | null;
+            /**
+             * Faded
+             * @description Open or accepted, but no run re-saw it within its target's fade window: listed below the fresh ones and not shown to runs; setting it open or accepted keeps it.
+             * @default false
+             */
+            readonly faded: boolean;
+            /**
+             * Merged Into
+             * @description For a `duplicate`: the output it was merged into.
+             */
+            readonly merged_into?: number | null;
+            /**
+             * Recurs Of
+             * @description The `done` finding this one repeats: it came back after it was acted on.
+             */
+            readonly recurs_of?: number | null;
+            /**
+             * Came Back
+             * @description It repeats a finding already done (`recurs_of`).
+             * @default false
+             */
+            readonly came_back: boolean;
+            /**
+             * Sessions Seen
+             * @description Distinct sessions across everything it cites, every repeat included (those you do not read counted too).
+             * @default 0
+             */
+            readonly sessions_seen: number;
+            /**
+             * People Seen
+             * @description Distinct people in those sessions: a count only.
+             * @default 0
+             */
+            readonly people_seen: number;
+            /**
+             * Breadth
+             * @description For a system finding: `single session` (seen in one) or `pattern` (two or more).
+             * @default
+             */
+            readonly breadth: string;
+            /**
+             * Sightings
+             * @description When it was seen, oldest first (ISO times).
+             */
+            readonly sightings?: readonly string[];
+            /**
+             * Judgment
+             * @description A finding's {confidence, basis, stakes, route, question, prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, at}], link}.
+             */
+            readonly judgment?: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * May Set Status
+             * @description Whether you may change its status, or restate it.
+             * @default false
+             */
+            readonly may_set_status: boolean;
+            /** @description The agent a fix is asked of: its learner's operator. */
+            readonly fixer?: components["schemas"]["BrainOutputAgent"] | null;
+            /**
+             * May Request Fix
+             * @description Whether you may ask its operator to fix it (`/fix`): the person themselves, who may set its status, of a learner with an operator.
+             * @default false
+             */
+            readonly may_request_fix: boolean;
+            /**
+             * Fix Session
+             * @description The address of a conversation fixing it that you read (`/fix`), if any.
+             */
+            readonly fix_session?: string | null;
+            /**
+             * Fix Refs
+             * @description What fixed it, as given when it was marked done or added after (`/refs`): pull requests, commits, tasks, regression tests, links.
+             */
+            readonly fix_refs?: readonly components["schemas"]["BrainFixRef"][];
+            /** @description For a done finding with an outcome signal (its `body.outcome_signal`, else its `fix_belongs.agent`'s failed runs): whether that number moved after the fix. */
+            readonly outcome?: components["schemas"]["BrainOutcomeOut"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /**
+             * Sessions
+             * @description The sessions it cites that you read yourself.
+             */
+            readonly sessions?: readonly components["schemas"]["BrainOutputSession"][];
+            /**
+             * Hidden Sessions
+             * @description The sessions it cites that you do not read: a count only.
+             * @default 0
+             */
+            readonly hidden_sessions: number;
+            /**
+             * Source Sessions
+             * @description Which of `sessions` each cited source is, by source id, so a quote in its evidence links to its session. Only sessions you read yourself; a source not listed is one you do not read.
+             */
+            readonly source_sessions?: readonly components["schemas"]["BrainOutputSourceSession"][];
+        };
+        /** BrainOutputSession */
+        readonly BrainOutputSession: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            readonly session_id: string;
+            /** Workspace */
+            readonly workspace: string;
+            /**
+             * Title
+             * @description Scrubbed of secrets.
+             */
+            readonly title: string;
+        };
+        /** BrainOutputSourceSession */
+        readonly BrainOutputSourceSession: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            readonly session_id: string;
+            /** Workspace */
+            readonly workspace: string;
+            /**
+             * Title
+             * @description Scrubbed of secrets.
+             */
+            readonly title: string;
+            /**
+             * Source
+             * @description The source id its body's evidence names (`evidence[].source`).
+             */
+            readonly source: number;
+        };
+        /** PulseOpportunitiesOut */
+        readonly PulseOpportunitiesOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Open */
+            readonly open: number;
+            /** Places */
+            readonly places: readonly components["schemas"]["PulsePlaceOut"][];
+            /** Opportunities */
+            readonly opportunities: readonly components["schemas"]["PulseOpportunityOut"][];
+        };
+        /** PulseOpportunityOut */
+        readonly PulseOpportunityOut: {
+            readonly finding: components["schemas"]["BrainOutputOut"];
+            /** Measure */
+            readonly measure: string;
+            /** Because */
+            readonly because: string;
+        };
+        /** PulsePlaceOut */
+        readonly PulsePlaceOut: {
+            /** Repo */
+            readonly repo: string;
+            /** Open */
+            readonly open: number;
         };
         /**
          * MemberAdminDetail
@@ -66442,273 +66801,6 @@ export interface components {
              * Format: date-time
              */
             readonly started_at: string;
-        };
-        /** BrainFixRef */
-        readonly BrainFixRef: {
-            /**
-             * Kind
-             * @description pr | commit | task | test | link: what kind of reference it is.
-             */
-            readonly kind: string;
-            /**
-             * Url
-             * @description Where it is: the pull request, commit or link, a task's page (`/w/<ws>/tasks/<key>`), or a test's file on its repository's default branch (the test id, when one was named, after `#`).
-             */
-            readonly url: string;
-        };
-        /**
-         * BrainOutcomeOut
-         * @description Whether the number a done finding names moved after its fix (`apps/brain/outcomes.py`).
-         */
-        readonly BrainOutcomeOut: {
-            /**
-             * Signal
-             * @description agent_failed_runs:<agent>, mcp_tool_errors:<tool, or prefix*> or area_metric:<product>/<area>:<metric>.
-             */
-            readonly signal: string;
-            /**
-             * Derived
-             * @description Read from `fix_belongs.agent`, as the finding names no outcome_signal.
-             * @default false
-             */
-            readonly derived: boolean;
-            /** @description The 14 days before the day it was marked done. */
-            readonly before: components["schemas"]["BrainOutcomeWindow"];
-            /** @description The 14 days starting the day after it was marked done. */
-            readonly after: components["schemas"]["BrainOutcomeWindow"];
-            /**
-             * Verdict
-             * @description improved | no_change | worse | too_few (under 20 in a window) | waiting (the after window has not ended): a two-proportion z-test at the 5% level.
-             */
-            readonly verdict: string;
-        };
-        /** BrainOutcomeWindow */
-        readonly BrainOutcomeWindow: {
-            /**
-             * Bad
-             * @description Failed or lost runs, or MCP calls that came back an error; for an area metric, its sum over the window's whole weeks.
-             */
-            readonly bad: number;
-            /**
-             * Total
-             * @description Finished runs, or MCP calls; for an area metric, the whole weeks counted (its requests, for errors as a share of them).
-             */
-            readonly total: number;
-            /**
-             * Rate
-             * @description bad / total, or null with none: for an area metric, its mean per week (or its error rate).
-             */
-            readonly rate?: number | null;
-            /**
-             * Start
-             * Format: date
-             * @description Its first UTC day.
-             */
-            readonly start: string;
-            /**
-             * End
-             * Format: date
-             * @description The UTC day after its last.
-             */
-            readonly end: string;
-        };
-        /** BrainOutputAgent */
-        readonly BrainOutputAgent: {
-            /** Slug */
-            readonly slug: string;
-            /** Name */
-            readonly name: string;
-        };
-        /** BrainOutputOut */
-        readonly BrainOutputOut: {
-            /** Id */
-            readonly id: number;
-            /**
-             * Learner
-             * @description The slug of the learning feature that produced it.
-             */
-            readonly learner: string;
-            /** Kind */
-            readonly kind: string;
-            /** Workspace */
-            readonly workspace: string;
-            /** Subject Type */
-            readonly subject_type: string;
-            /** Subject */
-            readonly subject: string;
-            /** Title */
-            readonly title: string;
-            /** Body */
-            readonly body: {
-                readonly [key: string]: unknown;
-            };
-            /**
-             * State
-             * @description active | stale (a source it came from was removed).
-             */
-            readonly state: string;
-            /**
-             * Status
-             * @description open | accepted | dismissed | done: where it stands with the people who act on it.
-             * @default open
-             */
-            readonly status: string;
-            /** Status At */
-            readonly status_at?: string | null;
-            /**
-             * Status By
-             * @description Who set its status.
-             * @default
-             */
-            readonly status_by: string;
-            /**
-             * Key
-             * @description What makes a repeat the same thing: a repeat folds into an open or accepted one.
-             * @default
-             */
-            readonly key: string;
-            /**
-             * Seen
-             * @description How many emits folded into it, the first included.
-             * @default 1
-             */
-            readonly seen: number;
-            /** Last Seen At */
-            readonly last_seen_at?: string | null;
-            /**
-             * Faded
-             * @description Open or accepted, but no run re-saw it within its target's fade window: listed below the fresh ones and not shown to runs; setting it open or accepted keeps it.
-             * @default false
-             */
-            readonly faded: boolean;
-            /**
-             * Merged Into
-             * @description For a `duplicate`: the output it was merged into.
-             */
-            readonly merged_into?: number | null;
-            /**
-             * Recurs Of
-             * @description The `done` finding this one repeats: it came back after it was acted on.
-             */
-            readonly recurs_of?: number | null;
-            /**
-             * Came Back
-             * @description It repeats a finding already done (`recurs_of`).
-             * @default false
-             */
-            readonly came_back: boolean;
-            /**
-             * Sessions Seen
-             * @description Distinct sessions across everything it cites, every repeat included (those you do not read counted too).
-             * @default 0
-             */
-            readonly sessions_seen: number;
-            /**
-             * People Seen
-             * @description Distinct people in those sessions: a count only.
-             * @default 0
-             */
-            readonly people_seen: number;
-            /**
-             * Breadth
-             * @description For a system finding: `single session` (seen in one) or `pattern` (two or more).
-             * @default
-             */
-            readonly breadth: string;
-            /**
-             * Sightings
-             * @description When it was seen, oldest first (ISO times).
-             */
-            readonly sightings?: readonly string[];
-            /**
-             * Judgment
-             * @description A finding's {confidence, basis, stakes, route, question, prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, at}], link}.
-             */
-            readonly judgment?: {
-                readonly [key: string]: unknown;
-            };
-            /**
-             * May Set Status
-             * @description Whether you may change its status, or restate it.
-             * @default false
-             */
-            readonly may_set_status: boolean;
-            /** @description The agent a fix is asked of: its learner's operator. */
-            readonly fixer?: components["schemas"]["BrainOutputAgent"] | null;
-            /**
-             * May Request Fix
-             * @description Whether you may ask its operator to fix it (`/fix`): the person themselves, who may set its status, of a learner with an operator.
-             * @default false
-             */
-            readonly may_request_fix: boolean;
-            /**
-             * Fix Session
-             * @description The address of a conversation fixing it that you read (`/fix`), if any.
-             */
-            readonly fix_session?: string | null;
-            /**
-             * Fix Refs
-             * @description What fixed it, as given when it was marked done or added after (`/refs`): pull requests, commits, tasks, regression tests, links.
-             */
-            readonly fix_refs?: readonly components["schemas"]["BrainFixRef"][];
-            /** @description For a done finding with an outcome signal (its `body.outcome_signal`, else its `fix_belongs.agent`'s failed runs): whether that number moved after the fix. */
-            readonly outcome?: components["schemas"]["BrainOutcomeOut"] | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            readonly created_at: string;
-            /**
-             * Sessions
-             * @description The sessions it cites that you read yourself.
-             */
-            readonly sessions?: readonly components["schemas"]["BrainOutputSession"][];
-            /**
-             * Hidden Sessions
-             * @description The sessions it cites that you do not read: a count only.
-             * @default 0
-             */
-            readonly hidden_sessions: number;
-            /**
-             * Source Sessions
-             * @description Which of `sessions` each cited source is, by source id, so a quote in its evidence links to its session. Only sessions you read yourself; a source not listed is one you do not read.
-             */
-            readonly source_sessions?: readonly components["schemas"]["BrainOutputSourceSession"][];
-        };
-        /** BrainOutputSession */
-        readonly BrainOutputSession: {
-            /**
-             * Session Id
-             * Format: uuid
-             */
-            readonly session_id: string;
-            /** Workspace */
-            readonly workspace: string;
-            /**
-             * Title
-             * @description Scrubbed of secrets.
-             */
-            readonly title: string;
-        };
-        /** BrainOutputSourceSession */
-        readonly BrainOutputSourceSession: {
-            /**
-             * Session Id
-             * Format: uuid
-             */
-            readonly session_id: string;
-            /** Workspace */
-            readonly workspace: string;
-            /**
-             * Title
-             * @description Scrubbed of secrets.
-             */
-            readonly title: string;
-            /**
-             * Source
-             * @description The source id its body's evidence names (`evidence[].source`).
-             */
-            readonly source: number;
         };
         /**
          * BrainReviewOut
@@ -89364,6 +89456,31 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["PulseProductsOut"];
+                };
+            };
+        };
+    };
+    readonly workspace_pulse_opportunities: {
+        readonly parameters: {
+            readonly query?: {
+                readonly repo?: string | null;
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PulseOpportunitiesOut"];
                 };
             };
         };

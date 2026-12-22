@@ -1,5 +1,5 @@
-"""Pulse's two reads: one workspace's weeks (any member; what they see is `service.workspace`'s rule) and every
-organisation's (a superuser; totals only)."""
+"""Pulse's reads: one workspace's weeks (any member; what they see is `service.workspace`'s rule), its products,
+what the caller could do next, and every organisation's (a superuser; totals only)."""
 from __future__ import annotations
 
 from django.http import HttpRequest
@@ -11,8 +11,9 @@ from apps.api.route_gates import gate
 from apps.workspaces import permissions as perms
 from apps.workspaces.gates import workspace_for
 
+from . import opportunities as next_up
 from . import service
-from .schemas import PulseProductsOut, SystemPulseOut, WorkspacePulseOut
+from .schemas import PulseOpportunitiesOut, PulseProductsOut, SystemPulseOut, WorkspacePulseOut
 from .weeks import DEFAULT_WEEKS
 
 workspace_router = Router(auth=session_auth, tags=["pulse"])
@@ -30,6 +31,8 @@ def workspace_pulse(request: HttpRequest, slug: str, weeks: int = DEFAULT_WEEKS)
     work no person started, the Brain learning loop, how much rests on one person) with per-agent and
     per-person tables for the newest week that is over, and the **busy areas**: agents, MCP tool families and
     projects whose week was far above (or below) the four weeks before it, each with the learners aimed at it.
+    Every measure says which way it is heading (`trend`: the newest whole weeks, up to three, against as many before)
+    and, for a caller who runs every workspace counted, the `agents` most of it came from.
     The newest week is `partial`. Counted from the analytics fact log, which retention does not purge, so a finished
     week never changes."""
     root = workspace_for(request.user, slug, perms.READ)
@@ -46,6 +49,20 @@ def workspace_pulse_products(request: HttpRequest, slug: str, weeks: int = DEFAU
     or drop by the busy-areas rule. Counts only."""
     root = workspace_for(request.user, slug, perms.READ)
     return service.products(request, root, weeks=weeks)
+
+
+@workspace_router.get("/{slug}/pulse/opportunities", response=PulseOpportunitiesOut,
+                      summary="What you could do next here: the open findings you may decide, best first")
+@gate("member")  # any member, as themselves; only the findings they may decide (brain.review.decidable)
+def workspace_pulse_opportunities(request: HttpRequest, slug: str, repo: str | None = None,
+                                  limit: int = next_up.SHOWN) -> dict:
+    """The best `limit` (1-20) open findings of this workspace and the ones below it that you may decide, each with what
+    is wrong, the fix, whether you may ask its agent to make it, and `because`: what in the pulse it is about (an agent
+    most failed runs came from, or how long it has waited). `places` counts all of them by the repository the fix
+    belongs in; `repo` narrows to one (empty for those that name none). As yourself only: a turn's or an agent's token
+    reads none."""
+    root = workspace_for(request.user, slug, perms.READ)
+    return service.opportunities(request, root, repo=repo, limit=limit)
 
 
 @system_router.get("/pulse", response=SystemPulseOut,

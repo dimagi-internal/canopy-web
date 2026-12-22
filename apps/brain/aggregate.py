@@ -18,7 +18,7 @@ sessions of at least `MIN_PEOPLE` people, nothing they said is quoted, and nobod
   local part, as a whole word.
 
 What `check` passes is stored as other outputs are, its lineage kept so a removal reaches it (`cascade`), but the
-outputs API never shows an aggregate output's sources, sessions, people or sightings (`api_admin._outputs_out`).
+outputs API never shows an aggregate output's sources, sessions, people or sightings (`api_admin.outputs_out`).
 The HCP alignment: the use is the purpose `HCP_PURPOSE`, and "never quoted" is the directive `HCP_NO_QUOTE` (HCP 2.0
 6.1.5.2 purposes, 6.4 directives); HCP itself defines no minimum group size, so `MIN_PEOPLE` is canopy's own.
 """

@@ -32,13 +32,18 @@ def score(out: BrainOutput, reach: dict, now=None) -> float:
             + 0.2 * math.log1p(max(reach.get("people", 0), 1)) + 0.1 * math.log1p(out.seen))
 
 
-def queue(user, workspace_slugs, *, cap: int = CAP, now=None) -> tuple[list[BrainOutput], int]:
-    """(the findings `user` should decide this week, best first, at most `cap`; how many open ones they may decide)."""
+def decidable(user, workspace_slugs) -> list[BrainOutput]:
+    """Every open finding in `workspace_slugs` that `user`, as the person themselves, may decide."""
     open_ = list(outputs.visible_to(user, as_person=True)
                  .filter(workspace_id__in=list(workspace_slugs), kind=findings.FINDING, status=findings.OPEN)
-                 .select_related("capability"))
+                 .select_related("capability", "status_by", "run__session__agent"))
     memo: dict = {}
-    mine = [o for o in open_ if findings.acts_for(user, o, memo)]
+    return [o for o in open_ if findings.acts_for(user, o, memo)]
+
+
+def queue(user, workspace_slugs, *, cap: int = CAP, now=None) -> tuple[list[BrainOutput], int]:
+    """(the findings `user` should decide this week, best first, at most `cap`; how many open ones they may decide)."""
+    mine = decidable(user, workspace_slugs)
     reach = findings.breadth(mine)
     ranked = sorted(mine, key=lambda o: (-score(o, reach[o.pk], now), o.pk))
     return ranked[:max(1, cap)], len(mine)

@@ -80,7 +80,6 @@ class Counts:
     fix_signal_cohort: int = 0
     fix_signal_judged: int = 0
     fix_signal_improved: int = 0
-    fix_signal_worse: int = 0
     # ---- random audits (`apps/brain/audits.py`), each label weighted by frame / drawn ----------------------------
     #: findings judged right and wrong (a "can't tell" counts in neither)
     audit_right: float = 0.0
@@ -106,9 +105,11 @@ def _day_to_week(weeks: list[Week]):
     return of
 
 
-def count(workspace_slugs, weeks: list[Week], *, actor_id: int | None = None) -> dict[str, Counts]:
+def count(workspace_slugs, weeks: list[Week], *, actor_id: int | None = None,
+          brain: bool = True) -> dict[str, Counts]:
     """{week key: Counts} for `weeks` over `workspace_slugs`. With `actor_id`, only what that person did
-    or had done for them (the facts whose actor they are): the "you" lens."""
+    or had done for them (the facts whose actor they are): the "you" lens. Without `brain`, not the numbers only the
+    Learning lens reads (`_count_brain`), whose history is the dearest part."""
     out = {w.key: Counts() for w in weeks}
     if not weeks or not workspace_slugs:
         return out
@@ -178,7 +179,7 @@ def count(workspace_slugs, weeks: list[Week], *, actor_id: int | None = None) ->
                         .annotate(n=Count("id")).values_list("day", "actor_id", "n")):
         if (k := of(day)) is not None:
             out[k].turns_by_person[uid] = out[k].turns_by_person.get(uid, 0) + n
-    if actor_id is None:
+    if actor_id is None and brain:
         _count_brain(out, list(workspace_slugs), weeks, of)
     return out
 
@@ -312,7 +313,6 @@ def _count_outcomes(out: dict[str, Counts], slugs: list[str], weeks: list[Week],
         if word in (outcomes.IMPROVED, outcomes.NO_CHANGE, outcomes.WORSE):
             c.fix_signal_judged += 1
             c.fix_signal_improved += word == outcomes.IMPROVED
-            c.fix_signal_worse += word == outcomes.WORSE
 
 
 def _count_audit(c: Counts, meta: dict) -> None:
