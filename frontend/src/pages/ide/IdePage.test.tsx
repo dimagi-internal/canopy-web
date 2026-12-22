@@ -262,6 +262,37 @@ describe('a team email on /ide', () => {
     expect(screen.getByTestId('ide-row-eric')).toBeTruthy()
   })
 
+  const openBundleMenu = async (item: string) => {
+    fireEvent.contextMenu(screen.getByTestId('ide-bundle:k1'))
+    fireEvent.click(await screen.findByTestId(item))
+  }
+
+  it('deletes every session of the email from its heading, and leaves the one that was open', async () => {
+    const confirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirm)
+    chat.closeSession.mockResolvedValue({ ok: true, closing: true, reason: '' })
+    chat.listSessions.mockResolvedValue(list())
+    await open('/ide/ben')
+    await openBundleMenu('ide-bundle-close')
+    await waitFor(() => expect(where()).toBe('/ide'))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(chat.closeSession.mock.calls.map(([id]) => id).sort()).toEqual(['ben', 'eric'])
+    expect(screen.getByTestId('ide-note').textContent).toContain('Deleting 2 sessions')
+  })
+
+  it('names a session that would not close, and deletes nothing unconfirmed', async () => {
+    vi.stubGlobal('confirm', () => false)
+    chat.listSessions.mockResolvedValue(list())
+    await open('/ide')
+    await openBundleMenu('ide-bundle-close')
+    expect(chat.closeSession).not.toHaveBeenCalled()
+    vi.stubGlobal('confirm', () => true)
+    chat.closeSession.mockImplementation(async (id: string) =>
+      id === 'eric' ? { ok: false, closing: false, reason: 'unavailable' } : { ok: true, closing: false, reason: '' })
+    await openBundleMenu('ide-bundle-close')
+    await waitFor(() => expect(screen.getByTestId('ide-note').textContent).toContain('Deleted 1 of 2. eric: Could not close'))
+  })
+
   it('opens by itself around the session that is open', async () => {
     chat.listSessions.mockResolvedValue(list())
     await open('/ide/eric')

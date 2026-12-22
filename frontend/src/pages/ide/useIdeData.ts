@@ -25,10 +25,10 @@ export const ERROR_AFTER_FAILURES = 3
 export const DOORBELL_MIN_MS = 5_000
 export const UNCONFIRMED_DELETE = 'A delete was not confirmed by its runner — try again, or delete it in emdash.'
 
-/** A status line. `closing` ties it to a delete relayed to a runner: the line
- *  is replaced with `doneText` when the row leaves the listing, or with
+/** A status line. `closing` ties it to the deletes relayed to a runner: the line
+ *  is replaced with `doneText` when every one of them leaves the listing, or with
  *  UNCONFIRMED_DELETE when the runner never confirms — it never stands. */
-export type IdeNote = { text: string; error: boolean; closing?: { id: string; doneText: string } }
+export type IdeNote = { text: string; error: boolean; closing?: { ids: readonly string[]; doneText: string } }
 
 /** What a ws/supervisor/ frame changes for /ide. Every runner heartbeat sends a
  *  `supervisor.runner` frame and every session report a `supervisor.sessions`
@@ -134,8 +134,11 @@ export function useIdeData(state: 'all' | 'active') {
           const settled = settleClosing(closingRef.current, s.value, Date.now())
           setClosing(settled.pending)
           if (settled.done.length) {
-            const done = new Set(settled.done)
-            setNote((n) => (n?.closing && done.has(n.closing.id) ? { text: n.closing.doneText, error: false } : n))
+            setNote((n) =>
+              n?.closing && n.closing.ids.every((sid) => !(sid in settled.pending))
+                ? { text: n.closing.doneText, error: false }
+                : n,
+            )
           }
           if (settled.stuck.length || settled.failed.length) {
             for (const sid of [...settled.stuck, ...settled.failed]) unconfirmed.current.add(sid)
@@ -165,11 +168,12 @@ export function useIdeData(state: 'all' | 'active') {
 
   /** A delete the runner has been asked to carry out: mark the row, say so,
    *  and let the next listing that no longer has it say it is done. */
-  const trackClose = useCallback((sessionId: string, pendingText: string, doneText: string) => {
+  const trackClose = useCallback((ids: readonly string[], pendingText: string, doneText: string) => {
     const since = Date.now()
-    closingRef.current = { ...closingRef.current, [sessionId]: since }
-    setClosing((prev) => ({ ...prev, [sessionId]: since }))
-    setNote({ text: pendingText, error: false, closing: { id: sessionId, doneText } })
+    const asked = Object.fromEntries(ids.map((sid) => [sid, since]))
+    closingRef.current = { ...closingRef.current, ...asked }
+    setClosing((prev) => ({ ...prev, ...asked }))
+    setNote({ text: pendingText, error: false, closing: { ids, doneText } })
   }, [])
 
   const liveRef = useRef(false)

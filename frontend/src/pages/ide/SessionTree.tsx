@@ -88,6 +88,8 @@ export interface IdeTreeProps {
   /** The row whose context menu is open (ringed). */
   menuSessionId: string | undefined
   onRowMenu: (s: ChatSession, x: number, y: number) => void
+  /** A team email's heading was right-clicked. */
+  onBundleMenu: (folder: IdeFolder<ChatSession>, x: number, y: number) => void
   renamingId: string | null
   onRename: (sessionId: string | null) => void
   /** A row changed here (renamed): refetch. */
@@ -120,6 +122,7 @@ export function IdeTree({
   toggleLinks,
   menuSessionId,
   onRowMenu,
+  onBundleMenu,
   renamingId,
   onRename,
   onChanged,
@@ -146,6 +149,14 @@ export function IdeTree({
               type="button"
               data-testid={folder.isBundle ? `ide-${folder.key}` : undefined}
               onClick={() => toggleFolder(folder.key)}
+              onContextMenu={
+                folder.isBundle
+                  ? (e) => {
+                      e.preventDefault()
+                      onBundleMenu(folder, e.clientX, e.clientY)
+                    }
+                  : undefined
+              }
               aria-expanded={open}
               className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-2 text-left font-semibold text-foreground-secondary"
             >
