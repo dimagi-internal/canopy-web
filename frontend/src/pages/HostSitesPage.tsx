@@ -25,6 +25,7 @@ import { SiteHealthTable } from '@/pages/hostSites/SiteHealthTable'
 import { SiteNeedsSection } from '@/pages/hostSites/SiteNeedsTable'
 import { FillFromSite, SiteAddressFill } from '@/pages/hostSites/SiteFactsTable'
 import { PageHeader } from '@/components/PageHeader'
+import { SettingRow, Switch } from '@/components/supervisor/SettingRow'
 
 /**
  * Connect a site to canopy — the page that replaced the Django admin.
@@ -191,24 +192,8 @@ export function HostSitesPage(): JSX.Element | null {
                       Trusted for visitors' email — they can choose to let agents remember them
                     </p>
                   )}
-                  {app.may_call_claude && (
+                  {app.may_call_claude && !app.can_set_may_call_claude && (
                     <p className="text-xs text-primary">May call Claude on canopy's subscriptions</p>
-                  )}
-                  {app.can_set_may_call_claude && !app.revoked && (
-                    // Canopy superusers only: it spends the usage every agent runs on.
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="mt-1"
-                      disabled={busy}
-                      onClick={() =>
-                        void run(() =>
-                          updateHostSite(slug, app.id, { may_call_claude: !app.may_call_claude }),
-                        )
-                      }
-                    >
-                      {app.may_call_claude ? 'Stop Claude calls' : 'Allow Claude calls'}
-                    </Button>
                   )}
                 </div>
                 {isOwner && !app.revoked && (
@@ -224,6 +209,29 @@ export function HostSitesPage(): JSX.Element | null {
                   </Button>
                 )}
               </div>
+              {app.can_set_may_call_claude && !app.revoked && (
+                // Canopy superusers only: it spends the usage every agent runs on.
+                <SettingRow
+                  label="Direct Claude calls"
+                  help={
+                    app.may_call_claude
+                      ? "On: this site may call Claude on canopy's subscriptions."
+                      : 'Off: this site cannot call Claude through canopy.'
+                  }
+                  control={
+                    <Switch
+                      checked={app.may_call_claude}
+                      disabled={busy}
+                      label="Direct Claude calls"
+                      onChange={() =>
+                        void run(() =>
+                          updateHostSite(slug, app.id, { may_call_claude: !app.may_call_claude }),
+                        )
+                      }
+                    />
+                  }
+                />
+              )}
               {!app.revoked && (
                 <AgentPicker
                   agents={agents}
