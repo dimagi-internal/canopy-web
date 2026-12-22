@@ -202,12 +202,15 @@ def test_the_finish_records_the_memory_the_turn_used(client, agent):
     tid = _claimed_turn(client, agent)
     sent = {"peak_mb": 3738, "average_mb": 950.7, "samples": 40, "processes_at_peak": 48,
             "turns_at_peak": 7, "box_available_min_mb": 6000, "unit_peak_mb": -1, "secret": "x",
-            "top": [{"name": "python3", "mb": 2700, "args": "--token"}, "bad"] + [{"name": "n", "mb": 1}] * 9}
+            "top": [{"name": "python3", "mb": 2700, "args": "--token"}, "bad"] + [{"name": "n", "mb": 1}] * 9,
+            "servers": [{"plugin": "ace", "name": "ace-gdrive", "mb": 171, "calls": 2, "args": "--token"},
+                        {"name": "x"}, "bad"]}
     first = client.post(f"/api/harness/turns/{tid}/finish", {"status": "done", "memory_use": sent},
                         content_type="application/json")
     assert first.status_code == 200, first.content
     kept = first.json()["memory_use"]
     assert kept["top"][0] == {"name": "python3", "mb": 2700} and len(kept.pop("top")) == 4
+    assert kept.pop("servers") == [{"plugin": "ace", "name": "ace-gdrive", "mb": 171, "calls": 2}]
     assert kept == {"peak_mb": 3738, "average_mb": 950, "samples": 40, "processes_at_peak": 48,
                     "turns_at_peak": 7, "box_available_min_mb": 6000}
     client.post(f"/api/harness/turns/{tid}/finish", {"status": "done", "memory_use": {"peak_mb": 10}},

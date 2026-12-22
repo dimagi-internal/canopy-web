@@ -57450,6 +57450,7 @@ export interface components {
             readonly machines: readonly components["schemas"]["MachineOut"][];
             /** Agents */
             readonly agents: readonly components["schemas"]["MachineAgentOut"][];
+            readonly servers: components["schemas"]["PluginServersOut"];
         };
         /**
          * MachineOut
@@ -57577,11 +57578,34 @@ export interface components {
             readonly paused: boolean;
             /** Last Heartbeat At */
             readonly last_heartbeat_at?: string | null;
+        };
+        /**
+         * PluginServerOut
+         * @description One MCP server a plugin starts with a session, over the turns that said (`memory_use`).
+         */
+        readonly PluginServerOut: {
+            /** Plugin */
+            readonly plugin: string;
+            /** Name */
+            readonly name: string;
+            /** Started */
+            readonly started: number;
+            /** Used */
+            readonly used: number;
+            /** Median Mb */
+            readonly median_mb: number;
+        };
+        /** PluginServersOut */
+        readonly PluginServersOut: {
+            /** Turns */
+            readonly turns: number;
+            /** Median Unused Mb */
+            readonly median_unused_mb?: number | null;
             /**
-             * Claim
-             * @default
+             * Servers
+             * @default []
              */
-            readonly claim: string;
+            readonly servers: readonly components["schemas"]["PluginServerOut"][];
         };
         /** MachineDetailOut */
         readonly MachineDetailOut: {

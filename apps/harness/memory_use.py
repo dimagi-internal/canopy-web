@@ -22,6 +22,10 @@ NUMBERS = ("peak_mb", "average_mb", "samples", "processes_at_peak", "turns_at_pe
            "box_available_min_mb", "unit_peak_mb")
 #: At most this many programs are kept from the peak sample (`top`: [{"name", "mb"}]).
 TOP_MAX = 5
+#: `servers`: the plugins' own MCP servers the turn started, each with the most it held and how
+#: often the turn called it: [{"plugin", "name", "mb", "calls"}]. [] is a turn that started none;
+#: no key at all is a runner that does not say.
+SERVERS_MAX = 40
 _LIMIT = 10**9
 
 
@@ -42,6 +46,12 @@ def clean(raw) -> dict:
             top.append({"name": str(row["name"])[:40], "mb": mb})
     if top:
         out["top"] = top
+    if isinstance(raw.get("servers"), list):
+        out["servers"] = [
+            {"plugin": str(row.get("plugin") or "")[:64], "name": str(row["name"])[:64], "mb": mb,
+             "calls": _whole(row.get("calls")) or 0}
+            for row in raw["servers"][:SERVERS_MAX]
+            if isinstance(row, dict) and row.get("name") and (mb := _whole(row.get("mb"))) is not None]
     return out
 
 

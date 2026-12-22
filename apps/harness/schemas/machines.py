@@ -81,7 +81,6 @@ class MachineRunnerOut(Schema):
     status: str  # Runner.live_status, or "retired"
     paused: bool = False
     last_heartbeat_at: dt.datetime | None = None
-    claim: str = ""  # its own words on whether it is taking work
 
 
 class MachineOut(Schema):
@@ -116,6 +115,22 @@ class MachineAgentOut(Schema):
     max_peak_mb: int | None = None
 
 
+class PluginServerOut(Schema):
+    """One MCP server a plugin starts with a session, over the turns that said (`memory_use`)."""
+
+    plugin: str
+    name: str
+    started: int  # turns that started it
+    used: int  # of those, the turns that called it
+    median_mb: int  # the most it held, in the turn in the middle
+
+
+class PluginServersOut(Schema):
+    turns: int  # that said what they started
+    median_unused_mb: int | None = None  # what the turn in the middle held for servers it never called
+    servers: list[PluginServerOut] = []
+
+
 class MachineFleetOut(Schema):
     since: dt.datetime
     until: dt.datetime
@@ -123,6 +138,7 @@ class MachineFleetOut(Schema):
     keep_days: int
     machines: list[MachineOut]
     agents: list[MachineAgentOut]
+    servers: PluginServersOut
 
 
 class MachineTurnOut(Schema):

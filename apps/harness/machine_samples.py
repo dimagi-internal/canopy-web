@@ -188,12 +188,9 @@ def _first(runner_ids) -> dict:
 
 def _runner_row(r: Runner) -> dict:
     retired = r.status == Runner.RETIRED
-    checks = (r.health or {}).get("checks") or []
-    claim = next((c.get("detail") or "" for c in checks
-                  if isinstance(c, dict) and c.get("name") == "claim"), "")
     return {"id": r.pk, "name": machine_names.display_name(r), "workspace": r.workspace_id or "",
             "status": Runner.RETIRED if retired else r.live_status, "paused": r.paused,
-            "last_heartbeat_at": r.last_heartbeat_at, "claim": "" if retired else claim}
+            "last_heartbeat_at": r.last_heartbeat_at}
 
 
 def _machine(key, runners, states, series, newest, first, since, until, turns: int) -> dict:
@@ -268,6 +265,24 @@ def _agents(rows) -> list[dict]:
     return sorted(out, key=lambda a: (-(a["p90_peak_mb"] or 0), a["agent"]))
 
 
+def _servers(rows) -> dict:
+    """What the turns' plugins started with them, and how many of the turns called it."""
+    said = [u["servers"] for r in rows if "servers" in (u := r["memory_use"] or {})]
+    held: dict[tuple[str, str], list[int]] = defaultdict(list)
+    used: dict[tuple[str, str], int] = defaultdict(int)
+    for servers in said:
+        for s in servers:
+            held[s["plugin"], s["name"]].append(s["mb"])
+            used[s["plugin"], s["name"]] += bool(s["calls"])
+    unused = sorted(sum(s["mb"] for s in servers if not s["calls"]) for servers in said)
+    return {
+        "turns": len(said), "median_unused_mb": _percentile(unused, 0.5) if unused else None,
+        "servers": sorted(({"plugin": p, "name": n, "started": len(mbs), "used": used[p, n],
+                            "median_mb": _percentile(sorted(mbs), 0.5)} for (p, n), mbs in held.items()),
+                          key=lambda s: (-s["started"] * s["median_mb"], s["plugin"], s["name"])),
+    }
+
+
 def fleet(request, runners, since, until) -> dict:
     """Every machine of `runners` that is alive, or recorded something in the range."""
     ids = [r.pk for r in runners]
@@ -287,7 +302,7 @@ def fleet(request, runners, since, until) -> dict:
         machines.append(_machine(key, members, states, series, newest, first, since, until,
                                  sum(ran[r.pk] for r in members)))
     return {"since": since, "until": until, "step_seconds": step, "keep_days": KEEP_DAYS,
-            "machines": machines, "agents": _agents(turns)}
+            "machines": machines, "agents": _agents(turns), "servers": _servers(turns)}
 
 
 def _turn_lines(runner_ids, turn_ids: set[str], since, until, step: int) -> dict[str, list[list[int]]]:
