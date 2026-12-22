@@ -8,6 +8,7 @@ import { usePolled } from '@/hooks/usePolled'
 import { relativeAge } from '@/lib/relativeAge'
 import { CLOSE_POLL_MS, closeFailure, closeIntent, closeResultMessage, settleClosing } from '@/components/chat/closeAction'
 import { CloseFailedNote } from '@/components/chat/CloseFailedNote'
+import { OpenInSlackButton } from '@/components/chat/OpenInSlackButton'
 import { SessionTitle, sessionTitle } from '@/components/chat/privateConversation'
 import { NewChatMenu } from '@/components/chat/NewChatMenu'
 import { TurnModeBadge } from '@/components/chat/TurnModeBadge'
@@ -577,6 +578,7 @@ function FeedCard({
             <Link to={chatHref} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
               Open chat
             </Link>
+            {s.slack && <OpenInSlackButton thread={s.slack} />}
             <Button
               variant="outline"
               size="sm"
