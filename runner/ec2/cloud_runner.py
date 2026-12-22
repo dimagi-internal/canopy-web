@@ -11412,6 +11412,16 @@ ACP_ADAPTER_BIN = "claude-agent-acp"
 ACP_ADAPTER_PACKAGE = "@agentclientprotocol/claude-agent-acp"
 
 
+def _clone_adapter_pin() -> str:
+    """The ADAPTER_VERSION the synced clone pins, "" when it cannot be read."""
+    path = pathlib.Path(RUNNER_SRC_DIR) / "runner" / "canopy_acp" / "canopy_acp" / "client.py"
+    try:
+        pin = _ADAPTER_PIN.search(path.read_text())
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return pin.group(1) if pin else ""
+
+
 def _install_acp_adapter() -> None:
     """Put the Node ACP adapter on PATH, if it is not already there.
 
@@ -11440,11 +11450,15 @@ def _install_acp_adapter() -> None:
     if core is None:
         _log("warn: canopy_acp unavailable; the ACP executor will fall back to claude -p")
         return
-    # The install itself is canopy_acp's, shared with the laptop runner.
+    # The install itself is canopy_acp's, shared with the laptop runner. A start that
+    # adopted running turns imported canopy_acp BEFORE the clone was synced, so its pin
+    # is the last version's: the synced clone's is the one to install.
+    client = sys.modules[core.install_adapter.__module__]
+    client.ADAPTER_VERSION = _clone_adapter_pin() or client.ADAPTER_VERSION
     prefix = pathlib.Path.home() / ".local"
     outcome = core.install_adapter(prefix)
     if outcome == "installed" or outcome.startswith("upgraded"):
-        _log(f"{outcome}: {ACP_ADAPTER_PACKAGE}@{core.ADAPTER_VERSION} into {prefix}")
+        _log(f"{outcome}: {ACP_ADAPTER_PACKAGE}@{client.ADAPTER_VERSION} into {prefix}")
     elif outcome == "present":
         _log(f"ACP adapter already present ({shutil.which(ACP_ADAPTER_BIN) or prefix})")
     elif outcome == "no-node":

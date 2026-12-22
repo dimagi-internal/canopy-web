@@ -297,6 +297,22 @@ def test_install_writes_the_units_and_builds_at_once_when_changed(se, tmp_path):
     assert ["systemctl", "start", "--no-block", "canopy-shared-env.service"] in ran
 
 
+def test_a_changed_pin_builds_at_once_and_the_same_pin_does_not(se, tmp_path, monkeypatch):
+    here = tmp_path / "here"
+    here.mkdir()
+    (here / "shared_env.py").write_text("# the script\n")
+    monkeypatch.setattr(se, "__file__", str(here / "shared_env.py"))
+    monkeypatch.setattr(se, "current_gen", lambda _prefix: tmp_path)
+    start = ["systemctl", "start", "--no-block", "canopy-shared-env.service"]
+
+    def built(pin):
+        ran = []
+        (here / se.CONF_NAME).write_text(json.dumps({"adapter_version": pin}))
+        se.install(run=lambda argv, **_kw: ran.append(list(argv)), unit_dir=tmp_path, prefix=tmp_path / "p")
+        return start in ran
+    assert [built("1.0.0"), built("1.0.0"), built("1.0.1")] == [True, False, True]
+
+
 def test_shared_env_is_stdlib_only():
     code = ("import importlib.util as u, sys; s = u.spec_from_file_location('m', sys.argv[1]); "
             "s.loader.exec_module(u.module_from_spec(s))")
