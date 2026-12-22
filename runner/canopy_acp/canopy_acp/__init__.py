@@ -21,6 +21,7 @@ from .client import (
     claude_cli_status,
     find_adapter,
     install_adapter,
+    standing_yes,
 )
 from .menus import (
     elicitation_answer,
@@ -37,5 +38,5 @@ __all__ = [
     "TurnError", "TurnResult", "adopt_turn", "drive_turn",
     "ADAPTER_PACKAGE", "ADAPTER_VERSION", "CLAUDE_MIN_VERSION", "artifacts_env", "claude_cli_status", "allow_first_option", "find_adapter", "install_adapter",
     "elicitation_answer", "menu_from_elicitation", "menu_from_permission_request",
-    "option_id_for",
+    "option_id_for", "standing_yes",
 ]

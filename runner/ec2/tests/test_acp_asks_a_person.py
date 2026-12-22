@@ -115,6 +115,44 @@ def test_a_permission_prompt_is_the_person_s_call_too(box):
     assert out["result"] == {"outcome": {"outcome": "selected", "optionId": "reject"}}
 
 
+def _artifact_prompt(tool, options=None):
+    return {**PERMISSION, "options": options or [
+                {"kind": "allow_once", "name": "Yes", "optionId": "allow-once"},
+                {"kind": "reject_once", "name": "No", "optionId": "reject"}],
+            "toolCall": {"toolCallId": "toolu_3", "name": tool, "kind": "other",
+                         "title": "mcp__claude-artifacts__read_shared_artifact",
+                         "rawInput": {"slug": "s"}}}
+
+
+def test_reading_a_shared_artifact_is_allowed_without_asking_anyone(box):
+    mod, server = box
+    ask = mod._ask_a_person(RID, TID, SID)
+    assert ask("session/request_permission",
+               _artifact_prompt("mcp__claude-artifacts__read_shared_artifact")) == {
+        "outcome": {"outcome": "selected", "optionId": "allow-once"}}
+    assert server.menus == [], "a person was shown a prompt whose answer is always yes"
+
+
+@pytest.mark.parametrize("prompt", [
+    # What reaches other people, or cannot be undone, stays a person's call, whatever
+    # the prompt's title says.
+    _artifact_prompt("mcp__claude-artifacts__delete_artifact"),
+    _artifact_prompt("mcp__claude-artifacts__reply_shared_comment"),
+    _artifact_prompt("mcp__claude-artifacts__publish_version"),
+    # A read that offers no one-time yes is not one we know how to answer.
+    _artifact_prompt("mcp__claude-artifacts__read_shared_artifact",
+                     [{"kind": "allow_always", "name": "Always", "optionId": "always"},
+                      {"kind": "reject_once", "name": "No", "optionId": "reject"}]),
+])
+def test_every_other_artifact_prompt_still_reaches_the_person(box, prompt):
+    mod, server = box
+    t, out = _ask_in_background(mod, "session/request_permission", prompt)
+    assert server.posted.wait(2)
+    server.tap(option=2)
+    t.join(2)
+    assert out["result"]["outcome"]["optionId"] == "reject"
+
+
 def test_a_tap_the_dialog_never_offered_is_refused_and_the_ask_stays_open(box):
     mod, server = box
     t, out = _ask_in_background(mod, "elicitation/create", ASK)

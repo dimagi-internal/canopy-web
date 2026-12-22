@@ -208,6 +208,8 @@ def test_a_permission_prompt_offers_yes_and_no(run, tmp_path):
 
     def allow(method, params):
         asked.append((method, {o["kind"] for o in params["options"]}))
+        # `standing_yes` knows a tool by this field.
+        assert params["toolCall"]["name"] == "Bash"
         option = next(o for o in params["options"] if o["kind"] == "allow_once")
         return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
     run([[bash("toolu_1", "touch made-it")], [text("DONE")]], mode="default", ask_human=allow)
