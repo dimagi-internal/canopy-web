@@ -65,6 +65,8 @@ import { TimelinePage } from './pages/TimelinePage'
 import { WorkspaceAnalyticsPage } from './pages/health/WorkspaceAnalyticsPage'
 import { PulsePage } from './pages/pulse/PulsePage'
 import { SystemPulsePage } from './pages/pulse/SystemPulsePage'
+import { MachinePage } from './pages/health/machines/MachinePage'
+import { MachinesPage } from './pages/health/machines/MachinesPage'
 import { WorkspaceNetworkPage } from './pages/health/WorkspaceNetworkPage'
 import { WorkspaceHealthPage } from './pages/health/WorkspaceHealthPage'
 import { SystemPage } from './pages/SystemPage'
@@ -422,6 +424,8 @@ export const routeTable: RouteObject[] = [
       { path: '/w/:workspace/sign-offs/:signOffId', element: <SignOffPage /> },
       // Is everything in this workspace tree set up right, and how is it used.
       { path: '/w/:workspace/health', element: <WorkspaceHealthPage /> },
+      { path: '/w/:workspace/machines', element: <MachinesPage /> },
+      { path: '/w/:workspace/machines/:key', element: <MachinePage /> },
       { path: '/w/:workspace/analytics', element: <WorkspaceAnalyticsPage /> },
       { path: '/w/:workspace/pulse', element: <PulsePage /> },
       { path: '/w/:workspace/network', element: <WorkspaceNetworkPage /> },

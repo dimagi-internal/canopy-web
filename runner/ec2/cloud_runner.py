@@ -7198,8 +7198,8 @@ def _memory_loop() -> None:
         time.sleep(MEMORY_SAMPLE_SECONDS)
 
 
-def _process_memory() -> dict[int, tuple[int, str, int]]:
-    """{pid: (parent pid, program, kB it holds that cannot be reclaimed)}."""
+def _process_memory() -> dict[int, tuple[int, str, int, int]]:
+    """{pid: (parent pid, program, kB it holds that cannot be reclaimed, its user)}."""
     out = {}
     for d in PROC_ROOT.iterdir():
         if not d.name.isdigit():
@@ -7211,7 +7211,8 @@ def _process_memory() -> dict[int, tuple[int, str, int]]:
         f = dict(line.split(":", 1) for line in text.splitlines() if ":" in line)
         try:
             kb = sum(int(f[k].split()[0]) for k in ("RssAnon", "RssShmem", "VmSwap") if k in f)
-            out[int(d.name)] = (int(f["PPid"]), f["Name"].strip(), kb)
+            uid = int(f["Uid"].split()[0]) if "Uid" in f else -1
+            out[int(d.name)] = (int(f["PPid"]), f["Name"].strip(), kb, uid)
         except (KeyError, ValueError, IndexError):
             continue
     return out
@@ -7231,11 +7232,12 @@ def _unit_peak_kb(pid: int) -> int | None:
 def _sample_turn_memory() -> None:
     procs = _process_memory()
     children: dict[int, list[int]] = {}
-    for pid, (parent, _, _) in procs.items():
+    for pid, (parent, *_) in procs.items():
         children.setdefault(parent, []).append(pid)
     avail = _meminfo_kb(_read_meminfo(), "MemAvailable")
     in_flight = set(_in_flight_ids())
     running = len(in_flight)
+    held: set[int] = set()
     with _TURN_MEMORY_LOCK:
         # A turn that ended without a finish (left to be queued again on a shutdown).
         for gone in _TURN_MEMORY.keys() - in_flight:
@@ -7249,6 +7251,7 @@ def _sample_turn_memory() -> None:
             todo.extend(children.get(pid, ()))
         if not tree:
             continue
+        held.update(tree)
         total = sum(procs[p][2] for p in tree)
         unit = _unit_peak_kb(root)
         keep = None
@@ -7256,6 +7259,7 @@ def _sample_turn_memory() -> None:
             rec = _TURN_MEMORY.get(turn_id)
             if rec is None:
                 continue  # it finished meanwhile
+            rec["now_kb"] = total
             rec["samples"] = rec.get("samples", 0) + 1
             rec["sum_kb"] = rec.get("sum_kb", 0) + total
             if avail is not None:
@@ -7263,19 +7267,162 @@ def _sample_turn_memory() -> None:
             if unit is not None:
                 rec["unit_kb"] = max(unit, rec.get("unit_kb", 0))
             if total > rec.get("peak_kb", 0):
-                by_name: dict[str, int] = {}
-                for p in tree:
-                    by_name[procs[p][1]] = by_name.get(procs[p][1], 0) + procs[p][2]
-                top = sorted(by_name.items(), key=lambda kv: -kv[1])[:MEMORY_TOP]
-                rec.update(peak_kb=total, processes=len(tree), turns=running, top=top)
+                rec.update(peak_kb=total, processes=len(tree), turns=running,
+                           top=_largest(procs, tree))
                 if total - rec.get("kept_kb", 0) >= MEMORY_KEEP_STEP_KB:
                     rec["kept_kb"] = total
-                    keep = {k: v for k, v in rec.items() if k != "pid"}
+                    keep = {k: v for k, v in rec.items() if k not in ("pid", "now_kb")}
         # Only a turn that has a state already: writing one here would make a finished
         # turn's folder again, or one for a turn nothing will adopt.
         d = _turn_dir(turn_id) if keep else None
         if d is not None and (d / "turn.json").exists():
             _update_turn_state(turn_id, memory=keep)
+    # What this user's processes hold that no turn does: the daemon itself, and whatever a
+    # turn that ended left running. Never another user's.
+    global _OUTSIDE_TURNS
+    _OUTSIDE_TURNS = _largest(procs, (p for p, row in procs.items() if row[3] == os.getuid() and p not in held))
+
+
+def _largest(procs: dict, pids) -> list[tuple[str, int]]:
+    """The programs holding the most among `pids`: [(name, kB)], largest first."""
+    by_name: dict[str, int] = {}
+    for p in pids:
+        by_name[procs[p][1]] = by_name.get(procs[p][1], 0) + procs[p][2]
+    return sorted(by_name.items(), key=lambda kv: -kv[1])[:MEMORY_TOP]
+
+
+# ── the machine, minute by minute ───────────────────────────────────────────
+# Once a minute this box writes down how its machine is doing (memory, processor, disk, what
+# waits for them, what its turns hold) and sends it to canopy-web, which draws it
+# (`harness/machine_samples.py`, the Machines page). Numbers and program names only. It runs
+# whether or not a turn does: an idle box is the baseline. What cannot be sent is kept and
+# sent later, so a canopy-web deploy leaves no hole.
+MACHINE_SAMPLE_SECONDS = float(os.environ.get("MACHINE_SAMPLE_SECONDS", "60"))
+#: Two hours of minutes: more than an outage or a deploy, small enough to send at once.
+MACHINE_SAMPLES_KEPT = 120
+_OUTSIDE_TURNS: list[tuple[str, int]] = []
+_MACHINE_SAMPLES: collections.deque[dict] = collections.deque(maxlen=MACHINE_SAMPLES_KEPT)
+
+
+def _cpu_ticks() -> tuple[int, int] | None:
+    """(busy, all) processor ticks since boot."""
+    try:
+        first = (PROC_ROOT / "stat").read_text().splitlines()[0].split()
+        # user nice system idle iowait irq softirq steal; guest time is already in user's.
+        ticks = [int(v) for v in first[1:9]]
+        return sum(ticks) - ticks[3] - ticks[4], sum(ticks)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _oom_kills() -> int | None:
+    try:
+        for line in (PROC_ROOT / "vmstat").read_text().splitlines():
+            if line.startswith("oom_kill "):
+                return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _pressure(resource: str) -> float | None:
+    """The share of the last minute in which something waited for `resource` (cpu, memory, io)."""
+    try:
+        m = re.search(r"^some .*?avg60=([\d.]+)", (PROC_ROOT / "pressure" / resource).read_text(), re.M)
+        return float(m.group(1)) if m else None
+    except (OSError, ValueError):
+        return None
+
+
+class _MachineSampler:
+    """Builds one sample a minute from readings `_watch` takes every few seconds."""
+
+    def __init__(self) -> None:
+        self._ticks = _cpu_ticks()
+        self._ooms = _oom_kills()
+        self._least: int | None = None
+
+    def look(self) -> None:
+        avail = _meminfo_kb(_read_meminfo(), "MemAvailable")
+        if avail is not None:
+            self._least = avail if self._least is None else min(avail, self._least)
+
+    def sample(self) -> dict:
+        self.look()
+        # Also when no turn runs, so what stays behind after the last one is seen.
+        if not _TURN_MEMORY:
+            _sample_turn_memory()
+        info = _read_meminfo()
+        ticks, ooms, least = _cpu_ticks(), _oom_kills(), self._least
+        cpu = None
+        if ticks and self._ticks and ticks[1] > self._ticks[1]:
+            cpu = round(100 * (ticks[0] - self._ticks[0]) / (ticks[1] - self._ticks[1]), 1)
+        try:
+            disk = shutil.disk_usage(DISK_PATH)
+        except OSError:
+            disk = None
+        swap = [_meminfo_kb(info, k) for k in ("SwapTotal", "SwapFree")]
+        in_flight = _in_flight_ids()
+        with _TURN_MEMORY_LOCK:
+            each = {t: rec["now_kb"] // 1024 for t, rec in _TURN_MEMORY.items()
+                    if t in in_flight and "now_kb" in rec}
+        _, reason, _ = claim_gate()
+        mb = lambda kb: None if kb is None else kb // 1024  # noqa: E731
+        facts = {
+            "mem_total_mb": mb(_meminfo_kb(info, "MemTotal")),
+            "mem_available_mb": mb(_meminfo_kb(info, "MemAvailable")),
+            "mem_available_min_mb": mb(least),
+            "swap_used_mb": None if None in swap else mb(swap[0] - swap[1]),
+            "cpus": os.cpu_count(), "cpu_pct": None if cpu is None else min(100.0, max(0.0, cpu)),
+            "load1": round(os.getloadavg()[0], 2),
+            "disk_total_mb": disk and disk.total // 1024 ** 2,
+            "disk_free_mb": disk and disk.free // 1024 ** 2,
+            "cpu_wait_pct": _pressure("cpu"), "memory_wait_pct": _pressure("memory"),
+            "io_wait_pct": _pressure("io"),
+            "oom_kills": None if ooms is None or self._ooms is None else max(0, ooms - self._ooms),
+        }
+        self._ticks, self._ooms, self._least = ticks, ooms, None
+        return {
+            "at": int(time.time()),
+            **{k: v for k, v in facts.items() if v is not None},
+            "turns": len(in_flight), "turn_cap": MAX_CONCURRENT_TURNS, "not_claiming": reason[:32],
+            "turns_mb": sum(each.values()),
+            "turn_memory": [{"turn": t, "mb": n} for t, n in sorted(each.items())],
+            "outside_turns": [{"name": n[:64], "mb": kb // 1024} for n, kb in _OUTSIDE_TURNS if kb >= 1024],
+        }
+
+
+def _send_machine_samples(runner_id: str) -> None:
+    waiting = list(_MACHINE_SAMPLES)
+    if not waiting:
+        return
+    status, _ = _api("POST", f"/runners/{runner_id}/machine-samples", {"samples": waiting}, quiet=True)
+    # A refusal of these (422), or a canopy-web that does not know the route (404), will not
+    # change by asking again with more; anything else is tried again with the next minute's.
+    if status == 200 or status in (404, 422):
+        for _ in waiting:
+            _MACHINE_SAMPLES.popleft()
+
+
+def _watch_machine(runner_id: str) -> None:
+    sampler = _MachineSampler()
+    due = time.monotonic() + MACHINE_SAMPLE_SECONDS
+    while not _stop:
+        time.sleep(min(5.0, MACHINE_SAMPLE_SECONDS))
+        try:
+            sampler.look()
+            if time.monotonic() < due:
+                continue
+            due = time.monotonic() + MACHINE_SAMPLE_SECONDS
+            _MACHINE_SAMPLES.append(sampler.sample())
+            _send_machine_samples(runner_id)
+        except Exception as exc:  # noqa: BLE001 — a measurement never costs the box anything
+            _log(f"warn: could not record the machine: {exc}")
+
+
+def start_machine_watch(runner_id: str) -> None:
+    if MACHINE_SAMPLE_SECONDS > 0:
+        threading.Thread(target=_watch_machine, args=(runner_id,), daemon=True, name="machine-watch").start()
 
 
 def _turn_memory_take(turn_id: str) -> dict | None:
@@ -19191,6 +19338,7 @@ def main() -> None:
         _claude_cli_check()
     _release_claims("start")
     # Prefer the WS control channel; fall back to REST polling if it can't be used.
+    start_machine_watch(runner_id)
     if not run_over_ws(runner_id):
         run_over_rest(runner_id)
 

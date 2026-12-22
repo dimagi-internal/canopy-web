@@ -18039,6 +18039,73 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/machine-samples": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Post Machine Samples
+         * @description What this cloud runner's machine was doing, one entry a minute: memory, processor,
+         *     disk, and what its turns held. Numbers and program names, never content. A sample sent
+         *     twice is kept once; one from a computer, or with a clock far off, is not kept.
+         */
+        readonly post: operations["post_machine_samples"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/machines/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Every cloud machine I can see, now and over time
+         * @description Each cloud machine: its runners, how it is now, and its memory, processor, disk and
+         *     turns over the last `hours` (up to 720), ending `until` (default now). `agents` says what
+         *     each agent's turns held at their peak. `recorded_minutes` of `expected_minutes` says how
+         *     complete the record is. People's own computers are not measured.
+         */
+        readonly get: operations["list_machines"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/machines/{key}/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * One cloud machine, and the turns that ran on it
+         * @description One machine by its `key` from `GET /machines/`: the same history, and every turn that
+         *     ran on it in the range with its memory over time and the session it belongs to (named
+         *     only to a caller who may read it).
+         */
+        readonly get: operations["get_machine"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/resolve-session": {
         readonly parameters: {
             readonly query?: never;
@@ -56738,6 +56805,353 @@ export interface components {
              */
             readonly rest: string;
         };
+        /** MachineSamplesOut */
+        readonly MachineSamplesOut: {
+            /** Kept */
+            readonly kept: number;
+        };
+        /**
+         * MachineSampleIn
+         * @description One minute of a box (`models.MachineSample`). A fact it could not read is left out.
+         */
+        readonly MachineSampleIn: {
+            /** At */
+            readonly at: number;
+            /** Mem Total Mb */
+            readonly mem_total_mb?: number | null;
+            /** Mem Available Mb */
+            readonly mem_available_mb?: number | null;
+            /** Mem Available Min Mb */
+            readonly mem_available_min_mb?: number | null;
+            /** Swap Used Mb */
+            readonly swap_used_mb?: number | null;
+            /** Cpus */
+            readonly cpus?: number | null;
+            /** Cpu Pct */
+            readonly cpu_pct?: number | null;
+            /** Load1 */
+            readonly load1?: number | null;
+            /** Disk Total Mb */
+            readonly disk_total_mb?: number | null;
+            /** Disk Free Mb */
+            readonly disk_free_mb?: number | null;
+            /** Cpu Wait Pct */
+            readonly cpu_wait_pct?: number | null;
+            /** Memory Wait Pct */
+            readonly memory_wait_pct?: number | null;
+            /** Io Wait Pct */
+            readonly io_wait_pct?: number | null;
+            /** Oom Kills */
+            readonly oom_kills?: number | null;
+            /**
+             * Turns
+             * @default 0
+             */
+            readonly turns: number;
+            /** Turn Cap */
+            readonly turn_cap?: number | null;
+            /**
+             * Not Claiming
+             * @default
+             */
+            readonly not_claiming: string;
+            /** Turns Mb */
+            readonly turns_mb?: number | null;
+            /**
+             * Turn Memory
+             * @default []
+             */
+            readonly turn_memory: readonly components["schemas"]["TurnMemoryIn"][];
+            /**
+             * Outside Turns
+             * @default []
+             */
+            readonly outside_turns: readonly components["schemas"]["ProgramMemoryIn"][];
+        };
+        /** MachineSamplesIn */
+        readonly MachineSamplesIn: {
+            /** Samples */
+            readonly samples: readonly components["schemas"]["MachineSampleIn"][];
+        };
+        /** ProgramMemoryIn */
+        readonly ProgramMemoryIn: {
+            /** Name */
+            readonly name: string;
+            /** Mb */
+            readonly mb: number;
+        };
+        /** TurnMemoryIn */
+        readonly TurnMemoryIn: {
+            /**
+             * Turn
+             * Format: uuid
+             */
+            readonly turn: string;
+            /** Mb */
+            readonly mb: number;
+        };
+        /**
+         * MachineAgentOut
+         * @description What an agent's turns held at their peak, over the range ("" = turns of no agent).
+         */
+        readonly MachineAgentOut: {
+            /** Agent */
+            readonly agent: string;
+            /** Turns */
+            readonly turns: number;
+            /** Measured */
+            readonly measured: number;
+            /** Median Peak Mb */
+            readonly median_peak_mb?: number | null;
+            /** P90 Peak Mb */
+            readonly p90_peak_mb?: number | null;
+            /** Max Peak Mb */
+            readonly max_peak_mb?: number | null;
+        };
+        /** MachineFleetOut */
+        readonly MachineFleetOut: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            readonly until: string;
+            /** Step Seconds */
+            readonly step_seconds: number;
+            /** Keep Days */
+            readonly keep_days: number;
+            /** Machines */
+            readonly machines: readonly components["schemas"]["MachineOut"][];
+            /** Agents */
+            readonly agents: readonly components["schemas"]["MachineAgentOut"][];
+        };
+        /**
+         * MachineOut
+         * @description One cloud machine: its runners the caller sees, the newest sample and its history.
+         */
+        readonly MachineOut: {
+            /** Key */
+            readonly key: string;
+            /** Name */
+            readonly name: string;
+            /** Runners */
+            readonly runners: readonly components["schemas"]["MachineRunnerOut"][];
+            readonly now?: components["schemas"]["MachinePointOut"] | null;
+            /** Cpus */
+            readonly cpus?: number | null;
+            /**
+             * Not Claiming
+             * @default []
+             */
+            readonly not_claiming: readonly string[];
+            /**
+             * Points
+             * @default []
+             */
+            readonly points: readonly components["schemas"]["MachinePointOut"][];
+            /**
+             * Turns
+             * @default 0
+             */
+            readonly turns: number;
+            /**
+             * Oom Kills
+             * @default 0
+             */
+            readonly oom_kills: number;
+            /** Lowest Available Mb */
+            readonly lowest_available_mb?: number | null;
+            /**
+             * Recorded Minutes
+             * @default 0
+             */
+            readonly recorded_minutes: number;
+            /**
+             * Expected Minutes
+             * @default 0
+             */
+            readonly expected_minutes: number;
+            /** First Sample At */
+            readonly first_sample_at?: string | null;
+        };
+        /**
+         * MachinePointOut
+         * @description One step of a machine's history. Memory, processor and disk are the whole machine's;
+         *     turns and their memory are those of the runners the caller sees on it. A step nothing
+         *     was recorded in is left out, so a gap is a gap.
+         */
+        readonly MachinePointOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            readonly at: string;
+            /** Mem Total Mb */
+            readonly mem_total_mb?: number | null;
+            /** Mem Used Mb */
+            readonly mem_used_mb?: number | null;
+            /** Mem Available Min Mb */
+            readonly mem_available_min_mb?: number | null;
+            /** Turns Mb */
+            readonly turns_mb?: number | null;
+            /** Swap Used Mb */
+            readonly swap_used_mb?: number | null;
+            /** Cpu Pct */
+            readonly cpu_pct?: number | null;
+            /** Cpu Wait Pct */
+            readonly cpu_wait_pct?: number | null;
+            /** Memory Wait Pct */
+            readonly memory_wait_pct?: number | null;
+            /** Io Wait Pct */
+            readonly io_wait_pct?: number | null;
+            /** Disk Free Mb */
+            readonly disk_free_mb?: number | null;
+            /** Disk Total Mb */
+            readonly disk_total_mb?: number | null;
+            /**
+             * Oom Kills
+             * @default 0
+             */
+            readonly oom_kills: number;
+            /**
+             * Turns
+             * @default 0
+             */
+            readonly turns: number;
+            /** Turn Cap */
+            readonly turn_cap?: number | null;
+            /**
+             * Blocked Minutes
+             * @default 0
+             */
+            readonly blocked_minutes: number;
+        };
+        /** MachineRunnerOut */
+        readonly MachineRunnerOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Status */
+            readonly status: string;
+            /**
+             * Paused
+             * @default false
+             */
+            readonly paused: boolean;
+            /** Last Heartbeat At */
+            readonly last_heartbeat_at?: string | null;
+            /**
+             * Claim
+             * @default
+             */
+            readonly claim: string;
+        };
+        /** MachineDetailOut */
+        readonly MachineDetailOut: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            readonly until: string;
+            /** Step Seconds */
+            readonly step_seconds: number;
+            readonly machine: components["schemas"]["MachineOut"];
+            /** Turns */
+            readonly turns: readonly components["schemas"]["MachineTurnOut"][];
+            /**
+             * Turns Cut
+             * @default false
+             */
+            readonly turns_cut: boolean;
+            /**
+             * Outside Turns
+             * @default []
+             */
+            readonly outside_turns: readonly components["schemas"]["ProgramMemoryOut"][];
+        };
+        /** MachineTurnOut */
+        readonly MachineTurnOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /**
+             * Runner Id
+             * Format: uuid
+             */
+            readonly runner_id: string;
+            /** Status */
+            readonly status: string;
+            /**
+             * Origin
+             * @default
+             */
+            readonly origin: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            readonly started_at: string;
+            /** Finished At */
+            readonly finished_at?: string | null;
+            /** Session Id */
+            readonly session_id?: string | null;
+            /**
+             * Session Workspace
+             * @default
+             */
+            readonly session_workspace: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
+            /**
+             * Content Hidden
+             * @default false
+             */
+            readonly content_hidden: boolean;
+            /**
+             * Memory Use
+             * @default {}
+             */
+            readonly memory_use: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Memory
+             * @default []
+             */
+            readonly memory: readonly (readonly number[])[];
+        };
+        /** ProgramMemoryOut */
+        readonly ProgramMemoryOut: {
+            /** Name */
+            readonly name: string;
+            /** Mb */
+            readonly mb: number;
+        };
         /** ForkPlanOut */
         readonly ForkPlanOut: {
             /** Session Key */
@@ -93739,6 +94153,80 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    readonly post_machine_samples: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["MachineSamplesIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MachineSamplesOut"];
+                };
+            };
+        };
+    };
+    readonly list_machines: {
+        readonly parameters: {
+            readonly query?: {
+                readonly hours?: number;
+                readonly until?: string | null;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MachineFleetOut"];
+                };
+            };
+        };
+    };
+    readonly get_machine: {
+        readonly parameters: {
+            readonly query?: {
+                readonly hours?: number;
+                readonly until?: string | null;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MachineDetailOut"];
+                };
             };
         };
     };

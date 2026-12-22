@@ -386,6 +386,18 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want to see, in one glance, whether Canopy is getting better or worse for this workspace.',
   },
   {
+    path: '/w/:workspace/machines',
+    home: '/w/:workspace/health',
+    title: 'Machines',
+    use: 'When you want to know how the cloud machines are doing and which runs are heavy on them.',
+  },
+  {
+    path: '/w/:workspace/machines/:key',
+    home: '/w/:workspace/health',
+    title: 'A machine',
+    use: 'When you want to see what ran on one machine and what each run held.',
+  },
+  {
     path: '/w/:workspace/analytics',
     home: '/w/:workspace/health',
     title: 'Analytics',
