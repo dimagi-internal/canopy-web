@@ -4,7 +4,7 @@ import * as THREE from 'three'
 
 import type { GraphEdgeOut, GraphNodeOut } from '@/api/workspaces'
 import {
-  edgeOpacity, edgeToken, edgeWidth, EDGE_STYLE, NODE_STYLE, nodeSize, type Shape, type View,
+  edgeKey, edgeOpacity, edgeToken, edgeWidth, EDGE_STYLE, NODE_STYLE, nodeSize, type Shape, type Timeline, type View,
 } from './relationGraph'
 
 // The 3-D canvas of the relations view, on three.js through 3d-force-graph. Loaded
@@ -73,9 +73,12 @@ export interface CanvasProps {
   lit: Set<string> | null
   onSelect: (id: string | null) => void
   height: number
+  time: Timeline
+  /** Show only what was there at this moment (ms); null shows everything. */
+  at: number | null
 }
 
-export default function RelationsCanvas3D({ view, selected, lit, onSelect, height }: CanvasProps): JSX.Element {
+export default function RelationsCanvas3D({ view, selected, lit, onSelect, height, time, at }: CanvasProps): JSX.Element {
   const wrapRef = useRef<HTMLDivElement>(null)
   const fgRef = useRef<ForceGraph3DInstance | null>(null)
   const meshes = useRef(new Map<string, THREE.Mesh>())
@@ -176,6 +179,22 @@ export default function RelationsCanvas3D({ view, selected, lit, onSelect, heigh
       .linkDirectionalParticleWidth(1.2)
       .linkDirectionalParticleColor((l) => rgba(edgeToken(edge(l)), 0.9))
   }, [view, lit, selected, themeKey])
+
+  // Replay: hide what was not there yet. The layout is already settled and is left alone, so nothing moves or re-zooms.
+  useEffect(() => {
+    const fg = fgRef.current
+    if (!fg) return
+    if (at === null) {
+      fg.nodeVisibility(true).linkVisibility(true)
+      return
+    }
+    const there = (when: number | undefined) => (when ?? -Infinity) <= at
+    fg.nodeVisibility((n) => there(time.nodes.get((n as Node3D).id)))
+      .linkVisibility((l) => {
+        const link = l as Link3D
+        return there(time.edges.get(edgeKey({ ...link, source: endId(link.source), target: endId(link.target) })))
+      })
+  }, [at, time])
 
   // Fly to what was picked (a click, or a search).
   useEffect(() => {

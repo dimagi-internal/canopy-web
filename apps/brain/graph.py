@@ -22,14 +22,17 @@ surface asks; nothing here is a new way in:
   stored nowhere. A link, stored or proposed, is drawn only on a session the viewer already reads.
 
 One query per kind of thing, whatever the number of sessions; capped (`MAX_*`), with `notes` saying what was
-left out."""
+left out.
+
+`first` says when a thing or a tie came to be, where a row says so (a session, a task, an output, a turn, a
+membership), so a screen can draw the graph as it grew; `at` is its latest activity."""
 from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
 
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Max, Q
+from django.db.models import Count, Max, Min, Q
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject, AgentTask
@@ -162,25 +165,29 @@ def build(viewer, slugs, *, days: int = 30, proposed: bool = False, as_person: b
     nodes: dict[str, dict] = {}
     edges: dict[tuple, dict] = {}
 
-    def node(nid: str, typ: str, label: str, *, workspace: str = "", ref: str = "", at=None, **extra) -> dict:
+    def node(nid: str, typ: str, label: str, *, workspace: str = "", ref: str = "", at=None, first=None,
+             **extra) -> dict:
         n = nodes.get(nid)
         if n is None:
             n = nodes[nid] = {"id": nid, "type": typ, "label": label, "workspace": workspace, "ref": ref,
-                              "at": at, "weight": 0, "sensitive": False, **extra}
+                              "at": at, "first": first, "weight": 0, "sensitive": False, **extra}
         elif at is not None and (n["at"] is None or at > n["at"]):
             n["at"] = at
         return n
 
-    def edge(source: str, target: str, kind: str, *, weight: float = 1, at=None, **extra) -> None:
+    def edge(source: str, target: str, kind: str, *, weight: float = 1, at=None, first=None,
+             **extra) -> None:
         key = (source, target, kind, extra.get("proposed", False))
         e = edges.get(key)
         if e is None:
             edges[key] = {"source": source, "target": target, "kind": kind, "weight": weight, "at": at,
-                          "tier": "", "how": "", "proposed": False, "evidence": [], "confidence": None, **extra}
+                          "first": first, "tier": "", "how": "", "proposed": False, "evidence": [], "confidence": None, **extra}
         else:
             e["weight"] += weight
             if at is not None and (e["at"] is None or at > e["at"]):
                 e["at"] = at
+            if first is not None and (e["first"] is None or first < e["first"]):
+                e["first"] = first
 
     # ---- workspaces ------------------------------------------------------------------------------------
     for slug, name, parent in Workspace.objects.filter(slug__in=slugs).values_list("slug", "display_name", "parent_id"):
@@ -205,42 +212,45 @@ def build(viewer, slugs, *, days: int = 30, proposed: bool = False, as_person: b
     for s in rows:
         sensitive = why[s.pk] == BrainSource.SEALED_SENSITIVE
         label = "Sensitive conversation" if sensitive else (s.title or "Untitled session")
-        n = node(f"session:{s.pk}", SESSION, label, workspace=s.workspace_id, ref=str(s.pk), at=s.updated_at)
+        n = node(f"session:{s.pk}", SESSION, label, workspace=s.workspace_id, ref=str(s.pk), at=s.updated_at,
+                 first=s.created_at)
         n["sensitive"] = sensitive
 
     # ---- who is in them (people; an agent's login is drawn as its agent) -------------------------------------
-    people: dict[int, list] = {}       # user id -> [(session id, kind, weight, at)]
+    people: dict[int, list] = {}       # user id -> [(session id, kind, weight, at, first)]
     for s in rows:
         if s.created_by_id is not None:
-            people.setdefault(s.created_by_id, []).append((s.pk, STARTED, 1, s.created_at))
+            people.setdefault(s.created_by_id, []).append((s.pk, STARTED, 1, s.created_at, s.created_at))
     for sid, uid, at in SessionParticipant.objects.filter(session_id__in=ids).values_list(
             "session_id", "user_id", "created_at"):
-        people.setdefault(uid, []).append((sid, PARTICIPATES, 1, at))
+        people.setdefault(uid, []).append((sid, PARTICIPATES, 1, at, at))
     brain = brain_reads(viewer, slugs, sessions=ids, unsealed=unsealed, as_person=as_person,
                         manager_leg=manager_leg, source=source)
     for sid, uid in brain.participants:
-        people.setdefault(uid, []).append((sid, PARTICIPATES, 0, None))   # since taken out, or a line they wrote
+        people.setdefault(uid, []).append((sid, PARTICIPATES, 0, None, None))   # since taken out, or a line they wrote
 
     turns = (Turn.objects.filter(Q(chat_session_id__in=ids) | Q(canopy_session_id__in=ids))
              .values("chat_session_id", "canopy_session_id", "agent_id", "initiator_user_id", "raised_from_task_id")
-             .annotate(n=Count("pk"), last=Max("created_at")).order_by())
-    ran: dict[tuple, list] = {}           # (agent id, session id) -> [turns, last]
-    dispatched: dict[tuple, list] = {}    # (task id, session id) -> [turns, last]
+             .annotate(n=Count("pk"), last=Max("created_at"), first=Min("created_at")).order_by())
+    ran: dict[tuple, list] = {}           # (agent id, session id) -> [turns, last, first]
+    dispatched: dict[tuple, list] = {}    # (task id, session id) -> [turns, last, first]
     for t in turns:
         sid = t["canopy_session_id"] if t["canopy_session_id"] in sessions else t["chat_session_id"]
         if t["agent_id"]:
-            r = ran.setdefault((t["agent_id"], sid), [0, t["last"]])
+            r = ran.setdefault((t["agent_id"], sid), [0, t["last"], t["first"]])
             r[0] += t["n"]
             r[1] = max(r[1], t["last"])
+            r[2] = min(r[2], t["first"])
         if t["initiator_user_id"]:
-            people.setdefault(t["initiator_user_id"], []).append((sid, PARTICIPATES, t["n"], t["last"]))
+            people.setdefault(t["initiator_user_id"], []).append((sid, PARTICIPATES, t["n"], t["last"], t["first"]))
         if t["raised_from_task_id"] and sid not in sealed:
-            d = dispatched.setdefault((t["raised_from_task_id"], sid), [0, t["last"]])
+            d = dispatched.setdefault((t["raised_from_task_id"], sid), [0, t["last"], t["first"]])
             d[0] += t["n"]
             d[1] = max(d[1], t["last"])
+            d[2] = min(d[2], t["first"])
     for s in rows:
         if s.agent_id and (s.agent_id, s.pk) not in ran:
-            ran[(s.agent_id, s.pk)] = [0, s.updated_at]
+            ran[(s.agent_id, s.pk)] = [0, s.updated_at, s.created_at]
 
     # ---- agents: those of the viewer's workspaces ------------------------------------------------------------
     agent_ids = {a for a, _ in ran}
@@ -253,10 +263,10 @@ def build(viewer, slugs, *, days: int = 30, proposed: bool = False, as_person: b
             node(f"agent:{a['slug']}", AGENT, a["name"] or a["slug"], workspace=a["workspace_id"], ref=a["slug"])
             if a["workspace_id"] in slugs:
                 edge(f"agent:{a['slug']}", f"workspace:{a['workspace_id']}", WITHIN)
-    for (aid, sid), (n, last) in ran.items():
+    for (aid, sid), (n, last, first) in ran.items():
         a = agents.get(aid)
         if a is not None:
-            edge(f"agent:{a['slug']}", f"session:{sid}", RAN, weight=n, at=last)
+            edge(f"agent:{a['slug']}", f"session:{sid}", RAN, weight=n, at=last, first=first)
 
     # ---- people ------------------------------------------------------------------------------------------------
     users = {u["pk"]: u for u in get_user_model().objects.filter(pk__in=[u for u in people if u not in login_of])
@@ -275,16 +285,16 @@ def build(viewer, slugs, *, days: int = 30, proposed: bool = False, as_person: b
         pid = person(uid)
         if pid is None:
             continue
-        for sid, kind, weight, at in seen:
+        for sid, kind, weight, at, first in seen:
             kind = RAN if pid.startswith("agent:") else kind
-            edge(pid, f"session:{sid}", kind, weight=weight, at=at)
+            edge(pid, f"session:{sid}", kind, weight=weight, at=at, first=first)
 
     # ---- projects and tasks ------------------------------------------------------------------------------------
     links = brain.links
     would = associate.proposals_for([s for s in rows if s.pk not in sealed]) if proposed else {}
     task_rows = {t["pk"]: t for t in AgentTask.objects.filter(
         task_read_q(viewer), pk__in={tid for tid, _ in dispatched}, workspace_id__in=mine)
-        .values("pk", "key", "title", "status", "project_id", "workspace_id", "updated_at")}
+        .values("pk", "key", "title", "status", "project_id", "workspace_id", "created_at", "updated_at")}
     wanted = ({int(x["subject"]) for x in links if x["subject"].isdecimal()}
               | {t["project_id"] for t in task_rows.values() if t["project_id"]}
               | {p.project.pk for ps in would.values() for p in ps if p.tier})
@@ -317,19 +327,19 @@ def build(viewer, slugs, *, days: int = 30, proposed: bool = False, as_person: b
                      evidence=[str(e) for e in p.evidence][:6], at=sessions[sid].updated_at)
     for t in task_rows.values():
         node(f"task:{t['key']}", TASK, f"{t['key']} {t['title']}", workspace=t["workspace_id"], ref=t["key"],
-             at=t["updated_at"], status=t["status"])
+             at=t["updated_at"], first=t["created_at"], status=t["status"])
         if t["project_id"] in projects:
             edge(f"task:{t['key']}", f"project:{t['project_id']}", WITHIN)
-    for (tid, sid), (n, last) in dispatched.items():
+    for (tid, sid), (n, last, first) in dispatched.items():
         if tid in task_rows:
-            edge(f"task:{task_rows[tid]['key']}", f"session:{sid}", DISPATCHED, weight=n, at=last)
+            edge(f"task:{task_rows[tid]['key']}", f"session:{sid}", DISPATCHED, weight=n, at=last, first=first)
 
     # ---- reporting lines: to the person as themselves, as the reporting route shows them -------------------------
     if as_person:
         lines = brain.lines
         _people_nodes(node, users, {x["person_id"] for x in lines} | {x["manager_id"] for x in lines})
         for x in lines:
-            edge(f"person:{x['person_id']}", f"person:{x['manager_id']}", REPORTS_TO, at=x["created_at"],
+            edge(f"person:{x['person_id']}", f"person:{x['manager_id']}", REPORTS_TO, at=x["created_at"], first=x["created_at"],
                  how=x["workspace_id"])
 
     # ---- coaching: the program, the coach's roster, the viewer's own opt-in -----------------------------------
@@ -347,9 +357,9 @@ def build(viewer, slugs, *, days: int = 30, proposed: bool = False, as_person: b
             continue
         coach = node(f"agent:{r['agent__slug']}", AGENT, r["agent__name"] or r["agent__slug"],
                      workspace=r["agent__workspace_id"], ref=r["agent__slug"])["id"]
-        edge(coach, f"workspace:{r['workspace_id']}", COACHES, at=r["created_at"])
+        edge(coach, f"workspace:{r['workspace_id']}", COACHES, at=r["created_at"], first=r["created_at"])
         if opted_in and coach != viewer_coach_id:
-            edge(coach, f"person:{viewer.pk}", COACHES, at=r["created_at"])
+            edge(coach, f"person:{viewer.pk}", COACHES, at=r["created_at"], first=r["created_at"])
     if roster and viewer_agent is not None:
         node(viewer_coach_id, AGENT, viewer_agent["name"] or viewer_agent["slug"],
              workspace=viewer_agent["workspace_id"], ref=viewer_agent["slug"])
@@ -365,13 +375,13 @@ def build(viewer, slugs, *, days: int = 30, proposed: bool = False, as_person: b
         notes.append(f"Only the {MAX_OUTPUTS} newest learning outputs are drawn.")
     for o in outs:
         node(f"output:{o['pk']}", OUTPUT, o["title"] or o["kind"], workspace=o["workspace_id"], ref=str(o["pk"]),
-             at=o["created_at"], status=o["kind"])
+             at=o["created_at"], first=o["created_at"], status=o["kind"])
         # A learning group is not a node: what it found is about each project in it.
         about = ([f"project:{p}" for p in brain.grouped.get(o["subject"], [])] if o["subject_type"] == "group"
                  else [f"{o['subject_type']}:{o['subject']}"] if o["subject_type"] in ("person", "project") else [])
         for to in about:
             if to in nodes:
-                edge(f"output:{o['pk']}", to, ABOUT, at=o["created_at"])
+                edge(f"output:{o['pk']}", to, ABOUT, at=o["created_at"], first=o["created_at"])
     for oid, sid in lineage:
         edge(f"output:{oid}", f"session:{sid}", DERIVED_FROM)
 

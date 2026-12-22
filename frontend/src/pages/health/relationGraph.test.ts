@@ -3,16 +3,16 @@ import { describe, expect, it } from 'vitest'
 import type { GraphEdgeOut, GraphNodeOut } from '@/api/workspaces'
 import {
   adjacency, applyFilters, defaultFilters, describeEdge, edgeToken, edgeWidth, hrefOf, neighbourhood, present,
-  searchNodes, type Filters,
+  countsAt, edgeKey, searchNodes, timeline, type Filters,
 } from './relationGraph'
 
 const n = (id: string, over: Partial<GraphNodeOut> = {}): GraphNodeOut => {
   const [type, ref] = id.split(':') as [GraphNodeOut['type'], string]
-  return { id, type, label: ref, workspace: type === 'person' ? '' : 'acme', ref, at: null, weight: 1,
+  return { id, type, label: ref, workspace: type === 'person' ? '' : 'acme', ref, at: null, first: null, weight: 1,
     sensitive: false, status: '', ...over }
 }
 const e = (source: string, target: string, kind: GraphEdgeOut['kind'], over: Partial<GraphEdgeOut> = {}): GraphEdgeOut => ({
-  source, target, kind, weight: 1, at: null, tier: '', how: '', proposed: false, evidence: [], confidence: null, ...over,
+  source, target, kind, weight: 1, at: null, first: null, tier: '', how: '', proposed: false, evidence: [], confidence: null, ...over,
 })
 
 const data = {
@@ -115,5 +115,41 @@ describe('relationGraph neighbourhood, search and links', () => {
     expect(edgeToken(e('a', 'b', 'linked', { tier: 'rejected' }))).toBe('--destructive')
     expect(describeEdge(core)).toBe('Session tied to a project · core (dispatched)')
     expect(describeEdge({ ...cand, proposed: true })).toMatch(/^Would be: /)
+  })
+})
+
+describe('the graph as it grew', () => {
+  const day = (d: number) => `2026-12-${String(d).padStart(2, '0')}T00:00:00Z`
+  const view = {
+    nodes: [n('person:1'), n('agent:eva'), n('project:7'), n('person:9'),
+      n('session:old', { first: day(1) }), n('session:new', { first: day(10) }), n('output:1', { first: day(12) })],
+    edges: [e('person:1', 'session:old', 'started', { first: day(1) }),
+      e('agent:eva', 'session:new', 'ran', { first: day(11) }),
+      e('session:new', 'project:7', 'linked'),                       // nothing says when: as old as the session
+      e('output:1', 'session:old', 'derived_from'),
+      e('person:9', 'person:1', 'reports_to')],
+  }
+  const t = timeline(view, day(5), Date.parse(day(20)))
+  const from = (id: string) => t.nodes.get(id)
+
+  it('gives a person, an agent and a project the moment of their first tie', () => {
+    expect(from('person:1')).toBe(Date.parse(day(1)))
+    expect(from('agent:eva')).toBe(Date.parse(day(11)))
+    expect(from('project:7')).toBe(Date.parse(day(10)))
+    expect(from('person:9')).toBe(-Infinity)                          // no tie says when: there from the start
+  })
+
+  it('never shows a tie before both its ends', () => {
+    expect(t.edges.get(edgeKey(view.edges[3]))).toBe(Date.parse(day(12)))
+    for (const x of view.edges) {
+      const at = t.edges.get(edgeKey(x))!
+      expect(at).toBeGreaterThanOrEqual(Math.max(from(x.source)!, from(x.target)!))
+    }
+  })
+
+  it('starts with what was there before the window and ends with everything', () => {
+    expect([t.start, t.end]).toEqual([Date.parse(day(5)), Date.parse(day(20))])
+    expect(countsAt(view, t, t.start)).toEqual({ person: 2, session: 1 })
+    expect(countsAt(view, t, t.end)).toEqual({ person: 2, agent: 1, project: 1, session: 2, output: 1 })
   })
 })

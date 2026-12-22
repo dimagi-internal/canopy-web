@@ -5,9 +5,10 @@ import { getWorkspaceGraph, type GraphEdgeOut, type GraphNodeOut, type Workspace
 import { Td, Th, Tr } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
 import { relativeAge } from '@/lib/relativeAge'
+import { RelationsReplay } from './RelationsReplay'
 import {
   adjacency, applyFilters, defaultFilters, describeEdge, EDGE_KINDS, EDGE_STYLE, hrefOf, neighbourhood, NODE_STYLE,
-  NODE_TYPES, present, searchNodes, TIER_STYLE, TIERS, type EdgeKind, type Filters, type NodeType, type Tier,
+  NODE_TYPES, present, searchNodes, TIER_STYLE, TIERS, timeline, type EdgeKind, type Filters, type NodeType, type Tier,
 } from './relationGraph'
 
 // RELATIONS: how people, agents, sessions, projects, tasks and learning outputs
@@ -66,6 +67,9 @@ function Relations({ data, here, filters, setFilters }: {
   const [depth, setDepth] = useState(1)
   const view = useMemo(() => applyFilters(data, filters), [data, filters])
   const adj = useMemo(() => adjacency(view), [view])
+  const time = useMemo(() => timeline(view, data.since), [view, data.since])
+  const [asked, setAt] = useState<number | null>(null)       // the moment replayed; null is now
+  const at = asked !== null && asked >= time.start && asked < time.end ? asked : null    // another range starts at now
   const shown = selected && adj.has(selected) ? selected : null
   const lit = useMemo(() => (shown ? neighbourhood(adj, shown, depth) : null), [adj, shown, depth])
   const byId = useMemo(() => new Map(data.nodes.map((n) => [n.id, n])), [data])
@@ -84,9 +88,13 @@ function Relations({ data, here, filters, setFilters }: {
               Nothing to show with these filters in this window.
             </p>
           ) : webgl ? (
+            <>
             <Suspense fallback={<p className="text-[13px] text-muted-foreground" style={{ height: HEIGHT }}>Loading the 3-D view…</p>}>
-              <RelationsCanvas3D view={view} selected={shown} lit={lit} onSelect={setSelected} height={HEIGHT} />
+              <RelationsCanvas3D view={view} selected={shown} lit={lit} onSelect={setSelected} height={HEIGHT}
+                                 time={time} at={at} />
             </Suspense>
+            <RelationsReplay key={`${data.since}`} view={view} time={time} at={at} onAt={setAt} />
+            </>
           ) : (
             <NoWebGL view={view} byId={byId} onSelect={setSelected} />
           )}
