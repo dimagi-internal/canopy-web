@@ -4096,7 +4096,8 @@ def _install_unit_file(name: str, *, run, systemd: pathlib.Path | None = None) -
 
 def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.run, chown=os.chown,
                  etc: pathlib.Path | None = None, systemd: pathlib.Path | None = None,
-                 fetch=None, idle=None, hand_off=None, kill=os.kill, broker_stale=None) -> dict:
+                 fetch=None, idle=None, hand_off=None, kill=os.kill, broker_stale=None,
+                shared_stale=None) -> dict:
     """ROOT: bring the box to its egress plan (`--setup-runners` at boot, `--egress-sync`
     every minute). Allowlists apply at once; a runner's lock turning on or off rewrites
     its env and restarts it, only while it carries no turn (at boot nothing is
@@ -4179,6 +4180,12 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
         # broker restart does not touch, and a spawn it refuses meanwhile runs as the runner.
         _log("egress-sync: the turn broker is older than this box's code; reinstalling it")
         install_turn_broker(wide, run=run)
+    if (not boot and installed == (state.get("installed") or {}) and shared_env_on(wide)
+            and (shared_stale or (lambda: shared_env_stale(run=run)))()):
+        # The same for the shared toolchain. It builds a new generation beside the current one,
+        # so a running turn keeps the tools it started with.
+        _log("egress-sync: the shared toolchain's pins are older than this box's code; rebuilding it")
+        install_shared_env(wide, run=run)
     if str(wide.get("RUNNER_TURN_USERS") or "").strip():
         # The box checks itself (turn_broker.py --self-check-due, a no-op unless due) and its
         # runners report what it found (`_turn_users_check`).
@@ -5084,6 +5091,40 @@ def runner_feature_env(box: dict) -> dict:
 
 
 
+def _shared_env_files(run) -> dict[str, str] | None:
+    """What SHARED_ENV_DIR holds at this box's code (`_broker_refs`): the script, and the pins
+    it builds from. None when they cannot be read."""
+    for ref in _broker_refs(run):
+        got = _git_root("show", f"{ref}:runner/ec2/shared_env.py", run=run)
+        client = _git_root("show", f"{ref}:runner/canopy_acp/canopy_acp/client.py", run=run)
+        pin = _ADAPTER_PIN.search(client.stdout or "") if client.returncode == 0 else None
+        if got.returncode != 0 or not got.stdout.strip() or pin is None:
+            continue
+        conf = {"adapter_version": pin.group(1)}
+        # A Claude Code hold (versions.json `claude_code.hold`): the rollback for a bad release.
+        pins = _git_root("show", f"{ref}:runner/packaging/versions.json", run=run)
+        try:
+            hold = (json.loads(pins.stdout).get("claude_code") or {}).get("hold") if pins.returncode == 0 else ""
+        except ValueError:
+            hold = ""
+        if hold:
+            conf["claude_code_hold"] = str(hold)
+        return {"shared_env.py": got.stdout, "shared_env.json": json.dumps(conf) + "\n"}
+    return None
+
+
+def shared_env_stale(*, run=subprocess.run) -> bool:
+    """Are the installed shared-toolchain files other than this box's code's? As
+    `turn_broker_stale`: root's setup writes them, and a busy box takes new code without it, so
+    a new adapter pin never reached the toolchain. False when not installed or unreadable."""
+    try:
+        have = {n: (SHARED_ENV_DIR / n).read_text() for n in ("shared_env.py", "shared_env.json")}
+        want = _shared_env_files(run)
+    except Exception:  # noqa: BLE001 — unknown: leave it as it is
+        return False
+    return want is not None and want != have
+
+
 def install_shared_env(box: dict, *, run=subprocess.run) -> bool:
     """ROOT: `runner/ec2/shared_env.py` at this runner's sha into SHARED_ENV_DIR, with the ACP
     adapter version that sha pins (`shared_env.json`), then its `--install` (a timer that
@@ -5096,29 +5137,16 @@ def install_shared_env(box: dict, *, run=subprocess.run) -> bool:
             return False
         if not (pathlib.Path(CANOPY_WEB_REPO_DIR) / ".git").is_dir():
             return False
-        for ref in _broker_refs(run):
-            got = _git_root("show", f"{ref}:runner/ec2/shared_env.py", run=run)
-            client = _git_root("show", f"{ref}:runner/canopy_acp/canopy_acp/client.py", run=run)
-            pin = _ADAPTER_PIN.search(client.stdout or "") if client.returncode == 0 else None
-            if got.returncode != 0 or not got.stdout.strip() or pin is None:
-                continue
-            SHARED_ENV_DIR.mkdir(mode=0o755, exist_ok=True)
-            (SHARED_ENV_DIR / "shared_env.py").write_text(got.stdout)
-            os.chmod(SHARED_ENV_DIR / "shared_env.py", 0o755)
-            conf = {"adapter_version": pin.group(1)}
-            # A Claude Code hold (versions.json `claude_code.hold`): the rollback for a bad release.
-            pins = _git_root("show", f"{ref}:runner/packaging/versions.json", run=run)
-            try:
-                hold = (json.loads(pins.stdout).get("claude_code") or {}).get("hold") if pins.returncode == 0 else ""
-            except ValueError:
-                hold = ""
-            if hold:
-                conf["claude_code_hold"] = str(hold)
-            (SHARED_ENV_DIR / "shared_env.json").write_text(json.dumps(conf) + "\n")
-            os.chmod(SHARED_ENV_DIR / "shared_env.json", 0o644)
-            res = run(["/usr/bin/python3", str(SHARED_ENV_DIR / "shared_env.py"), "--install"],
-                      capture_output=True, text=True, timeout=120)
-            return res.returncode == 0
+        files = _shared_env_files(run)
+        if files is None:
+            return False
+        SHARED_ENV_DIR.mkdir(mode=0o755, exist_ok=True)
+        for name, text in files.items():
+            (SHARED_ENV_DIR / name).write_text(text)
+            os.chmod(SHARED_ENV_DIR / name, 0o755 if name.endswith(".py") else 0o644)
+        res = run(["/usr/bin/python3", str(SHARED_ENV_DIR / "shared_env.py"), "--install"],
+                  capture_output=True, text=True, timeout=120)
+        return res.returncode == 0
     except Exception as exc:  # noqa: BLE001 — never block a box's setup on the shared toolchain
         _log(f"shared env: not installed ({exc})")
     return False
@@ -11102,8 +11130,8 @@ def _advertises_steering(init: dict) -> bool:
 
 
 def _note_acp_steering(agent) -> None:
-    """Remember whether the adapter that just started advertises steering. An adapter
-    attached after a restart did not initialize here, so it says nothing."""
+    """Remember whether the adapter that just started advertises steering. One attached
+    after a restart did not initialize here: `_adopt_acp` gives it what its log says."""
     global _ACP_STEERING  # noqa: PLW0603 — one fact about this box, read by the heartbeat
     init = getattr(agent, "init_result", None)
     if init:
@@ -17507,10 +17535,11 @@ def _handle_handoff(*_a):
 
 def _wire_scan(attempt: pathlib.Path) -> dict:
     """What an ACP attempt's wire log says the adopter needs: the `session/prompt`
-    in flight (its id, session and offset), the first id not yet used, and the agent
-    requests already answered."""
+    in flight (its id, session and offset), the first id not yet used, the agent
+    requests already answered, and the adapter's `initialize` result."""
     out = {"prompt_id": None, "prompt_offset": None, "session_id": "", "next_id": 1,
-           "answered": set(), "size": 0}
+           "answered": set(), "size": 0, "init": {}}
+    init_id = None
     try:
         data = (attempt / "wire.log").read_bytes()
     except OSError:
@@ -17522,7 +17551,8 @@ def _wire_scan(attempt: pathlib.Path) -> dict:
         if not raw.endswith(b"\n"):
             break
         tag, _, body = raw.rstrip(b"\n").partition(b"\t")
-        if tag != b"i":
+        awaiting_init = init_id is not None and not out["init"]
+        if tag != b"i" and not (tag == b"o" and awaiting_init):
             continue
         try:
             msg = json.loads(body)
@@ -17531,6 +17561,12 @@ def _wire_scan(attempt: pathlib.Path) -> dict:
         if not isinstance(msg, dict):
             continue
         mid = msg.get("id")
+        if tag == b"o":
+            if mid == init_id and not msg.get("method") and isinstance(msg.get("result"), dict):
+                out["init"] = msg["result"]
+            continue
+        if msg.get("method") == "initialize":
+            init_id = mid
         if msg.get("method"):
             if isinstance(mid, int):
                 out["next_id"] = max(out["next_id"], mid + 1)
@@ -17835,6 +17871,13 @@ def _adopt_acp(turn_id: str, proc: RelayProc, emit, cwd, state) -> tuple[bool, s
             next_id=scan["next_id"], answered=scan["answered"], on_update=on_update,
             ask_human=_ask_human_for_turn(_RUNNER_ID, turn_id, _chat_session_id(state.get("turn") or {})))
 
+    def on_start(agent):
+        # The previous daemon had the adapter's `initialize`; its log still does, so this
+        # box goes on reporting `midturn` without waiting for a new turn to start.
+        if not getattr(agent, "init_result", None):
+            agent.init_result = scan["init"]
+        _acp_register(turn_id, agent)
+
     reducer = core.UpdateReducer()
     try:
         res = adopt_turn(
@@ -17842,7 +17885,7 @@ def _adopt_acp(turn_id: str, proc: RelayProc, emit, cwd, state) -> tuple[bool, s
             session_id=session_id, live_from=scan["prompt_offset"],
             emitted_through=progress.get("emitted_offset"), position=position,
             on_flushed=lambda m: proc.record_progress({"emitted_offset": m}),
-            on_start=lambda agent: _acp_register(turn_id, agent),
+            on_start=on_start,
             on_end=lambda agent: _acp_unregister(turn_id),
             cancelled=lambda: stop_requested(turn_id),
             flush_seconds=TRANSCRIPT_FLUSH_SECONDS, clock=time.time, log=_log)

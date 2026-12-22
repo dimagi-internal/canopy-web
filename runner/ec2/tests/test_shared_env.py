@@ -365,6 +365,17 @@ def test_the_shared_env_is_installed_only_where_turned_on(cloud_runner, monkeypa
     assert json.loads((tmp_path / "shared-env" / "shared_env.json").read_text()) == {"adapter_version": "0.109.1"}
     assert ran == [["/usr/bin/python3", str(tmp_path / "shared-env" / "shared_env.py"), "--install"]]
 
+    # Stale once the box's code pins something else; never on a guess.
+    assert cloud_runner.shared_env_stale() is False
+    shown["abc:runner/canopy_acp/canopy_acp/client.py"] = 'ADAPTER_VERSION = "0.119.2"\n'
+    assert cloud_runner.shared_env_stale() is True
+    cloud_runner.install_shared_env({"RUNNER_SHARED_ENV": "1"}, run=run)
+    assert cloud_runner.shared_env_stale() is False
+    shown.clear()
+    assert cloud_runner.shared_env_stale() is False                           # unreadable: leave it
+    (tmp_path / "shared-env" / "shared_env.json").unlink()
+    assert cloud_runner.shared_env_stale() is False                           # not installed: not ours to say
+
 
 def test_a_runner_does_not_fetch_roots_read_only_clone(cloud_runner, monkeypatch, tmp_path):
     repo = tmp_path / "opt-canopy-web"
