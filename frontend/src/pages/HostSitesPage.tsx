@@ -215,7 +215,7 @@ export function HostSitesPage(): JSX.Element | null {
                   label="Direct Claude calls"
                   help={
                     app.may_call_claude
-                      ? "On: this site may call Claude on canopy's subscriptions."
+                      ? "On: this site may call Claude on canopy's subscriptions. canopy does not check what it sends, so its developers must keep personal data and real photos out."
                       : 'Off: this site cannot call Claude through canopy.'
                   }
                   control={
