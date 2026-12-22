@@ -1049,6 +1049,9 @@ MAIL_MAX_ATTACHMENT_BYTES = env.int("MAIL_MAX_ATTACHMENT_BYTES", default=10 * 10
 # How many messages an agent may send on one hosted thread after a person last wrote before
 # other agents' mail stops waking it (apps/mail/agent_mail.py `_agent_chain`). 0 = no limit.
 MAIL_AGENT_REPLIES_PER_PERSON = env.int("MAIL_AGENT_REPLIES_PER_PERSON", default=3)
+# The same limit on mail that also goes to a team address, where every message wakes the whole
+# team: two is what canopy's advisor protocol allows (agent-core/advisor.md). 0 = no limit.
+MAIL_TEAM_REPLIES_PER_PERSON = env.int("MAIL_TEAM_REPLIES_PER_PERSON", default=2)
 # Platform domains (and their subdomains) no workspace may register: their SES identities
 # belong to Dimagi/AWS, and a tenant must never be able to alter or delete them.
 MAIL_RESERVED_DOMAINS = env.list(

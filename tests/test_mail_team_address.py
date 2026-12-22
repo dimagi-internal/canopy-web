@@ -29,7 +29,8 @@ _n = itertools.count(1)
 @pytest.fixture()
 def world(settings, monkeypatch):
     settings.MAIL_ENABLED = True
-    settings.MAIL_AGENT_REPLIES_PER_PERSON = 2
+    settings.MAIL_AGENT_REPLIES_PER_PERSON = 3
+    settings.MAIL_TEAM_REPLIES_PER_PERSON = 2
     monkeypatch.setattr(ses, "keep", lambda k: "kept/" + k.split("/", 1)[-1])
     monkeypatch.setattr(ses, "put_object", lambda *a, **k: None)
     monkeypatch.setattr(ses, "send_raw", lambda **k: f"ses-{next(_n)}")
@@ -122,6 +123,19 @@ def test_the_agent_chain_limit_still_stops_the_debate(world):
     got = _receive(_mail("paul@adv.test", [BOSS], cc=[BOARD], first=ask.message_id))
     assert got[BOARD] == "team:agent=1,agent-chain=1"
     assert _woken() == {"ben": 1, "eric": 2, "paul": 1}
+
+
+def test_the_team_limit_holds_for_a_copy_that_came_to_the_agents_own_address(world):
+    ask = _mail(BOSS, [BOARD])
+    _receive(ask)
+    thread = MailThread.objects.get(agent_slug="ben")
+    for _ in range(2):
+        agent_mail.send(world.routes["ben"], to=[BOSS], cc=[BOARD], text="mine", thread=thread)
+    got = _receive(_mail("paul@adv.test", ["ben@adv.test"], cc=[BOARD], first=ask.message_id))
+    assert got["ben@adv.test"] == "stored:agent-chain"
+    # With no team address on the mail the agents' own, higher limit applies.
+    got = _receive(_mail("paul@adv.test", ["ben@adv.test"], first=ask.message_id))
+    assert got["ben@adv.test"] == "agent"
 
 
 def test_a_sender_the_agents_do_not_accept_is_handled_as_at_their_own_address(world):
