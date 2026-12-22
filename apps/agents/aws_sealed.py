@@ -161,7 +161,8 @@ def fleet_charters_of(agent) -> tuple[str, list[dict]]:
             jwk = None  # signed with a key the signer has since replaced: nothing to verify it with
         out.append({"statement": fleet_charters.msg_of(c), "by": str(c.signer_id),
                     "by_email": getattr(c.signer, "email", "") or "", "by_jkt": c.signer_jkt,
-                    "by_public_jwk": jwk or None, "sig": c.sig})
+                    "by_public_jwk": jwk or None, "sig": c.sig,
+                    "rsa_kid": c.rsa_kid, "rsa_sig": c.rsa_sig})
     return root, out
 
 

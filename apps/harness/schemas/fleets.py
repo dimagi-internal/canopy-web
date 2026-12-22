@@ -322,6 +322,9 @@ class FleetCharterOut(Schema):
     #: The signer's key and signature, so `canopy fleet approve` can check what was stored.
     by_jkt: str = ""
     sig: str = ""
+    #: The fleet RSA key this approval also covers, and the signature that says so; blank = only the P-256 key.
+    rsa_kid: str = ""
+    rsa_sig: str = ""
 
 
 class FleetCharterOfferOut(Schema):
@@ -342,6 +345,10 @@ class FleetCharterOfferOut(Schema):
     issued_at: str
     statement: str
     fingerprint: str
+    #: The fleet's RSA-4096 key, once approved for its machines; blank while it has none.
+    rsa_kid: str = ""
+    rsa_fingerprint: str = ""
+    rsa_public_jwk: dict | None = None
     #: The caller may sign: an admin of `tree_root` with a vault key of their own.
     can_sign: bool
     mine: FleetCharterOut | None = None
@@ -353,6 +360,15 @@ class FleetCharterIn(Schema):
 
     tree: uuid.UUID | None = None
     issued_at: str = Field(max_length=40)
+    by_jkt: str = Field(max_length=64)
+    sig: str = Field(max_length=128)
+
+
+class FleetCharterRsaIn(Schema):
+    """Your signature that your approval also covers the fleet's RSA key, made in your browser."""
+
+    tree: uuid.UUID | None = None
+    rsa_kid: str = Field(max_length=64)
     by_jkt: str = Field(max_length=64)
     sig: str = Field(max_length=128)
 
@@ -373,6 +389,8 @@ class FleetCharterRecordOut(Schema):
     by: str
     by_email: str = ""
     by_jkt: str
+    rsa_kid: str = ""
+    rsa_sig: str = ""
 
 
 class FleetCharterVaultOut(Schema):

@@ -71,6 +71,7 @@ from .api_runner_invitations import _may_invite_into, approve_url, fleet_out, fl
 from .models import RunnerAccountList, RunnerFleet, RunnerFleetReplacement, RunnerFleetTree
 from .schemas import (
     FleetCharterIn,
+    FleetCharterRsaIn,
     FleetCharterOfferOut,
     FleetCharterRecordOut,
     FleetCharterVaultOut,
@@ -465,6 +466,31 @@ def sign_runner_fleet_charter(request: HttpRequest, fleet_id: uuid.UUID, payload
     activity.emit(activity.RUNNER_FLEET_CHARTERED, workspace=c.tree_root, actor=request.user, surface="runner",
                   ref=str(c.pk), meta={"fleet": fleet.name, "tree": c.tree_root,
                                        "fingerprint": fleet_charters.fingerprint(c.ecdh_jkt)})
+    return fleet_charters.offers_for(fleet, request.user)
+
+
+@router.post("/{fleet_id}/charter/rsa", response=list[FleetCharterOfferOut],
+             summary="Add a runner fleet's RSA key to your approval of it (browser + passkey)")
+# As sign_runner_fleet_charter, and the caller's own live approval only: the same person, the
+# same fleet, one more key of it. Recorded as runner.fleet.chartered.
+@gate("runners.route", kind="action", step_up=True)
+def sign_runner_fleet_charter_rsa(request: HttpRequest, fleet_id: uuid.UUID, payload: FleetCharterRsaIn):
+    """Store your signature that your approval of this fleet also covers its RSA-4096 key.
+    The approval itself is kept as it is. Keepers and approvers' browsers then use the RSA key
+    for every agent of the organisation without asking about it."""
+    fleet = _charter_fleet_or_404(request, fleet_id)
+    stepup.require_recent_step_up(request)
+    holder = fleet_charters.holder_for(fleet, payload.tree)
+    if holder is None:
+        raise HttpError(404, "fleet tree not found")
+    try:
+        c = fleet_charters.sign_rsa(holder, request.user, rsa_kid=payload.rsa_kid, by_jkt=payload.by_jkt,
+                                    sig=payload.sig)
+    except fleet_charters.CharterRefused as exc:
+        raise HttpError(exc.status, str(exc)) from exc
+    activity.emit(activity.RUNNER_FLEET_CHARTERED, workspace=c.tree_root, actor=request.user, surface="runner",
+                  ref=str(c.pk), meta={"fleet": fleet.name, "tree": c.tree_root,
+                                       "rsa_fingerprint": fleet_charters.fingerprint(c.rsa_kid)})
     return fleet_charters.offers_for(fleet, request.user)
 
 

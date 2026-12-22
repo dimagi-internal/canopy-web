@@ -71,7 +71,7 @@ export async function machinesToSealTo(machines: ZkRecipientsOut, self: Self, ac
   const devices: WriteTarget[] = a.sealTo.filter((r) => r.kind === 'device')
   const have = new Set(devices.map((d) => d.target))
   devices.push(...fleet.to.filter((d) => !have.has(d.target)))
-  if (devices.length) return withRsaKeys(machines, devices, a.machineRsa, confirmed)
+  if (devices.length) return withRsaKeys(machines, devices, new Map([...fleet.rsa, ...a.machineRsa]), confirmed)
   const people = [...newEndorsers(a)]
   for (const p of fleet.people) if (p.status === 'new' && !people.some((q) => q.by === p.by)) people.push(p)
   if (people.length) return { people }
@@ -79,7 +79,8 @@ export async function machinesToSealTo(machines: ZkRecipientsOut, self: Self, ac
     + 'its keys cannot be sealed to it. An admin of the agent vouches for its machines on the agent\'s vault page.')
 }
 
-/** `devices` with the RSA key each is sealed to: one endorsed by someone trusted, or one the approver
+/** `devices` with the RSA key each is sealed to: one someone trusted vouched for (an endorsement, or a
+ *  fleet charter that names it), or one the approver
  *  confirmed. Any other RSA key a machine has is asked about, never used and never passed over. */
 async function withRsaKeys(machines: ZkRecipientsOut, devices: WriteTarget[],
                            trusted: Awaited<ReturnType<typeof assess>>['machineRsa'], confirmed: Set<string>):

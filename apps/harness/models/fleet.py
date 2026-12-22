@@ -415,6 +415,11 @@ class FleetCharter(models.Model):
     #: The thumbprint of the vault key it was signed with (the signer's keyset then).
     signer_jkt = models.CharField(max_length=64)
     sig = models.CharField(max_length=128)
+    #: The fleet's RSA-4096 key the signer approved with a second signature bound to `sig`
+    #: (`fleet_charters.rsa_msg`): its name, and that signature. Blank = the charter names
+    #: only the ECDH key. It lives and ends with the charter.
+    rsa_kid = models.CharField(max_length=64, blank=True, default="", db_default="")
+    rsa_sig = models.CharField(max_length=128, blank=True, default="", db_default="")
     created_at = models.DateTimeField(auto_now_add=True)
     withdrawn_at = models.DateTimeField(null=True, blank=True)
     withdrawn_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
