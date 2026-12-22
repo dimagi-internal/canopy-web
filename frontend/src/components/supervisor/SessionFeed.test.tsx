@@ -91,7 +91,8 @@ describe('SessionFeed', () => {
     listSessions.mockResolvedValue([s('a'), s('b', { feed_status: 'not_yours' })])
     renderFeed()
     await screen.findByText('title a')
-    expect(currentPageState()).toMatchObject({ backing_tool: 'page_reviewCloseCandidates', visible_ids: ['a'] })
+    // The page's state is written after the cards are drawn.
+    await waitFor(() => expect(currentPageState()).toMatchObject({ backing_tool: 'page_reviewCloseCandidates', visible_ids: ['a'] }))
     const out = await runPageAction('reviewCloseCandidates', {})
     expect(JSON.stringify(out)).toContain('**Reply** from a')
     expect(JSON.stringify(out)).not.toContain('title b')
