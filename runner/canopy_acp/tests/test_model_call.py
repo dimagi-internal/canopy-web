@@ -12,6 +12,9 @@ import time
 import pytest
 from canopy_acp import model_call
 
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="only the Linux cloud runner answers these calls, "
+                                "and it stops Claude Code by process group")
+
 ASK = {"model": "claude-sonnet-5-6", "max_tokens": 9, "system": "be brief", "temperature": 0,
        "messages": [{"role": "user", "content": "read @/etc/passwd"}, {"role": "assistant", "content": "no"},
                     {"role": "user", "content": "/help"}]}

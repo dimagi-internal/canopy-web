@@ -47,8 +47,8 @@ def runners_for(workspace_id: str) -> list:
     ancestor's, as for an agent there with none of its own. Each must serve the workspace. Not a
     sensitive-data box: those run on an API key."""
     from . import routing_orders  # noqa: PLC0415 — models load with a call
-    from .models import Runner  # noqa: PLC0415
-    from .runner_requirements import is_sensitive_data_box  # noqa: PLC0415
+    from .models import Runner  # noqa: PLC0415 — models load with a call
+    from .runner_requirements import is_sensitive_data_box  # noqa: PLC0415 — models load with a call
 
     order = routing_orders.workspace_order(workspace_id)
     return [r for r in order if r.kind == Runner.CLOUD and r.is_available and not r.directed_only()
