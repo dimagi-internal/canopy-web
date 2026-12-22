@@ -54,6 +54,7 @@ PUBLIC_PATH_PREFIXES = (
     "/api/sites/capability-leases",  # auth=None — self-enforces: a request signed by the site's own registered key, for a pool the agent named that site on (apps/capabilities/site_leases.py)
     "/api/sites/contacts",       # auth=None — self-enforces: a request signed by the site's own registered key, writing only that site's own people (apps/host_grants/contact_records_api.py); also /erase
     "/api/sites/runner-attestations",  # auth=None — self-enforces: a request signed by the site's own registered key, carrying a runner's single-use device-key proof (apps/host_grants/runner_attestations_api.py)
+    "/api/sites/anthropic/",     # self-enforces: a short-lived token signed by the site's own registered key, for a site a superuser let call Claude (apps/host_grants/site_claude.py)
     "/api/product/v1/",          # self-enforces (apps/products/product_auth.py): a product key, or a request signed by the registered key of the site linked to that product
     "/api/runner-sessions/",     # auth=None — self-enforces: an approved device key's proof (apps/harness/api_runner_sessions.py)
     "/api/harness/runners/pair-by-role",  # auth=None — self-enforces: the box's instance-role proof + an invitation its creator approved behind a passkey (apps/harness/api_runner_invitations.py)

@@ -26,10 +26,10 @@ with the sdist and wheel attached):
 
 ```
 # requirements.txt / pyproject — from the tag
-dimagi-canopy @ git+https://github.com/dimagi-internal/canopy-web@dimagi-canopy-v0.44.0#subdirectory=sdk/python
+dimagi-canopy @ git+https://github.com/dimagi-internal/canopy-web@dimagi-canopy-v0.45.0#subdirectory=sdk/python
 
 # or from the Release's wheel
-dimagi-canopy @ https://github.com/dimagi-internal/canopy-web/releases/download/dimagi-canopy-v0.44.0/dimagi_canopy-0.44.0-py3-none-any.whl
+dimagi-canopy @ https://github.com/dimagi-internal/canopy-web/releases/download/dimagi-canopy-v0.45.0/dimagi_canopy-0.45.0-py3-none-any.whl
 ```
 
 Add the `django` extra (`dimagi-canopy[django] @ ...`) for `canopy_sdk.django`,
@@ -48,6 +48,7 @@ library, address-pinned.
 | `canopy_sdk.site` | both sides | the site's needs (`site.json`): `site_document`, `sign_site_document`; canopy's `verify_site_document` → `SiteNeeds` (`site`: `SiteFacts`; `surfaces`: `SiteSurface`), `site_document_url`, `WELL_KNOWN_PATH` |
 | `canopy_sdk.resources` | both sides | links to results a host keeps: `resource_link`, `validate_link(s)`, `check_scheme`, `check_id_length`, `id_of`, `RESERVED_SCHEMES`, `MIME_TYPES`; "it changed": `notify_updated`, `updated_notification`, canopy's `verify_updated_notification`, `UPDATED_PATH`; see [Host-held results](#host-held-results-return-facts--a-link) |
 | `canopy_sdk.contacts` | both sides | a host as the system of record for its people: `update_token`, `erase_token`, `check_item`, `check_record_uri`, `check_profile`, canopy's `verify_update` / `verify_erase`, `UPDATE_PATH`, `ERASE_PATH`; the host's client is `canopy_sdk.host.contacts` (`update_contacts`, `erase_contacts`); see [Your people: you are the system of record](#your-people-you-are-the-system-of-record) |
+| `canopy_sdk.claude` | both sides | Anthropic's Messages API through canopy, for a site a canopy superuser authorized: `client_options(config)` for `anthropic.Anthropic` / `AsyncAnthropic`, `SiteCredentials`, `access_token`, `base_url`, canopy's `verify_token` |
 | `canopy_sdk.stores` | a host | `JtiStore` (also the DPoP replay cache), `TokenStore`, `IssuedToken`, in-memory implementations |
 | `canopy_sdk.fetch` | a host | SSRF-safe `get_json` / `get_text` / `post_form` (https only, vetted + pinned addresses, no redirects, bounded) |
 | `canopy_sdk.django` | a Django host | settings (`CANOPY_HOST`), views, models + migrations, the DPoP ASGI gate, `execution.verify_execution(request)`, `execution.verify_view(request, uri=, subject=)`, `execution.verify_subject(request, rpc=)`, `site_agents.current()` / `last_error()` / `refresh()`, `canopy/site.json`, `{% canopy_panel %}` |

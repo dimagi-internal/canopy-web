@@ -32,6 +32,8 @@ The entry key and the site name differ. An access line opens an entry by **key**
 4. **Runner:** some runner must take the agent's turns, with the `sensitive_data` flag if the entry handles sensitive data.
 5. **Host:** checks `GET /api/sites/agents` (`canopy_sdk.site_agents.fetch_site_agents`); `ready` and `problems` / `problem_links` say what is missing and where to fix it.
 
+A site that calls a model itself, outside any conversation, does it through canopy too: [site-claude.md](site-claude.md).
+
 ## How a conversation gets its site
 
 A session created through a site's delegated token is stamped server-side with that site's name (`canopy_sessions.services.stamp_host_metadata` → `metadata["embed_app"]`). Nothing the page or the caller sends can set or change it. The Session Context reports it as `site` (`published_profiles.session_site`); its `page` (`page_state.resource`) is a fact about the conversation that selects nothing.

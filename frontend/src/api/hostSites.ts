@@ -64,6 +64,8 @@ export async function updateHostSite(
     host_issuer?: string
     host_mcp_resource?: string
     show_on_canopy_pages?: boolean
+    /** Canopy superusers only. */
+    may_call_claude?: boolean
     /** Where canopy POSTs the agent's replies in the site's relayed conversations; '' to stop.
      *  Changing it asks for the person's passkey (the API client handles `step_up_required`). */
     reply_webhook_url?: string

@@ -117,6 +117,11 @@ class HostSiteOut(Schema):
     #: How many contact tokens the site may mint a minute; null = the deployment's
     #: default. Only a canopy superuser sets it.
     contact_token_issuer_limit: int | None = None
+    #: The site may call Claude on canopy's subscriptions (`/api/sites/anthropic`). Only a
+    #: canopy superuser sets it; changing the site's keys clears it.
+    may_call_claude: bool = False
+    #: The caller is a canopy superuser, so may change `may_call_claude`.
+    can_set_may_call_claude: bool = False
     #: Where canopy POSTs the agent's replies in this site's contacts' conversations
     #: (reply push, for a site that relays them over its own channel); null = none.
     reply_webhook_url: str | None = None
@@ -164,6 +169,8 @@ class UpdateIn(Schema):
     #: minute, for a relay site that carries many people's conversations; 0 puts it
     #: back to the deployment's default.
     contact_token_issuer_limit: int | None = Field(None, ge=0, le=100_000)
+    #: Superusers only (403 otherwise): let this site call Claude on canopy's subscriptions.
+    may_call_claude: bool | None = None
     #: Where canopy POSTs the agent's replies to this site's contacts ("" to stop). It
     #: receives their conversations, so changing it needs a person at a browser who just
     #: confirmed with their passkey (403 `step_up_required` otherwise). It wins over a webhook
@@ -199,7 +206,7 @@ def _set_by(app: AppCredential) -> str | None:
     return (who.email or who.get_username()) if who is not None else None
 
 
-def _out(app: AppCredential) -> HostSiteOut:
+def _out(app: AppCredential, user) -> HostSiteOut:
     return HostSiteOut(
         id=app.pk,
         name=app.name,
@@ -222,6 +229,8 @@ def _out(app: AppCredential) -> HostSiteOut:
         shows_on_canopy_pages=app.show_on_canopy_pages,
         asserts_verified_email=app.asserts_verified_email,
         contact_token_issuer_limit=app.contact_token_issuer_limit,
+        may_call_claude=app.may_call_claude,
+        can_set_may_call_claude=user.is_superuser,
         reply_webhook_url=app.reply_webhook_url or None,
         reply_webhook_set_by=_set_by(app),
         reply_mode=app.reply_mode,
@@ -294,7 +303,7 @@ def _app_or_404(request: HttpRequest, slug: str, app_id: int) -> AppCredential:
 def list_host_sites(request: HttpRequest, slug: str) -> list[HostSiteOut]:
     """Every site this workspace has connected, with what each may do."""
     try:
-        return [_out(a) for a in embed_apps.apps_for(request.user, slug)]
+        return [_out(a, request.user) for a in embed_apps.apps_for(request.user, slug)]
     except embed_apps.EmbedAppError as exc:
         raise _refuse(exc)
 
@@ -325,7 +334,7 @@ def register_host_site(request: HttpRequest, slug: str, payload: ConnectIn) -> S
         raise _refuse(exc)
     audit(event=EmbedAuditLog.CONNECT, request=request, app=app, actor=request.user,
           detail=f"origins={app.frame_origins()} agents={payload.agents}")
-    return Status(201, _out(app))
+    return Status(201, _out(app, request.user))
 
 
 @host_sites_router.patch("/{slug}/host-sites/{int:app_id}", response=HostSiteOut,
@@ -347,6 +356,9 @@ def update_host_site(request: HttpRequest, slug: str, app_id: int,
     if payload.contact_token_issuer_limit is not None and not request.user.is_superuser:
         # The budget bounds the contacts a leaked signing key can create, across canopy.
         raise HttpError(403, "only a canopy superuser sets a site's contact token budget")
+    if payload.may_call_claude is not None and not request.user.is_superuser:
+        # The calls spend the usage every agent runs on.
+        raise HttpError(403, "only a canopy superuser decides which sites may call Claude")
     keys_before = (app.jwks_url, list(app.public_keys or []))
     try:
         embed_apps.update(
@@ -365,15 +377,21 @@ def update_host_site(request: HttpRequest, slug: str, app_id: int,
               ok=False, reason=exc.code)
         raise _refuse(exc)
     app.refresh_from_db()
+    new_signer = (app.jwks_url, list(app.public_keys or [])) != keys_before
     trust = payload.asserts_verified_email
-    if trust is None and app.asserts_verified_email and \
-            (app.jwks_url, list(app.public_keys or [])) != keys_before:
+    if trust is None and app.asserts_verified_email and new_signer:
         # Trust was in the KEYS that sign: new keys are a new signer, and whoever
         # holds them could claim any address. A superuser re-trusts deliberately.
         trust = False
     if trust is not None and trust != app.asserts_verified_email:
         type(app).objects.filter(pk=app.pk).update(asserts_verified_email=trust)
         app.asserts_verified_email = trust
+    claude = payload.may_call_claude
+    if claude is None and new_signer:
+        claude = False  # the same: whoever holds the new keys would spend canopy's usage
+    if claude is not None and claude != app.may_call_claude:
+        type(app).objects.filter(pk=app.pk).update(may_call_claude=claude)
+        app.may_call_claude = claude
     if payload.contact_token_issuer_limit is not None:
         budget = payload.contact_token_issuer_limit or None
         if budget != app.contact_token_issuer_limit:
@@ -387,8 +405,9 @@ def update_host_site(request: HttpRequest, slug: str, app_id: int,
                  f"default_agent={embed_apps.default_agent_slug(app)!r} "
                  f"trusted_email={app.asserts_verified_email} "
                  f"token_budget={app.contact_token_issuer_limit} "
+                 f"claude={app.may_call_claude} "
                  f"reply_push={app.reply_webhook_url or ''}:{app.reply_mode}")
-    return _out(app)
+    return _out(app, request.user)
 
 
 class ConnectionCheckOut(Schema):

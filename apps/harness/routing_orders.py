@@ -573,6 +573,14 @@ def load_workspace_orders(ws_ids) -> dict:
     return out
 
 
+def workspace_order(workspace_id: str) -> list:
+    """The runners, best first, that serve `workspace_id` by default: its own order, or the
+    nearest ancestor's when it has none (`inherited_orders`, for work that has no agent)."""
+    chain = _ancestor_chains({workspace_id})[workspace_id]
+    orders = load_workspace_orders(chain)
+    return next((orders[slug] for slug in chain if orders.get(slug)), [])
+
+
 def order_for(workspace_id, project: str, orders: dict, *, requires: frozenset,
               sessions: bool = False) -> list | None:
     """THE ordered runner list a workspace's runner order gives one piece of

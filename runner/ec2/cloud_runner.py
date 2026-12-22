@@ -16648,6 +16648,143 @@ def _prepare_in_background(slug: str, session_id: str) -> None:
     threading.Thread(target=run, daemon=True, name=f"prepare-{session_id[:8]}").start()
 
 
+# ── a host site's plain model call ──────────────────────────────────────────
+#
+# canopy-web's mirror of Anthropic's API (`apps/harness/model_calls.py`) offers each call to
+# the site's runners as a `model_call` frame. One with room takes it and has Claude Code make
+# it on a subscription login (`canopy_acp.model_call`): no turn, agent, tool or worktree.
+
+#: How many run here at once, beside turns: each is one short Claude Code process. 0 turns it off.
+SITE_CALLS_MAX = int(os.environ.get("SITE_CALLS_MAX", "") or 3)
+_SITE_CALL_ROOM = threading.Semaphore(SITE_CALLS_MAX)
+#: How often the answer so far is sent, and how often a quiet one says it is alive.
+SITE_CALL_SEND_SECONDS = 0.1
+SITE_CALL_ALIVE_SECONDS = 15.0
+
+
+def _site_call_logins(now: float | None = None) -> list[tuple[str, str, str]]:
+    """The subscription logins to try, the one turns use first. Never an API key: a site's calls
+    must not start billing per token. One known capped, dead or out of credit is left out."""
+    now = time.time() if now is None else now
+    entries = _CLAUDE_CREDS[_CLAUDE_CRED_I:] + _CLAUDE_CREDS[:_CLAUDE_CRED_I]
+    with _PROBES_LOCK:
+        probes = dict(_PROBES)
+
+    def usable(label: str) -> bool:
+        probe = probes.get(label) or {}
+        if probe.get("status") == "capped":
+            return _probe_reset(probe) <= now
+        return probe.get("status") not in ("dead", "no_credit")
+
+    return [e for e in entries if not _is_api_key(e[0]) and e[1] != "ANTHROPIC_API_KEY" and usable(e[0])]
+
+
+def _site_call_fault(error: dict) -> str | None:
+    """Whether a call failed because of the login it ran on: "capped", "dead", "no_credit", or
+    None for the request's own error. A 400 is always the request's: it can quote the site's words."""
+    text, status = error["message"], error["status"]
+    if status in (400, 404, 413):
+        return None
+    if _is_out_of_credit(text):
+        return "no_credit"
+    if _is_usage_cap(text):
+        return "capped"
+    return "dead" if status == 401 or _is_auth_required(text) else None
+
+
+class _SiteCallReport:
+    """Sends a call's events to canopy-web in numbered parts, from a thread of its own so the
+    model's stream never waits on the network."""
+
+    def __init__(self, path: str, post=None):
+        self._post = post or (lambda body: _api("POST", path, body))
+        self._events: list[dict] = []
+        self._lock = threading.Lock()
+        self._over = threading.Event()
+        self._error: dict | None = None
+        self.listening = True
+        self.sent_any = False
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="site-call-report")
+        self._thread.start()
+
+    def emit(self, event: dict) -> bool:
+        self.sent_any = True
+        with self._lock:
+            self._events.append(event)
+        return self.listening
+
+    def finish(self, error: dict | None) -> None:
+        self._error = error and {k: error[k] for k in ("status", "type", "message")}
+        self._over.set()
+        self._thread.join(60)
+
+    def _loop(self) -> None:
+        # The first part goes at once: it tells the site its call was taken.
+        seq, last = 0, float("-inf")
+        while self.listening:
+            over = self._over.wait(SITE_CALL_SEND_SECONDS)
+            with self._lock:
+                events, self._events = self._events, []
+            if not (events or over or time.monotonic() - last >= SITE_CALL_ALIVE_SECONDS):
+                continue
+            status, body = self._post({"seq": seq, "events": events, "done": over,
+                                       "error": self._error if over else None})
+            seq, last = seq + 1, time.monotonic()
+            # Not retried: canopy-web may have had it, and a part twice reads as one lost.
+            self.listening = status == 200 and bool((body or {}).get("listening"))
+            if over:
+                return
+
+
+def _serve_site_call(runner_id: str, call_id: str) -> bool:
+    """Take one offered call and answer it. False when there was nothing to take or no login."""
+    from canopy_acp import model_call  # noqa: PLC0415 — off the clone, exposed at start
+
+    logins = _site_call_logins()
+    if not logins:
+        return False
+    path = f"/runners/{runner_id}/model-calls/{call_id}"
+    status, call = _api("POST", f"{path}/take", {}, quiet=True)
+    if status != 200 or not call:
+        return False  # another runner has it
+    started = time.time()
+    report = _SiteCallReport(f"{path}/parts")
+    error: dict | None = {"status": 502, "type": "api_error", "message": "the runner failed"}
+    label = ""
+    try:
+        for entry in logins:
+            label = entry[0]
+            error = model_call.run(CLAUDE_BIN, _env_for_credential(entry), call["body"], report.emit,
+                                   betas=call.get("betas") or "")
+            fault = _site_call_fault(error) if error else None
+            if not fault or report.sent_any or not report.listening:
+                break
+            _record_outcome(label, fault, detail=error["message"][:300], reset=_cap_reset_epoch(error["message"]))
+            # Whose login and when it resets is not the site's to read.
+            error = ({"status": 429, "type": "rate_limit_error", "message": "canopy's Claude usage is at its limit"}
+                     if fault == "capped" else
+                     {"status": 503, "type": "api_error", "message": "canopy's Claude login needs attention"})
+    finally:
+        report.finish(error)
+        _log(f"site call {call_id[:8]}: {(error or {}).get('status', 200)} on {label} "
+             f"in {time.time() - started:.1f}s")
+    return True
+
+
+def _site_call_in_background(runner_id: str, call_id: str) -> None:
+    if SENSITIVE_DATA_MODE or not _CHAT_ID.match(call_id) or not _SITE_CALL_ROOM.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            _serve_site_call(runner_id, call_id)
+        except Exception as exc:  # noqa: BLE001 — one call never takes the box down
+            _log(f"warn: site call {call_id[:8]} failed: {type(exc).__name__}: {exc}")
+        finally:
+            _SITE_CALL_ROOM.release()
+    threading.Thread(target=run, daemon=True, name=f"site-call-{call_id[:8]}").start()
+
+
 def _model_env(env: dict) -> dict:
     """`env` with the turn's model (`_turn_model`) as `ANTHROPIC_MODEL`, which Claude
     Code reads before its settings — how a turn the CLI is not spawned for directly
@@ -19299,6 +19436,9 @@ def run_over_ws(runner_id: str) -> bool:
                         _nudge_updater(str(msg.get("expected_sha") or ""))
                     elif mtype == "credentials_changed":
                         _note_credentials_changed(str(msg.get("agent") or ""))
+                    elif mtype == "model_call":
+                        # A host site's plain model call, if this box has room for it.
+                        _site_call_in_background(runner_id, str(msg.get("call_id") or ""))
                     elif mtype == "prepare":
                         # A conversation on a site's page was opened: make its working copy
                         # now, on a thread of its own (git must never block this socket).

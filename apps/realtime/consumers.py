@@ -204,6 +204,11 @@ class RunnerConsumer(AsyncJsonWebsocketConsumer):
         await self._doorbell({"type": "prepare", "agent": message.get("agent") or "",
                               "session_id": message.get("session_id") or ""})
 
+    async def runner_model_call(self, message):
+        # runner.{id} group_send type="runner.model_call" (`harness.model_calls.answer`): a
+        # plain model call any runner it was offered to may take. The id only.
+        await self._doorbell({"type": "model_call", "call_id": message.get("call_id")})
+
     async def runner_cancel(self, message):
         # runner.{id} group_send type="runner.cancel" — the user asked to stop a turn
         # this runner is executing. Forwarded down the socket; the executor checks its

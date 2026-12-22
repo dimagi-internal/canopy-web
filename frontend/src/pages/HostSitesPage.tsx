@@ -191,6 +191,25 @@ export function HostSitesPage(): JSX.Element | null {
                       Trusted for visitors' email — they can choose to let agents remember them
                     </p>
                   )}
+                  {app.may_call_claude && (
+                    <p className="text-xs text-primary">May call Claude on canopy's subscriptions</p>
+                  )}
+                  {app.can_set_may_call_claude && !app.revoked && (
+                    // Canopy superusers only: it spends the usage every agent runs on.
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="mt-1"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(() =>
+                          updateHostSite(slug, app.id, { may_call_claude: !app.may_call_claude }),
+                        )
+                      }
+                    >
+                      {app.may_call_claude ? 'Stop Claude calls' : 'Allow Claude calls'}
+                    </Button>
+                  )}
                 </div>
                 {isOwner && !app.revoked && (
                   // This workspace's own registration. Another workspace using

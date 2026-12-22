@@ -386,6 +386,9 @@ class AppCredential(models.Model):
     #: busy one needs more than a widget does. Only a canopy superuser sets it: the
     #: budget is what bounds the contacts a leaked signing key can create.
     contact_token_issuer_limit = models.PositiveIntegerField(null=True, blank=True)
+    #: The site may call Claude on canopy's subscriptions (`apps/host_grants/site_claude.py`).
+    #: It spends the usage agents run on, so only a canopy superuser sets it; changing the site's keys clears it.
+    may_call_claude = models.BooleanField(default=False)
     #: Where canopy POSTs the agent's replies in this site's contacts' conversations
     #: (`apps/host_grants/reply_relay.py`): a relay site that carries those
     #: conversations over its own channel, so it never has to poll. Null = no push.
@@ -1090,3 +1093,35 @@ class AgentStoredLoginUse(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"stored-login:{self.agent_id} {self.method} {self.route} x{self.count}"
+
+
+class SiteClaudeCall(models.Model):
+    """One call a host site made to Claude through canopy (`apps/host_grants/site_claude.py`):
+    which site, which model, what it used and how it ended. Never the prompt or the answer."""
+
+    app = models.ForeignKey(AppCredential, on_delete=models.SET_NULL, null=True, blank=True,
+                            related_name="claude_calls")
+    #: The site's name as it was, so what it spent outlives its registration.
+    app_name = models.CharField(max_length=100, db_index=True)
+    #: Which of Anthropic's endpoints: `v1/messages`.
+    endpoint = models.CharField(max_length=120)
+    #: The model that answered; blank when none did.
+    model = models.CharField(max_length=120, blank=True, default="")
+    #: The HTTP status the site got.
+    status = models.PositiveSmallIntegerField()
+    #: Anthropic's error type, or `interrupted` when the site hung up.
+    error = models.CharField(max_length=60, blank=True, default="")
+    input_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
+    cache_creation_input_tokens = models.PositiveIntegerField(default=0)
+    cache_read_input_tokens = models.PositiveIntegerField(default=0)
+    ms = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "site_claude_calls"
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["app", "-created_at"])]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"{self.app_name} {self.endpoint} {self.model} {self.status}"
