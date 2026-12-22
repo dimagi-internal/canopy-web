@@ -434,10 +434,10 @@ def _norm(text: str) -> str:
 
 def _asked(text: str) -> str:
     """A human message as the ask it was: whitespace-normalised, with the runner's
-    attachment note removed, so it matches the turn prompt it was typed from."""
-    from apps.canopy_sessions.authorship import without_attachment_note
+    additions removed, so it matches the turn prompt it was typed from."""
+    from apps.canopy_sessions.authorship import as_sent
 
-    return _norm(without_attachment_note(text))
+    return _norm(as_sent(text))
 
 
 def on_transcript(session, rows) -> None:

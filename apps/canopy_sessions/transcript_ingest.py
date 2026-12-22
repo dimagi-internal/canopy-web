@@ -633,6 +633,12 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
                             if matched_author is not None:
                                 author, turn_hex = matched_author, matched.pk.hex
                                 client_id = _sent_client_id(matched.origin_ref)
+                                # The author says who sent it, so the runner's own
+                                # line saying so is not shown as their words. Kept on
+                                # an unmatched row, where nothing else names a sender.
+                                text = authorship.without_rider_note(text)
+                                if isinstance(content.get("text"), str):
+                                    content = {**content, "text": authorship.without_rider_note(content["text"])}
             # Postgres rejects NUL in text/jsonb, and the batch is ONE
             # transaction — an unscrubbed byte from a binary tool result 500s
             # every other row with it. See transcript_noise.scrub_nul.
@@ -799,7 +805,7 @@ class _MatchPool:
         ALL whitespace ignored (see `_squash`) — or None. Removes it from the
         pool."""
         self._load()
-        target = _squash(authorship.without_attachment_note(text))
+        target = _squash(authorship.as_sent(text))
         for i, turn in enumerate(self._candidates):
             if _squash(turn.prompt or "") == target:
                 return self._candidates.pop(i)

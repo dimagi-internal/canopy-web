@@ -39,6 +39,26 @@ def without_attachment_note(text: str) -> str:
     return _ATTACHMENT_NOTE.sub("", text or "")
 
 
+#: The line the cloud runner opens a message with when it delivers it INTO a running
+#: turn (`cloud_runner._rider_prompt`): that turn's caller envelope names its own
+#: asker, so the agent is told here who sent this one. It is the runner's, not the
+#: person's: a comparison with the Turn.prompt, or a chat showing the line, drops it.
+_RIDER_NOTE = re.compile(
+    r"\A\[canopy\] A message from [^\n]*, sent into this conversation while you were "
+    r"working\. Take it into account now:\s*")
+
+
+def without_rider_note(text: str) -> str:
+    """`text` without the runner's opening line on a message delivered mid-turn."""
+    return _RIDER_NOTE.sub("", text or "", count=1)
+
+
+def as_sent(text: str) -> str:
+    """A transcript's user line as the person sent it: without what a runner put
+    around it (`without_rider_note`, `without_attachment_note`)."""
+    return without_attachment_note(without_rider_note(text))
+
+
 def _unescape(name: str) -> str:
     return re.sub(r"\\(.)", r"\1", name)
 

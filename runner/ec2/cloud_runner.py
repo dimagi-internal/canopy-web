@@ -11086,7 +11086,9 @@ def midturn_version() -> int:
 
 def _rider_prompt(turn: dict) -> str:
     """What the model reads: the message, after one line naming who sent it. The
-    running turn's caller envelope is its own asker's, so the sender is said here."""
+    running turn's caller envelope is its own asker's, so the sender is said here.
+    canopy-web takes this line off again to match the transcript's row to its send
+    (`apps/canopy_sessions/authorship._RIDER_NOTE`): change the two together."""
     ini = turn.get("initiator") or {}
     person = ini.get("user") or ini.get("contact") or {}
     who = " ".join(x for x in (person.get("name") or "",

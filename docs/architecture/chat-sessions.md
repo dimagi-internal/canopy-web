@@ -49,6 +49,8 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   deliver is finished `failed` with no session, which queues it again behind the turn.
   A cloud box at its own limit (turns, memory, disk) still takes one: it asks
   `claim-riders`, which offers nothing else, since a rider starts no process.
+  The cloud runner opens a rider with a line naming its sender; `authorship.as_sent` takes
+  it off wherever a row is matched to its send, so the row replaces the waiting send.
 - **Context meter.** The window size is inferred, not reported: the transcript's model
   id never carries `[1m]`, so the bound runner's model setting
   (`SessionOut.runner_model`) decides, with a reading past 200k proving 1M
