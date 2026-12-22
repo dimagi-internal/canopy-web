@@ -117,12 +117,26 @@ def holder_candidates() -> list[dict]:
 
 def agent_devices(agent) -> dict:
     """The machines that run `agent`, as `ZkRecipientsOut` (devices only) with the endorsements
-    of their keys, so the browser verifies each against a key it trusts before sealing."""
-    devices = [r for r in zk_endorse.recipients(agent) if r["kind"] == "device"]
+    of their keys, so the browser verifies each against a key it trusts before sealing. A fleet's
+    machine also carries its `fleet`, so a person asked about its key is told a name they know
+    (`ConfirmMachineKeysPrompt`): words for them, never a reason to trust the key."""
+    fleets = {k.ecdh_jkt: f for k in zk.eligible_device_keys(agent) if (f := _fleet_words(k))}
+    devices = [{**r, **({"fleet": fleets[r["target"]]} if r["target"] in fleets else {})}
+               for r in zk_endorse.recipients(agent) if r["kind"] == "device"]
     tree_root, charters = fleet_charters_of(agent)
     return {"agent": agent.slug, "agent_id": str(agent.pk), "kv": agent.zk_kv, "recipients": devices,
             "endorsements": [e for e in zk_endorse.endorsements(agent) if e["kind"] == "device"],
             "declared": [], "stored": [], "tree_root": tree_root, "charters": charters}
+
+
+def _fleet_words(key) -> dict | None:
+    """The fleet a machine's key belongs to, and who approved its RSA key and when."""
+    fleet = key.runner.fleet
+    if fleet is None:
+        return None
+    return {"id": str(fleet.pk), "name": fleet.name, "workspace": fleet.workspace_id,
+            "rsa_approved_by": getattr(key.rsa_approved_by, "email", "") or "",
+            "rsa_approved_at": key.rsa_approved_at.isoformat() if key.rsa_approved_at else None}
 
 
 def fleet_charters_of(agent) -> tuple[str, list[dict]]:

@@ -15,7 +15,9 @@ from django.utils import timezone
 from pydantic import Field, ValidationError
 
 from apps.agents import aws_grants, aws_sealed
+from apps.agents.credentials import zk_endorse
 from apps.agents.models import Agent, AgentAwsRoleRequest
+from apps.agents.schemas.vault import ZkEndorsementIn
 from apps.common.schemas import StrictModel
 from apps.workspaces import permissions as perms
 
@@ -31,10 +33,13 @@ class Params(StrictModel):
 class SealedSession(StrictModel):
     """A sealed grant's session, made in the approver's browser and sent with their approval:
     `{"AccessKeyId", "SecretAccessKey", "SessionToken", "Expiration"}` sealed to the agent's
-    machines (`aws_sealed.session_binding`, `SESSION_NAME`, kv 0), and when its keys end."""
+    machines (`aws_sealed.session_binding`, `SESSION_NAME`, kv 0), and when its keys end. `endorsements`: the approver's
+    signatures over machine keys they confirmed while approving, stored by the same touch
+    (`zk_endorse.add_with_approval`)."""
 
     value_zk: str = Field(max_length=65536)
     expires_at: dt.datetime
+    endorsements: list[ZkEndorsementIn] = Field(default_factory=list, max_length=zk_endorse.MAX_ENDORSEMENTS)
 
 
 def duration_words(minutes: int) -> str:
@@ -151,5 +156,6 @@ class AgentAwsRole(Kind):
                 aws_sealed.store_session(row, attachment.value_zk, attachment.expires_at)
             except aws_sealed.SealedError as exc:
                 raise ExecError(str(exc)) from exc
+            zk_endorse.add_with_approval(row.agent, user=user, items=attachment.endorsements)
         return {"request": row.pk, "agent": row.agent.slug, "role": row.role,
                 "expires_at": row.expires_at.isoformat(), "sealed_session": attachment is not None}

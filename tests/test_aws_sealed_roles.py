@@ -23,14 +23,18 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents import api_aws, aws_sealed
-from apps.agents.credentials import zk, zk_seal
+from apps.agents.credentials import vault_members, zk, zk_endorse, zk_seal
 from apps.agents.models import Agent, AgentAwsRoleRequest, AwsSealedKey
+from apps.agents.schemas.vault import ZkEndorsementIn
+from apps.common import crypto_registry as reg
 from apps.harness import device_keys
-from apps.harness.models import Runner, RunnerDeviceKey
+from apps.harness.models import Runner, RunnerDeviceKey, RunnerFleet
 from apps.passkeys.models import UserVaultKeyset
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.connections_v3 import p1363
+from tests.fixtures.crypto_agility import RSA_DEVICE_JWK, I
 from tests.fixtures.passkey_confirm import approve_approval
 from tests.fixtures.vault_zk import ref
 from tests.token_helpers import pat_client
@@ -262,6 +266,61 @@ def test_a_sealed_grant_is_approved_only_together_with_its_session(w):
     row.refresh_from_db()
     assert row.status == "approved" and row.sealed_session.startswith("zks1:")
     assert aws_sealed.session_ok(row)
+
+
+def _with_rsa(w) -> str:
+    """ACE's machine gains the vectors' RSA key, approved; returns its kid."""
+    dk = w.devices[w.ace.pk][0]
+    dk.rsa_public_jwk, dk.rsa_kid = RSA_DEVICE_JWK, I["rsa_device_kid"]
+    dk.rsa_approved_at, dk.rsa_approved_by = timezone.now(), w.owner
+    dk.save()
+    return dk.rsa_kid
+
+
+def _vouch(w, kid, *, priv=None) -> dict:
+    """What the approver's browser signs for a key they confirmed: an endorsement v3."""
+    msg = zk_endorse.endorse_msg_v3(w.ace.pk, "device", kid, reg.RSA_OAEP_4096, kid, reg.ES256).encode()
+    ks = UserVaultKeyset.objects.get(user=w.owner)
+    return {"kind": "device", "target": kid, "key_jkt": kid, "by_jkt": device_keys.thumbprint(ks.public_jwk),
+            "sig": reg.b64u(p1363(priv or w.jj_priv, msg)), "v": 3, "key_alg": reg.RSA_OAEP_4096, "sig_alg": reg.ES256}
+
+
+def test_confirming_a_machines_key_is_stored_by_the_approvals_own_touch(w):
+    kid = _with_rsa(w)
+    row = _pending_sealed_grant(w)
+    r = approve_approval(w.owner, row.approval_id, attachment={**_attachment(w, row), "endorsements": [_vouch(w, kid)]})
+    assert r.status_code == 200 and r.json()["status"] == "done", r.content
+    assert [(e["target"], e["by"]) for e in zk_endorse.endorsements(w.ace)] == [(kid, str(w.owner.pk))]
+
+
+def test_an_endorsement_that_does_not_verify_is_dropped_and_the_approval_stands(w):
+    kid = _with_rsa(w)
+    row = _pending_sealed_grant(w)
+    forged = _vouch(w, kid, priv=_keypair()[0])
+    r = approve_approval(w.owner, row.approval_id, attachment={**_attachment(w, row), "endorsements": [forged]})
+    assert r.json()["status"] == "done", r.content
+    assert zk_endorse.endorsements(w.ace) == []
+
+
+def test_an_approval_vouches_for_nothing_its_approver_could_not_vouch_for_alone(w, monkeypatch):
+    """The approval's touch replaces the route's step-up, never its rule about who may vouch."""
+    kid = _with_rsa(w)
+    item = ZkEndorsementIn(**_vouch(w, kid))
+    monkeypatch.setattr(vault_members, "role_of", lambda vault, user: None)
+    assert zk_endorse.add_with_approval(w.ace, user=w.owner, items=[item]) == 0
+    monkeypatch.setattr(vault_members, "role_of", lambda vault, user: "member")
+    monkeypatch.setattr(vault_members, "person_of_device", lambda k: w.editor.pk)
+    assert zk_endorse.add_with_approval(w.ace, user=w.owner, items=[item]) == 0
+
+
+def test_a_fleets_machine_is_named_by_its_fleet(w):
+    _with_rsa(w)
+    assert "fleet" not in aws_sealed.agent_devices(w.ace)["recipients"][0]
+    dk = w.devices[w.ace.pk][0]
+    dk.runner.fleet = RunnerFleet(name="dimagi-fleet-1", workspace=w.ace.workspace)
+    fleet = aws_sealed.agent_devices(w.ace)["recipients"][0]["fleet"]
+    assert (fleet["name"], fleet["workspace"]) == ("dimagi-fleet-1", "dimagi")
+    assert fleet["rsa_approved_by"] == "jj@dimagi.com"
 
 
 def test_a_custodial_grant_takes_nothing_with_its_approval(w):

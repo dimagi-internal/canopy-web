@@ -203,6 +203,24 @@ def _row(e: AgentVaultEndorsement, keys: dict[int, UserVaultKeyset]) -> dict | N
     return out
 
 
+def add_with_approval(agent, *, user, items: list) -> int:
+    """`add`, for endorsements that came with a passkey approval about `agent` (a sealed AWS
+    grant: `approvals/kinds/agent_aws_role.py`), so confirming a machine's key costs no second
+    touch: the approval's own, made for that request, stands for the route's step-up. The same
+    rule as the route (`api_secret_requests.add_agent_zk_endorsements`): a manager of the vault
+    vouches for any current reader, a member for their own machine, anyone else for nothing.
+    Never raises for a refused one: the approval stands without it, and the person is asked again."""
+    role = vault_members.role_of(vault_members.vault_for_agent(agent), user)
+    if not items or role is None:
+        return 0
+    manager = agent.is_admin(user) and vault_members.is_admin(role)
+    try:
+        with transaction.atomic():
+            return add(agent, user=user, items=items, own_machines_only=not manager)
+    except ZkError:
+        return 0
+
+
 def add(agent, *, user, items: list, own_machines_only: bool = False) -> int:
     """Store the caller's endorsements. Each must be signed by the caller's OWN
     vault key, name a current recipient by its current key, and verify.
