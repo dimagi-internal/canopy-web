@@ -6,6 +6,7 @@ the pattern that keeps two surfaces from drifting.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 
 from django.db import transaction
 from django.db.models import F
@@ -15,6 +16,21 @@ from apps.events.models import Event
 from apps.workspaces import teams
 
 _FIELDS = ("source", "kind", "level", "key", "summary", "payload")
+_KEY_MAX = Event._meta.get_field("key").max_length
+_SUMMARY_MAX = Event._meta.get_field("summary").max_length
+
+
+def _fit_key(key: str) -> str:
+    """`key` as its column can hold it. Cut alone, two long keys with one start would coalesce into one event, so
+    the cut end is replaced by a digest of the whole key: the same key still coalesces, a different one does not."""
+    if len(key) <= _KEY_MAX:
+        return key
+    digest = hashlib.sha256(key.encode()).hexdigest()
+    return f"{key[:_KEY_MAX - len(digest) - 1]}:{digest}"
+
+
+def _fit_summary(summary: str) -> str:
+    return summary if len(summary) <= _SUMMARY_MAX else f"{summary[:_SUMMARY_MAX - 1]}…"
 
 
 def record(items: list[dict], *, workspace, first_today: list[int] | None = None) -> dict:
@@ -50,8 +66,12 @@ def record(items: list[dict], *, workspace, first_today: list[int] | None = None
                 # read. Reject it here rather than storing an orphan.
                 continue
             data["source"] = source
-            key = (data.get("key") or "").strip()
+            # PostgreSQL refuses a value longer than its column, and one refused item rolls the
+            # whole batch back: a long event is stored short, never lost.
+            key = _fit_key((data.get("key") or "").strip())
             data["key"] = key
+            if "summary" in data:
+                data["summary"] = _fit_summary(str(data["summary"]))
 
             if key:
                 if first_today is not None:

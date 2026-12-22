@@ -175,3 +175,19 @@ def test_there_is_no_mutation_route(client):
     for verb in (client.patch, client.delete, client.put):
         r = verb(f"/api/events/{ev.pk}")
         assert r.status_code in (404, 405), f"{verb.__name__} reached something"
+
+
+def test_a_long_event_is_stored_short_rather_than_lost(workspace):
+    """PostgreSQL refuses a value longer than its column (SQLite, here, does not), and one refused item rolls back
+    the batch: a dispatch whose approval scope was a sentence lost its record that way."""
+    from apps.events import services
+
+    start = "hal:turn:" + "x" * 300
+    for key in (start + "a", start + "b", start + "a"):
+        services.record([{"source": "s", "kind": "k", "key": key, "summary": "y" * 900}], workspace=workspace)
+
+    rows = Event.objects.filter(source="s")
+    assert sorted(rows.values_list("count", flat=True)) == [1, 2]
+    for row in rows:
+        assert len(row.key) <= Event._meta.get_field("key").max_length
+        assert len(row.summary) <= Event._meta.get_field("summary").max_length

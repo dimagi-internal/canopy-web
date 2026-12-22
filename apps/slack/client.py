@@ -71,6 +71,8 @@ _NO_AGENT_SESSIONS = frozenset({
     "feature_disabled", "missing_scope", "not_allowed_token_type", "invalid_arguments",
     "unknown_method", "method_not_supported_for_channel_type", "invalid_channel_type",
     "agent_not_enabled", "not_an_agent",
+    # This conversation has no thread to draw the indicator in.
+    "thread_ts_required",
 })
 
 
