@@ -7,7 +7,8 @@ only: `products.AreaWeek`, canopy's own or the product's report). Proposals wait
 whether the viewer may decide them. An area's WORK, the series a flag judges, is the first of its requests, actions
 and views it has, with how much people used it themselves and how much agents did where the product tells them apart
 (`_side`); its people and errors ride beside it, and `top_share_pct` is the share of its use from its busiest person: one power
-user, never named.
+user, never named. Its errors are the product's own problems (`products.problem_counts`), not the failed requests its
+usage report counts, and None for a week canopy did not hear all of.
 
 A flag says use changed, so it needs weeks that can be compared (`_comparable`): it and its baseline all counted, whole
 but for the week still running, and counted the same way. A week nobody reported is not a week of no use."""
@@ -16,6 +17,7 @@ from __future__ import annotations
 from django.db.models import Prefetch
 
 from apps.brain import actor as actor_mod
+from apps.products import problem_counts
 from apps.products import services as psvc
 from apps.products import usage
 from apps.products import vocabulary as pv
@@ -73,10 +75,15 @@ def judged(products: list[Product], shown: list[Week], *, now=None) -> tuple[dic
     for p in products:
         rows = [usage.report_out(m, held.get((p.slug, m)), counted=(p.slug, m) in counted, now=now) for m in mondays]
         newest = next((held[(p.slug, m)] for m in reversed(mondays) if (p.slug, m) in held), None)
-        how[p.slug] = {"all": rows, "reports": rows[skip:], "metrics": usage.metrics_out(newest)}
+        how[p.slug] = {"all": rows, "reports": rows[skip:],
+                       "metrics": [{**m, "means": problem_counts.MEANS, "version": 0} if m["metric"] == pv.ERRORS else m
+                                   for m in usage.metrics_out(newest)]}
+    failures = problem_counts.weeks({p.slug for p in products}, mondays[skip:], now=now)
     out = {}
     for key, s in got.items():
         rows = how[key[0]]["all"]
+        errors = [week.get(key[1], {}) if (week := failures.get((key[0], m))) is not None else None
+                  for m in mondays[skip:]]
         states = [r["state"] for r in rows]
         partial = [w.partial or state != usage.COMPLETE for w, state in zip(weeks, states, strict=True)]
         metric, work = _work(s, len(weeks))
@@ -88,9 +95,9 @@ def judged(products: list[Product], shown: list[Week], *, now=None) -> tuple[dic
             "unit": metric, "work": work[skip:],
             "by_people": _side(s, pv.PERSON, len(weeks))[skip:],
             "by_agents": _side(s, pv.AGENT, len(weeks))[skip:], "people": _metric(s, pv.PEOPLE, len(weeks))[skip:],
-            "errors": _metric(s, pv.ERRORS, len(weeks))[skip:],
+            "errors": [None if e is None else sum(e.values()) for e in errors],
             "top_share_pct": _metric(s, pv.TOP_SHARE_PCT, len(weeks))[skip:],
-            "error_classes": s.error_classes[-1] if s.error_classes else {},
+            "error_classes": dict(errors[-1] or {}) if errors else {},
             "sources": sorted(s.sources),
             "flags": [{"week": weeks[f.index].start.date(), "kind": f.kind, "value": f.value, "baseline": f.baseline}
                       for f in flags if f.index >= skip],

@@ -179,6 +179,7 @@ class PulseAreaUsageOut(StrictModel):
     by_people: list[int | None]
     by_agents: list[int | None]
     people: list[int | None]
+    # The errors its code had (its problems, `products.problem_counts`); null for a week canopy did not hear all of.
     errors: list[int | None]
     # The share (0-100) of the week's use from the area's busiest person: one power user, never named.
     top_share_pct: list[int | None]
