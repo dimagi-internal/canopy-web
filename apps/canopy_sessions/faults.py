@@ -38,9 +38,10 @@ import datetime as dt
 import logging
 
 from django.db import transaction
-from django.db.models import BooleanField, ExpressionWrapper, F, Q
+from django.db.models import F, Q
 from django.utils import timezone
 
+from apps.harness import initiator as who
 from apps.harness import sensitivity
 from apps.harness.models import FailureInvestigation, RunnerDrill, Turn
 
@@ -123,9 +124,9 @@ def mark_investigations(rows) -> list:
 
 def mark_failed(rows) -> list:
     """`rows` (primed as for `mark_investigations`, with `_prompt_blocked`), each given
-    `_asked_by_person` (its newest turn failed or was lost, and a person asked for it) and
-    `_resuming` (canopy is about to pick that turn up by itself) — for `feed.Facts`. One
-    query for the page, then a few per turn that failed within `RETRY_WITHIN`."""
+    `_asked_by_person` (its newest turn failed or was lost, and it was a person's
+    `persons_run`) and `_resuming` (canopy is about to pick it up by itself) — for
+    `feed.Facts`. Nothing is read when no row failed."""
     rows = list(rows)
     pk = Turn._meta.pk.to_python   # the annotation is a raw subquery value: text on SQLite
     failed: dict = {}
@@ -136,11 +137,14 @@ def mark_failed(rows) -> list:
     if not failed:
         return rows
     now = timezone.now()
-    turns = (Turn.objects.filter(pk__in=list(failed)).select_related("rides_turn", "initiator_user")
-             .annotate(_by_person=ExpressionWrapper(staleness.person_turn_q(), output_field=BooleanField())))
+    turns = list(Turn.objects.filter(pk__in=list(failed)).select_related("rides_turn__initiator_user", "initiator_user"))
+    runs = {t.pk: _run_of(t, feed.FAILED) for t in turns}
+    persons = set(Turn.objects.filter(pk__in=[r.pk for r in runs.values()]).filter(staleness.person_turn_q())
+                  .values_list("pk", flat=True))
     for turn in turns:
+        run = runs[turn.pk]
         for s in failed[turn.pk]:
-            s._asked_by_person = bool(turn._by_person)
+            s._asked_by_person = run.pk in persons or _canopys_message_in_a_persons_chat(s, run)
             s._resuming = bool(retry_plan(s, turn, feed.FAILED, now))
     return rows
 
@@ -231,6 +235,19 @@ def _run_of(turn: Turn | None, kind: str) -> Turn | None:
     return turn.rides_turn if turn is not None and kind == feed.FAILED and turn.rides_turn_id else turn
 
 
+def persons_run(session, turn: Turn) -> bool:
+    """Is a person waiting on what `turn` was doing? They asked for it, or it was canopy's own
+    message (a child finished, a child asks) in a chat they talk in."""
+    return (Turn.objects.filter(pk=turn.pk).filter(staleness.person_turn_q()).exists()
+            or _canopys_message_in_a_persons_chat(session, turn))
+
+
+def _canopys_message_in_a_persons_chat(session, turn: Turn) -> bool:
+    return (turn.initiator_kind == who.SYSTEM and turn.origin == Turn.ORIGIN_CANOPY_WEB_CHAT
+            and turn.initiator_user_id is not None
+            and staleness.driving_turns_of(session).filter(staleness.person_turn_q()).exists())
+
+
 def _resumable(session, turn: Turn) -> bool:
     """`turn` was cut off with nobody asking, in a chat a person is waiting on, and they may
     still write there. Mail and Slack answer through their own channel, and a managed child's
@@ -242,7 +259,7 @@ def _resumable(session, turn: Turn) -> bool:
 
     return (turn_status.cut_off(turn) and turn.chat_session_id == session.pk
             and turn.origin == default_origin(session) and session.ownership != ownership.MANAGED
-            and Turn.objects.filter(pk=turn.pk).filter(staleness.person_turn_q()).exists()
+            and persons_run(session, turn)
             and access.can_write(turn.initiator_user, session))
 
 

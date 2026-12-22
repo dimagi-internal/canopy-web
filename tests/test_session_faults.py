@@ -164,10 +164,22 @@ def test_a_cut_off_chat_is_resumed_once_then_is_its_persons(world):
 def test_a_message_typed_into_the_run_that_was_cut_off_is_resumed_with_it(world):
     s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Deploying now.")))
     host = _turn(world, s, Turn.FAILED, result_note=CUT_OFF_NOTE)
-    _turn(world, s, Turn.FAILED, rides_turn=host, result_note="delivered into the running turn — failed")
+    rider = _turn(world, s, Turn.FAILED, rides_turn=host, result_note="delivered into the running turn — failed")
+    # Even one canopy sent itself: whose work it is, is the run's.
+    Turn.objects.filter(pk=rider.pk).update(initiator_kind="system", initiator_via="child_idle")
     assert _row(world, s)["attention"]["why"] == feed.RESUMING_WHY
     assert faults.sweep()["retried"] == 1
     assert Turn.objects.get(status=Turn.QUEUED).origin_ref[CONTINUES] == str(host.pk)
+
+
+def test_canopys_own_message_in_a_persons_chat_is_theirs_and_resumed(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Dispatched.")))
+    _turn(world, s, Turn.DONE, ago=dt.timedelta(minutes=9))
+    t = _turn(world, s, Turn.FAILED, result_note="exit 1")
+    Turn.objects.filter(pk=t.pk).update(initiator_kind="system", initiator_via="child_idle")
+    assert _is_theirs(world, s)
+    Turn.objects.filter(pk=t.pk).update(result_note=CUT_OFF_NOTE)
+    assert _row(world, s)["attention"]["why"] == feed.RESUMING_WHY
 
 
 @pytest.mark.parametrize("case", ["stopped", "lost", "old", "managed", "mail", "no_access"])

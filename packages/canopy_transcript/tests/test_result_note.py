@@ -91,3 +91,12 @@ def test_a_runner_reason_too_long_for_half_the_note_is_cut_itself():
 def test_a_runner_mention_mid_reply_is_not_a_reason():
     note = cap("see [runner] logs\n\n[runner] x\n\nthen more " + "w " * 2000, "u")
     assert note.endswith("… [truncated — full reply: u]")
+
+
+def test_a_cut_note_keeps_why_the_turn_ended():
+    """A long run's note is the one that gets cut, and canopy-web reads this line to tell a
+    run that was cut off from any other failure."""
+    reason = "turn ended: cancelled (the adapter's own: canopy sent no cancel; claude-agent-acp 0.60.0)"
+    note = cap("Deploying now. " * 1000 + "\n\n" + reason, turn_url(BASE, {"id": TID, "workspace_slug": "connect"}))
+    assert len(note) <= MAX_CHARS and "[truncated" in note
+    assert note.rsplit("\n", 1)[-1] == reason
