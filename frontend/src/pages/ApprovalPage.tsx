@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { scopedPath } from '@/lib/scopedLinks'
 import { Button } from 'canopy-ui/ui'
 import { approveWithPasskey, decideApproval, getApproval, type ApprovalCard } from '@/api/approvals'
 import { openInBrowser, PASSKEY_IN_BROWSER, passkeysWorkHere, useWhileAway } from '@/auth/passkeyHere'
@@ -261,7 +262,7 @@ export function ApprovalPage(): JSX.Element | null {
           {card.status === 'done' && newKeyStep && (
             <p className="mt-1 text-muted-foreground" data-testid="approval-new-key-finish">
               Closed this page before it finished?{' '}
-              <Link className="underline" to={`/w/${card.workspace}/settings/topology/fleets/${newKeyStep.fleet}`}>
+              <Link className="underline" to={scopedPath(card.workspace, `/settings/topology/fleets/${newKeyStep.fleet}`)}>
                 Finish on the fleet&rsquo;s page
               </Link>
             </p>

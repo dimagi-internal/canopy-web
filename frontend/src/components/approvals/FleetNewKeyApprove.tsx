@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
 import type { ApprovalCard } from '@/api/approvals'
 import { getFleetCharter, getFleetCharterVaults } from '@/api/runnerFleets'
+import { scopedPath } from '@/lib/scopedLinks'
 import { getKeyset } from '@/api/vault'
 import type { VaultsLeft } from '@/vault/charterVaults'
 import { approveFleetNewKey } from '@/vault/fleetNewKey'
@@ -64,7 +65,7 @@ export function FleetNewKeyApprove({ card, step, comment, onCard }: {
         {left.failed.length > 0 && (
           <p className="text-destructive" data-testid="fleet-new-key-failed">
             Not updated yet: {left.failed.join(', ')}.{' '}
-            <Link className="underline" to={`/w/${card.workspace}/settings/topology/fleets/${step.fleet}`}>
+            <Link className="underline" to={scopedPath(card.workspace, `/settings/topology/fleets/${step.fleet}`)}>
               Try these again on the fleet&rsquo;s page
             </Link>
           </p>
