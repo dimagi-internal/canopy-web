@@ -1,4 +1,4 @@
-"""0008 puts what waited for a person into effect. Deleted once it has deployed. Its function runs on the live models,
+"""0009 puts what waited for a person into effect. Deleted once it has deployed. Its function runs on the live models,
 which still have every column it reads; `tests/test_migrations_apply.py` is what replays the graph."""
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def test_what_waited_takes_effect_and_is_logged():
     add("by-hand", "confirmed", provenance="person")
     add("gone", "retired")
 
-    import_module("apps.products.migrations.0008_apply_waiting_areas").apply_waiting(apps, None)
+    import_module("apps.products.migrations.0009_apply_waiting_areas").apply_waiting(apps, None)
     now = {a.key: a for a in ProductArea.objects.filter(product=product)}
     log = {c.area_key: (c.action, c.via) for c in AreaChange.objects.filter(product=product)}
 
