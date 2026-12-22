@@ -125,7 +125,8 @@ def patch_capability(request: HttpRequest, slug: str, payload: CapabilityPatch) 
     cap = BrainCapability.objects.filter(slug=slug).first()
     if cap is None:
         raise ProblemError(404, "No such learner", type_=TYPE_NOT_FOUND)
-    changes = payload.model_dump(exclude_unset=True)
+    # A null is "not sent", as on `configure_learner`: a null audience would otherwise widen it to its class's.
+    changes = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None}
     if "operators" in changes:
         changes["operators"] = _operators(changes["operators"])
         why = targets.operator_refusal(cap, changes["operators"])

@@ -340,15 +340,23 @@ def learned(agent: Agent, out: BrainOutput, *, taken: bool = True,
     root = out
     while root.merged_into_id:
         root = BrainOutput.objects.get(pk=root.merged_into_id)
-    origin = f"learned:{agent.slug}:{root.pk}"
-    have = bool(store.signatures([origin]).get(origin))
-    if have == taken:
+    # What it learned before a merge rests on the output merged away: look for it under every one folded into the root.
+    ids, folded = [root.pk], [root.pk]
+    while folded:
+        folded = list(BrainOutput.objects.filter(merged_into_id__in=folded).exclude(pk__in=ids)
+                      .values_list("pk", flat=True))
+        ids += folded
+    origins = [f"learned:{agent.slug}:{pk}" for pk in ids]
+    signed = store.signatures(origins)
+    have = [o for o in origins if signed.get(o)]
+    if bool(have) == taken:
         return root, False
     now = timezone.now()
     desired = [Desired(Ref(v.AGENT, agent.slug, name=agent.slug), "learned", object=output_ref(root.pk, root.kind),
                        valid_from=now, evidence=(Evidence(KnowledgeEvidence.OUTPUT, root.pk),),
                        basis=KnowledgeAssertion.DECLARED)] if taken else []
-    store.reconcile(root.workspace_id, v.agent_namespace(agent.slug), origin, desired, now=now)
+    for origin in have or origins[:1]:
+        store.reconcile(root.workspace_id, v.agent_namespace(agent.slug), origin, desired, now=now)
     return root, True
 
 

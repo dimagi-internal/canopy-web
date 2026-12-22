@@ -2,8 +2,11 @@
 // rebuild; never signed for a key other than the one on the page; and the keepers' record
 // (signed, v2) carried to a new vault key with me in it.
 import { describe, expect, it, vi } from 'vitest'
+import zkRaw from '../../../docs/vault/zk-v3/zk_v3_vectors.json?raw'
 import type { ZkStateOut } from '@/api/vault'
 import { carryRecord } from './agentKeyOps'
+import { charterRsaMsg, signCharterRsa } from './charterRsa'
+import { kid, type RsaJwk } from './registry'
 import { type RecordBody, type SignedRecord, myCharters, recordMsg, verifyRecord, writeRecord } from './record'
 import { charterMsg, decryptValue, generateKeyPair, jkt, randomBytes, signCharter, verifySignature } from './zk'
 
@@ -24,6 +27,20 @@ describe('signCharter', () => {
     const f = { tree_root: 'dimagi', fleet_id: 'f1', ecdh_jkt: 'not-it', aws_account: '', role_arn: '', owner: '',
                 issued_at: 'x' }
     await expect(signCharter(me.scalar, me.publicJwk, f, (await generateKeyPair()).publicJwk)).rejects.toThrow()
+  })
+})
+
+const RSA = (({ kty, n, e }) => ({ kty, n, e }))(JSON.parse(zkRaw).inputs.rsa_device_private_jwk) as RsaJwk
+
+describe('signCharterRsa', () => {
+  it('signs the statement canopy-web and the CLI build, and only for the key it is named', async () => {
+    const c = { tree_root: 'dimagi', fleet_id: 'f1', ecdh_jkt: 'EC', sig: 'S1' }
+    // The same literal is pinned in tests/test_fleet_charters.py and in canopy's CLI tests.
+    expect(charterRsaMsg(c, 'RK')).toBe('canopy-vault/v3/charter|dimagi|f1|EC|rsa-oaep-4096|RK|es256|S1')
+    const me = await generateKeyPair()
+    const { sig } = await signCharterRsa(me.scalar, me.publicJwk, c, await kid(RSA), RSA)
+    expect(await verifySignature(me.publicJwk, sig, charterRsaMsg(c, await kid(RSA)))).toBe(true)
+    await expect(signCharterRsa(me.scalar, me.publicJwk, c, 'another', RSA)).rejects.toThrow()
   })
 })
 
@@ -91,5 +108,18 @@ describe('the signed record', () => {
     const mine = { ...f, ecdh_jkt: await jkt(me.publicJwk), scope: 'tree', by: '9', by_email: '', by_jkt, sig }
     const got = await myCharters(me, [mine, { ...mine, role_arn: 'swapped' }, { ...mine, by: '7' }])
     expect(got.map((c) => c.sig)).toEqual([sig])
+  })
+
+  it('keeps the RSA key my approval names only when my key signed for it on this very approval', async () => {
+    const me = await unlocked('9')
+    const ecdh_jkt = await jkt(me.publicJwk)
+    const f = { tree_root: 't', fleet_id: 'f', ecdh_jkt, aws_account: '1', role_arn: 'r', owner: 'o', issued_at: 'i' }
+    const { by_jkt, sig } = await signCharter(me.scalar, me.publicJwk, f, me.publicJwk)
+    const rsaKid = await kid(RSA)
+    const rsa = await signCharterRsa(me.scalar, me.publicJwk, { ...f, sig }, rsaKid, RSA)
+    const mine = { ...f, scope: 'tree', by: '9', by_email: '', by_jkt, sig, rsa_kid: rsaKid, rsa_sig: rsa.sig }
+    const rows = [mine, { ...mine, rsa_kid: 'swapped' }, { ...mine, rsa_kid: '', rsa_sig: '' }]
+    expect((await myCharters(me, rows)).map((c) => [c.sig, c.rsa_kid, c.rsa_sig]))
+      .toEqual([[sig, rsaKid, rsa.sig], [sig, undefined, undefined], [sig, undefined, undefined]])
   })
 })

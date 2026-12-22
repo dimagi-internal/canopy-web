@@ -124,8 +124,10 @@ Cloud runners and fleets keep their RSA key in KMS: `runner/ec2/ecdh-kms.cfn.yam
 `ENCRYPT_DECRYPT` key beside each ECDH key, decryptable only by the runner's instance role, retained. A runner
 behind the root-only broker reaches its own through the broker's `rsa_public_key` / `decrypt` ops
 (`runner/ec2/kms_broker.py`). A fleet records its own and each tree's RSA key (`apps/harness/fleet_rsa.py`)
-and gives it to every member's device key. A fleet charter signs the ECDH key only, so a keeper wraps RSA to
-a chartered member only when a trusted person endorsed its RSA key. Operator steps:
+and gives it to every member's device key. That approval is canopy-web's word; a keeper wraps
+RSA to a chartered member, and an approver's browser seals RSA to one unasked, only on a person's signature: the
+fleet charter's second one, which names the RSA key (`fleet_charters.sign_rsa`, bound to the charter's own
+signature so the charter itself never changes), or an endorsement v3 of that key for the agent. Operator steps:
 [`docs/runbooks/runner-rsa-keys.md`](../runbooks/runner-rsa-keys.md).
 
 ## Writers

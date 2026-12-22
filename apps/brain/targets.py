@@ -303,6 +303,7 @@ def announce(schedule: AgentSchedule, slot, *, manual: bool = False) -> tuple[Br
 def run_now(target: BrainTarget, *, by) -> BrainRun | None:
     """Run now from the brain page: the target's schedule's own Run now, as its creator's standing request with `by`
     recorded as who pressed it. Raises `TargetRefusedError` with why when no run starts."""
+    runs.abandon_stale()                  # a hung run past its timeout no longer holds the target, as at a fire
     why = why_not(target, accountable=target.schedule.created_by)
     if why:
         raise TargetRefusedError(why)

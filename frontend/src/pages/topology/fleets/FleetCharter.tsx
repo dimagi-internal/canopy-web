@@ -6,16 +6,18 @@ import {
   getFleetCharter,
   getFleetCharterVaults,
   signFleetCharter,
+  signFleetCharterRsa,
   type FleetCharterVaultOut,
   withdrawFleetCharter,
   type FleetCharterOfferOut,
 } from '@/api/runnerFleets'
 import { usePolled } from '@/hooks/usePolled'
 import { changeAgentRecord, withMyCharters } from '@/vault/agentKeyOps'
-import { unlockVaultKey } from '@/vault/operations'
-import { addCharter, type RecordBody, type RecordCharter } from '@/vault/record'
+import type { RecordBody, RecordCharter } from '@/vault/record'
 import { changeWorkspaceRecord } from '@/vault/workspaceVault'
-import { useUnlockPrompt } from '@/vault/UnlockPrompt'
+import { useVaultUnlock } from '@/vault/useVaultUnlock'
+import { signCharterRsa } from '@/vault/charterRsa'
+import type { RsaJwk } from '@/vault/registry'
 import { signCharter } from '@/vault/zk'
 import type { Unlocked } from '@/vault/userKey'
 
@@ -58,13 +60,13 @@ export async function writeIntoVaults(
 
 /** One approval of the fleet for an organisation's vaults (`apps/harness/fleet_charters.py`).
  *  The primary path is `canopy fleet approve <fleet>` on the person's laptop: it reads the
- *  fleet key from KMS with their own AWS sign-in and opens this page with that key's
- *  thumbprint (`?kms=`, `&tree=`), and Approve signs only for that key. Comparing the
- *  fingerprint by eye is the optional manual check. The person signs with their own vault
+ *  fleet's keys from KMS with their own AWS sign-in and opens this page with their
+ *  thumbprints (`?kms=`, `&kmsrsa=`, `&tree=`), and Approve signs only for those keys. Comparing
+ *  the fingerprints by eye is the optional manual check. The person signs with their own vault
  *  key; keepers then give the fleet every vault whose record holds the approval. */
 export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | null {
   const { data, error, refresh } = usePolled(() => getFleetCharter(fleetId), { ms: POLL_MS, deps: [fleetId] })
-  const unlocker = useUnlockPrompt()
+  const { unlock, element } = useVaultUnlock()
   const [matched, setMatched] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -81,39 +83,66 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
   const [params] = useSearchParams()
   // The fleet key `canopy fleet approve` read from KMS, for the tree it names ("own": the fleet's own).
   const kms = params.get('kms') ?? ''
+  const kmsRsa = params.get('kmsrsa') ?? ''
   const kmsTree = params.get('tree') ?? 'own'
 
   if (!data && !error) return null
   const keyOf = (o: FleetCharterOfferOut) => o.tree ?? 'own'
   const fromKms = (o: FleetCharterOfferOut) => (kms && kmsTree === keyOf(o) ? kms : '')
+  const rsaFromKms = (o: FleetCharterOfferOut) => (kmsRsa && kmsTree === keyOf(o) ? kmsRsa : '')
+  /** The fleet has an RSA key my approval (if any) does not cover. */
+  const needsRsa = (o: FleetCharterOfferOut) => !!o.rsa_kid && o.mine?.rsa_kid !== o.rsa_kid
+  /** Every key KMS was read for is the key canopy-web names. */
+  const matchesKms = (o: FleetCharterOfferOut) =>
+    (!fromKms(o) || fromKms(o) === o.ecdh_jkt) && (!rsaFromKms(o) || rsaFromKms(o) === o.rsa_kid)
+  /** A key I am about to sign for that KMS was not read for: I compare its fingerprint myself. */
+  const byEye = (o: FleetCharterOfferOut) => (!o.mine && !fromKms(o)) || (needsRsa(o) && !rsaFromKms(o))
 
+  // One approval, one passkey touch: my signature over the fleet's original key (unless I approved it
+  // before the fleet had an RSA key: that one stays as it is), and one over its RSA key, bound to it.
   const approve = async (o: FleetCharterOfferOut) => {
     setBusy(keyOf(o))
     setFailed(null)
     setNote(null)
     try {
-      const me = await unlockVaultKey(unlocker.prompt)
+      const me = await unlock()
       if (!me.scalar) throw new Error('Unlock your vault key again to approve the fleet.')
-      // Sign what the page shows NOW (a fresh issued_at), after checking the key it names.
-      const [fresh] = (await getFleetCharter(fleetId)).filter((x) => keyOf(x) === keyOf(o))
-      if (!fresh || fresh.ecdh_jkt !== o.ecdh_jkt) throw new Error('The fleet key changed while you were comparing it. Compare it again.')
-      if (fromKms(o) && fresh.ecdh_jkt !== fromKms(o)) throw new Error('This is not the fleet key KMS holds. Nothing was approved.')
-      const { by_jkt, sig } = await signCharter(me.scalar, me.publicJwk, fresh, fresh.ecdh_public_jwk as { x?: string; y?: string })
-      await signFleetCharter(fleetId, { tree: o.tree ?? null, issued_at: fresh.issued_at, by_jkt, sig })
+      // Sign what the page shows NOW (a fresh issued_at), after checking the keys it names.
+      const now = async () => (await getFleetCharter(fleetId)).find((x) => keyOf(x) === keyOf(o))
+      let fresh = await now()
+      if (!fresh || fresh.ecdh_jkt !== o.ecdh_jkt || fresh.rsa_kid !== o.rsa_kid) {
+        throw new Error('The fleet\u2019s keys changed while you were comparing them. Compare them again.')
+      }
+      if (!matchesKms(fresh)) throw new Error('This is not the fleet key KMS holds. Nothing was approved.')
+      if (!fresh.mine) {
+        const { by_jkt, sig } = await signCharter(me.scalar, me.publicJwk, fresh, fresh.ecdh_public_jwk as { x?: string; y?: string })
+        await signFleetCharter(fleetId, { tree: o.tree ?? null, issued_at: fresh.issued_at, by_jkt, sig })
+        fresh = { ...fresh, mine: { ...((await now())?.mine as NonNullable<FleetCharterOfferOut['mine']>), by_jkt, sig } }
+      }
+      const mine = fresh.mine as NonNullable<FleetCharterOfferOut['mine']>
+      let rsaSig = ''
+      if (needsRsa(fresh)) {
+        const signed = await signCharterRsa(me.scalar, me.publicJwk, { ...fresh, sig: mine.sig ?? '' }, fresh.rsa_kid ?? '',
+          fresh.rsa_public_jwk as unknown as RsaJwk)
+        rsaSig = signed.sig
+        await signFleetCharterRsa(fleetId, { tree: o.tree ?? null, rsa_kid: fresh.rsa_kid ?? '', ...signed })
+      }
       // A keeper counts the approval for a vault only inside that vault's own signed record:
       // write it into every vault of the organisation I can open.
-      const charter: RecordCharter = {
-        tree_root: fresh.tree_root, fleet_id: fresh.fleet_id, ecdh_jkt: fresh.ecdh_jkt, aws_account: fresh.aws_account,
-        role_arn: fresh.role_arn, owner: fresh.owner, issued_at: fresh.issued_at, scope: 'tree', by: me.userId,
-        by_email: '', by_jkt, by_public_jwk: { kty: 'EC', crv: 'P-256', x: me.publicJwk.x, y: me.publicJwk.y }, sig,
-      }
-      await writeEverywhere(o, me, () => addCharter(charter), fresh.tree_root)
+      await writeEverywhere(o, me, writeMine(me, (c) => c.sig === mine.sig && (!rsaSig || c.rsa_sig === rsaSig)), o.tree_root)
       await refresh()
     } catch (e) {
       setFailed(e instanceof Error ? e.message : 'Could not approve the fleet')
     } finally {
       setBusy(null)
     }
+  }
+
+  // My approvals as canopy-web hands them back, each checked against my key. `has`: the one this
+  // write is for. A vault it did not reach is listed as not written, never counted as done.
+  const writeMine = (me: Unlocked, has: (c: RecordCharter) => boolean) => (v: FleetCharterVaultOut) => async (body: RecordBody) => {
+    await withMyCharters(me, v.kind === 'agent' ? { agent: v.slug } : { vault: v.vault_id })(body)
+    if (!body.charters.some(has)) throw new Error('the approval did not come back from canopy-web')
   }
 
   const writeEverywhere = async (o: FleetCharterOfferOut, me: Unlocked,
@@ -148,10 +177,9 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
     setFailed(null)
     setNote(null)
     try {
-      const me = await unlockVaultKey(unlocker.prompt)
+      const me = await unlock()
       if (!me.scalar) throw new Error('Unlock your vault key again to write the approval.')
-      await writeEverywhere(o, me, (v) => withMyCharters(me, v.kind === 'agent' ? { agent: v.slug } : { vault: v.vault_id }),
-        o.tree_root)
+      await writeEverywhere(o, me, writeMine(me, (c) => c.sig === o.mine?.sig), o.tree_root)
       await refresh()
     } catch (e) {
       setFailed(e instanceof Error ? e.message : 'Could not write the approval')
@@ -178,10 +206,10 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
       <h3 className="text-[15px] font-semibold text-foreground">Approved for your organisation&rsquo;s vaults</h3>
       <p className="mb-2 mt-0.5 text-[12px] text-muted-foreground">
         Approving writes the approval into every vault of the organisation you hold a copy of; keepers then give
-        those vaults to the fleet with nobody asked again. Withdrawing it gives each of them a fresh key without
-        the fleet. To approve, run <code>canopy fleet approve {'<fleet>'}</code> on your laptop: it reads the fleet
-        key from KMS with your own AWS sign-in and brings you back here to approve exactly that key. Comparing the
-        fingerprint below with the one <code>fleet.sh up</code> printed is an optional manual check.
+        those vaults to the fleet, and nobody is asked about the fleet&rsquo;s keys again. Withdrawing it gives each of them a fresh key without
+        the fleet. To approve, run <code>canopy fleet approve {'<fleet>'}</code> on your laptop: it reads the
+        fleet&rsquo;s keys from KMS with your own AWS sign-in and brings you back here to approve exactly those keys.
+        Comparing the fingerprints below with the ones <code>fleet.sh up</code> printed is an optional manual check.
       </p>
       {!data && error && <p className="text-[13px] text-destructive">{error.message}</p>}
       {data?.map((o) => (
@@ -194,29 +222,43 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
           </div>
           <div className="mt-2 text-[12px] text-muted-foreground">Fleet key fingerprint (P-256, the original key)</div>
           <div className="font-mono text-[14px] tracking-wide" data-testid="fleet-charter-fingerprint">{o.fingerprint}</div>
+          {o.rsa_kid && (
+            <>
+              <div className="mt-2 text-[12px] text-muted-foreground">Fleet key fingerprint (RSA-4096, the new key)</div>
+              <div className="font-mono text-[14px] tracking-wide" data-testid="fleet-charter-rsa-fingerprint">{o.rsa_fingerprint}</div>
+            </>
+          )}
           <div className="mt-1 text-[12px] text-muted-foreground">
             AWS account {o.aws_account || 'unknown'} · role {o.role_arn} · owner {o.owner}
           </div>
-          {fromKms(o) && (fromKms(o) === o.ecdh_jkt
+          {(fromKms(o) || rsaFromKms(o)) && (matchesKms(o)
             ? <p className="mt-2 text-[12px] text-foreground" data-testid="fleet-charter-kms-match">
-                Your laptop read this fleet&rsquo;s key from KMS with your AWS sign-in: it is this key.
+                Your laptop read this fleet&rsquo;s {rsaFromKms(o) ? 'keys' : 'key'} from KMS with your AWS
+                sign-in: {rsaFromKms(o) ? 'they are these keys' : 'it is this key'}.
               </p>
             : <p className="mt-2 text-[12px] text-destructive" data-testid="fleet-charter-kms-mismatch">
-                The key shown here is not the one your laptop read from KMS. Do not approve it.
+                A key shown here is not the one your laptop read from KMS. Do not approve it.
               </p>)}
-          {o.can_sign && !o.mine && !(fromKms(o) && fromKms(o) !== o.ecdh_jkt) && (
+          {o.can_sign && o.mine && needsRsa(o) && (
+            <p className="mt-2 text-[12px] text-foreground" data-testid="fleet-charter-rsa-needed">
+              Your approval covers the original key only. Approve the fleet&rsquo;s new key too, once for every
+              agent of {o.tree_root}; until then each agent&rsquo;s approver is asked about it.
+            </p>
+          )}
+          {o.can_sign && (!o.mine || needsRsa(o)) && matchesKms(o) && (
             <div className="mt-2 flex flex-wrap items-center gap-3">
-              {!fromKms(o) && (
+              {byEye(o) && (
                 <label className="flex items-center gap-2 text-[12px]">
                   <input type="checkbox" checked={!!matched[keyOf(o)]}
                          onChange={(e) => setMatched({ ...matched, [keyOf(o)]: e.target.checked })}
                          data-testid="fleet-charter-match" />
-                  I compared the fingerprint with what <code>fleet.sh up</code> printed
+                  <span>I compared {o.mine ? 'the new key\u2019s fingerprint' : o.rsa_kid ? 'both fingerprints' : 'the fingerprint'} with
+                    what <code>fleet.sh up</code> printed</span>
                 </label>
               )}
-              <Button size="sm" disabled={!(fromKms(o) || matched[keyOf(o)]) || busy !== null} onClick={() => void approve(o)}
+              <Button size="sm" disabled={(byEye(o) && !matched[keyOf(o)]) || busy !== null} onClick={() => void approve(o)}
                       data-testid="fleet-charter-approve">
-                {busy === keyOf(o) ? 'Approving…' : `Approve for ${o.tree_root}`}
+                {busy === keyOf(o) ? 'Approving…' : o.mine ? `Approve the new key for ${o.tree_root}` : `Approve for ${o.tree_root}`}
               </Button>
             </div>
           )}
@@ -239,7 +281,7 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
           )}
         </div>
       ))}
-      {unlocker.element}
+      {element}
       {note && <p className="mt-1 text-[12px] text-muted-foreground" data-testid="fleet-charter-note">{note}</p>}
       {remaining.length > 0 && (
         <ul className="mt-1 list-disc pl-5 text-[12px] text-muted-foreground" data-testid="fleet-charter-remaining">

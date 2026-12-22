@@ -2,18 +2,25 @@
 // Approving a fleet for an organisation: `canopy fleet approve` hands the page the key it read
 // from KMS (`?kms=`), and the page approves only that key, with no fingerprint to compare.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, screen } from '@testing-library/react'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type { RsaJwk } from '@/vault/registry'
 
-const api = { getFleetCharter: vi.fn(), getFleetCharterVaults: vi.fn(), signFleetCharter: vi.fn(), withdrawFleetCharter: vi.fn() }
+const api = { getFleetCharter: vi.fn(), getFleetCharterVaults: vi.fn(), signFleetCharter: vi.fn(),
+              signFleetCharterRsa: vi.fn(), withdrawFleetCharter: vi.fn() }
 vi.mock('@/api/runnerFleets', () => api)
 vi.mock('@/vault/operations', () => ({ unlockVaultKey: vi.fn() }))
+const unlock = vi.fn()
+vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: () => unlock(), element: null }) }))
 const ops = { changeAgentRecord: vi.fn(), withMyCharters: vi.fn() }
 const ws = { changeWorkspaceRecord: vi.fn() }
 vi.mock('@/vault/agentKeyOps', () => ops)
 vi.mock('@/vault/workspaceVault', () => ws)
 
 const { FleetCharter, writeIntoVaults } = await import('./FleetCharter')
+const { charterRsaMsg } = await import('@/vault/charterRsa')
+const { kid } = await import('@/vault/registry')
+const { generateKeyPair, jkt, verifySignature } = await import('@/vault/zk')
 
 const offer = {
   tree: null, fleet_name: 'dimagi', tree_root: 'dimagi', fleet_id: 'f1', ecdh_jkt: 'kms-key', ecdh_public_jwk: {},
@@ -57,6 +64,85 @@ describe('FleetCharter', () => {
   })
 })
 
+describe('FleetCharter and the fleet’s RSA key', () => {
+  const RSA = { kty: 'RSA', n: 'r'.repeat(683), e: 'AQAB' }  // only named and signed for here, never used
+  const record = (over = {}) => ({ sig: 'v1', rsa_kid: '', rsa_sig: '', ...over })
+
+  /** A canopy-web that keeps what it is sent, and vaults that take whatever it hands back. */
+  async function web(mine: object | null) {
+    const me = await generateKeyPair()
+    const box = await generateKeyPair()
+    const rsa_kid = await kid(RSA as RsaJwk)
+    const o = { ...offer, ecdh_jkt: await jkt(box.publicJwk), ecdh_public_jwk: box.publicJwk, rsa_kid,
+                rsa_public_jwk: RSA, rsa_fingerprint: 'RSAF', mine: mine as { sig: string; rsa_kid: string; rsa_sig: string } | null }
+    api.getFleetCharter.mockImplementation(async () => [{ ...o, charters: o.mine ? [{ by_email: 'me@x' }] : [] }])
+    api.signFleetCharter.mockReset().mockImplementation(async (_: string, b: { sig: string }) => { o.mine = record({ sig: b.sig }) })
+    api.signFleetCharterRsa.mockReset().mockImplementation(async (_: string, b: { rsa_kid: string; sig: string }) => {
+      o.mine = record({ ...o.mine, rsa_kid: b.rsa_kid, rsa_sig: b.sig })
+    })
+    api.getFleetCharterVaults.mockResolvedValue([
+      { kind: 'agent', slug: 'hal', vault_id: '', name: 'hal', role: 'owner', held: true, workspace: '' }])
+    const written: object[] = []
+    ops.withMyCharters.mockReset().mockImplementation(() => async (body: { charters: object[] }) => { body.charters.push({ ...o.mine }) })
+    ops.changeAgentRecord.mockReset().mockImplementation(async (_: string, __: unknown, change: (b: object) => Promise<void>) => {
+      const body = { charters: [] as object[] }
+      try { await change(body) } catch { return false }
+      written.push(...body.charters)
+      return true
+    })
+    unlock.mockReset().mockResolvedValue({ scalar: me.scalar, userId: '1', publicJwk: me.publicJwk })
+    return { me, o, rsa_kid, written }
+  }
+  const page = (q = '') => renderWithRouter(<FleetCharter fleetId="f1" />, { at: `/x${q}` })
+
+  it('adds the new key to an approval I already gave, with one unlock and no new first signature', async () => {
+    const w = await web(record())
+    page(`?kms=${w.o.ecdh_jkt}&kmsrsa=${w.rsa_kid}&tree=own`)
+    expect(await screen.findByTestId('fleet-charter-rsa-needed')).toBeTruthy()
+    expect(screen.queryByTestId('fleet-charter-match')).toBeNull()
+    screen.getByTestId('fleet-charter-approve').click()
+    await waitFor(() => expect(screen.queryByTestId('fleet-charter-rsa-needed')).toBeNull())
+    expect(unlock).toHaveBeenCalledTimes(1)
+    expect(api.signFleetCharter).not.toHaveBeenCalled()
+    const [, sent] = api.signFleetCharterRsa.mock.calls[0]
+    const msg = charterRsaMsg({ ...w.o, sig: 'v1' }, w.rsa_kid)
+    expect(await verifySignature(w.me.publicJwk, sent.sig, msg)).toBe(true)
+    expect(w.written).toEqual([{ sig: 'v1', rsa_kid: w.rsa_kid, rsa_sig: sent.sig }])
+    expect(screen.getByTestId('fleet-charter-note').textContent).toMatch(/Approved for 1 of 1 vaults/)
+  })
+
+  it('approves both keys of a fleet nobody approved yet in the same unlock', async () => {
+    const w = await web(null)
+    page()
+    ;(await screen.findByTestId('fleet-charter-match')).click()
+    screen.getByTestId('fleet-charter-approve').click()
+    await waitFor(() => expect(w.written.length).toBe(1))
+    expect(unlock).toHaveBeenCalledTimes(1)
+    const first = api.signFleetCharter.mock.calls[0][1].sig
+    const second = api.signFleetCharterRsa.mock.calls[0][1].sig
+    expect(await verifySignature(w.me.publicJwk, second, charterRsaMsg({ ...w.o, sig: first }, w.rsa_kid))).toBe(true)
+  })
+
+  it('offers no Approve for an RSA key KMS does not hold, and asks for a comparison it was not given', async () => {
+    const w = await web(record())
+    page(`?kms=${w.o.ecdh_jkt}&kmsrsa=another&tree=own`)
+    expect(await screen.findByTestId('fleet-charter-kms-mismatch')).toBeTruthy()
+    expect(screen.queryByTestId('fleet-charter-approve')).toBeNull()
+    cleanup()
+    page(`?kms=${w.o.ecdh_jkt}&tree=own`)  // a canopy CLI from before RSA keys
+    expect(await screen.findByTestId('fleet-charter-match')).toBeTruthy()
+    expect((screen.getByTestId('fleet-charter-approve') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('counts a vault as not written when the approval does not come back', async () => {
+    await web(record())
+    ops.withMyCharters.mockImplementation(() => async () => {})
+    page()
+    ;(await screen.findByTestId('fleet-charter-finish')).click()
+    expect((await screen.findByTestId('fleet-charter-failed')).textContent).toBe('hal')
+  })
+})
+
 describe('writeIntoVaults', () => {
   const vault = (i: number, extra = {}) => ({ kind: i % 2 ? 'agent' : 'workspace', slug: `a${i}`, vault_id: `v${i}`,
                                                name: `vault ${i}`, role: 'owner', held: true, workspace: '', ...extra })
@@ -70,7 +156,7 @@ describe('writeIntoVaults', () => {
       running--
       return id !== 'v4'
     }
-    ops.changeAgentRecord.mockImplementation((slug: string) => write(`v${slug.slice(1)}`))
+    ops.changeAgentRecord.mockReset().mockImplementation((slug: string) => write(`v${slug.slice(1)}`))
     ws.changeWorkspaceRecord.mockImplementation((id: string) => write(id))
     const vaults = [...Array.from({ length: 10 }, (_, i) => vault(i)), vault(10, { held: false })]
     const seen: number[] = []
@@ -94,8 +180,7 @@ describe('writeIntoVaults', () => {
 
 describe('FleetCharter writing into every vault', () => {
   it('shows a vault the approval could not be written into as a failure, not a silent skip', async () => {
-    const { unlockVaultKey } = await import('@/vault/operations')
-    ;(unlockVaultKey as ReturnType<typeof vi.fn>).mockResolvedValue({ scalar: new Uint8Array(1), userId: '1', publicJwk: {} })
+    unlock.mockResolvedValue({ scalar: new Uint8Array(1), userId: '1', publicJwk: {} })
     api.getFleetCharter.mockResolvedValue([{ ...offer, tree: 't2', tree_root: 'marshellis', mine: { id: 'c' },
                                              charters: [{ by_email: 'me@x' }] }])
     api.getFleetCharterVaults.mockResolvedValue([
@@ -113,8 +198,7 @@ describe('FleetCharter writing into every vault', () => {
   })
 
   it('says so when the vaults could not be listed, instead of approving none', async () => {
-    const { unlockVaultKey } = await import('@/vault/operations')
-    ;(unlockVaultKey as ReturnType<typeof vi.fn>).mockResolvedValue({ scalar: new Uint8Array(1), userId: '1', publicJwk: {} })
+    unlock.mockResolvedValue({ scalar: new Uint8Array(1), userId: '1', publicJwk: {} })
     api.getFleetCharter.mockResolvedValue([{ ...offer, mine: { id: 'c' }, charters: [{ by_email: 'me@x' }] }])
     api.getFleetCharterVaults.mockRejectedValue(new Error('fleet not found'))
     renderWithRouter(<FleetCharter fleetId="f1" />, { at: '/x' })

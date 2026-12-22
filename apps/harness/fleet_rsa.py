@@ -20,10 +20,10 @@ Approval follows the ECDH key's:
 * A holder without an RSA key (every fleet whose stack predates RSA keys) behaves exactly
   as before: its members' keys carry no RSA key, and nothing here changes them.
 
-What a charter signs is unchanged (`fleet_charters.msg`, the ECDH key only): a keeper wraps
-RSA to a chartered fleet's member only when a trusted person endorsed that RSA key (the
-canopy CLI's rule), so a charter that also names the RSA key needs the CLI to verify it
-first.
+Approving it here lets the fleet's machines register it; it is canopy-web's word. What a
+keeper and a browser believe is a person's signature: a keeper wraps RSA to a chartered
+fleet's member only when the charter's second signature names that RSA key
+(`fleet_charters.sign_rsa`), or a trusted person endorsed the key for that agent.
 """
 from __future__ import annotations
 

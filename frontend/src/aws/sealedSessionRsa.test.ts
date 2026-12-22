@@ -10,6 +10,7 @@ import { bindRsaKey, rsaKeyFromPkcs8 } from '@/vault/keysetV3'
 import { endorseMsgV3, openSealedValue } from '@/vault/registry'
 import type { Unlocked } from '@/vault/userKey'
 import { sealTo } from '@/vault/writers'
+import { charterRsaMsg } from '@/vault/charterRsa'
 import { charterMsg, endorse, generateKeyPair, jkt, openSealedValue as openZks1, sealValue, signCharter, signWithScalar, unb64u } from '@/vault/zk'
 import { approveSealedGrant, holderTarget, machinesToSealTo, makeSealedSession, vouchForMachineKeys, type ApproveDeps } from './sealedSession'
 
@@ -150,7 +151,13 @@ describe('a trusted machine whose RSA key nobody has vouched for', () => {
     }
     const decide = (confirmed = new Set<string>()) =>
       machinesToSealTo(machines as unknown as ZkRecipientsOut, { userId: '7', publicJwk: me.publicJwk }, new Set(), confirmed)
-    return { me, unlocked, rsa, target, by, machines, decide }
+    /** A fresh charter of the approver's that also names `rsaKid`. */
+    const chartered = async (rsaKid: string) => {
+      const c = await signCharter(me.scalar, me.publicJwk, fields, box.publicJwk)
+      const rsa_sig = await signWithScalar(me.scalar, me.publicJwk, charterRsaMsg({ ...fields, sig: c.sig }, rsaKid))
+      return { statement: charterMsg(fields), ...by, ...c, rsa_kid: rsaKid, rsa_sig }
+    }
+    return { me, unlocked, rsa, target, by, machines, decide, chartered }
   }
 
   it.each(['endorsement', 'charter'] as const)('vouched for by %s: asks once for the shared key, then seals RSA to it', async (by) => {
@@ -173,6 +180,20 @@ describe('a trusted machine whose RSA key nobody has vouched for', () => {
     w.machines.endorsements.push(...items.map((e) => ({ ...e, ...w.by })))
     const out = await w.decide()
     expect('to' in out && [out.vouch, out.to.map((t) => t.rsa?.kid)]).toEqual([[], [w.rsa.kid]])
+  })
+
+  it.each(['endorsement', 'charter'] as const)('vouched for by %s: a charter that names the shared key means nobody is asked', async (by) => {
+    const w = await fleet({ by })
+    const signed = await w.chartered(w.rsa.kid)
+    w.machines.charters = [signed]
+    const out = await w.decide()
+    expect('to' in out && [out.vouch, out.to.map((t) => t.rsa?.kid)]).toEqual([[], [w.rsa.kid]])
+    // Signed for another key, for another charter, or altered: asked, as before.
+    for (const bad of [await w.chartered('another-kid'), { ...signed, rsa_sig: (await w.chartered('another-kid')).rsa_sig },
+                       { ...(await w.chartered(w.rsa.kid)), rsa_sig: signed.rsa_sig }]) {
+      w.machines.charters = [bad]
+      expect(await w.decide()).toHaveProperty('keys')
+    }
   })
 
   it('confirming one key never lets canopy-web swap in another', async () => {

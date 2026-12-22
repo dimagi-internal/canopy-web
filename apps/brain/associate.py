@@ -70,13 +70,16 @@ def strip_repo(key: str, repo: str) -> str | None:
     return key
 
 
+_LEADING = re.compile(r"^(?:\.{0,2}/)+")
+
+
 def path_matches(path: str, specs) -> bool:
     """True when `path` lies inside one of `specs` (repo-relative directories). Accepts an absolute
     path, a repo-relative one, or one relative to a parent of the spec directory (activity records
     some directories relative to where the edit ran: `supply_chain/stock` for
     `connect_labs/supply_chain`). Whole path segments only: `connect_labs/supply` never matches
     `connect_labs/supply_chain`."""
-    p = path.strip().lstrip("./")
+    p = _LEADING.sub("", path.strip())      # "./x", "../x" and "/x", never the dot of ".github"
     if not p:
         return False
     padded = "/" + p.strip("/") + "/"

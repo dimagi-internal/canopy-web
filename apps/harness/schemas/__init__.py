@@ -85,6 +85,7 @@ from .device_keys import (  # noqa: F401
 )
 from .fleets import (  # noqa: F401
     FleetCharterIn,
+    FleetCharterRsaIn,
     FleetCharterOfferOut,
     FleetCharterOut,
     FleetCharterRecordOut,

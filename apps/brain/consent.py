@@ -75,6 +75,14 @@ def live(user) -> LearningConsent | None:
     return LearningConsent.objects.filter(user=user, revoked_at__isnull=True).first()
 
 
+def _locked(user) -> LearningConsent | None:
+    """`live`, held until the transaction ends: what every change starts from, so one made beside a revocation or a
+    dropped class never writes the old row back over it."""
+    if testpeople.is_test(user):
+        return None
+    return LearningConsent.objects.select_for_update().filter(user=user, revoked_at__isnull=True).first()
+
+
 def refuse_test_person(user, error=None) -> None:
     """A test person never agrees to learning or coaching: it is not a person."""
     if testpeople.is_test(user):
@@ -179,7 +187,7 @@ def set_consent(user, *, classes, workspaces=None, include_new: bool | None = No
     if not classes or set(classes) - set(CLASSES):
         raise RefusedError(f"classes must be a non-empty set of {', '.join(CLASSES)}")
     mine = set(wsvc.user_workspace_slugs(user))
-    row = live(user)
+    row = _locked(user)
     before = set(row.classes) if row else set()
     was = _state(row)
     fields = {"classes": classes, **_scope(row, workspaces, include_new, mine)}
@@ -194,7 +202,7 @@ def set_consent(user, *, classes, workspaces=None, include_new: bool | None = No
     else:
         for k, v in fields.items():
             setattr(row, k, v)
-        row.save()
+        row.save(update_fields=list(fields))
         for cls in sorted(set(classes) - before):
             _record(user, CLASS_ADDED, purpose=f"agree to canopy learning for {cls}", detail=cls,
                     ids={"class": cls})
@@ -223,7 +231,7 @@ def admin_opt_in(user, *, classes, managed: set[str], by: str, by_user=None) -> 
     if not classes or classes - set(CLASSES):
         raise RefusedError(f"classes must be a non-empty set of {', '.join(CLASSES)}")
     mine = set(wsvc.user_workspace_slugs(user))
-    row = live(user)
+    row = _locked(user)
     if row is None:
         scope = sorted(mine & managed)
         if not scope:
@@ -257,7 +265,7 @@ def admin_opt_in(user, *, classes, managed: set[str], by: str, by_user=None) -> 
 def revoke(user) -> bool:
     """End all consent at once: every capability's next read of the person's sessions is a no.
     False when they had none. Derived outputs are withdrawn by the cascade (`cascade.py`)."""
-    row = live(user)
+    row = _locked(user)
     if row is None:
         return False
     row.revoked_at = timezone.now()
@@ -300,7 +308,7 @@ def owner_individual_on(user, *, managed: set[str], by_user) -> list[str]:
     through `admin_opt_in` (refused, `OptInRefusedError`, when their consent reaches a workspace the owner does
     not own). Returns the workspaces where it is on now, among `managed`."""
     mine = set(wsvc.user_workspace_slugs(user))
-    row = live(user)
+    row = _locked(user)
     if row is None or INDIVIDUAL not in row.classes:
         row, _added = admin_opt_in(user, classes={INDIVIDUAL}, managed=managed, by=by_user.email, by_user=by_user)
     lifted = [r for r in (row.standing_rules or []) if r in [owner_rule(ws) for ws in managed]]
@@ -324,7 +332,7 @@ def owner_individual_off(user, *, managed: set[str], by_user) -> list[str]:
     from apps.contacts import session_reviewers  # noqa: PLC0415 — cycle: contacts.session_reviewers -> consent
 
     mine = set(wsvc.user_workspace_slugs(user))
-    row = live(user)
+    row = _locked(user)
     if row is None or INDIVIDUAL not in row.classes:
         if session_reviewers.live(user).exists() and mine <= managed:   # an opt-in with no consent row
             _sync_coaching(user, on=False, by=by_user)
@@ -364,7 +372,7 @@ def self_individual_on(user) -> None:
     from apps.contacts import session_reviewers  # noqa: PLC0415 — cycle: contacts.session_reviewers -> consent
 
     session_reviewers.opt_in(_person(user), user=user)
-    row = live(user)
+    row = _locked(user)
     if row is None:
         return
     kept = [r for r in (row.standing_rules or [])
@@ -382,7 +390,7 @@ def mirror_coaching(user, *, on: bool) -> None:
     creating the consent if this is the person's first. Idempotent, and never calls back."""
     if on:
         refuse_test_person(user)
-    row = live(user)
+    row = _locked(user)
     if on:
         if row is None:
             LearningConsent.objects.create(user=user, classes=[INDIVIDUAL])

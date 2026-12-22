@@ -68,7 +68,9 @@ def compact(person_ids=None) -> int:
     old = DisclosureDay.objects.all() if person_ids is None else DisclosureDay.objects.filter(person_id__in=person_ids)
     old.delete()
     DisclosureDay.objects.bulk_create([DisclosureDay(person_id=u, capability_slug=c, day=d, reads=r, sources=len(s))
-                                       for (u, c, d), (r, s) in rows.items()])
+                                       for (u, c, d), (r, s) in rows.items()],
+                                      update_conflicts=True, unique_fields=["person", "capability_slug", "day"],
+                                      update_fields=["reads", "sources"])   # another compaction may have run beside it
     return len(rows)
 
 
