@@ -321,3 +321,15 @@ def test_a_fix_that_did_not_hold_is_a_contradiction_to_decide(w):
     health = _client(w["jj"]).get("/api/w/dimagi/brain/knowledge/health").json()
     assert health["proposals_decided"] == {"accepted": 1}
     assert health["by_origin"]["output"] > 0 and 0 <= health["unverified_share"] <= 1
+
+
+def test_a_lesson_is_taken_back_after_its_finding_was_merged(w):
+    from apps.brain import findings
+
+    first, other = _finding(w), _finding(w, title="The same thing, seen again")
+    kp.learned(w["ada"], first)
+    findings.merge(other, first, by=w["jj"])
+    first.refresh_from_db()
+    assert kp.learned(w["ada"], first) == (other, False)                     # known already, under the merged one
+    assert kp.learned(w["ada"], first, taken=False)[1] is True
+    assert not KnowledgeAssertion.objects.filter(predicate="learned", superseded_at__isnull=True).exists()

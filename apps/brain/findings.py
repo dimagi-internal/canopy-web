@@ -174,8 +174,9 @@ def _placed(out: BrainOutput, memo: dict) -> tuple[BrainTarget | None, dict[str,
         if key[3] is not None:
             target = BrainTarget.objects.filter(pk=key[3]).first()
         if target is None:
-            target = BrainTarget.objects.filter(capability_id=out.capability_id, workspace_id=out.workspace_id,
-                                                project__isnull=True).first()
+            target = BrainTarget.objects.filter(
+                capability_id=out.capability_id, workspace_id=out.workspace_id, project__isnull=True,
+                group__isnull=True, person__isnull=True, agent__isnull=True).first()
         memo[key] = (target, budget.fade_windows(target))
     return memo[key]
 
@@ -338,6 +339,15 @@ def acts_for(user, out: BrainOutput, memo: dict | None = None) -> bool:
     return False
 
 
+def _locked(out: BrainOutput) -> BrainOutput:
+    """`out` as it is now, held until the transaction ends: a write computed from a row read earlier would put back
+    words a removal took out since, or lose a sighting or a reference added since. ValueError once it was removed."""
+    row = BrainOutput.objects.select_for_update().get(pk=out.pk)
+    if row.state == BrainOutput.WITHDRAWN:
+        raise ValueError(f"output {out.pk} was withdrawn: a session it came from was removed")
+    return row
+
+
 def _with_signal(out: BrainOutput, signal: str) -> dict:
     """The update that names `signal` (`outcomes.check_signal`, already checked) as `out`'s outcome signal, or {} when
     it names that one already."""
@@ -355,19 +365,23 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
     (`facts.reopened`): the people saying a fix did not do it."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
-    if out.status == DUPLICATE:
-        raise ValueError(f"output {out.pk} was merged into {out.merged_into_id}; set that one's status")
     if (refs or signal) and status != DONE:
         raise ValueError("references to what fixed it, and its outcome signal, go with `done`")
-    keep = status in FOLDS_INTO and faded(out, fade_days_of(out))
-    if status == out.status and not keep:
+    with transaction.atomic():
+        row = _locked(out)
+        if row.status == DUPLICATE:
+            raise ValueError(f"output {out.pk} was merged into {row.merged_into_id}; set that one's status")
+        keep = status in FOLDS_INTO and faded(row, fade_days_of(row))
+        was, now = row.status, timezone.now()
+        same = status == was and not keep
+        if not same:
+            extra = {"fix_refs": evidence.merged(row.fix_refs, refs)} if refs else {}
+            extra |= _with_signal(row, signal)
+            BrainOutput.objects.filter(pk=out.pk).update(status=status, status_at=now, status_by=by,
+                                                         **({"last_seen_at": now} if keep else {}), **extra)
+    if same:
         return add_refs(out, refs or [], by=by, acting=acting, initiative=initiative,
                         signal=signal) if refs or signal else out
-    was, now = out.status, timezone.now()
-    extra = {"fix_refs": evidence.merged(out.fix_refs, refs)} if refs else {}
-    extra |= _with_signal(out, signal)
-    BrainOutput.objects.filter(pk=out.pk).update(status=status, status_at=now, status_by=by,
-                                                 **({"last_seen_at": now} if keep else {}), **extra)
     out.refresh_from_db()
     _record(out, was, by, {**(acting or {}), **({"refs": len(refs)} if refs else {}),
                            **({"signal": signal} if signal else {})})
@@ -385,14 +399,16 @@ def add_refs(out: BrainOutput, refs: list[dict], *, by, acting: dict | None = No
              initiative: str | None = None, signal: str = "") -> BrainOutput:
     """Add references to what fixed `out`, a finding already done (`evidence`): only new ones, none taken away; and
     name its outcome signal (`signal`, `outcomes.check_signal`) if given."""
-    if out.status != DONE:
-        raise ValueError("references are added to a finding that is done; mark it done with them instead")
-    have = list(out.fix_refs or [])
-    rows = evidence.merged(have, refs)
-    extra = _with_signal(out, signal)
-    if rows == have and not extra:
-        return out
-    BrainOutput.objects.filter(pk=out.pk).update(fix_refs=rows, **extra)
+    with transaction.atomic():
+        row = _locked(out)
+        if row.status != DONE:
+            raise ValueError("references are added to a finding that is done; mark it done with them instead")
+        have = list(row.fix_refs or [])
+        rows = evidence.merged(have, refs)
+        extra = _with_signal(row, signal)
+        if rows == have and not extra:
+            return out
+        BrainOutput.objects.filter(pk=out.pk).update(fix_refs=rows, **extra)
     out.refresh_from_db()
     _record(out, out.status, by, {**(acting or {}), "refs": len(rows) - len(have),
                                   **({"signal": signal} if extra else {})}, kind="output.refs",

@@ -14,9 +14,12 @@ an open finding's words and judgment, its evidence left alone."""
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 from django.db import transaction
 from django.utils import timezone
+
+from apps.workspaces import services as wsvc
 
 from . import facts, outcomes
 from .knowledge import project as knowledge
@@ -84,9 +87,17 @@ def restate(out: BrainOutput, data: dict, *, title: str = "", body: dict | None 
         o = BrainOutput.objects.select_for_update().get(pk=out.pk)
         if o.state != BrainOutput.ACTIVE or o.status not in findings.FOLDS_INTO:
             raise JudgmentError(f"output {o.pk} is not open: only an open or accepted one is restated")
+        if (body or {}).get("facts") is not None:
+            try:
+                knowledge.check_stated(body, workspaces={o.workspace_id} | wsvc.descendant_slugs({o.workspace_id}))
+            except ValueError as e:
+                raise JudgmentError(str(e)) from e
+        before = len(json.dumps(o.body or {}, default=str))
         new = {**(o.body or {}), **_scrub(body or {})}
         o.body = {k: v for k, v in new.items() if v is not None}
-        if len(str(o.body)) > MAX_BODY_CHARS:
+        # Measured as `emit` does, and only when this adds to it: a merge can leave a body over the limit already.
+        size = len(json.dumps(o.body, default=str))
+        if size > MAX_BODY_CHARS and size > before:
             raise JudgmentError(f"the body must stay within {MAX_BODY_CHARS} characters")
         o.title = _scrub(title.strip())[:300] or o.title
         o.judgment = over(stated(data), o.judgment)

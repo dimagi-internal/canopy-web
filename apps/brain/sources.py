@@ -78,11 +78,12 @@ def refresh(source: BrainSource, session=None) -> BrainSource:
     for key, p in have.items():
         if key not in want:
             p.delete()
-    for (u, c), how in want.items():
-        if (u, c) not in have:
-            SourceParticipant.objects.create(source=source, user_id=u, contact_id=c, how=how)
-        elif have[(u, c)].how != how:
-            SourceParticipant.objects.filter(pk=have[(u, c)].pk).update(how=how)
+    SourceParticipant.objects.bulk_create(
+        [SourceParticipant(source=source, user_id=u, contact_id=c, how=how) for (u, c), how in want.items()
+         if (u, c) not in have], ignore_conflicts=True)            # another refresh may have added one beside it
+    for key, how in want.items():
+        if key in have and have[key].how != how:
+            SourceParticipant.objects.filter(pk=have[key].pk).update(how=how)
     return source
 
 

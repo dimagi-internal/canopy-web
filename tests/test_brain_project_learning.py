@@ -413,3 +413,44 @@ def test_an_idea_withdraws_with_its_only_source_and_goes_stale_with_one_of_sever
     cascade.sweep()
     only.refresh_from_db()
     assert only.state == BrainOutput.WITHDRAWN                                    # letting the session back in revives nothing
+
+
+def test_a_page_that_never_arrived_does_not_close_a_re_derivation(w):
+    from apps.brain import cascade
+    from apps.brain.models import RederiveRequest
+
+    a, b = _chat(w, w["alice"], "one", "we keep re-keying"), _chat(w, w["alice"], "two", "again the re-keying")
+    _link(w, a)
+    _link(w, b)
+    [run] = fire(w["target"])
+    ids = [x["source"] for x in reading.read_next(run, limit=5)["sources"]]
+    both = emit.emit(run, kind="idea", title="Stop re-keying", body={"why": "y"}, source_ids=ids)
+    _end(run)
+    consent.exclude(w["alice"], sources.for_session(a))
+    cascade.sweep()
+    [again] = fire(w["target"])
+    assert [x["title"] for x in reading.read_next(again, limit=5)["sources"]] == ["two"]   # served; its answer is lost
+    _end(again)
+    assert RederiveRequest.objects.filter(output=both, done_at__isnull=True).exists()
+
+
+def test_a_timed_out_run_still_records_the_links_it_reported(w):
+    from apps.brain.models import BrainRunArtifact
+
+    _link(w, _chat(w, w["alice"], "tenders", "build the tender view"))
+    [stuck] = fire(w["target"])
+    read_page(stuck)
+    Message.objects.create(session=stuck.session, role=Message.ASSISTANT, turn_index=1,
+                           plaintext="Opened https://github.com/acme/site/pull/7 for it")
+    BrainRun.objects.filter(pk=stuck.pk).update(created_at=timezone.now() - dt.timedelta(days=2))
+    assert runs.abandon_stale() == 1
+    assert list(BrainRunArtifact.objects.filter(run=stuck).values_list("kind", flat=True)) == ["github.pull"]
+
+
+def test_run_now_is_not_held_by_a_run_past_its_timeout(w):
+    from apps.brain import targets
+
+    _link(w, _chat(w, w["alice"], "tenders", "build the tender view"))
+    [stuck] = fire(w["target"])
+    BrainRun.objects.filter(pk=stuck.pk).update(created_at=timezone.now() - dt.timedelta(days=2))
+    assert targets.run_now(w["target"], by=w["owner"]).pk != stuck.pk

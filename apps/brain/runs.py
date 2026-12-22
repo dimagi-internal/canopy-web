@@ -203,10 +203,15 @@ def finish(run: BrainRun, *, ok: bool) -> None:
         if moved and ok:
             _close_rederivations(run)
     if moved:
-        lineage.record_reported(run)       # what the turn said it made outside canopy, failed or not
         run.refresh_from_db(fields=["finished_at", "state"])
-        facts.run_finished(run, ok=ok)     # how much it read, and whose words: Pulse's coverage
-        _archive_conversation(run.session_id)
+        _ended(run, ok=ok)
+
+
+def _ended(run: BrainRun, *, ok: bool) -> None:
+    """What every run that is over leaves, however it ended (`finish`, `abandon_stale`)."""
+    lineage.record_reported(run)           # what the turn said it made outside canopy, failed or not
+    facts.run_finished(run, ok=ok)         # how much it read, and whose words: Pulse's coverage
+    _archive_conversation(run.session_id)
 
 
 def _archive_conversation(session_id) -> None:
@@ -235,7 +240,8 @@ def reread(run: BrainRun, *, sources=None) -> int:
 def _close_rederivations(run: BrainRun) -> None:
     """A re-derivation is done once a clean run of its feature for its subject read every source of the output
     that is still open to that feature."""
-    read = set(BrainRunRead.objects.filter(run=run).values_list("source_id", flat=True))
+    # Only what arrived was read: a page served whose answer was lost taught it nothing (`reading._clean_reads`).
+    read = set(BrainRunRead.objects.filter(run=run, received=True).values_list("source_id", flat=True))
     if not read:
         return
     cap = run.capability
@@ -261,13 +267,12 @@ def abandon_stale(now=None) -> int:
                  .values_list("pk", "session_id"))
     n = BrainRun.objects.filter(pk__in=[pk for pk, _ in stale], state=BrainRun.OPEN).update(
         state=BrainRun.FAILED, finished_at=now)
-    for run in BrainRun.objects.filter(pk__in=[pk for pk, _ in stale], state=BrainRun.FAILED, finished_at=now):
-        facts.run_finished(run, ok=False)  # as `finish` records it, so Pulse counts a timed-out run as the backfill does
     for turn in Turn.objects.filter(chat_session_id__in=[sid for _, sid in stale if sid],
                                     status__in=list(Turn.NON_TERMINAL)):
         harness.cancel_turn(turn, by="the learning system: the run timed out")
-    for _, sid in stale:
-        _archive_conversation(sid)
+    for run in (BrainRun.objects.filter(pk__in=[pk for pk, _ in stale], state=BrainRun.FAILED, finished_at=now)
+                .select_related("capability", "session")):
+        _ended(run, ok=False)
     return n
 
 

@@ -83,10 +83,10 @@ def set_projects(group: LearningGroup, projects, *, by) -> None:
 @transaction.atomic
 def delete(group: LearningGroup) -> None:
     """Remove it with its targets and their schedules. What it found goes too: nobody could be shown it any more."""
-    from . import targets  # noqa: PLC0415 — cycle: targets -> runs -> reading -> groups
+    from . import cascade, targets  # noqa: PLC0415 — cycle: targets -> runs -> reading -> groups
 
     for t in group.targets.all():
         targets.remove(t)
-    BrainOutput.objects.filter(subject_type="group", subject=str(group.pk), state=BrainOutput.ACTIVE).update(
-        state=BrainOutput.WITHDRAWN, title="", body={}, updated_at=timezone.now())
+    cascade.withdraw(BrainOutput.objects.filter(subject_type="group", subject=str(group.pk))
+                     .exclude(state=BrainOutput.WITHDRAWN))
     group.delete()

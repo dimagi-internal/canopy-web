@@ -533,7 +533,7 @@ def reread_run(request: HttpRequest, run_id: int, payload: BrainRunRereadIn) -> 
     t = _target_or_404(ws, run.target_id) if run is not None else None
     if run is None or t is None:
         raise ProblemError(404, "No such run here", type_=TYPE_NOT_FOUND)
-    if not may_manage_target(actor, t.workspace_id, t.project):
+    if not may_change_target(actor, t):
         raise ProblemError(403, f"Only the owners and admins of {t.workspace_id} (or an ancestor's) have it read again",
                            type_=TYPE_FORBIDDEN)
     actor_mod.note(request, actor)
