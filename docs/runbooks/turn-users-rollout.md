@@ -45,8 +45,10 @@ one agent, checked before the next.
    cat /opt/canopy-shared/status.json                             # "ok": true, browsers, no errors
    ```
 
-4. Restart the runners so they take the new PATH: `systemctl restart 'canopy-runner@*'`. In-flight turns
-   survive it (they are relayed).
+4. Wait until no runner on the box has a turn in flight, then restart them so they take the new PATH:
+   `systemctl restart 'canopy-runner@*'`. **A unit restart stops every running turn** (only a handoff carries
+   them: `runner/ec2/README.md`, "What still stops turns"). To change a busy runner, switch the feature from
+   canopy-web instead: the box hands a busy runner off and its turns keep running.
 5. On each runner, as that runner's user: `command -v claude` is under `/opt/canopy-shared/current/tools/`,
    and the bootstrap log says `Claude Code … from the box's shared toolchain`.
 6. Run one ordinary turn of any agent on the box and watch it finish. Leave the box a day; compare the runner
@@ -85,7 +87,7 @@ unused; the runners' own copies were never removed.
 ## Stage 3: one agent
 
 1. Pick a low-stakes agent whose turns you can see (a personal one, or hal). Set
-   `RUNNER_TURN_USERS_AGENTS=<slug>`, restart `canopy-runners.service` and the runners.
+   `RUNNER_TURN_USERS_AGENTS=<slug>`, restart `canopy-runners.service` and, once idle, the runners.
 2. Give it a turn that reads its repo, runs git, uses a plugin skill and the canopy CLI, and has it print
    `id -un`: it must be `ct-<runner>-<slug>`, not the runner's user. It must also see the `canopy:` skills and
    canopy-web tools, and a command a canopy rail denies must be refused by the HOOK, not only by the OS. (The turn's events say `"relayed": true`;
@@ -95,8 +97,8 @@ unused; the runners' own copies were never removed.
    `ps -o user,etime,comm -u ct-<runner>-<slug>` shows its CLI, and
    `ls -l ~<runner-user>/agents/<slug>` is a link into `/var/lib/canopy-turns/`.
 3. Check what the person sees: the session's transcript on canopy-web, a follow-up message in the same
-   session (resume), and the turn's result. Then a turn after a runner restart in the middle of it (adoption
-   across a restart).
+   session (resume), and the turn's result. Then a turn with a runner handoff in the middle of it (adoption
+   by the next daemon): change one of the runner's features from canopy-web while the turn runs.
 4. Watch for refusals: the runner's `turn_users` check on canopy-web goes amber with how many recent turns ran
    as the runner instead, and why the last one did (every one is in
    `journalctl -u 'canopy-runner@*' | grep "not as its agent's own user"`). A chat's turn, a scheduled or

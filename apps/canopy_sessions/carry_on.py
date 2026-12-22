@@ -1,4 +1,5 @@
-"""Carrying on with work that was cut off to move its session (`runner_leave.py`).
+"""Carrying on with work that was cut off: to move its session (`runner_leave.py`), or by
+its process stopping under it with nobody asking (`after_cut_off`, sent by `faults.sweep`).
 
 An idle session that moves is told to report and wait. One whose run canopy stopped
 part way was doing something somebody asked for, so the turn that starts it again says
@@ -24,15 +25,21 @@ from .models import RunnerBinding, Session
 MAX_REQUEST = 4000
 MAX_QUESTION = 4000
 
-BRIEF = (
-    "{source} is being replaced, and your run was stopped part way so this conversation could "
-    "{moved}. Nobody asked for the work to stop: carry on with it and finish it.\n\n"
+#: What any run that carries on is told: what was done already comes first.
+CHECK_FIRST = (
     "First find out what was already done, from the conversation, the files and the outside "
     "systems themselves, before you repeat any step. Take most care with anything that reaches "
     "outside this machine (an email or message sent, a post, a merge, a payment, a record "
     "changed): the last step may have taken effect even though its result never came back. Do "
     "not start the work again from the beginning. If you cannot tell whether an outside step "
     "happened, say so and ask instead of repeating it.")
+BRIEF = (
+    "{source} is being replaced, and your run was stopped part way so this conversation could "
+    "{moved}. Nobody asked for the work to stop: carry on with it and finish it.\n\n" + CHECK_FIRST)
+#: For a run that stopped under a fault, in the session it was already in.
+CUT_OFF_BRIEF = (
+    "Automatic message from canopy: your last run was cut off part way by a fault, and nobody "
+    "asked for it to stop. Carry on with it and finish it.\n\n" + CHECK_FIRST)
 MOVED = "move to this machine"
 STAYED = "move, and then it did not move: you are still on the same machine"
 
@@ -72,7 +79,10 @@ def brief(*, source: str, turn: Turn | None, question: str | None, moved: bool =
     `question` again, or carry on with what `turn` was doing."""
     if question is not None:
         return ASK_BRIEF.format(source=source) + (f"\n\nThe question:\n\n{question}" if question else "")
-    text = BRIEF.format(source=source, moved=MOVED if moved else STAYED)
+    return _with_request(BRIEF.format(source=source, moved=MOVED if moved else STAYED), turn)
+
+
+def _with_request(text: str, turn: Turn | None) -> str:
     asked = request_of(turn)
     return text + (f"\n\nThe stopped run had been asked:\n\n{asked}" if asked else "")
 
@@ -112,6 +122,17 @@ def as_run(turn: Turn) -> tuple[dict, dict]:
 def where_it_is(session: Session, *, source: str, turn: Turn, question: str | None, key: str) -> Turn:
     """Have a session that was cut off to be moved, and then was not moved, carry on
     where it is. `key` makes a repeat collapse onto the same turn."""
+    return _here(session, turn=turn, key=key,
+                 prompt=brief(source=source, turn=turn, question=question, moved=False))
+
+
+def after_cut_off(session: Session, turn: Turn, *, ref: dict) -> Turn:
+    """Have a session whose `turn` was cut off with nobody asking carry on where it is, once
+    per cut-off turn. `ref` is added to the new turn's `origin_ref`."""
+    return _here(session, turn=turn, key=turn.pk.hex, prompt=_with_request(CUT_OFF_BRIEF, turn), extra=ref)
+
+
+def _here(session: Session, *, turn: Turn, key: str, prompt: str, extra: dict | None = None) -> Turn:
     from .send import default_origin  # noqa: PLC0415 — cycle: send -> placement -> handoff -> this
 
     ref, asker = as_run(turn)
@@ -119,7 +140,7 @@ def where_it_is(session: Session, *, source: str, turn: Turn, question: str | No
     return harness_services.enqueue_turn(
         session=session, origin=default_origin(session), initiator=asker.pop("initiator"),
         idempotency_key=f"carry-on:{session.pk.hex}:{key}",
-        prompt=brief(source=source, turn=turn, question=question, moved=False),
-        origin_ref={**ref, "chat_session_id": str(session.pk),
+        prompt=prompt,
+        origin_ref={**ref, **(extra or {}), "chat_session_id": str(session.pk),
                     "thread_key": (binding.thread_key if binding is not None else "") or str(session.pk)},
         parent={"session": session}, **asker)[0]

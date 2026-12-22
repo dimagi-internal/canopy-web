@@ -164,9 +164,34 @@ class AreaMetricsIn(StrictModel):
     top_share_pct: int | None = Field(None, ge=0, le=100)
 
 
+class AreaPartIn(StrictModel):
+    """One side's part of an area's totals."""
+
+    requests: int | None = Field(None, ge=0, le=v.MAX_VALUE)
+    actions: int | None = Field(None, ge=0, le=v.MAX_VALUE)
+    people: int | None = Field(None, ge=0, le=v.MAX_VALUE)
+    sessions: int | None = Field(None, ge=0, le=v.MAX_VALUE)
+    errors: int | None = Field(None, ge=0, le=v.MAX_VALUE)
+    views: int | None = Field(None, ge=0, le=v.MAX_VALUE)
+
+
+class AreaSplitIn(StrictModel):
+    person: AreaPartIn | None = Field(None, description="People using it themselves, through its own interface.")
+    agent: AreaPartIn | None = Field(None, description="AI agents and other software calling it, ones working for a "
+                                                       "person included.")
+
+
 class AreaUsageAreaIn(StrictModel):
     key: str
-    metrics: AreaMetricsIn
+    metrics: AreaMetricsIn = Field(description="The area's totals: everyone and everything.")
+    by_actor: AreaSplitIn | None = Field(None, description="How much of the totals was people and how much was agents, "
+                                                           "for the metrics the product can tell apart.")
+
+
+class MetricDefinitionIn(StrictModel):
+    version: int = Field(ge=1, le=10**6, description="Raise it when the way this number is counted changes: weeks "
+                                                     "either side are then not compared.")
+    means: str = Field(max_length=300, description="What it counts, in one line.")
 
 
 class UnmappedPrefixIn(StrictModel):
@@ -183,9 +208,15 @@ class UnmappedIn(StrictModel):
 class AreaUsageIn(StrictModel):
     product: str
     week_start: dt.date
-    generated_at: dt.datetime | None = None
+    generated_at: dt.datetime | None = Field(None, description="When it was counted; now, when not given.")
     source: list[str] = Field(default_factory=list, max_length=10,
-                              description="Where the product counted from (audit_trail, umami): checked, not stored.")
+                              description="Where the product counted from (audit_trail, umami).")
+    complete: bool | None = Field(None, description="False when the count is missing part of the week. A week not over "
+                                                    "when it was counted is never complete.")
+    definitions: dict[str, MetricDefinitionIn] = Field(
+        default_factory=dict, max_length=20, description="What each metric counts in this product, by metric.")
+    areas_version: str = Field("", max_length=64, pattern=r"^[A-Za-z0-9._-]*$",
+                               description="Which list of areas it counted with: the sha256 of its manifest.")
     areas: list[AreaUsageAreaIn] = Field(max_length=200)
     unmapped: UnmappedIn | None = None
 
@@ -196,11 +227,15 @@ class AreaUsageStoredOut(StrictModel):
     stored: int
     # Keys the report named that the product has no live area for: import its manifest, then post again.
     unknown: list[str]
+    # Whether canopy holds it as a whole week; null when nothing was stored.
+    complete: bool | None = None
 
 
 class AreaWeekOut(StrictModel):
     week_start: dt.date
     metrics: dict[str, int]
+    # The parts of `metrics` that are people's (`person`) and agents' (`agent`), where the product tells them apart.
+    by_actor: dict[str, dict[str, int]] = Field(default_factory=dict)
     # Error class name -> count.
     error_classes: dict[str, int]
 
@@ -212,11 +247,42 @@ class AreaUsageOut(StrictModel):
     weeks: list[AreaWeekOut]
 
 
+class AreaMetricOut(StrictModel):
+    metric: str
+    kind: Literal["sum", "distinct", "percentile", "share"]
+    # Whether it may be added across areas or weeks: never a count of different people or sessions, a time or a share.
+    adds_up: bool
+    better: Literal["up", "down"]
+    # What it counts, in the product's own words when it says.
+    means: str
+    # The product's version of that definition in its newest report; 0 when it does not say.
+    version: int
+
+
+class AreaReportOut(StrictModel):
+    """How one week was counted."""
+
+    week_start: dt.date
+    # partial: counted before the week was over, or the product says part is missing. none: never counted, not zero.
+    state: Literal["complete", "partial", "none"]
+    # Who counted it; null with no record.
+    source: Literal["canopy", "product"] | None = None
+    counted_at: dt.datetime | None = None
+    received_at: dt.datetime | None = None
+    counted_from: list[str] = Field(default_factory=list)
+    areas_version: str = ""
+    # Metric -> the version of its definition that week: weeks whose versions differ were counted differently.
+    versions: dict[str, int] = Field(default_factory=dict)
+
+
 class ProductUsageOut(StrictModel):
     product: str
     workspace: str
     weeks: list[dt.date]
     areas: list[AreaUsageOut]
+    metrics: list[AreaMetricOut]
+    # One per week.
+    reports: list[AreaReportOut]
 
 
 class PageViewIn(StrictModel):

@@ -102,7 +102,7 @@ describe("sessionDisplay — the server's whose-move verdict", () => {
     expect(at({ move: 'yours', qualifier: 'finished' }).label).toBe('your move · finished')
     expect(at({ move: 'yours', qualifier: '' }).label).toBe('your move')
     expect(at({ move: 'yours', blocking: true, qualifier: 'asks' }).label).toBe('waiting on you')
-    expect(at({ move: 'working' })).toMatchObject({ tone: 'running', label: 'working' })
+    expect(at({ move: 'working', running: true })).toMatchObject({ tone: 'running', label: 'working' })
     expect(at({ move: 'working', why: 'queued' }).label).toBe('queued')
     expect(at({ move: 'done', why: 'closed' })).toMatchObject({ tone: 'idle', label: 'done' })
   })
@@ -110,11 +110,24 @@ describe("sessionDisplay — the server's whose-move verdict", () => {
   it('carries a fault as a delayed marker on working, never a move of its own', () => {
     const delayed = { kind: 'failed', why: 'last turn failed', handled_by: 'Ada', investigation_id: 7 }
     const d = at({ move: 'working', delayed })
-    expect(d).toMatchObject({ tone: 'running', label: 'working', move: 'working', delayed })
+    expect(d).toMatchObject({ tone: 'held', label: 'working', move: 'working', delayed })
     expect(delayedWords(delayed)).toBe('delayed: last turn failed — with Ada')
     expect(delayedWords({ ...delayed, handled_by: 'canopy' })).toBe('delayed: last turn failed — nobody is on it yet')
     expect(investigationPath('connect', delayed)).toBe('/w/connect/investigations/7')
     expect(investigationPath('connect', { ...delayed, investigation_id: null })).toBeNull()
+  })
+
+  it('shows running only when the server says something is', () => {
+    for (const why of ['queued', 'waiting for jj-laptop', 'picking up where it stopped']) {
+      expect(at({ move: 'working', running: false, why }).tone).toBe('held')
+    }
+    expect(at({ move: 'working', running: true, why: '1 managed session running' }).tone).toBe('running')
+  })
+
+  it('tells the person when their work stopped partway', () => {
+    expect(at({ move: 'yours', why: 'stopped partway: send a message to continue' }))
+      .toMatchObject({ tone: 'asking', label: 'your move', why: 'stopped partway: send a message to continue' })
+    expect(at({ move: 'yours', blocking: true, why: 'waiting on your answer' }).why).toBe('')
   })
 
   it('says what a working session waits for, and what to clear for a held prompt', () => {

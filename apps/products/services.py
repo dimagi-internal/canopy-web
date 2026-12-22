@@ -7,10 +7,9 @@ ancestor's). The routes ask that; this module takes the actor as given. An impor
 and a person or an admin agent confirms or rejects each proposal (`decide`)."""
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 
+from canopy_sdk.products import manifest_version
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -245,8 +244,7 @@ def import_manifest(product: Product, actor, raw, *, via: str = "import") -> mf.
 
 
 def sha_of(raw) -> str:
-    text = raw if isinstance(raw, str) else json.dumps(raw, sort_keys=True)
-    return hashlib.sha256(text.encode()).hexdigest()
+    return manifest_version(raw)
 
 
 @dataclass(frozen=True)

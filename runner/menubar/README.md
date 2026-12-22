@@ -67,6 +67,13 @@ WebView2 included: put `CanopyRunner/` in the user agent
 (`CoreWebView2Settings.UserAgent`), and send new-window requests to the system browser
 (`NewWindowRequested` → the default browser). Nothing else is platform-specific.
 
+## Links to other apps
+
+WebKit cannot load a custom scheme, so the app hands a page's `slack://` or `mailto:`
+navigation to macOS (`decidePolicyFor`; never one from a framed document). The page also
+sends its Slack links through `window.open` when it sees `CanopyRunner/`
+(`frontend/src/lib/slackLinks.ts`), so they work in an app built before this.
+
 ## Relationship to the daemon
 
 Deliberately a **separate process** from the Python runner daemon (`canopy_runner`):

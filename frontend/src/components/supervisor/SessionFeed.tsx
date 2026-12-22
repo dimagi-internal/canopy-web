@@ -8,6 +8,7 @@ import { usePolled } from '@/hooks/usePolled'
 import { relativeAge } from '@/lib/relativeAge'
 import { CLOSE_POLL_MS, closeFailure, closeIntent, closeResultMessage, settleClosing } from '@/components/chat/closeAction'
 import { CloseFailedNote } from '@/components/chat/CloseFailedNote'
+import { OpenInSlackButton } from '@/components/chat/OpenInSlackButton'
 import { SessionTitle, sessionTitle } from '@/components/chat/privateConversation'
 import { NewChatMenu } from '@/components/chat/NewChatMenu'
 import { TurnModeBadge } from '@/components/chat/TurnModeBadge'
@@ -277,6 +278,8 @@ export function SessionFeed({
 function StateChip({ s, onFeed }: { s: ChatSession; onFeed: boolean }): JSX.Element {
   if (s.waiting_on_you) return <span className={`${CHIP} shrink-0 bg-warning/15 text-warning`}>needs an answer</span>
   if (s.attention?.blocking) return <span className={`${CHIP} shrink-0 bg-warning/15 text-warning`}>needs you</span>
+  const why = onFeed ? sessionDisplay(s).why : ''
+  if (why) return <span className={`${CHIP} min-w-0 truncate bg-warning/15 text-warning`} title={why}>{why}</span>
   if (onFeed) return <span className={`${CHIP} shrink-0 bg-success/15 text-success`}>turn done</span>
   return (
     <span className={`${CHIP} shrink-0 bg-muted text-muted-foreground`}>
@@ -577,6 +580,7 @@ function FeedCard({
             <Link to={chatHref} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
               Open chat
             </Link>
+            {s.slack && <OpenInSlackButton thread={s.slack} />}
             <Button
               variant="outline"
               size="sm"

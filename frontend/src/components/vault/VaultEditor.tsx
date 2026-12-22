@@ -5,7 +5,7 @@ import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow }
 import type { StatusTone } from 'canopy-ui/lib'
 import { relativeAge } from '@/lib/relativeAge'
 
-import { VaultRow } from './VaultEditorRow'
+import { NAME_CELL, VaultRow } from './VaultEditorRow'
 
 /**
  * A vault's secrets as one table you edit in place: find a key, Change it,
@@ -255,7 +255,7 @@ export function VaultEditor({
   const detailsNode = (e: VaultEntry) => (details && e.set ? details(e) : null)
 
   return (
-    <div data-testid="vault-editor">
+    <div className="@container" data-testid="vault-editor">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <label className="relative min-w-48 flex-1">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -317,12 +317,12 @@ export function VaultEditor({
           {shown.map((e) => (
             editing === e.name ? (
               <TableRow key={e.name} className="bg-muted/40" data-testid={`vault-row-${e.name}`}>
-                <TableCell className="font-mono text-foreground">{e.name}</TableCell>
+                <TableCell className={NAME_CELL}>{e.name}</TableCell>
                 <TableCell colSpan={3}>
                   <form onSubmit={save(e.name)}>{valueInput(`New value for ${e.name}`, () => save(e.name)())}</form>
                 </TableCell>
                 <TableCell className="text-right">
-                  <div className="flex justify-end gap-1">
+                  <div className="flex flex-wrap justify-end gap-1 @2xl:flex-nowrap">
                     <Button size="sm" onClick={() => save(e.name)()} disabled={busy || !draft.trim()} data-testid={`vault-save-${e.name}`}>
                       {busy ? 'Saving…' : 'Save'}
                     </Button>
@@ -347,7 +347,7 @@ export function VaultEditor({
                 />
                 {detailsFor === e.name && (
                   <TableRow data-testid={`vault-details-row-${e.name}`}>
-                    <TableCell colSpan={5} className="bg-muted/30">{detailsNode(e)}</TableCell>
+                    <TableCell colSpan={5} className="whitespace-normal bg-muted/30">{detailsNode(e)}</TableCell>
                   </TableRow>
                 )}
               </Fragment>

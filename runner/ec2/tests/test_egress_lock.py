@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import pathlib
 import subprocess
 
@@ -231,6 +232,37 @@ def test_idle_reads_the_in_flight_marker(cloud_runner, tmp_path):
     assert cloud_runner.runner_idle(runner, now=lambda: 1200.0)             # stale: not running
     marker.write_text(json.dumps({"count": 0, "at": 1000.0}))
     assert cloud_runner.runner_idle(runner, now=lambda: 1030.0)
+
+
+def test_a_runner_with_a_live_relay_is_never_idle_whatever_its_marker_says(cloud_runner, tmp_path):
+    """An idle runner gets a full unit restart, which kills every relay in its unit."""
+    home, proc = tmp_path / "home", tmp_path / "proc"
+    (home / ".canopy-runner").mkdir(parents=True)
+    (home / ".canopy-runner" / "in-flight").write_text(json.dumps({"count": 0, "at": 1000.0}))
+    runner = {**RUNNERS[0], "home": str(home)}
+
+    def relay(attempt):
+        (proc / "77").mkdir(parents=True, exist_ok=True)
+        (proc / "77" / "cmdline").write_bytes(
+            b"python3\0/opt/canopy-runner/cloud_runner.py\0--turn-host\0" + str(attempt).encode() + b"\0")
+
+    relay(home / ".canopy-runner" / "turns" / "t1" / "attempt-1")
+    assert not cloud_runner.runner_idle(runner, now=lambda: 1030.0, proc=proc)
+    assert not cloud_runner.runner_idle(runner, now=lambda: 9999.0, proc=proc)
+    relay(tmp_path / "another-runner" / ".canopy-runner" / "turns" / "t1" / "attempt-1")
+    assert cloud_runner.runner_idle(runner, now=lambda: 1030.0, proc=proc)
+
+
+@pytest.mark.parametrize("text", ["", '{"count": 7, "at"', "[]", '{"count": 0}x'])
+def test_a_marker_that_cannot_be_read_is_not_idle_until_it_is_old(cloud_runner, tmp_path, text):
+    runner = {**RUNNERS[0], "home": str(tmp_path)}
+    (tmp_path / ".canopy-runner").mkdir()
+    marker = tmp_path / ".canopy-runner" / "in-flight"
+    marker.write_text(text)
+    os.utime(marker, (1000.0, 1000.0))
+    none = tmp_path / "proc"
+    assert not cloud_runner.runner_idle(runner, now=lambda: 1030.0, proc=none)
+    assert cloud_runner.runner_idle(runner, now=lambda: 1200.0, proc=none)
 
 
 def test_a_locked_runners_env_carries_its_own_proxy(cloud_runner):

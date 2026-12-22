@@ -7,7 +7,7 @@ confirm them. Works for any product, inside canopy's organisation or not::
 
     from canopy_sdk.products import ProductClient
 
-    # A product that is already a site connected to canopy signs with the key it has:
+    # A product that is already a host site signs with the key it has:
     client = ProductClient("my-product", canopy_url="https://canopy.dimagi.com",
                            site_name="my-site", signing_key=PEM, workspace="my-workspace")
     # Any other product uses a product key, made in canopy on the product's card:
@@ -15,7 +15,10 @@ confirm them. Works for any product, inside canopy's organisation or not::
 
     client.propose_areas({"product": "my-product", "name": "My product",
                           "areas": [{"key": "reports", "name": "Reports"}]})
-    client.report_week(monday, {"reports": {"requests": 120, "people": 9, "errors": 1}})  # the week's Monday
+    client.report_week(monday, {"reports": {                    # the week's Monday
+        "requests": 120, "people": 9, "errors": 1,              # the area's totals
+        "by_actor": {"person": {"requests": 80}, "agent": {"requests": 40}}}},
+        definitions={"requests": {"version": 1, "means": "Web requests and agent tool calls."}})
     client.areas()
     client.usage(weeks=4)
 
@@ -25,8 +28,10 @@ the site's public key, so there is no secret to hand over, store or rotate on ca
 The signed request, for a product that is not in Python: ``Authorization: Bearer <JWS>``, a
 compact JWS signed with the site's key, ``typ`` ``canopy-product-request+jwt``, and claims
 ``iss`` (the site's name in canopy), ``product``, ``aud`` (the URL called, without its query),
-``iat``, ``exp`` (at most 60 s later), ``jti`` (used once), ``body_sha256`` (hex SHA-256 of the
-exact body sent; of nothing for a GET) and optionally ``canopy_workspace``.
+``method`` (``GET``, ``POST``), ``query_sha256`` (hex SHA-256 of the query string as sent, without
+its ``?``; of nothing when there is none), ``iat``, ``exp`` (at most 60 s later), ``jti`` (used
+once), ``body_sha256`` (hex SHA-256 of the exact body sent; of nothing for a GET) and optionally
+``canopy_workspace``.
 """
 from __future__ import annotations
 
@@ -48,6 +53,9 @@ AREA_USAGE, MANIFEST, AREAS = "area-usage", "manifest", "areas"
 REQUEST_TYP = "canopy-product-request+jwt"
 MAX_LIFETIME = 60
 REQUIRED_CLAIMS: tuple[str, ...] = ("iss", "aud", "iat", "exp", "jti", "product", "body_sha256")
+#: What binds a request to its method and query. Checked whenever a request carries them;
+#: ``verify_request(..., require_bound=True)`` refuses one that does not.
+BOUND_CLAIMS: tuple[str, ...] = ("method", "query_sha256")
 #: The largest answer the client reads.
 MAX_ANSWER_BYTES = 2 * 1024 * 1024
 
@@ -72,10 +80,17 @@ def body_digest(body: bytes) -> str:
     return hashlib.sha256(body or b"").hexdigest()
 
 
+def manifest_version(manifest: Mapping | str) -> str:
+    """Which list of areas a week was counted with: the SHA-256 canopy keeps of a manifest."""
+    text = manifest if isinstance(manifest, str) else json.dumps(manifest, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def request_token(site_name: str, site_key, audience: str, product: str, *, body: bytes = b"",
-                  workspace: str = "", now: float | None = None) -> str:
+                  method: str = "", query: str = "", workspace: str = "", now: float | None = None) -> str:
     """The site's signed request for ``product``: 60 seconds, used once, good for this URL and
-    this body only."""
+    this body only, and for this ``method`` and ``query`` (without its ``?``). Always give the
+    method."""
     name, slug = str(site_name or "").strip(), str(product or "").strip()
     if not name or not slug:
         raise ProductError("not_configured", "a signed request needs the site's name and the product")
@@ -83,6 +98,8 @@ def request_token(site_name: str, site_key, audience: str, product: str, *, body
     issued = int(time.time() if now is None else now)
     claims = {"iss": name, "product": slug, "aud": audience, "iat": issued, "exp": issued + MAX_LIFETIME,
               "jti": new_jti(), "body_sha256": body_digest(body)}
+    if method:
+        claims |= {"method": method.upper(), "query_sha256": body_digest(query.encode())}
     workspace = contract.parse_workspace_claim(workspace or None)
     if workspace:
         claims[contract.WORKSPACE_CLAIM] = workspace
@@ -90,13 +107,15 @@ def request_token(site_name: str, site_key, audience: str, product: str, *, body
 
 
 def verify_request(token: str, keys: Sequence, *, audiences: Iterable[str], body: bytes = b"",
+                   method: str = "", query: str = "", require_bound: bool = False,
                    spend_jti: Callable[[dict], None] | None = None,
                    algorithms: Sequence[str] = contract.ASSERTION_ALGORITHMS,
                    leeway: int = contract.LEEWAY_SECONDS) -> dict:
     """canopy's check of a product's signed request against its site's ``keys``: OUR algorithm
     list, ``typ``, ``aud`` one of ``audiences``, the life capped at 60 s, ``body_sha256`` the
-    digest of the ``body`` received, then the single-use ``jti``. Returns the claims or raises
-    ``ProductError``."""
+    digest of the ``body`` received, ``method`` and ``query_sha256`` those of the request received
+    (when it carries them, or always with ``require_bound``), then the single-use ``jti``. Returns
+    the claims or raises ``ProductError``."""
     import jwt
 
     try:
@@ -134,14 +153,21 @@ def verify_request(token: str, keys: Sequence, *, audiences: Iterable[str], body
         raise ProductError("malformed", "product is the product's slug")
     if not constant_time_equal(str(claims["body_sha256"]), body_digest(body)):
         raise ProductError("wrong_body", "the body is not the one that was signed")
+    for claim, got in zip(BOUND_CLAIMS, (method.upper(), body_digest(query.encode())), strict=True):
+        if claim not in claims:
+            if require_bound:
+                raise ProductError("incomplete", f"the request is missing {claim!r}")
+        elif not constant_time_equal(str(claims[claim]), got):
+            what = "method" if claim == "method" else "query"
+            raise ProductError(f"wrong_{what}", f"the {what} is not the one that was signed")
     if spend_jti is not None:
         spend_jti(claims)
     return claims
 
 
 class ProductClient:
-    """One product's line to canopy. Give it ``site_name`` and ``signing_key`` (a connected
-    site) or ``key`` (a product key), never both."""
+    """One product's line to canopy. Give it ``site_name`` and ``signing_key`` (a host site) or
+    ``key`` (a product key), never both."""
 
     def __init__(self, product: str, *, canopy_url: str, site_name: str = "", signing_key=None,
                  workspace: str = "", key: str = "", send: Callable[..., tuple] | None = None):
@@ -163,14 +189,36 @@ class ProductClient:
                    signing_key=config.signing_key, workspace=config.workspace, **kw)
 
     def report_week(self, week_start: dt.date | str, areas: Mapping[str, Mapping], *,
-                    unmapped_requests: int | None = None, source: Sequence[str] = ()) -> dict:
+                    unmapped_requests: int | None = None, source: Sequence[str] = (),
+                    definitions: Mapping[str, Mapping] | None = None, areas_version: str = "",
+                    counted_at: dt.datetime | None = None, complete: bool | None = None) -> dict:
         """One week's counts: ``{area key: {requests, actions, people, sessions, errors,
-        error_classes, p95_ms, views, top_share_pct}}``, any of them left out. ``week_start`` is
-        a Monday (UTC). Sending a week again replaces it."""
-        body = {"product": self.product, "week_start": str(week_start), "source": list(source),
-                "areas": [{"key": k, "metrics": dict(m)} for k, m in areas.items()]}
+        error_classes, p95_ms, views, top_share_pct}}``, any of them left out: the area's totals.
+        ``week_start`` is a Monday (UTC). Sending a week again replaces ALL of it, so send every
+        area each time, with its zeros.
+
+        An area's ``by_actor`` says how much of its totals was people using the product themselves
+        and how much was agents: ``{"person": {...}, "agent": {...}}``, of requests, actions,
+        people, sessions, errors and views.
+
+        ``definitions`` says what each metric counts here, ``{metric: {"version": 1, "means":
+        "..."}}``; raise a version when the way that number is counted changes, and canopy does not
+        compare weeks across it. ``areas_version`` is ``manifest_version`` of the list of areas
+        counted with. ``counted_at`` is when it was counted (now); a week not over by then is held
+        as partial, as is one sent with ``complete=False`` because part of it is missing."""
+        at = counted_at or dt.datetime.now(dt.timezone.utc)
+        if at.tzinfo is None:
+            raise ProductError("malformed", "counted_at needs a time zone")
+        body = {"product": self.product, "week_start": str(week_start), "generated_at": at.isoformat(),
+                "source": list(source), "areas": [_area(k, m) for k, m in areas.items()]}
         if unmapped_requests is not None:
             body["unmapped"] = {"requests": unmapped_requests}
+        if definitions:
+            body["definitions"] = {k: dict(d) for k, d in definitions.items()}
+        if areas_version:
+            body["areas_version"] = areas_version
+        if complete is not None:
+            body["complete"] = complete
         return self._call("POST", AREA_USAGE, body)
 
     def propose_areas(self, manifest: Mapping | str) -> dict:
@@ -182,7 +230,9 @@ class ProductClient:
         return self._call("GET", AREAS)
 
     def usage(self, weeks: int = 8) -> dict:
-        return self._call("GET", AREA_USAGE, query=f"?weeks={int(weeks)}")
+        """The last ``weeks`` weeks as canopy holds them. ``reports`` says how whole each is and
+        how it was counted, ``metrics`` what each number counts and whether it may be added up."""
+        return self._call("GET", AREA_USAGE, query=f"weeks={int(weeks)}")
 
     def _call(self, method: str, call: str, payload=None, *, query: str = "") -> dict:
         from . import fetch
@@ -190,9 +240,9 @@ class ProductClient:
         url = endpoint_url(self._canopy_url, call)
         body = b"" if payload is None else json.dumps(payload, separators=(",", ":")).encode()
         bearer = self._key or request_token(self._site, self._signing_key, url, self.product, body=body,
-                                            workspace=self._workspace)
+                                            method=method, query=query, workspace=self._workspace)
         try:
-            status, raw = self._send(method, url + query, body, {"Authorization": f"Bearer {bearer}"})
+            status, raw = self._send(method, f"{url}?{query}" if query else url, body, {"Authorization": f"Bearer {bearer}"})
         except fetch.FetchError as exc:
             raise ProductError("unreachable", str(exc)) from exc
         try:
@@ -206,6 +256,13 @@ class ProductClient:
             code, sep, _ = detail.partition(":")
             raise ProductError(code if sep and code.isidentifier() else "refused", detail, status=status)
         return answer
+
+
+def _area(key: str, given: Mapping) -> dict:
+    metrics = {k: v for k, v in given.items() if k != "by_actor"}
+    split = given.get("by_actor")
+    return {"key": key, "metrics": metrics,
+            **({"by_actor": {who: dict(part) for who, part in split.items()}} if split else {})}
 
 
 def _send(method: str, url: str, body: bytes, headers: dict) -> tuple[int, bytes]:

@@ -112,6 +112,17 @@ def test_a_request_is_used_once_and_for_its_own_url_and_body(acme):
     assert status == 401 and b"wrong_audience" in raw
 
 
+def test_a_request_is_for_its_own_method_and_query(acme):
+    signed = []
+    client(acme, send=lambda *a: signed.append(a) or (200, b"{}")).usage(weeks=2)
+    method, url, body, headers = signed[0]
+    status, raw = _send(method, url.replace("weeks=2", "weeks=26"), body, headers)
+    assert status == 401 and b"wrong_query" in raw
+    status, raw = _send("POST", url, body, headers)
+    assert status == 401 and b"wrong_method" in raw
+    assert _send(method, url, body, headers)[0] == 200      # a refusal did not spend it
+
+
 def test_a_signed_request_opens_nothing_else(acme):
     signed = []
     client(acme, send=lambda *a: signed.append(a) or (200, b"{}")).areas()

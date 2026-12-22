@@ -263,6 +263,17 @@ def test_a_failure_reason_is_capped_and_blank_is_none():
     assert ts.derive(_turn(Turn.FAILED, result_note="   ")).detail is None
 
 
+def test_a_failure_shows_the_runners_reason_not_what_the_agent_was_saying():
+    said = "All passing. Next I'm opening the PR.\n\n" + "x" * 400 + "\n\n"
+    own = said + "turn ended: cancelled (the adapter's own: canopy sent no cancel; adapter version unknown)"
+    assert ts.derive(_turn(Turn.FAILED, result_note=own)).detail == ts.CUT_OFF
+    for gone in ("[runner] the turn's process was gone when the runner restarted",
+                 "[runner] the turn's process (pid 71) is gone and its relay (pid 70) left no exit status — x"):
+        assert ts.derive(_turn(Turn.FAILED, result_note=gone)).detail == ts.CUT_OFF
+    refused = ts.derive(_turn(Turn.FAILED, result_note=said + "turn ended: refusal (x)"))
+    assert refused.detail == "turn ended: refusal (x)"
+
+
 def test_only_a_failure_carries_a_detail():
     # A done turn's note is its summary, not an error — never render it as one.
     st = ts.derive(_turn(Turn.DONE, claimed=_Runner(), result_note="chat reply bridged"))

@@ -136,14 +136,15 @@ def _told_by_its_chat(turn: Turn) -> bool:
 
 
 def _retry_coming(turn: Turn, verdict: dict, now) -> bool:
-    """`faults.sweep` is about to queue it again by itself: the session is delayed for this
-    fault and `faults.retry_plan` would retry it. Telling the person it failed would be news
-    the retry makes stale a minute later. (Past `faults.RETRY_WITHIN` no retry comes, so a
+    """`faults.sweep` is about to pick it up by itself: the session's own verdict says so for
+    a failed message, `faults.retry_plan` for one dropped unclaimed. Telling the person it
+    failed would be news the retry makes stale a minute later. (Past `faults.RETRY_WITHIN` no retry comes, so a
     sweep that never ran still ends in a notice.)"""
-    kind = {Turn.FAILED: feed.FAILED, Turn.MISSED: feed.UNPICKED}.get(turn.status)
-    if kind is None or not turn.chat_session_id or (verdict.get("delayed") or {}).get("kind") != kind:
+    if verdict.get("why") == feed.RESUMING_WHY:
+        return True
+    if turn.status != Turn.MISSED or (verdict.get("delayed") or {}).get("kind") != feed.UNPICKED:
         return False
-    return bool(faults.retry_plan(turn.chat_session, turn, kind, now))
+    return bool(faults.retry_plan(turn.chat_session, turn, feed.UNPICKED, now))
 
 
 def item_for(turn: Turn, now) -> dict | None:

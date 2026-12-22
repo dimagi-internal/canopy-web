@@ -1862,6 +1862,20 @@ def test_the_install_targets_a_prefix_the_service_user_can_write(cloud_runner, m
     assert cmd[-1].startswith(cloud_runner.ACP_ADAPTER_PACKAGE + "@"), f"unpinned install: {cmd}"
 
 
+def test_the_synced_clones_pin_is_installed_not_the_one_imported_before_the_sync(
+        cloud_runner, monkeypatch, tmp_path):
+    import canopy_acp.client as client
+    monkeypatch.setattr(client, "ADAPTER_VERSION", "1.0.0")   # imported before the sync
+    monkeypatch.setattr(client, "installed_version", lambda _prefix: "1.0.0")
+    monkeypatch.setattr(cloud_runner, "RUNNER_SRC_DIR", str(tmp_path))
+    synced = tmp_path / "runner" / "canopy_acp" / "canopy_acp" / "client.py"
+    synced.parent.mkdir(parents=True)
+    synced.write_text('ADAPTER_VERSION = "1.0.1"\n')
+    runs, logs = _acp_install(cloud_runner, monkeypatch, on_path="/usr/bin/claude-agent-acp")
+    assert [r[-1] for r in runs] == [cloud_runner.ACP_ADAPTER_PACKAGE + "@1.0.1"]
+    assert any("upgraded from 1.0.0" in m and "@1.0.1" in m for m in logs), logs
+
+
 def test_nothing_is_installed_when_the_executor_is_not_acp(cloud_runner, monkeypatch):
     runs, _ = _acp_install(cloud_runner, monkeypatch, executor="cli", on_path=None)
     assert runs == []

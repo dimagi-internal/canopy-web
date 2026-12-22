@@ -6,7 +6,7 @@ import type { JSX } from 'react'
 // means the same thing on every page. `data-tone` carries the tone for tests.
 
 /** `asking`: a question is put to you. `running`: being worked now. `held`:
- *  waiting for a runner to take it or come back. `idle`: nothing is moving. */
+ *  under way but nothing runs right now (queued, waiting for a runner, delayed). `idle`: nothing is moving. */
 export type DotTone = 'asking' | 'running' | 'held' | 'idle'
 
 export function StateDot({

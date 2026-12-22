@@ -512,9 +512,23 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
     // default is to load the file in place of canopy, and this window has no Back.
     // The page cancels such drops itself (frontend/src/lib/strayFileDrop.ts); this
     // catches one from a page built before it did.
+    //
+    // A link to another app (slack://, mailto:): WebKit cannot load it, so allowing it does
+    // nothing. Hand it to macOS as a browser would, for the page itself only: a framed
+    // document (an app page, an uploaded one) does not get to launch apps. A new-window
+    // request has no target frame and goes through createWebViewWith below.
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        decisionHandler(navigationAction.request.url?.isFileURL == true ? .cancel : .allow)
+        guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else {
+            return decisionHandler(.allow)
+        }
+        if url.isFileURL { return decisionHandler(.cancel) }
+        let loadsHere: Set<String> = ["http", "https", "about", "blob", "data", "javascript"]
+        guard !loadsHere.contains(scheme), let target = navigationAction.targetFrame else {
+            return decisionHandler(.allow)
+        }
+        if target.isMainFrame { NSWorkspace.shared.open(url) }
+        decisionHandler(.cancel)
     }
 
     // window.open / target=_blank: open in the default browser rather than nowhere.

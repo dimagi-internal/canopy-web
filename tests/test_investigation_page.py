@@ -130,7 +130,8 @@ def test_a_stall_says_so_in_words_and_shows_no_error(world):
 
 
 def test_the_session_page_and_its_list_row_name_the_same_investigation(world, failed):
-    s, _turn, inv = failed
+    s, turn, inv = failed
+    Turn.objects.filter(pk=turn.pk).update(initiator_kind="system")   # an unattended run: the fleet's fault
     detail = world.c.get(f"/api/canopy-sessions/{s.pk}").json()
     row = base._row(world, s)
     assert detail["delayed"] == row["attention"]["delayed"]

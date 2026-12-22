@@ -4,7 +4,7 @@
                      visitor assertions with (`tokens.AppCredential`: its JWKS URL or pasted public keys). The product
                      named must be LINKED to that site (`Product.site`, set by an owner or admin of the product's
                      workspace, a site of that same workspace). canopy holds no secret for it. The wire and its checks
-                     are the SDK's (`canopy_sdk.products`): bound to this URL and this exact body, 60 s, used once.
+                     are the SDK's (`canopy_sdk.products`): bound to this method, URL, query and exact body, 60 s, used once.
   a product key      `Authorization: Bearer cprk_…` (`ProductKey`), for a product that is not a host site.
 
 Both reach the same routes and nothing else, and neither is a person. A site not linked to the product, an unknown
@@ -77,6 +77,7 @@ def _by_site(request: HttpRequest, token: str) -> Caller:
 
     try:
         claims = wire.verify_request(token, keys, audiences=_audiences(request), body=request.body, spend_jti=spend,
+                                     method=request.method, query=request.META.get("QUERY_STRING", ""),
                                      algorithms=assertions.allowed_algorithms())
     except wire.ProductError as e:
         raise _refused(401, e.code, e.message) from e

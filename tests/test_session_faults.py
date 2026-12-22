@@ -1,9 +1,10 @@
 """Faults are the fleet's, not the person's (apps/canopy_sessions/faults.py, feed.py).
 
-A session whose turn failed, stalled or was never picked up is `working` with a `delayed`
-marker: never on the person's feed, never a push, and handed to a failure investigation
-whose holder the marker names. The one thing a person can fix — their own unsent text in
-the prompt box — is `yours` and blocking. A paused/offline box is told to its OWNER once,
+A session that stalled, was never picked up, or whose unattended run failed is `working`
+with a `delayed` marker: never on the person's feed, never a push, and handed to a failure
+investigation whose holder the marker names. A person's own work that was cut off is resumed
+once; when nothing is coming it is `yours`, and says so. Their own unsent text in the prompt
+box is `yours` and blocking. A paused/offline box is told to its OWNER once,
 per runner (`feed_status` "parked"), and to nobody else.
 """
 from __future__ import annotations
@@ -17,10 +18,11 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions import faults, feed, provenance
+from apps.canopy_sessions import carry_on, faults, feed, provenance
 from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionParticipant
 from apps.harness.ledger import append_events
 from apps.harness.models import FailureInvestigation, Runner, Turn
+from apps.harness.services import CONTINUES
 from apps.harness.testing import enrolled
 from apps.push import services as push_services
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -92,11 +94,13 @@ def test_a_held_prompt_is_yours_and_blocking(world):
 
 # --- the fleet's: each fault -------------------------------------------------------
 
-def test_a_failed_turn_is_working_and_delayed_off_the_feed_with_no_push(world):
+def test_a_failed_unattended_run_is_delayed_off_the_feed_and_names_who_has_it(world):
+    """Nobody is waiting on a schedule's run: its failure is the fleet's, not a person's move."""
     s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "On it.")))
     t = _turn(world, s, Turn.FAILED)
+    Turn.objects.filter(pk=t.pk).update(initiator_kind="system", initiator_via="schedule")
     row = _row(world, s)
-    assert row["attention"]["move"] == "working"
+    assert row["attention"]["move"] == "working" and row["attention"]["running"] is False
     assert row["attention"]["delayed"]["kind"] == "failed"
     assert row["feed_status"] == ""
     assert push_services._worth_a_push(s, world.jj) is False
@@ -109,6 +113,106 @@ def test_a_failed_turn_is_working_and_delayed_off_the_feed_with_no_push(world):
     # Handed to a person, it names them.
     FailureInvestigation.objects.filter(pk=inv.pk).update(status=FailureInvestigation.ESCALATED, handler=world.mate)
     assert _row(world, s)["attention"]["delayed"]["handled_by"] == "mate"
+
+
+# --- a person's work that stopped partway ---------------------------------------------
+
+CUT_OFF_NOTE = ("Deploying now.\n\nturn ended: cancelled (the adapter's own: canopy sent no cancel; "
+                "adapter version unknown)")
+
+
+def _is_theirs(w, s):
+    a = _row(w, s)["attention"]
+    return (a["move"], a["why"], a["running"], a["delayed"]) == ("yours", feed.STOPPED_PARTWAY, False, None)
+
+
+@pytest.mark.parametrize("status", [Turn.FAILED, Turn.LOST])
+def test_a_persons_turn_that_stopped_with_nothing_coming_is_their_move(world, status):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "On it.")))
+    _turn(world, s, status, result_note="exit 1")
+    assert _is_theirs(world, s)
+    assert _row(world, s)["feed_status"] == feed.WAITING
+    # The stuck-message alert (or its investigation's) tells them; a finish push would be a second notice.
+    assert push_services._worth_a_push(s, world.jj) is False
+    assert faults.sweep() == {"retried": 0, "opened": 0}
+
+
+def test_a_cut_off_chat_is_resumed_once_then_is_its_persons(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Deploying now.")))
+    t = _turn(world, s, Turn.FAILED, result_note=CUT_OFF_NOTE)
+    before = _row(world, s)["attention"]
+    assert (before["move"], before["why"], before["running"]) == ("working", feed.RESUMING_WHY, False)
+    assert faults.sweep() == {"retried": 1, "opened": 0}
+
+    t.refresh_from_db()
+    assert t.status == Turn.FAILED   # what happened to it stays on record
+    again = Turn.objects.exclude(pk=t.pk).get()
+    assert again.status == Turn.QUEUED and again.chat_session_id == s.pk
+    assert again.origin_ref[CONTINUES] == str(t.pk) and faults.retried_how(again) == "resumed"
+    assert (again.initiator_kind, again.initiator_user) == ("user", world.jj)   # works for whoever it worked for
+    assert "find out what was already done" in again.prompt and again.prompt.endswith("Ship it")
+    assert faults.sweep() == {"retried": 0, "opened": 0}
+
+    # Cut off again: no second try.
+    Turn.objects.filter(pk=again.pk).update(status=Turn.FAILED, finished_at=timezone.now(), claimed_by=world.laptop,
+                                            claimed_at=timezone.now(), result_note=CUT_OFF_NOTE)
+    assert _is_theirs(world, s)
+    assert faults.sweep() == {"retried": 0, "opened": 0}
+    assert Turn.objects.count() == 2
+
+
+def test_a_message_typed_into_the_run_that_was_cut_off_is_resumed_with_it(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Deploying now.")))
+    host = _turn(world, s, Turn.FAILED, result_note=CUT_OFF_NOTE)
+    rider = _turn(world, s, Turn.FAILED, rides_turn=host, result_note="delivered into the running turn — failed")
+    # Even one canopy sent itself: whose work it is, is the run's.
+    Turn.objects.filter(pk=rider.pk).update(initiator_kind="system", initiator_via="child_idle")
+    assert _row(world, s)["attention"]["why"] == feed.RESUMING_WHY
+    assert faults.sweep()["retried"] == 1
+    assert Turn.objects.get(status=Turn.QUEUED).origin_ref[CONTINUES] == str(host.pk)
+
+
+def test_canopys_own_message_in_a_persons_chat_is_theirs_and_resumed(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Dispatched.")))
+    _turn(world, s, Turn.DONE, ago=dt.timedelta(minutes=9))
+    t = _turn(world, s, Turn.FAILED, result_note="exit 1")
+    Turn.objects.filter(pk=t.pk).update(initiator_kind="system", initiator_via="child_idle")
+    assert _is_theirs(world, s)
+    Turn.objects.filter(pk=t.pk).update(result_note=CUT_OFF_NOTE)
+    assert _row(world, s)["attention"]["why"] == feed.RESUMING_WHY
+
+
+@pytest.mark.parametrize("case", ["stopped", "lost", "old", "managed", "mail", "no_access"])
+def test_a_cut_off_run_is_not_resumed_when_it_should_not_be(world, case):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Deploying now.")))
+    t = _turn(world, s, Turn.LOST if case == "lost" else Turn.FAILED, result_note=CUT_OFF_NOTE,
+              ago=dt.timedelta(hours=1) if case == "old" else dt.timedelta(minutes=2))
+    if case == "stopped":
+        append_events(t, [{"kind": "cancel_requested", "payload": {"by": "jj"}}])
+    elif case == "managed":
+        Session.objects.filter(pk=s.pk).update(ownership="managed")
+    elif case == "mail":
+        Turn.objects.filter(pk=t.pk).update(origin=Turn.ORIGIN_EMAIL)
+    elif case == "no_access":
+        out = User.objects.create_user("gone", "gone@example.com", "pw")
+        Turn.objects.filter(pk=t.pk).update(initiator_user=out)
+    assert _is_theirs(world, s)
+    assert faults.sweep()["retried"] == 0
+    assert Turn.objects.count() == 1
+
+
+def test_a_resume_that_is_refused_is_the_persons_at_once(world, monkeypatch):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Deploying now.")))
+    t = _turn(world, s, Turn.FAILED, result_note=CUT_OFF_NOTE)
+
+    def refuse(*a, **k):
+        raise ValueError("no")
+
+    monkeypatch.setattr(carry_on, "after_cut_off", refuse)
+    assert faults.sweep() == {"retried": 0, "opened": 0}
+    assert _is_theirs(world, s)
+    t.refresh_from_db()
+    assert faults.retried_how(t) == ""   # nothing was tried, so no notice claims it was
 
 
 def test_a_message_never_picked_up_is_investigated_once_and_names_who_has_it(world):

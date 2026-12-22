@@ -368,9 +368,20 @@ const OUTCOME_WORD: Record<string, string> = {
   too_few: 'too few to tell', waiting: 'still being measured',
 }
 
+/** An area's weekly number either side of a fix: its mean per week, or its errors as a share of its requests. */
+function areaMetricText(oc: NonNullable<BrainOutput['outcome']>, area: string, metric: string): string {
+  // `total` is the requests they are a share of, or else the window's whole weeks: never more than two.
+  const share = metric === 'errors' && oc.before.total > 2
+  const side = (r: number | null | undefined) =>
+    r == null ? 'none' : share ? `${Math.round(r * 1000) / 10}%` : String(Math.round(r))
+  const what = metric === 'p95_ms' ? 'response time in ms' : share ? metric : `${metric} a week`
+  return `${area} ${what}: ${side(oc.before.rate)} before, ${side(oc.after.rate)} after`
+}
+
 /** Whether the number a done finding names moved after its fix, in words. */
 export function outcomeText(oc: NonNullable<BrainOutput['outcome']>): string {
-  const [name, arg] = oc.signal.split(':')
+  const [name, arg, metric] = oc.signal.split(':')
+  if (name === 'area_metric') return `${areaMetricText(oc, arg, metric)} — ${OUTCOME_WORD[oc.verdict] ?? oc.verdict}.`
   const what = name === 'agent_failed_runs' ? `${arg}'s failed runs` : `errors from ${arg}`
   const pct = (r: number | null | undefined) => (r == null ? 'none' : `${Math.round(r * 1000) / 10}%`)
   return `${what[0].toUpperCase()}${what.slice(1)}: ${pct(oc.before.rate)} of ${oc.before.total} before, ` +

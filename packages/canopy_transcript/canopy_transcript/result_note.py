@@ -88,17 +88,20 @@ def cap(text: str, url: str = "", limit: int = MAX_CHARS) -> str:
 #: failed (cloud_runner: "[runner] out of Claude usage — …", "[runner] this box is
 #: not signed in …").
 RUNNER_PREFIX = "[runner] "
+#: …and how the ACP turn does (`canopy_acp/turn.py`: "turn ended: cancelled (…)"). canopy-web
+#: decides from it whether the turn was cut off (`apps/harness/turn_status.py::cut_off`).
+ENDED_PREFIX = "turn ended: "
 
 
 def _runner_reason(text: str, room: int) -> str:
-    """The runner's closing `[runner] …` paragraph, as the tail a cut keeps ("" when
+    """The runner's closing `[runner] …` or `turn ended: …` paragraph, as the tail a cut keeps ("" when
     the reply does not end with one). Cut to `room` if it is longer.
 
     Example: every Claude login on the box hits its cap mid-turn, and the runner
     appends its "[runner] out of Claude usage" paragraph to the agent's long partial
     reply. A cut that kept the head of the reply and dropped that paragraph would make
     the failure read as the agent narrating its work, with no cause to go on."""
-    at = text.rfind("\n\n" + RUNNER_PREFIX)
+    at = max(text.rfind("\n\n" + prefix) for prefix in (RUNNER_PREFIX, ENDED_PREFIX))
     if at < 0 or room <= 0:
         return ""
     tail = text[at:].rstrip()

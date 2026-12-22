@@ -5,6 +5,7 @@ import datetime as dt
 from typing import Literal
 
 from apps.common.schemas import StrictModel
+from apps.products.schemas import AreaMetricOut, AreaReportOut
 from apps.workspaces.schemas import AnalyticsAgentOut, AnalyticsUserOut
 
 
@@ -118,8 +119,11 @@ class SystemPulseOut(StrictModel):
 class PulseAreaUsageOut(StrictModel):
     # Which number `work` is: requests, actions or views (the first the area reports); "" with none.
     unit: str
-    # One per shown week, oldest first; null where the week did not report it.
+    # One per shown week, oldest first; null where the week did not report it (`work` is then 0: read `reports`).
     work: list[int]
+    # The part of `work` that was people using it themselves, and the part that was agents; null where not told apart.
+    by_people: list[int | None]
+    by_agents: list[int | None]
     people: list[int | None]
     errors: list[int | None]
     # The share (0-100) of the week's use from the area's busiest person: one power user, never named.
@@ -156,6 +160,9 @@ class PulseProductOut(StrictModel):
     areas: list[PulseProductAreaOut]
     # Requests no area claims, per shown week (the product's `unmapped`), when it reports them.
     unmapped: list[int] | None = None
+    # How each shown week was counted, and what each metric counts.
+    reports: list[AreaReportOut]
+    metrics: list[AreaMetricOut]
 
 
 class PulseAreaRuleOut(StrictModel):

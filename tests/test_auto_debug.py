@@ -18,7 +18,7 @@ from apps.agents.models import Agent
 from apps.attention.models import Alert, AlertEvent
 from apps.canopy_sessions.models import Session
 from apps.events.models import Event
-from apps.harness import auto_debug, claim, services
+from apps.harness import auto_debug, claim, services, session_sync
 from apps.harness import initiator as who
 from apps.harness.models import FailureInvestigation, Runner, RunnerDrill, Turn, TurnEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -113,6 +113,18 @@ def test_a_failed_turn_triggers_the_debugger_with_a_self_contained_prompt(ada, w
     assert not alert.events.filter(kind=AlertEvent.NOTIFIED).exists()
 
 
+@pytest.mark.parametrize("note, said", [
+    ("Secret plans.\n\nturn ended: cancelled (the adapter's own: canopy sent no cancel)", "ACE run cut off"),
+    (NOT_RECEIVED.format(task="c-1"), "ACE run may have missed a message"),
+    ("Secret plans went wrong", "ACE run failed"),
+])
+def test_the_debug_session_is_named_for_the_investigation_without_quoting_the_note(ada, ws, runner, note, said):
+    ace = Agent.objects.create(slug="ace", name="ACE", workspace=ws)
+    _fail(ace, runner, note)
+    inv, debug = FailureInvestigation.objects.get(), _debug_turns().get()
+    assert session_sync.turn_session_title(debug, debug.prompt) == f"Investigate #{inv.pk}: {said}"
+
+
 def test_the_same_failure_on_other_agents_and_sessions_only_counts(ada, ws, runner):
     for slug in ("ace", "echo", "eva"):
         _fail(_agent(ws, slug), runner, NOT_RECEIVED.format(task=f"c-{slug}-slack-{uuid.uuid4().hex[:4]}"))
@@ -142,6 +154,16 @@ def test_normalization_strips_ids_paths_numbers_and_names():
         known={"cloud-ec2-1": "<runner>"})
     assert a == b
     assert "hasn't" in auto_debug.normalize_note("it hasn't shown up in that session's transcript")
+
+
+def test_one_fault_that_stops_many_turns_is_one_investigation():
+    """The agent's own words come before "turn ended: …" and differ in every turn; so does
+    the agent's name, which is not the start of "adapter"."""
+    ended = "turn ended: cancelled (the adapter's own: canopy sent no cancel; adapter version unknown)"
+    a = auto_debug.normalize_note(f"All 81 tests pass.\n\n{ended}", known={"ada": "<agent>"})
+    b = auto_debug.normalize_note(f"Reading the logs.\nNext I'll look.\n\n{ended}", known={"hal": "<agent>"})
+    assert a == b == auto_debug.normalize_note(ended)
+    assert a != auto_debug.normalize_note("All 81 tests pass.\n\nturn ended: refusal (the model's own)")
 
 
 def test_each_undelivered_cause_is_its_own_investigation():
