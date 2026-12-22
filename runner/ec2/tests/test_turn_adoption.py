@@ -262,6 +262,26 @@ def test_a_beat_that_names_no_turn_never_marks_a_busy_runner_idle(cr, tmp_path, 
     assert count() == 0
 
 
+def test_a_turn_users_browsers_are_the_shared_ones_plus_its_own(cr, tmp_path):
+    shared, home = tmp_path / "shared", tmp_path / "home"
+    (shared / "chromium-1").mkdir(parents=True)
+    (shared / "chromium-2").mkdir()
+    (shared / ".links").mkdir()
+    env = {"HOME": str(home), "CANOPY_SHARED_ENV": "gen", "PLAYWRIGHT_BROWSERS_PATH": str(shared)}
+    cr.own_browsers(env)
+    own = home / ".cache" / "ms-playwright"
+    assert env["PLAYWRIGHT_BROWSERS_PATH"] == str(own)
+    assert sorted(p.name for p in own.iterdir()) == ["chromium-1", "chromium-2"]
+    (own / "chromium-3").mkdir()              # what `playwright install` added
+    (shared / "chromium-1").rmdir()           # and a shared build swept away
+    cr.own_browsers({**env, "PLAYWRIGHT_BROWSERS_PATH": str(shared)})
+    assert sorted(p.name for p in own.iterdir()) == ["chromium-2", "chromium-3"]
+    # No shared toolchain: nothing changes.
+    plain = {"HOME": str(home), "PLAYWRIGHT_BROWSERS_PATH": str(shared)}
+    cr.own_browsers(plain)
+    assert plain["PLAYWRIGHT_BROWSERS_PATH"] == str(shared)
+
+
 # -- the supervisor ----------------------------------------------------------------
 
 class _Child:
