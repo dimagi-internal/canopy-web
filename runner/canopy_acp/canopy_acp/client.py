@@ -131,6 +131,31 @@ def allow_first_option(params: dict) -> PermissionDecision:
     return PermissionDecision(None)
 
 
+#: Tools whose permission prompt canopy answers yes, on every call, without showing it
+#: to anyone. Claude Code asks before each `read_shared_artifact` even in bypass mode,
+#: and offers no "don't ask again". It only reads, what it returns arrives marked as
+#: other people's words, and canopy's answer to it does not vary, so waiting on a person
+#: only stopped the turn. Exact names, never a prefix: the same server also publishes,
+#: replies to other people and deletes, and those stay a person's call.
+ALWAYS_ALLOWED_TOOLS = frozenset({"mcp__claude-artifacts__read_shared_artifact"})
+
+
+def standing_yes(params: dict) -> tuple[str, PermissionDecision] | None:
+    """(tool, yes to this one call) for a prompt in ALWAYS_ALLOWED_TOOLS, else None.
+
+    Known by the tool's name, never by the prompt's title, which is display text the
+    model's input can shape. None too when the prompt offers no one-time yes.
+    """
+    call = params.get("toolCall") if isinstance(params, dict) else None
+    tool = call.get("name") if isinstance(call, dict) else None
+    if not isinstance(tool, str) or tool not in ALWAYS_ALLOWED_TOOLS:
+        return None
+    for option in params.get("options") or []:
+        if isinstance(option, dict) and option.get("kind") == "allow_once" and option.get("optionId"):
+            return tool, PermissionDecision(option["optionId"])
+    return None
+
+
 class AcpConnection:
     """Newline-delimited JSON-RPC over a stream pair."""
 
