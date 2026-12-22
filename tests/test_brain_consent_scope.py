@@ -10,7 +10,7 @@ from django.test import Client
 
 from apps.brain import cascade, consent
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.brain_world import brain_world, member
+from tests.fixtures.brain_world import agree, brain_world, member
 
 pytestmark = pytest.mark.django_db
 
@@ -115,3 +115,20 @@ def test_the_individual_copy_says_coaches_read_transcripts_and_managers_never_do
     assert "transcript" in by["individual"]["seen_by"] and "coach" in by["individual"]["seen_by"]
     assert "never" in by["individual"]["seen_by"]
     assert "agree" in by["project"]["summary"] or "agree" in by["project"]["seen_by"]
+
+
+def test_a_change_never_writes_an_old_row_back_over_a_revocation(w, monkeypatch):
+    from django.utils import timezone
+
+    from apps.brain.models import LearningConsent
+
+    row = agree(w["alice"], "individual", "system")
+
+    def meanwhile(directives):                                               # a revocation lands mid-change
+        LearningConsent.objects.filter(pk=row.pk).update(revoked_at=timezone.now())
+        return list(directives)
+
+    monkeypatch.setattr(consent, "_clean_directives", meanwhile)
+    consent.set_consent(w["alice"], classes=["individual"], directives=["Keep it short"])
+    row.refresh_from_db()
+    assert row.revoked_at is not None

@@ -354,3 +354,12 @@ def test_a_coach_sees_outputs_only_of_the_workspaces_they_coach(w):
     asked = coach_in_turn(coach, asked_by=w["alice"])
     assert here.pk in _ids(asked, "acme") and there.pk not in _ids(asked, "beta")
     assert there.pk in _ids(w["alice"], "beta")
+
+
+def test_a_null_in_a_change_is_not_sent_and_widens_nothing(w):
+    assert send(client(w["root"]), "post", "/api/brain/capabilities/", GOOD).status_code == 200
+    url = f"/api/brain/capabilities/{GOOD['slug']}/"
+    before = client(w["root"]).get("/api/brain/capabilities/").json()
+    r = send(client(w["root"]), "patch", url, {"audience": None, "operators": None, "entry": None, "enabled": None})
+    assert r.status_code == 200, r.content
+    assert client(w["root"]).get("/api/brain/capabilities/").json() == before

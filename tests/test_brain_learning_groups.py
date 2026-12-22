@@ -301,3 +301,20 @@ def test_a_reader_who_may_not_manage_is_not_told_why_sessions_are_not_read(w):
     _session(w, w["quiet"], w["kc"])
     got = _ready(w["editor"]).json()
     assert got["can_manage"] is False and got["sessions"]["core"] == 2 and got["sessions"]["blocked"] == []
+
+
+def test_deleting_it_leaves_no_words_in_a_finding_s_judgment(w):
+    out = _found(w)
+    BrainOutput.objects.filter(pk=out.pk).update(judgment={"basis": "alice said so"})
+    assert _client(w["lead"]).delete(f"{GROUPS}kc-and-mbw/").status_code == 204
+    out.refresh_from_db()
+    assert (out.state, out.judgment) == (BrainOutput.WITHDRAWN, {})
+
+
+def test_whoever_runs_a_group_s_target_may_have_a_run_read_again(w):
+    target = _grouped(w)
+    _session(w, w["alice"], w["kc"], w["mbw"])
+    [run] = fire(target)
+    url = f"/api/w/connect/brain/runs/{run.pk}/reread"
+    assert _client(w["editor"]).post(url, {}, content_type="application/json").status_code == 403
+    assert _client(w["other"]).post(url, {}, content_type="application/json").status_code == 200

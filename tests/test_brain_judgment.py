@@ -185,3 +185,42 @@ def test_only_the_people_who_act_for_its_audience_restate_a_finding(w):
     member(plain, w["ws"])
     assert _post(plain, out, {"judgment": _j()}).status_code in (403, 404)
     assert _post(stranger, out, {"judgment": _j()}).status_code in (403, 404)
+
+
+def test_a_status_set_from_an_old_copy_never_puts_back_words_a_removal_took_out(w):
+    from apps.brain import cascade
+
+    run, [src] = _run(w)
+    old = _emit(run, src)
+    cascade.withdraw(BrainOutput.objects.filter(pk=old.pk))
+    with pytest.raises(ValueError, match="withdrawn"):
+        findings.set_status(old, "done", by=w["owner"], signal="mcp_tool_errors:brain_read")
+    old.refresh_from_db()
+    assert (old.body, old.title, old.judgment, old.status) == ({}, "", {}, "open")
+
+
+def test_references_added_from_two_old_copies_are_both_kept(w):
+    run, [src] = _run(w)
+    out = _emit(run, src)
+    findings.set_status(out, "done", by=w["owner"])
+    one, two = BrainOutput.objects.get(pk=out.pk), BrainOutput.objects.get(pk=out.pk)
+    findings.add_refs(one, [{"kind": "pr", "url": "https://github.com/a/b/pull/1"}], by=w["owner"])
+    findings.add_refs(two, [{"kind": "pr", "url": "https://github.com/a/b/pull/2"}], by=w["owner"])
+    out.refresh_from_db()
+    assert [r["url"][-1] for r in out.fix_refs] == ["1", "2"]
+
+
+def test_a_finding_already_over_the_size_limit_can_still_be_said_again(w):
+    run, [src] = _run(w)
+    out = _emit(run, src)
+    BrainOutput.objects.filter(pk=out.pk).update(body={**out.body, "examples": ["x" * emit.MAX_BODY_CHARS]})
+    assert judgment.restate(out, _j(), title="Say it plainly").title == "Say it plainly"
+    with pytest.raises(judgment.JudgmentError, match="within"):
+        judgment.restate(out, _j(), body={"suggested_fix": "longer still"})
+
+
+def test_restated_facts_meet_the_rule_an_emit_meets(w):
+    run, [src] = _run(w)
+    out = _emit(run, src)
+    with pytest.raises(judgment.JudgmentError, match="no agent"):
+        judgment.restate(out, _j(), body={"facts": [{"predicate": "affects", "object": "agent:nobody"}]})

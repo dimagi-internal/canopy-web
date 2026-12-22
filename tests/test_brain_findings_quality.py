@@ -274,3 +274,18 @@ def test_a_finding_whose_source_was_a_session_without_rows_cannot_ground(w):
     with pytest.raises(emit.EmitRefusedError) as e:
         _emit(run, src.pk, [{"source": src.pk, "index": 0, "quote": "anything at all"}])
     assert "served no message of source" in str(e.value)
+
+
+def test_a_finding_without_its_target_takes_the_workspace_s_window_never_an_agent_s(w):
+    from apps.agents.models import Agent
+    from apps.brain import targets
+    from apps.brain.models import BrainTarget
+    from tests.fixtures.brain_world import aim
+
+    targets.remove(w["target"])
+    about = Agent.objects.create(slug="narrow", name="Narrow", owner=w["owner"], workspace=w["ws"])
+    narrow = aim(w["sys"], w["ws"], by=w["owner"], agent=about)              # the older of the two
+    BrainTarget.objects.filter(pk=narrow.pk).update(fade_days=3)
+    whole = aim(w["sys"], w["ws"], by=w["owner"])
+    BrainTarget.objects.filter(pk=whole.pk).update(fade_days=77)
+    assert findings.fade_days_of(BrainOutput(capability=w["sys"], workspace=w["ws"], body={})) == 77

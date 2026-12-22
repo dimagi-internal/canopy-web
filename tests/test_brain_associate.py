@@ -638,3 +638,8 @@ def test_one_session_failing_does_not_stop_the_pass(w, monkeypatch):
     monkeypatch.setattr(sources, "for_session", flaky)
     out = associate.run_due()
     assert len(calls) >= 2 and out["made"] == len(calls) - 1
+
+
+@pytest.mark.parametrize("path", [".github/workflows", "./.github/workflows/ci.yml", "/a/wt/.github/workflows/ci.yml"])
+def test_a_directory_starting_with_a_dot_matches_itself(path):
+    assert associate.path_matches(path, [".github/workflows"]) is True
