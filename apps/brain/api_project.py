@@ -60,17 +60,19 @@ def readiness(project: AgentProject, *, reasons: bool) -> dict:
     cap = BrainCapability.objects.filter(slug=LEARNER).first()
     purpose = (cap.purposes or [""])[0] if cap is not None else ""
     blocked: Counter = Counter()
-    ok = 0
-    for source in _tied(project, SourceLink.CORE).order_by("-pk")[:MAX_JUDGED]:
+    core = list(_tied(project, SourceLink.CORE).order_by("-pk")[:MAX_JUDGED])
+    ok = set(eligibility.eligible_sources(cap, purpose).filter(pk__in=[s.pk for s in core])
+             .values_list("pk", flat=True)) if cap is not None else set()
+    for source in core if reasons else []:             # only the ones stopped are asked why, and only when it is shown
+        if source.pk in ok:
+            continue
         verdict = eligibility.explain(source, cap, purpose)
-        if verdict.ok:
-            ok += 1
-        else:
+        if not verdict.ok:
             blocked[verdict.reason if verdict.reason.startswith("sealed") else verdict.reason.partition(":")[0]] += 1
     shown = [{"reason": code, "sessions": n, "explanation": WHY.get(code, code).format(who="someone in it")}
              for code, n in blocked.most_common()] if reasons else []
     return {"core": _tied(project, SourceLink.CORE).count(), "adjacent": _tied(project, SourceLink.ADJACENT).count(),
-            "candidate": _tied(project, SourceLink.CANDIDATE).count(), "eligible": ok,
+            "candidate": _tied(project, SourceLink.CANDIDATE).count(), "eligible": len(ok),
             "blocked": shown}
 
 

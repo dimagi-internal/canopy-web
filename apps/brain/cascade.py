@@ -16,7 +16,7 @@ What was learned is written down with its sources (`OutputLineage`), so when a s
 
 A source is removed for an output when its words are gone (deleted, withdrawn, its session gone), when it is
 sealed, when the person the output is about took it out, or, for a shared use (`project`, `system`), when ANYONE
-ever took it out (as `eligibility.eligible` and `emit_allowed`: whoever they were, still in it or since taken out
+ever took it out (as `eligibility.eligible`: whoever they were, still in it or since taken out
 of it), or when the person the output is about, or for a shared output any person in the source when it was made,
 stopped agreeing to the class or narrowed their consent. About one person: removing X withdraws what was learned
 about X; what was learned about Y from Y's own words stays.
@@ -28,7 +28,7 @@ every later read; it destroys nothing already made. (Someone who once agreed and
 joined: that fails safe.)
 
 It is a tombstone, not a toggle: a withdrawn output stays withdrawn when the person lets the session back in
-(`consent.include`), when a replay emits it again (`emit_allowed`) or when a runner ships the rows again. The
+(`consent.include`), when a replay emits it again (`emit._still_open`) or when a runner ships the rows again. The
 one other store that keeps lineage, personal memory, is swept by name (`hcp_store.sweep`). The sweep is idempotent and
 skips what is already withdrawn."""
 from __future__ import annotations
@@ -84,7 +84,7 @@ def removed_reason(source: BrainSource | None, output_class: str, subject_user_i
     if participants.sealed_reason(source.session):
         return "sealed"
     if output_class in SHARED and SourceExclusion.objects.filter(source=source).exists():
-        return "excluded"                        # anyone's, permanently, as `eligible` and `emit_allowed`
+        return "excluded"                        # anyone's, permanently, as `eligible`
     if output_class in ABOUT_A_PERSON:
         people = [subject_user_id] if subject_user_id is not None else []
     else:
@@ -170,10 +170,14 @@ def _notify(slug: str, source: BrainSource, reason: str) -> None:
     RevocationNotice.objects.get_or_create(capability_slug=slug, source=source, defaults={"reason": reason[:40]})
 
 
-def emit_allowed(source: BrainSource) -> bool:
-    """May a new output cite `source`? Never one that was removed: a replay cannot bring it back."""
-    return (source.state == BrainSource.OPEN and not participants.sealed_reason(source.session)
-            and not SourceExclusion.objects.filter(source=source).exists())
+def lineage_reason(row: OutputLineage, cap, purpose: str, subject_user_id, seen: dict, memo: dict) -> str:
+    """`removed_reason` for what one lineage row fed (an output, an artifact) of learner `cap`. `seen` answers each
+    distinct (source, learner, purpose, subject, scope) once a sweep, `memo` who ever agreed to what."""
+    key = (row.source_id, cap.pk, purpose, subject_user_id, tuple(row.participant_scope or []))
+    if key not in seen:
+        seen[key] = removed_reason(row.source, cap.purpose_class, subject_user_id, row.participant_scope or [],
+                                   capability=cap.slug, purpose=purpose, memo=memo)
+    return seen[key]
 
 
 def withdraw_sources_whose_words_are_gone() -> int:
@@ -236,17 +240,11 @@ def sweep(source_ids=None) -> dict:
         out = outputs.get(oid)
         if out is None:
             continue
-        subject = out.subject_user_id
+        subject, purpose = out.subject_user_id, out.run.purpose if out.run_id else ""
         gone = []
         for r in rows:
-            key = (r.source_id, out.capability_id, out.run.purpose if out.run_id else "", subject,
-                   tuple(r.participant_scope or []))
-            if key not in seen:
-                seen[key] = removed_reason(r.source, out.capability.purpose_class, subject, r.participant_scope or [],
-                                           capability=out.capability.slug,
-                                           purpose=out.run.purpose if out.run_id else "")
-            if seen[key]:
-                gone.append((r.source, seen[key]))
+            if why := lineage_reason(r, out.capability, purpose, subject, seen, memo):
+                gone.append((r.source, why))
         if gone:
             done[_apply_output(out, gone, len(rows))] += 1
     scrub_link_evidence(source_ids, memo)

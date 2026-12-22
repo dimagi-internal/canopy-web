@@ -26,6 +26,7 @@ from __future__ import annotations
 import uuid
 
 from django.contrib.auth import get_user_model
+from django.db.models import Max
 from django.http import HttpRequest
 from ninja import Router, Status
 
@@ -326,9 +327,8 @@ def targets_out(user, ws: str) -> list[dict]:
     """Every target at `ws` and below, with its schedule and last run; `can_manage` where the viewer manages it."""
     acting = user
     rows = list(_visible_targets(ws).select_related("schedule__agent", "created_by"))
-    last: dict[int, BrainRun] = {}
-    for r in BrainRun.objects.filter(target__in=rows).only("pk", "target_id", "state", "created_at").order_by("-pk"):
-        last.setdefault(r.target_id, r)
+    newest = BrainRun.objects.filter(target__in=rows).values("target_id").annotate(pk=Max("pk")).values("pk")
+    last = {r.target_id: r for r in BrainRun.objects.filter(pk__in=newest).only("pk", "target_id", "state", "created_at")}
     where = {t.workspace_id for t in rows}
     if isinstance(user, actor_mod.Actor):
         managed, sup = user.managed(where), False

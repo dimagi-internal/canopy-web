@@ -137,10 +137,11 @@ def eligible_for(run: BrainRun):
     return qs
 
 
-def candidates(run: BrainRun, after: int = 0):
+def candidates(run: BrainRun):
     """The sources this run may read now, most recently active first: eligible, active in its window, not yet read by
-    this run, and not learned (`learned`). Annotated `_active` (the last activity) and `_resume` (the row a re-read
-    starts after, or None to read it whole). `after` is kept for callers; the order no longer depends on it."""
+    this run, and not learned: a CLEAN run of this feature read them for this subject (`_clean_reads`), no removal
+    asked for them again (`_redo`) and they have not grown since. Annotated `_active` (the last activity) and `_resume` (the row a re-read
+    starts after, or None to read it whole)."""
     qs = eligible_for(run).annotate(_active=activity())
     since = window_start(run)
     if since is not None:
@@ -214,12 +215,6 @@ def _redo(run: BrainRun):
                                                    output__subject_type=run.subject_type, output__subject=run.subject)
                     .annotate(key=Cast("output_id", CharField())).values("key"))
     return OutputLineage.objects.filter(output_kind="brain.output", output_id__in=redo_outputs).values("source_id")
-
-
-def learned(run: BrainRun) -> Q:
-    """The sources a CLEAN run of this feature already read for this subject, less those a removal asked to be
-    derived again. (`candidates` also lets a session that grew since back in.)"""
-    return Q(pk__in=_clean_reads(run).values("source_id")) & ~Q(pk__in=_redo(run))
 
 
 def _project_context(run: BrainRun) -> dict:

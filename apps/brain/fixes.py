@@ -68,8 +68,10 @@ def sessions_of(user, outs) -> dict[int, str]:
     them)."""
     ids = [str(o.pk) for o in outs]
     found: dict[int, str] = {}
-    for s in (Session.objects.filter(**{f"metadata__{SESSION_KEY}__in": ids}).order_by("created_at")):
-        if session_access.can_read(user, s):
+    fixing = list(Session.objects.filter(**{f"metadata__{SESSION_KEY}__in": ids}).order_by("created_at"))
+    readable = session_access.readable_ids(user, [s.pk for s in fixing])
+    for s in fixing:
+        if s.pk in readable:
             found[int(s.metadata[SESSION_KEY])] = scoped_path(s.workspace_id, f"/sessions/{s.pk}")
     return found
 

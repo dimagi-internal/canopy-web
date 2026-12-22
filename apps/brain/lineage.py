@@ -34,7 +34,7 @@ from apps.harness import turn_asker
 from apps.harness.models import Turn
 
 from . import participants
-from .cascade import removed_reason
+from .cascade import lineage_reason
 from .models import BrainRun, BrainRunArtifact, BrainRunRead, BrainSource, OutputLineage
 
 logger = logging.getLogger(__name__)
@@ -135,17 +135,25 @@ def _people(source: BrainSource) -> list[int]:
     return sorted(stored | live)
 
 
-def record(run: BrainRun, kind: str, ref: str, *, workspace: str | None = None) -> BrainRunArtifact | None:
-    """One artifact of `run`, with lineage to every source the run has read so far. Idempotent."""
+def _read_by(run: BrainRun) -> dict[int, list[int]]:
+    """{source the run has read so far: the people in it now}."""
+    return {r.source_id: _people(r.source) for r in BrainRunRead.objects.filter(run=run)
+            .select_related("source__session").prefetch_related("source__participants")}
+
+
+def record(run: BrainRun, kind: str, ref: str, *, workspace: str | None = None,
+           read: dict[int, list[int]] | None = None) -> BrainRunArtifact | None:
+    """One artifact of `run`, with lineage to every source the run has read so far (`read`, `_read_by` when the caller
+    records several at once). Idempotent."""
     ws = workspace or run.scope or (run.session.workspace_id if run.session_id else None)
     if not ws:
         return None
     owner = _owner(run)
     art, _ = BrainRunArtifact.objects.get_or_create(run=run, kind=kind[:80], ref=str(ref)[:500],
                                                     defaults={"workspace_id": ws, "owner": owner})
-    for read in BrainRunRead.objects.filter(run=run).select_related("source__session"):
-        OutputLineage.objects.get_or_create(output_kind=ARTIFACT_KIND, output_id=str(art.pk), source=read.source,
-                                            defaults={"participant_scope": _people(read.source)})
+    OutputLineage.objects.bulk_create(
+        [OutputLineage(output_kind=ARTIFACT_KIND, output_id=str(art.pk), source_id=source, participant_scope=people)
+         for source, people in (_read_by(run) if read is None else read).items()], ignore_conflicts=True)
     return art
 
 
@@ -157,11 +165,10 @@ def _owner(run: BrainRun):
 
 def _record_rows(run_id: int, rows) -> None:
     run = BrainRun.objects.select_related("capability", "session").filter(pk=run_id).first()
-    if run is None:
+    rows = [r for r in rows if r[0].split(".", 1)[0] not in SKIP_APPS and r[0] not in SKIP_MODELS]
+    if run is None or not rows:
         return
     for label, pk, ws in rows:
-        if label.split(".", 1)[0] in SKIP_APPS or label in SKIP_MODELS:
-            continue
         try:
             with transaction.atomic():
                 record(run, label, pk, workspace=ws if isinstance(ws, str) else None)
@@ -185,11 +192,13 @@ def record_reported(run: BrainRun) -> int:
             if url in seen or (own and url.startswith(own)):
                 continue
             seen.append(url)
-    n = 0
+    if not seen:
+        return 0
+    n, read = 0, _read_by(run)
     for url in seen[:MAX_REPORTED]:
         m = _GITHUB.match(url)
         kind = ("github.pull" if m.group(1) == "pull" else "github.issue") if m else "link"
-        if record(run, kind, m.group(0) if m else url) is not None:
+        if record(run, kind, m.group(0) if m else url, read=read) is not None:
             n += 1
     return n
 
@@ -238,15 +247,14 @@ def sweep(source_ids=None, memo: dict | None = None) -> dict:
     arts = {str(a.pk): a for a in BrainRunArtifact.objects.filter(pk__in=[int(i) for i in by_art])
             .select_related("run__capability")}
     done = {"withdrawn": 0, "flagged": 0}
+    seen: dict = {}
     for aid, lineage in by_art.items():
         art = arts.get(aid)
         if art is None:
             continue
         cap, purpose = art.run.capability, art.run.purpose
         subject = art.run.subject_user_id
-        why = next((r for r in (removed_reason(x.source, cap.purpose_class, subject, x.participant_scope or [],
-                                               capability=cap.slug, purpose=purpose, memo=memo) for x in lineage) if r),
-                   "")
+        why = next((r for r in (lineage_reason(x, cap, purpose, subject, seen, memo) for x in lineage) if r), "")
         if why:
             state = undo(art, f"a session it came from was removed ({why})")
             done["withdrawn" if state == BrainRunArtifact.WITHDRAWN else "flagged"] += 1

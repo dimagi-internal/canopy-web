@@ -76,6 +76,12 @@ class PostgresGraphStore:
         if a.pk != b.pk:
             KnowledgeEntity.objects.filter(pk=a.pk).update(merged_into=b)
 
+    def merges(self, types) -> set[tuple[Ref, Ref]]:
+        rows = KnowledgeEntity.objects.filter(type__in=sorted(types), merged_into__isnull=False).values_list(
+            "type", "key", "namespace", "merged_into__type", "merged_into__key", "merged_into__namespace")
+        return {(Ref(t, k, namespace=ns), Ref(into_t, into_k, namespace=into_ns))
+                for t, k, ns, into_t, into_k, into_ns in rows}
+
     @transaction.atomic
     def reconcile(self, workspace: str, namespace: str, origin: str, desired: list[Desired], *,
                   now: dt.datetime) -> dict:
@@ -195,18 +201,13 @@ class PostgresGraphStore:
         return Fact(r.pk, r.workspace_id, r.namespace, r.subject_id, r.predicate, r.object_id, r.value, r.confidence,
                     r.verification, r.valid_from, r.valid_to, r.recorded_at, r.superseded_at, tuple(shown), r.basis)
 
-    def entities(self, vis: Visibility, *, ids=None, refs=None, q: str = "", types=None,
+    def entities(self, vis: Visibility, *, ids=None, q: str = "", types=None,
                  limit: int = 50) -> list[Entity]:
         current = self._at(self._readable(vis))
         reached = KnowledgeEntity.objects.filter(
             Q(Exists(current.filter(subject_id=OuterRef("pk")))) | Q(Exists(current.filter(object_id=OuterRef("pk")))))
         if ids is not None:
             reached = reached.filter(pk__in=sorted(set(ids)))
-        if refs:
-            one = Q(pk__in=[])
-            for r in refs:
-                one |= Q(namespace=r.namespace, type=r.type, key=r.key)
-            reached = reached.filter(one)
         if types:
             reached = reached.filter(type__in=sorted(types))
         if q:

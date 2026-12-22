@@ -40,15 +40,9 @@ def _name(u) -> str:
     return (u.get_full_name() or u.email or u.username) if u is not None else ""
 
 
-def due(run: BrainRun) -> tuple[int, list[int]]:
-    """How many sources the run may still read, and the first of them, best first (`triage`; past what it triaged,
-    most recently active first)."""
-    count, ids, _ = due_triaged(run)
-    return count, ids
-
-
-def due_triaged(run: BrainRun) -> tuple[int, list[int], list[dict]]:
-    """`due`, and the first `MAX_TRIAGE` sessions' verdicts ({source, score, reason}), best first."""
+def due(run: BrainRun) -> tuple[int, list[int], list[dict]]:
+    """How many sources the run may still read; the first of them, best first (`triage`; past what it triaged, most
+    recently active first); and the first `MAX_TRIAGE` sessions' verdicts ({source, score, reason}), best first."""
     qs = candidates(run)
     found = verdicts(run, qs)
     ids = [v.source for v in found][:MAX_DUE_IDS]
@@ -65,7 +59,7 @@ def document(run: BrainRun, *, accountable=None) -> dict:
 def block(run: BrainRun, *, accountable=None) -> dict:
     """The envelope's `brain_run`: everything the run is, by id and name, nothing a session said."""
     cap, t = run.capability, run.target
-    count, ids, triaged = due_triaged(run) if run.state == BrainRun.OPEN else (0, [], [])
+    count, ids, triaged = due(run) if run.state == BrainRun.OPEN else (0, [], [])
     if accountable is None and run.session_id is not None:
         first = (Turn.objects.filter(chat_session_id=run.session_id).order_by("created_at")
                  .select_related("initiator_user").first())
@@ -126,9 +120,9 @@ def of_turn(turn) -> dict | None:
     return document(run) if run is not None else None
 
 
-def prompt_lines(run: BrainRun, *, accountable=None) -> list[str]:
-    """The same context, in words, for the run's first prompt."""
-    b = document(run, accountable=accountable)
+def prompt_lines(run: BrainRun, *, accountable=None, doc: dict | None = None) -> list[str]:
+    """The same context, in words, for the run's first prompt; `doc` is its `document` when it is made already."""
+    b = doc if doc is not None else document(run, accountable=accountable)
     t = b["target"]
     group = t["group"] if t else None
     where = (f"the project {t['project']} in {t['workspace']}" if t and t["kind"] == "project"

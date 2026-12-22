@@ -141,9 +141,12 @@ class GraphStore(Protocol):
     def merge(self, alias: Ref, into: Ref) -> None:
         """Say `alias` and `into` are one thing (entity resolution); reads follow `into`."""
 
-    def entities(self, vis: Visibility, *, ids=None, refs=None, q: str = "", types=None,
+    def merges(self, types) -> set[tuple[Ref, Ref]]:
+        """Every (alias, what it was merged into) among entities of `types`."""
+
+    def entities(self, vis: Visibility, *, ids=None, q: str = "", types=None,
                  limit: int = 50) -> list[Entity]:
-        """Entities reached by at least one fact `vis` may read (by id, by ref, or by key/name search)."""
+        """Entities reached by at least one fact `vis` may read (by id, or by key/name search)."""
 
     def facts(self, vis: Visibility, *, touching, predicates=None, as_of: dt.datetime | None = None,
               known_at: dt.datetime | None = None, limit: int = 500) -> list[Fact]:

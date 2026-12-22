@@ -32,7 +32,16 @@ from apps.workspaces import services as wsvc
 from . import aggregate, associate, budget, facts, findings, grounding, judgment, learning_reads, outcomes, reading
 from .eligibility import eligible
 from .knowledge import project as knowledge
-from .models import AGGREGATE, BrainOutput, BrainRun, BrainRunRead, BrainSource, OutputLineage, SourceLink
+from .models import (
+    AGGREGATE,
+    BrainOutput,
+    BrainRun,
+    BrainRunRead,
+    BrainSource,
+    OutputLineage,
+    SourceLink,
+    SourceParticipant,
+)
 
 MAX_BODY_CHARS, MAX_SOURCES = 20_000, 50
 
@@ -168,14 +177,17 @@ def write_lineage(run: BrainRun, out: BrainOutput, *, cited) -> None:
     """`out`'s lineage: every source `run` has read so far, `cited` marking the ones it names. Each row carries the
     people whose words were in the source then (its consents). Idempotent."""
     cited = set(cited)
-    for read in BrainRunRead.objects.filter(run=run).select_related("source"):
-        s = read.source
-        people = sorted(s.participants.filter(user__isnull=False).values_list("user_id", flat=True))
-        row, made = OutputLineage.objects.get_or_create(
-            output_kind="brain.output", output_id=str(out.pk), source=s,
-            defaults={"participant_scope": people, "cited": s.pk in cited})
-        if not made and s.pk in cited and not row.cited:
-            OutputLineage.objects.filter(pk=row.pk).update(cited=True)
+    read = list(BrainRunRead.objects.filter(run=run).values_list("source_id", flat=True))
+    people: dict[int, set[int]] = {s: set() for s in read}
+    for source, user in SourceParticipant.objects.filter(source_id__in=read, user__isnull=False).values_list(
+            "source_id", "user_id"):
+        people[source].add(user)
+    of_out = {"output_kind": "brain.output", "output_id": str(out.pk)}
+    OutputLineage.objects.bulk_create(
+        [OutputLineage(**of_out, source_id=s, participant_scope=sorted(people[s]), cited=s in cited) for s in people],
+        ignore_conflicts=True)
+    # One already there (an earlier emit of this run, or the run it folds into) keeps its people and may gain a cite.
+    OutputLineage.objects.filter(**of_out, source_id__in=cited & set(read), cited=False).update(cited=True)
 
 
 def _evidence_sources(evidence) -> set[int]:

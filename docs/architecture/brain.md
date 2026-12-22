@@ -284,7 +284,7 @@ content deletion, `signals._cascade_content_deletion`). It is idempotent.
 
 - A source is **removed** for an output when its words are gone (deleted, `withdrawn`, its session gone;
   such a source becomes `withdrawn` for good) or it is sealed; for a shared (`project`, `system`) use when ANYONE
-  ever excluded it, still in it or since taken out of it (as `eligible` and `emit_allowed`); or when the person the
+  ever excluded it, still in it or since taken out of it (as `eligible`); or when the person the
   output is about, or for a shared output any person in the source when it was made (`participant_scope`), excluded
   it, stopped agreeing to the class, or narrowed
   their consent so it no longer allows the use: the source's workspace no longer covered (`eligibility.covers`)
@@ -313,7 +313,7 @@ content deletion, `signals._cascade_content_deletion`). It is idempotent.
   A contact's entries (no canopy account, e.g. a preference recorded through trusted contacts) are never deleted by
   the cascade, and a seal (a sensitive session, a contact's) deletes nothing for someone who never agreed.
 - **A tombstone, not a toggle.** `consent.include` restores eligibility only; a withdrawn output stays
-  withdrawn, a replay cannot cite a removed source (`cascade.emit_allowed`), and a runner re-ship of deleted
+  withdrawn, a replay cannot cite a removed source (`emit._still_open`), and a runner re-ship of deleted
   words is refused (`transcript_ingest.refuses_ship`).
 - The one other store that writes `OutputLineage`, personal memory, is swept by name (`hcp_store.sweep`); a new
   store is added to `cascade.sweep` beside it. The sweep skips withdrawn outputs.
