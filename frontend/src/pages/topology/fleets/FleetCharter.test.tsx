@@ -11,13 +11,16 @@ const api = { getFleetCharter: vi.fn(), getFleetCharterVaults: vi.fn(), signFlee
 vi.mock('@/api/runnerFleets', () => api)
 vi.mock('@/vault/operations', () => ({ unlockVaultKey: vi.fn() }))
 const unlock = vi.fn()
+const vouchedFor = vi.fn()  // its own rules: vault/charterVouch.test.ts
+vi.mock('@/vault/charterVouch', () => ({ vouchedFor: (...a: unknown[]) => vouchedFor(...a) }))
 vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: () => unlock(), element: null }) }))
 const ops = { changeAgentRecord: vi.fn(), withMyCharters: vi.fn() }
 const ws = { changeWorkspaceRecord: vi.fn() }
 vi.mock('@/vault/agentKeyOps', () => ops)
 vi.mock('@/vault/workspaceVault', () => ws)
 
-const { FleetCharter, writeIntoVaults } = await import('./FleetCharter')
+const { FleetCharter } = await import('./FleetCharter')
+const { writeIntoVaults } = await import('@/vault/charterVaults')
 const { charterRsaMsg } = await import('@/vault/charterRsa')
 const { kid } = await import('@/vault/registry')
 const { generateKeyPair, jkt, verifySignature } = await import('@/vault/zk')
@@ -123,15 +126,33 @@ describe('FleetCharter and the fleet’s RSA key', () => {
     expect(await verifySignature(w.me.publicJwk, second, charterRsaMsg({ ...w.o, sig: first }, w.rsa_kid))).toBe(true)
   })
 
-  it('offers no Approve for an RSA key KMS does not hold, and asks for a comparison it was not given', async () => {
+  it('offers no Approve for an RSA key KMS does not hold', async () => {
     const w = await web(record())
     page(`?kms=${w.o.ecdh_jkt}&kmsrsa=another&tree=own`)
     expect(await screen.findByTestId('fleet-charter-kms-mismatch')).toBeTruthy()
     expect(screen.queryByTestId('fleet-charter-approve')).toBeNull()
-    cleanup()
-    page(`?kms=${w.o.ecdh_jkt}&tree=own`)  // a canopy CLI from before RSA keys
-    expect(await screen.findByTestId('fleet-charter-match')).toBeTruthy()
-    expect((screen.getByTestId('fleet-charter-approve') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('waits for the machines to vouch for a new key, and never asks me to compare it', async () => {
+    await web(record())
+    page()
+    expect((await screen.findByTestId('fleet-charter-rsa-needed')).textContent).toMatch(/Waiting for the machines/)
+    expect(screen.queryByTestId('fleet-charter-match')).toBeNull()
+    expect(screen.queryByTestId('fleet-charter-approve')).toBeNull()
+  })
+
+  it('approves a vouched key with one unlock, only once the proof checks out', async () => {
+    const w = await web(null)
+    w.o.mine = record({ rsa_vouch_kid: w.rsa_kid, rsa_vouch: 'MAC' })
+    vouchedFor.mockReset().mockResolvedValue(false)
+    page()
+    ;(await screen.findByTestId('fleet-charter-approve')).click()
+    expect((await screen.findByTestId('fleet-charter-error')).textContent).toMatch(/nothing was approved/)
+    expect(api.signFleetCharterRsa).not.toHaveBeenCalled()
+    vouchedFor.mockResolvedValue(true)
+    screen.getByTestId('fleet-charter-approve').click()
+    await waitFor(() => expect(w.written.length).toBe(1))
+    expect(vouchedFor.mock.calls[1].slice(1)).toEqual([expect.objectContaining({ rsa_vouch: 'MAC' }), w.o.ecdh_public_jwk, w.rsa_kid, RSA])
   })
 
   it('counts a vault as not written when the approval does not come back', async () => {

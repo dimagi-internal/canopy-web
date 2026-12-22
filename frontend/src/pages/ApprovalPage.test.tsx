@@ -21,6 +21,11 @@ vi.mock('@/components/approvals/CredentialChangeApprove', () => ({
     <div data-testid="credential-change-approve">{`${step.agent}:${step.request}`}</div>
   ),
 }))
+vi.mock('@/components/approvals/FleetNewKeyApprove', () => ({
+  FleetNewKeyApprove: ({ step }: { step: { fleet: string; charters: string[] } }) => (
+    <div data-testid="fleet-new-key-approve">{`${step.fleet}:${step.charters.join('+')}`}</div>
+  ),
+}))
 const here = { passkeys: true }
 const opened = vi.fn()
 vi.mock('@/auth/passkeyHere', () => ({
@@ -222,5 +227,14 @@ describe('ApprovalPage', () => {
     expect((await screen.findByTestId('credential-change-approve')).textContent).toBe('ace:5')
     expect(screen.queryByTestId('approval-approve')).toBeNull()
     expect(screen.getByTestId('approval-decline')).toBeTruthy()
+  })
+
+  it('approves a fleet’s new key with its own button, asked by canopy', async () => {
+    get.mockResolvedValue({ ...CARD, kind: 'fleet.new_key', kind_label: 'K', step_up: true, requested_by: '',
+                            client_step: { name: 'fleet.new_key', fleet: 'f1', charters: ['a', 'b'] } })
+    open()
+    expect((await screen.findByTestId('fleet-new-key-approve')).textContent).toBe('f1:a+b')
+    expect(screen.queryByTestId('approval-approve')).toBeNull()
+    expect(screen.getByTestId('approval-kind').textContent).toBe('K · asked by canopy')
   })
 })

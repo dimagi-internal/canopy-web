@@ -488,9 +488,39 @@ class VaultKeeperDelegatedOut(StrictModel):
     record: VaultKeeperDelegatedRecordOut | None = None
 
 
+class FleetVouchWantedOut(StrictModel):
+    """A live approval of the fleet this machine is in, whose signer has not approved the fleet's
+    RSA key yet: the signed fields, the signer's public key and the RSA key's name
+    (`apps/harness/fleet_vouches.py`)."""
+
+    id: uuid.UUID
+    tree_root: str
+    fleet_id: str
+    ecdh_jkt: str
+    aws_account: str
+    role_arn: str
+    owner: str
+    issued_at: str
+    by_jkt: str
+    by_public_jwk: dict
+    sig: str
+    rsa_kid: str
+
+
+class FleetVouchIn(StrictModel):
+    rsa_kid: str = Field(max_length=64)
+    #: HMAC-SHA256, base64url: 43 characters.
+    mac: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+class FleetVouchOut(StrictModel):
+    stored: bool
+
+
 class VaultKeeperOut(StrictModel):
     agents: list[VaultKeeperAgentOut]
     delegated: list[VaultKeeperDelegatedOut] = Field(default_factory=list)
+    fleet_vouches: list[FleetVouchWantedOut] = Field(default_factory=list)
 
 
 class RunnerDelegatedCheckRowIn(StrictModel):

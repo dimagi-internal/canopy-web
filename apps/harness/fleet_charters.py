@@ -226,10 +226,10 @@ def sign(holder, user, *, issued_at: str, by_jkt: str, sig: str, now: dt.datetim
     return c
 
 
-def sign_rsa(holder, user, *, rsa_kid: str, by_jkt: str, sig: str) -> FleetCharter:
-    """Add `user`'s approval of the fleet's RSA key to their live charter for `holder`. The
-    charter's own signature stays, so nothing that holds it loses the fleet's machines."""
-    from apps.agents.credentials import keeper_doorbell, zk_endorse  # noqa: PLC0415 — agents imports harness
+def check_rsa(holder, user, *, rsa_kid: str, by_jkt: str, sig: str) -> FleetCharter:
+    """`user`'s live charter for `holder`, when `sig` is their approval of the fleet's RSA key on
+    it; `CharterRefused` otherwise. Changes nothing."""
+    from apps.agents.credentials import zk_endorse  # noqa: PLC0415 — agents imports harness
     from apps.passkeys.models import UserVaultKeyset  # noqa: PLC0415 — as above
 
     root = tree_root_of(holder)
@@ -249,6 +249,15 @@ def sign_rsa(holder, user, *, rsa_kid: str, by_jkt: str, sig: str) -> FleetChart
     statement = rsa_msg(tree_root=c.tree_root, fleet_id=c.fleet_id, ecdh_jkt=c.ecdh_jkt, rsa_kid=rsa_kid, sig=c.sig)
     if not zk_endorse.verify_p1363(statement.encode(), sig, ks.public_jwk):
         raise CharterRefused(422, "the signature does not verify")
+    return c
+
+
+def sign_rsa(holder, user, *, rsa_kid: str, by_jkt: str, sig: str) -> FleetCharter:
+    """Add `user`'s approval of the fleet's RSA key to their live charter for `holder`. The
+    charter's own signature stays, so nothing that holds it loses the fleet's machines."""
+    from apps.agents.credentials import keeper_doorbell  # noqa: PLC0415 — agents imports harness
+
+    c = check_rsa(holder, user, rsa_kid=rsa_kid, by_jkt=by_jkt, sig=sig)
     with transaction.atomic():
         if not FleetCharter.objects.filter(pk=c.pk, withdrawn_at__isnull=True).update(rsa_kid=rsa_kid, rsa_sig=sig):
             raise CharterRefused(409, "that approval was just withdrawn")
@@ -379,7 +388,9 @@ def vaults_for(user, root: str) -> list[dict]:
 def out(c: FleetCharter) -> dict:
     return {"id": str(c.pk), "tree_root": c.tree_root, "ecdh_jkt": c.ecdh_jkt, "fingerprint": fingerprint(c.ecdh_jkt),
             "by_email": c.signer.email, "issued_at": c.issued_at, "created_at": c.created_at,
-            "by_jkt": c.signer_jkt, "sig": c.sig, "rsa_kid": c.rsa_kid, "rsa_sig": c.rsa_sig}
+            "by_jkt": c.signer_jkt, "sig": c.sig, "rsa_kid": c.rsa_kid, "rsa_sig": c.rsa_sig,
+            "fleet_id": str(c.fleet_id), "aws_account": c.aws_account, "role_arn": c.role_arn,
+            "owner": c.owner_email, "rsa_vouch_kid": c.rsa_vouch_kid, "rsa_vouch": c.rsa_vouch}
 
 
 def holder_for(fleet: RunnerFleet, tree_id) -> object | None:

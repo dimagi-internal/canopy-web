@@ -12,58 +12,24 @@ import {
   type FleetCharterOfferOut,
 } from '@/api/runnerFleets'
 import { usePolled } from '@/hooks/usePolled'
-import { changeAgentRecord, withMyCharters } from '@/vault/agentKeyOps'
-import type { RecordBody, RecordCharter } from '@/vault/record'
-import { changeWorkspaceRecord } from '@/vault/workspaceVault'
+import type { RecordBody } from '@/vault/record'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
 import { signCharterRsa } from '@/vault/charterRsa'
+import { writeIntoVaults, writeMine } from '@/vault/charterVaults'
+import { vouchedFor, type VouchedCharter } from '@/vault/charterVouch'
+import { NOT_PROVEN } from '@/vault/fleetNewKey'
 import type { RsaJwk } from '@/vault/registry'
 import { signCharter } from '@/vault/zk'
 import type { Unlocked } from '@/vault/userKey'
 
 const POLL_MS = 60_000
-/** Vaults written at once: each is a read, a signature and a write (about a second apiece). */
-const PARALLEL = 4
-
-/** What writing into the vaults left undone: `skipped`, those I may not write (I hold no copy
- *  of the key, or am not an owner or admin of the vault); `failed`, those I may write but the
- *  write did not go through. */
-export interface VaultsLeft { skipped: string[]; failed: string[] }
-
-/** Write a change into the signed record of every vault I may change: in parallel, reporting
- *  progress. Each agent's vault is reached in its own workspace, so one organisation's page
- *  writes into the vaults of another tree the fleet serves. */
-export async function writeIntoVaults(
-  vaults: readonly FleetCharterVaultOut[], me: Unlocked,
-  change: (v: FleetCharterVaultOut) => (body: RecordBody) => Promise<void> | void,
-  progress: (done: number, total: number) => void,
-): Promise<VaultsLeft> {
-  const left: VaultsLeft = { skipped: [], failed: [] }
-  let next = 0
-  let done = 0
-  const one = async (v: FleetCharterVaultOut) => {
-    if (!(v.held && ['owner', 'admin'].includes(v.role ?? ''))) {
-      left.skipped.push(v.name)
-    } else {
-      const ok = v.kind === 'agent'
-        ? await changeAgentRecord(v.slug ?? '', me, change(v), v.workspace || undefined)
-        : await changeWorkspaceRecord(v.vault_id ?? '', me, change(v))
-      if (!ok) left.failed.push(v.name)
-    }
-    progress(++done, vaults.length)
-  }
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, vaults.length) }, async () => {
-    while (next < vaults.length) await one(vaults[next++])
-  }))
-  return left
-}
-
 /** One approval of the fleet for an organisation's vaults (`apps/harness/fleet_charters.py`).
  *  The primary path is `canopy fleet approve <fleet>` on the person's laptop: it reads the
  *  fleet's keys from KMS with their own AWS sign-in and opens this page with their
  *  thumbprints (`?kms=`, `&kmsrsa=`, `&tree=`), and Approve signs only for those keys. Comparing
  *  the fingerprints by eye is the optional manual check. The person signs with their own vault
- *  key; keepers then give the fleet every vault whose record holds the approval. */
+ *  key; keepers then give the fleet every vault whose record holds the approval. A new key of a fleet
+ *  I already approved needs neither: its machines vouch for it (`vault/charterVouch.ts`). */
 export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | null {
   const { data, error, refresh } = usePolled(() => getFleetCharter(fleetId), { ms: POLL_MS, deps: [fleetId] })
   const { unlock, element } = useVaultUnlock()
@@ -95,8 +61,12 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
   /** Every key KMS was read for is the key canopy-web names. */
   const matchesKms = (o: FleetCharterOfferOut) =>
     (!fromKms(o) || fromKms(o) === o.ecdh_jkt) && (!rsaFromKms(o) || rsaFromKms(o) === o.rsa_kid)
-  /** A key I am about to sign for that KMS was not read for: I compare its fingerprint myself. */
-  const byEye = (o: FleetCharterOfferOut) => (!o.mine && !fromKms(o)) || (needsRsa(o) && !rsaFromKms(o))
+  /** A fleet I approved before it had this key: its machines vouch for it and my browser checks that,
+   *  so its fingerprint is never compared by eye. Without a vouch (or KMS's word) it waits for one. */
+  const byVouch = (o: FleetCharterOfferOut) => !!o.mine && needsRsa(o) && !rsaFromKms(o)
+  const vouched = (o: FleetCharterOfferOut) => !!o.mine?.rsa_vouch && o.mine.rsa_vouch_kid === o.rsa_kid
+  /** A fleet I never approved, that KMS was not read for: I compare its fingerprints myself. */
+  const byEye = (o: FleetCharterOfferOut) => !o.mine && (!fromKms(o) || (needsRsa(o) && !rsaFromKms(o)))
 
   // One approval, one passkey touch: my signature over the fleet's original key (unless I approved it
   // before the fleet had an RSA key: that one stays as it is), and one over its RSA key, bound to it.
@@ -114,6 +84,9 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
         throw new Error('The fleet\u2019s keys changed while you were comparing them. Compare them again.')
       }
       if (!matchesKms(fresh)) throw new Error('This is not the fleet key KMS holds. Nothing was approved.')
+      if (byVouch(fresh) && !(await vouchedFor(me, fresh.mine as unknown as VouchedCharter,
+                                               fresh.ecdh_public_jwk as { x?: string; y?: string }, fresh.rsa_kid ?? '',
+                                               fresh.rsa_public_jwk as unknown as RsaJwk))) throw new Error(NOT_PROVEN)
       if (!fresh.mine) {
         const { by_jkt, sig } = await signCharter(me.scalar, me.publicJwk, fresh, fresh.ecdh_public_jwk as { x?: string; y?: string })
         await signFleetCharter(fleetId, { tree: o.tree ?? null, issued_at: fresh.issued_at, by_jkt, sig })
@@ -136,13 +109,6 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
     } finally {
       setBusy(null)
     }
-  }
-
-  // My approvals as canopy-web hands them back, each checked against my key. `has`: the one this
-  // write is for. A vault it did not reach is listed as not written, never counted as done.
-  const writeMine = (me: Unlocked, has: (c: RecordCharter) => boolean) => (v: FleetCharterVaultOut) => async (body: RecordBody) => {
-    await withMyCharters(me, v.kind === 'agent' ? { agent: v.slug } : { vault: v.vault_id })(body)
-    if (!body.charters.some(has)) throw new Error('the approval did not come back from canopy-web')
   }
 
   const writeEverywhere = async (o: FleetCharterOfferOut, me: Unlocked,
@@ -207,7 +173,7 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
       <p className="mb-2 mt-0.5 text-[12px] text-muted-foreground">
         Approving writes the approval into every vault of the organisation you hold a copy of; keepers then give
         those vaults to the fleet, and nobody is asked about the fleet&rsquo;s keys again. Withdrawing it gives each of them a fresh key without
-        the fleet. To approve, run <code>canopy fleet approve {'<fleet>'}</code> on your laptop: it reads the
+        the fleet. A new key of a fleet you already approved needs only your passkey. To approve a new fleet, run <code>canopy fleet approve {'<fleet>'}</code> on your laptop: it reads the
         fleet&rsquo;s keys from KMS with your own AWS sign-in and brings you back here to approve exactly those keys.
         Comparing the fingerprints below with the ones <code>fleet.sh up</code> printed is an optional manual check.
       </p>
@@ -243,16 +209,19 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
             <p className="mt-2 text-[12px] text-foreground" data-testid="fleet-charter-rsa-needed">
               Your approval covers the original key only. Approve the fleet&rsquo;s new key too, once for every
               agent of {o.tree_root}; until then each agent&rsquo;s approver is asked about it.
+              {byVouch(o) && (vouched(o)
+                ? ' The machines sent proof that it is theirs, which your browser checks before it approves.'
+                : ' Waiting for the machines to prove it is theirs; this usually takes a few minutes.')}
             </p>
           )}
-          {o.can_sign && (!o.mine || needsRsa(o)) && matchesKms(o) && (
+          {o.can_sign && (!o.mine || needsRsa(o)) && matchesKms(o) && (!byVouch(o) || vouched(o)) && (
             <div className="mt-2 flex flex-wrap items-center gap-3">
               {byEye(o) && (
                 <label className="flex items-center gap-2 text-[12px]">
                   <input type="checkbox" checked={!!matched[keyOf(o)]}
                          onChange={(e) => setMatched({ ...matched, [keyOf(o)]: e.target.checked })}
                          data-testid="fleet-charter-match" />
-                  <span>I compared {o.mine ? 'the new key\u2019s fingerprint' : o.rsa_kid ? 'both fingerprints' : 'the fingerprint'} with
+                  <span>I compared {o.rsa_kid ? 'both fingerprints' : 'the fingerprint'} with
                     what <code>fleet.sh up</code> printed</span>
                 </label>
               )}

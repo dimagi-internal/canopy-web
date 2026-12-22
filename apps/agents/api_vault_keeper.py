@@ -11,9 +11,11 @@ import uuid
 
 from django.http import HttpRequest
 from ninja import Router
+from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
 from apps.api.route_gates import gate
+from apps.harness import fleet_vouches
 from apps.harness.runner_queries import runner_or_404
 
 from .credentials import accounts, delegations, keeper_refusals, licenses, vault_keeper, vault_members, zk
@@ -22,6 +24,8 @@ from .route_refusals import zk_problem
 from .schemas import (
     DelegatedResealIn,
     DelegatedResealOut,
+    FleetVouchIn,
+    FleetVouchOut,
     RunnerDelegatedCheckIn,
     RunnerDelegatedCheckOut,
     VaultKeeperGrantOut,
@@ -51,7 +55,22 @@ def get_vault_keeper_work(request: HttpRequest, runner_id: uuid.UUID) -> VaultKe
     # Every vault and delegated entry asks the same owners' licenses of their boxes, and
     # each vault's members from several rules.
     with licenses.read_once(), vault_members.read_once():
-        return VaultKeeperOut(agents=vault_keeper.work(runner), delegated=accounts.keeper_work(runner))
+        return VaultKeeperOut(agents=vault_keeper.work(runner), delegated=accounts.keeper_work(runner),
+                              fleet_vouches=fleet_vouches.wanted(runner))
+
+
+@router.put("/runners/{runner_id}/vault-keeper/fleet-vouches/{charter_id}", response=FleetVouchOut,
+            summary="A fleet machine's proof, to whoever approved the fleet, that an RSA key is the fleet's")
+@gate("runner", kind="runner-protocol")  # the box's runner token; a proof only the approver's browser can check
+def put_fleet_vouch(request: HttpRequest, runner_id: uuid.UUID, charter_id: uuid.UUID,
+                    payload: FleetVouchIn) -> FleetVouchOut:
+    """`{rsa_kid, mac}` for one of the fleet approvals the work listed (`fleet_vouches`). Taken only
+    from a machine holding the key that approval names, for the fleet's current RSA key. It approves
+    nothing: it lets the approver's browser confirm the key before they sign."""
+    runner = runner_or_404(request, runner_id)
+    if not fleet_vouches.store(runner, charter_id, rsa_kid=payload.rsa_kid, mac=payload.mac):
+        raise HttpError(404, "no fleet approval of this machine's key wants that")
+    return FleetVouchOut(stored=True)
 
 
 @router.put("/runners/{runner_id}/vault-keeper/refusals", response=VaultKeeperRefusalsOut,

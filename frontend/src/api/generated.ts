@@ -15751,6 +15751,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/vault-keeper/fleet-vouches/{charter_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * A fleet machine's proof, to whoever approved the fleet, that an RSA key is the fleet's
+         * @description `{rsa_kid, mac}` for one of the fleet approvals the work listed (`fleet_vouches`). Taken only
+         *     from a machine holding the key that approval names, for the fleet's current RSA key. It approves
+         *     nothing: it lets the approver's browser confirm the key before they sign.
+         */
+        readonly put: operations["put_fleet_vouch"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/vault-keeper/refusals": {
         readonly parameters: {
             readonly query?: never;
@@ -52693,6 +52715,36 @@ export interface components {
              * @default
              */
             readonly rsa_sig: string;
+            /**
+             * Fleet Id
+             * @default
+             */
+            readonly fleet_id: string;
+            /**
+             * Aws Account
+             * @default
+             */
+            readonly aws_account: string;
+            /**
+             * Role Arn
+             * @default
+             */
+            readonly role_arn: string;
+            /**
+             * Owner
+             * @default
+             */
+            readonly owner: string;
+            /**
+             * Rsa Vouch Kid
+             * @default
+             */
+            readonly rsa_vouch_kid: string;
+            /**
+             * Rsa Vouch
+             * @default
+             */
+            readonly rsa_vouch: string;
         };
         /**
          * FleetCharterIn
@@ -54133,6 +54185,43 @@ export interface components {
              */
             readonly reason: string;
         };
+        /**
+         * FleetVouchWantedOut
+         * @description A live approval of the fleet this machine is in, whose signer has not approved the fleet's
+         *     RSA key yet: the signed fields, the signer's public key and the RSA key's name
+         *     (`apps/harness/fleet_vouches.py`).
+         */
+        readonly FleetVouchWantedOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Tree Root */
+            readonly tree_root: string;
+            /** Fleet Id */
+            readonly fleet_id: string;
+            /** Ecdh Jkt */
+            readonly ecdh_jkt: string;
+            /** Aws Account */
+            readonly aws_account: string;
+            /** Role Arn */
+            readonly role_arn: string;
+            /** Owner */
+            readonly owner: string;
+            /** Issued At */
+            readonly issued_at: string;
+            /** By Jkt */
+            readonly by_jkt: string;
+            /** By Public Jwk */
+            readonly by_public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            /** Sig */
+            readonly sig: string;
+            /** Rsa Kid */
+            readonly rsa_kid: string;
+        };
         /** VaultKeeperAgentOut */
         readonly VaultKeeperAgentOut: {
             /** Agent */
@@ -54246,6 +54335,8 @@ export interface components {
             readonly agents: readonly components["schemas"]["VaultKeeperAgentOut"][];
             /** Delegated */
             readonly delegated?: readonly components["schemas"]["VaultKeeperDelegatedOut"][];
+            /** Fleet Vouches */
+            readonly fleet_vouches?: readonly components["schemas"]["FleetVouchWantedOut"][];
         };
         /** VaultKeeperRecipientOut */
         readonly VaultKeeperRecipientOut: {
@@ -54320,6 +54411,18 @@ export interface components {
              * @default
              */
             readonly report_path: string;
+        };
+        /** FleetVouchOut */
+        readonly FleetVouchOut: {
+            /** Stored */
+            readonly stored: boolean;
+        };
+        /** FleetVouchIn */
+        readonly FleetVouchIn: {
+            /** Rsa Kid */
+            readonly rsa_kid: string;
+            /** Mac */
+            readonly mac: string;
         };
         /** VaultKeeperRefusalsOut */
         readonly VaultKeeperRefusalsOut: {
@@ -91976,6 +92079,33 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["VaultKeeperOut"];
+                };
+            };
+        };
+    };
+    readonly put_fleet_vouch: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+                readonly charter_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["FleetVouchIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["FleetVouchOut"];
                 };
             };
         };

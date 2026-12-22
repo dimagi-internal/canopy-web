@@ -48,10 +48,17 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   `POST /api/workspaces/{slug}/test-people/adopt`, which checks who is asking and for which agent's vault; the
   generic `POST /api/approvals/` refuses it. A workspace owner who administers the agent approves it with a passkey
   ([access.md](access.md) § Getting into a workspace).
+- **A fleet's new key is one approval, filed by canopy itself.** `fleet.new_key` (`kinds/fleet_new_key.py`,
+  personal, `step_up`) is filed on the approvals clock (`file_due`) once the machines a person approved have
+  vouched for their RSA key (`apps/harness/fleet_vouches.py`), one request for every organisation they approved
+  that fleet for. The page's browser checks each vouch, signs, and sends the signatures as the `attachment`;
+  the server stores all of them or none. `Kind.steps_up_session` makes that touch also step up the session, so the
+  page can go on to write the approval into the vaults without a second one. Signing on the fleet's own
+  page supersedes the request.
 - **Superseded, not left pending.** When someone with the authority to take a request's action
   takes it directly, the request is closed by `services.supersede`: `cancelled`, result
   `{"superseded": true}`, a comment naming who acted, and no authority asked of them (the route
-  already allowed the act). `agent.definition.publish` is the one kind that uses it: publishing
+  already allowed the act). `agent.definition.publish` uses it: publishing
   a draft directly (a person, an act-as agent, or another agent that administers the target)
   closes the draft's open request. That kind is filed only for a draft no agent may publish: an
   agent's draft of itself, or one by an agent that does not administer the target

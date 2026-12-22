@@ -173,6 +173,10 @@ def approve(holder, user) -> bool:
     type(holder).objects.filter(pk=holder.pk).update(rsa_approved_at=now, rsa_approved_by=user, updated_at=now)
     holder.rsa_approved_at, holder.rsa_approved_by = now, user
     audit.note_change(scope=f"{_scope(holder)}/rsa", before="waiting", after="approved")
+    # A machine now vouches for the key to whoever approved the fleet (`fleet_vouches`).
+    from apps.agents.credentials import keeper_doorbell  # noqa: PLC0415 — agents imports harness, as in apply
+
+    keeper_doorbell.ring()
     return True
 
 

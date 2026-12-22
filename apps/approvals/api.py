@@ -234,6 +234,8 @@ def finish_approve_approval(request: HttpRequest, approval_id: int, payload: App
                               stepped_up=True, choice=payload.choice, attachment=payload.attachment)
     except services.ApprovalError as exc:
         _raise(exc)
+    if req.status == ApprovalRequest.DONE and kinds.get(req.kind).steps_up_session:
+        stepup.mark_stepped_up(request)
     return cards.build(_visible(request, req.pk), viewer=request.user)
 
 
