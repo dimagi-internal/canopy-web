@@ -22,13 +22,14 @@ const point = (min: number, extra = {}) => ({
 const machine = (extra: Partial<MachineOut> = {}): MachineOut => ({
   key: 'i-1', state: 'running', name: 'fleet · machine 07fce6', cpus: 4, not_claiming: [], turns: 2, oom_kills: 0, lowest_available_mb: 9000,
   recorded_minutes: 59, expected_minutes: 60, first_sample_at: iso(0), now: point(59), points: [point(0), point(1)],
-  runners: [{ id: 'r1', name: 'box', workspace: 'dimagi', status: 'online', paused: false, last_heartbeat_at: iso(59), claim: 'claiming' }],
+  runners: [{ id: 'r1', name: 'box', workspace: 'dimagi', status: 'online', paused: false, last_heartbeat_at: iso(59) }],
   ...extra,
 })
 const turn = (id: string, extra: Partial<MachineTurnOut> = {}): MachineTurnOut => ({
   id, agent: 'ada', runner_id: 'r1', status: 'done', origin: 'manual', started_at: iso(0), finished_at: iso(20),
   session_id: 's1', session_workspace: 'dimagi', title: 'The weekly review', content_hidden: false,
-  memory_use: { peak_mb: 1800, average_mb: 1200, processes_at_peak: 35, top: [{ name: 'node', mb: 764 }] },
+  memory_use: { peak_mb: 1800, average_mb: 1200, processes_at_peak: 35, top: [{ name: 'node', mb: 764 }],
+    servers: [{ plugin: 'ace', name: 'ace-gdrive', mb: 171, calls: 2 }, { plugin: 'ace', name: 'ace-ocs', mb: 166, calls: 0 }] },
   memory: [[T0 / 1000, 900], [T0 / 1000 + 60, 1700]], ...extra,
 })
 
@@ -75,6 +76,7 @@ describe('the pages', () => {
       since: iso(0), until: iso(60), step_seconds: 60, keep_days: 30,
       machines: [machine(), machine({ key: 'i-2', name: 'quiet', points: [], now: null, first_sample_at: null })],
       agents: [{ agent: 'ada', turns: 3, measured: 2, median_peak_mb: 1500, p90_peak_mb: 1800, max_peak_mb: 1800 }],
+      servers: { turns: 3, median_unused_mb: 650, servers: [{ plugin: 'ace', name: 'ace-gdrive', started: 3, used: 1, median_mb: 171 }] },
     })
     show('/w/dimagi/machines?hours=6')
     const link = await screen.findByRole('link', { name: 'fleet · machine 07fce6' })
@@ -83,6 +85,8 @@ describe('the pages', () => {
     expect(screen.getAllByRole('img')).toHaveLength(1)
     expect(screen.getByText('nothing yet')).toBeTruthy()
     expect(screen.getByTestId('machine-agents').textContent).toContain('1.8 GB')
+    expect(screen.getByText(/holds 650 MB for servers it never calls/)).toBeTruthy()
+    expect(screen.getByTestId('plugin-servers').textContent).toContain('aceace-gdrive31171 MB')
   })
 
   it('opens a turn to what it held and the session it was, and names no private one', async () => {
@@ -100,5 +104,9 @@ describe('the pages', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ada, not measured' }))
     expect(screen.getByTestId('turn-facts').textContent).toContain('Private')
     expect(screen.getByText('python3 300 MB')).toBeTruthy()
+    // Anywhere on a row of the table opens its run too.
+    fireEvent.click(screen.getByTestId('machine-turns').querySelector('tbody tr')!.lastElementChild!)
+    expect(screen.getByTestId('turn-facts').textContent).toContain('ace-gdrive 171 MB')
+    expect(screen.getByTestId('turn-facts').textContent).toContain('1 plugin server, 166 MB')
   })
 })

@@ -5,6 +5,7 @@ reads the same facts for a turn run as this user and one run as its agent's own 
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 
@@ -54,7 +55,7 @@ def test_the_whole_tree_is_counted_at_its_peak_and_nothing_else(box):
         "peak_mb": 2000, "average_mb": 1000, "samples": 3, "processes_at_peak": 5,
         "turns_at_peak": 2, "box_available_min_mb": 6000,
         "top": [{"name": "pytest", "mb": 1500}, {"name": "claude", "mb": 280},
-                {"name": "node", "mb": 215}, {"name": "python3", "mb": 5}]}
+                {"name": "node", "mb": 215}, {"name": "python3", "mb": 5}], "servers": []}
     assert box._turn_memory_take(TURN) is None
 
 
@@ -82,6 +83,64 @@ def test_every_finish_carries_it_and_a_kept_finish_keeps_it(box, monkeypatch):
     box._post_finish(OTHER, {"status": "done"})
     assert sent[0]["status"] == "failed" and sent[0]["memory_use"]["peak_mb"] == 280
     assert sent[1] == {"status": "done"}
+
+
+@pytest.fixture
+def plugins(box, monkeypatch, tmp_path):
+    """One installed plugin with a server started through npx and one through a launcher."""
+    home = tmp_path / "home"
+    root = home / "clones" / "ace"
+    (root / ".claude-plugin").mkdir(parents=True)
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"mcpServers": {
+        "ace-gdrive": {"command": "npx", "args": ["tsx", "${CLAUDE_PLUGIN_ROOT}/mcp/google-drive-server.ts"]},
+        "ace-ocs": {"command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/lazy.mjs", "${CLAUDE_PLUGIN_ROOT}/mcp/ocs-server.ts"]},
+        "labs": {"type": "http", "url": "https://labs.example.com"}}}))
+    listing = home / ".claude" / "plugins" / "installed_plugins.json"
+    listing.parent.mkdir(parents=True)
+    listing.write_text(json.dumps({"plugins": {"ace@ace": [{"installPath": str(root)}]}}))
+    monkeypatch.setattr(box.pathlib.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(box, "_PLUGIN_SERVERS", (0, {}))
+    # A turn run as its agent's own user sees the plugin elsewhere.
+    return "/home/other/.claude/plugins/marketplace-manifests/ace/plugins/ace/mcp"
+
+
+def _call(name):
+    return [{"kind": "tool_start", "payload": {"name": name, "input": {}}}]
+
+
+def test_a_turn_says_which_plugin_servers_it_started_and_called(box, plugins):
+    _proc(box.proc, 10, 1, "claude", 280)
+    _proc(box.proc, 11, 10, "npm exec tsx", 32)
+    (box.proc / "11" / "cmdline").write_text(f"npm exec tsx {plugins}/google-drive-server.ts\0\0")
+    _proc(box.proc, 12, 11, "node", 100)
+    _proc(box.proc, 13, 10, "node", 19)
+    (box.proc / "13" / "cmdline").write_text(f"node\0{plugins}/lazy.mjs\0{plugins}/ocs-server.ts\0")
+    # What the agent itself runs is not a server, whatever its command names.
+    _proc(box.proc, 14, 10, "bash", 3)
+    (box.proc / "14" / "cmdline").write_text(f"bash\0-c\0cat {plugins}/ocs-server.ts\0")
+    box._watch_turn_memory(TURN, 10)
+    box._sample_turn_memory()
+    for name in ("mcp__plugin_ace_ace-ocs__ocs_get_me", "mcp__plugin_ace_ace-ocs__ocs_get_me", "Bash"):
+        box._note_server_calls(TURN, _call(name))
+    assert box._turn_memory_take(TURN)["servers"] == [
+        {"plugin": "ace", "name": "ace-gdrive", "mb": 132, "calls": 0},
+        {"plugin": "ace", "name": "ace-ocs", "mb": 19, "calls": 2}]
+
+
+def test_a_restarted_daemon_still_knows_what_was_called(box, plugins):
+    box._update_turn_state(TURN, attempt="attempt-1")
+    _proc(box.proc, 10, 1, "claude", 900)
+    _proc(box.proc, 13, 10, "node", 19)
+    (box.proc / "13" / "cmdline").write_text(f"node\0{plugins}/ocs-server.ts\0")
+    box._watch_turn_memory(TURN, 10)
+    box._sample_turn_memory()
+    box._note_server_calls(TURN, _call("mcp__plugin_ace_ace-ocs__ocs_get_me"))
+    box._sample_turn_memory()
+    kept = box._read_json(box.TURN_STATE_ROOT / TURN / "turn.json")["memory"]
+    box._TURN_MEMORY.clear()
+    box._watch_turn_memory(TURN, 10, kept)
+    box._sample_turn_memory()
+    assert box._turn_memory_take(TURN)["servers"] == [{"plugin": "ace", "name": "ace-ocs", "mb": 19, "calls": 1}]
 
 
 def test_a_restarted_daemon_goes_on_from_the_peak_already_seen(box):

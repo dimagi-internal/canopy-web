@@ -1,4 +1,4 @@
-import { useMemo, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { StatusBadge } from 'canopy-ui/ui'
 
@@ -65,7 +65,7 @@ function Machine({ d, onZoom }: { d: MachineDetailOut; onZoom: (s: TimeSelection
           {m.runners.map((r) => (
             <li key={r.id}>
               <Link to={runnerHref(r)} className="text-primary hover:underline">{r.name}</Link>
-              {r.workspace && ` in ${r.workspace}`}{r.claim && `: ${r.claim}`}
+              {r.workspace && ` in ${r.workspace}`}
             </li>
           ))}
           <li>Recorded {recorded(m)}{blocked > 0 && `; not asking for new work in ${blocked} of those minutes`}.</li>
@@ -121,7 +121,8 @@ function Machine({ d, onZoom }: { d: MachineDetailOut; onZoom: (s: TimeSelection
   )
 }
 
-const programs = (t: MachineTurnOut) => memoryUse(t).top ?? []
+/** Node names its main thread, and so its process, "MainThread"; runners before December 2026 sent that. */
+const programs = (t: MachineTurnOut) => (memoryUse(t).top ?? []).map((p) => (p.name === 'MainThread' ? { ...p, name: 'node' } : p))
 
 /** The turn's name, linking to its session when the viewer may read it. */
 function TurnName({ turn }: { turn: MachineTurnOut }): JSX.Element {
@@ -144,6 +145,12 @@ function TurnFacts({ turn, frame }: {
 }): JSX.Element {
   const points = turn.memory.map(([t, mb]) => ({ t: t * 1000, v: { mb } }))
   const top = programs(turn)
+  const servers = memoryUse(turn).servers ?? []
+  const unused = servers.filter((s) => !s.calls)
+  const used = servers.filter((s) => s.calls)
+  // The row that was chosen can be far below this.
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => { box.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }) }, [turn.id])
   // Its own time, not the page's: a few minutes in a day would be a sliver.
   const startMs = Math.max(frame.startMs, Date.parse(turn.started_at))
   const endMs = Math.max(startMs + frame.stepMs, Math.min(frame.endMs, turn.finished_at ? Date.parse(turn.finished_at) : frame.endMs))
@@ -151,7 +158,7 @@ function TurnFacts({ turn, frame }: {
     <div><dt className="text-[11px] text-muted-foreground">{label}</dt><dd className="tabular-nums text-foreground">{value}</dd></div>
   )
   return (
-    <div className="my-3 rounded-lg border border-border bg-card p-3 text-[12px]" data-testid="turn-facts">
+    <div ref={box} className="my-3 scroll-my-4 rounded-lg border border-border bg-card p-3 text-[12px]" data-testid="turn-facts">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <span className="font-medium text-foreground">{turn.agent || 'No agent'}: <TurnName turn={turn} /></span>
         <span className="text-muted-foreground">{momentLabel(Date.parse(turn.started_at))}, {lasted(turn)}, {statusWord('run', turn.status).label.toLowerCase()}</span>
@@ -162,6 +169,11 @@ function TurnFacts({ turn, frame }: {
         {fact('Processes then', memoryUse(turn).processes_at_peak ?? '—')}
         {fact('Largest programs then', top.length ? top.map((p) => `${p.name} ${size(p.mb)}`).join(' · ')
           : turn.finished_at ? 'not measured' : 'known when it ends')}
+        {used.length > 0 && fact('Plugin servers it used', used.map((s) => `${s.name} ${size(s.mb)}`).join(' · '))}
+        {unused.length > 0 && fact('Started but never used',
+          <span title={unused.map((s) => `${s.plugin}: ${s.name} ${size(s.mb)}`).join('\n')}>
+            {unused.length} plugin {unused.length === 1 ? 'server' : 'servers'}, {size(unused.reduce((n, s) => n + s.mb, 0))}
+          </span>)}
       </dl>
       {points.length > 0
         ? <TimeChart {...frame} startMs={startMs} endMs={endMs} shadeGaps={false} title="This run’s memory" points={points} height={100} format={size}
@@ -198,7 +210,8 @@ function TurnsTable({ turns, chosen, onChoose }: {
         </Tr></thead>
         <tbody>
           {rows.map((t) => (
-            <Tr key={t.id} rule="bottom-last" className={t.id === chosen ? 'bg-muted' : undefined}>
+            <Tr key={t.id} rule="bottom-last" className={`cursor-pointer ${t.id === chosen ? 'bg-muted' : 'hover:bg-muted/50'}`}
+                onClick={(e) => { if (!(e.target as Element).closest('a, button')) onChoose(t.id === chosen ? null : t.id) }}>
               <Td density="compact-gap" numeric nowrap>
                 <button type="button" className="hover:underline" onClick={() => onChoose(t.id === chosen ? null : t.id)}>
                   {momentLabel(Date.parse(t.started_at))}
@@ -209,7 +222,7 @@ function TurnsTable({ turns, chosen, onChoose }: {
               <Td density="compact-gap" align="right" numeric nowrap>{lasted(t)}</Td>
               <Td density="compact-gap" align="right" numeric nowrap>{size(peakOf(t) || null)}</Td>
               <Td density="compact-gap" nowrap>{programs(t)[0] ? `${programs(t)[0].name} ${size(programs(t)[0].mb)}` : '—'}</Td>
-              <Td density="compact">{t.finished_at ? t.status : 'still running'}</Td>
+              <Td density="compact">{t.finished_at ? statusWord('run', t.status).label : 'Still running'}</Td>
             </Tr>
           ))}
         </tbody>
