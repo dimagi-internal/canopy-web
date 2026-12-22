@@ -1451,6 +1451,8 @@ def _holders(fleet: RunnerFleet) -> list:
 
 
 def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
+    from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
+
     did: list[str] = []
     aws = get(fleet.region)
     try:
@@ -1490,6 +1492,7 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
         inst = in_group.get(iid)
         for m in runners:
             if inst is None:
+                runner_leave.mark_lost(m)
                 _retire_gone(m, now)
                 did.append(f"retired {m.name} (its instance left the group)")
             elif m.fleet_tree_id and m.fleet_tree.status != RunnerFleetTree.ACTIVE:
@@ -1654,14 +1657,16 @@ def loads(members: list[Runner]) -> dict:
 
 
 def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
-    """Move each chat that is bound to a gone member runner and has a turn waiting to
-    the live runner OF THE SAME TREE with the most room — never to another tree's
+    """Move each chat that is bound to a gone member runner, and has a turn waiting or was
+    open when its machine vanished (`runner_leave.mark_lost`: no leave emptied it), to the
+    live runner OF THE SAME TREE with the most room — never to another tree's
     runner, whose owner, vault and organisation are another's.
     `placement.move_queued_turns` does the move: a real transfer, carrying the work
     when the old member still answers and the history when it does not. Acts as the
     owner of that tree's runners (the fleet's owner for its own tree), who
     administers every one of them."""
     from apps.canopy_sessions import placement as session_placement  # noqa: PLC0415 — canopy_sessions imports harness
+    from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — as above
     from apps.canopy_sessions.models import RunnerBinding  # noqa: PLC0415 — as above
 
     from . import initiator as who  # noqa: PLC0415 — initiator imports the agents stack
@@ -1671,9 +1676,10 @@ def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     gone = {m.pk for m in members if _gone(m, now)}
     if not gone:
         return []
-    bindings = list(RunnerBinding.objects.select_related("session", "runner")
-                    .filter(runner_id__in=gone,
-                            session__turns__status=Turn.QUEUED).distinct())
+    bound = RunnerBinding.objects.select_related("session", "runner__owner")
+    bindings = list(bound.filter(runner_id__in=gone, session__turns__status=Turn.QUEUED).distinct())
+    waiting = {b.pk for b in bindings}
+    bindings += list(bound.filter(runner_leave.lost_q(gone)).exclude(pk__in=waiting))
     if not bindings:
         return []
     targets = in_service([m for m in members if m.pk not in gone])
@@ -1691,6 +1697,15 @@ def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
             continue  # the grow step brings a member, with a runner for this tree
         target = min(mine, key=lambda m: load[m.pk])
         owner = b.runner.owner
+        if b.pk not in waiting:
+            try:
+                if runner_leave.move_lost(session, b.runner, target):
+                    load[target.pk] += 1
+                    did.append(f"moved idle session {str(session.pk)[:8]} to {target.name}")
+            except (LookupError, ValueError, RuntimeError, FileExistsError) as exc:
+                logger.info("fleet %s: could not move idle session %s off %s: %s",
+                            fleet.name, session.pk, b.runner.name, exc)
+            continue
         try:
             moved = session_placement.move_queued_turns(
                 session=session, placement=str(target.id), user=owner,

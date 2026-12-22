@@ -88,6 +88,7 @@ from . import (
     lifecycle,
     ownership,
     placement,
+    services,
     staleness,
     transcript_read,
     transfer_requests,
@@ -250,6 +251,58 @@ def drain(runner_id, *, session_ids=None) -> dict | None:
         except Exception:  # noqa: BLE001 — asked again after STOP_RETRY
             logger.exception("leave of %s: could not stop session %s", leave.runner.name, session.pk)
     return report(leave)
+
+
+# ---- a box that vanished ---------------------------------------------------------
+
+#: `Session.metadata` key: this session was open on a box that vanished, so nothing drained
+#: it — `{"runner": <id>, "at": <iso>}`. Read only while the session is still bound there.
+LOST_BOX = "lost_box"
+
+#: What the transfer turn of a session moved off a vanished box is told.
+LOST_BRIEF = ("{source} stopped answering and its machine was deleted, so this conversation was moved "
+              "here without anyone asking. Files that were only on that machine are gone. Check the "
+              "state above and wait.")
+
+
+def mark_lost(runner: Runner) -> int:
+    """Note on each open session of a box that vanished that it is to be moved
+    (`move_lost`). Called BEFORE the box is retired: a retired box's sessions no longer
+    read as open (`staleness.active`), so afterwards nothing says which ones were."""
+    n = 0
+    for session in open_sessions(runner):
+        services._merge_metadata(session, {LOST_BOX: {"runner": str(runner.pk),
+                                                      "at": timezone.now().isoformat()}})
+        n += 1
+    return n
+
+
+def lost_q(runner_ids) -> Q:
+    """For a RunnerBinding queryset: still bound to one of these vanished boxes, open when
+    it vanished, and not closed since."""
+    ids = list(runner_ids)
+    return Q(runner_id__in=ids, session__status=Session.ACTIVE,
+             **{f"session__metadata__{LOST_BOX}__runner__in": [str(i) for i in ids]})
+
+
+def move_lost(session: Session, source: Runner, target: Runner) -> bool:
+    """Move an idle session off a box that vanished, as its owner emptying it would
+    (`_authority`: moving is not reading). Raises as `transfer_requests.request` does."""
+    kind, why = authority(source.owner, source, session)
+    if not kind:
+        raise ValueError(why)
+    if kind == EMPTYING and not _in_its_tree(session, target):
+        raise ValueError(f"{target.name} does not serve this session's organisation")
+    as_whom = {"initiator": who.for_user(source.owner, via="fleet", assurance="")}
+    if kind == EMPTYING:
+        person = _owner(session)
+        as_whom = {"run_as": person, "note": f"{source.name} vanished: moved for its owner, who cannot read it",
+                   "initiator": (who.for_user(person, via="fleet", assurance="") if person is not None
+                                 else who.system(via="fleet"))}
+    with lifecycle.acting(reason=f"{source.name} vanished"):
+        _req, moved = transfer_requests.request(session=session, runner_value=str(target.pk), user=source.owner,
+                                                brief=LOST_BRIEF.format(source=source.name), **as_whom)
+    return moved is not None
 
 
 def unpin(leave: RunnerLeave) -> int:
