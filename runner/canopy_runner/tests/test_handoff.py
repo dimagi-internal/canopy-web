@@ -302,9 +302,22 @@ def test_a_plain_folder_round_trips_with_hidden_files_and_permissions(plain_fold
     assert report["counts"]["files"] == 5
     for rel in m["files"]:
         assert (target / rel).read_bytes() == (plain_folder / rel).read_bytes()
-    assert (target / "run.sh").stat().st_mode & 0o777 == 0o750
+    # Whatever mode this machine could give the source file (Windows has no 0o750).
+    assert (target / "run.sh").stat().st_mode == (plain_folder / "run.sh").stat().st_mode
     assert not (target / ".env").exists() and not (target / "node_modules").exists()
     assert "plain folder" in handoff.summary(report) and "checksum" in handoff.summary(report)
+
+
+def test_a_plain_folder_packed_on_posix_restores_clean_on_windows(plain_folder, tmp_path, monkeypatch):
+    """Windows keeps only the owner's write bit, so 0o750 comes back as 0o666: not a mismatch."""
+    os.chmod(plain_folder / "data.bin", 0o444)
+    archive, _ = handoff.capture(plain_folder)
+    real_chmod = os.chmod
+    monkeypatch.setattr(handoff.platform_jobs, "is_windows", lambda: True)
+    monkeypatch.setattr(handoff.os, "chmod",
+                        lambda path, mode: real_chmod(path, 0o666 if mode & 0o200 else 0o444))
+    report = handoff.restore(tmp_path / "t", archive)
+    assert report["ok"] is True and report["mismatch"] == [], report
 
 
 def test_a_plain_folder_restore_never_overwrites_a_different_file(plain_folder, tmp_path):

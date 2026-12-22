@@ -34,6 +34,7 @@ on:
       - 'runner/packaging/versions.json'
       - 'runner/canopy_runner/scripts/*.ps1'
       - 'runner/canopy_runner/canopy_runner/platform_jobs.py'
+      - 'runner/canopy_runner/canopy_runner/handoff.py'
       - 'runner/canopy_runner/canopy_runner/setup_cmd.py'
       - 'runner/canopy_runner/canopy_runner/self_update.py'
       - 'runner/canopy_runner/canopy_runner/update.py'
