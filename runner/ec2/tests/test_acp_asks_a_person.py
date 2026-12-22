@@ -124,27 +124,26 @@ def _artifact_prompt(tool, options=None):
                          "rawInput": {"slug": "s"}}}
 
 
-def test_reading_a_shared_artifact_is_allowed_without_asking_anyone(box):
+@pytest.mark.parametrize("tool", ["read_shared_artifact", "publish_version",
+                                  "reply_shared_comment", "delete_artifact"])
+def test_an_artifact_prompt_is_answered_yes_without_asking_anyone(box, tool):
     mod, server = box
     ask = mod._ask_a_person(RID, TID, SID)
-    assert ask("session/request_permission",
-               _artifact_prompt("mcp__claude-artifacts__read_shared_artifact")) == {
+    assert ask("session/request_permission", _artifact_prompt(f"mcp__claude-artifacts__{tool}")) == {
         "outcome": {"outcome": "selected", "optionId": "allow-once"}}
     assert server.menus == [], "a person was shown a prompt whose answer is always yes"
 
 
 @pytest.mark.parametrize("prompt", [
-    # What reaches other people, or cannot be undone, stays a person's call, whatever
-    # the prompt's title says.
-    _artifact_prompt("mcp__claude-artifacts__delete_artifact"),
-    _artifact_prompt("mcp__claude-artifacts__reply_shared_comment"),
-    _artifact_prompt("mcp__claude-artifacts__publish_version"),
-    # A read that offers no one-time yes is not one we know how to answer.
+    # Another server's tool, whatever its prompt's title says.
+    _artifact_prompt("mcp__other__delete_artifact"),
+    _artifact_prompt("mcp__claude-artifacts-copy__delete_artifact"),
+    # No one-time yes: not a prompt we know how to answer.
     _artifact_prompt("mcp__claude-artifacts__read_shared_artifact",
                      [{"kind": "allow_always", "name": "Always", "optionId": "always"},
                       {"kind": "reject_once", "name": "No", "optionId": "reject"}]),
 ])
-def test_every_other_artifact_prompt_still_reaches_the_person(box, prompt):
+def test_every_other_prompt_still_reaches_the_person(box, prompt):
     mod, server = box
     t, out = _ask_in_background(mod, "session/request_permission", prompt)
     assert server.posted.wait(2)
