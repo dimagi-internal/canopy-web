@@ -50,14 +50,28 @@ def _is_agent_address(address: str) -> bool:
         or Agent.objects.filter(Q(email__iexact=address) | Q(google_account__iexact=address)).exists())
 
 
+def _to_a_team(parsed) -> bool:
+    """Whether the mail is also addressed to a team address, read off its To and Cc: a copy
+    that reached the agent at its own address first says nothing about the team."""
+    for address in {(a or "").strip().lower() for a in (*(parsed.to or []), *(parsed.cc or []))}:
+        local, _, host = address.rpartition("@")
+        if local and MailRoute.objects.filter(kind=MailRoute.TEAM, local_part=local, domain__name=host).exists():
+            return True
+    return False
+
+
 def _agent_chain(parsed, thread) -> bool:
     """Whether this mail is agents answering each other with nobody left in the conversation:
     it is from an agent, and this mailbox has already sent MAIL_AGENT_REPLIES_PER_PERSON
-    messages on the thread since a person last wrote. Such mail is kept but wakes nobody, so
+    messages (MAIL_TEAM_REPLIES_PER_PERSON when a team address is on the mail) on the thread
+    since a person last wrote. Such mail is kept but wakes nobody, so
     agents that reply-all to each other always stop. A person's next message starts the
     count again."""
-    limit = settings.MAIL_AGENT_REPLIES_PER_PERSON
-    if not limit or not _is_agent_address(parsed.from_addr):
+    if not _is_agent_address(parsed.from_addr):
+        return False
+    limit = (settings.MAIL_TEAM_REPLIES_PER_PERSON if _to_a_team(parsed)
+             else settings.MAIL_AGENT_REPLIES_PER_PERSON)
+    if not limit:
         return False
     sent, agents = 0, {}
     for direction, sender in (thread.messages.order_by("-created_at", "-pk")
