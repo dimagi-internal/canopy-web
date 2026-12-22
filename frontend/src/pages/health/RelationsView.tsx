@@ -53,9 +53,9 @@ export function RelationsView({ slug }: { slug: string }): JSX.Element {
           Include workspaces below
         </label>
       </div>
-      {error ? <p className="text-[13px] text-destructive">{error.message}</p>
-        : !data ? <p className="text-[13px] text-muted-foreground">Loading…</p>
-          : <Relations data={data} here={slug} filters={filters} setFilters={setFilters} />}
+      {error && <p className="text-[13px] text-destructive">{error.message}</p>}
+      {data ? <Relations data={data} here={slug} filters={filters} setFilters={setFilters} />
+        : !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
     </div>
   )
 }

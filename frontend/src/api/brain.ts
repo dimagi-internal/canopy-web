@@ -39,9 +39,12 @@ export async function getBrainScorecard(ws: string): Promise<BrainScorecard> {
   return unwrap(await apiV2.GET('/api/brain/scorecard', { headers: pin(ws) }), 'Failed to load the scorecard') as BrainScorecard
 }
 
+/** How many findings one read of the list asks for, newest first. */
+export const OUTPUTS_READ = 300
+
 /** What learning produced at `ws` that you may see. */
 export async function listBrainOutputs(ws: string): Promise<BrainOutput[]> {
-  const res = await apiV2.GET('/api/brain/outputs/', { params: { query: { limit: 300 } }, headers: pin(ws) })
+  const res = await apiV2.GET('/api/brain/outputs/', { params: { query: { limit: OUTPUTS_READ } }, headers: pin(ws) })
   return unwrap(res, 'Failed to load outputs') as BrainOutput[]
 }
 

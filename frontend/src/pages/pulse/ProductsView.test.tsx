@@ -106,6 +106,7 @@ describe('ProductsView', () => {
     expect(await screen.findByText('cprk_once')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
     await waitFor(() => expect(revokeProductKey).toHaveBeenCalledWith('connect-labs', 7))
+    expect(screen.getByText('cprk_once')).toBeTruthy()       // reading the keys again must not lose the one shown once
   })
 
   it('adds a product to the workspace', async () => {

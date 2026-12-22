@@ -13,6 +13,8 @@ A flag says use changed, so it needs weeks that can be compared (`_comparable`):
 but for the week still running, and counted the same way. A week nobody reported is not a week of no use."""
 from __future__ import annotations
 
+from django.db.models import Prefetch
+
 from apps.brain import actor as actor_mod
 from apps.products import services as psvc
 from apps.products import usage
@@ -98,14 +100,15 @@ def judged(products: list[Product], shown: list[Week], *, now=None) -> tuple[dic
 
 def view(request, slugs: list[str], shown: list[Week]) -> list[dict]:
     """The products owned by `slugs` (the viewer's member scope), each area with its numbers for `shown`."""
-    products = list(Product.objects.filter(workspace_id__in=sorted(slugs)).order_by("slug"))
+    products = list(Product.objects.filter(workspace_id__in=sorted(slugs)).order_by("slug").prefetch_related(
+        Prefetch("areas", ProductArea.objects.order_by("key"))))
     if not products:
         return []
     numbers, how = judged(products, shown)
     actor, _why = actor_mod.resolve(request)
     out = []
     for p in products:
-        areas = list(p.areas.order_by("key"))
+        areas = list(p.areas.all())
         live = [a for a in areas if a.status != ProductArea.RETIRED]
         rows = []
         for a in live:
@@ -144,7 +147,7 @@ def busy(slugs: list[str], shown: list[Week]) -> list[dict]:
             continue
         name, ws = owners[slug]
         out.append({"kind": busy_areas.AREA, "key": f"{slug}/{key}", "label": f"{name}: {names[(slug, key)]}",
-                    "href": f"/w/{ws}/pulse", "learners": None, "work": n["work"],
+                    "href": f"/w/{ws}/pulse?view=products", "learners": None, "work": n["work"],
                     "people": [x or 0 for x in n["people"]], "failed": [x or 0 for x in n["errors"]],
                     "flags": n["flags"]})
     return out

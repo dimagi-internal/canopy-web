@@ -154,7 +154,7 @@ function runTitle(r: RunHealth): string {
 export function RunDots({ runs }: { runs: readonly RunHealth[] }): JSX.Element {
   if (!runs.length) return <span className="text-xs text-muted-foreground">No runs yet</span>
   const shown = [...runs].reverse()
-  const bad = runs.filter((r) => r.health === 'blind' || r.health === 'partial' || r.health === 'troubled').length
+  const bad = runs.filter((r) => r.health !== 'ok' && r.health !== 'running').length
   return (
     <span className="inline-flex items-center gap-2">
       <svg width={shown.length * 10} height="8" role="img"

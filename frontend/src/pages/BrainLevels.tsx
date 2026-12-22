@@ -17,10 +17,11 @@ const people = (n: number | null | undefined, small: number) => (n == null ? `<$
 export function BrainLevels({ ws }: { ws: string }): JSX.Element {
   const [days, setDays] = useState<number>(WINDOWS[0])
   const { data, error } = useLoad(() => getBrainLevels(ws, days), [ws, days], { keepData: true })
-  if (error) return <p className="text-[13px] text-destructive">{error.message}</p>
-  if (!data) return <p className="text-[13px] text-muted-foreground">Loading…</p>
+  const failed = error && <p className="text-[13px] text-destructive">{error.message}</p>
+  if (!data) return failed || <p className="text-[13px] text-muted-foreground">Loading…</p>
   return (
     <div className="space-y-4" data-testid="brain-levels">
+      {failed}
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-[12px] text-muted-foreground">
           Is Brain learning at each level, across {data.workspaces.length} workspace

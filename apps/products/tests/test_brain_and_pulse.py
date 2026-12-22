@@ -124,6 +124,7 @@ def test_pulse_shows_the_products_areas_numbers_and_flags_a_spike(world):
     busy = pulse_products.busy(["connect"], shown)
     assert [(a["kind"], a["key"]) for a in busy] == [("area", "connect-labs/cea")]
     assert busy[0]["work"] == [25, 25, 142, 11] and busy[0]["flags"][-1]["kind"] == "spike"
+    assert busy[0]["href"] == "/w/connect/pulse?view=products"
     c = Client()
     c.force_login(world["viewer"])
     body = c.get("/api/w/connect/workspaces/connect/pulse/products?weeks=4").json()

@@ -7,7 +7,7 @@ import { Td, Th } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
 import { AddProduct, ProductConnection } from './ProductConnection'
 import { Sparkline } from './PulseLens'
-import { weekLabel } from './pulseMath'
+import { headlineIndex, weekLabel } from './pulseMath'
 
 // PRODUCTS: the products this workspace's tree owns, their areas, and each area's weeks (counts only), flagged by the
 // busy-areas rule (`apps/pulse/products.py`). An owner sees what is proposed and confirms or rejects it here.
@@ -15,20 +15,13 @@ import { weekLabel } from './pulseMath'
 const FLAG = { spike: 'Spike', growth: 'Growing', drop: 'Drop' } as const
 const AREA_STATUS: Record<PulseProductAreaOut['status'], string> = { proposed: 'Proposed', confirmed: 'Confirmed' }
 
-/** The newest whole week's index in `weeks` (else the last). */
-export function lastWhole(weeks: readonly PulseWeekOut[]): number {
-  for (let i = weeks.length - 1; i >= 0; i--) if (!weeks[i].partial) return i
-  return weeks.length - 1
-}
-
 export function ProductsView({ slug, weeks }: { slug: string; weeks: number }): JSX.Element {
-  const [nonce, setNonce] = useState(0)
-  const { data, error } = useLoad(() => getPulseProducts(slug, weeks), [slug, weeks, nonce])
-  if (error) return <p className="text-[13px] text-destructive">{error.message}</p>
-  if (!data) return <p className="text-[13px] text-muted-foreground">Loading…</p>
-  const reload = () => setNonce((n) => n + 1)
+  const { data, error, reload } = useLoad(() => getPulseProducts(slug, weeks), [slug, weeks])
+  const failed = error && <p className="text-[13px] text-destructive">{error.message}</p>
+  if (!data) return failed || <p className="text-[13px] text-muted-foreground">Loading…</p>
   return (
     <div className="space-y-6" data-testid="pulse-products">
+      {failed}
       {data.products.length === 0 && (
         <p className="text-[13px] text-muted-foreground" data-testid="pulse-products-empty">
           No product is owned by a workspace here.</p>
@@ -80,7 +73,7 @@ function Meanings({ p }: { p: PulseProductOut }): JSX.Element {
 function Product({ p, weeks, onChanged }: {
   p: PulseProductOut; weeks: readonly PulseWeekOut[]; onChanged: () => void
 }): JSX.Element {
-  const at = lastWhole(weeks)
+  const at = headlineIndex(weeks)
   const caveat = weekCaveat(p, at)
   return (
     <section aria-label={p.name} className="space-y-3 rounded-lg border border-border bg-card p-4"
