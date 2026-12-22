@@ -47,7 +47,7 @@ The whole authenticated app styles off semantic tokens. `frontend/src/index.css`
 
 ## Dropdowns and other native controls
 
-**A `<select>` is the native element, styled once by `canopy-ui/tokens/controls.css`** (imported by `index.css`, so also the
+**A `<select>` is the native element, styled once by `frontend/packages/canopy-ui/src/tokens/controls.css`** (imported by `index.css`, so also the
 embed and a dynamic view's frame): the closed control, its arrow, and the open list where the browser lets a page style
 it and there is a mouse; a phone keeps its own picker. A screen adds only a width or a text size. A field's fill is
 `bg-background`; `--input` is its border (`src/formControls.test.ts`). `color-scheme` follows the theme, so a checkbox,
