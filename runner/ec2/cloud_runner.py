@@ -17236,6 +17236,33 @@ def open_to_runner(tree: pathlib.Path, deadline: float | None = None) -> int:
     return changed
 
 
+def own_browsers(env: dict) -> None:
+    """A turn user's own Playwright browsers folder, holding a link to every shared build. The
+    shared folder is read-only and holds only the builds plugins pin, so a tool on another
+    Playwright (canopy's Python runtime takes the newest) could neither find its browser there
+    nor install it; here `playwright install` adds just the missing one, kept in the agent's
+    home. Runs as the turn user. On any failure the turn keeps the shared folder."""
+    shared = pathlib.Path(env.get("PLAYWRIGHT_BROWSERS_PATH") or "")
+    home = pathlib.Path(env.get("HOME") or "")
+    own = home / ".cache" / "ms-playwright"
+    if not env.get("CANOPY_SHARED_ENV") or not home.is_absolute() or not shared.is_dir() or shared == own:
+        return
+    try:
+        own.mkdir(parents=True, exist_ok=True)
+        for link in own.iterdir():
+            if link.is_symlink() and not link.exists():
+                link.unlink(missing_ok=True)   # a shared build that has since been removed
+        for build in shared.iterdir():
+            mine = own / build.name
+            if build.name.startswith(".") or not build.is_dir() or os.path.lexists(mine):
+                continue
+            with contextlib.suppress(FileExistsError):   # another turn of this agent, starting too
+                mine.symlink_to(build)
+        env["PLAYWRIGHT_BROWSERS_PATH"] = str(own)
+    except OSError as exc:
+        print(f"turn-host: no browsers folder of its own ({exc})", file=sys.stderr)
+
+
 def turn_host_main(attempt_dir: str) -> int:
     """`cloud_runner.py --turn-host <dir>`: run one CLI for a turn and outlive the
     daemon that asked for it. Its stdout goes to `wire.log` (`o\\t<line>`), what the
@@ -17283,6 +17310,7 @@ def turn_host_main(attempt_dir: str) -> int:
             env_file.unlink(missing_ok=True)
         if not isinstance(env, dict):
             return 2
+        own_browsers(env)
     stderr = open(attempt / "stderr.log", "ab")
     want_stdin = bool(spec.get("stdin"))
     # Under its agent's own user the relay's files are read by the RUNNER (through the folder's
