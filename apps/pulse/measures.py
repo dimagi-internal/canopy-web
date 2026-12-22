@@ -21,7 +21,7 @@ from .counts import Counts
 
 MEMBER, ADMIN = "member", "admin"
 UP, DOWN, NEUTRAL = "up", "down", ""
-COUNT, PERCENT, DAYS, RATIO = "count", "percent", "days", "ratio"
+COUNT, PERCENT, DAYS, RATIO, NUMBER = "count", "percent", "days", "ratio", "number"
 
 #: A habit: someone who used it on this many days of a week.
 REGULAR_DAYS = 3
@@ -58,12 +58,8 @@ class Measure:
     href: str = ""
 
 
-def _pct(n: int, d: int) -> float | None:
-    return None if not d else round(100.0 * n / d, 1)
-
-
-def _wpct(n: float, d: float) -> float | None:
-    """A weighted share, as a percent (weights are frame / drawn, so the sums are not counts)."""
+def _pct(n: float, d: float) -> float | None:
+    """`n` of `d` as a percent. Counts, or an audit's weighted sums (frame / drawn)."""
     return None if not d else round(100.0 * n / d, 1)
 
 
@@ -165,21 +161,21 @@ MEASURES: tuple[Measure, ...] = (
     Measure("days_to_fix", LEARNING, "Days to fix a finding", DAYS, DOWN,
             "Median days from a finding being raised to it being marked done, over the ones done this week.",
             lambda c, p: statistics.median(c.fix_days) if c.fix_days else None, href="brain"),
-    Measure("effective_people", LEARNING, "People Brain learns from", RATIO, UP,
+    Measure("effective_people", LEARNING, "People Brain learns from", NUMBER, UP,
             "The effective number of people whose sessions Brain read: 1 when it learns from one person, more when "
             "evenly from more.", _effective_people_measure, href="brain"),
     Measure("audit_precision_pct", LEARNING, "Findings right (random audit)", PERCENT, UP,
             "Of findings drawn at random from everything Brain raised and labelled by a person who did not see how "
             "sure it was, the weighted share that were right. Unlike acceptance, nobody chose which to judge.",
-            lambda c, p: _wpct(c.audit_right, c.audit_right + c.audit_wrong), headline=True, href="brain"),
+            lambda c, p: _pct(c.audit_right, c.audit_right + c.audit_wrong), headline=True, href="brain"),
     Measure("audit_recall_pct", LEARNING, "Problems Brain caught (random audit)", PERCENT, UP,
             "Of the problems a person named in sessions drawn at random from what Brain read, without seeing what it "
             "found, the weighted share Brain had also raised.",
-            lambda c, p: _wpct(c.audit_caught, c.audit_issues), headline=True, href="brain"),
-    Measure("audit_incidence", LEARNING, "Problems per audited session", RATIO, DOWN,
+            lambda c, p: _pct(c.audit_caught, c.audit_issues), headline=True, href="brain"),
+    Measure("audit_incidence", LEARNING, "Problems per audited session", NUMBER, DOWN,
             "Problems a person named per randomly drawn session: the outcome Brain exists to bring down.",
             lambda c, p: round(c.audit_issues / c.audit_sessions, 2) if c.audit_sessions else None, href="brain"),
-    Measure("audit_brier", LEARNING, "Calibration error", RATIO, DOWN,
+    Measure("audit_brier", LEARNING, "Calibration error", NUMBER, DOWN,
             "How far Brain's stated confidence was from whether audited findings were right (the Brier score: 0 is "
             "perfect, 0.25 is a coin toss).",
             lambda c, p: round(c.audit_brier / c.audit_brier_weight, 3) if c.audit_brier_weight else None,

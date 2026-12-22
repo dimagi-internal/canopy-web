@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Literal
 
+from apps.brain.schemas import BrainOutputOut
 from apps.common.schemas import StrictModel
 from apps.products.schemas import AreaMetricOut, AreaReportOut
 from apps.workspaces.schemas import AnalyticsAgentOut, AnalyticsUserOut
@@ -17,10 +18,32 @@ class PulseWeekOut(StrictModel):
     partial: bool
 
 
+class PulseTrendOut(StrictModel):
+    # Heading up, down, or neither: a move below its unit's floor is steady (`apps/pulse/trends.py`).
+    verdict: Literal["rising", "falling", "steady"]
+    # Whether that is good news, by the measure's `better`; "" when steady or when neither way is better.
+    tone: Literal["good", "bad", ""]
+    # The average of the newest `span` whole weeks, and of the `span` weeks before them.
+    recent: float
+    before: float
+    span: int
+
+
+class PulseMeasureAgentOut(StrictModel):
+    agent: str
+    name: str
+    # Its page, from the site root; "" when it is gone.
+    href: str
+    # Its own runs, failed runs or people, averaged a week over the same weeks the trend compares.
+    recent: float
+    before: float
+
+
 class PulseMeasureOut(StrictModel):
     key: str
     label: str
-    unit: Literal["count", "percent", "days", "ratio"]
+    # "ratio" reads as times (2.5×); "number" is a plain decimal.
+    unit: Literal["count", "percent", "days", "ratio", "number"]
     # Which way is better; "" when neither is (activity, read beside other measures).
     better: Literal["up", "down", ""]
     help: str
@@ -30,12 +53,19 @@ class PulseMeasureOut(StrictModel):
     href: str = ""
     # One value per week, oldest first; null where the week has nothing to divide by.
     values: list[float | None]
+    # Which way it is heading; null with fewer than two whole weeks that have a value.
+    trend: PulseTrendOut | None = None
+    # The agents most of it came from lately, heaviest first: only for someone who runs every workspace counted, and
+    # only for a measure agents' own numbers add up to.
+    agents: list[PulseMeasureAgentOut] = []
 
 
 class PulseLensOut(StrictModel):
     key: Literal["org", "builder", "learning", "you"]
     label: str
     question: str
+    # The key of the measure to open with: a headline that has a trend to tell.
+    lead: str
     measures: list[PulseMeasureOut]
 
 
@@ -101,6 +131,29 @@ class WorkspacePulseOut(StrictModel):
     # Agents, tool families and projects far busier (or quieter) than their recent weeks; with the tables only.
     areas: PulseAreasOut | None = None
     scope: PulseScopeOut
+
+
+class PulseOpportunityOut(StrictModel):
+    # What it is, why it matters, the fix, and what you may do with it.
+    finding: BrainOutputOut
+    # The measure the numbers show it in (`runs_failed`, `open_stale`), and that said in a sentence; "" when none does.
+    measure: str
+    because: str
+
+
+class PulsePlaceOut(StrictModel):
+    # A repository fixes belong in; "" for findings that name none.
+    repo: str
+    open: int
+
+
+class PulseOpportunitiesOut(StrictModel):
+    workspace: str
+    # Every open finding you may decide here, and where their fixes belong, most first.
+    open: int
+    places: list[PulsePlaceOut]
+    # The best of them, best first.
+    opportunities: list[PulseOpportunityOut]
 
 
 class PulseOrganisationOut(StrictModel):
