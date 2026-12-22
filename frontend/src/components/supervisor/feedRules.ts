@@ -13,8 +13,9 @@ import { collapsedWhere } from '@/pages/ide/ideTree'
  * session and what /ide shows — so the feed, /ide and the phone cannot disagree.
  * This only sorts and counts:
  *   - `waiting` is on the feed: its move is `yours` (it handed back, or something
- *     only the person can clear blocks it). A fault — a failed turn, a stall, a
- *     message nobody picked up — is the fleet's (`working`, `delayed`), never here;
+ *     only the person can clear blocks it, or their work stopped partway and only a
+ *     message continues it). A fault they cannot fix — a stall, a message nobody
+ *     picked up, an unattended run that failed — is the fleet's (`delayed`), never here;
  *   - `parked` waits on the viewer's OWN paused/offline runner: no card, COUNTED by
  *     runner (`parkedByRunner`) into one notice, since the one thing to do is fix
  *     that box (somebody else's box, a cloud one included, is not told to the viewer);

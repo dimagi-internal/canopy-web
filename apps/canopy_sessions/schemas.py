@@ -593,7 +593,8 @@ class SessionAttentionOut(Schema):
     #: working | yours | done.
     move: str
     #: Why, in a few words, when it says more than the move: "waiting for <runner>", "your
-    #: message is held: …", "queued", "closed", …; "" otherwise.
+    #: message is held: …", "stopped partway: send a message to continue", "picking up where
+    #: it stopped", "queued", "closed", …; "" otherwise.
     why: str = ""
     #: On `yours`: `asks` (needs an answer or decision) | `finished` (reports work done) | ""
     #: (unknown — never guessed as finished).
@@ -601,6 +602,9 @@ class SessionAttentionOut(Schema):
     #: `yours` because the person must act first: a dialog holds the agent, or their own
     #: unsent text is in the prompt box.
     blocking: bool = False
+    #: Something is running right now. False on a `working` session that is only queued,
+    #: waiting for a computer, about to be picked up, or delayed.
+    running: bool = False
     #: On `working`: a fault the fleet owns, or null.
     delayed: SessionDelayOut | None = None
     #: The agent has said something since the caller last opened it.

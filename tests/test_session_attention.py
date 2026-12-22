@@ -80,7 +80,13 @@ def fault(**facts):
     # ...but not a report back from before its newest turn started
     ({"reported_back_at": AGO(hours=2), "newest_turn_at": AGO(minutes=10), "agent_spoke_last": True},
      ("yours", "", "", False)),
-    # 8. the newest turn failed or was lost: the fleet's
+    # 8. a person's turn failed or was lost: picked up by canopy, else theirs
+    ({"newest_turn_status": "failed", "asked_by_person": True, "resuming": True},
+     ("working", feed.RESUMING_WHY, "", False)),
+    ({"newest_turn_status": "failed", "asked_by_person": True, "agent_spoke_last": True},
+     ("yours", feed.STOPPED_PARTWAY, "", False)),
+    ({"newest_turn_status": "lost", "asked_by_person": True}, ("yours", feed.STOPPED_PARTWAY, "", False)),
+    # ...an unattended run's failure: the fleet's
     ({"newest_turn_status": "failed", "agent_spoke_last": True}, ("working", "", "", False)),
     ({"newest_turn_status": "lost"}, ("working", "", "", False)),
     # 9. the person spoke last and nothing picked it up: the fleet's
@@ -95,6 +101,22 @@ def fault(**facts):
 def test_precedence(facts, expected):
     assert move(**facts) == expected
     assert verdict(**facts)["move"] in feed.MOVES
+
+
+@pytest.mark.parametrize(("facts", "running"), [
+    ({"in_flight": True}, True),
+    ({"engine_running": True, "last_activity_at": AGO(minutes=5)}, True),
+    ({"agent_spoke_last": True, "children_working": 1}, True),
+    ({"turn_open": True}, False),
+    ({"turn_open": True, "runner_status": Runner.PAUSED}, False),
+    ({"engine_running": True, "last_activity_at": AGO(minutes=45)}, False),
+    ({"person_spoke_last": True}, False),
+    ({"newest_turn_status": "failed"}, False),
+    ({"newest_turn_status": "failed", "resuming": True}, False),
+])
+def test_a_working_session_says_whether_anything_is_running(facts, running):
+    v = verdict(**facts)
+    assert (v["move"], v["running"]) == ("working", running)
 
 
 def test_there_are_three_moves():

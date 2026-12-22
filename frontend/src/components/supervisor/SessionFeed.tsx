@@ -277,6 +277,8 @@ export function SessionFeed({
 function StateChip({ s, onFeed }: { s: ChatSession; onFeed: boolean }): JSX.Element {
   if (s.waiting_on_you) return <span className={`${CHIP} shrink-0 bg-warning/15 text-warning`}>needs an answer</span>
   if (s.attention?.blocking) return <span className={`${CHIP} shrink-0 bg-warning/15 text-warning`}>needs you</span>
+  const why = onFeed ? sessionDisplay(s).why : ''
+  if (why) return <span className={`${CHIP} min-w-0 truncate bg-warning/15 text-warning`} title={why}>{why}</span>
   if (onFeed) return <span className={`${CHIP} shrink-0 bg-success/15 text-success`}>turn done</span>
   return (
     <span className={`${CHIP} shrink-0 bg-muted text-muted-foreground`}>

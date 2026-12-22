@@ -231,12 +231,33 @@ row; an interrupt, which no turn owns, leaves nothing there, so the event is its
 record. Stopping the work session of a mail stops the mail's turn, which names the
 thread's anchor and not the session it works in.
 
+## A run that stops partway
+
+A run can end with nobody asking it to: its runner restarts under it, or its process dies.
+The turn stays `failed`, and what happens next is decided in one place
+(`apps/canopy_sessions/faults.py`), read by every list through `feed.move_of`:
+
+1. **Canopy picks it up once.** A person's chat gets one new turn that carries on
+   (`carry_on.after_cut_off`): same asker, same access, and told to check what its last step
+   did before repeating anything. Until it is queued the session reads "picking up where it
+   stopped". Mail, Slack, managed children, private conversations, lost turns and anything a
+   person stopped are not resumed.
+2. **Otherwise it is the person's move**, "stopped partway: send a message to continue". The
+   failure is still investigated, but an investigation finds the cause and never finishes
+   the work, so it is not a reason to call the session working.
+3. **An unattended run's failure** (a schedule's, an agent's) is nobody's move: `delayed`,
+   with who holds its investigation.
+
+A spinner or a green dot means `attention.running`: a turn in flight, a live engine or
+managed children. A session that is queued, held up, about to be picked up or delayed is
+`working` without it.
+
 ## A person is told when their message is stuck
 
 The `stuck_message` alert source (`apps/harness/alerts/stuck_message.py`, on the alerts
 tick, no agent and no model in the path) raises an alert for a message that waited 15+
 minutes to start, or whose run ended with no answer and no stop on record. It says, in
-plain words, what happened, who is on it (the session's own `delayed` verdict), what the
+plain words, what happened, who is on it (the investigation holding it), what the
 sender needs to do, and links the session. The sender is told through the framework: the
 alert is handed to them when the fix is theirs (their own computer, their unsent text),
 else they are informed once (`Raise.inform`). A message a failure investigation holds is

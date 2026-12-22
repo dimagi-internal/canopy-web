@@ -218,14 +218,25 @@ ENDED_PREFIX = "turn ended: "
 #: That line when nobody asked for the stop: the runner restarted under the turn, or the agent died.
 UNASKED_STOP = "canopy sent no cancel"
 CUT_OFF = ("it was cut off partway, and nobody stopped it. Its last step may have run. "
-           "Send a message to carry on.")
+           "If it does not pick up again by itself in a minute or two, send a message to carry on.")
+
+
+def _last_line(turn: Turn) -> str:
+    return (turn.result_note or "").strip().rsplit("\n", 1)[-1].strip()
+
+
+def cut_off(turn: Turn) -> bool:
+    """`turn` failed because its process stopped under it, and nobody asked for that. Never
+    true of a sensitive turn: its note is withheld, so there is nothing to tell it from."""
+    last = _last_line(turn)
+    return turn.status == Turn.FAILED and last.startswith(ENDED_PREFIX) and UNASKED_STOP in last
 
 
 def failure(turn: Turn) -> str | None:
     """Why a failed turn failed. The agent's own words before the runner's reason are its work,
     already in the conversation, and must not be shown as the error."""
     note = (turn.result_note or "").strip()
-    last = note.rsplit("\n", 1)[-1].strip()
+    last = _last_line(turn)
     if last.startswith(ENDED_PREFIX):
         note = CUT_OFF if UNASKED_STOP in last else last
     return note[:DETAIL_MAX] or None

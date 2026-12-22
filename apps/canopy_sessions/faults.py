@@ -1,15 +1,21 @@
-"""Faults the fleet owns on a session — who has each, and the sweep that hands them over.
+"""Faults on a session — what canopy picks up by itself, who has each, and the sweep.
 
-A session whose newest turn failed, whose engine went silent mid-run, or whose person's
-message no turn ever picked up is not the person's move: they cannot fix any of it. So
+A session whose engine went silent mid-run, whose person's message no turn ever picked up,
+or whose unattended run failed is not the person's move: they cannot fix any of it. So
 `feed.move_of` calls such a session `working` with a `delayed` marker
 (`{kind, why, handled_by, investigation_id}`), never puts it on the feed and never pushes
 about it, and this module sees that someone does have it:
 
 * **failed** — a failed (or lost) turn already opens a failure investigation on its own
-  finish (`harness.auto_debug.on_turn_failed`); nothing to do here but find it. If its
-  message never reached the transcript (the runner says `landed: no`) it is queued again,
-  as itself, once (`RETRIED`): nothing ran, so nothing is repeated.
+  finish (`harness.auto_debug.on_turn_failed`). That finds the cause; it does not finish the
+  work. Canopy picks the work up by itself once (`RETRIED`), where that is safe:
+    - its message never reached the transcript (the runner says `landed: no`): queued again,
+      as itself. Nothing ran, so nothing is repeated;
+    - a person's chat whose run was cut off with nobody asking (`turn_status.cut_off`): a new
+      turn carries on (`carry_on.after_cut_off`), told to check what its last step did first.
+  Until then the session reads `feed.RESUMING_WHY`. When neither applies, or the second try
+  failed too, a person's session is theirs (`feed.STOPPED_PARTWAY`): only a message moves it.
+  A lost turn is never picked up here: its computer went silent, and may still be running it.
 * **stalled** — the engine says it is running, no turn is in flight, and it has written
   nothing for `feed.STALLED_AFTER`. Nothing finishes, so nothing reports it: `sweep` opens
   the investigation (`auto_debug.on_turn_troubled`, against its newest turn).
@@ -32,7 +38,7 @@ import datetime as dt
 import logging
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import BooleanField, ExpressionWrapper, F, Q
 from django.utils import timezone
 
 from apps.harness import sensitivity
@@ -53,6 +59,8 @@ MAX_OPEN_PER_PASS = 3
 RETRY_WITHIN = dt.timedelta(minutes=30)
 #: `origin_ref` key a retried turn carries — what makes the retry once only.
 RETRIED = "fault_retry"
+#: Its value on a cut-off turn whose work could not be started again (the send was refused).
+REFUSED = "refused"
 
 
 # --- who has it ---------------------------------------------------------------------
@@ -113,6 +121,30 @@ def mark_investigations(rows) -> list:
     return rows
 
 
+def mark_failed(rows) -> list:
+    """`rows` (primed as for `mark_investigations`, with `_prompt_blocked`), each given
+    `_asked_by_person` (its newest turn failed or was lost, and a person asked for it) and
+    `_resuming` (canopy is about to pick that turn up by itself) — for `feed.Facts`. One
+    query for the page, then a few per turn that failed within `RETRY_WITHIN`."""
+    rows = list(rows)
+    pk = Turn._meta.pk.to_python   # the annotation is a raw subquery value: text on SQLite
+    failed: dict = {}
+    for s in rows:
+        s._asked_by_person = s._resuming = False
+        if getattr(s, "_newest_turn_status", None) in (Turn.FAILED, Turn.LOST):
+            failed.setdefault(pk(s._newest_turn), []).append(s)
+    if not failed:
+        return rows
+    now = timezone.now()
+    turns = (Turn.objects.filter(pk__in=list(failed)).select_related("rides_turn", "initiator_user")
+             .annotate(_by_person=ExpressionWrapper(staleness.person_turn_q(), output_field=BooleanField())))
+    for turn in turns:
+        for s in failed[turn.pk]:
+            s._asked_by_person = bool(turn._by_person)
+            s._resuming = bool(retry_plan(s, turn, feed.FAILED, now))
+    return rows
+
+
 def count_for(session) -> int:
     """How many of `session`'s turns were faults: they failed or were lost, or a failure
     investigation names them (a stall, a message never picked up, a stop mid-work)."""
@@ -142,14 +174,15 @@ def sweep(now: dt.datetime | None = None) -> dict:
     retried = opened = 0
     for session, facts in zip(rows, feed.facts_for_page(rows), strict=True):
         try:
-            delayed = feed.move_of(facts, now).get("delayed")
-            if not delayed:
+            verdict = feed.move_of(facts, now)
+            delayed = verdict["delayed"]
+            if not delayed and verdict["why"] != feed.RESUMING_WHY:
                 continue
             turn = staleness.driving_turns_of(session).order_by("-created_at").first()
-            if retry(session, turn, delayed["kind"], now):
+            if retry(session, turn, delayed["kind"] if delayed else feed.FAILED, now):
                 retried += 1
                 continue
-            if (delayed["investigation_id"] is None and delayed["kind"] in (feed.STALLED, feed.UNPICKED)
+            if (delayed and delayed["investigation_id"] is None and delayed["kind"] in (feed.STALLED, feed.UNPICKED)
                     and opened < MAX_OPEN_PER_PASS and investigate(session, turn, delayed["kind"])):
                 opened += 1
         except Exception:  # noqa: BLE001 — one session must not stop the rest
@@ -158,22 +191,29 @@ def sweep(now: dt.datetime | None = None) -> dict:
 
 
 def retry_plan(session, turn: Turn | None, kind: str, now: dt.datetime) -> str:
-    """How `retry` would queue `turn` again — "retried" (a failed turn whose message never
-    reached the transcript) or "reoffered" (a person's turn dropped before any box claimed
-    it) — or "" when it would not. Reads only: the `stuck_message` alert source asks it so a person is not told
-    about a fault canopy is about to retry."""
+    """How `retry` would pick `turn` up — "retried" (a failed turn whose message never
+    reached the transcript), "resumed" (a person's chat turn cut off mid-work) or "reoffered"
+    (a person's turn dropped before any box claimed it) — or "" when it would not. Reads only:
+    the session's verdict (`mark_failed`) and the `stuck_message` alert source ask it, so a
+    person is not told about a fault canopy is about to pick up."""
     from apps.harness import auto_debug  # noqa: PLC0415 — auto_debug reaches harness services, which import this app
     from apps.harness.services import stop_asked  # noqa: PLC0415 — harness services import this app
 
+    asked, turn = turn, _run_of(turn, kind)
     if turn is None or turn.job or turn.rides_turn_id or turn.finished_at is None:
         return ""
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     if ref.get(RETRIED) or now - turn.finished_at > RETRY_WITHIN:
         return ""
     if kind == feed.FAILED and turn.status == Turn.FAILED:
-        if auto_debug.landed(turn) != "no" or getattr(session, "_prompt_blocked", False):
+        if getattr(session, "_prompt_blocked", False):
             return ""
-        how = "retried"
+        if turn is asked and auto_debug.landed(turn) == "no":
+            how = "retried"
+        elif _resumable(session, turn):
+            how = "resumed"
+        else:
+            return ""
     elif kind == feed.UNPICKED and turn.status == Turn.MISSED and turn.claimed_at is None:
         if not Turn.objects.filter(pk=turn.pk).filter(staleness.person_turn_q()).exists():
             return ""   # a schedule's missed tick is not re-run: the next one comes
@@ -186,21 +226,44 @@ def retry_plan(session, turn: Turn | None, kind: str, now: dt.datetime) -> str:
     return how
 
 
+def _run_of(turn: Turn | None, kind: str) -> Turn | None:
+    """The run a failure is about: a message typed into a running turn failed with that turn."""
+    return turn.rides_turn if turn is not None and kind == feed.FAILED and turn.rides_turn_id else turn
+
+
+def _resumable(session, turn: Turn) -> bool:
+    """`turn` was cut off with nobody asking, in a chat a person is waiting on, and they may
+    still write there. Mail and Slack answer through their own channel, and a managed child's
+    parent is told and starts it again (`child_failed`): neither is resumed here."""
+    from apps.harness import turn_status  # noqa: PLC0415 — turn_status reaches harness services, which import this app
+
+    from . import access, ownership  # noqa: PLC0415 — both reach feed's importers
+    from .send import default_origin  # noqa: PLC0415 — send reaches placement, which imports this package
+
+    return (turn_status.cut_off(turn) and turn.chat_session_id == session.pk
+            and turn.origin == default_origin(session) and session.ownership != ownership.MANAGED
+            and Turn.objects.filter(pk=turn.pk).filter(staleness.person_turn_q()).exists()
+            and access.can_write(turn.initiator_user, session))
+
+
 def retried_how(turn: Turn) -> str:
-    """"retried" / "reoffered" when `retry` already queued `turn` again, else ""."""
+    """"retried" / "reoffered" / "resumed" when `turn` is canopy's own second try, else ""."""
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
-    return str(ref.get(RETRIED) or "")
+    how = str(ref.get(RETRIED) or "")
+    return "" if how == REFUSED else how
 
 
 def retry(session, turn: Turn | None, kind: str, now: dt.datetime) -> bool:
-    """Queue `turn` again, as itself, when nothing of it ran (`retry_plan`). Once only
-    (`RETRIED`), soon after it ended, never a job, a debug turn, a drill, a rider or a turn
-    somebody asked to stop."""
+    """Pick `turn` up as `retry_plan` says: queue it again, as itself, when nothing of it ran,
+    or have a new turn carry on from it when it was cut off. Once only (`RETRIED`), soon after
+    it ended, never a job, a debug turn, a drill or a turn somebody asked to stop."""
     from apps.harness.ledger import append_events  # noqa: PLC0415 — ledger imports the services stack
 
     how = retry_plan(session, turn, kind, now)
     if not how:
         return False
+    if how == "resumed":
+        return _resume(session, _run_of(turn, kind))
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     with transaction.atomic():
         moved = Turn.objects.filter(pk=turn.pk, status=turn.status, finished_at=turn.finished_at).update(
@@ -212,6 +275,22 @@ def retry(session, turn: Turn | None, kind: str, now: dt.datetime) -> bool:
         turn.refresh_from_db()
         append_events(turn, [{"kind": "status", "payload": {
             "status": Turn.QUEUED, "requeued_after": f"fault_{kind}", "how": how}}])
+    return True
+
+
+def _resume(session, turn: Turn) -> bool:
+    """Send the turn that carries on from `turn`. One the send refuses is marked, so the
+    session becomes its person's at once rather than promising a pickup that never comes."""
+    from . import carry_on  # noqa: PLC0415 — carry_on reaches harness services, which import this app
+
+    try:
+        with transaction.atomic():
+            carry_on.after_cut_off(session, turn, ref={RETRIED: "resumed"})
+    except Exception:  # noqa: BLE001 — a refusal (`ValueError`, `HttpError`) or a fault: either way nothing was sent
+        logger.exception("faults: could not carry on from turn %s", turn.pk)
+        ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+        Turn.objects.filter(pk=turn.pk).update(origin_ref={**ref, RETRIED: REFUSED})
+        return False
     return True
 
 

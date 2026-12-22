@@ -6,18 +6,20 @@ read with `?reply=true`: /ide, the session panel, the supervisor feed and the cl
 review all read that way), and every push about a session (`apps.push.services`). So
 /ide, /supervisor and the phone cannot disagree about a session.
 
-`attention(facts)` → `{move, why, qualifier, blocking, delayed, unseen}`:
+`attention(facts)` → `{move, why, qualifier, blocking, running, delayed, unseen}`:
 
-  move       working | yours | done — exclusive. Whose move it is, and nothing else: a
-             fault is never the person's move, so it is never a move (see `delayed`).
+  move       working | yours | done — exclusive. Whose move it is, and nothing else.
                working  canopy or the fleet has it: a turn is in flight, or queued; the
                         engine says it is running; its runner is paused/offline with work
                         held up there ("waiting for <runner>" — the box's owner is told
-                        once, per runner: `on_feed` → PARKED); or a fault the fleet owns
+                        once, per runner: `on_feed` → PARKED); canopy is about to pick up
+                        a turn that failed (RESUMING_WHY); or a fault the fleet owns
                         (`delayed`).
                yours    the agent ended its turn and handed back (it spoke last, nothing
-                        runs or is queued), or something only the person can clear blocks
-                        it (`blocking`): a dialog, or their own unsent text in the prompt.
+                        runs or is queued); something only the person can clear blocks
+                        it (`blocking`): a dialog, or their own unsent text in the prompt;
+                        or the work they asked for stopped partway and nothing will pick
+                        it up (STOPPED_PARTWAY): only a message moves it.
                done     explicitly closed: archived, settled/reaped by housekeeping, or a
                         managed child that reported back final after its newest turn
                         started.
@@ -26,9 +28,14 @@ review all read that way), and every push about a session (`apps.push.services`)
              never from parsing its prose. Unknown stays plain `yours`: a guessed
              "finished" that hid a question is the worst failure this can have.
   blocking   `yours` because the person must act before anything moves.
+  running    something is running right now: a turn in flight, a live engine, or managed
+             children. The one fact a spinner or a green dot may show. `working` without
+             it means canopy has it but nothing runs yet (queued, waiting for a runner,
+             about to be picked up, delayed).
   delayed    on `working` only: a fault the fleet owns, or None — `{kind, why,
              handled_by, investigation_id}`. `kind` is `failed` (the newest turn failed or
-             was lost), `stalled` (the engine says running, silent past `STALLED_AFTER`)
+             was lost, and no person asked for it: a schedule's run, an agent's), `stalled`
+             (the engine says running, silent past `STALLED_AFTER`)
              or `unpicked` (the person spoke last and no turn picked it up). Each opens a
              failure investigation (`auto_debug`: a failed turn on its finish, the other
              two from `faults.sweep`, which also retries what is safe to retry);
@@ -55,7 +62,11 @@ PRECEDENCE, first match wins (`move_of` is written in this order):
   7. done    closed: archived, settled/reaped, or reported back final after its newest turn
   8. yours   a person stopped the newest turn (`stopped`): what they typed was withdrawn
              with it, so it is not a message nobody picked up
-  9. working the newest turn failed or was lost, delayed `failed`
+  9. the newest turn failed or was lost:
+     working canopy is about to pick it up by itself (RESUMING_WHY, `faults.retry_plan`)
+     yours   a person asked for it (STOPPED_PARTWAY). Its cause is still investigated;
+             that repairs canopy, and does not finish their work
+     working nobody did: delayed `failed`
  10. working the person spoke last and nothing picked it up, delayed `unpicked` —
              or "waiting for <runner>" when its box is paused/offline (`_held_or`)
  11. working managed children it dispatched are still running ("N managed sessions
@@ -124,6 +135,10 @@ CANOPY = "canopy"
 WAITING_FOR = "waiting for "
 #: `why` of a session whose newest turn a person stopped.
 STOPPED_WHY = "stopped"
+#: `why` of a session whose failed turn canopy is about to pick up by itself.
+RESUMING_WHY = "picking up where it stopped"
+#: `why` of a session whose person's turn failed or was lost, with nothing coming.
+STOPPED_PARTWAY = "stopped partway: send a message to continue"
 #: `why` of a session nobody has said anything in yet. /ide keeps such a session of
 #: yours in its tree whatever the filters (`NOTHING_SAID`, frontend/src/pages/ide/ideTree.ts).
 NOTHING_SAID = "nothing said yet"
@@ -164,6 +179,10 @@ class Facts:
     newest_turn_status: str = ""
     newest_turn_at: dt.datetime | None = None
     prompt_blocked: bool = False
+    #: The newest turn failed and canopy will pick it up by itself; a person asked for it
+    #: (`faults.mark_failed`, once per page).
+    resuming: bool = False
+    asked_by_person: bool = False
     #: The newest turn ended CANCELLED because somebody pressed stop on it.
     stopped: bool = False
     archived: bool = False
@@ -183,8 +202,9 @@ class Facts:
 
 
 def _verdict(move: str, why: str = "", *, qualifier: str = "", blocking: bool = False,
-             delayed: dict | None = None) -> dict:
-    return {"move": move, "why": why, "qualifier": qualifier, "blocking": blocking, "delayed": delayed}
+             running: bool = False, delayed: dict | None = None) -> dict:
+    return {"move": move, "why": why, "qualifier": qualifier, "blocking": blocking, "running": running,
+            "delayed": delayed}
 
 
 def _delayed(f: Facts, kind: str) -> dict:
@@ -215,7 +235,7 @@ def qualifier_of(f: Facts) -> str:
 
 
 def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
-    """`{move, why, qualifier, blocking, delayed}` in the module's precedence (the docstring's table)."""
+    """`{move, why, qualifier, blocking, running, delayed}` in the module's precedence (the docstring's table)."""
     now = now or timezone.now()
     parked = f.runner_status is not None and f.runner_status != Runner.ONLINE
     # 1. A box that cannot move holds up a dialog or a turn: its owner fixes the box.
@@ -229,12 +249,12 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
         return _verdict(YOURS, "waiting on your answer", qualifier=ASKS, blocking=True)
     # 4.
     if f.in_flight:
-        return _verdict(WORKING)
+        return _verdict(WORKING, running=True)
     # 5.
     if f.engine_running:
         quiet = now - f.last_activity_at if f.last_activity_at else dt.timedelta(0)
         if quiet < STALLED_AFTER:
-            return _verdict(WORKING)
+            return _verdict(WORKING, running=True)
         if quiet < IDLE_AFTER:
             return _held_or(f, STALLED, parked)
     # 6.
@@ -253,14 +273,16 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
         return _verdict(YOURS, STOPPED_WHY)
     # 9.
     if f.newest_turn_status in _TURN_FAILED:
-        return _delayed(f, FAILED)
+        if f.resuming:
+            return _verdict(WORKING, RESUMING_WHY)
+        return _verdict(YOURS, STOPPED_PARTWAY) if f.asked_by_person else _delayed(f, FAILED)
     # 10.
     if f.person_spoke_last:
         return _held_or(f, UNPICKED, parked)
     # 11. The agent dispatched managed work and ended its turn to wait for it: the
     # children report back here, so nothing is the person's yet — unless it asked.
     if f.children_working and qualifier_of(f) != ASKS:
-        return _verdict(WORKING, children_why(f.children_working))
+        return _verdict(WORKING, children_why(f.children_working), running=True)
     # 12.
     if f.agent_spoke_last:
         return _verdict(YOURS, qualifier=qualifier_of(f))
@@ -281,7 +303,7 @@ def unseen(f: Facts) -> bool:
 
 
 def attention(f: Facts, now: dt.datetime | None = None) -> dict:
-    """`{move, why, qualifier, blocking, delayed, unseen}` for one session and one viewer."""
+    """`{move, why, qualifier, blocking, running, delayed, unseen}` for one session and one viewer."""
     return {**move_of(f, now), "unseen": unseen(f)}
 
 
@@ -395,6 +417,8 @@ def facts_of(session, binding, *, waiting_on_you: bool, agent_spoke_last: bool, 
         newest_turn_status=getattr(session, "_newest_turn_status", None) or "",
         newest_turn_at=getattr(session, "_newest_turn_at", None),
         prompt_blocked=bool(getattr(session, "_prompt_blocked", False)),
+        resuming=bool(getattr(session, "_resuming", False)),
+        asked_by_person=bool(getattr(session, "_asked_by_person", False)),
         stopped=(getattr(session, "_newest_turn_status", None) == _CANCELLED
                  and bool(getattr(session, "_newest_turn_stopped", False))),
         archived=session.status == session.ARCHIVED,

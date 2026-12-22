@@ -377,9 +377,9 @@ describe('SessionFeed', () => {
     listSessions.mockResolvedValue([
       s('chat', { turn_mode: 'auto', turn_origin: 'canopy_web_chat' }),
       s('cron', { turn_mode: 'auto', turn_origin: 'canopy_scheduler',
-                  attention: { move: 'yours', why: '', qualifier: 'asks', blocking: false, unseen: true } }),
+                  attention: { move: 'yours', why: '', qualifier: 'asks', blocking: false, running: false, unseen: true } }),
       s('settled', { turn_mode: 'auto', feed_status: '',
-                     attention: { move: 'done', why: 'settled', qualifier: '', blocking: false, unseen: false } }),
+                     attention: { move: 'done', why: 'settled', qualifier: '', blocking: false, running: false, unseen: false } }),
     ])
     renderFeed()
     expect(await screen.findByTestId('feed-card-chat')).toBeTruthy()
