@@ -46,7 +46,7 @@ def box_egress(request: HttpRequest, payload: BoxEgressIn):
                            detail="no valid instance-role proof for this URL") from exc
     machine = aws_iam_proof.caller_machine(caller)
     runners = (Runner.objects.filter(machine_id=machine, kind=Runner.CLOUD)
-               .exclude(status=Runner.RETIRED).prefetch_related("declared_flags").order_by("name"))
+               .exclude(status=Runner.RETIRED).select_related("fleet").prefetch_related("declared_flags").order_by("name"))
     out = []
     for r in runners:
         eff = egress.effective(r)

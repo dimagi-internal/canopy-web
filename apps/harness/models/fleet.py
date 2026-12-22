@@ -211,6 +211,10 @@ class RunnerFleet(models.Model):
     #: Minutes running work on a machine being emptied gets before it is stopped and
     #: carried on elsewhere (`RunnerLeave.time_limit_minutes`); 0 is no limit.
     drain_minutes = models.PositiveIntegerField(default=30, db_default=30)
+    #: What each of the fleet's own runners has switched on (`box_features.py`) unless its own
+    #: `Runner.box_features` is set, so a machine that joins tomorrow comes up like the others.
+    #: Not a tree's runners: their settings are their own administrators'.
+    box_features = models.JSONField(default=dict, blank=True, db_default={})
     #: {instance id: iso time} — when the scaler first saw each machine in service, which
     #: its age counts from: a spare waits in the warm pool for days without ageing.
     in_service_since = models.JSONField(default=dict, blank=True, db_default={})

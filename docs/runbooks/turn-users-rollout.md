@@ -13,7 +13,9 @@ Each can be switched on for ONE runner from canopy-web instead (`PUT /api/harnes
 `docs/architecture/runners.md` § Switching them on from canopy-web), with no shell on the box: root applies it
 within a minute, runs the self check below itself, and the runner reports it as its `turn_users` and `shared_env`
 checks (`GET /api/harness/runners/{id}`). That is the way to try it on one member of a fleet, where no agent has a
-shell. The stages below hold either way: in each, "add X to box.env" is that runner's box features instead,
+shell. For every machine of a fleet, new and replacement ones included, it is
+`PUT /api/harness/runner-fleets/{id}/box-features` (same body); until that is set, a machine that joins runs
+every turn the old way, whatever its siblings do. The stages below hold either way: in each, "add X to box.env" is that runner's box features instead,
 and "run the self check" is reading its `turn_users` check.
 
 Nothing here can stop a turn: a turn the broker refuses is relayed as the runner, exactly as with the flags

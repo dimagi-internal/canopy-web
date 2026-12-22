@@ -13,7 +13,7 @@ from django.test import Client
 
 from apps.events.models import SettingChange
 from apps.harness import aws_iam_proof
-from apps.harness.models import Runner, RunnerAdmin, RunnerFlag
+from apps.harness.models import Runner, RunnerAccountList, RunnerAdmin, RunnerFlag, RunnerFleet, RunnerFleetTree
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
@@ -101,3 +101,53 @@ def test_a_sensitive_box_is_told_no_features_whatever_is_stored(w, monkeypatch):
     RunnerFlag.objects.create(runner=w["box"], flag="sensitive_data")
     rows = {x["name"]: x for x in _box_read(monkeypatch).json()["runners"]}
     assert rows["fleet-1-a"]["features"] == {}
+
+
+# ── a fleet's setting, for every machine of it ───────────────────────────────
+
+
+@pytest.fixture()
+def fleet(w):
+    alist = RunnerAccountList.objects.create(name="fleet accounts", workspace=w["ws"], owner=w["owner"])
+    fleet = RunnerFleet.objects.create(name="f1", workspace=w["ws"], owner=w["owner"], role_arn=ROLE, role_jkt="j",
+                                       region="us-east-1", group_name="g", account_list=alist,
+                                       status=RunnerFleet.ACTIVE)
+    Runner.objects.filter(pk=w["box"].pk).update(fleet=fleet, instance_id="i-1")
+    return fleet
+
+
+def _put_fleet(c, fleet, **body):
+    return c.put(f"/api/harness/runner-fleets/{fleet.pk}/box-features", data=body, content_type="application/json")
+
+
+ON = {"shared_env": True, "turn_users": True, "turn_users_agents": ["hal"]}
+
+
+def test_a_machine_that_joins_later_is_told_its_fleets_features(w, fleet, monkeypatch):
+    r = _put_fleet(_client(w["owner"]), fleet, **ON)
+    assert r.status_code == 200 and r.json()["box_features"] == ON
+    Runner.objects.create(name="fleet-1-new", kind=Runner.CLOUD, owner=w["owner"], workspace=w["ws"], fleet=fleet,
+                          instance_id="i-2", machine_id=w["box"].machine_id)
+    rows = {x["name"]: x["features"] for x in _box_read(monkeypatch).json()["runners"]}
+    assert rows == {"fleet-1-a": ON, "fleet-1-new": ON, "fleet-1-a-marshellis": {}}
+
+
+def test_a_runners_own_setting_counts_over_its_fleets_off_included(w, fleet, monkeypatch):
+    _put_fleet(_client(w["owner"]), fleet, **ON)
+    _put(_client(w["owner"]), w["box"], shared_env=False, turn_users=False)
+    assert {x["name"]: x["features"] for x in _box_read(monkeypatch).json()["runners"]}["fleet-1-a"] == {}
+
+
+def test_another_trees_runner_on_the_machine_does_not_take_the_fleets_features(w, fleet, monkeypatch):
+    _put_fleet(_client(w["owner"]), fleet, **ON)
+    tree = RunnerFleetTree.objects.create(fleet=fleet, requested_by=w["owner"], owner=w["owner"], workspace=Workspace.objects.create(
+        slug="marshellis", display_name="M", created_by=w["owner"]))
+    Runner.objects.filter(pk=w["other"].pk).update(fleet=fleet, fleet_tree=tree, instance_id="i-1")
+    assert {x["name"]: x["features"] for x in _box_read(monkeypatch).json()["runners"]}["fleet-1-a-marshellis"] == {}
+
+
+def test_only_the_fleets_owner_sets_them_and_agents_are_checked(w, fleet):
+    assert _put_fleet(_client(w["admin"]), fleet, **ON).status_code == 404
+    assert _put_fleet(_client(w["owner"]), fleet, turn_users=True, turn_users_agents=["../x"]).status_code == 422
+    fleet.refresh_from_db()
+    assert fleet.box_features == {}

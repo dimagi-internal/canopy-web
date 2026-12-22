@@ -8,6 +8,8 @@
 * `PUT /api/harness/runner-fleets/{id}/size` — the bounds the scaler keeps it in.
 * `PUT /api/harness/runner-fleets/{id}/rotation` — how old a machine gets before it is
   replaced, and how long its running work is given (`fleet_replacements.py`).
+* `PUT …/{id}/box-features` — the shared toolchain and turn users for every machine of the
+  fleet, the ones that join later included (`box_features.py`).
 * `GET …/{id}/machines`, `GET …/{id}/replacements` — its machines, and each one that was
   or is being replaced or removed.
 * `GET …/{id}/agents` — the agents routed to it, and whether its machines can open each
@@ -59,6 +61,7 @@ from apps.workspaces import permissions as perms
 
 from . import (
     aws_iam_proof,
+    box_features,
     device_key_notify,
     device_keys,
     fleet_agents,
@@ -76,6 +79,7 @@ from .schemas import (
     FleetCharterRecordOut,
     FleetCharterVaultOut,
     FleetCharterWithdrawIn,
+    RunnerBoxFeaturesIn,
     RunnerFleetAgentOut,
     RunnerFleetIn,
     RunnerFleetMachineOut,
@@ -394,6 +398,30 @@ def set_runner_fleet_rotation(request: HttpRequest, fleet_id: uuid.UUID, payload
         fleet.save(update_fields=["rotate_after_hours", "drain_minutes", "updated_at"])
     events_audit.note_change(scope=f"runner-fleet:{fleet.name}", before=before, after=after,
                              workspace=fleet.workspace)
+    return fleet_out(fleet)
+
+
+@router.put("/{fleet_id}/box-features", response=RunnerFleetOut,
+            summary="Switch on the shared toolchain or turn users for a fleet's machines")
+# its owner only
+@gate("self", setting=True)
+def set_runner_fleet_box_features(request: HttpRequest, fleet_id: uuid.UUID, payload: RunnerBoxFeaturesIn):
+    """What `PUT /runners/{id}/box-features` switches on for one runner, for every runner of the
+    fleet's own tree: a machine that joins later comes up with it. A runner with a setting of its
+    own keeps that one. Each box applies it within a minute and checks itself; `turn_users_agents`
+    [] is every agent."""
+    fleet = _own_fleet_or_404(request, fleet_id)
+    try:
+        after = box_features.normalize(shared_env=payload.shared_env, turn_users=payload.turn_users,
+                                       turn_users_agents=payload.turn_users_agents)
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
+    before = dict(fleet.box_features or {})
+    if before != after:
+        fleet.box_features = after
+        fleet.save(update_fields=["box_features", "updated_at"])
+    events_audit.note_change(scope=f"runner-fleet:{fleet.name}", before={"box_features": before},
+                             after={"box_features": after}, workspace=fleet.workspace)
     return fleet_out(fleet)
 
 

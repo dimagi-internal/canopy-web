@@ -142,7 +142,7 @@ def fleet_out(fleet) -> RunnerFleetOut:
         role_arn=fleet.role_arn, region=fleet.region, group_name=fleet.group_name,
         min_members=fleet.min_members, max_members=fleet.max_members, member_turns=fleet.member_turns,
         rotate_after_hours=fleet.rotate_after_hours, drain_minutes=fleet.drain_minutes,
-        group_problem=fleet.group_problem,
+        group_problem=fleet.group_problem, box_features=fleet.box_features or {},
         account_list_id=fleet.account_list_id,
         credential_vault_id=getattr(account_lists.vault_in_tree(fleet.account_list, fleet.workspace_id), "pk", None),
         has_ecdh_key=bool(fleet.ecdh_public_jwk), **_rsa_out(fleet), approved_at=fleet.approved_at,
