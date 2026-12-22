@@ -139,7 +139,7 @@ export function NewProjectDialog({
       .finally(() => setBusy(false))
   }
 
-  const field = 'w-full rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder'
+  const field = 'w-full rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder'
   return (
     <Dialog open={open} onOpenChange={(o: boolean) => !o && onClose()}>
       <DialogContent className="w-[calc(100%-2rem)] max-w-lg bg-card" data-testid="new-project-dialog">

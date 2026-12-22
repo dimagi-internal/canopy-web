@@ -6,7 +6,7 @@ import type { LocalAppSetting, LocalAppSettingsSpec, LocalAppSettingValue } from
 export type SettingValues = Record<string, LocalAppSettingValue>
 type AgentOption = { readonly [key: string]: string }
 
-const SELECT_CLASS = 'w-full rounded-md border border-input bg-input px-2 py-1.5 text-[13px] text-foreground'
+const SELECT_CLASS = 'w-full rounded-md border border-input bg-background px-2 py-1.5 text-[13px] text-foreground'
 
 function valueOf(field: LocalAppSetting, raw: unknown): LocalAppSettingValue {
   if (field.type === 'bool') return typeof raw === 'boolean' ? raw : false

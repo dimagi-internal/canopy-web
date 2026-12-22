@@ -47,7 +47,7 @@ export function AddRuleRow({
             value={source}
             onChange={(e) => setSource(e.target.value as RoutableSource)}
             aria-label="Work"
-            className="w-full rounded border border-input bg-input px-1 py-0.5 font-mono text-[11px] text-foreground"
+            className="w-full rounded border border-input bg-background px-1 py-0.5 font-mono text-[11px] text-foreground"
           >
             {ROUTABLE_SOURCES.map((s) => (
               <option key={s} value={s} title={s}>
@@ -67,7 +67,7 @@ export function AddRuleRow({
               placeholder="anyone, or an address"
               aria-label="Sender"
               autoFocus
-              className="w-full rounded border border-input bg-input px-1.5 py-0.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground"
+              className="w-full rounded border border-input bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground"
             />
           )}
         </Cell>
@@ -76,7 +76,7 @@ export function AddRuleRow({
             value={runnerId}
             onChange={(e) => setRunnerId(e.target.value)}
             aria-label="Runner"
-            className="rounded border border-input bg-input px-1 py-0.5 text-[11px] text-foreground"
+            className="rounded border border-input bg-background px-1 py-0.5 text-[11px] text-foreground"
           >
             {fleet.map((f) => (
               <option key={f.id} value={f.id}>

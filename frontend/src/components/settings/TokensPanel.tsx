@@ -137,7 +137,7 @@ export function TokensPanel() {
             id="pat-lifetime"
             value={lifetime === null ? '' : String(lifetime)}
             onChange={(e) => setLifetime(e.target.value === '' ? null : Number(e.target.value))}
-            className="h-9 rounded-md border border-input bg-input px-2 text-sm text-foreground"
+            className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
           >
             {LIFETIMES.map((l) => (
               <option key={l.label} value={l.days === null ? '' : String(l.days)}>

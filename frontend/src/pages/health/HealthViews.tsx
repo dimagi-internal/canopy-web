@@ -5,6 +5,7 @@ import { scopedPath } from '../../lib/scopedLinks'
 
 /** One dashboard: is everything set up right, how is it used, and who works with whom. */
 const VIEWS = [
+  { to: 'pulse', label: 'Pulse' },
   { to: 'health', label: 'Health' },
   { to: 'machines', label: 'Machines' },
   { to: 'analytics', label: 'Analytics' },

@@ -128,7 +128,7 @@ export function WorkspaceOrderPanel({
           <select
             value={adding}
             onChange={(e) => setAdding(e.target.value)}
-            className="min-h-9 min-w-0 flex-1 rounded-md border border-input bg-input px-2 text-[12px] text-foreground"
+            className="min-h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-[12px] text-foreground"
             aria-label="Runner to add"
             data-testid="workspace-order-add-select"
           >

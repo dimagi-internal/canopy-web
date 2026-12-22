@@ -83,7 +83,7 @@ export function OperatorsCard({ show }: { show: boolean }): JSX.Element | null {
           onChange={(e) => setEmail(e.target.value)}
           placeholder="Add by email (they must have signed in once)"
           data-testid="operator-email"
-          className="min-w-0 flex-1 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
+          className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
         />
         <button
           type="submit"

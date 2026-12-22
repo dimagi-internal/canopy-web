@@ -37,7 +37,7 @@ const CATEGORY_HINT: Record<Category, string> = {
 }
 
 const input =
-  'rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder disabled:opacity-60'
+  'rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder disabled:opacity-60'
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback)
 

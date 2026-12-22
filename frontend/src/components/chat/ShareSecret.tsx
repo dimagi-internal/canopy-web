@@ -237,7 +237,7 @@ export function ShareSecretForm({ sessionId, agentSlug, onDone }: {
             onChange={(e) => setName(e.target.value)}
             placeholder="GH_TOKEN"
             data-testid="secret-name"
-            className="w-full rounded-md border border-input bg-input px-2 py-1.5 font-mono text-foreground"
+            className="w-full rounded-md border border-input bg-background px-2 py-1.5 font-mono text-foreground"
           />
         </label>
         {toVault && agentSlug ? (
@@ -256,7 +256,7 @@ export function ShareSecretForm({ sessionId, agentSlug, onDone }: {
               value={value}
               onChange={(e) => setValue(e.target.value)}
               data-testid="secret-value"
-              className="w-full rounded-md border border-input bg-input px-2 py-1.5 font-mono text-foreground"
+              className="w-full rounded-md border border-input bg-background px-2 py-1.5 font-mono text-foreground"
             />
           </label>
         )}

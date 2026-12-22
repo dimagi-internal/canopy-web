@@ -245,7 +245,7 @@ export function AgentZkSection({
                   }}>
               <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false}
                      placeholder="XXXX-XXXX-…" aria-label="Recovery code"
-                     className="min-h-11 w-full rounded-md border border-input bg-input px-2 py-1 font-mono text-[12px] text-foreground sm:min-h-0 sm:w-96" />
+                     className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 font-mono text-[12px] text-foreground sm:min-h-0 sm:w-96" />
               <button type="submit" disabled={busy !== null || !typed.trim()}
                       className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0">
                 Recover

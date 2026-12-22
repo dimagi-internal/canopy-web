@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
 
@@ -19,16 +19,20 @@ const text = (o: BrainOutput, key: string): string => {
   return typeof v === 'string' ? v.trim() : ''
 }
 
-export function Opportunities({ ws, repo, onRepo }: {
+export function Opportunities({ ws, repo, onRepo, onAny }: {
   ws: string; repo: string | null; onRepo: (repo: string | null) => void
+  /** Told whether there is anything here, so the page can point at it. */
+  onAny?: (any: boolean) => void
 }): JSX.Element | null {
   const [all, setAll] = useState(false)
   const { data, error, setData } = useLoad(
     () => getPulseOpportunities(ws, { repo, limit: all ? MORE : undefined }), [ws, repo, all], { keepData: true })
+  const any = !!data && (data.open > 0 || data.opportunities.length > 0)
+  useEffect(() => onAny?.(any), [any, onAny])
   if (error && !data) {
     return <p className="text-[13px] text-destructive" role="alert">What is worth doing next did not load: {error.message}</p>
   }
-  if (!data || (data.open === 0 && data.opportunities.length === 0)) return null
+  if (!data || !any) return null
   const here = repo === null ? data.open : data.places.find((p) => p.repo === repo)?.open ?? 0
   const change = (o: BrainOutput) => setData((d) => d && {
     ...d, opportunities: d.opportunities.map((x) => (x.finding.id === o.id ? { ...x, finding: o } : x)) })
@@ -47,7 +51,7 @@ export function Opportunities({ ws, repo, onRepo }: {
           <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
             Fix belongs in
             <select value={repo === null ? '*' : repo} onChange={(e) => onRepo(e.target.value === '*' ? null : e.target.value)}
-                    className="rounded-md border border-input bg-background px-2 py-1.5 text-[13px] text-foreground">
+                    className="max-w-56 text-[13px]">
               <option value="*">Anywhere ({data.open})</option>
               {data.places.map((p) => <option key={p.repo} value={p.repo}>{p.repo || 'Not named'} ({p.open})</option>)}
             </select>

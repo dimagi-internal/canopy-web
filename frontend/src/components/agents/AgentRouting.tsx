@@ -197,7 +197,7 @@ export function AgentRouting({
             type="button"
             onClick={() => setAdding(true)}
             disabled={fleet.length === 0}
-            className="w-fit rounded-md border border-input bg-input px-2 py-0.5 text-[11px] text-foreground-secondary hover:border-primary hover:text-primary disabled:opacity-40"
+            className="w-fit rounded-md border border-input bg-background px-2 py-0.5 text-[11px] text-foreground-secondary hover:border-primary hover:text-primary disabled:opacity-40"
             data-testid="runner-rules-add-toggle"
           >
             + Add rule

@@ -205,7 +205,7 @@ function PostUpdate({ workspace, handle, onPosted }: { workspace: string; handle
         aria-label="Update"
         rows={3}
         placeholder="What moved, what is next, what is in the way (Markdown)"
-        className="rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder"
+        className="rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder"
       />
       {error && <p className="text-[12px] text-destructive">{error}</p>}
       <div>

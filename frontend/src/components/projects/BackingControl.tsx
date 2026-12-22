@@ -100,7 +100,7 @@ export function BackingControl({
             maxLength={280}
             onChange={(e) => setLine(e.target.value)}
             placeholder={picked === 'passes' ? 'Why you pass, in one line' : 'What you would change, in one line'}
-            className="min-h-11 flex-1 rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground sm:min-h-0 sm:min-w-64"
+            className="min-h-11 flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground sm:min-h-0 sm:min-w-64"
           />
           <button
             type="submit"

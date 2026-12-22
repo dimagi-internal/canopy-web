@@ -192,7 +192,7 @@ export function SlackSettingsPage(): JSX.Element {
                   onChange={(e) => setToken(e.target.value)}
                   placeholder="xoxe-1-…"
                   aria-label="Slack app configuration refresh token"
-                  className="min-w-0 flex-1 rounded-md border border-input bg-input px-3 py-1.5 font-mono text-[12px] text-foreground"
+                  className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-1.5 font-mono text-[12px] text-foreground"
                 />
                 <button
                   type="submit"
@@ -255,7 +255,7 @@ export function SlackSettingsPage(): JSX.Element {
                 disabled={!historyOn}
                 onChange={(e) => setHistoryMinutes(e.target.value)}
                 aria-label="How far back, in minutes"
-                className="w-24 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground disabled:opacity-50"
+                className="w-24 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground disabled:opacity-50"
               />
               minutes <span className="text-[11px] text-muted-foreground">(at most 1440 — a day)</span>
             </label>
@@ -357,28 +357,28 @@ export function SlackSettingsPage(): JSX.Element {
                 onChange={(e) => setAllowChannel(e.target.value)}
                 placeholder="#channel or ID"
                 aria-label="Channel"
-                className="w-40 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground"
+                className="w-40 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
               />
               <input
                 value={allowAgent}
                 onChange={(e) => setAllowAgent(e.target.value)}
                 placeholder="agent"
                 aria-label="Agent"
-                className="w-32 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground"
+                className="w-32 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
               />
               <input
                 value={allowNote}
                 onChange={(e) => setAllowNote(e.target.value)}
                 placeholder="why (optional)"
                 aria-label="Why"
-                className="w-48 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground"
+                className="w-48 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
               />
               <input
                 value={allowFirstHours}
                 onChange={(e) => setAllowFirstHours(e.target.value.replace(/\D/g, ''))}
                 placeholder="first read: last N hours (optional)"
                 aria-label="First read, last N hours"
-                className="w-56 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground"
+                className="w-56 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
               />
               <label className="flex items-center gap-1.5 text-[12px] text-foreground">
                 <input

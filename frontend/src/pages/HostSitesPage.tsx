@@ -332,7 +332,7 @@ export function HostSitesPage(): JSX.Element | null {
               onChange={(e) => setOrigins(e.target.value)}
               rows={3}
               placeholder={`https://labs.connect.dimagi.com\nhttp://localhost:8000`}
-              className="w-full rounded-md border border-input bg-input px-3 py-2 font-mono text-xs text-foreground"
+              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-foreground"
             />
             <span className="block text-xs text-muted-foreground">
               One per line, including staging and local. No paths.
@@ -350,7 +350,7 @@ export function HostSitesPage(): JSX.Element | null {
               value={jwksUrl}
               onChange={(e) => setJwksUrl(e.target.value)}
               placeholder="https://your-site.example.com/.well-known/jwks.json"
-              className="w-full rounded-md border border-input bg-input px-3 py-2 font-mono text-[11px] text-foreground"
+              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] text-foreground"
             />
             <span className="block text-xs text-muted-foreground">
               Public https. canopy picks up key changes on its own.
@@ -364,7 +364,7 @@ export function HostSitesPage(): JSX.Element | null {
               onChange={(e) => setSigningKey(e.target.value)}
               rows={4}
               placeholder={'-----BEGIN PUBLIC KEY-----\n…\n-----END PUBLIC KEY-----'}
-              className="w-full rounded-md border border-input bg-input px-3 py-2 font-mono text-[11px] text-foreground"
+              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] text-foreground"
             />
             <span className="block text-xs text-muted-foreground">
               Only if you have no JWKS URL. Never the private key.

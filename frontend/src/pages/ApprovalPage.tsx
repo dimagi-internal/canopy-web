@@ -190,7 +190,7 @@ export function ApprovalPage(): JSX.Element | null {
             placeholder="A note (optional)"
             aria-label="A note"
             rows={2}
-            className="w-full rounded-md border border-input bg-input px-2 py-1.5 text-[13px] text-foreground"
+            className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-[13px] text-foreground"
           />
           {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
           {card.step_up && card.can_decide && !passkeysWorkHere() && (

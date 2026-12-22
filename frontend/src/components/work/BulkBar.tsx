@@ -13,7 +13,7 @@ import { PRIORITIES, STATUS_ORDER, agentName, statusName } from './meta'
 import type { Directory } from './useDirectory'
 
 const SELECT =
-  'h-7 rounded border border-input bg-input px-1.5 text-[12px] text-foreground disabled:opacity-60'
+  'h-7 rounded border border-input bg-background px-1.5 text-[12px] text-foreground disabled:opacity-60'
 
 const ACTIONS: { action: TaskActionName; label: string }[] = [
   { action: 'accept', label: 'Accept' },

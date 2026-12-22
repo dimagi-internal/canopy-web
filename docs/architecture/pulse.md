@@ -33,9 +33,9 @@ and one week is never a trend. `lead` is the lens's first headline with a trend 
 of a measure came from over the same weeks (`DRIVEN_BY` says which measures agents' own numbers add up to), only for a
 viewer who runs every workspace the lens counts.
 
-**All measures** (one tap) is the full page: what moved most between the last two whole weeks
-(`pulseMath.ts::movers`, good news and bad apart, activity never, and a count only when it moved by a fifth as
-well as by a floor, so noise is not news), then every lens with its headline cards and its table.
+**All measures** (one tap) is the full page: every lens with its headline cards and its table, one set of column widths
+for all of them so a week is in the same place down the page. Its Change column is the same `trend` the overview says in
+a word, so the two views never disagree. A measure with nothing counted yet is named under its table, not drawn.
 
 ## What to do next
 

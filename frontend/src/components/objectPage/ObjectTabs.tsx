@@ -95,7 +95,7 @@ function TabSelect({ label, tabs, relative, className }: {
       value={open >= 0 ? paths[open] : ''}
       onChange={(e) => navigate(e.target.value)}
       className={clsx(
-        'h-9 w-full rounded-md border border-input bg-input px-2 text-[14px] text-foreground sm:hidden',
+        'h-9 w-full rounded-md border border-input bg-background px-2 text-[14px] text-foreground sm:hidden',
         className ?? 'mb-6',
       )}
     >

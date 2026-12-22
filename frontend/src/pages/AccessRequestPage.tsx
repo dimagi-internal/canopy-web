@@ -169,7 +169,7 @@ export function AccessRequestPage(): JSX.Element | null {
               id="approve-role"
               value={role}
               onChange={(e) => setRole(e.target.value as ApprovableRole)}
-              className="rounded border border-input bg-input px-2 py-1 text-[13px] capitalize text-foreground"
+              className="rounded border border-input bg-background px-2 py-1 text-[13px] capitalize text-foreground"
             >
               {roles.map((r) => (
                 <option key={r} value={r}>
@@ -193,7 +193,7 @@ export function AccessRequestPage(): JSX.Element | null {
             maxLength={1000}
             rows={2}
             placeholder="Reason (optional) — they are emailed it"
-            className="mt-2 w-full rounded border border-input bg-input px-2 py-1.5 text-[13px] text-foreground"
+            className="mt-2 w-full rounded border border-input bg-background px-2 py-1.5 text-[13px] text-foreground"
           />
           <Button
             type="button"
@@ -241,7 +241,7 @@ export function AccessRequestPage(): JSX.Element | null {
                     value={current}
                     disabled={busy !== null}
                     onChange={(e) => void changeMember(e.target.value as MemberRole)}
-                    className="rounded border border-input bg-input px-2 py-1 text-[13px] capitalize text-foreground"
+                    className="rounded border border-input bg-background px-2 py-1 text-[13px] capitalize text-foreground"
                   >
                     {grantableRoles(myRole).map((r) => (
                       <option key={r} value={r}>

@@ -75,7 +75,7 @@ export function WorkspaceVaultsSection({ slug }: { slug: string }): JSX.Element 
                 .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not make the vault'))
             }}>
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Vault name" aria-label="New vault name"
-               className="min-h-11 w-full rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground sm:min-h-0 sm:w-56" />
+               className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0 sm:w-56" />
         <button type="submit" disabled={!name.trim()}
                 className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0">
           New vault

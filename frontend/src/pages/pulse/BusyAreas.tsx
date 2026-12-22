@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import type { PulseAreaOut, PulseAreasOut, PulseWeekOut } from '@/api/pulse'
 import { Td, Th } from '@/components/DataTable'
 import { Sparkline } from './PulseLens'
-import { weekLabel } from './pulseMath'
+import { headlineIndex, weekLabel } from './pulseMath'
 
 // BUSY AREAS: agents, MCP tool families, projects and product areas whose week was far above (or below) the weeks before it.
 // The server flags them (`apps/pulse/areas.py`) and sends the rule's numbers, so this card only says them.
@@ -79,7 +79,7 @@ function AreaRow({ a, weeks }: { a: PulseAreaOut; weeks: readonly PulseWeekOut[]
       <Td density="none" numeric align="right">{a.work[at] ?? '—'}</Td>
       <Td density="none" numeric align="right">{a.people[at] ?? '—'}</Td>
       <Td density="none" numeric align="right">{a.failed[at] ?? '—'}</Td>
-      <Td density="none" hideBelow="sm"><Sparkline values={a.work} label={a.label} /></Td>
+      <Td density="none" hideBelow="sm"><Sparkline values={a.work.slice(0, headlineIndex(weeks) + 1)} label={a.label} /></Td>
       <Td density="none" className={learner.tone}>{learner.text}</Td>
     </tr>
   )

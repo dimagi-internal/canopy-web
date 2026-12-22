@@ -28,7 +28,7 @@ import { refreshAccountMenu } from '@/components/AppLayout/accountMenuStore'
 import { useScopedPath } from '@/lib/scopedLinks'
 
 const START_HERE = 'You start it from the menu bar on that computer. This page can\u2019t start it.'
-const SELECT_CLASS = 'w-full rounded-md border border-input bg-input px-2 py-1.5 text-[13px] text-foreground'
+const SELECT_CLASS = 'w-full rounded-md border border-input bg-background px-2 py-1.5 text-[13px] text-foreground'
 
 /**
  * One personal app, as someone deciding to install it reads it, and their copies of it once they

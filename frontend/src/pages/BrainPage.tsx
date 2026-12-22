@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Tabs, TabsList, TabsTrigger } from 'canopy-ui/ui'
+import { Segmented } from 'canopy-ui/ui'
 
 import { SetupTab } from './brain/SetupTab'
 import { Findings } from './BrainFindings'
@@ -19,6 +19,11 @@ import { HealthViews } from './health/HealthViews'
 // and admins, `BrainLevels.tsx`) and "Setup and audit" (`?tab=setup`: everything that makes learning run and what it
 // read, `brain/SetupTab.tsx`).
 
+const VIEWS = [
+  { value: 'review', label: 'This week' }, { value: 'findings', label: 'Findings' },
+  { value: 'levels', label: 'By level' }, { value: 'setup', label: 'Setup and audit' },
+]
+
 export function BrainPage(): JSX.Element {
   const { workspace = '' } = useParams()
   const [search, setSearch] = useSearchParams()
@@ -30,14 +35,7 @@ export function BrainPage(): JSX.Element {
       <nav aria-label="Related" className="flex flex-wrap gap-3 text-[13px]">
         <Link className="underline" to="/settings/learning">Your learning settings</Link>
       </nav>
-      <Tabs value={tab} onValueChange={(next) => setSearch(next === 'review' ? {} : { tab: next })}>
-        <TabsList>
-          <TabsTrigger value="review">This week</TabsTrigger>
-          <TabsTrigger value="findings">Findings</TabsTrigger>
-          <TabsTrigger value="levels">By level</TabsTrigger>
-          <TabsTrigger value="setup">Setup and audit</TabsTrigger>
-        </TabsList>
-      </Tabs>
+      <Segmented label="View" value={tab} options={VIEWS} onChange={(next) => setSearch(next === 'review' ? {} : { tab: next })} />
       {tab === 'setup' ? <SetupTab key={workspace} ws={workspace} />
         : tab === 'findings' ? <Findings key={workspace} ws={workspace} />
           : tab === 'levels' ? <BrainLevels key={workspace} ws={workspace} />

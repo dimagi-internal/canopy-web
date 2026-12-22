@@ -148,7 +148,7 @@ export function RunnerAdmins({
               disabled={granting || members === null}
               aria-label="Person to make an administrator"
               data-testid="runner-admins-pick"
-              className="min-w-0 flex-1 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground"
+              className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
             >
               <option value="">
                 {members === null ? 'Loading people…' : candidates.length ? 'Choose someone in this workspace…' : 'Everyone in this workspace already administers it'}

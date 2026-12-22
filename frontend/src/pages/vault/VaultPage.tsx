@@ -218,7 +218,7 @@ function VaultName({ vault, onChange }: { vault: WorkspaceVaultOut; onChange: (v
           if (e.key === 'Enter') void commit()
           if (e.key === 'Escape') { setEditing(false); setError('') }
         }}
-        className="min-w-0 rounded-md border border-input bg-input px-2 py-0.5 text-foreground"
+        className="min-w-0 rounded-md border border-input bg-background px-2 py-0.5 text-foreground"
       />
       {error && <span className="text-[12px] font-normal text-destructive" data-testid="vault-rename-error">{error}</span>}
     </span>

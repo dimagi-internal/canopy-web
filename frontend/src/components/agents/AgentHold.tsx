@@ -125,7 +125,7 @@ export function AgentHoldControl({
           maxLength={500}
           placeholder="Why (shown to whoever finds it silent)"
           aria-label="Hold note"
-          className="w-72 rounded-md border border-border bg-input px-2 py-1 text-[12px] text-foreground"
+          className="w-72 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
         />
         <button
           type="button"

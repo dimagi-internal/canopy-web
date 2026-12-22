@@ -60,7 +60,7 @@ export function AgentOwnerControl({
           <button
             type="button"
             onClick={() => void open()}
-            className="rounded-md border border-border bg-input px-3 py-1 text-[12px] font-medium text-foreground hover:border-primary"
+            className="rounded-md border border-input bg-background px-3 py-1 text-[12px] font-medium text-foreground hover:border-primary"
           >
             {owner ? 'Transfer' : 'Assign owner'}
           </button>
@@ -75,7 +75,7 @@ export function AgentOwnerControl({
             id={`owner-${agentSlug}`}
             value={choice}
             onChange={(e) => setChoice(e.target.value)}
-            className="rounded-md border border-input bg-input px-2 py-1 text-[13px] text-foreground"
+            className="rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground"
           >
             <option value="" disabled>
               Choose a member…

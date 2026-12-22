@@ -228,7 +228,7 @@ export function TriggerEditor({
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder={mail ? 'AWS CloudWatch alarms' : 'Weekly manager report'}
-          className="mb-3 w-full rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground"
+          className="mb-3 w-full rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
         />
 
         {!mail && canSetJob && (
@@ -265,7 +265,7 @@ export function TriggerEditor({
               value={jobRepo}
               onChange={(e) => setJobRepo(e.target.value)}
               placeholder="canopy-salesforce"
-              className="mb-3 w-full rounded border border-input bg-input px-2 py-1 font-mono text-[13px] text-foreground"
+              className="mb-3 w-full rounded border border-input bg-background px-2 py-1 font-mono text-[13px] text-foreground"
             />
             <label htmlFor="trigger-job-name" className="mb-1 block text-[11px] text-muted-foreground">Which job</label>
             <input
@@ -273,7 +273,7 @@ export function TriggerEditor({
               value={jobName}
               onChange={(e) => setJobName(e.target.value)}
               placeholder="sync-leads"
-              className="mb-2 w-full rounded border border-input bg-input px-2 py-1 font-mono text-[13px] text-foreground"
+              className="mb-2 w-full rounded border border-input bg-background px-2 py-1 font-mono text-[13px] text-foreground"
             />
             <p className="mb-2 text-[11px] text-muted-foreground">
               {`Runs the job of that name from the repo's .canopy/jobs.yaml on main, on a cloud machine, using ${who}'s connections.`}
@@ -291,7 +291,7 @@ export function TriggerEditor({
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder={mail ? '/hal:labs-perf' : '/echo:manager-report'}
-              className="mb-3 w-full rounded border border-input bg-input px-2 py-1 font-mono text-[13px] text-foreground"
+              className="mb-3 w-full rounded border border-input bg-background px-2 py-1 font-mono text-[13px] text-foreground"
             />
           </>
         )}
@@ -302,7 +302,7 @@ export function TriggerEditor({
             <select
               value={cli}
               onChange={(e) => setCli(e.target.value as '' | Cli)}
-              className="mb-3 w-full rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground"
+              className="mb-3 w-full rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
               data-testid="schedule-cli"
             >
               {cliChoices.map((c, i) => (
@@ -328,7 +328,7 @@ export function TriggerEditor({
           value={turnMode}
           onChange={(e) => setTurnMode(e.target.value as '' | 'manual' | 'auto')}
           aria-label="Turn mode"
-          className="mb-3 w-full rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground"
+          className="mb-3 w-full rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
         >
           {TURN_MODES.map((m) => (
             <option key={m.value} value={m.value}>

@@ -82,7 +82,7 @@ export function SavedViews({
         aria-label="Saved view"
         value={active ? String(active.id) : ''}
         onChange={(e) => onApply(views.find((v) => String(v.id) === e.target.value) ?? null)}
-        className="h-7 max-w-48 rounded border border-input bg-input px-1.5 text-[12px] text-foreground"
+        className="h-7 max-w-48 rounded border border-input bg-background px-1.5 text-[12px] text-foreground"
       >
         <option value="">{views.length ? 'Views…' : 'No saved views'}</option>
         {views.map((v) => (

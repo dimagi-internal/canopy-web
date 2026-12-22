@@ -254,7 +254,7 @@ export function SecretSealCard({ slug, name, requestId, onStored }: {
             }}
             disabled={phase !== 'idle'}
             placeholder={`Paste ${name}, or Upload file`}
-            className="min-h-11 w-full flex-1 resize-y rounded-md border border-input bg-input px-2 py-1 font-mono text-[12px] text-foreground placeholder:text-muted-foreground sm:min-h-0 sm:w-64"
+            className="min-h-11 w-full flex-1 resize-y rounded-md border border-input bg-background px-2 py-1 font-mono text-[12px] text-foreground placeholder:text-muted-foreground sm:min-h-0 sm:w-64"
           />
           <label
             title="Load the contents of a file from your computer (e.g. a PEM), then Seal and store"

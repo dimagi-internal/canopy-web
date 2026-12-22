@@ -42,7 +42,7 @@ function countsText(counts: Record<string, number>): string {
 }
 
 const select =
-  'min-h-11 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground sm:min-h-0'
+  'min-h-11 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0'
 
 export function WorkspaceRetentionPage(): JSX.Element {
   const { workspace: slug = '' } = useParams()
@@ -238,7 +238,7 @@ export function WorkspaceRetentionPage(): JSX.Element {
                 disabled={forever}
                 value={forever ? '' : draft.keep_days ?? ''}
                 onChange={(e) => setDraft({ ...draft, keep_days: e.target.value ? Number(e.target.value) : 1 })}
-                className="min-h-11 w-20 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground disabled:opacity-40 sm:min-h-0"
+                className="min-h-11 w-20 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground disabled:opacity-40 sm:min-h-0"
               />
               days
             </label>
@@ -257,7 +257,7 @@ export function WorkspaceRetentionPage(): JSX.Element {
             placeholder="Why (optional) — e.g. contacts' conversations are not ours to keep"
             value={draft.note}
             onChange={(e) => setDraft({ ...draft, note: e.target.value })}
-            className="mt-2 min-h-11 w-full rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground sm:min-h-0"
+            className="mt-2 min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0"
           />
           <div className="mt-2 flex items-center gap-2">
             <button

@@ -279,7 +279,7 @@ function WorkspaceSwitcher() {
     return (
       <select
         aria-label="Workspace"
-        className="min-h-11 max-w-40 rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground sm:min-h-0"
+        className="min-h-11 max-w-40 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground sm:min-h-0"
         value={onHome ? (homeScope && shown(homeScope)) : (active ? shown(active) : '')}
         onChange={(e) => {
           const v = e.target.value

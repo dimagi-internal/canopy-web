@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { Segmented } from 'canopy-ui/ui'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation,
@@ -25,32 +26,27 @@ import { useTreeRead } from './useTreeRead'
 //   (`GET /api/workspaces/{slug}/network`); a chat's title shows only to someone who
 //   may open it.
 
-const RANGES = [7, 30, 90] as const
+const RANGES = ['7', '30', '90'].map((value) => ({ value, label: `${value} days` }))
 const HEIGHT = 620
-const VIEWS = [['relations', '3-D relations'], ['threads', '2-D threads']] as const
+const VIEWS = [{ value: 'relations', label: '3-D relations' }, { value: 'threads', label: '2-D threads' }]
 
 export function WorkspaceNetworkPage(): JSX.Element {
   const { workspace: slug = '' } = useParams()
   const [params, setParams] = useSearchParams()
   const view = params.get('view') === 'threads' ? 'threads' : 'relations'
+  const views = (
+    <Segmented label="View" value={view} options={VIEWS}
+               onChange={(v) => setParams(v === 'relations' ? {} : { view: v }, { replace: true })} />
+  )
   return (
     <div>
       <HealthViews title="Network" />
-      <div className="mb-3 inline-flex gap-0.5 rounded-lg border border-border bg-card p-0.5 text-[12px]" role="group" aria-label="View">
-        {VIEWS.map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={view === key}
-                  onClick={() => setParams(key === 'relations' ? {} : { view: key }, { replace: true })}
-                  className={`min-h-8 rounded-md px-2.5 ${view === key ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'}`}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {view === 'relations' ? <RelationsView key={slug} slug={slug} /> : <ThreadsNetwork slug={slug} />}
+      {view === 'relations' ? <RelationsView key={slug} slug={slug} lead={views} /> : <ThreadsNetwork slug={slug} lead={views} />}
     </div>
   )
 }
 
-function ThreadsNetwork({ slug }: { slug: string }): JSX.Element {
+function ThreadsNetwork({ slug, lead }: { slug: string; lead: ReactNode }): JSX.Element {
   const [days, setDays] = useState<number>(30)
   const [tree, setTree] = useState(true)
   const { data, error, forbidden } = useTreeRead(
@@ -58,15 +54,9 @@ function ThreadsNetwork({ slug }: { slug: string }): JSX.Element {
 
   return (
     <div>
-      {!forbidden && <div className="mb-4 flex flex-wrap items-center gap-2 text-[12px]">
-        <div className="inline-flex gap-0.5 rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Range">
-          {RANGES.map((n) => (
-            <button key={n} type="button" onClick={() => setDays(n)} aria-pressed={days === n}
-                    className={`min-h-8 rounded-md px-2.5 ${days === n ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'}`}>
-              {n} days
-            </button>
-          ))}
-        </div>
+      {forbidden ? <div className="mb-4">{lead}</div> : <div className="mb-4 flex flex-wrap items-center gap-2 text-[12px]">
+        {lead}
+        <Segmented label="Range" value={String(days)} onChange={(v) => setDays(Number(v))} options={RANGES} />
         <label className="inline-flex min-h-8 items-center gap-1.5 text-foreground-secondary">
           <input type="checkbox" checked={tree} onChange={(e) => setTree(e.target.checked)} />
           Include workspaces below

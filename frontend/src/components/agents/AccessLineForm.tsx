@@ -22,7 +22,7 @@ import {
 // pre-selected: it is a choice, not a default. The server decides what it will take; a refusal (422) is shown here,
 // next to the form, in the server's own words. `canGiveWrite` is only a hint (a workspace's default
 // line that drives the whole agent is its owner's call; the server still refuses).
-const FIELD = 'rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground'
+const FIELD = 'rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground'
 
 export function AccessLineForm({
   roles,

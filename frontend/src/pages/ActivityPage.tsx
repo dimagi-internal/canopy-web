@@ -257,7 +257,7 @@ function FilterRow({ label, value, options, onChange, display = (o) => o }: {
     <label className="flex items-center gap-1">
       <span className="text-muted-foreground">{label}</span>
       <select
-        className="min-h-11 rounded border border-input bg-input px-1.5 py-1 text-foreground sm:min-h-0"
+        className="min-h-11 rounded border border-input bg-background px-1.5 py-1 text-foreground sm:min-h-0"
         value={value ?? ""}
         onChange={(e) => onChange(e.target.value || null)}
       >

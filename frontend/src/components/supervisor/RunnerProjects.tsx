@@ -148,7 +148,7 @@ export function RunnerProjects({
     deleteRunnerProjectRequest(runnerId, r.id).then(reload).catch((e: unknown) =>
       setErr(e instanceof Error ? e.message : 'could not remove it'))
   }
-  const input = 'h-7 rounded-md border border-input bg-input px-1.5 text-[12px] text-foreground'
+  const input = 'h-7 rounded-md border border-input bg-background px-1.5 text-[12px] text-foreground'
 
   return (
     <div className="flex flex-col gap-2" data-testid="runner-projects">
@@ -287,7 +287,7 @@ function AgentCodeRow({
       .catch((e: unknown) => setErr(e instanceof Error ? e.message : 'could not ask it'))
       .finally(() => setBusy(false))
   }
-  const input = 'h-7 min-w-0 flex-1 rounded-md border border-input bg-input px-1.5 font-mono text-[12px] text-foreground'
+  const input = 'h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-1.5 font-mono text-[12px] text-foreground'
   return (
     <div className="flex flex-col gap-1.5 py-2" data-testid={`runner-agent-code-${agent.slug}`}>
       <div className="flex flex-wrap items-baseline gap-2">

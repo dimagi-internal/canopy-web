@@ -214,7 +214,7 @@ export function TriagePage(): JSX.Element {
             value={project}
             onChange={(e) => setProject(e.target.value)}
             aria-label="Filter by project"
-            className="max-w-56 rounded border border-input bg-input px-2 py-1 text-[12px] text-foreground"
+            className="max-w-56 rounded border border-input bg-background px-2 py-1 text-[12px] text-foreground"
           >
             <option value="">All projects</option>
             {directory.projects.map((p) => (

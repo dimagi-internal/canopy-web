@@ -82,7 +82,7 @@ export function AskAgentBox({
         rows={3}
         placeholder={`What do you want ${name} to do?`}
         disabled={busy}
-        className="mt-2 w-full resize-y rounded-md border border-input bg-input px-2.5 py-2 text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+        className="mt-2 w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
       />
       <div className="mt-2 flex items-center justify-between gap-3">
         <span className="text-[12px] text-muted-foreground">Starts a session with {name} and opens it.</span>

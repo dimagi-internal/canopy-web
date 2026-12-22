@@ -145,7 +145,7 @@ export function AccountListRow({ runnerId, status, busy, write, unlock }: {
           <div className="flex flex-wrap items-center gap-2">
             <select value="" disabled={busy} data-testid="account-list-add"
               onChange={(ev) => { if (ev.target.value) void add(ev.target.value) }}
-              className="rounded-md border border-input bg-input px-1.5 py-0.5 text-[12px] text-foreground">
+              className="rounded-md border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground">
               <option value="" disabled>Add a runner…</option>
               {candidates.map((c) => (
                 <option key={c.id} value={c.id} disabled={!!c.refusal}>
@@ -190,7 +190,7 @@ export function AccountListRow({ runnerId, status, busy, write, unlock }: {
         ) : (
           <select defaultValue="" disabled={busy} data-testid="account-list-pick"
             onChange={(ev) => { if (ev.target.value) void choose(ev.target.value) }}
-            className="rounded-md border border-input bg-input px-1.5 py-0.5 text-[12px] text-foreground">
+            className="rounded-md border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground">
             <option value="" disabled>Choose a shared account list</option>
             {sets.map((c) => (
               <option key={c.id} value={c.id}>

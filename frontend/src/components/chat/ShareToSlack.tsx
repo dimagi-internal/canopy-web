@@ -51,7 +51,7 @@ export function ShareToSlackForm({
           value={channel}
           onChange={(e) => setChannel(e.target.value)}
           placeholder="#connect-dev"
-          className="w-full rounded-md border border-input bg-input px-2 py-1.5 text-foreground"
+          className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-foreground"
         />
       </label>
       <fieldset className="space-y-2">

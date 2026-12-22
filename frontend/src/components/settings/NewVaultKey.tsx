@@ -208,10 +208,10 @@ export function NewVaultKey({ userId, passkeyOk, prompt, onCreated, onCancel }: 
           <div className="flex flex-wrap gap-2">
             <input type="password" value={pass1} onChange={(e) => setPass1(e.target.value)} autoComplete="new-password"
                    aria-label="New vault passphrase" placeholder="New passphrase (12+ characters)"
-                   className="min-h-11 w-full rounded-md border border-input bg-input px-2 py-1 text-sm text-foreground sm:min-h-0 sm:w-64" />
+                   className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground sm:min-h-0 sm:w-64" />
             <input type="password" value={pass2} onChange={(e) => setPass2(e.target.value)} autoComplete="new-password"
                    aria-label="Repeat the passphrase" placeholder="Repeat it"
-                   className="min-h-11 w-full rounded-md border border-input bg-input px-2 py-1 text-sm text-foreground sm:min-h-0 sm:w-64" />
+                   className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground sm:min-h-0 sm:w-64" />
           </div>
           {(problem || mismatch) && (
             <p className="text-warning" data-testid="new-key-passphrase-problem">{problem ?? 'The two do not match.'}</p>

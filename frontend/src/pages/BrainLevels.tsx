@@ -28,9 +28,9 @@ export function BrainLevels({ ws }: { ws: string }): JSX.Element {
           {data.workspaces.length === 1 ? '' : 's'} you manage? Sessions and decisions are counted over the last{' '}
           {data.days} days; open findings are counted now. A count of people under {data.small} is hidden.
         </p>
-        <label className="flex items-center gap-1 text-[12px] text-muted-foreground">
+        <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
           Window
-          <select aria-label="Window" className="rounded border border-border bg-background px-1 py-0.5 text-foreground"
+          <select aria-label="Window" className="text-[13px]"
                   value={days} onChange={(e) => setDays(Number(e.target.value))}>
             {WINDOWS.map((d) => <option key={d} value={d}>{d} days</option>)}
           </select>
@@ -52,14 +52,14 @@ function Level({ lv, small, staleDays }: { lv: BrainLevel; small: number; staleD
         <span className="text-xs text-muted-foreground">{lv.question}</span>
       </header>
       <div className="overflow-x-auto">
-        <table className="w-full text-[13px] [&_td]:pr-3 [&_th]:pr-3">
+        <table className="w-full min-w-[820px] table-fixed text-[13px] [&_td]:pr-3 [&_th]:pr-3">
           <thead>
             <Tr head="label">
-              <Th>{lv.level === 'app' ? 'Repo' : 'Row'}</Th>
-              <Th>Learners</Th>
-              <Th>Coverage</Th>
-              <Th>Output</Th>
-              <Th>Loop</Th>
+              <Th className="w-[20%]">{lv.level === 'app' ? 'Repo' : 'Row'}</Th>
+              <Th className="w-[18%]">Learners</Th>
+              <Th className="w-[20%]">Coverage</Th>
+              <Th className="w-[14%]">Output</Th>
+              <Th className="w-[15%]">Loop</Th>
               <Th>Quality</Th>
             </Tr>
           </thead>

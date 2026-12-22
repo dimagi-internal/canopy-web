@@ -659,7 +659,7 @@ function AttentionRow({ item, workspaceName, onAct, onHide }: {
           }}
         >
           <input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={`Reply to ${item.agent_slug}…`}
-            className="min-w-0 flex-1 rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground" />
+            className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground" />
           <button type="submit" className="rounded bg-primary px-2.5 py-1 text-[12px] font-medium text-primary-foreground">Send</button>
         </form>
       )}

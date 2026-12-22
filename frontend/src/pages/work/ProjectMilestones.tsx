@@ -111,7 +111,7 @@ function MilestoneRow({
                 setRenaming(false)
               }
             }}
-            className="w-full rounded border border-input bg-input px-1 text-[13px] text-foreground"
+            className="w-full rounded border border-input bg-background px-1 text-[13px] text-foreground"
           />
         ) : (
           <button type="button" onClick={onSelect} aria-pressed={selected} className="text-left font-medium text-foreground hover:text-primary">
@@ -162,14 +162,14 @@ function AddMilestone({ onAdd }: { onAdd: (name: string, target: string | null) 
         onChange={(e) => setName(e.target.value)}
         placeholder="Add a milestone…"
         aria-label="New milestone"
-        className="min-w-0 flex-1 rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder"
+        className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder"
       />
       <input
         type="date"
         value={target}
         onChange={(e) => setTarget(e.target.value)}
         aria-label="New milestone target date"
-        className="rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground"
+        className="rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
       />
       <Button size="sm" variant="outline" type="submit" disabled={!name.trim()}>
         Add

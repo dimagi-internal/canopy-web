@@ -93,7 +93,7 @@ export function RunnerPause({
             maxLength={200}
             autoFocus
             data-testid="runner-pause-note"
-            className="min-w-0 flex-1 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
+            className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
           />
           <button
             type="button"

@@ -182,7 +182,7 @@ function Decision({ v, onChanged }: { v: View; onChanged: () => void }): JSX.Ele
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Why — the agent keeps the reason"
-            className="min-h-11 flex-1 rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground sm:min-h-0 sm:min-w-64"
+            className="min-h-11 flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground sm:min-h-0 sm:min-w-64"
           />
           <button
             type="submit"
@@ -238,7 +238,7 @@ function Comments({ v, onChanged }: { v: View; onChanged: () => void }): JSX.Ele
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={`Reply to ${v.agent} — a question, a change, a concern`}
-          className="min-h-11 flex-1 rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground sm:min-h-0 sm:min-w-64"
+          className="min-h-11 flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground sm:min-h-0 sm:min-w-64"
         />
         <button
           type="submit"

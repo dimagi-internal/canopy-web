@@ -94,17 +94,17 @@ function Product({ p, weeks, onChanged }: {
         </p>
       </header>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[780px] text-[12px] [&_td]:pr-3 [&_th]:pr-3">
+        <table className="w-full min-w-[820px] table-fixed text-[12px] [&_td]:pr-3 [&_th]:pr-3">
           <thead className="text-left text-muted-foreground">
-            <tr><Th>Area</Th><Th density="none">Status</Th><Th density="none" align="right">Use</Th>
-              <Th density="none" align="right">By agents</Th>
-              <Th density="none" align="right">People</Th><Th density="none" align="right">Top share</Th>
-              <Th density="none" align="right">Errors</Th><Th density="none" hideBelow="sm">Weeks</Th>
-              <Th density="none">Flag</Th></tr>
+            <tr><Th>Area</Th><Th density="none" className="w-[104px]">Status</Th><Th density="none" align="right" className="w-[72px]">Use</Th>
+              <Th density="none" align="right" className="w-[76px]">By agents</Th>
+              <Th density="none" align="right" className="w-[64px]">People</Th><Th density="none" align="right" className="w-[76px]">Top share</Th>
+              <Th density="none" align="right" className="w-[64px]">Errors</Th><Th density="none" hideBelow="sm" className="w-[108px]">Weeks</Th>
+              <Th density="none" className="w-[116px]">Flag</Th></tr>
           </thead>
           <tbody className="divide-y divide-border">
             {p.areas.map((a) => (
-              <AreaRow key={a.key} a={a} at={at} product={p} onChanged={onChanged} />
+              <AreaRow key={a.key} a={a} at={at} since={weeks[Math.max(0, at - 1)]?.start ?? ''} product={p} onChanged={onChanged} />
             ))}
           </tbody>
         </table>
@@ -115,13 +115,15 @@ function Product({ p, weeks, onChanged }: {
   )
 }
 
-function AreaRow({ a, at, product, onChanged }: {
-  a: PulseProductAreaOut; at: number; product: PulseProductOut; onChanged: () => void
+function AreaRow({ a, at, since, product, onChanged }: {
+  a: PulseProductAreaOut; at: number
+  /** The start of the oldest week a flag is still news from: the last two whole weeks. */
+  since: string; product: PulseProductOut; onChanged: () => void
 }): JSX.Element {
   const u = a.usage
   const reported = product.reports[at]?.state !== 'none'
   const agents = agentShare(u, at)
-  const flag = u?.flags[u.flags.length - 1]
+  const flag = u?.flags.findLast((f) => f.week >= since)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const decide = async (d: 'confirm' | 'reject') => {
@@ -155,7 +157,7 @@ function AreaRow({ a, at, product, onChanged }: {
       <Td density="none" numeric align="right">{u?.people[at] ?? '—'}</Td>
       <Td density="none" numeric align="right">{u?.top_share_pct[at] != null ? `${u.top_share_pct[at]}%` : '—'}</Td>
       <Td density="none" numeric align="right">{u?.errors[at] ?? '—'}</Td>
-      <Td density="none" hideBelow="sm">{u ? <Sparkline values={u.work} label={a.name} /> : null}</Td>
+      <Td density="none" hideBelow="sm">{u ? <Sparkline values={u.work.slice(0, at + 1)} label={a.name} /> : null}</Td>
       <Td density="none">
         {flag ? <span className={flag.kind === 'drop' ? 'text-muted-foreground' : 'text-warning'}
                       title={`Against a baseline of ${flag.baseline}`}>

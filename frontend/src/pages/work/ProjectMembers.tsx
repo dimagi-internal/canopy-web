@@ -14,7 +14,7 @@ import {
 } from '@/api/work'
 import { Section } from '@/components/objectPage/settingsLayout'
 
-const FIELD = 'rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder'
+const FIELD = 'rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder'
 const ROLE: Record<string, string> = { owner: 'Lead', admin: 'Admin', member: 'Member' }
 
 export function ProjectMembers({

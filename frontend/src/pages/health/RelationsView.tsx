@@ -1,4 +1,5 @@
-import { lazy, Suspense, useMemo, useState, type JSX } from 'react'
+import { lazy, Suspense, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { Segmented } from 'canopy-ui/ui'
 import { Link } from 'react-router-dom'
 
 import { getWorkspaceGraph, type GraphEdgeOut, type GraphNodeOut, type WorkspaceGraphOut } from '@/api/workspaces'
@@ -17,7 +18,7 @@ import {
 // canvas (three.js) is a lazy chunk, and a browser without WebGL gets a table.
 
 const RelationsCanvas3D = lazy(() => import('./RelationsCanvas3D'))
-const RANGES = [7, 30, 90] as const
+const RANGES = ['7', '30', '90'].map((value) => ({ value, label: `${value} days` }))
 const HEIGHT = 640
 
 function hasWebGL(): boolean {
@@ -29,7 +30,7 @@ function hasWebGL(): boolean {
   }
 }
 
-export function RelationsView({ slug }: { slug: string }): JSX.Element {
+export function RelationsView({ slug, lead }: { slug: string; lead?: ReactNode }): JSX.Element {
   const [days, setDays] = useState<number>(30)
   const [tree, setTree] = useState(true)
   const [filters, setFilters] = useState<Filters>(defaultFilters)
@@ -40,14 +41,8 @@ export function RelationsView({ slug }: { slug: string }): JSX.Element {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-[12px]">
-        <div className="inline-flex gap-0.5 rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Range">
-          {RANGES.map((n) => (
-            <button key={n} type="button" onClick={() => setDays(n)} aria-pressed={days === n}
-                    className={`min-h-8 rounded-md px-2.5 ${days === n ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'}`}>
-              {n} days
-            </button>
-          ))}
-        </div>
+        {lead}
+        <Segmented label="Range" value={String(days)} onChange={(v) => setDays(Number(v))} options={RANGES} />
         <label className="inline-flex min-h-8 items-center gap-1.5 text-foreground-secondary">
           <input type="checkbox" checked={tree} onChange={(e) => setTree(e.target.checked)} />
           Include workspaces below
@@ -89,11 +84,11 @@ function Relations({ data, here, filters, setFilters }: {
             </p>
           ) : webgl ? (
             <>
+            <RelationsReplay key={`${data.since}`} view={view} time={time} at={at} onAt={setAt} />
             <Suspense fallback={<p className="text-[13px] text-muted-foreground" style={{ height: HEIGHT }}>Loading the 3-D view…</p>}>
               <RelationsCanvas3D view={view} selected={shown} lit={lit} onSelect={setSelected} height={HEIGHT}
                                  time={time} at={at} />
             </Suspense>
-            <RelationsReplay key={`${data.since}`} view={view} time={time} at={at} onAt={setAt} />
             </>
           ) : (
             <NoWebGL view={view} byId={byId} onSelect={setSelected} />
@@ -163,8 +158,7 @@ function FilterPanel({ data, filters, setFilters }: {
       </Group>
       {there.workspaces.length > 1 && (
         <Group title="Workspace">
-          <select value={filters.workspace} onChange={(e) => set({ workspace: e.target.value })}
-                  className="min-h-8 w-full rounded-md border border-border bg-card px-1.5 text-foreground">
+          <select value={filters.workspace} onChange={(e) => set({ workspace: e.target.value })} className="w-full">
             <option value="">All of them</option>
             {there.workspaces.map((w) => <option key={w} value={w}>{w}</option>)}
           </select>

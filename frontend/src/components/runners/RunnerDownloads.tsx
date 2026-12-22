@@ -115,7 +115,7 @@ export function RunnerDownloads({ authed, developerCommand }: { authed: boolean;
           From a canopy-web checkout, <code className="font-mono">runner/canopy_runner/scripts/install-runner.sh</code>{' '}
           still installs a runner with <code className="font-mono">uv</code> and your canopy token:
         </p>
-        <code className="mt-1 block break-all rounded-md border border-input bg-input p-2 font-mono text-foreground">
+        <code className="mt-1 block break-all rounded-md border border-input bg-background p-2 font-mono text-foreground">
           {developerCommand}
         </code>
         <p className="mt-1">

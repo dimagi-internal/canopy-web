@@ -29,7 +29,7 @@ const EMPTY: AdmissionRuleIn = {
 }
 
 const select =
-  'min-h-11 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground sm:min-h-0'
+  'min-h-11 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0'
 
 function fired(rule: AdmissionRuleOut): string {
   if (!rule.fired_count) return 'never'
@@ -324,7 +324,7 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
               list="admission-profiles"
               value={draft.capability}
               onChange={(e) => set({ capability: e.target.value })}
-              className="min-h-11 w-36 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground sm:min-h-0"
+              className="min-h-11 w-36 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0"
             />
             {/* `read` is read mode; its other stored name (`READ_MODE_STAMP`) is the same thing and is still accepted. */}
             <datalist id="admission-profiles"><option value="read">Read mode</option></datalist>
@@ -352,7 +352,7 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
                   min={1}
                   value={draft.wait_hours}
                   onChange={(e) => set({ wait_hours: Math.max(1, Number(e.target.value) || 1) })}
-                  className="min-h-11 w-16 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground sm:min-h-0"
+                  className="min-h-11 w-16 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0"
                 />
                 h
               </label>
@@ -375,7 +375,7 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
                   min={1}
                   value={draft.max_turns ?? 1}
                   onChange={(e) => set({ max_turns: Math.max(1, Number(e.target.value) || 1) })}
-                  className="min-h-11 w-20 rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground sm:min-h-0"
+                  className="min-h-11 w-20 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0"
                 />
                 turns in 24 h
               </label>
@@ -386,7 +386,7 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
             placeholder="Why — the owner reads this when the rule fires"
             value={draft.reason}
             onChange={(e) => set({ reason: e.target.value })}
-            className="mt-2 min-h-11 w-full rounded-md border border-input bg-input px-2 py-1 text-[12px] text-foreground sm:min-h-0"
+            className="mt-2 min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0"
           />
           <div className="mt-2 flex flex-wrap items-center gap-4 text-[12px] text-muted-foreground">
             <label className="flex items-center gap-1">

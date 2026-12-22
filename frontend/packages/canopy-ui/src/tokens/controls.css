@@ -1,0 +1,74 @@
+/*
+ * canopy-ui — native form controls, drawn from the tokens.
+ *
+ * A native <select> keeps its keyboard, screen-reader and phone behaviour, so screens use one directly. This is what
+ * makes every one of them look like the rest of the app without a class: the closed control, and, where the browser can
+ * style it, the open list. A screen's own utility classes (a width, a smaller size) still win, because these rules sit
+ * in the base layer; only the arrow and the room it needs do not give way, so text never runs under it.
+ *
+ * Usage (in an app's index.css, after the preset):
+ *   @import "canopy-ui/tokens/controls.css";
+ *
+ * `color-scheme` is what tells the browser which theme its own parts (an open list, a checkbox, a scrollbar, a date
+ * picker) are drawn in.
+ */
+:root { color-scheme: light; }
+.dark { color-scheme: dark; }
+
+@layer base {
+  select:not([multiple], [size]) {
+    min-height: 2rem;
+    max-width: 100%;
+    padding-block: 0.25rem;
+    padding-inline-start: 0.625rem;
+    border: 1px solid var(--input);
+    border-radius: calc(var(--radius) - 2px);
+    background-color: var(--background);
+    color: var(--foreground);
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  select:disabled { opacity: 0.5; cursor: not-allowed; }
+  select:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  input:is([type='checkbox'], [type='radio'], [type='range']) { accent-color: var(--primary); }
+}
+
+/* Unlayered: a `px-2` on the control must not put its text under the arrow, nor a `bg-card` remove the arrow. */
+select:not([multiple], [size]) {
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2378716c' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  appearance: none;
+  padding-inline-end: 1.75rem;
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 1rem;
+}
+
+/* The open list, where the browser lets a page style it and there is a mouse (a phone keeps its own picker). */
+@media (hover: hover) and (pointer: fine) {
+  @supports (appearance: base-select) {
+    select:not([multiple], [size]),
+    select:not([multiple], [size])::picker(select) { appearance: base-select; }
+    select:not([multiple], [size]) { align-items: center; white-space: nowrap; overflow: hidden; }
+    select::picker-icon { display: none; }
+    select::picker(select) {
+      margin-block: 0.25rem;
+      max-height: min(24rem, 60vh);
+      padding: 0.25rem;
+      border: 1px solid var(--border);
+      border-radius: calc(var(--radius) - 2px);
+      background-color: var(--popover);
+      color: var(--popover-foreground);
+      box-shadow: 0 8px 24px oklch(0 0 0 / 0.25);
+      font-size: 0.8125rem;
+    }
+    select option {
+      min-height: 1.75rem;
+      padding: 0.25rem 0.5rem;
+      border-radius: calc(var(--radius) - 4px);
+    }
+    select option:is(:hover, :focus-visible) { background-color: var(--accent); color: var(--accent-foreground); outline: none; }
+    select option:checked { font-weight: 500; }
+    select option::checkmark { order: 1; margin-inline-start: auto; color: var(--primary); }
+  }
+}

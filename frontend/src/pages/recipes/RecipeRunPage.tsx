@@ -238,7 +238,7 @@ function RunActions({ run, runs, onShared }: { run: RecipeRun; runs: RecipeRunSu
   )
 }
 
-const FIELD = 'rounded-md border border-input bg-input px-2 py-1 text-[13px] text-foreground'
+const FIELD = 'rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground'
 
 /** A new attempt from this run: fresh, or building on earlier runs (this one by default). */
 export function RunAgainDialog({ run, runs, onClose }: { run: RecipeRun; runs: RecipeRunSummary[]; onClose: () => void }) {

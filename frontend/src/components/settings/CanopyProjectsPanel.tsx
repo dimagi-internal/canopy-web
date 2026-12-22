@@ -162,7 +162,7 @@ export function CanopyProjectsPanel() {
               }}
               placeholder="Add a repo by name"
               data-testid="canopy-projects-add"
-              className="max-w-xs flex-1 rounded-md border border-input bg-input px-2 py-1 text-[13px] text-foreground"
+              className="max-w-xs flex-1 rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground"
             />
             <button
               type="button"
