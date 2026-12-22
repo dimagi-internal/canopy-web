@@ -716,10 +716,14 @@ def _here() -> pathlib.Path:
 
 def install(*, run=subprocess.run, unit_dir: pathlib.Path | None = None, prefix: pathlib.Path = PREFIX) -> bool:
     """ROOT: write canopy-shared-env.{service,timer} for this file and start the timer. Idempotent;
-    a changed file starts a build now rather than at the next tick."""
+    a changed file, or a changed pin beside it (CONF_NAME), starts a build now rather than at the
+    next tick."""
     unit_dir = unit_dir or UNIT_DIR
     here = os.path.abspath(__file__)
-    sha = hashlib.sha256(pathlib.Path(here).read_bytes()).hexdigest()
+    digest = hashlib.sha256(pathlib.Path(here).read_bytes())
+    with contextlib.suppress(OSError):
+        digest.update((_here() / CONF_NAME).read_bytes())
+    sha = digest.hexdigest()
     units = {"canopy-shared-env.service": SERVICE.format(prefix=prefix, sha=sha, path=here),
              "canopy-shared-env.timer": TIMER}
     changed = False
