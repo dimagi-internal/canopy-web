@@ -89,6 +89,7 @@ class MachineOut(Schema):
 
     key: str  # the EC2 instance id, or the runner's id for a box that names none
     name: str
+    state: str = ""  # a fleet's machine: `RunnerFleetMachineOut.state` (a spare is stopped, not silent)
     runners: list[MachineRunnerOut]
     now: MachinePointOut | None = None
     cpus: int | None = None

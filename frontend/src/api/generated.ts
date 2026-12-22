@@ -57460,6 +57460,11 @@ export interface components {
             readonly key: string;
             /** Name */
             readonly name: string;
+            /**
+             * State
+             * @default
+             */
+            readonly state: string;
             /** Runners */
             readonly runners: readonly components["schemas"]["MachineRunnerOut"][];
             readonly now?: components["schemas"]["MachinePointOut"] | null;

@@ -9,7 +9,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.harness import machine_samples
-from apps.harness.models import MachineSample, Runner, Turn
+from apps.harness.models import MachineSample, Runner, RunnerAccountList, RunnerFleet, Turn
 from tests.fixtures.midturn import midturn_ctx, running_turn
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -136,3 +136,19 @@ def test_the_range_is_bounded_and_old_rows_go(cloud):
     assert machine_samples.prune() == 1 and MachineSample.objects.count() == 1
     span = dt.timedelta(days=30)
     assert machine_samples.step_for(timezone.now() - span, timezone.now()) == 10800
+
+
+def test_a_fleets_stopped_spare_is_a_spare_not_a_silent_machine(cloud):
+    user, ws, *_, runner, client = cloud
+    accounts = RunnerAccountList.objects.create(name="aws", workspace=ws, owner=user)
+    fleet = RunnerFleet.objects.create(name="dimagi-fleet-1", workspace=ws, owner=user, region="us-east-1",
+                                       group_name="g", account_list=accounts, status=RunnerFleet.ACTIVE)
+    Runner.objects.filter(pk=runner.pk).update(
+        fleet=fleet, instance_id="i-1", power=Runner.POWER_STOPPED,
+        last_heartbeat_at=timezone.now() - dt.timedelta(days=1))
+    (m,) = client.get("/api/harness/machines/").json()["machines"]
+    assert m["state"] == "spare"
+    assert client.get("/api/harness/machines/i-1/").json()["machine"]["state"] == "spare"
+    Runner.objects.filter(pk=runner.pk).update(power=Runner.POWER_ON)
+    (m,) = client.get("/api/harness/machines/").json()["machines"]
+    assert m["state"] == "silent"

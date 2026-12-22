@@ -17,7 +17,7 @@ from collections import defaultdict
 from django.db.models import Avg, Count, FloatField, Func, IntegerField, Max, Min, OuterRef, Q, Subquery, Sum
 from django.utils import timezone
 
-from . import machine_names, turn_access
+from . import fleet_replacements, machine_names, turn_access
 from .models import MachineSample, Runner, Turn
 from .turn_queries import visible_turns_qs
 
@@ -196,7 +196,7 @@ def _runner_row(r: Runner) -> dict:
             "last_heartbeat_at": r.last_heartbeat_at, "claim": "" if retired else claim}
 
 
-def _machine(key, runners, series, newest, first, since, until, turns: int) -> dict:
+def _machine(key, runners, states, series, newest, first, since, until, turns: int) -> dict:
     by_step: dict[int, list[dict]] = defaultdict(list)
     recorded = 0
     for r in runners:
@@ -220,7 +220,9 @@ def _machine(key, runners, series, newest, first, since, until, turns: int) -> d
     if latest:
         now_row = _merge(int(fresh.timestamp()), [_sample_row(s) for s in latest])
     return {
-        "key": key, "name": _name(runners), "runners": [_runner_row(r) for r in runners],
+        "key": key, "name": _name(runners),
+        "state": next((states[r.pk] for r in runners if r.pk in states), ""),
+        "runners": [_runner_row(r) for r in runners],
         "now": now_row, "cpus": _most(s.cpus for s in latest),
         "not_claiming": sorted({s.not_claiming for s in latest if s.not_claiming}),
         "points": points, "turns": turns,
@@ -277,11 +279,12 @@ def fleet(request, runners, since, until) -> dict:
     ran: dict = defaultdict(int)
     for t in turns:
         ran[t["claimed_by_id"]] += 1
+    states = fleet_replacements.machine_states([r for r in runners if r.status != Runner.RETIRED])
     machines = []
     for key, members in group(runners).items():
         if all(r.status == Runner.RETIRED and r.pk not in series for r in members):
             continue
-        machines.append(_machine(key, members, series, newest, first, since, until,
+        machines.append(_machine(key, members, states, series, newest, first, since, until,
                                  sum(ran[r.pk] for r in members)))
     return {"since": since, "until": until, "step_seconds": step, "keep_days": KEEP_DAYS,
             "machines": machines, "agents": _agents(turns)}
@@ -333,8 +336,9 @@ def detail(request, key: str, runners, since, until) -> dict:
             outside[name] = max(mb, outside.get(name, 0))
     return {
         "since": since, "until": until, "step_seconds": step,
-        "machine": _machine(key, runners, _series(ids, since, until, step), newest, _first(ids),
-                            since, until, total),
+        "machine": _machine(key, runners,
+                            fleet_replacements.machine_states([r for r in runners if r.status != Runner.RETIRED]),
+                            _series(ids, since, until, step), newest, _first(ids), since, until, total),
         "turns": [_turn_row(t, lines) for t in turns], "turns_cut": total > len(turns),
         "outside_turns": [{"name": n, "mb": mb}
                           for n, mb in sorted(outside.items(), key=lambda kv: -kv[1])],
