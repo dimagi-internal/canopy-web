@@ -147,3 +147,15 @@ def test_a_first_report_or_a_new_way_of_counting_is_not_a_spike(world):
     assert len(pulse_products.busy(["connect"], shown)) == 1
     _weeks(world["product"], use, dt.date(2026, 10, 26), definitions=lambda i: _requests_v(1 if i < 6 else 2))
     assert pulse_products.busy(["connect"], shown) == []
+
+
+@pytest.mark.django_db
+def test_each_side_of_an_areas_use_is_seen_whichever_number_it_shows_in(world):
+    # Every request is an agent's and every view a person's, as canopy counts itself.
+    parts = [("requests", 0, 30), ("actions", 90, 20), ("views", 60, 0)]
+    rows = [usage.Row("cea", m, p + a) for m, p, a in parts]
+    rows += [usage.Row("cea", m, n, actor=who) for m, p, a in parts for who, n in (("person", p), ("agent", a))]
+    usage.store(world["product"], dt.date(2026, 12, 7), AreaWeek.PRODUCT, rows)
+    numbers, _how = pulse_products.judged([world["product"]], weeks.recent(2, now=NOW))
+    cea = numbers[("connect-labs", "cea")]
+    assert (cea["by_people"][0], cea["by_agents"][0]) == (90, 30) and cea["by_people"][1] is None
