@@ -77,7 +77,7 @@ def _by_site(request: HttpRequest, token: str) -> Caller:
 
     try:
         claims = wire.verify_request(token, keys, audiences=_audiences(request), body=request.body, spend_jti=spend,
-                                     method=request.method, query=request.META.get("QUERY_STRING", ""),
+                                     method=request.method, query=request.META.get("QUERY_STRING", ""), require_bound=True,
                                      algorithms=assertions.allowed_algorithms())
     except wire.ProductError as e:
         raise _refused(401, e.code, e.message) from e

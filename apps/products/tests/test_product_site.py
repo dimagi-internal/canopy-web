@@ -121,6 +121,9 @@ def test_a_request_is_for_its_own_method_and_query(acme):
     status, raw = _send("POST", url, body, headers)
     assert status == 401 and b"wrong_method" in raw
     assert _send(method, url, body, headers)[0] == 200      # a refusal did not spend it
+    unbound = wire.request_token("shop-site", acme["key"], url.split("?")[0], "shop", workspace="acme")
+    status, raw = _send(method, url, body, {"Authorization": f"Bearer {unbound}"})
+    assert status == 401 and b"incomplete" in raw
 
 
 def test_a_signed_request_opens_nothing_else(acme):
