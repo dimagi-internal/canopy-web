@@ -44,7 +44,10 @@ To answer calls some other way, replace `model_calls.answer`; nothing before it 
 - **Logged without content.** One `SiteClaudeCall` row per call offered to a runner: site, model, tokens,
   outcome. The request waits in the cache for `OFFER_SECONDS` at most, and on the runner in a private
   temporary folder until the call ends.
-- **Data terms are the subscription's.** A sensitive-data runner is never asked, since those run on an API key.
+- **canopy does not check what a site sends.** Nothing in the API stops a site sending personal data or
+  real photos. The people who build the site must know this and keep them out: these calls run on
+  subscription logins, under the subscription's data terms, not an API key's. A sensitive-data runner is
+  never asked, since those run on an API key.
 
 ## Not mirrored
 
