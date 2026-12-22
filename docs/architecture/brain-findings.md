@@ -27,7 +27,7 @@ knowledge graph's `fixed_by` takes no test, as a test proves the change rather t
 finished ones, from `turn.finished`) or `mcp_tool_errors:<tool>` (MCP calls to that tool that came back an error over
 all of them, from `mcp.call`; `<prefix>*` takes every tool starting with the prefix) or
 `area_metric:<product>/<area>:<metric>` (one weekly number of a product's area, read in the direction better for it,
-`products.md` § Brain). It is checked at emit and at a
+`products.md` § Brain; its `errors` are the product's problems). It is checked at emit and at a
 restatement (`outcomes.check_signal`: an unknown name, or an agent that does not exist, refuses it), and a fixer may
 name it when marking the finding done or after (`outcome_signal` on the status and refs routes). A done finding that
 names none, whose `fix_belongs.agent` is an agent that exists, is read as that agent's failed runs (`derived`). The

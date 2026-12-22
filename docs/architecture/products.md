@@ -152,6 +152,9 @@ join the Busy areas card, as kind `area` (`apps/pulse/products.py`).
   (`project.check_stated` checks it exists and is not retired). `brain-knowledge-graph.md`.
 * A finding may name an area number as its outcome signal, `area_metric:<product>/<key>:<metric>` (`brain.outcomes`):
   compared per whole week, counted the same way, before and after the fix, in the direction that is better for the
-  metric (`vocabulary.BETTER`: errors and slowness down, use up).
+  metric (`vocabulary.BETTER`: errors and slowness down, use up). `errors` here, and in Pulse, are the product's own
+  problems (`problem_counts`, `product-problems.md`), not the failed requests its usage report counts: canopy still takes
+  and keeps `errors` and `error_classes`, and `GET /products/{slug}/usage` still gives them. A week canopy did not hear
+  all of has no number.
 * A learning run reads the numbers of the products its workspace or one above it owns with `GET
   /api/brain/run/area-usage` (`brain_run_area_usage`, the run's caller token only): counts only.

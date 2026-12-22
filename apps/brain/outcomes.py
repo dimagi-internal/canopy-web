@@ -26,9 +26,10 @@ AFTER the `WINDOW_DAYS` days starting the day after it (the day of the fix is in
   no_change  anything else, both rates zero included
 
 An area metric is weekly, so its windows hold the whole weeks (Monday to Monday) inside them, and its verdict compares
-the mean per week: `errors` as a share of `requests` by the same two-proportion test when the area reports both with
-`MIN_N` requests a side; otherwise the counts by a Poisson test (|z| >= `Z`), `too_few` under `MIN_N` in all; `p95_ms`,
-a time and not a count, by its ratio (`P95_RATIO`). Only weeks counted whole, and counted the same way as the newest
+the counts per week by a Poisson test (|z| >= `Z`), `too_few` under `MIN_N` in all; `p95_ms`, a time and not a count, by
+its ratio (`P95_RATIO`). `errors` are the product's own problems (`products.problem_counts`), taken per request when
+every week compared has its requests, counted one way, and a side has `MIN_N` of them: one request can have several, and a background job
+none, so it is a rate and not a share. Only weeks counted whole, and counted the same way as the newest
 week after the fix (`AreaReport.definitions`), are compared: with none of those on a side it is `too_few`. Its numbers
 are the product's (every workspace's use of it), not the finding's workspace's.
 
@@ -47,6 +48,7 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.events import activity
 from apps.events.models import Activity
+from apps.products import problem_counts
 from apps.products import vocabulary as pv
 from apps.products import usage as area_usage
 from apps.products.models import AreaWeek, ProductArea
@@ -199,9 +201,9 @@ def tally(workspaces, signals, since: dt.date, until: dt.date) -> dict[str, dict
 
 
 def _tally_areas(out, areas: dict[str, tuple[str, str, str]], since: dt.date, until: dt.date) -> None:
-    """Area signals into `out`: {monday: [value, requests, how]} (requests only for `errors`, its denominator; `how`,
-    the versions of what was counted). Weeks not counted whole are left out. Two reads; a product's own report wins
-    over canopy's count of the same number."""
+    """Area signals into `out`: {monday: [value, requests, how]} (requests only for `errors`, what it is a rate of, 0
+    when not known, and after `how` the version they were counted by; `how`, the versions of what was counted). Weeks not counted whole are left out. A product's own
+    report wins over canopy's count of the same number."""
     keys = {(p, k) for p, k, _ in areas.values()}
     metrics = {m for _, _, m in areas.values()} | {pv.REQUESTS}
     which = Q()
@@ -215,14 +217,26 @@ def _tally_areas(out, areas: dict[str, tuple[str, str, str]], since: dt.date, un
         if source == AreaWeek.PRODUCT or cell not in got:
             got[cell] = value
     reports = area_usage.reports({p for p, _ in keys}, {week for _, _, week, _ in got})
+    failing = {s: (p, k) for s, (p, k, metric) in areas.items() if metric == pv.ERRORS}
+    if failing:
+        first = since - dt.timedelta(days=since.weekday())
+        mondays = [first + dt.timedelta(weeks=i) for i in range((until - first).days // 7 + 1)]
+        failures = problem_counts.weeks({p for p, _ in failing.values()}, mondays)
+        for s, (p, k) in failing.items():
+            for (gp, week), found in failures.items():
+                if gp == p:
+                    report = reports.get((p, week))
+                    asked = got.get((p, k, week, pv.REQUESTS), 0) if report is None or report.complete else 0
+                    out[s][week] = [sum(found.get(k, {}).values()), asked, (),
+                                    report.version(pv.REQUESTS) if report is not None else 0]
     for s, (p, k, metric) in areas.items():
+        if s in failing:
+            continue
         for (gp, gk, week, gm), value in got.items():
             report = reports.get((p, week))
             if (gp, gk, gm) != (p, k, metric) or (report is not None and not report.complete):
                 continue
-            counted = (metric, pv.REQUESTS) if metric == pv.ERRORS else (metric,)
-            out[s][week] = [value, got.get((p, k, week, pv.REQUESTS), 0) if metric == pv.ERRORS else 0,
-                            tuple(report.version(m) if report is not None else 0 for m in counted)]
+            out[s][week] = [value, 0, (report.version(metric) if report is not None else 0,)]
 
 
 def _area_check(signal: str, at: dt.datetime, weeks: dict[dt.date, list], today: dt.date) -> dict:
@@ -237,21 +251,21 @@ def _area_check(signal: str, at: dt.datetime, weeks: dict[dt.date, list], today:
         before, after = ([w for w in side if weeks[w][2] == how] for side in (before, after))
     vb, va = sum(weeks[w][0] for w in before), sum(weeks[w][0] for w in after)
     rb, ra = sum(weeks[w][1] for w in before), sum(weeks[w][1] for w in after)
+    both = [weeks[w] for w in (*before, *after)]
+    rated = rb >= MIN_N and ra >= MIN_N and all(w[1] for w in both) and len({w[3] for w in both}) == 1
     if today < a1:
         word = WAITING
-    elif metric == pv.ERRORS and rb >= MIN_N and ra >= MIN_N:
-        word = verdict(vb, rb, va, ra)
     elif not before or not after or (metric != pv.P95_MS and vb + va < MIN_N):
         word = TOO_FEW
     elif metric == pv.P95_MS:
         mb, ma = vb / len(before), va / len(after)
         word = IMPROVED if ma * P95_RATIO <= mb else WORSE if ma >= mb * P95_RATIO and ma > mb else NO_CHANGE
     else:
-        mb, ma = vb / len(before), va / len(after)
-        z = (ma - mb) / math.sqrt(mb / len(before) + ma / len(after))
+        over_b, over_a = (rb, ra) if rated else (len(before), len(after))
+        mb, ma = vb / over_b, va / over_a
+        z = (ma - mb) / math.sqrt(mb / over_b + ma / over_a)
         up = pv.BETTER.get(metric) == "up"
         word = (IMPROVED if (z >= Z if up else z <= -Z) else WORSE if (z <= -Z if up else z >= Z) else NO_CHANGE)
-    rated = metric == pv.ERRORS and rb and ra
 
     def side(v, n, r, start, end):
         total = r if rated else n
