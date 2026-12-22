@@ -50,7 +50,8 @@ canopy's own refusals have Anthropic's error shape, with a message that starts `
 ## Setting it up
 
 1. Put an Anthropic key in the `canopy-web/site-claude-api-key` secret and restart the service. The secret is
-   born `PLACEHOLDER`, which reads as off.
+   born `PLACEHOLDER`, which reads as off. Make the key in one Console workspace: Anthropic answers 400 to a
+   key scoped to the whole organization.
 2. A superuser sets `may_call_claude` on the site.
 3. The site installs `dimagi-canopy` 0.44 or later and builds its client as above, with no `api_key`:
    Anthropic's SDK would send that instead.
