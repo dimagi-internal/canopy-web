@@ -54,7 +54,8 @@ def _visible_slugs(request: HttpRequest, *, listing: bool = False) -> set[str]:
 
 def _investigation_or_404(request: HttpRequest, investigation_id: int) -> FailureInvestigation:
     inv = FailureInvestigation.objects.filter(pk=investigation_id).first()
-    if inv is None or inv.workspace_id not in _visible_slugs(request):
+    if inv is None or not (inv.workspace_id in _visible_slugs(request)
+                           or (inv.is_product and auto_debug.is_investigator(inv, request.user))):
         raise HttpError(404, "investigation not found")
     return inv
 
@@ -65,7 +66,8 @@ def _investigation_or_404(request: HttpRequest, investigation_id: int) -> Failur
 def list_failure_investigations(request: HttpRequest, status: InvestigationStatus | None = None,
                                 limit: int = 50, offset: int = 0):
     """Turn failures canopy grouped by fingerprint and handed to the debugger
-    agent, newest first. `status`: open (a debug turn has it), held (the rate cap
+    agent, and the problems products report, handed to each product's agent (`normalized_note`
+    `product-problem:<id>`), newest first. `status`: open (a debug turn has it), held (the rate cap
     stopped its turn; it rides along in the next one), debugger_failed (its debug
     turn failed), pending_deploy (fixed by a commit some runner it hit does not
     run yet), resolved, escalated (with a person)."""
@@ -153,7 +155,8 @@ def resolve_failure_investigation(request: HttpRequest, investigation_id: int,
     that commit yet, the alert stays open quietly as pending deploy and closes on
     its own once the fix is live everywhere it failed. One handed to a person
     may be resolved by the debugger too, once it has checked their fix: say what
-    you checked in `note`."""
+    you checked in `note`. For a product's problem, name the `pr` or `fix_commit` that fixes
+    it: until the product runs a new release the error is only counted, not reopened."""
     inv = _investigation_or_404(request, investigation_id)
     try:
         return auto_debug.resolve(inv, note=payload.note, by=request.user,

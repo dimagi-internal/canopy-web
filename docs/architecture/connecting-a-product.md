@@ -23,7 +23,7 @@ On the product's card, **How it reports**, choose one:
 
 A host site needs no agent, no page and no OAuth settings to report: its name and its public key (a JWKS URL, or a
 pasted PEM) are enough. The site must be registered in the product's own workspace. Unlinking a site, revoking it or
-revoking a key stops it at once. Both credentials open the four calls below, for that one product, and nothing else.
+revoking a key stops it at once. Both credentials open the five calls below, for that one product, and nothing else.
 
 ## 3. Propose its areas
 
@@ -71,12 +71,13 @@ client.areas()          # the areas canopy holds, and which are confirmed
 client.usage(weeks=4)   # the numbers as canopy holds them
 ```
 
-In anything else, four HTTPS calls under `https://canopy.dimagi.com/api/product/v1`:
+In anything else, HTTPS calls under `https://canopy.dimagi.com/api/product/v1`:
 
 | Call | Body |
 |---|---|
 | `POST /manifest` | `{"manifest": <the YAML text, or the object>}` |
 | `POST /area-usage` | `{"product": "my-product", "week_start": "<Monday, YYYY-MM-DD>", "areas": [{"key": "reports", "metrics": {"requests": 120}}], "unmapped": {"requests": 7}}` |
+| `POST /errors` | § 5 |
 | `GET /areas` | |
 | `GET /area-usage?weeks=4` | |
 
@@ -113,6 +114,37 @@ areas and weeks; `people` and `sessions` may not (the same person is in many), n
 | `jti` | unique: a request is used once |
 | `body_sha256` | hex SHA-256 of the exact body sent; of nothing for a GET |
 | `canopy_workspace` | the workspace the site is registered in (needed when two workspaces use one site name) |
+
+## 5. Report its errors
+
+canopy keeps one record per kind of error and gives a new one to the agent responsible for the product
+([product-problems.md](product-problems.md)). **Pulse › Products › Problems** shows them. In Python, once as the process
+starts, web server and background worker alike:
+
+```python
+from canopy_sdk.django import errors          # in your AppConfig.ready()
+errors.install("my-product", release=settings.APP_RELEASE)
+
+from canopy_sdk import errors                 # without Django
+errors.install(client, release="4f2c1e9", root="/app")
+```
+
+It sees every line logged at ERROR or above and every unhandled exception, and sends a summary every five minutes from a
+thread of its own. It never raises and never waits on the network in your code. `ignore=(SomeError,)` leaves a class out;
+`request_id=` is a callable giving the current request's id. Then prove it: `python manage.py canopy_test_error` (or
+`errors.send_test_error()`); the product's page says when it arrived.
+
+Anything else posts to `/errors` every five minutes, **with an empty `problems` when there were none**: a product that
+stops reporting is shown as stopped, not healthy.
+
+```json
+{"product": "my-product", "report_id": "<32 hex characters, new each time, the same for a retry>", "release": "4f2c1e9",
+ "problems": [{"type": "vendor.AuthenticationError", "file": "reviews/ai.py", "function": "ask", "line": 42, "count": 60,
+               "first_at": "2026-12-22T10:00:00Z", "last_at": "2026-12-22T10:04:00Z", "request_id": "req-81f2",
+               "frames": [{"file": "reviews/ai.py", "function": "ask", "line": 42}]}]}
+```
+
+Any other field refuses the whole report: the message and the data stay with you.
 
 ## When it is refused
 

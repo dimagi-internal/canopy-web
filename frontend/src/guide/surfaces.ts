@@ -386,6 +386,12 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want to see, in one glance, whether Canopy is getting better or worse for this workspace.',
   },
   {
+    path: '/w/:workspace/products/:slug',
+    home: '/w/:workspace/pulse',
+    title: 'A product’s problems',
+    use: 'When you want to know what is going wrong in a product, who has it, and whether canopy hears from it at all.',
+  },
+  {
     path: '/w/:workspace/machines',
     home: '/w/:workspace/health',
     title: 'Machines',

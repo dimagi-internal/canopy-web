@@ -161,7 +161,7 @@ class InvestigationViewOut(Schema):
     status_words: str
     #: Who holds it now: the debugger agent, the person it was handed to, or "" for nobody.
     handled_by: str
-    #: failed | lost | stalled | unpicked | stopped | other.
+    #: failed | lost | stalled | unpicked | stopped | product | other.
     kind: str
     #: What went wrong, in words.
     what_went_wrong: str

@@ -336,6 +336,7 @@ jobs:
             RUNNER_CODE_COMMITTED_AT=${{ steps.runner_sha.outputs.committed_at }}
             RUNNER_CLOUD_CODE_SHA=${{ steps.cloud_sha.outputs.sha }}
             RUNNER_CLOUD_CODE_COMMITTED_AT=${{ steps.cloud_sha.outputs.committed_at }}
+            CANOPY_RELEASE=${{ needs.guard.outputs.sha }}
           tags: |
             ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPO }}:latest
             ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPO }}:${{ steps.tag.outputs.tag }}

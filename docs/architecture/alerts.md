@@ -62,6 +62,8 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   investigation from failure to fix; who holds it follows the investigation
   (`apps/harness/alerts/turn_failure.py` docstring, `apps/harness/auto_debug.py`,
   [`api-turns-and-routing.md`](api-turns-and-routing.md)).
+- **`turn_failure` is also a product's problem** ([`product-problems.md`](product-problems.md)): the same investigation and
+  alert, in the product's workspace, held by the product's agent instead of the debugger.
 - **`team_turn_failed` is a team's own** ([`teams.md`](teams.md)): no investigation is kept for a team, so
   its owners and admins are told which agent failed and where to look, never the note
   (`apps/harness/alerts/team_turn.py`).

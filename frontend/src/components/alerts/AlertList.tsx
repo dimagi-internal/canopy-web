@@ -29,7 +29,7 @@ export const KIND_LABEL: Record<string, string> = {
   runner_refresh: 'Runner refresh',
   runner_behind: 'Runner behind',
   runner_fleet: 'Runner fleet',
-  turn_failure: 'Failed runs',
+  turn_failure: 'Failures',
   unclaimable_turns: 'Stuck runs',
   device_key_pending: 'Device key',
   vault_key_missing: 'Vault key',

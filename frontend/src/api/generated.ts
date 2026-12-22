@@ -19362,7 +19362,8 @@ export interface paths {
         /**
          * List failure investigations
          * @description Turn failures canopy grouped by fingerprint and handed to the debugger
-         *     agent, newest first. `status`: open (a debug turn has it), held (the rate cap
+         *     agent, and the problems products report, handed to each product's agent (`normalized_note`
+         *     `product-problem:<id>`), newest first. `status`: open (a debug turn has it), held (the rate cap
          *     stopped its turn; it rides along in the next one), debugger_failed (its debug
          *     turn failed), pending_deploy (fixed by a commit some runner it hit does not
          *     run yet), resolved, escalated (with a person).
@@ -19447,7 +19448,8 @@ export interface paths {
          *     that commit yet, the alert stays open quietly as pending deploy and closes on
          *     its own once the fix is live everywhere it failed. One handed to a person
          *     may be resolved by the debugger too, once it has checked their fix: say what
-         *     you checked in `note`.
+         *     you checked in `note`. For a product's problem, name the `pr` or `fix_commit` that fixes
+         *     it: until the product runs a new release the error is only counted, not reopened.
          */
         readonly post: operations["resolve_failure_investigation"];
         readonly delete?: never;
@@ -24460,9 +24462,10 @@ export interface paths {
         readonly options?: never;
         readonly head?: never;
         /**
-         * Change a product: its name, description, repositories, or the host site it reports as
+         * Change a product: its name, description, repositories, host site, or the agent responsible for it
          * @description Only what is given changes. `site` links a host site of the product's workspace: requests that site signs
          *     with its own key may then report for this product and read its areas and numbers back; "" unlinks it, at once.
+         *     `responder` is the agent canopy gives the product's problems to, one of its organisation; "" is canopy's default.
          *     Owners and admins of the product's workspace only.
          */
         readonly patch: operations["update_product"];
@@ -24647,6 +24650,51 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/products/{slug}/problems": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A product's problems: the errors it reports, one row each, and whether it is reporting
+         * @description What is wrong with the product now: each kind of error it reported (its class, where in the code, how often, the
+         *     trend, the code path of the latest time), who has it, and its state. `state` says whether canopy is hearing from the
+         *     product at all: `never`, `reporting`, or `stopped`, which is not healthy however short the list. canopy holds no
+         *     error's message. The latest 200, most recent first.
+         */
+        readonly get: operations["list_product_problems"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/products/{slug}/problems/{problem_id}/decide": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Mark a product's problem fixed, ignored or open
+         * @description `fixed`: it opens again if it happens again; with `next_release`, only once the product runs a newer release than
+         *     now (422 when the product does not say its release). `ignored`: only counted, until it happens far more than usual.
+         *     `open`: give it to the product's agent again. Fixing or ignoring ends its investigation and closes the alert.
+         */
+        readonly post: operations["decide_product_problem"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/products/{slug}/keys": {
         readonly parameters: {
             readonly query?: never;
@@ -24760,6 +24808,28 @@ export interface paths {
          *     same manifest twice proposes nothing new).
          */
         readonly post: operations["product_post_manifest"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/product/v1/errors": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Report which kinds of error this product had (never what they said)
+         * @description What `canopy_sdk.errors` sends every few minutes, errors or none: per kind of error, its class, where in the code,
+         *     how often, first and last seen, the code path of the latest time, and a request id. A message, a variable, a
+         *     person or any other field is refused, and the whole report with it. The same `report_id` again counts nothing.
+         */
+        readonly post: operations["product_post_errors"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -68830,6 +68900,11 @@ export interface components {
              * @description A host site of the product's workspace, by name; "" unlinks it.
              */
             readonly site?: string | null;
+            /**
+             * Responder
+             * @description The agent its problems go to, by slug; "" is canopy's default.
+             */
+            readonly responder?: string | null;
         };
         /**
          * ProductConnectionOut
@@ -69117,6 +69192,151 @@ export interface components {
             /** Requests */
             readonly requests: number;
         };
+        /**
+         * ErrorFrame
+         * @description One step of a code path. The product's own files are relative to its root; code canopy cannot name is `other`.
+         */
+        readonly ErrorFrame: {
+            /** File */
+            readonly file: string;
+            /** Function */
+            readonly function: string;
+            /** Line */
+            readonly line: number;
+        };
+        /** ProblemAgentOut */
+        readonly ProblemAgentOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+        };
+        /** ProductProblemOut */
+        readonly ProductProblemOut: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "error" | "silence";
+            /** Type */
+            readonly type: string;
+            /** File */
+            readonly file: string;
+            /** Function */
+            readonly function: string;
+            /** Line */
+            readonly line: number;
+            /** Area */
+            readonly area: string;
+            /** Frames */
+            readonly frames: readonly components["schemas"]["ErrorFrame"][];
+            /** Request Id */
+            readonly request_id: string;
+            /** Count */
+            readonly count: number;
+            /** Days */
+            readonly days: {
+                readonly [key: string]: number;
+            };
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            readonly first_seen_at: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            readonly last_seen_at: string;
+            /** First Release */
+            readonly first_release: string;
+            /** Last Release */
+            readonly last_release: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "open" | "fixed" | "ignored";
+            /**
+             * Why
+             * @enum {string}
+             */
+            readonly why: "new" | "returned" | "jumped";
+            /** Returns */
+            readonly returns: number;
+            /** Decided At */
+            readonly decided_at: string | null;
+            /** Decided By */
+            readonly decided_by: string;
+            /** Decided Note */
+            readonly decided_note: string;
+            /** Waits For Release */
+            readonly waits_for_release: boolean;
+            /** Investigation */
+            readonly investigation: number | null;
+            /** Investigation Status */
+            readonly investigation_status: string;
+            /** Held By */
+            readonly held_by: string;
+            /** With Person */
+            readonly with_person: boolean;
+            /** Asked For */
+            readonly asked_for: string;
+        };
+        /** ProductProblemsOut */
+        readonly ProductProblemsOut: {
+            /** Product */
+            readonly product: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** May Manage */
+            readonly may_manage: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "never" | "reporting" | "stopped";
+            /** Last Report At */
+            readonly last_report_at: string | null;
+            /** Last Test At */
+            readonly last_test_at: string | null;
+            /** Release */
+            readonly release: string;
+            readonly responder: components["schemas"]["ProblemAgentOut"] | null;
+            /** Responder Chosen */
+            readonly responder_chosen: boolean;
+            /** Open */
+            readonly open: number;
+            /** Fixed */
+            readonly fixed: number;
+            /** Ignored */
+            readonly ignored: number;
+            /** Problems */
+            readonly problems: readonly components["schemas"]["ProductProblemOut"][];
+        };
+        /** ProblemDecideIn */
+        readonly ProblemDecideIn: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "fixed" | "ignored" | "open";
+            /**
+             * Next Release
+             * @description With `fixed`: the fix is not live yet, so only count the error until the product runs a new release.
+             * @default false
+             */
+            readonly next_release: boolean;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
+        };
         /** ProductKeyOut */
         readonly ProductKeyOut: {
             /** Id */
@@ -69192,6 +69412,77 @@ export interface components {
         readonly PageViewsIn: {
             /** Views */
             readonly views: readonly components["schemas"]["PageViewIn"][];
+        };
+        /** ErrorReportOut */
+        readonly ErrorReportOut: {
+            /** Product */
+            readonly product: string;
+            /** Stored */
+            readonly stored: number;
+            /** Test */
+            readonly test: boolean;
+            /** Again */
+            readonly again: boolean;
+        };
+        /**
+         * ErrorProblemIn
+         * @description One kind of error, since the last report. The shapes are `canopy_sdk.errors.check_report`'s: no field here can
+         *     hold a sentence.
+         */
+        readonly ErrorProblemIn: {
+            /**
+             * Type
+             * @description The exception's class, dotted by its module.
+             */
+            readonly type: string;
+            /** File */
+            readonly file: string;
+            /** Function */
+            readonly function: string;
+            /** Line */
+            readonly line: number;
+            /** Count */
+            readonly count: number;
+            /**
+             * First At
+             * @description ISO 8601, with a time zone.
+             */
+            readonly first_at: string;
+            /** Last At */
+            readonly last_at: string;
+            /**
+             * Area
+             * @description The product area it is in, when the product knows.
+             * @default
+             */
+            readonly area: string;
+            /**
+             * Request Id
+             * @default
+             */
+            readonly request_id: string;
+            /**
+             * Frames
+             * @description The latest time's code path, outermost first.
+             */
+            readonly frames: readonly components["schemas"]["ErrorFrame"][];
+        };
+        /** ErrorReportIn */
+        readonly ErrorReportIn: {
+            /** Product */
+            readonly product: string;
+            /**
+             * Report Id
+             * @description 32 hex characters, new for each report and kept for a retry.
+             */
+            readonly report_id: string;
+            /**
+             * Release
+             * @default
+             */
+            readonly release: string;
+            /** Problems */
+            readonly problems: readonly components["schemas"]["ErrorProblemIn"][];
         };
         /** ProductSelfAreaOut */
         readonly ProductSelfAreaOut: {
@@ -103489,6 +103780,93 @@ export interface operations {
             };
         };
     };
+    readonly list_product_problems: {
+        readonly parameters: {
+            readonly query?: {
+                readonly status?: "open" | "fixed" | "ignored";
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductProblemsOut"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly decide_product_problem: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly problem_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProblemDecideIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductProblemOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly list_product_keys: {
         readonly parameters: {
             readonly query?: never;
@@ -103794,6 +104172,75 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ManifestImportOut"];
+                };
+            };
+            /** @description Unauthorized */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly product_post_errors: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ErrorReportIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorReportOut"];
                 };
             };
             /** @description Unauthorized */

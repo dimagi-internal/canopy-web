@@ -11,8 +11,11 @@ Who may:
   views    only the person's own browser session; never a token, never over MCP."""
 from __future__ import annotations
 
+from typing import Literal
+
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db.models import Count
 from django.http import HttpRequest
 from django.utils import timezone
 from ninja import Router, Status
@@ -28,12 +31,12 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
 from . import manifest as mf
-from . import page_routes, services, usage
-from .models import AreaChange, Product, ProductArea, ProductKey
+from . import page_routes, problem_work, problems, services, usage
+from .models import AreaChange, ErrorFeed, Product, ProductArea, ProductKey, ProductProblem
 from .schemas import (AreaChangeOut, AreaDecideIn, AreaDecideOut, AreaUsageIn, AreaUsageStoredOut,
                       ManifestImportIn, ManifestImportOut, PageViewsIn, PageViewsOut, ProductAreaIn, ProductAreaOut,
                       ProductAreaPatchIn, ProductConnectionOut, ProductIn, ProductKeyIn, ProductKeyMintedOut,
-                      ProductKeyOut, ProductOut, ProductPatchIn,
+                      ProductKeyOut, ProductOut, ProductPatchIn, ProductProblemOut, ProductProblemsOut, ProblemDecideIn,
                       ProductUsageOut)
 
 router = Router(auth=session_auth, tags=["products"])
@@ -125,11 +128,12 @@ def create_product(request: HttpRequest, payload: ProductIn) -> Status:
 
 
 @router.patch("/products/{slug}", response={200: ProductOut, **refusals(403, 404, 422)},
-              summary="Change a product: its name, description, repositories, or the host site it reports as")
+              summary="Change a product: its name, description, repositories, host site, or the agent responsible for it")
 @gate("brain.manage", setting=True)
 def update_product(request: HttpRequest, slug: str, payload: ProductPatchIn) -> dict:
     """Only what is given changes. `site` links a host site of the product's workspace: requests that site signs
     with its own key may then report for this product and read its areas and numbers back; "" unlinks it, at once.
+    `responder` is the agent canopy gives the product's problems to, one of its organisation; "" is canopy's default.
     Owners and admins of the product's workspace only."""
     p = _product(request, slug)
     _manager(request, p)
@@ -294,6 +298,72 @@ def get_area_usage(request: HttpRequest, slug: str, weeks: int = 8) -> dict:
     Counts only: no person, no id, no words."""
     p = _product(request, slug)
     return usage.product_usage(p, weeks)
+
+
+def _agent_ref(agent) -> dict | None:
+    return {"slug": agent.slug, "name": agent.name or agent.slug} if agent is not None else None
+
+
+def _problem_out(p: ProductProblem, names: dict[int, str]) -> dict:
+    inv = p.investigation
+    person = inv is not None and inv.status == inv.ESCALATED
+    has = names.get(inv.handler_id, "") if person else (inv.agent.name or inv.agent.slug) if inv and inv.agent else ""
+    return {"id": p.pk, "kind": p.kind, "type": p.type, "file": p.file, "function": p.function, "line": p.line,
+            "area": p.area_key, "frames": p.frames, "request_id": p.request_id, "count": p.count, "days": p.days,
+            "first_seen_at": p.first_seen_at, "last_seen_at": p.last_seen_at, "first_release": p.first_release,
+            "last_release": p.last_release, "status": p.status, "why": p.why, "returns": p.returns,
+            "decided_at": p.decided_at, "decided_by": names.get(p.decided_by_id, ""), "decided_note": p.decided_note,
+            "waits_for_release": bool(p.fixed_after_release), "investigation": inv.pk if inv else None,
+            "investigation_status": inv.status if inv else "", "held_by": has if p.status == p.OPEN else "",
+            "with_person": person, "asked_for": inv.ask if person else ""}
+
+
+def _problems_out(rows) -> list[dict]:
+    names = _names([x for p in rows for x in (p.decided_by_id, p.investigation.handler_id if p.investigation else None)])
+    return [_problem_out(p, names) for p in rows]
+
+
+@router.get("/products/{slug}/problems", response={200: ProductProblemsOut, **refusals(404)},
+            summary="A product's problems: the errors it reports, one row each, and whether it is reporting")
+@gate("member")  # a member of the product's workspace: code locations and counts, never what an error said
+def list_product_problems(request: HttpRequest, slug: str,
+                          status: Literal["open", "fixed", "ignored"] = "open") -> dict:
+    """What is wrong with the product now: each kind of error it reported (its class, where in the code, how often, the
+    trend, the code path of the latest time), who has it, and its state. `state` says whether canopy is hearing from the
+    product at all: `never`, `reporting`, or `stopped`, which is not healthy however short the list. canopy holds no
+    error's message. The latest 200, most recent first."""
+    p = _product(request, slug)
+    feed = ErrorFeed.objects.filter(product=p).first()
+    rows = ProductProblem.objects.filter(product=p)
+    counts = dict(rows.values_list("status").annotate(n=Count("pk")).order_by())
+    shown = list(rows.filter(status=status).select_related("investigation__agent")[:200])
+    agent = problem_work.responder(p)
+    return {"product": p.slug, "name": p.name, "workspace": p.workspace_id, "may_manage": _may_manage(request, p),
+            "state": problems.state_of(feed), "last_report_at": feed.last_report_at if feed else None,
+            "last_test_at": feed.last_test_at if feed else None, "release": feed.release if feed else "",
+            "responder": _agent_ref(agent), "responder_chosen": bool(agent and p.responder_id == agent.pk),
+            "open": counts.get("open", 0), "fixed": counts.get("fixed", 0), "ignored": counts.get("ignored", 0),
+            "problems": _problems_out(shown)}
+
+
+@router.post("/products/{slug}/problems/{problem_id}/decide",
+             response={200: ProductProblemOut, **refusals(403, 404, 422)},
+             summary="Mark a product's problem fixed, ignored or open")
+@gate("brain.manage", setting=True)  # brain.actor: a person, or an admin agent in its own turn
+def decide_product_problem(request: HttpRequest, slug: str, problem_id: int, payload: ProblemDecideIn) -> dict:
+    """`fixed`: it opens again if it happens again; with `next_release`, only once the product runs a newer release than
+    now (422 when the product does not say its release). `ignored`: only counted, until it happens far more than usual.
+    `open`: give it to the product's agent again. Fixing or ignoring ends its investigation and closes the alert."""
+    p = _product(request, slug)
+    actor = _manager(request, p)
+    row = ProductProblem.objects.filter(product=p, pk=problem_id).first()
+    if row is None:
+        raise ProblemError(404, "No such problem", type_=TYPE_NOT_FOUND)
+    try:
+        row = problems.decide(row, payload.status, by=actor.user, note=payload.note, next_release=payload.next_release)
+    except ValueError as e:
+        raise ProblemError(422, "The problem was not changed", type_=TYPE_VALIDATION, detail=str(e)) from e
+    return _problems_out([row])[0]
 
 
 def _key_out(k: ProductKey, names: dict[int, str]) -> dict:

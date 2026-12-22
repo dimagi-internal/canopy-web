@@ -37,6 +37,7 @@ const KIND_LABEL: Record<string, string> = {
   stalled: 'A session went quiet',
   unpicked: 'A message was never picked up',
   stopped: 'A session stopped part-way',
+  product: 'A product has a problem',
   other: 'Something went wrong',
 }
 
@@ -255,7 +256,7 @@ export function InvestigationPage(): JSX.Element | null {
           </Row>
         )}
       </dl>
-      <section className="space-y-1">
+      {inv.kind !== 'product' && <section className="space-y-1">
         <h2 className="text-[13px] font-semibold">Your sessions it is about</h2>
         {sessions.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">None you can open.</p>
@@ -267,7 +268,7 @@ export function InvestigationPage(): JSX.Element | null {
             It also hit {others === 1 ? '1 session' : `${others} sessions`} you can't open.
           </p>
         )}
-      </section>
+      </section>}
       {inv.alert && <AlertSection alert={inv.alert} inv={inv} onChanged={() => setReloads((n) => n + 1)} />}
     </div>
   )

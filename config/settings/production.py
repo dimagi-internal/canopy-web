@@ -67,6 +67,8 @@ CSRF_TRUSTED_ORIGINS = [f"https://{h}" for h in ALLOWED_HOSTS if h and h != "*"]
 # timestamp, logger name or request id. `request_id` comes from
 # apps/common/request_context.RequestIdFilter (the X-Request-Id of the request in
 # flight). `canopy.provenance` is the TURN_CREATED / SESSION_CREATED audit line.
+CANOPY_REPORT_ERRORS = env.bool("CANOPY_REPORT_ERRORS", default=True)
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

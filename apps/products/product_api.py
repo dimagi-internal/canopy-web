@@ -2,6 +2,7 @@
 
     IN   POST /api/product/v1/area-usage   one week of its area numbers (counts only; `usage.ingest` checks it)
          POST /api/product/v1/manifest     its `.canopy/product-areas.yaml`, imported as PROPOSALS its owners decide
+         POST /api/product/v1/errors       the kinds of error it had since its last report, or none (`problems.ingest`)
     OUT  GET  /api/product/v1/areas        its areas as canopy holds them (proposed, confirmed, retired)
          GET  /api/product/v1/area-usage   its numbers as canopy holds them (`?weeks=1..26`)
 
@@ -22,7 +23,7 @@ from apps.api.errors import TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
 
 from . import manifest as mf
-from . import services, usage
+from . import problems, services, usage
 from .models import Product
 from .product_auth import ProductAuth
 from .schemas import (
@@ -30,6 +31,8 @@ from .schemas import (
     AreaUsageStoredOut,
     ManifestImportIn,
     ManifestImportOut,
+    ErrorReportIn,
+    ErrorReportOut,
     ProductSelfOut,
     ProductUsageOut,
 )
@@ -97,6 +100,21 @@ def product_post_manifest(request: HttpRequest, payload: ManifestImportIn) -> di
 
     return {"product": p.slug, "new": brief(got.new), "changed": brief(spec for _, spec in got.changed),
             "gone": brief(got.gone), "unchanged": got.unchanged, "retired": got.retired}
+
+
+@router.post("/v1/errors", response={200: ErrorReportOut, **refusals(401, 403, 409, 422, 429)},
+             summary="Report which kinds of error this product had (never what they said)")
+@gate("product-key", kind="telemetry")
+def product_post_errors(request: HttpRequest, payload: ErrorReportIn) -> dict:
+    """What `canopy_sdk.errors` sends every few minutes, errors or none: per kind of error, its class, where in the code,
+    how often, first and last seen, the code path of the latest time, and a request id. A message, a variable, a
+    person or any other field is refused, and the whole report with it. The same `report_id` again counts nothing."""
+    p = _product(request)
+    try:
+        got = problems.ingest(p, payload.model_dump(exclude_unset=True))
+    except problems.ReportRefused as e:
+        raise ProblemError(422, "The report was not stored", type_=TYPE_VALIDATION, detail=str(e)) from e
+    return {"product": p.slug, "stored": got.stored, "test": got.test, "again": got.again}
 
 
 @router.get("/v1/areas", response={200: ProductSelfOut, **refusals(401, 403, 409, 429)},

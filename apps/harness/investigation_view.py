@@ -71,6 +71,8 @@ def _turns(inv: FailureInvestigation) -> list[Turn]:
 
 
 def _kind(inv: FailureInvestigation, turns: list[Turn]) -> tuple[str, str]:
+    if inv.is_product:
+        return "product", inv.sample_note
     for prefix, (kind, words) in _TROUBLED.items():
         if (inv.normalized_note or "").startswith(prefix):
             return kind, words
@@ -81,6 +83,8 @@ def _kind(inv: FailureInvestigation, turns: list[Turn]) -> tuple[str, str]:
 
 def status_words(inv: FailureInvestigation, debugger: str, waiting_for: list[str]) -> str:
     who = debugger or "Canopy's investigator"
+    if inv.is_product and inv.agent is None and inv.status == FailureInvestigation.HELD:
+        return "Waiting: no agent is responsible for this product's problems yet."
     return {
         FailureInvestigation.OPEN: f"{who} is investigating it.",
         FailureInvestigation.HELD: f"Waiting: {who} is busy with other failures and picks this one up next.",
@@ -99,7 +103,9 @@ def may_handle(user, inv: FailureInvestigation) -> bool:
 
     if not getattr(user, "is_authenticated", False):
         return False
-    return (inv.handler_id is not None and inv.handler_id == user.pk) or auto_debug.can_handle(user, inv.workspace_id)
+    return ((inv.handler_id is not None and inv.handler_id == user.pk)
+            or auto_debug.can_handle(user, inv.workspace_id)
+            or (inv.is_product and auto_debug.is_investigator(inv, user)))
 
 
 def view(user, inv: FailureInvestigation) -> dict | None:
@@ -113,7 +119,8 @@ def view(user, inv: FailureInvestigation) -> dict | None:
     handles = may_handle(user, inv)
     if not handles and not readable:
         return None
-    debugger = faults._debugger_name()
+    held_by = auto_debug.investigator(inv)
+    debugger = (held_by.name or held_by.slug) if held_by is not None else ""
     kind, what = _kind(inv, turns)
     troubled = kind in ("stalled", "unpicked", "stopped")   # nothing failed: no error to show
     seen: dict = {}

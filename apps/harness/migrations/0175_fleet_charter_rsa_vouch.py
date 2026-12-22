@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('harness', '0173_fleet_charter_rsa'),
+        ('harness', '0174_product_problems'),
     ]
 
     operations = [

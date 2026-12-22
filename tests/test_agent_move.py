@@ -290,6 +290,9 @@ _NOT_THE_AGENTS = {
                                     "designates it, and the old owner can still list and remove the role",
     "recipes.Recipe": "a workspace's recipe; `agent` is who runs it (and, when scoped to it, whose list "
                       "reads it). It stays where it was made; its readers still need that workspace",
+    "products.Product": "a workspace's product; `responder` is the agent its problems go to. It stays with its "
+                        "workspace, and an agent moved out of that organisation stops being given them "
+                        "(`problem_work.responder`)",
     "approvals.ApprovalRequest": "a decision about its SUBJECT workspace (who may approve it is that "
                                  "workspace's authority); `requested_by_agent` is who asked, kept as history",
 }

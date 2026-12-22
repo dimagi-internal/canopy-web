@@ -703,6 +703,11 @@ class FailureInvestigation(models.Model):
         (PENDING_DEPLOY, "Fix pending deploy"), (ESCALATED, "With a person"),
     ]
 
+    #: `normalized_note` of an investigation that is a PRODUCT's problem, not a turn's
+    #: failure (`apps/products/problem_work.py`): `product-problem:<its id>`. It names no
+    #: turn and no runner, its workspace is the product's, and `agent` has it.
+    PRODUCT_PREFIX = "product-problem:"
+
     #: The debugger agent's workspace. Every failure it hears about is in this
     #: workspace or below it (auto_debug refuses the rest), so this is the tenant
     #: the evidence belongs to — NOT NULL, the nullable-tenant-FK bug class.
@@ -753,6 +758,8 @@ class FailureInvestigation(models.Model):
         related_name="+",
     )
     ask = models.CharField(max_length=300, blank=True, default="")
+    #: The agent that investigates it, for a product's problem; null = the fleet's debugger.
+    agent = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     #: What canopy knew about the failing runner when it saw the failure
     #: (`auto_debug.runner_snapshot`) — refreshed on each trigger and rendered
     #: into the debug prompt. Diagnostic fields only; nothing a person typed.
@@ -763,6 +770,10 @@ class FailureInvestigation(models.Model):
     class Meta:
         ordering = ["-last_seen"]
         indexes = [models.Index(fields=["status", "-last_seen"])]
+
+    @property
+    def is_product(self) -> bool:
+        return (self.normalized_note or "").startswith(self.PRODUCT_PREFIX)
 
     def __str__(self) -> str:  # pragma: no cover
         return f"investigation:{self.pk}:{self.status}:{self.fingerprint[:8]}"

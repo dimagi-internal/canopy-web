@@ -116,7 +116,9 @@ const SH = 28
 
 /** A measure's weeks as a line, oldest left. A week with nothing to show (null) breaks the line;
  *  the newest point, still growing, is drawn hollow. */
-export function Sparkline({ values, label }: { values: readonly (number | null)[]; label: string }): JSX.Element {
+export function Sparkline({ values, label, unit = 'weeks' }: {
+  values: readonly (number | null)[]; label: string; unit?: 'weeks' | 'days'
+}): JSX.Element {
   const nums = values.filter((v): v is number => v !== null)
   const max = Math.max(...nums, 0)
   const min = Math.min(...nums, 0)
@@ -136,7 +138,7 @@ export function Sparkline({ values, label }: { values: readonly (number | null)[
   const tail = values[last]
   return (
     <svg viewBox={`0 0 ${SW} ${SH}`} className="h-7 w-24 shrink-0" role="img"
-         aria-label={`${label}, ${values.length} weeks`}>
+         aria-label={`${label}, ${values.length} ${unit}`}>
       {runs.map((pts) => <polyline key={pts} points={pts} fill="none" className="stroke-primary" strokeWidth={1.5} />)}
       {tail !== null && tail !== undefined && (
         <circle cx={x(last)} cy={y(tail)} r={2.2} className="fill-card stroke-primary" strokeWidth={1.5} />

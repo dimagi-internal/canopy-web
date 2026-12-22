@@ -1,10 +1,12 @@
 import { useState, type JSX } from 'react'
+import { Link } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
 
 import { decideArea, getPulseProducts, type PulseProductAreaOut, type PulseProductOut } from '@/api/products'
 import type { PulseWeekOut } from '@/api/pulse'
 import { Td, Th } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
+import { scopedPath } from '@/lib/scopedLinks'
 import { AddProduct, ProductConnection } from './ProductConnection'
 import { Sparkline } from './PulseLens'
 import { headlineIndex, weekLabel } from './pulseMath'
@@ -79,7 +81,11 @@ function Product({ p, weeks, onChanged }: {
     <section aria-label={p.name} className="space-y-3 rounded-lg border border-border bg-card p-4"
              data-testid={`pulse-product-${p.slug}`}>
       <header>
-        <h2 className="text-[14px] font-semibold text-foreground">{p.name}</h2>
+        <h2 className="flex flex-wrap items-baseline gap-x-3 text-[14px] font-semibold text-foreground">
+          {p.name}
+          <Link to={scopedPath(p.workspace, `/products/${p.slug}`)}
+                className="text-[12px] font-normal text-primary hover:underline">Problems</Link>
+        </h2>
         <p className="text-[12px] text-muted-foreground">
           {p.description} Owned by {p.workspace}.
           {p.proposals > 0 ? ` ${p.proposals} proposal${p.proposals === 1 ? '' : 's'} to decide.` : ''}

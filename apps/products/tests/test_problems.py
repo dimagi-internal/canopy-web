@@ -1,0 +1,464 @@
+"""A product's problems: what its error reports become, who gets the work, and how little of it there is."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import threading
+import uuid
+from pathlib import Path
+
+import pytest
+from canopy_sdk import errors as sdk
+from canopy_sdk.products import ProductClient
+from django.contrib.auth import get_user_model
+from django.core import mail
+from django.test import Client
+from django.utils import timezone
+
+from apps.agents.models import Agent
+from apps.attention import alerts
+from apps.attention.models import Alert
+from apps.harness import auto_debug
+from apps.harness.models import FailureInvestigation, Turn
+from apps.products import own_errors, problem_work, problems
+from apps.products.models import ErrorFeed, Product, ProductArea, ProductKey, ProductProblem
+from apps.workspaces.models import Workspace, WorkspaceMembership
+
+User = get_user_model()
+Inv = FailureInvestigation
+HERE = Path(__file__).resolve().parent
+
+
+@pytest.fixture
+def world(db):
+    owner = User.objects.create(username="owner", email="owner@x.org")
+    viewer = User.objects.create(username="viewer", email="viewer@x.org")
+    login = User.objects.create(username="keeper", email="keeper@x.org")
+    acme = Workspace.objects.create(slug="acme", display_name="Acme", created_by=owner)
+    for user, role in ((owner, "owner"), (viewer, "viewer"), (login, "editor")):
+        WorkspaceMembership.objects.create(workspace=acme, user=user, role=role)
+    keeper = Agent.objects.create(slug="keeper", name="Keeper", workspace=acme, owner=owner, user=login)
+    shop = Product.objects.create(slug="shop", name="Shop", workspace=acme, responder=keeper, repos=["shop"])
+    ProductArea.objects.create(product=shop, key="reviews", name="Reviews", status="confirmed",
+                               matchers={"code": ["shop/**", "shop/reviews/**"]})
+    ProductArea.objects.create(product=shop, key="pay", name="Pay", status="confirmed", matchers={"code": ["shop/pay/**"]})
+    return {"owner": owner, "viewer": viewer, "login": login, "keeper": keeper, "shop": shop, "acme": acme}
+
+
+def problem(type="KeyRefusedError", file="shop/reviews/ai.py", function="review", count=1, at=None, **kw):
+    at = (at or timezone.now()).isoformat()
+    return {"type": type, "file": file, "function": function, "line": 7, "count": count, "first_at": at, "last_at": at,
+            "frames": [{"file": "shop/jobs.py", "function": "nightly", "line": 3},
+                       {"file": file, "function": function, "line": 7}], **kw}
+
+
+def report(world, *found, release="r1", now=None, **kw):
+    return problems.ingest(world["shop"], {"product": "shop", "report_id": uuid.uuid4().hex, "release": release,
+                                           "problems": list(found), **kw}, now=now)
+
+
+def turns():
+    return Turn.objects.filter(initiator_via=auto_debug.PRODUCT_VIA).order_by("created_at")
+
+
+def as_user(user):
+    c = Client()
+    c.force_login(user)
+    return c
+
+
+def post(c, path, body, **kw):
+    return c.post(path, data=json.dumps(body), content_type="application/json", **kw)
+
+
+# ---- the failure this exists for ---------------------------------------------------
+
+
+class KeyRefusedError(Exception):
+    status_code = 401
+
+
+def _ask_the_model():
+    raise KeyRefusedError("invalid x-api-key sk-live-1 for pat@example.org")
+
+
+def _review_each(n):
+    log = logging.getLogger("shop.reviews")
+    for _ in range(n):
+        try:
+            _ask_the_model()
+        except KeyRefusedError as exc:      # caught, logged, and the job "succeeds"
+            log.error("review failed: %s", exc)
+
+
+def _run_job(n):
+    job = threading.Thread(target=_review_each, args=(n,))
+    job.start()
+    job.join()
+
+
+@pytest.fixture
+def product_process(world, monkeypatch):
+    """The product, as its own process would be: the SDK's reporter, sending over canopy's real route."""
+    _, raw = ProductKey.mint(world["shop"], by=world["owner"])
+    http = Client()
+
+    def send(method, url, body, headers):
+        r = http.generic(method, url.removeprefix("https://canopy.example.org"), body, content_type="application/json",
+                         HTTP_AUTHORIZATION=headers["Authorization"])
+        return r.status_code, r.content
+    monkeypatch.setattr(sdk.Reporter, "start", lambda self: None)
+    yield sdk.install(ProductClient("shop", canopy_url="https://canopy.example.org", key=raw, send=send),
+                      release="r1", root=str(HERE))
+    sdk.uninstall()
+
+
+def test_a_refused_key_in_a_background_job_is_one_problem_one_alert_and_comes_back(world, product_process):
+    _run_job(60)
+    assert product_process.send()
+    _run_job(60)
+    assert product_process.send()
+
+    row = ProductProblem.objects.get()
+    assert (row.count, row.status, row.function, row.last_release) == (120, "open", "_ask_the_model", "r1")
+    assert row.type.endswith("KeyRefusedError") and [f["function"] for f in row.frames][-2:] == [
+        "_review_each", "_ask_the_model"]
+    alert = Alert.objects.get()
+    assert (alert.status, alert.handler_agent) == (Alert.OPEN, world["keeper"]) and "KeyRefusedError" in alert.title
+    turn = turns().get()
+    assert turn.agent == world["keeper"] and f"/investigations/{row.investigation_id}" not in turn.prompt
+    kept = json.dumps([row.frames, row.type, row.investigation.sample_note, alert.title, alert.body, turn.prompt])
+    for said in ("sk-live-1", "pat@example.org", "x-api-key", "review failed"):
+        assert said not in kept
+    assert mail.outbox == []                                    # an agent has it: nobody is told
+
+    c = as_user(world["login"])                                 # its agent fixes it
+    r = post(c, f"/api/harness/failure-investigations/{row.investigation_id}/resolve", {"note": "Replaced the key."})
+    assert r.status_code == 200, r.content
+    row.refresh_from_db()
+    alert.refresh_from_db()
+    assert (row.status, row.decided_note, alert.status) == ("fixed", "Replaced the key.", Alert.RESOLVED)
+
+    _run_job(5)                                                 # and it is refused again
+    assert product_process.send()
+    row.refresh_from_db()
+    alert.refresh_from_db()
+    assert (row.status, row.why, row.returns, row.count) == ("open", "returned", 1, 125)
+    assert ProductProblem.objects.count() == Inv.objects.count() == Alert.objects.count() == 1
+    assert alert.status == Alert.OPEN and "back after it was fixed" in alert.title
+
+
+# ---- what is stored ------------------------------------------------------------------
+
+
+def test_the_same_place_is_one_problem_and_another_place_is_another(world):
+    report(world, problem(count=3))
+    report(world, problem(count=2, line=99), problem(function="other_fn"), problem(type="TimeoutError"))
+    assert ProductProblem.objects.count() == 3
+    row = ProductProblem.objects.get(type="KeyRefusedError", function="review")
+    assert (row.count, row.line, sum(row.days.values()), row.area_key) == (5, 99, 5, "reviews")
+
+
+def test_a_report_sent_again_counts_once(world):
+    body = {"product": "shop", "report_id": "a" * 32, "problems": [problem(count=4)]}
+    assert problems.ingest(world["shop"], body).stored == 1
+    assert problems.ingest(world["shop"], body).again
+    assert ProductProblem.objects.get().count == 4
+
+
+def test_the_area_is_the_products_word_else_the_closest_claim_on_its_code(world):
+    report(world, problem(area="pay"), problem(function="b", area="not-ours"),
+           problem(function="c", file="lib/http.py"), problem(function="d", file="shop/pay/card.py"))
+    assert dict(ProductProblem.objects.values_list("function", "area_key")) == {
+        "review": "pay", "b": "reviews", "c": "reviews", "d": "pay"}
+
+
+def test_a_products_clock_is_not_trusted(world):
+    now = timezone.now()
+    report(world, problem(at=now + dt.timedelta(days=9)), problem(function="b", at=now - dt.timedelta(days=900)))
+    for row in ProductProblem.objects.all():
+        assert now - problems.OLDEST - dt.timedelta(seconds=5) <= row.first_seen_at <= row.last_seen_at <= timezone.now()
+
+
+def test_past_the_most_a_product_may_have_nothing_new_is_kept(world, monkeypatch):
+    monkeypatch.setattr(problems, "MOST_PROBLEMS", 1)
+    got = report(world, problem(), problem(function="b"))
+    assert (got.stored, got.full) == (1, 1)
+    assert report(world, problem()).stored == 1
+
+
+@pytest.mark.parametrize("extra", [{"message": "invalid key"}, {"locals": {"k": 1}}, {"user": "pat"}, {"body": "x"}])
+def test_the_route_refuses_any_other_field_and_a_person(world, extra):
+    _, raw = ProductKey.mint(world["shop"], by=world["owner"])
+    auth = {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
+    body = {"product": "shop", "report_id": "b" * 32, "problems": [{**problem(), **extra}]}
+    assert post(Client(), "/api/product/v1/errors", body, **auth).status_code == 422
+    body["problems"] = [problem(type="it said no to pat")]
+    assert post(Client(), "/api/product/v1/errors", body, **auth).status_code == 422
+    assert post(Client(), "/api/product/v1/errors", {**body, "problems": [], "product": "other"},
+                **auth).status_code == 422
+    assert not ProductProblem.objects.exists() and not ErrorFeed.objects.exists()
+    assert post(as_user(world["owner"]), "/api/product/v1/errors", body).status_code == 401
+
+
+# ---- fixed, ignored ------------------------------------------------------------------
+
+
+def _decide(row, status, **kw):
+    return problems.decide(ProductProblem.objects.get(pk=row.pk), status, **kw)
+
+
+def test_fixed_in_code_only_counts_until_a_new_release_runs(world):
+    report(world, problem(), release="r1")
+    row = ProductProblem.objects.get()
+    auto_debug.resolve(row.investigation, note="Fixed", by=world["login"], pr="https://example.org/pr/1")
+    later = timezone.now() + dt.timedelta(minutes=5)
+    report(world, problem(at=later), release="r1", now=later)
+    row.refresh_from_db()
+    assert (row.status, row.count, row.fixed_after_release) == ("fixed", 2, "r1")
+    report(world, problem(at=later), release="r2", now=later)
+    row.refresh_from_db()
+    assert (row.status, row.why) == ("open", "returned")
+
+
+def test_an_error_from_before_the_fix_reported_after_it_is_not_a_return(world):
+    before = timezone.now()
+    report(world, problem())
+    row = ProductProblem.objects.get()
+    _decide(row, "fixed")
+    report(world, problem(at=before))
+    row.refresh_from_db()
+    assert row.status == "fixed"
+    with pytest.raises(ValueError):
+        ErrorFeed.objects.update(release="")
+        ProductProblem.objects.update(last_release="")
+        _decide(row, "fixed", next_release=True)
+
+
+def test_ignored_stays_quiet_until_it_is_far_more_than_usual(world):
+    start = timezone.now()
+    report(world, problem(count=20))
+    row = ProductProblem.objects.get()
+    _decide(row, "ignored", by=world["owner"])
+    row.refresh_from_db()
+    assert row.investigation.status == Inv.RESOLVED and Alert.objects.get().status == Alert.RESOLVED
+    report(world, problem(count=5000))                          # the day it was ignored on is not judged
+    row.refresh_from_db()
+    assert row.status == "ignored"
+    ProductProblem.objects.update(days={(start + dt.timedelta(days=i)).date().isoformat(): 20 for i in range(3)})
+    on = start + dt.timedelta(days=3)
+    report(world, problem(count=90, at=on), now=on)
+    row.refresh_from_db()
+    assert row.status == "ignored"
+    report(world, problem(count=300, at=on), now=on)
+    row.refresh_from_db()
+    assert (row.status, row.why) == ("open", "jumped")
+
+
+# ---- who works on it -------------------------------------------------------------------
+
+
+def _pass(minutes):
+    """Time passes for the turns canopy started."""
+    for t in Turn.objects.all():
+        Turn.objects.filter(pk=t.pk).update(created_at=t.created_at - dt.timedelta(minutes=minutes),
+                                            finished_at=t.finished_at and t.finished_at - dt.timedelta(minutes=minutes))
+
+
+def test_one_bad_release_is_a_few_turns_and_nothing_is_lost(world):
+    report(world, *[problem(function=f"f{i}") for i in "abcde"])
+    assert turns().count() == 1                                 # all five in one
+    for i in "fghijk":
+        report(world, problem(function=f"f{i}"))                # and what follows waits
+    assert turns().count() == 1
+    assert Inv.objects.filter(status=Inv.HELD).count() == 6
+    for _ in range(4):
+        _pass(31)
+        report(world, problem(function=f"x{uuid.uuid4().hex[:3]}".replace("1", "a")))
+    assert turns().count() == problem_work.MAX_PER_RELEASE
+    assert "fk" in turns()[1].prompt                            # the held ones rode along
+    held = Inv.objects.filter(status=Inv.HELD).count()
+    assert held and Alert.objects.filter(status=Alert.OPEN).count() == ProductProblem.objects.count()
+    report(world, problem(function="new_one"), release="r2")
+    _pass(31)
+    problem_work.drain()
+    assert turns().count() == problem_work.MAX_PER_RELEASE + 1
+    _pass(31)
+    report(world, problem(function="newer"), release="r3")
+    assert turns().count() == problem_work.MAX_PER_DAY
+    assert mail.outbox == []
+
+
+def test_what_its_agent_could_not_hold_goes_to_a_person_once(world, django_capture_on_commit_callbacks):
+    report(world, problem())
+    row = ProductProblem.objects.get()
+    for _ in range(2):
+        auto_debug.resolve(Inv.objects.get(), note="Tried", by=world["login"])
+        _pass(40)
+        later = timezone.now() + dt.timedelta(seconds=1)
+        with django_capture_on_commit_callbacks(execute=True):
+            report(world, problem(at=later), now=later)
+    inv = Inv.objects.get()
+    assert turns().count() == 2 and (inv.status, inv.handler) == (Inv.ESCALATED, world["owner"])
+    assert len(mail.outbox) == 1 and "Tried" in mail.outbox[0].body
+    with django_capture_on_commit_callbacks(execute=True):
+        report(world, problem())
+    assert len(mail.outbox) == 1
+    c = as_user(world["owner"])
+    row_out = c.get("/api/products/shop/problems").json()["problems"][0]
+    assert (row_out["held_by"], row_out["with_person"]) == ("owner@x.org", True)
+    assert problem_work.ProductProblem.objects.get(pk=row.pk).returns == 2
+
+
+def test_a_turn_that_failed_or_said_nothing_is_not_the_end(world):
+    report(world, problem())
+    turn = turns().get()
+    turn.status, turn.result_note = Turn.FAILED, "boom"
+    turn.save()
+    auto_debug.on_turn_failed(turn)
+    assert Inv.objects.get().status == Inv.DEBUGGER_FAILED      # and no investigation of the investigator
+    _pass(31)
+    problem_work.drain()
+    assert turns().count() == 2 and Inv.objects.get().status == Inv.OPEN
+    Turn.objects.filter(pk=turns().last().pk).update(status=Turn.DONE,
+                                                     finished_at=timezone.now() - dt.timedelta(hours=25))
+    problem_work.drain()
+    inv = Inv.objects.get()
+    assert (inv.status, inv.handler) == (Inv.ESCALATED, world["owner"]) and "Keeper" in inv.ask
+
+
+def test_with_no_agent_it_waits_where_its_managers_see_it_until_one_is_chosen(world):
+    Product.objects.update(responder=None)
+    outside = Workspace.objects.create(slug="else", display_name="Else", created_by=world["owner"])
+    Agent.objects.create(slug="ada", name="Ada", workspace=outside, owner=world["owner"])
+    world["shop"].refresh_from_db()
+    report(world, problem())                                    # the default agent is another organisation's
+    alert = Alert.objects.get()
+    assert not turns().exists() and alert.handler_agent is None and mail.outbox == []
+    assert alerts.visible_actions(alert, world["owner"]) and not alerts.visible_actions(alert, world["viewer"])
+    c = as_user(world["owner"])
+    assert c.get("/api/products/shop/problems").json()["responder"] is None
+    assert c.patch("/api/products/shop", {"responder": "ada"}, content_type="application/json").status_code == 422
+    assert c.patch("/api/products/shop", {"responder": "keeper"}, content_type="application/json").status_code == 200
+    problem_work.drain()
+    assert turns().get().agent == world["keeper"]
+
+
+def test_a_products_investigation_never_rides_in_a_failed_turns(world, settings):
+    ada = Agent.objects.create(slug="ada", name="Ada", workspace=world["acme"], owner=world["owner"])
+    report(world, problem())
+    Inv.objects.update(status=Inv.HELD)
+    failed = Turn.objects.create(agent=ada, origin="api", idempotency_key="x", status=Turn.FAILED, result_note="broke")
+    auto_debug.on_turn_failed(failed)
+    debug = Turn.objects.get(initiator_via=auto_debug.VIA)
+    assert debug.origin_ref["carries"] == [] and auto_debug.debug_turns().count() == 1
+
+
+def test_the_reconciling_tick_agrees_with_what_was_raised(world):
+    report(world, problem())
+    before = Alert.objects.get()
+    alerts.tick(now=timezone.now() + dt.timedelta(minutes=1))
+    after = Alert.objects.get(kind="turn_failure")
+    assert (after.status, after.fingerprint, after.title) == (Alert.OPEN, before.fingerprint, before.title)
+
+
+def test_work_that_cannot_start_loses_no_count(world, monkeypatch):
+    monkeypatch.setattr(problem_work, "enqueue_turn", lambda **kw: 1 / 0)
+    assert report(world, problem()).stored == 1
+    assert ProductProblem.objects.get().count == 1 and Alert.objects.get().status == Alert.OPEN
+    monkeypatch.undo()
+    problem_work.drain()
+    assert turns().count() == 1
+    monkeypatch.setattr(problem_work, "_open", lambda *a: 1 / 0)
+    report(world, problem(function="b"))
+    monkeypatch.undo()
+    problem_work.drain()
+    assert Inv.objects.count() == 2                             # it was given to someone after all
+
+
+# ---- silence -----------------------------------------------------------------------------
+
+
+def test_a_product_that_stops_reporting_is_a_problem_until_it_reports(world, monkeypatch):
+    monkeypatch.setattr(problems, "_started", -10**9)
+    assert problems.state_of(None) == "never"
+    report(world)
+    feed = ErrorFeed.objects.get()
+    assert problems.state_of(feed) == "reporting" and problems.note_silence() == 0
+    ErrorFeed.objects.update(last_report_at=timezone.now() - dt.timedelta(minutes=31))
+    assert problems.note_silence() == 1 and problems.note_silence() == 0
+    c = as_user(world["viewer"])
+    got = c.get("/api/products/shop/problems").json()
+    assert got["state"] == "stopped" and got["problems"][0]["kind"] == "silence"
+    assert "stopped reporting" in Alert.objects.get().title and turns().count() == 1
+    report(world)
+    assert Alert.objects.get().status == Alert.RESOLVED
+    got = c.get("/api/products/shop/problems").json()
+    assert got["state"] == "reporting" and got["open"] == 0
+
+
+def test_canopy_just_started_calls_nobody_silent(world, monkeypatch):
+    report(world)
+    ErrorFeed.objects.update(last_report_at=timezone.now() - dt.timedelta(hours=3))
+    monkeypatch.setattr(problems, "_started", problems.time.monotonic())
+    assert problems.note_silence() == 0
+
+
+def test_a_test_error_proves_the_line_and_is_neither_a_problem_nor_a_heartbeat(world, product_process):
+    assert product_process.send_test_error()["test"] is True
+    feed = ErrorFeed.objects.get()
+    assert feed.last_test_at and feed.last_report_at is None and problems.state_of(feed) == "never"
+    assert not ProductProblem.objects.exists()
+
+
+# ---- the page's routes ---------------------------------------------------------------------
+
+
+def test_members_read_and_managers_decide(world):
+    report(world, problem())
+    row = ProductProblem.objects.get()
+    path = f"/api/products/shop/problems/{row.pk}/decide"
+    viewer, owner = as_user(world["viewer"]), as_user(world["owner"])
+    got = viewer.get("/api/products/shop/problems").json()
+    assert (got["open"], got["may_manage"], got["problems"][0]["held_by"]) == (1, False, "Keeper")
+    assert post(viewer, path, {"status": "fixed"}).status_code == 403
+    r = post(owner, path, {"status": "fixed", "next_release": True, "note": "Deploying"})
+    assert r.status_code == 200, r.content
+    assert (r.json()["waits_for_release"], r.json()["held_by"], r.json()["decided_by"]) == (True, "", "owner@x.org")
+    assert viewer.get("/api/products/shop/problems?status=fixed").json()["problems"][0]["decided_note"] == "Deploying"
+    assert post(owner, path, {"status": "open"}).json()["status"] == "open"
+    assert Inv.objects.get().status in (Inv.HELD, Inv.OPEN)
+    stranger = as_user(User.objects.create(username="s", email="s@y.org"))
+    assert stranger.get("/api/products/shop/problems").status_code == 404
+    assert post(owner, "/api/products/shop/problems/999/decide", {"status": "open"}).status_code == 404
+
+
+def test_the_investigation_reads_as_a_products_and_only_its_agent_ends_it(world):
+    report(world, problem())
+    inv = Inv.objects.get()
+    got = as_user(world["owner"]).get(f"/api/harness/failure-investigations/{inv.pk}/view").json()
+    assert (got["kind"], got["handled_by"], got["sessions"]) == ("product", "Keeper", [])
+    assert [a["href"] for a in got["alert"]["actions"] if a["id"] == "product"] == ["/w/acme/products/shop"]
+    assert as_user(world["viewer"]).get(f"/api/harness/failure-investigations/{inv.pk}").status_code == 404
+    assert as_user(world["login"]).get(f"/api/harness/failure-investigations/{inv.pk}").status_code == 200
+
+
+# ---- canopy itself ---------------------------------------------------------------------------
+
+
+def test_canopy_reports_its_own_errors_the_same_way(world, settings, monkeypatch):
+    monkeypatch.setattr(own_errors, "close_old_connections", lambda: None)
+    monkeypatch.setattr(sdk.Reporter, "start", lambda self: None)
+    assert own_errors.install() is False                        # off unless the settings say so
+    settings.CANOPY_REPORT_ERRORS, settings.CANOPY_RELEASE = True, "abc123"
+    Product.objects.filter(slug="canopy").delete()
+    canopy = Product.objects.create(slug="canopy", name="Canopy", workspace=world["acme"], responder=world["keeper"])
+    assert own_errors.install()
+    try:
+        _run_job(3)
+        assert sdk._installed.send()
+    finally:
+        sdk.uninstall()
+    row = ProductProblem.objects.get(product=canopy)
+    assert (row.count, row.file, row.last_release) == (3, "apps/products/tests/test_problems.py", "abc123")

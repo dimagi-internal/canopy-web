@@ -71,3 +71,30 @@ export async function recordPageViews(views: PageView[]): Promise<void> {
   if (views.length === 0) return
   await apiV2.POST('/api/me/page-views', { body: { views } })
 }
+
+export type ProductProblemsOut = components['schemas']['ProductProblemsOut']
+export type ProductProblemOut = components['schemas']['ProductProblemOut']
+export type ProblemStatus = ProductProblemOut['status']
+
+/** The kinds of error a product reports, one row each, and whether canopy hears from it at all. */
+export async function getProductProblems(product: string, status: ProblemStatus): Promise<ProductProblemsOut> {
+  const res = await apiV2.GET('/api/products/{slug}/problems', {
+    params: { path: { slug: product }, query: { status } },
+  })
+  ensureOk(res, 'Failed to load the problems')
+  return res.data as unknown as ProductProblemsOut
+}
+
+/** Mark a problem fixed (there and then, or once the product runs a new release), ignored, or open again. */
+export async function decideProblem(product: string, id: number, status: ProblemStatus, nextRelease = false): Promise<void> {
+  const res = await apiV2.POST('/api/products/{slug}/problems/{problem_id}/decide', {
+    params: { path: { slug: product, problem_id: id } }, body: { status, next_release: nextRelease, note: '' },
+  })
+  ensureOk(res, 'Failed to change the problem')
+}
+
+/** The agent canopy gives the product's problems to; '' is canopy's default. */
+export async function setProductAgent(product: string, responder: string): Promise<void> {
+  const res = await apiV2.PATCH('/api/products/{slug}', { params: { path: { slug: product } }, body: { responder } })
+  ensureOk(res, 'Failed to change the responsible agent')
+}

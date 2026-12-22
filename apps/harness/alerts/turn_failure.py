@@ -122,6 +122,9 @@ def _what_failed(inv) -> str:
 
 
 def title_for(inv) -> str:
+    if inv.is_product:   # canopy's own line about it: the product, the class and where (`problem_work.summary`)
+        said = _first_sentence((inv.sample_note or "").split("\n", 1)[0])
+        return f"Needs you — {said}" if inv.status in PERSON_STATUSES else said
     runners = ", ".join(inv.runners or []) or "the fleet"
     agents = ", ".join(inv.agents or [])
     where = f"for {agents} on {runners}" if agents else f"on {runners}"
@@ -140,6 +143,13 @@ def title_for(inv) -> str:
 def page_path(inv, workspace: str) -> str:
     """The investigation's own page, in the alert's workspace — where the alert opens."""
     return f"/w/{workspace}/investigations/{inv.pk}"
+
+
+def product_path(inv) -> str:
+    """The page of the product whose problem this is, where Fixed and Ignore are."""
+    from apps.products import problem_work  # noqa: PLC0415 — it reaches auto_debug, which imports this module
+
+    return problem_work.page_path(inv)
 
 
 def failed_turns_path(inv) -> str:
@@ -184,8 +194,8 @@ def _handler(inv) -> tuple[int | None, int | None]:
     (the owner is gone) is unassigned: everyone who can close it sees it."""
     if inv.status in PERSON_STATUSES:
         return None, inv.handler_id
-    debugger = auto_debug.debugger_agent()
-    return (debugger.pk if debugger is not None else None), None
+    agent = auto_debug.investigator(inv)
+    return (agent.pk if agent is not None else None), None
 
 
 def raise_for(inv) -> Raise:
@@ -232,8 +242,9 @@ def actions(alert, user) -> list[Action]:
     theirs = alert.handler_user_id is not None and alert.handler_user_id == user.pk
     if inv is None or not (theirs or auto_debug.can_handle(user, alert.workspace_id)):
         return []
-    return [Action("open", "Open the investigation", False, href=page_path(inv, alert.workspace_id)),
-            Action("turns", "See failed turns", False, href=failed_turns_path(inv)),
+    where = (Action("product", "See the product's problems", False, href=product_path(inv)) if inv.is_product
+             else Action("turns", "See failed turns", False, href=failed_turns_path(inv)))
+    return [Action("open", "Open the investigation", False, href=page_path(inv, alert.workspace_id)), where,
             Action("mark_resolved", "Mark resolved", True),
             DISMISS]
 

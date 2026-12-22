@@ -109,6 +109,7 @@ Either speaks for one `Product`, which belongs to one workspace, so what it may 
 |---|---|---|
 | in | `POST /api/product/v1/area-usage` | one week of its area numbers, checked as `post_area_usage` checks them |
 | in | `POST /api/product/v1/manifest` | its `.canopy/product-areas.yaml`, imported as proposals (`via=product:*`) |
+| in | `POST /api/product/v1/errors` | the kinds of error it had since its last report, or none ([product-problems.md](product-problems.md)) |
 | out | `GET /api/product/v1/areas` | its areas as canopy holds them, and whether a change waits on its owners |
 | out | `GET /api/product/v1/area-usage` | its numbers as canopy holds them |
 

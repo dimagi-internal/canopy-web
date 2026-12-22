@@ -108,6 +108,9 @@ logger = logging.getLogger(__name__)
 KEY_PREFIX = "auto-debug:"
 #: The `initiator_via` of the system initiator every debug turn carries.
 VIA = "auto-debug"
+#: The same for a turn that looks at a product's problems (`apps/products/problem_work.py`): an
+#: investigator's turn too, so its failure starts no other, but it spends that module's cap, not this one's.
+PRODUCT_VIA = "product-problem"
 #: How many recent failed turn ids an investigation keeps as evidence.
 RECENT_TURNS = 20
 #: Agents / runners remembered per investigation.
@@ -490,7 +493,7 @@ def debug_turns():
 def is_debug_turn(turn: Turn) -> bool:
     from . import initiator as who
 
-    return turn.initiator_kind == who.SYSTEM and turn.initiator_via == VIA
+    return turn.initiator_kind == who.SYSTEM and turn.initiator_via in (VIA, PRODUCT_VIA)
 
 
 def debug_turns_since(cutoff: dt.datetime) -> int:
@@ -537,7 +540,8 @@ def _trigger(inv: FailureInvestigation, turn: Turn, debugger, now, *, alert=None
         r for r in FailureInvestigation.objects.filter(
             workspace_id=inv.workspace_id,
             status__in=[FailureInvestigation.HELD, FailureInvestigation.DEBUGGER_FAILED],
-        ).exclude(pk=inv.pk).select_related("debug_turn").order_by("first_seen")[:20]
+        ).exclude(pk=inv.pk).exclude(normalized_note__startswith=FailureInvestigation.PRODUCT_PREFIX)
+        .select_related("debug_turn").order_by("first_seen")[:20]
         if not _recently_debugged(r, now)
     ]
     inv.triggers += 1
@@ -1027,6 +1031,26 @@ def _is_debugger(user) -> bool:
     return debugger is not None and debugger.is_own_login(user)
 
 
+def investigator(inv: FailureInvestigation):
+    """The agent that has `inv` while no person does: a product's responsible agent, else the fleet's debugger."""
+    return inv.agent if inv.is_product else debugger_agent()
+
+
+def is_investigator(inv: FailureInvestigation, user) -> bool:
+    agent = investigator(inv)
+    return agent is not None and agent.is_own_login(user)
+
+
+def default_person(inv: FailureInvestigation):
+    """Who it goes to when it needs a person and none is named: its agent's owner. A product's problem goes to
+    someone who can see it, so to the owner of the product's workspace when the agent's owner cannot."""
+    agent = investigator(inv)
+    owner = agent.owner if agent is not None else None
+    if inv.is_product and (owner is None or not can_handle(owner, inv.workspace_id)):
+        return inv.workspace.created_by or owner
+    return owner
+
+
 def resolve(inv: FailureInvestigation, *, note: str, by=None, fix_commit: str = "",
             fix_committed_at=None, pr: str = "", merged: bool | None = None,
             close_alert: bool = True) -> FailureInvestigation:
@@ -1040,7 +1064,7 @@ def resolve(inv: FailureInvestigation, *, note: str, by=None, fix_commit: str = 
     itself rather than leaving the person a click. Handing off is `hand_off`,
     never a resolve. So a repeat still says what was needed, the debugger's note on such a
     row carries the hand-off's ask (`It needed: …`), which `_came_back_ask` repeats."""
-    if inv.status == FailureInvestigation.ESCALATED and _is_debugger(by):
+    if inv.status == FailureInvestigation.ESCALATED and is_investigator(inv, by):
         ask = _SPACE.sub(" ", inv.ask or "").strip()
         if ask and "It needed:" not in note:
             note = f"{note.rstrip()} It needed: {ask}"
@@ -1063,6 +1087,10 @@ def resolve(inv: FailureInvestigation, *, note: str, by=None, fix_commit: str = 
         deploy = "no runner fix named"
     sync_alert(inv, by=by, payload=_resolution_payload(inv, deploy=deploy, merged=merged),
                close=close_alert)
+    if inv.is_product:
+        from apps.products import problem_work  # noqa: PLC0415 — it starts its turns through this module
+
+        problem_work.resolved(inv, by=by)
     return inv
 
 
@@ -1085,10 +1113,7 @@ def hand_off(inv: FailureInvestigation, *, ask: str, to=None, by=None) -> Failur
     on a resolved row — there is nothing open to hand over."""
     if inv.status == FailureInvestigation.RESOLVED:
         raise ValueError(f"investigation {inv.pk} is resolved; nothing to hand off")
-    person = to
-    if person is None:
-        debugger = debugger_agent()
-        person = debugger.owner if debugger is not None else None
+    person = to or default_person(inv)
     if person is None:
         raise ValueError("there is no one to hand it to: name `to`")
     _with_person(inv, person, ask)
