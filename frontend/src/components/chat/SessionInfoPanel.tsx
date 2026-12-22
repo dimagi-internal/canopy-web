@@ -14,7 +14,7 @@ import { triggerLabel } from "@/lib/vocabulary";
 import { StatusChip } from "@/components/StatusChip";
 import { CopyButton } from "canopy-ui/ui";
 import { cliLabel } from "@/lib/clis";
-import { slackLabel } from "@/lib/slackLinks";
+import { slackLabel, slackLinkTarget } from "@/lib/slackLinks";
 import { Row, Section } from "./SessionInfoRows";
 import { fleetMachineLabel, fleetMachinePath } from "./runnerEligibility";
 import { SessionContextSection, TurnContextNowSection, TurnRanAsView, type Loaded } from "./TurnContextSections";
@@ -262,7 +262,10 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
               <p className="text-muted-foreground">No runner has backed this session yet.</p>
             )}
             <Row label="GitHub identity" value={githubIdentityText(info.github_identity)} />
-            {s.slack && <Row label="Slack" value={slackLabel(s.slack)} href={s.slack.app_url || s.slack.url || undefined} />}
+            {s.slack && (
+              <Row label="Slack" value={slackLabel(s.slack)} href={s.slack.app_url || s.slack.url || undefined}
+                target={slackLinkTarget()} />
+            )}
           </Section>
 
           {Object.keys(activity).length > 0 && (

@@ -1,3 +1,5 @@
+import { slackLinkTarget } from '@/lib/slackLinks'
+
 /**
  * "Who can see this" — one line, from the session's `audience`
  * (apps/canopy_sessions/audience.py, the same pieces as the session ACL).
@@ -26,7 +28,7 @@ export function SessionAudienceLine({ audience, href, className = '' }: {
     >
       <span className="font-medium">Who can see this:</span>{' '}
       {href ? (
-        <a href={href} className="hover:text-foreground hover:underline" data-testid="session-audience-link"
+        <a href={href} target={slackLinkTarget()} rel="noreferrer" className="hover:text-foreground hover:underline" data-testid="session-audience-link"
           title="Open in Slack">{audience.label}</a>
       ) : audience.label}
       {extras.length > 0 && <span> · {extras.join(' · ')}</span>}

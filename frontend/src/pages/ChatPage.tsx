@@ -30,6 +30,7 @@ import {
   type JoinRequest,
 } from '@/api/chat'
 import { ChatSessionMenu } from '@/components/chat/ChatSessionMenu'
+import { OpenInSlackButton } from '@/components/chat/OpenInSlackButton'
 import { SlackThreadChip } from '@/components/chat/SlackThreadChip'
 import { MessageContextMenu } from '@/components/chat/MessageContextMenu'
 import { useSessionMemory } from '@/components/chat/SessionMemoryToggles'
@@ -673,7 +674,12 @@ function ChatPageInner({
           messageActions={fork.messageActions}
           toolRows={toolRows}
           emptyState={emptyState}
-          composerActions={<CanopyAIButton />}
+          composerActions={(
+            <>
+              {meta?.slack && <OpenInSlackButton thread={meta.slack} />}
+              <CanopyAIButton />
+            </>
+          )}
           historySlot={historySlot}
           // Refuse the send outright rather than queueing it at a box that
           // cannot answer — the banner above holds the ways out.
