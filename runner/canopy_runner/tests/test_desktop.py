@@ -136,6 +136,16 @@ def test_events_from_transcript_records():
     assert desktop.events_from_record(u)[0]["payload"]["content"] == "ok"
 
 
+def test_narration_is_an_assistant_event_and_reasoning_is_not():
+    # Signatures: protobuf 2 > 1 > 8 = the block's kind (canopy_transcript.narration).
+    narration, reasoning = "Eg0KC0IJbmFycmF0aW9u", "EgwKCkIIdGhpbmtpbmc="
+    rec = {"type": "assistant", "message": {"content": [
+        {"type": "thinking", "thinking": "private", "signature": reasoning},
+        {"type": "thinking", "thinking": "Checking the log.", "signature": narration}]}}
+    assert desktop.events_from_record(rec) == [
+        {"kind": "assistant", "payload": {"text": "Checking the log."}}]
+
+
 def test_batches_respect_the_byte_cap():
     assert desktop.batches(["a" * 6, "b" * 6, "c" * 6], limit=13) == [["a" * 6, "b" * 6], ["c" * 6]]
 

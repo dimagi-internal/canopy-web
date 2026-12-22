@@ -63,3 +63,14 @@ def test_skips_invalid_json_lines(tmp_path):
     assert parsed.cli_session_id == "x"
     assert [t.role for t in parsed.turns] == ["assistant"]
     assert parsed.line_count == 3
+
+
+def test_narration_between_tool_calls_is_an_assistant_turn(tmp_path):
+    """Newer models send that prose as a `thinking` block signed "narration"."""
+    rows = [{"type": "assistant", "message": {"id": "m1", "content": [
+        {"type": "thinking", "thinking": "private", "signature": "EgwKCkIIdGhpbmtpbmc="},
+        {"type": "thinking", "thinking": "Checking the log.", "signature": "Eg0KC0IJbmFycmF0aW9u"},
+        {"type": "tool_use", "name": "Bash", "input": {}}]}}]
+    session = parse_session_file(_write_jsonl(tmp_path, rows))
+    assert [(t.role, t.content.get("text")) for t in session.turns][:1] == [("assistant", "Checking the log.")]
+    assert all("private" not in t.plaintext for t in session.turns)

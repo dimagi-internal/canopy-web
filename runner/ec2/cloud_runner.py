@@ -8204,8 +8204,8 @@ def _stream_claude(proc, turn_id: str, emit, stderr_path: pathlib.Path, stderr_f
             fault_reset = fault_reset or evt_reset
             if etype == "assistant":
                 for block in (evt.get("message", {}).get("content") or []):
-                    if block.get("type") == "text" and block.get("text"):
-                        event = {"kind": "assistant", "payload": {"text": block["text"]}}
+                    if said := _spoken_text(block):
+                        event = {"kind": "assistant", "payload": {"text": said}}
                         if evt_fault:
                             event[CREDENTIAL_ERROR_KEY] = evt.get("error")
                         batch.append(event)
@@ -14938,6 +14938,16 @@ def _transcript_core():
     """
     return _lazy_import("canopy_transcript", _import_transcript,
                         "durable transcript rows disabled")
+
+
+def _spoken_text(block: dict) -> str:
+    """What an assistant block says to the reader: text, or the narration newer models
+    send as a `thinking` block (canopy_transcript.narration). Text blocks only when that
+    package is missing or older than this file."""
+    spoken = getattr(_transcript_core(), "spoken_text", None)
+    if spoken is not None:
+        return spoken(block)
+    return (block.get("text") or "") if block.get("type") == "text" else ""
 
 
 def _import_transcript():
