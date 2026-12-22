@@ -4,12 +4,13 @@ import {
   deleteSealedKey, getAgentMachines, listSealedKeyHolders, listSealedRoles, putSealedKey,
   type AwsSealedHolder, type AwsSealedRole,
 } from '@/api/awsSealed'
-import type { ZkRecipientsOut } from '@/api/vault'
-import { holderTarget, machinesToSealTo, SealedSessionError, vouchForMachineKeys, type MachineKey } from '@/aws/sealedSession'
+import { getKeyset, type ZkRecipientsOut } from '@/api/vault'
+import { holderTarget, machinesToSealTo, SealedSessionError, selfOf, vouchForMachineKeys, type MachineKey } from '@/aws/sealedSession'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { ConfirmMachineKeysPrompt } from '@/components/vault/ConfirmMachineKeysPrompt'
 import { TrustPeoplePrompt } from '@/components/vault/TrustPeoplePrompt'
 import { savePins, trustPerson, type Endorser } from '@/vault/trust'
+import type { Unlocked } from '@/vault/userKey'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
 import { sealTo, type WriteTarget } from '@/vault/writers'
 import { fingerprint, jkt, type Recipient } from '@/vault/zk'
@@ -56,10 +57,10 @@ export function AwsSealedKeysPage(): JSX.Element {
       // What the key is sealed under comes from the server, which checks it on write.
       const binding = agent ? current.standing_bindings?.[agent] : current.approvers_binding
       if (!binding) throw new Error(`canopy-web names no seal for ${role}${agent ? ` for ${agent}` : ''}.`)
-      const me = await vault.unlock()
-      const self = { userId: me.userId, publicJwk: me.publicJwk }
+      // Any question first, then the one touch.
+      const self = selfOf(await getKeyset())
       let to: WriteTarget[]
-      let vouch = async () => undefined as void
+      let vouch: ((me: Unlocked) => Promise<void>) | null = null
       if (agent) {
         const machines = await getAgentMachines(agent) as ZkRecipientsOut
         const decided = await machinesToSealTo(machines, self, accept, confirmed)
@@ -67,10 +68,10 @@ export function AwsSealedKeysPage(): JSX.Element {
         setKeys('keys' in decided ? decided.keys : null)
         if (!('to' in decided)) return
         to = decided.to
-        vouch = () => vouchForMachineKeys(machines, me, decided.vouch)
+        vouch = (me) => vouchForMachineKeys(machines, me, decided.vouch)
       } else {
         to = []
-        for (const h of holders.filter((x) => chosen.has(x.user_id) || x.user_id === me.userId)) {
+        for (const h of holders.filter((x) => chosen.has(x.user_id) || x.user_id === self.userId)) {
           const v = await trustPerson(h, { self })
           if (v.status === 'changed' || v.status === 'bad') throw new Error(`${h.email}'s vault key is not the one this browser trusts.`)
           if (v.status === 'new' && !checked.has(h.user_id)) throw new Error(`Check ${h.email}'s fingerprint with them, then tick it.`)
@@ -80,10 +81,11 @@ export function AwsSealedKeysPage(): JSX.Element {
       }
       setPeople(null)
       setKeys(null)
+      const me = await vault.unlock()
       const plaintext = JSON.stringify({ AccessKeyId: akid.trim(), SecretAccessKey: secret.trim() })
       const valueZk = await sealTo(plaintext, binding, current.key_name ?? 'AWS_ACCESS_KEY', 0, to)
       await putSealedKey(role, { access_key_id: akid.trim(), value_zk: valueZk, agent })
-      await vouch()
+      await vouch?.(me)
       setSecret('')
       setSaved(`${role}${agent ? ` for ${agent}` : ''}: sealed to ${to.length} ${agent ? 'machine' : 'person'}${to.length === 1 ? '' : agent ? 's' : 's'}.`)
       await load()
@@ -173,7 +175,7 @@ export function AwsSealedKeysPage(): JSX.Element {
         )}
         {keys && (
           <div className="mt-3">
-            <ConfirmMachineKeysPrompt keys={keys} whose={`${agent}'s`} busy={busy}
+            <ConfirmMachineKeysPrompt keys={keys} agent={agent} busy={busy}
                                       onConfirm={(kids) => void seal(new Set(), new Set(kids))} />
           </div>
         )}

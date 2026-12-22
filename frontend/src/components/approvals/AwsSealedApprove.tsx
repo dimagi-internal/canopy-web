@@ -4,7 +4,7 @@ import type { ApprovalCard } from '@/api/approvals'
 import { getAwsGrant, getSealing, putSealedSession, type AwsRoleRequest } from '@/api/awsSealed'
 import { getKeyset } from '@/api/vault'
 import {
-  approveSealedGrant, machinesToSealTo, makeSealedSession, SealedSessionError, vouchForMachineKeys,
+  approveSealedGrant, machinesToSealTo, makeSealedSession, SealedSessionError, selfOf, vouchForMachineKeys,
   type MachineKey, type SealedSession,
 } from '@/aws/sealedSession'
 import type { ZkRecipientsOut } from '@/api/vault'
@@ -81,12 +81,13 @@ export function AwsSealedApprove({ card, step, comment, renew = false, onCard }:
 
   const makeNewKeys = async (trusted: Set<string>, kids: Set<string>) => {
     const sealing = await getSealing(step.agent, step.request)
-    const me = await vault.unlock()
     const machines = sealing.machines as unknown as ZkRecipientsOut
-    const decided = await machinesToSealTo(machines, { userId: me.userId, publicJwk: me.publicJwk }, trusted, kids)
+    // Any question first, then the one touch.
+    const decided = await machinesToSealTo(machines, selfOf(await getKeyset()), trusted, kids)
     setPeople('people' in decided ? decided.people : null)
     setKeys('keys' in decided ? decided.keys : null)
     if (!('to' in decided)) return
+    const me = await vault.unlock()
     const session = await makeSealedSession(sealing, me, decided.to)
     await putSealedSession(step.agent, step.request, { value_zk: session.valueZk, expires_at: session.expiresAt })
     await vouchForMachineKeys(machines, me, decided.vouch)
@@ -133,7 +134,7 @@ export function AwsSealedApprove({ card, step, comment, renew = false, onCard }:
         }} />
       )}
       {keys && (
-        <ConfirmMachineKeysPrompt keys={keys} whose={`${step.agent}'s`} busy={busy} onConfirm={(kids) => {
+        <ConfirmMachineKeysPrompt keys={keys} agent={step.agent} busy={busy} onConfirm={(kids) => {
           const next = new Set([...confirmed, ...kids])
           setConfirmed(next)
           void run(accept, next)

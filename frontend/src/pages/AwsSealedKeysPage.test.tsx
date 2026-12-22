@@ -16,7 +16,8 @@ vi.mock('@/api/awsSealed', () => ({
 }))
 const getAgentMachines = vi.fn()
 const addZkEndorsements = vi.fn()
-vi.mock('@/api/vault', async (real) => ({ ...(await real<object>()), addZkEndorsements: (...a: unknown[]) => addZkEndorsements(...a) }))
+const getKeyset = vi.fn()
+vi.mock('@/api/vault', async (real) => ({ ...(await real<object>()), getKeyset: () => getKeyset(), addZkEndorsements: (...a: unknown[]) => addZkEndorsements(...a) }))
 const unlock = vi.fn()
 vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: () => unlock(), element: null }) }))
 
@@ -36,6 +37,7 @@ describe('AwsSealedKeysPage', () => {
     const me = await generateKeyPair()
     roles.mockResolvedValue([ROLE])
     holders.mockResolvedValue([{ user_id: '7', email: 'jj@dimagi.com', public_jwk: me.publicJwk, jkt: await jkt(me.publicJwk) }])
+    getKeyset.mockResolvedValue({ user_id: '7', public_jwk: me.publicJwk })
     unlock.mockResolvedValue({ userId: '7', privateKey: me.privateKey, publicJwk: me.publicJwk, scalar: me.scalar })
     putSealedKey.mockResolvedValue({})
     render(<AwsSealedKeysPage />)
@@ -70,6 +72,7 @@ describe('AwsSealedKeysPage', () => {
       endorsements: [{ ...(await endorse(me.scalar, me.publicJwk, '5', 'device', target, box.publicJwk)), by: '7',
                        by_email: 'jj@dimagi.com', by_public_jwk: me.publicJwk }],
     })
+    getKeyset.mockResolvedValue({ user_id: '7', public_jwk: me.publicJwk })
     unlock.mockResolvedValue({ userId: '7', privateKey: me.privateKey, publicJwk: me.publicJwk, scalar: me.scalar })
     putSealedKey.mockResolvedValue({})
     addZkEndorsements.mockResolvedValue({ stored: 1 })
@@ -82,6 +85,7 @@ describe('AwsSealedKeysPage', () => {
     fireEvent.click(await screen.findByTestId('confirm-machine-keys-accept'))
     await waitFor(() => expect(addZkEndorsements).toHaveBeenCalled())
     expect((putSealedKey.mock.calls[0][1] as { value_zk: string }).value_zk.startsWith('zks3:')).toBe(true)
+    expect(unlock).toHaveBeenCalledTimes(1)   // asked before the touch, so one touch in all
     expect(addZkEndorsements.mock.calls[0]).toMatchObject(['ada', [{ kind: 'device', target: rsa.kid, v: 3 }]])
   })
 })
