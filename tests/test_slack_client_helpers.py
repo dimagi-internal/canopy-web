@@ -45,3 +45,9 @@ def test_page_reports_no_cursor_when_slack_has_no_more():
     body = {"messages": [], "has_more": False, "response_metadata": {"next_cursor": "x"}}
     with mock.patch.object(client, "call", return_value=body):
         assert client.page("t", "conversations.replies", {}, "c") == ([], "")
+
+
+def test_a_conversation_with_no_thread_has_no_indicator_and_that_is_no_error():
+    refused = client.SlackApiError("agents.sessions.setStatus", "thread_ts_required")
+    with mock.patch.object(client, "call", side_effect=refused):
+        assert client.set_session_status("t", channel="D1", status=client.ACTIVE) is False

@@ -11,6 +11,7 @@ import uuid
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
+from uvicorn.protocols.utils import ClientDisconnected
 
 from apps.harness import initiator as who
 from apps.harness import sensitivity
@@ -155,6 +156,11 @@ class SessionConsumer(AsyncJsonWebsocketConsumer):
     async def connect(self):
         try:
             await self._connect()
+        except ClientDisconnected:
+            # The browser left while the socket was opening (a closed tab, a reload): not a fault.
+            # The ASGI server expects it back, and handles it quietly.
+            log.info("session socket: the client left while it was opening")
+            raise
         except Exception:
             # Raised before accept(), this is a handshake 500, and the ASGI server's
             # own traceback names neither the conversation nor who opened it. Every
