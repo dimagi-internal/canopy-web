@@ -124,8 +124,6 @@ Either speaks for one `Product`, which belongs to one workspace, so what it may 
   scheduler, with `canopy_sdk.products` or plain HTTPS. canopy keeps when it last reported and how
   (`get_product_connection`), shown on its card. Each product keeps its own staff-only endpoint for people who read it
   directly; canopy never needs to call into a product to learn its numbers.
-* **Method and query.** A signed request from an SDK older than 0.44.0 lacks those two claims and still passes
-  (`verify_request(require_bound=False)`).
 * **Growing the contract.** New fields are optional and mean what they meant before when left out. A new metric, a new
   kind of report or a new thing a product may read back is added here once, for every product: closed vocabularies
   (`vocabulary.METRICS`), strict schemas, counts only.

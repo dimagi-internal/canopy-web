@@ -6,6 +6,7 @@ import { scopedPath } from '../../lib/scopedLinks'
 /** One dashboard: is everything set up right, how is it used, and who works with whom. */
 const VIEWS = [
   { to: 'health', label: 'Health' },
+  { to: 'machines', label: 'Machines' },
   { to: 'analytics', label: 'Analytics' },
   { to: 'network', label: 'Network' },
   { to: 'brain', label: 'Learning' },
@@ -19,12 +20,12 @@ export function HealthViews({ title }: { title: string }): JSX.Element {
         {title}
         <span className="text-muted-foreground"> · {workspace} and every workspace below it</span>
       </h1>
-      <nav aria-label="Dashboard views" className="inline-flex gap-0.5 rounded-lg border border-border bg-card p-0.5">
+      <nav aria-label="Dashboard views" className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-border bg-card p-0.5">
         {VIEWS.map((v) => (
           <NavLink
             key={v.to}
             to={scopedPath(workspace, `/${v.to}`)}
-            end
+            end={v.to !== 'machines'}
             className={({ isActive }) =>
               clsx(
                 'inline-flex min-h-9 items-center rounded-md px-3 text-[13px]',
