@@ -229,12 +229,6 @@ def rejects(link: SourceLink, user) -> bool:
         link.by_id == uid or uid in (link.rejected_by or []))
 
 
-def rejected_by_a_person(source: BrainSource, project: AgentProject) -> SourceLink | None:
-    return SourceLink.objects.filter(source=source, subject_type=SourceLink.PROJECT_SUBJECT,
-                                     subject=str(project.pk), how=SourceLink.DECLARED,
-                                     tier=SourceLink.REJECTED, by__isnull=False).first()
-
-
 def declare(source: BrainSource, project: AgentProject, *, tier: str, by=None, by_agent=None) -> SourceLink:
     """Layer 4. Exactly one of `by` (a person) and `by_agent`. Returns the row as it stands, which is
     the earlier one when it outranks this (a person's rejection, an earlier person's own call)."""

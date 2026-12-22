@@ -168,6 +168,8 @@ def faded(out: BrainOutput, days: int, now=None) -> bool:
 
 
 def _placed(out: BrainOutput, memo: dict) -> tuple[BrainTarget | None, dict[str, int]]:
+    """(the target `out` belongs to, its fade windows): its run's target, else its learner's in its workspace (a
+    workspace target), else None."""
     key = ("target", out.capability_id, out.workspace_id, getattr(out.run, "target_id", None) if out.run_id else None)
     if key not in memo:
         target = None
@@ -181,13 +183,8 @@ def _placed(out: BrainOutput, memo: dict) -> tuple[BrainTarget | None, dict[str,
     return memo[key]
 
 
-def target_of(out: BrainOutput, memo: dict | None = None) -> BrainTarget | None:
-    """The target `out` belongs to: its run's, else its learner's in its workspace (a workspace target), else None."""
-    return _placed(out, {} if memo is None else memo)[0]
-
-
 def fade_days_of(out: BrainOutput, memo: dict | None = None) -> int:
-    """The fade window of `out`: the window of its type (`budget.fade_days_for`) at its target (`target_of`)."""
+    """The fade window of `out`: the window of its type (`budget.fade_days_for`) at its target (`_placed`)."""
     target, windows = _placed(out, {} if memo is None else memo)
     return budget.fade_days_for(target, out.body, windows)
 

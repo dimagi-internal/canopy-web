@@ -16,7 +16,6 @@ The rules (`propose`), deterministic, in order:
 """
 from __future__ import annotations
 
-from django.db.models import Q
 from django.utils import timezone
 
 from apps.events import activity
@@ -121,8 +120,3 @@ def agreement(workspace_slugs=None) -> list[dict]:
                     "disagreement_upper": round(upper, 3),
                     "gate_open": n >= GATE_MIN_DECISIONS and upper <= GATE_DISAGREEMENT})
     return out
-
-
-def pending(workspace_slugs) -> Q:
-    """Open findings with a shadow proposal, as a filter: the ones a person deciding teaches the auto-decider most."""
-    return Q(workspace_id__in=list(workspace_slugs), status=findings.OPEN) & ~Q(shadow={})

@@ -248,18 +248,9 @@ def eligible_sources(capability, purpose: str, subject=None):
     return _sources(cap.purpose_class, slug=cap.slug, purpose=purpose, kinds=cap.source_kinds or [], subject=subject)
 
 
-def agreed_sources(cls: str):
-    """`everyone_agreed` for a whole listing, as ONE queryset: the sources everyone in agreed to a
-    shared class (no capability, so only a standing rule naming nothing but the class or workspace counts, as
-    `explain` judges a class)."""
-    if cls not in SHARED:
-        return BrainSource.objects.none()
-    return _sources(cls, slug="", purpose="", kinds=[k for k, _ in BrainSource.KIND_CHOICES])
-
-
 def _sources(cls: str, *, slug: str, purpose: str, kinds, subject=None):
-    """The listing `eligible_sources` and `agreed_sources` share: `explain`'s rules for class `cls`, with `slug` and
-    `purpose` the capability's (empty for a class), as SQL plus sets judged once in Python."""
+    """`eligible_sources` once the capability is known to run: `explain`'s rules for class `cls`, with `slug` and
+    `purpose` the capability's, as SQL plus sets judged once in Python."""
     none = BrainSource.objects.none()
     on = learning_reads.on_slugs()                                          # "Learning reads", as `explain` asks it
     if not on:

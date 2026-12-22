@@ -15,7 +15,8 @@ that), `blind` (served something and none of it arrived), `partial` (some of it 
 it reported a problem) or `ok`."""
 from __future__ import annotations
 
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Window
+from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from apps.common import redact
@@ -113,13 +114,12 @@ def investigate(run: BrainRun, turn) -> None:
 
 def of_targets(target_ids) -> dict[int, dict]:
     """Per target: its latest runs' health (newest first, `RECENT`) and how many of them were each verdict."""
-    runs = list(BrainRun.objects.filter(target_id__in=list(target_ids)).order_by("target_id", "-pk")
-                .only("pk", "target_id", "state", "problems", "created_at", "finished_at"))
+    ranked = BrainRun.objects.filter(target_id__in=list(target_ids)).annotate(
+        nth=Window(RowNumber(), partition_by="target_id", order_by="-pk"))
     latest: dict[int, list] = {}
-    for r in runs:
-        got = latest.setdefault(r.target_id, [])
-        if len(got) < RECENT:
-            got.append(r)
+    for r in (ranked.filter(nth__lte=RECENT).order_by("target_id", "-pk")
+              .only("pk", "target_id", "state", "problems", "created_at", "finished_at")):
+        latest.setdefault(r.target_id, []).append(r)
     counts = reads_of(r.pk for got in latest.values() for r in got)
     out = {}
     for tid, got in latest.items():

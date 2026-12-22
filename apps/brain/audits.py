@@ -61,10 +61,10 @@ def _finding_frame(target: BrainTarget, labeller, now) -> list[BrainOutput]:
 
 def _session_frame(target: BrainTarget, labeller, now) -> list:
     since = now - dt.timedelta(days=7)
-    reads = (BrainRunRead.objects.filter(run__target=target, received=True, read_at__gte=since,
-                                         source__session__isnull=False)
-             .select_related("source__session").order_by("source_id"))
-    readable = set(access.readable_sessions(labeller).values_list("pk", flat=True))
+    reads = list(BrainRunRead.objects.filter(run__target=target, received=True, read_at__gte=since,
+                                             source__session__isnull=False)
+                 .select_related("source__session").order_by("source_id"))
+    readable = access.readable_ids(labeller, {r.source.session_id for r in reads})
     seen, frame = set(), []
     for r in reads:
         s = r.source

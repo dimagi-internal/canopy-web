@@ -296,9 +296,11 @@ def _merges(output_ids=None) -> None:
     dups = BrainOutput.objects.filter(merged_into__isnull=False, kind__in=list(v.OUTPUT_TYPES))
     if output_ids is not None:
         dups = dups.filter(pk__in=sorted(set(output_ids)))
-    for dup in dups.select_related("merged_into"):
-        if dup.merged_into.kind in v.OUTPUT_TYPES:
-            STORE.merge(output_ref(dup.pk, dup.kind), output_ref(dup.merged_into_id, dup.merged_into.kind))
+    pairs = {(output_ref(pk, kind), output_ref(into, into_kind)) for pk, kind, into, into_kind in dups.values_list(
+        "pk", "kind", "merged_into_id", "merged_into__kind") if into_kind in v.OUTPUT_TYPES}
+    if pairs:
+        for alias, into in sorted(pairs - STORE.merges(set(v.OUTPUT_TYPES.values())), key=lambda p: p[0].key):
+            STORE.merge(alias, into)
 
 
 def sync(*, output_ids=None, project_ids=None, hcp_ids=None, store: GraphStore | None = None) -> dict:

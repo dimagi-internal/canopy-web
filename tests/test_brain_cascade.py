@@ -5,6 +5,7 @@ import pytest
 from django.utils import timezone
 
 from apps.brain import cascade, consent, sources
+from apps.brain.eligibility import eligible
 from apps.brain.models import (
     BrainOutput,
     BrainSource,
@@ -107,6 +108,10 @@ def test_the_content_deletion_signal_runs_it(w, django_capture_on_commit_callbac
     assert reload(o).state == "withdrawn"
 
 
+def _may_learn(w) -> bool:
+    return eligible(w["source"], w["mem"], w["mem"].purposes[0], subject=w["alice"]).ok
+
+
 def test_a_removal_is_a_tombstone_not_a_toggle(w):
     o = emit(w, "mem", "person", w["alice"].pk, [w["source"]])
     consent.exclude(w["alice"], w["source"])
@@ -114,13 +119,13 @@ def test_a_removal_is_a_tombstone_not_a_toggle(w):
     consent.include(w["alice"], w["source"])                          # letting it back in ...
     cascade.sweep()
     assert reload(o).state == "withdrawn" and o.body == {}             # ... never un-withdraws
-    assert cascade.emit_allowed(w["source"]) is True                   # new learning may use it again
+    assert _may_learn(w) is True                   # new learning may use it again
     consent.exclude(w["alice"], w["source"])
-    assert cascade.emit_allowed(w["source"]) is False                  # a replay cannot cite a removed source
+    assert _may_learn(w) is False                  # a replay cannot cite a removed source
     BrainSource.objects.filter(pk=w["source"].pk).update(state="withdrawn")
     consent.include(w["alice"], w["source"])
     w["source"].refresh_from_db()
-    assert cascade.emit_allowed(w["source"]) is False
+    assert _may_learn(w) is False
 
 
 def test_a_withdrawn_output_is_seen_by_no_one(w):

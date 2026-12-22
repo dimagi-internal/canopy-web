@@ -220,10 +220,10 @@ def list_project_sessions(request: HttpRequest, slug: str, handle: str, tiers: s
     wanted = [t for t in tiers.split(",") if t in ("core", "adjacent", "candidate")] or ["core", "adjacent"]
     links = (SourceLink.objects.filter(subject_type=SourceLink.PROJECT_SUBJECT, subject=str(project.pk),
                                        tier__in=wanted, source__session__isnull=False)
-             .select_related("source__session").order_by("-source__session__created_at"))
-    readable = access.readable_ids(request.user, [lnk.source.session_id for lnk in links[:2000]], brain=True)
+             .select_related("source__session").order_by("-source__session__created_at"))[:2000]
+    readable = access.readable_ids(request.user, [lnk.source.session_id for lnk in links], brain=True)
     out = []
-    for link in links[:2000]:
+    for link in links:
         s = link.source.session
         if s.pk in readable:
             out.append({"session_id": s.pk, "title": redact.redact_text(s.title or "")[0], "workspace": s.workspace_id,
