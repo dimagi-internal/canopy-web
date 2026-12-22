@@ -36,6 +36,8 @@ const WHY: Record<string, string> = {
 export function machineState(m: MachineOut): { text: string; tone: 'success' | 'warning' | 'destructive' | 'neutral' } {
   const states = m.runners.map((r) => r.status)
   if (states.every((s) => s === 'retired')) return { text: 'gone', tone: 'neutral' }
+  if (m.state === 'spare') return { text: 'spare, stopped', tone: 'neutral' }
+  if (m.state === 'starting') return { text: 'starting', tone: 'neutral' }
   if (!states.some((s) => s === 'online' || s === 'paused' || s === 'degraded')) return { text: 'not answering', tone: 'destructive' }
   if (m.not_claiming.length) return { text: `full: ${m.not_claiming.map((r) => WHY[r] ?? r).join(', ')}`, tone: 'warning' }
   if (states.includes('degraded')) return { text: 'degraded', tone: 'warning' }

@@ -20,7 +20,7 @@ const point = (min: number, extra = {}) => ({
   oom_kills: 0, turns: 2, turn_cap: 10, blocked_minutes: 0, ...extra,
 })
 const machine = (extra: Partial<MachineOut> = {}): MachineOut => ({
-  key: 'i-1', name: 'fleet · machine 07fce6', cpus: 4, not_claiming: [], turns: 2, oom_kills: 0, lowest_available_mb: 9000,
+  key: 'i-1', state: 'running', name: 'fleet · machine 07fce6', cpus: 4, not_claiming: [], turns: 2, oom_kills: 0, lowest_available_mb: 9000,
   recorded_minutes: 59, expected_minutes: 60, first_sample_at: iso(0), now: point(59), points: [point(0), point(1)],
   runners: [{ id: 'r1', name: 'box', workspace: 'dimagi', status: 'online', paused: false, last_heartbeat_at: iso(59), claim: 'claiming' }],
   ...extra,
@@ -44,6 +44,8 @@ describe('the words', () => {
     expect(state('online')).toBe('taking work')
     expect(state('online', { not_claiming: ['memory'] })).toBe('full: low on memory')
     expect(state('stale', { not_claiming: ['memory'] })).toBe('not answering')
+    expect(state('stale', { state: 'spare' })).toBe('spare, stopped')
+    expect(state('stale', { state: 'silent' })).toBe('not answering')
     expect(state('retired')).toBe('gone')
   })
   it('says how complete the record is, and never rounds a hole away', () => {
