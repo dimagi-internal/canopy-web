@@ -235,7 +235,7 @@ PLUGIN_SHARE = (".claude/plugins/cache", ".claude/plugins/data/*/node-deps", ".l
 #: turn has its farm mounted, and removing the files under a mount pulls them from the turn.
 FARMS_KEPT = 2
 #: Which way of making a farm made this one: a farm made another way is never reused or served.
-FARM_LAYOUT = "v:2"
+FARM_LAYOUT = "v:3"
 FARM_MIN_AGE_SECONDS = 24 * 3600
 #: Longer than any farm takes to make (its copies time out first).
 FARM_MAKING_SECONDS = 2 * 3600
@@ -487,6 +487,12 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
             if res.returncode != 0:
                 _log(f"runner {runner_id}: no plugin farm ({(res.stderr or '').strip()[:200]})")
                 return False
+            if not rel.startswith("f:"):
+                # What is shared here is for every turn, and an installer may leave its folder 0700
+                # (ACE's packages, made with mktemp: its servers died at start). A copied folder is
+                # the farm's own, unlike a file, so this leaves the runner's as it was.
+                run(["find", str(dest), "-type", "d", "!", "-perm", "-005", "-exec", "chmod", "go+rx", "{}", "+"],
+                    user=uid, group=gid, extra_groups=[], capture_output=True, text=True, timeout=300)
         rels = list(rels)
         _farm_manifests(tmp, home, rels, uid, gid, run, runner_id)
         (tmp / ".done").write_text("\n".join([*rels, FARM_LAYOUT]) + "\n")
@@ -1557,7 +1563,7 @@ def install(*, run=subprocess.run, unit_path: pathlib.Path | None = None) -> boo
 SELF_CHECK_SLUG = "turn-self-check"
 
 _PROBE = r'''
-import json, os, socket, subprocess, sys
+import glob, json, os, socket, subprocess, sys
 home, other, runner_home, decoy, transcripts = sys.argv[1:6]
 out = {"user": __import__("pwd").getpwuid(os.getuid()).pw_name, "home": os.environ.get("HOME"), "cwd": os.getcwd()}
 def can(fn):
@@ -1601,6 +1607,8 @@ out["commits"], out["commit_err"] = commit.returncode == 0, commit.stderr.strip(
 out["sees_other_homes"] = sorted(d for d in os.listdir("/home") if d != os.path.basename(runner_home))
 cache = os.path.join(home, ".claude", "plugins", "cache")
 out["plugins"] = os.path.isdir(cache) and bool(os.listdir(cache))
+deps = glob.glob(os.path.join(home, ".claude", "plugins", "data", "*", "node-deps", "*"))
+out["closed_deps"] = sorted(os.path.relpath(d, home) for d in deps if not can(lambda: os.listdir(d)))
 out["writes_plugins"] = can(lambda: write(os.path.join(cache, ".probe")))
 known = {}
 try:
@@ -1830,6 +1838,8 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         check(not got["sees_other_homes"], f"cannot see other homes {got['sees_other_homes'] or ''}".rstrip())
         if (home / ".claude" / "plugins" / "cache").is_dir():
             check(got["plugins"] and not got["writes_plugins"], "sees the runner's plugins, read-only")
+            closed = got["closed_deps"]
+            check(not closed, f"opens the packages plugins' servers run on {closed[:3] or ''}".rstrip())
             # Claude Code loads none of a marketplace's plugins when its folder is missing: a turn
             # with every file in place ran with only its own agent's plugin, and no canopy hooks.
             missing = got.get("marketplaces_missing") or []

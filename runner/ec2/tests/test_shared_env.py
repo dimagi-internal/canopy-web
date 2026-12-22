@@ -408,6 +408,7 @@ def _runner_home(tmp_path) -> pathlib.Path:
     deps = home / ".claude/plugins/data/ace-ace/node-deps/h/node_modules"
     deps.mkdir(parents=True)
     (deps / "x.js").write_text("1")
+    deps.parent.chmod(0o700)      # as its installer (mktemp) leaves it
     (plugin / "node_modules").symlink_to(deps)
     (home / ".claude/plugins/data/ace-ace/state.json").write_text("a plugin's own state")
     (home / ".claude/plugins/installed_plugins.json").write_text("{}")
@@ -436,7 +437,10 @@ def test_a_turn_user_sees_the_runners_plugins_through_a_farm_root_owns(tb, tmp_p
     # Hard links (no bytes copied), made as the runner, so it reads nothing the runner can't.
     src = pathlib.Path(binds[0][0]) / "ace/ace/1.0/plugin.json"
     assert src.stat().st_ino == (home / ".claude/plugins/cache/ace/ace/1.0/plugin.json").stat().st_ino
-    assert all(user == os.getuid() and argv[:2] == ["cp", "-al"] for argv, user in calls)
+    assert all(user == os.getuid() and (argv[:2] == ["cp", "-al"] or argv[0] == "find") for argv, user in calls)
+    # A folder its installer left 0700 is open to the turn, and the runner's own is as it was.
+    assert (pathlib.Path(binds[1][0]) / "h").stat().st_mode & 0o777 == 0o755
+    assert (home / ".claude/plugins/data/ace-ace/node-deps/h").stat().st_mode & 0o777 == 0o700
     # A plugin's own state is not shared, only its built deps.
     assert not any("state.json" in str(p) for p in share.rglob("*"))
     # Unchanged plugins: the same farm, no copying.
