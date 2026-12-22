@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 
+from .narration import spoken_text
+
 
 def user_text(content) -> str:
     """A user record's text - a bare string, or the text blocks of a content list."""
@@ -22,7 +24,8 @@ def user_text(content) -> str:
 
 
 def assistant_text(content) -> str:
-    """An assistant record's spoken output - TEXT blocks only.
+    """An assistant record's spoken output - text blocks and narration (`narration.py`),
+    never reasoning.
 
     Used by the live chat bridge, which ships prose alone; `rows_for_record` is
     the full-fidelity reader that also emits tool rows.
@@ -31,12 +34,7 @@ def assistant_text(content) -> str:
         return content.strip()
     if not isinstance(content, list):
         return ""
-    parts = [
-        b.get("text", "")
-        for b in content
-        if isinstance(b, dict) and b.get("type") == "text"
-    ]
-    return "".join(parts).strip()
+    return "".join(spoken_text(b) for b in content).strip()
 
 
 # --- Transcript ordinals -----------------------------------------------------
@@ -437,7 +435,10 @@ def _rows_for_blocks(kind: str, content: list) -> list[dict]:
                                                bool(block.get("is_error", False)),
                                                block.get("content")),
             })
-        # thinking / image / anything else: not a chat row (yet). It still
+        elif kind == "assistant" and (said := scrub(spoken_text(block).strip())):
+            # Narration: prose between tool calls, sent as a thinking block.
+            rows.append({"block": b_i, "role": kind, "text": said, "content": {}})
+        # reasoning / image / anything else: not a chat row (yet). It still
         # occupies its block ordinal, so adding one later re-keys nothing.
     return rows
 

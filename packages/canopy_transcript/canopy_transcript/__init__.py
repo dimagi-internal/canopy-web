@@ -25,6 +25,7 @@ from .paths import (
     resolve_cli_transcript,
     resolve_emdash_transcript,
 )
+from .narration import is_narration, spoken_text
 from .noise import SYSTEM_NOISE_PREFIXES, is_system_noise
 from .questions import (
     ASK_TOOL,
@@ -80,6 +81,7 @@ __all__ = [
     "repo_for_cwd", "scan_usage", "send_usage_report", "session_usage",
     "record_usage",
     "record_window",
+    "is_narration", "spoken_text",
     "ACTIVITY_EVENTS", "TURN_END_EVENTS", "ASK_TOOL", "BLOCK_STRIDE", "FORWARDED_EVENTS",
     "STATUS_COMPLETE", "STATUS_PENDING", "pending_question", "hook_retires_menu",
     "PERMISSION_YES", "menu_from_hook", "menu_from_permission_request", "hook_settles_permission",
