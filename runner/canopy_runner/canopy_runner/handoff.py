@@ -48,6 +48,7 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
+from . import platform_jobs
 from .platform_jobs import no_window
 
 FORMAT = 1
@@ -485,6 +486,13 @@ def _adopt(folder: Path, manifest: dict, report: dict, env, origin_url: str) -> 
                            f"{manifest.get('repo') or 'the snapshot repo'}")
 
 
+def _mode_kept(have: int, want: int) -> bool:
+    """Whether a restored file has the mode it was packed with, as far as this machine can
+    hold one: Windows keeps only whether the owner may write."""
+    held = 0o200 if platform_jobs.is_windows() else 0o777
+    return have & held == want & held
+
+
 def _restore_folder(folder: Path, manifest: dict, members: dict, report: dict) -> None:
     """Lay a folder snapshot's files down in `folder` (made if missing), then check
     every file's checksum. A file already there with other content is never
@@ -533,7 +541,7 @@ def _restore_folder(folder: Path, manifest: dict, members: dict, report: dict) -
             missing.append(rel)
         elif _sha256_file(dest) != e.get("sha256"):
             changed.append(rel)
-        elif e.get("mode") is not None and (dest.stat().st_mode & 0o777) != (int(e["mode"]) & 0o777):
+        elif e.get("mode") is not None and not _mode_kept(dest.stat().st_mode, int(e["mode"])):
             modes.append(rel)
     if missing or changed:
         report["mismatch"].append({"what": "files", "missing": missing, "changed": changed})
