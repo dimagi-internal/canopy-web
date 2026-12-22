@@ -18,8 +18,8 @@ The wire for a site that is not in Python is in the docstring of `sdk/python/src
 ## How a call is answered
 
 1. `apps/host_grants/site_claude.py` checks the site's signed token and that the site is authorized.
-2. `apps/harness/model_calls.py` offers the call to the online cloud runners in the runner list of the
-   site's workspace, over their control channel. The frame carries an id only. The first with room takes it.
+2. `apps/harness/model_calls.py` offers the call to the online cloud runners in the runner order of the
+   site's workspace (its nearest ancestor's, when it has none), over their control channel. The frame carries an id only. The first with room takes it.
 3. The runner (`cloud_runner._serve_site_call`) has Claude Code make the call
    (`runner/canopy_acp/canopy_acp/model_call.py`): signed in as for any turn, with no agent, tool, plugin
    or saved session.
@@ -69,7 +69,7 @@ Every error has Anthropic's shape, so its SDK raises its own exceptions and retr
 | 401 / 403 | the site's token is missing, expired, wrong key or wrong address / the site is not authorized |
 | 413 | over the size above |
 | 429 | every subscription login on the runner that took it is at its limit |
-| 503 | no runner in the workspace's list is online, or its logins need a person |
+| 503 | no runner in the workspace's order is online, or its logins need a person |
 | 529 | no runner had room within `OFFER_SECONDS`, or Anthropic is overloaded |
 | 502 / 504 | the runner stopped reporting / no answer in 10 minutes |
 
@@ -77,7 +77,7 @@ A long answer should stream: a load balancer may close a request that is silent 
 
 ## Setting it up
 
-1. The site's workspace has cloud runners in its runner list, on a release that has this.
+1. The site's workspace, or one above it, has cloud runners in its runner order, on a release that has this.
 2. A superuser sets `may_call_claude` on the site.
 3. The site installs `dimagi-canopy` 0.44 or later and builds its client as above, with no `api_key`:
    Anthropic's SDK would send that instead.

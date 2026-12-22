@@ -24,7 +24,7 @@ from django.test import AsyncClient, Client
 from django.utils import timezone
 
 from apps.harness import model_calls
-from apps.harness.models import Runner, RunnerFlag, WorkspaceRunnerOrder
+from apps.harness.models import Runner, RunnerEnrollment, RunnerFlag, WorkspaceRunnerOrder
 from apps.host_grants import site_claude
 from apps.passkeys.testing import grant_step_up
 from apps.realtime import groups
@@ -74,6 +74,7 @@ def w(settings):
 def _runner(owner, ws, name, **kw) -> Runner:
     runner = Runner.objects.create(**{"owner": owner, "name": name, "kind": Runner.CLOUD, "status": Runner.ONLINE,
                                       "ready": True, "last_heartbeat_at": timezone.now(), **kw})
+    RunnerEnrollment.objects.create(runner=runner, workspace=ws)
     WorkspaceRunnerOrder.objects.create(workspace=ws, runner=runner, rank=WorkspaceRunnerOrder.objects.count())
     return runner
 
@@ -308,8 +309,16 @@ def test_only_the_sites_own_ready_cloud_runners_are_asked(w):
     _runner(owner, ws, "laptop", kind=Runner.EMDASH)
     _runner(owner, ws, "gone", last_heartbeat_at=timezone.now() - timezone.timedelta(hours=1))
     RunnerFlag.objects.create(runner=_runner(owner, ws, "keyed"), flag="sensitive_data", declared_by=owner)
-    _runner(owner, Workspace.objects.create(slug="other", display_name="Other", created_by=owner), "elsewhere")
+    _runner(owner, ws, "put-on-only", directed=True)
+    RunnerEnrollment.objects.filter(runner=_runner(owner, ws, "not-enrolled")).delete()
+    other = Workspace.objects.create(slug="other", display_name="Other", created_by=owner)
+    _runner(owner, other, "elsewhere")
     assert [r.name for r in model_calls.runners_for("acme")] == ["box"]
+
+    # A workspace with no runner list of its own follows its parent's, as its agents do.
+    child = Workspace.objects.create(slug="team", display_name="Team", created_by=owner, parent=ws)
+    WorkspaceMembership.objects.create(user=owner, workspace=child, role=WorkspaceMembership.OWNER)
+    assert [r.name for r in model_calls.runners_for("team")] == ["box"]
 
 
 @pytest.mark.asyncio

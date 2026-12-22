@@ -43,13 +43,16 @@ def _key(call_id, what: str) -> str:
 
 
 def runners_for(workspace_id: str) -> list:
-    """The cloud runners a workspace's own calls may run on now: its runner list, as for its
-    other work with no agent. Not a sensitive-data box: those run on an API key."""
-    from .models import Runner, WorkspaceRunnerOrder  # noqa: PLC0415 — models load with a call
+    """The cloud runners a workspace's own calls may run on now: its runner order, or its nearest
+    ancestor's, as for an agent there with none of its own. Each must serve the workspace. Not a
+    sensitive-data box: those run on an API key."""
+    from . import routing_orders  # noqa: PLC0415 — models load with a call
+    from .models import Runner  # noqa: PLC0415
+    from .runner_requirements import is_sensitive_data_box  # noqa: PLC0415
 
-    rows = (WorkspaceRunnerOrder.objects.filter(workspace_id=workspace_id, enabled=True, runner__kind=Runner.CLOUD)
-            .exclude(runner__declared_flags__flag="sensitive_data").select_related("runner").order_by("rank"))
-    return [row.runner for row in rows if row.runner.is_available]
+    order = routing_orders.workspace_order(workspace_id)
+    return [r for r in order if r.kind == Runner.CLOUD and r.is_available and not r.directed_only()
+            and not is_sensitive_data_box(r) and workspace_id in routing_orders.runner_tenant_slugs(r)]
 
 
 async def answer(workspace_id: str, request: dict) -> AsyncIterator[list[dict]]:
@@ -59,7 +62,7 @@ async def answer(workspace_id: str, request: dict) -> AsyncIterator[list[dict]]:
 
     runners = await sync_to_async(runners_for)(workspace_id)
     if not runners:
-        raise Failed(503, "api_error", "no runner in this workspace's list is online to answer")
+        raise Failed(503, "api_error", "no runner this workspace uses is online to answer")
     call_id = str(uuid.uuid4())
     layer = get_channel_layer()
     channel = await layer.new_channel()
