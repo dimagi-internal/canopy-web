@@ -234,6 +234,34 @@ def test_the_in_flight_marker_counts_what_a_handoff_cannot_carry(cr, tmp_path, m
     assert marker["count"] == 2 and marker["pinned"] == 1 and marker["handoff"] == 1
 
 
+def test_a_beat_that_names_no_turn_never_marks_a_busy_runner_idle(cr, tmp_path, monkeypatch):
+    """The start and credential beats send `[]` and a lease renewal sends one id. Root
+    restarts a runner whose marker says 0, which killed every turn it was carrying."""
+    monkeypatch.setattr(cr, "IN_FLIGHT_FILE", tmp_path / "in-flight")
+
+    def count():
+        return json.loads((tmp_path / "in-flight").read_text())["count"]
+
+    other = "0f3c2a1e-9999-4222-8333-444455556666"
+    cr._IN_FLIGHT.update({TURN: None, other: None})
+    cr._heartbeat_body([])
+    assert count() == 2
+    cr._heartbeat_body([TURN])
+    assert count() == 2
+    # A new daemon that has not adopted anything yet: the relay is alive on disk.
+    cr._IN_FLIGHT.clear()
+    gate = tmp_path / "gate"
+    cr.RelayProc.spawn(TURN, _fake_cli(tmp_path, gate=gate), cwd=tmp_path, env=dict(os.environ),
+                       stdin=False, executor="cli")
+    cr._heartbeat_body([])
+    assert count() == 1
+    gate.write_text("go")
+    assert _wait(lambda: (cr.TURN_STATE_ROOT / TURN / "attempt-1" / "exit.json").exists())
+    assert _wait(lambda: not cr._running_turns())
+    cr._heartbeat_body([])
+    assert count() == 0
+
+
 # -- the supervisor ----------------------------------------------------------------
 
 class _Child:
@@ -373,6 +401,43 @@ def test_an_acp_turn_survives_its_daemon_and_is_finished_by_the_next(cr, tmp_pat
                                   {"turn": {"id": TURN}, "started_at": time.time()})
     assert (ok, text, sid) == (True, "hello world", "s1")
     assert [e["payload"]["text"] for e in emitted if e["kind"] == "assistant"] == ["hello world"]
+
+
+def test_an_acp_turn_is_carried_through_two_restarts(cr, tmp_path, monkeypatch):
+    """Adopted by a daemon that is itself replaced mid-turn: the third one finishes it."""
+    core = cr._acp_core()
+    gate = tmp_path / "gate"
+    agent = core.AcpAgent(cwd=tmp_path, argv=_fake_adapter(tmp_path, gate),
+                          spawn=lambda argv, cwd, env: cr.RelayProc.spawn(
+                              TURN, list(argv), cwd=cwd, env=dict(os.environ), stdin=True, executor="acp"))
+    agent.start()
+    agent.new_session(timeout=10)
+    agent.prompt("go")
+    attempt = cr.TURN_STATE_ROOT / TURN / "attempt-1"
+    assert _wait(lambda: "hello" in (attempt / "wire.log").read_text())
+    code = f"""
+import importlib.util, pathlib, sys, time
+spec = importlib.util.spec_from_file_location("cloud_runner", {str(cr.__file__)!r})
+cr = importlib.util.module_from_spec(spec); sys.modules["cloud_runner"] = cr; spec.loader.exec_module(cr)
+cr._acp_core(); cr._ask_human_for_turn = lambda *a, **k: None
+cr.TRANSCRIPT_FLUSH_SECONDS = 0.1
+print("up", flush=True)
+cr._adopt_acp({TURN!r}, cr.RelayProc.attach(pathlib.Path({str(attempt)!r})), lambda ev: print("emit", flush=True),
+              pathlib.Path({str(tmp_path)!r}), {{"turn": {{"id": {TURN!r}}}, "started_at": time.time()}})
+"""
+    second = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True,
+                              env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+    assert second.stdout.readline().strip() == "up"
+    time.sleep(1)
+    assert second.poll() is None
+    second.kill()   # a daemon leaving on a handoff joins no turn
+    second.wait()
+    monkeypatch.setattr(cr, "_transcript_fault", lambda *a, **k: None)
+    monkeypatch.setattr(cr, "_ask_human_for_turn", lambda *a, **k: None)
+    gate.write_text("go")
+    ok, text, sid = cr._adopt_acp(TURN, cr.RelayProc.attach(attempt), lambda ev: None, tmp_path,
+                                  {"turn": {"id": TURN}, "started_at": time.time()})
+    assert (ok, text, sid) == (True, "hello world", "s1")
 
 
 def test_an_acp_turn_run_as_its_agents_own_user_is_adopted_from_the_brokers_folder(cr, tmp_path, monkeypatch):
