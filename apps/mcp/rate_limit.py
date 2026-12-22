@@ -15,8 +15,10 @@ from __future__ import annotations
 from django.conf import settings
 from django.core.cache import cache
 
+from .refusals import Refusal
 
-class RateLimitError(Exception):
+
+class RateLimitError(Refusal):
     """Raised when a user exceeds the per-window write budget."""
 
 

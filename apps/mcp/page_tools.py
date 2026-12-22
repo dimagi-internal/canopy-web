@@ -37,11 +37,11 @@ import logging
 import time
 
 from asgiref.sync import sync_to_async
-from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.base import Provider
 from fastmcp.tools.base import Tool, ToolResult
 
 from apps.harness import sensitivity
+from apps.mcp.refusals import Refusal
 from apps.mcp.turn_scope import caller_turn_ids
 
 log = logging.getLogger(__name__)
@@ -178,12 +178,12 @@ class PageActionTool(Tool):
                 await sync_to_async(page_actions.expire, thread_sensitive=True)(action, timeout)
             action = settled
         except page_actions.PageActionError as exc:
-            # A refusal must reach the MODEL as words it can act on. `ToolError`
+            # A refusal must reach the MODEL as words it can act on. `Refusal`
             # is what FastMCP renders into `isError` content; letting the
             # exception escape would surface an opaque internal error instead,
             # and "the tab is closed" is precisely the outcome an agent needs to
             # be able to respond to.
-            raise ToolError(f"{exc.code}: {exc.message}") from exc
+            raise Refusal(f"{exc.code}: {exc.message}") from exc
         return ToolResult(structured_content={"result": action.result})
 
 

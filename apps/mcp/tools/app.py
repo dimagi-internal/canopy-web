@@ -19,9 +19,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from asgiref.sync import sync_to_async
-from fastmcp.exceptions import ToolError
 
 from apps.mcp.audit import current_user_id, write_audit
+from apps.mcp.refusals import Refusal
 from apps.mcp.server import mcp
 
 NOT_CONFINED = ("the app tools exist only in a conversation confined to an app entry, where they act as the "
@@ -76,7 +76,7 @@ def _claims() -> dict:
     # Only a CONFINED caller token: a scoped (full-profile) one stands for a turn that is not in an app entry,
     # and a sensitive turn's never lists these.
     if claims is None or claims.get("all_tools") or claims.get("sensitive"):
-        raise ToolError(NOT_CONFINED)
+        raise Refusal(NOT_CONFINED)
     return claims
 
 
@@ -96,7 +96,7 @@ async def _run(tool: str, detail: str, call):
     except (app_entries.Refused, ValueError) as exc:
         await write_audit(user_id=uid, tool=tool, args_summary=f"turn={claims.get('turn_id')} {detail}"[:500],
                           ok=False, error=str(exc)[:200])
-        raise ToolError(str(exc)) from None
+        raise Refusal(str(exc)) from None
     await write_audit(user_id=uid, tool=tool, args_summary=f"{at.summary} {detail}"[:500], ok=True)
     return out
 

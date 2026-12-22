@@ -11,13 +11,13 @@ Listing and calling are both filtered. Every other credential passes through unt
 """
 from __future__ import annotations
 
-from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
 from apps.tokens import kinds
 
 from .audit import write_audit
+from .refusals import Refusal
 from .turn_scope import read_only
 
 
@@ -77,7 +77,7 @@ class ActAsScopeMiddleware(Middleware):
             await write_audit(user_id=claims.get("user_id"), tool=name, ok=False, error=why,
                               acting_agent=claims.get("acting_agent") or "",
                               act_as_grant=claims.get("act_as_grant") or "")
-            raise ToolError(why)
+            raise Refusal(why)
         if getattr(tool, "_route", None) is not None:
             return await call_next(context)  # the route tool logs itself (`api_tools`)
         try:

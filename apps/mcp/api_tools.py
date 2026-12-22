@@ -43,7 +43,6 @@ from typing import Any
 
 import httpx2
 from asgiref.sync import sync_to_async
-from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token, get_http_headers
 from fastmcp.server.providers.base import Provider
 from fastmcp.server.providers.openapi import OpenAPIProvider
@@ -56,6 +55,7 @@ from mcp.types import ToolAnnotations
 from . import list_answers
 from .audit import write_audit
 from .rate_limit import BRAIN_RUN_BUCKET, RateLimitError, check_write_limit
+from .refusals import Refusal, as_tool_error
 
 logger = logging.getLogger(__name__)
 
@@ -516,7 +516,7 @@ FORWARDED_HEADERS = (
 
 
 def _principal() -> dict:
-    """The caller, from the MCP access token — or a ToolError saying why not.
+    """The caller, from the MCP access token — or a Refusal saying why not.
 
     Carries the CREDENTIAL too (type, token id, label; a caller token's turn), so
     a turn created through MCP names the token behind it exactly as a REST call
@@ -525,7 +525,7 @@ def _principal() -> dict:
     claims = (token.claims or {}) if token is not None else {}
     user_id = claims.get("user_id")
     if user_id is None:
-        raise ToolError("This tool acts as a canopy user; sign in with a personal access token.")
+        raise Refusal("This tool acts as a canopy user; sign in with a personal access token.")
     method = claims.get("auth_method") or "pat"
     credential = {
         "type": claims.get("credential_type") or method,
@@ -591,11 +591,11 @@ class CanopyAPITool(OpenAPITool):
         # normalisation before the transport sees it, so `_smuggled` alone
         # could not catch it. `_django_app` checks the encoded path again.
         if workspace and not valid_workspace(workspace):
-            raise ToolError(f"not a workspace slug: {workspace!r}")
+            raise Refusal(f"not a workspace slug: {workspace!r}")
         for key, value in args.items():
             if "{" + key + "}" in self._route.path and bad_path_arg(value):
-                raise ToolError(f"{key} may not contain '/', '?', '#' or a backslash, "
-                                "nor be '.' or '..'")
+                raise Refusal(f"{key} may not contain '/', '?', '#' or a backslash, "
+                              "nor be '.' or '..'")
         principal = _principal()
         principal["mcp_tool"] = self.name
         method = self._route.method.upper()
@@ -614,7 +614,7 @@ class CanopyAPITool(OpenAPITool):
             except RateLimitError as exc:
                 await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
                                   args_summary=summary, ok=False, error=str(exc), **acting(principal))
-                raise ToolError(str(exc)) from exc
+                raise Refusal(str(exc)) from exc
         token = _current_call.set({
             "principal": principal, "workspace": workspace,
             "json_body": self._route.request_body is not None,
@@ -625,7 +625,7 @@ class CanopyAPITool(OpenAPITool):
         except Exception as exc:
             await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
                               args_summary=summary, ok=False, error=str(exc), **acting(principal))
-            raise ToolError(str(exc)) from exc
+            raise as_tool_error(exc) from exc
         finally:
             _current_call.reset(token)
         await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,

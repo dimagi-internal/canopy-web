@@ -22,11 +22,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from asgiref.sync import sync_to_async
-from fastmcp.exceptions import ToolError
 
 from apps.canopy_sessions import close_review
 from apps.mcp.audit import current_user_id, write_audit
 from apps.mcp.rate_limit import RateLimitError, check_write_limit
+from apps.mcp.refusals import Refusal
 from apps.mcp.server import mcp
 from apps.mcp_apps_host.mcp_apps import CLOSE_REVIEW_VIEW_URI, VIEW_TOOL_META
 
@@ -45,11 +45,11 @@ async def _user():
 
     user_id = current_user_id()
     if user_id is None:
-        raise ToolError("sign in to canopy to review sessions")
+        raise Refusal("sign in to canopy to review sessions")
     user = await sync_to_async(get_user_model().objects.filter(pk=user_id).first,
                                thread_sensitive=True)()
     if user is None:
-        raise ToolError("sign in to canopy to review sessions")
+        raise Refusal("sign in to canopy to review sessions")
     return user
 
 
@@ -82,8 +82,8 @@ async def close_proposed_sessions(session_ids: list[str]) -> dict:
     from apps.mcp import delegation
 
     if delegation._delegated_claims() is None:
-        raise ToolError("only the close review's button closes sessions — "
-                        "propose them with propose_session_closes")
+        raise Refusal("only the close review's button closes sessions — "
+                      "propose them with propose_session_closes")
     user = await _user()
     summary = f"sessions={len(session_ids or [])}"
     try:
