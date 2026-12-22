@@ -7819,7 +7819,7 @@ def _ask_a_person(runner_id: str, turn_id: str, chat_session_id: str):
             allowed = core.standing_yes(params)
             if allowed is not None:
                 tool, decision = allowed
-                _log(f"turn {turn_id[:8]}: allowed {tool} without asking (canopy_acp.ALWAYS_ALLOWED_TOOLS)")
+                _log(f"turn {turn_id[:8]}: allowed {tool} without asking (canopy_acp.client.ALWAYS_ALLOWED_SERVERS)")
                 return {"outcome": decision.outcome()}
             menu = core.menu_from_permission_request(params)
             if menu is not None:

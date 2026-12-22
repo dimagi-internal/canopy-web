@@ -307,8 +307,8 @@ Claude Code leaves its `claude-artifacts` MCP server (Slides, Design System, Doc
 types, made with its create_from_type tool) out of every Agent SDK session. Canopy always turns it on: every
 full turn, on a cloud box or a laptop runner, gets `CLAUDE_CODE_ARTIFACT=1` with `CLAUDE_CODE_EXECUTABLE`
 set to the machine's own `claude` (`canopy_acp.AcpAgent`, and `cloud_runner._artifact_env` for a cloud box),
-when that `claude` meets the minimum. There is no per-agent or per-box switch. In a cloud chat, reading an
-artifact other people wrote is allowed without asking the person (`blocked-agent-menus.md`).
+when that `claude` meets the minimum. There is no per-agent or per-box switch. In a cloud chat, every
+permission prompt about an artifact is answered yes without asking the person (`blocked-agent-menus.md`).
 
 A confined (caller's) turn gets Claude Code's own off switch, `CLAUDE_CODE_DISABLE_ARTIFACT=1`
 (`cloud_runner.CONFINED_ARTIFACT_ENV`): the artifacts tools act as the claude.ai account behind the runner's
