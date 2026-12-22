@@ -282,7 +282,10 @@ and applies them: that runner's env is rewritten and it restarts while it carrie
 turns a handoff carries (`runner_hands_off`, the markers the updater reads), its supervisor hands off at once
 and the next daemon starts with the rewritten env file while the turns run on (a lock change still waits for
 idle: its rules could cut a running turn off). A busy fleet member is rarely idle, so waiting for idle alone
-left a switch unapplied for hours. The box-wide pieces (the toolchain's timer, the turn broker) are installed when any runner needs
+left a switch unapplied for hours. A fleet's owner sets the same for every machine of the fleet at once,
+the ones that join later included: `PUT /api/harness/runner-fleets/{id}/box-features`
+(`RunnerFleet.box_features`, the fleet's own tree only). A runner's own setting, once made, is what counts for
+that runner, so one member can be ahead of or behind its fleet. The box-wide pieces (the toolchain's timer, the turn broker) are installed when any runner needs
 them. They only switch pieces on (box.env stands), and a sensitive-data box takes none.
 
 The box then checks itself: with turn users on, root runs the self check (`turn_broker.py --self-check-due`,

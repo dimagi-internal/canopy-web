@@ -14630,6 +14630,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/{fleet_id}/box-features": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Switch on the shared toolchain or turn users for a fleet's machines
+         * @description What `PUT /runners/{id}/box-features` switches on for one runner, for every runner of the
+         *     fleet's own tree: a machine that joins later comes up with it. A runner with a setting of its
+         *     own keeps that one. Each box applies it within a minute and checks itself; `turn_users_agents`
+         *     [] is every agent.
+         */
+        readonly put: operations["set_runner_fleet_box_features"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/{fleet_id}/machines": {
         readonly parameters: {
             readonly query?: never;
@@ -52150,6 +52173,13 @@ export interface components {
              */
             readonly drain_minutes: number;
             /**
+             * Box Features
+             * @default {}
+             */
+            readonly box_features: {
+                readonly [key: string]: unknown;
+            };
+            /**
              * Group Problem
              * @default
              */
@@ -52571,6 +52601,24 @@ export interface components {
              * @default 30
              */
             readonly drain_minutes: number;
+        };
+        /** RunnerBoxFeaturesIn */
+        readonly RunnerBoxFeaturesIn: {
+            /**
+             * Shared Env
+             * @default false
+             */
+            readonly shared_env: boolean;
+            /**
+             * Turn Users
+             * @default false
+             */
+            readonly turn_users: boolean;
+            /**
+             * Turn Users Agents
+             * @default []
+             */
+            readonly turn_users_agents: readonly string[];
         };
         /**
          * RunnerFleetMachineOut
@@ -56404,24 +56452,6 @@ export interface components {
              * @default []
              */
             readonly allow: readonly string[];
-        };
-        /** RunnerBoxFeaturesIn */
-        readonly RunnerBoxFeaturesIn: {
-            /**
-             * Shared Env
-             * @default false
-             */
-            readonly shared_env: boolean;
-            /**
-             * Turn Users
-             * @default false
-             */
-            readonly turn_users: boolean;
-            /**
-             * Turn Users Agents
-             * @default []
-             */
-            readonly turn_users_agents: readonly string[];
         };
         /** RunnerVaultDiagnosisOut */
         readonly RunnerVaultDiagnosisOut: {
@@ -91003,6 +91033,32 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["RunnerFleetRotationIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetOut"];
+                };
+            };
+        };
+    };
+    readonly set_runner_fleet_box_features: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RunnerBoxFeaturesIn"];
             };
         };
         readonly responses: {
