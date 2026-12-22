@@ -2,11 +2,13 @@
 (`apps/harness/fleet_vouches.py`, `apps/approvals/kinds/fleet_new_key.py`).
 
 - a machine is asked only about a live approval naming the key it holds, while the fleet's
-  RSA key is not on it; its answer is kept once, and only for the fleet's current RSA key;
+  RSA key is not on it, and again some hours later; only the fleet's own machines may answer,
+  only for its current RSA key, and the latest answer stands;
 - the approver gets one personal request, only they see it, and never before a machine answered;
 - it is approved only with a passkey and their own signature for every organisation it names;
   a bad signature leaves it waiting; approving adds the key to the approval they already gave;
-- signing on the fleet's page closes it; a changed key or a withdrawn approval ends it.
+- signing on the fleet's page closes it; a changed key (the machines' or the person's own), a
+  withdrawn approval or a lost admin role ends it; a declined key is never asked about again.
 """
 from __future__ import annotations
 
@@ -20,11 +22,21 @@ from apps.approvals.kinds import KindError, fleet_new_key
 from apps.approvals.models import ApprovalRequest
 from apps.common import crypto_registry
 from apps.harness import device_keys, fleet_charters, fleet_vouches
-from apps.harness.models import FleetCharter, RunnerFleetTree
+from apps.harness.models import FleetCharter, Runner, RunnerDeviceKey, RunnerFleetTree
+from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.fleet_charters import (  # noqa: F401 — fixtures
+    OTHER_RSA,
+    RSA,
+    _approve,
+    _approve_rsa,
+    _give_rsa,
+    _sign,
+    _signer,
+    aws,
+    world,
+)
 from tests.fixtures.runner_fleets import ECDH
-from tests.test_fleet_charters import (  # noqa: F401 — fixtures
-    OTHER_RSA, RSA, _approve, _approve_rsa, _give_rsa, _sign, _signer, aws, world)
 
 pytestmark = [pytest.mark.django_db]
 
@@ -64,7 +76,7 @@ def _decide(world, req, sigs, **kw):  # noqa: F811
                            attachment={"signatures": sigs}, **kw)
 
 
-def test_a_machine_is_asked_once_about_the_approval_of_its_own_key(approved):
+def test_a_machine_is_asked_about_the_approval_of_its_own_key(approved):
     assert _wanted(approved) == []  # the fleet has no RSA key
     _give_rsa(approved, approved=False)
     assert _wanted(approved) == []  # nor one its owner approved
@@ -77,8 +89,10 @@ def test_a_machine_is_asked_once_about_the_approval_of_its_own_key(approved):
                                                      "owner", "issued_at")}) == fleet_charters.msg_of(c)
     assert _vouch(approved).status_code == 200
     assert _wanted(approved) == []
-    assert _vouch(approved, mac="n" * 43).status_code == 200  # the first stands
-    assert FleetCharter.objects.get().rsa_vouch == MAC
+    # A bad answer is replaced: a machine is asked afresh, and the latest one stands.
+    assert len(fleet_vouches.wanted(approved["runner"], timezone.now() + fleet_vouches.ASK_AGAIN)) == 1
+    assert _vouch(approved, mac="n" * 43).status_code == 200
+    assert FleetCharter.objects.get().rsa_vouch == "n" * 43
     # A replaced key is asked about again.
     _give_rsa(approved, OTHER_RSA)
     assert [r["rsa_kid"] for r in _wanted(approved)] == [OTHER_KID]
@@ -94,6 +108,19 @@ def test_a_vouch_is_taken_only_from_a_machine_holding_the_approved_key(approved)
     assert _wanted(approved) == [] and _vouch(approved, charter=c.pk).status_code == 404
     FleetCharter.objects.update(ecdh_jkt=device_keys.thumbprint(ECDH), withdrawn_at=timezone.now())
     assert _wanted(approved) == [] and _vouch(approved, charter=c.pk).status_code == 404
+
+
+def test_only_the_fleets_own_machines_with_an_approved_key_are_asked_or_heard(approved):
+    """Anyone's runner may register the fleet's PUBLIC key as its own: that proves nothing."""
+    _give_rsa(approved)
+    runner, c = approved["runner"], FleetCharter.objects.get()
+    assert _wanted(approved)
+    Runner.objects.filter(pk=runner.pk).update(fleet=None)
+    assert _wanted(approved) == [] and _vouch(approved, charter=c.pk).status_code == 404
+    Runner.objects.filter(pk=runner.pk).update(fleet=approved["fleet"])
+    RunnerDeviceKey.objects.filter(runner=runner).update(ecdh_approved_at=None)
+    assert _wanted(approved) == [] and _vouch(approved, charter=c.pk).status_code == 404
+    assert FleetCharter.objects.get().rsa_vouch == ""
 
 
 def test_the_approver_gets_one_personal_request_after_a_machine_answers(approved, client):
@@ -171,18 +198,35 @@ def test_signing_on_the_fleets_page_closes_the_request(approved):
     assert (req.status, req.result) == (ApprovalRequest.CANCELLED, {"superseded": True})
 
 
-@pytest.mark.parametrize("change", ["key", "withdrawn"])
-def test_a_changed_key_or_a_withdrawn_approval_ends_it(approved, change):
+@pytest.mark.parametrize("change", ["key", "withdrawn", "vault_key", "role"])
+def test_a_request_that_can_no_longer_be_approved_ends(approved, change):
+    user = approved["org"]["user"]
     _give_rsa(approved)
     _vouch(approved)
     fleet_new_key.file_due()
     if change == "key":
         _give_rsa(approved, OTHER_RSA)
+    elif change == "withdrawn":
+        fleet_charters.withdraw(FleetCharter.objects.get(), by=user)
+    elif change == "vault_key":
+        UserVaultKeyset.objects.filter(user=user).update(public_jwk=_signer()[1])
     else:
-        fleet_charters.withdraw(FleetCharter.objects.get(), by=approved["org"]["user"])
+        WorkspaceMembership.objects.filter(user=user).update(role="member")
     fleet_new_key.file_due()
     services.expire_due()
     assert ApprovalRequest.objects.get().status == ApprovalRequest.EXPIRED
+    if change == "vault_key":  # the fleet's page says what to do instead
+        assert fleet_charters.out(FleetCharter.objects.get())["signer_key_current"] is False
+
+
+def test_a_request_that_ended_unanswered_is_filed_again_and_a_declined_one_is_not(approved):
+    _give_rsa(approved)
+    _vouch(approved)
+    assert fleet_new_key.file_due() == 1
+    ApprovalRequest.objects.update(status=ApprovalRequest.EXPIRED)
+    assert (fleet_new_key.file_due(), fleet_new_key.file_due()) == (1, 0)
+    services.decide(ApprovalRequest.objects.get(status=ApprovalRequest.PENDING).pk, approved["org"]["user"], "decline")
+    assert fleet_new_key.file_due() == 0 and ApprovalRequest.objects.count() == 2
 
 
 def _second_tree(world):  # noqa: F811

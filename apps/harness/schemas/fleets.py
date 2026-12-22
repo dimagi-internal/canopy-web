@@ -334,6 +334,9 @@ class FleetCharterOut(Schema):
     #: made with the key this approval names (`fleet_vouches`); blank until one answers.
     rsa_vouch_kid: str = ""
     rsa_vouch: str = ""
+    #: False once the signer replaced the vault key that signed this: they can add nothing to it,
+    #: only withdraw it and approve the fleet again.
+    signer_key_current: bool = True
 
 
 class FleetCharterOfferOut(Schema):

@@ -385,12 +385,23 @@ def vaults_for(user, root: str) -> list[dict]:
     return out
 
 
+def signer_jwk(c: FleetCharter) -> dict | None:
+    """The signer's vault key, while it is still the one that signed `c`."""
+    from apps.passkeys.models import UserVaultKeyset  # noqa: PLC0415 — passkeys imports harness
+
+    ks = UserVaultKeyset.objects.filter(user_id=c.signer_id).first()
+    if ks is None or not ks.public_jwk or device_keys.thumbprint(ks.public_jwk) != c.signer_jkt:
+        return None
+    return {k: ks.public_jwk[k] for k in ("kty", "crv", "x", "y")}
+
+
 def out(c: FleetCharter) -> dict:
     return {"id": str(c.pk), "tree_root": c.tree_root, "ecdh_jkt": c.ecdh_jkt, "fingerprint": fingerprint(c.ecdh_jkt),
             "by_email": c.signer.email, "issued_at": c.issued_at, "created_at": c.created_at,
             "by_jkt": c.signer_jkt, "sig": c.sig, "rsa_kid": c.rsa_kid, "rsa_sig": c.rsa_sig,
             "fleet_id": str(c.fleet_id), "aws_account": c.aws_account, "role_arn": c.role_arn,
-            "owner": c.owner_email, "rsa_vouch_kid": c.rsa_vouch_kid, "rsa_vouch": c.rsa_vouch}
+            "owner": c.owner_email, "rsa_vouch_kid": c.rsa_vouch_kid, "rsa_vouch": c.rsa_vouch,
+            "signer_key_current": signer_jwk(c) is not None}
 
 
 def holder_for(fleet: RunnerFleet, tree_id) -> object | None:

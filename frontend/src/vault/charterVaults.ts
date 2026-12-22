@@ -20,7 +20,7 @@ export interface VaultsLeft { skipped: string[]; failed: string[] }
  *  writes into the vaults of another tree the fleet serves. */
 export async function writeIntoVaults(
   vaults: readonly FleetCharterVaultOut[], me: Unlocked,
-  change: (v: FleetCharterVaultOut) => (body: RecordBody) => Promise<void> | void,
+  change: (v: FleetCharterVaultOut) => (body: RecordBody, revoked: string[]) => Promise<void> | void,
   progress: (done: number, total: number) => void,
 ): Promise<VaultsLeft> {
   const left: VaultsLeft = { skipped: [], failed: [] }
@@ -44,9 +44,12 @@ export async function writeIntoVaults(
 }
 
 /** My approvals as canopy-web hands them back, each checked against my key. `has`: the one this
- *  write is for. A vault it did not reach is listed as not written, never counted as done. */
+ *  write is for. A vault it did not reach is listed as not written, never counted as done: one
+ *  whose record refuses it (its fleet was removed there, `revoked`) would drop it on saving. */
 export const writeMine = (me: Unlocked, has: (c: RecordCharter) => boolean) =>
-  (v: FleetCharterVaultOut) => async (body: RecordBody) => {
+  (v: FleetCharterVaultOut) => async (body: RecordBody, revoked: string[] = []) => {
     await withMyCharters(me, v.kind === 'agent' ? { agent: v.slug } : { vault: v.vault_id })(body)
-    if (!body.charters.some(has)) throw new Error('the approval did not come back from canopy-web')
+    if (!body.charters.some((c) => has(c) && !revoked.includes(c.sig))) {
+      throw new Error('the approval did not come back from canopy-web, or this vault refuses it')
+    }
   }

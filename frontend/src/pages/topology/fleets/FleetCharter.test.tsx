@@ -20,7 +20,7 @@ vi.mock('@/vault/agentKeyOps', () => ops)
 vi.mock('@/vault/workspaceVault', () => ws)
 
 const { FleetCharter } = await import('./FleetCharter')
-const { writeIntoVaults } = await import('@/vault/charterVaults')
+const { writeIntoVaults, writeMine } = await import('@/vault/charterVaults')
 const { charterRsaMsg } = await import('@/vault/charterRsa')
 const { kid } = await import('@/vault/registry')
 const { generateKeyPair, jkt, verifySignature } = await import('@/vault/zk')
@@ -155,12 +155,42 @@ describe('FleetCharter and the fleet’s RSA key', () => {
     expect(vouchedFor.mock.calls[1].slice(1)).toEqual([expect.objectContaining({ rsa_vouch: 'MAC' }), w.o.ecdh_public_jwk, w.rsa_kid, RSA])
   })
 
+  it('signs nothing when my approval vanishes between the page and the click', async () => {
+    // canopy-web shows a vouched approval (no comparison asked), then drops it: the proof would be skipped.
+    const w = await web(null)
+    w.o.mine = record({ id: 'c1', rsa_vouch_kid: w.rsa_kid, rsa_vouch: 'junk' })
+    page()
+    const button = await screen.findByTestId('fleet-charter-approve')
+    w.o.mine = null
+    button.click()
+    expect((await screen.findByTestId('fleet-charter-error')).textContent).toMatch(/Nothing was approved/)
+    expect(api.signFleetCharter).not.toHaveBeenCalled()
+    expect(api.signFleetCharterRsa).not.toHaveBeenCalled()
+  })
+
+  it('says what to do when I replaced the vault key that signed my approval', async () => {
+    const w = await web(null)
+    w.o.mine = record({ rsa_vouch_kid: w.rsa_kid, rsa_vouch: 'MAC', signer_key_current: false })
+    page()
+    expect((await screen.findByTestId('fleet-charter-rsa-needed')).textContent).toMatch(/withdraw the approval/)
+    expect(screen.queryByTestId('fleet-charter-approve')).toBeNull()
+  })
+
   it('counts a vault as not written when the approval does not come back', async () => {
     await web(record())
     ops.withMyCharters.mockImplementation(() => async () => {})
     page()
     ;(await screen.findByTestId('fleet-charter-finish')).click()
     expect((await screen.findByTestId('fleet-charter-failed')).textContent).toBe('hal')
+  })
+})
+
+describe('writeMine', () => {
+  it('counts a vault whose record refuses the approval as not written: saving would drop it', async () => {
+    ops.withMyCharters.mockReset().mockImplementation(() => async (b: { charters: object[] }) => { b.charters.push({ sig: 'v1' }) })
+    const change = writeMine({} as never, (c) => c.sig === 'v1')({ kind: 'agent', slug: 'hal' } as never)
+    await expect(change({ charters: [] } as never, ['v1'])).rejects.toThrow(/refuses/)
+    await expect(change({ charters: [] } as never, ['other'])).resolves.toBeUndefined()
   })
 })
 

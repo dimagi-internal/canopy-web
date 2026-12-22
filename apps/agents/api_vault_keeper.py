@@ -65,7 +65,8 @@ def get_vault_keeper_work(request: HttpRequest, runner_id: uuid.UUID) -> VaultKe
 def put_fleet_vouch(request: HttpRequest, runner_id: uuid.UUID, charter_id: uuid.UUID,
                     payload: FleetVouchIn) -> FleetVouchOut:
     """`{rsa_kid, mac}` for one of the fleet approvals the work listed (`fleet_vouches`). Taken only
-    from a machine holding the key that approval names, for the fleet's current RSA key. It approves
+    from a machine of that fleet holding the key the approval names, for the fleet's current RSA key.
+    A later one replaces it. It approves
     nothing: it lets the approver's browser confirm the key before they sign."""
     runner = runner_or_404(request, runner_id)
     if not fleet_vouches.store(runner, charter_id, rsa_kid=payload.rsa_kid, mac=payload.mac):

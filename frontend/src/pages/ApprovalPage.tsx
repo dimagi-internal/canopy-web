@@ -1,5 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
 import { approveWithPasskey, decideApproval, getApproval, type ApprovalCard } from '@/api/approvals'
 import { openInBrowser, PASSKEY_IN_BROWSER, passkeysWorkHere, useWhileAway } from '@/auth/passkeyHere'
@@ -258,6 +258,14 @@ export function ApprovalPage(): JSX.Element | null {
           <b>{OUTCOME[card.status]}</b> — {card.outcome}
           {card.decided?.comment && <span className="block text-muted-foreground">“{card.decided.comment}”</span>}
           {card.status === 'failed' && <p className="mt-1 text-destructive">{card.error}</p>}
+          {card.status === 'done' && newKeyStep && (
+            <p className="mt-1 text-muted-foreground" data-testid="approval-new-key-finish">
+              Closed this page before it finished?{' '}
+              <Link className="underline" to={`/w/${card.workspace}/settings/topology/fleets/${newKeyStep.fleet}`}>
+                Finish on the fleet&rsquo;s page
+              </Link>
+            </p>
+          )}
           {card.status === 'done' && sealedStep && passkeysWorkHere() && (
             <div className="mt-3">
               <AwsSealedApprove card={card} step={sealedStep} comment="" renew onCard={setCard} />

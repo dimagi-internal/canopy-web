@@ -61,7 +61,7 @@ def _charters(p: Params) -> list[FleetCharter]:
 
 def _still_wanted(c: FleetCharter, rsa_kid: str) -> bool:
     return (fleet_charters.live(FleetCharter.objects.filter(pk=c.pk)).exists()
-            and fleet_vouches.key_wanted(c) == rsa_kid)
+            and fleet_vouches.key_wanted(c) == rsa_kid and fleet_vouches.can_approve(c))
 
 
 def _and(names: list[str]) -> str:
@@ -121,7 +121,7 @@ class FleetNewKey(Kind):
         except KindError as exc:
             return str(exc)
         ok = all(_still_wanted(c, k.rsa_kid) for c, k in zip(rows, p.keys, strict=True))
-        return None if ok else "the machines' key or your approval of them changed"
+        return None if ok else "the machines' key, your vault key or your approval of them changed"
 
     def attachment(self, p: Params, raw: dict | None) -> list[Signature]:
         """One signature per organisation, all of them, each checked before anything is stored."""
@@ -155,21 +155,21 @@ class FleetNewKey(Kind):
         return {"fleet": str(rows[0].fleet_id), "organisations": [c.tree_root for c in rows]}
 
 
-def _pending() -> list:
-    from ..models import ApprovalRequest  # noqa: PLC0415 — models are not importable while kinds load
-
-    return list(ApprovalRequest.objects.filter(kind=SLUG, status=ApprovalRequest.PENDING))
-
-
 def file_due(now=None) -> int:
     """File a request for every fleet and signer whose machines have vouched for a key the signer
-    has not approved, once per set of keys. One the signer approved on the fleet's own page
-    meanwhile is closed as superseded. Returns how many were filed."""
+    has not approved. A key is asked about once: again only when the request ended without the
+    signer's answer (it expired, or could not run) and the key is still wanted. One the signer
+    approved on the fleet's own page meanwhile is closed as superseded. Returns how many were filed."""
     from .. import services  # noqa: PLC0415 — services imports kinds
+    from ..models import ApprovalRequest  # noqa: PLC0415 — as above
 
+    mine = ApprovalRequest.objects.filter(kind=SLUG)
     asked = set()
-    for req in _pending():
+    for req in mine.filter(status__in=(ApprovalRequest.PENDING, ApprovalRequest.DECLINED)):
         p = Params.model_validate(req.params)
+        if req.status == ApprovalRequest.DECLINED:
+            asked |= {(k.charter, k.rsa_kid) for k in p.keys}
+            continue
         signed = {c.pk: c.rsa_kid for c in FleetCharter.objects.filter(pk__in=[k.charter for k in p.keys],
                                                                        withdrawn_at__isnull=True)}
         if all(signed.get(k.charter) == k.rsa_kid for k in p.keys):
@@ -182,11 +182,14 @@ def file_due(now=None) -> int:
         keys = [k for k in keys if k not in asked]
         if not keys:
             continue
-        name = hashlib.sha256("|".join(sorted(f"{c}:{kid}" for c, kid in keys)).encode()).hexdigest()
+        name = f"{SLUG}:{hashlib.sha256('|'.join(sorted(f'{c}:{kid}' for c, kid in keys)).encode()).hexdigest()}"
+        # Counts only ended ones, so two clocks filing at once still name the same request.
+        ended = mine.filter(idempotency_key__startswith=name, status__in=(
+            ApprovalRequest.EXPIRED, ApprovalRequest.FAILED, ApprovalRequest.CANCELLED)).count()
         try:
             _, created = services.create(
                 kind=SLUG, params={"keys": [{"charter": str(c), "rsa_kid": kid} for c, kid in keys]},
-                for_email=rows[0].signer.email, expires_in_hours=EXPIRES_HOURS, idempotency_key=f"{SLUG}:{name}")
+                for_email=rows[0].signer.email, expires_in_hours=EXPIRES_HOURS, idempotency_key=f"{name}:{ended}")
         except services.ApprovalError as exc:
             logger.warning("approvals: could not ask about a fleet's new key: %s", exc)
             continue

@@ -1,6 +1,6 @@
 /**
  * Approve the new key of machines I already approved (`fleet.new_key`) with ONE passkey touch, for
- * every organisation the request names (docs/architecture/vault.md § Fleet charters).
+ * every organisation the request names (docs/architecture/vault.md).
  *
  * The touch made on the approval's own challenge also opens my vault key. Then this browser:
  *   1. checks, for each organisation, the machines' proof that the key is theirs (`charterVouch.ts`).
@@ -22,7 +22,7 @@ import { prfCreds, unlockWithTouch, type Unlocked } from './userKey'
 export class FleetNewKeyError extends Error {}
 
 export const NOT_PROVEN = 'Your browser could not confirm that this key belongs to the machines you approved, so '
-  + 'nothing was approved. Do not approve it another way; tell the fleet’s owner.'
+  + 'nothing was approved. The machines send fresh proof every few hours; if this happens again, tell the fleet’s owner.'
 
 export interface FleetNewKeyDeps {
   keyset: () => Promise<VaultKeysetOut>

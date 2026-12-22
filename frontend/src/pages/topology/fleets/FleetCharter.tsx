@@ -12,7 +12,6 @@ import {
   type FleetCharterOfferOut,
 } from '@/api/runnerFleets'
 import { usePolled } from '@/hooks/usePolled'
-import type { RecordBody } from '@/vault/record'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
 import { signCharterRsa } from '@/vault/charterRsa'
 import { writeIntoVaults, writeMine } from '@/vault/charterVaults'
@@ -64,6 +63,8 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
   /** A fleet I approved before it had this key: its machines vouch for it and my browser checks that,
    *  so its fingerprint is never compared by eye. Without a vouch (or KMS's word) it waits for one. */
   const byVouch = (o: FleetCharterOfferOut) => !!o.mine && needsRsa(o) && !rsaFromKms(o)
+  /** I replaced my vault key since: nothing can be added to an approval the old one signed. */
+  const oldKey = (o: FleetCharterOfferOut) => o.mine?.signer_key_current === false
   const vouched = (o: FleetCharterOfferOut) => !!o.mine?.rsa_vouch && o.mine.rsa_vouch_kid === o.rsa_kid
   /** A fleet I never approved, that KMS was not read for: I compare its fingerprints myself. */
   const byEye = (o: FleetCharterOfferOut) => !o.mine && (!fromKms(o) || (needsRsa(o) && !rsaFromKms(o)))
@@ -82,6 +83,11 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
       let fresh = await now()
       if (!fresh || fresh.ecdh_jkt !== o.ecdh_jkt || fresh.rsa_kid !== o.rsa_kid) {
         throw new Error('The fleet\u2019s keys changed while you were comparing them. Compare them again.')
+      }
+      // What was asked of me (nothing, for a vouched key; a comparison, for a new fleet) was decided from
+      // the page's copy: a different approval of mine now must not skip either check.
+      if (fresh.mine?.id !== o.mine?.id || fresh.mine?.sig !== o.mine?.sig || (byEye(fresh) && !matched[keyOf(o)])) {
+        throw new Error('Your approval of this fleet changed since the page loaded. Reload it. Nothing was approved.')
       }
       if (!matchesKms(fresh)) throw new Error('This is not the fleet key KMS holds. Nothing was approved.')
       if (byVouch(fresh) && !(await vouchedFor(me, fresh.mine as unknown as VouchedCharter,
@@ -112,7 +118,7 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
   }
 
   const writeEverywhere = async (o: FleetCharterOfferOut, me: Unlocked,
-                                  change: (v: FleetCharterVaultOut) => (body: RecordBody) => Promise<void> | void,
+                                  change: ReturnType<typeof writeMine>,
                                   root: string) => {
     setRemaining([])
     setNotWritten([])
@@ -132,7 +138,8 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
       (left.skipped.length ? ' An owner or admin who holds a copy of each vault listed below approves the fleet here too.' : ''))
     if (left.failed.length) {
       setFailed(`The approval could not be written into ${left.failed.length === 1 ? 'this vault' : 'these vaults'}: ` +
-        `${left.failed.join(', ')}. Press "Write my approval into every vault" to try again.`)
+        `${left.failed.join(', ')}. Press "Write my approval into every vault" to try again. ` +
+        'If it keeps failing, withdraw your approval and approve the fleet again.')
     }
   }
 
@@ -145,7 +152,8 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
     try {
       const me = await unlock()
       if (!me.scalar) throw new Error('Unlock your vault key again to write the approval.')
-      await writeEverywhere(o, me, writeMine(me, (c) => c.sig === o.mine?.sig), o.tree_root)
+      await writeEverywhere(o, me, writeMine(me, (c) => c.sig === o.mine?.sig &&
+        (!o.mine?.rsa_sig || c.rsa_sig === o.mine.rsa_sig)), o.tree_root)
       await refresh()
     } catch (e) {
       setFailed(e instanceof Error ? e.message : 'Could not write the approval')
@@ -209,12 +217,14 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
             <p className="mt-2 text-[12px] text-foreground" data-testid="fleet-charter-rsa-needed">
               Your approval covers the original key only. Approve the fleet&rsquo;s new key too, once for every
               agent of {o.tree_root}; until then each agent&rsquo;s approver is asked about it.
-              {byVouch(o) && (vouched(o)
+              {oldKey(o)
+                ? ' You replaced your vault key since you approved it: withdraw the approval and approve the fleet again.'
+                : byVouch(o) && (vouched(o)
                 ? ' The machines sent proof that it is theirs, which your browser checks before it approves.'
                 : ' Waiting for the machines to prove it is theirs; this usually takes a few minutes.')}
             </p>
           )}
-          {o.can_sign && (!o.mine || needsRsa(o)) && matchesKms(o) && (!byVouch(o) || vouched(o)) && (
+          {o.can_sign && (!o.mine || needsRsa(o)) && matchesKms(o) && !oldKey(o) && (!byVouch(o) || vouched(o)) && (
             <div className="mt-2 flex flex-wrap items-center gap-3">
               {byEye(o) && (
                 <label className="flex items-center gap-2 text-[12px]">

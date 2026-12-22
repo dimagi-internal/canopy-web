@@ -15762,7 +15762,8 @@ export interface paths {
         /**
          * A fleet machine's proof, to whoever approved the fleet, that an RSA key is the fleet's
          * @description `{rsa_kid, mac}` for one of the fleet approvals the work listed (`fleet_vouches`). Taken only
-         *     from a machine holding the key that approval names, for the fleet's current RSA key. It approves
+         *     from a machine of that fleet holding the key the approval names, for the fleet's current RSA key.
+         *     A later one replaces it. It approves
          *     nothing: it lets the approver's browser confirm the key before they sign.
          */
         readonly put: operations["put_fleet_vouch"];
@@ -52745,6 +52746,11 @@ export interface components {
              * @default
              */
             readonly rsa_vouch: string;
+            /**
+             * Signer Key Current
+             * @default true
+             */
+            readonly signer_key_current: boolean;
         };
         /**
          * FleetCharterIn
