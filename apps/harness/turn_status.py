@@ -212,6 +212,25 @@ def rejection(turn: Turn) -> str | None:
     return note.removeprefix(REJECTED_PREFIX).strip()[:DETAIL_MAX] or None
 
 
+#: How the runner says why a turn stopped (`canopy_acp/turn.py`): the note's last line, under
+#: whatever the agent had said by then.
+ENDED_PREFIX = "turn ended: "
+#: That line when nobody asked for the stop: the runner restarted under the turn, or the agent died.
+UNASKED_STOP = "canopy sent no cancel"
+CUT_OFF = ("it was cut off partway, and nobody stopped it. Its last step may have run. "
+           "Send a message to carry on.")
+
+
+def failure(turn: Turn) -> str | None:
+    """Why a failed turn failed. The agent's own words before the runner's reason are its work,
+    already in the conversation, and must not be shown as the error."""
+    note = (turn.result_note or "").strip()
+    last = note.rsplit("\n", 1)[-1].strip()
+    if last.startswith(ENDED_PREFIX):
+        note = CUT_OFF if UNASKED_STOP in last else last
+    return note[:DETAIL_MAX] or None
+
+
 def runner_gone(turn: Turn) -> bool:
     """Claimed and not finished, on a runner that has stopped heartbeating.
 
@@ -306,7 +325,7 @@ def derive(turn: Turn, *, reach=None, cloud=None, menu_pending: bool = False,
         cloud_runner_id=str(cloud.id) if cloud is not None else None,
         last_seen_at=turn.claimed_by.last_heartbeat_at if turn.claimed_by_id else None,
         menu_pending=menu_pending,
-        detail=(((turn.result_note or "").strip()[:DETAIL_MAX] or None) if state == FAILED
+        detail=(failure(turn) if state == FAILED
                 else rejection(turn) if state == CANCELLED else None),
         finished_at=turn.finished_at if state in TERMINAL else None,
         # Named only when the requirement is what blocks it (`Reach`), so a turn
