@@ -13,6 +13,7 @@ from canopy_sdk.products import manifest_version
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.agents.models import Agent
 from apps.tokens.models import AppCredential
 from apps.workspaces import permissions as perms
 from apps.workspaces.models import Workspace
@@ -56,6 +57,18 @@ def _site(workspace_id: str, name: str):
     return site
 
 
+def _responder(product: Product, slug: str) -> Agent | None:
+    """The agent to give the product's problems to: one of its own organisation (`problem_work.responder`)."""
+    from . import problem_work  # noqa: PLC0415 — it reaches the harness, which reaches this app
+
+    if not (slug or "").strip():
+        return None
+    agent = Agent.objects.filter(slug=slug.strip()).first()
+    if agent is None or not problem_work.in_organisation(product.workspace_id, agent):
+        raise AreaError(f"no agent {slug.strip()!r} in this product's organisation")
+    return agent
+
+
 def create_product(*, workspace_id: str, slug: str, name: str, description: str = "", repos=None,
                    site: str = "") -> Product:
     if not v.is_key(slug or ""):
@@ -69,8 +82,9 @@ def create_product(*, workspace_id: str, slug: str, name: str, description: str 
         raise ProductTaken(f"the slug {slug!r} is taken; choose another") from e
 
 
-def edit_product(product: Product, *, name=None, description=None, repos=None, site=None) -> Product:
-    """Change what is given; `site` is a host site's name, "" to unlink."""
+def edit_product(product: Product, *, name=None, description=None, repos=None, site=None, responder=None) -> Product:
+    """Change what is given; `site` is a host site's name, "" to unlink; `responder` an agent's slug, "" for canopy's
+    default."""
     if name is not None or description is not None:
         product.name, product.description = _texts(product.name if name is None else name,
                                                    product.description if description is None else description)
@@ -78,7 +92,9 @@ def edit_product(product: Product, *, name=None, description=None, repos=None, s
         product.repos = _repos(repos)
     if site is not None:
         product.site = _site(product.workspace_id, site)
-    product.save(update_fields=["name", "description", "repos", "site", "updated_at"])
+    if responder is not None:
+        product.responder = _responder(product, responder)
+    product.save(update_fields=["name", "description", "repos", "site", "responder", "updated_at"])
     return product
 
 

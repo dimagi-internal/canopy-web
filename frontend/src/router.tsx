@@ -103,6 +103,7 @@ import { AboutPage } from './pages/AboutPage'
 import { AboutBrainPage } from './pages/AboutBrainPage'
 import SupervisorPage from '@/pages/SupervisorPage'
 import { InvestigationPage } from '@/pages/InvestigationPage'
+import { ProductPage } from '@/pages/products/ProductPage'
 import { BrainPage } from '@/pages/BrainPage'
 import ActivityPage from '@/pages/ActivityPage'
 import SchedulesPage from './pages/SchedulesPage'
@@ -428,6 +429,7 @@ export const routeTable: RouteObject[] = [
       { path: '/w/:workspace/machines/:key', element: <MachinePage /> },
       { path: '/w/:workspace/analytics', element: <WorkspaceAnalyticsPage /> },
       { path: '/w/:workspace/pulse', element: <PulsePage /> },
+      { path: '/w/:workspace/products/:slug', element: <ProductPage /> },
       { path: '/w/:workspace/network', element: <WorkspaceNetworkPage /> },
       // Canopy learning for this workspace and the ones below it, as the viewer's role there allows.
       { path: '/w/:workspace/brain', element: <BrainPage /> },

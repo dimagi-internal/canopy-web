@@ -13,6 +13,10 @@ recognise, each with its weekly numbers. `docs/architecture/products.md`.
   AreaWeek     one number of one area for one week: a metric from a closed list, a non-negative int, and where it came
                from (canopy counting itself, or the product reporting). Counts only: nothing here can hold an id, an
                email or a sentence (`vocabulary`). `actor` splits a total between people and agents, where known.
+  ProductProblem  one kind of error the product has (or its silence), however often: where in the code, how often, first
+               and last seen, its latest code path, and whether it is open, fixed or ignored (`problems.py`). Never what
+               an error said, or whose it was.
+  ErrorFeed    whether the product is telling canopy about its errors at all: its last report, its release.
   AreaReport   the record of a week being counted: when, whether the week was over, how each number was counted and
                from which list of areas. What tells a real change from a half-finished week or a new way of counting.
 """
@@ -47,6 +51,9 @@ class Product(models.Model):
     #: When it last sent canopy something through the product API, and how it proved itself (`site`, `key`).
     last_report_at = models.DateTimeField(null=True, blank=True)
     last_report_via = models.CharField(max_length=8, blank=True, default="")
+    #: The agent that looks at its problems (`problem_work.responder`); null = the fleet's debugger agent, where that is
+    #: in the product's organisation.
+    responder = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -226,6 +233,74 @@ class AreaReport(models.Model):
 
     def version(self, metric: str) -> int:
         return int((self.definitions.get(metric) or {}).get("version") or 0)
+
+
+class ErrorFeed(models.Model):
+    """Whether a product is telling canopy about its errors. None = it never has. A test error only moves
+    `last_test_at`: trying the connection from a laptop is not the product running."""
+
+    product = models.OneToOneField(Product, on_delete=models.CASCADE, related_name="error_feed")
+    first_report_at = models.DateTimeField(null=True, blank=True)
+    last_report_at = models.DateTimeField(null=True, blank=True)
+    last_test_at = models.DateTimeField(null=True, blank=True)
+    #: The release the latest report came from, as the product names it.
+    release = models.CharField(max_length=64, blank=True, default="")
+    #: The ids of the latest reports, so one sent again is counted once.
+    recent_reports = models.JSONField(default=list, blank=True)
+
+
+class ProductProblem(models.Model):
+    """One problem of a product: one row however often it happens, and no row per time it did."""
+
+    ERROR, SILENCE = "error", "silence"
+    KINDS = [(ERROR, "Error"), (SILENCE, "Stopped reporting")]
+    OPEN, FIXED, IGNORED = "open", "fixed", "ignored"
+    STATUSES = [(OPEN, "Open"), (FIXED, "Fixed"), (IGNORED, "Ignored")]
+    NEW, RETURNED, JUMPED = "new", "returned", "jumped"
+    WHYS = [(NEW, "New"), (RETURNED, "Came back after it was fixed"), (JUMPED, "Far more than usual")]
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="problems")
+    kind = models.CharField(max_length=8, choices=KINDS, default=ERROR)
+    #: What makes it one problem: the class and the product's own file and function it happened in.
+    fingerprint = models.CharField(max_length=64)
+    type = models.CharField(max_length=150, blank=True, default="")
+    file = models.CharField(max_length=200, blank=True, default="")
+    function = models.CharField(max_length=150, blank=True, default="")
+    line = models.PositiveIntegerField(default=0)
+    #: The product area it is in: what the product said, else the area whose `code` claims the file; "" when none does.
+    area_key = models.CharField(max_length=64, blank=True, default="")
+    #: The code path of its latest time, outermost first: [{file, function, line}].
+    frames = models.JSONField(default=list, blank=True)
+    request_id = models.CharField(max_length=100, blank=True, default="")
+    count = models.PositiveBigIntegerField(default=0)
+    #: {day (UTC): how often}, the last `problems.DAYS_KEPT` days: its trend, and what "more than usual" is judged by.
+    days = models.JSONField(default=dict, blank=True)
+    first_seen_at = models.DateTimeField()
+    last_seen_at = models.DateTimeField()
+    first_release = models.CharField(max_length=64, blank=True, default="")
+    last_release = models.CharField(max_length=64, blank=True, default="")
+    status = models.CharField(max_length=8, choices=STATUSES, default=OPEN)
+    why = models.CharField(max_length=8, choices=WHYS, default=NEW)
+    #: How many times it came back after being fixed.
+    returns = models.PositiveIntegerField(default=0)
+    #: When it was last marked fixed or ignored, by whom (null = canopy or an agent's login gone) and in what words.
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    decided_note = models.TextField(blank=True, default="")
+    #: Fixed by code this release does not run yet: from it, the error is only counted. "" = fixed there and then.
+    fixed_after_release = models.CharField(max_length=64, blank=True, default="")
+    #: The investigation canopy gave its agent, whose alert says who has it.
+    investigation = models.OneToOneField("harness.FailureInvestigation", null=True, blank=True,
+                                         on_delete=models.SET_NULL, related_name="product_problem")
+
+    class Meta:
+        ordering = ["-last_seen_at", "-pk"]
+        constraints = [models.UniqueConstraint(fields=["product", "fingerprint"], name="product_problem_one_row")]
+        indexes = [models.Index(fields=["product", "status", "-last_seen_at"], name="product_problem_open")]
+
+    def __str__(self) -> str:
+        return f"{self.product_id}/{self.pk} {self.type or self.kind} {self.status}"
 
 
 class ProductKey(models.Model):

@@ -63,7 +63,7 @@ areas:
   - key: products
     name: Products and areas
     description: The products canopy's workspaces own, their areas, and each area's weekly use that Brain and Pulse read.
-    code: [apps/products/**]
+    code: [apps/products/**, frontend/src/pages/products/**, sdk/python/src/canopy_sdk/errors.py]
     docs: [docs/architecture/products.md]
     mcp_tools: ["*product*", "*area_usage*"]
   - key: runners

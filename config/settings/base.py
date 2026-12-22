@@ -954,6 +954,12 @@ CANOPY_AUTO_DEBUG_MAX_PER_HOUR = env.int("CANOPY_AUTO_DEBUG_MAX_PER_HOUR", defau
 CANOPY_AUTO_DEBUG_MAX_PER_DAY = env.int("CANOPY_AUTO_DEBUG_MAX_PER_DAY", default=10)
 CANOPY_AUTO_DEBUG_LOST = env.bool("CANOPY_AUTO_DEBUG_LOST", default=False)
 
+# --- canopy's own errors, as the product `canopy` (apps/products/own_errors.py) ---
+# On in production; CANOPY_REPORT_ERRORS=false stops it. The release is the commit the
+# image was built from (Dockerfile), "" for a local build.
+CANOPY_REPORT_ERRORS = env.bool("CANOPY_REPORT_ERRORS", default=False)
+CANOPY_RELEASE = env("CANOPY_RELEASE", default="")
+
 # --- People: no digest turn ---
 # Facts about a person are recorded IN the session that learned them (the envelope's
 # person block and turn.md tell the agent to `hcp_addPreference`). There is no per-conversation

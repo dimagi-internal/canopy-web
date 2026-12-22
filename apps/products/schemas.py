@@ -70,6 +70,8 @@ class ProductPatchIn(StrictModel):
     repos: list[str] | None = Field(None, max_length=20)
     site: str | None = Field(None, max_length=100, description="A host site of the product's workspace, by name; "
                                                                "\"\" unlinks it.")
+    responder: str | None = Field(None, max_length=64, description="The agent its problems go to, by slug; \"\" is "
+                                                                   "canopy's default.")
 
 
 class ProductConnectionOut(StrictModel):
@@ -335,3 +337,111 @@ class ProductSelfOut(StrictModel):
     name: str
     workspace: str
     areas: list[ProductSelfAreaOut]
+
+
+class ErrorFrame(StrictModel):
+    """One step of a code path. The product's own files are relative to its root; code canopy cannot name is `other`."""
+
+    file: str = Field(max_length=200)
+    function: str = Field(max_length=150)
+    line: int = Field(ge=0, le=10**6)
+
+
+class ErrorProblemIn(StrictModel):
+    """One kind of error, since the last report. The shapes are `canopy_sdk.errors.check_report`'s: no field here can
+    hold a sentence."""
+
+    type: str = Field(max_length=150, description="The exception's class, dotted by its module.")
+    file: str = Field(max_length=200)
+    function: str = Field(max_length=150)
+    line: int = Field(ge=0, le=10**6)
+    count: int = Field(ge=1, le=10**9)
+    first_at: str = Field(max_length=40, description="ISO 8601, with a time zone.")
+    last_at: str = Field(max_length=40)
+    area: str = Field("", max_length=64, description="The product area it is in, when the product knows.")
+    request_id: str = Field("", max_length=100)
+    frames: list[ErrorFrame] = Field(max_length=26, description="The latest time's code path, outermost first.")
+
+
+class ErrorReportIn(StrictModel):
+    product: str = Field(max_length=64)
+    report_id: str = Field(max_length=32, description="32 hex characters, new for each report and kept for a retry.")
+    release: str = Field("", max_length=64)
+    problems: list[ErrorProblemIn] = Field(max_length=100)
+
+
+class ErrorReportOut(StrictModel):
+    product: str
+    stored: int
+    # It was the test error (`canopy_test_error`): noted, and no problem made.
+    test: bool
+    # This `report_id` was already counted.
+    again: bool
+
+
+class ProblemAgentOut(StrictModel):
+    slug: str
+    name: str
+
+
+class ProductProblemOut(StrictModel):
+    id: int
+    # `silence` is the product having stopped reporting.
+    kind: Literal["error", "silence"]
+    type: str
+    file: str
+    function: str
+    line: int
+    area: str
+    frames: list[ErrorFrame]
+    request_id: str
+    count: int
+    # {day (UTC): how often}, for the days it happened, up to 30 back.
+    days: dict[str, int]
+    first_seen_at: dt.datetime
+    last_seen_at: dt.datetime
+    first_release: str
+    last_release: str
+    status: Literal["open", "fixed", "ignored"]
+    # Why it was opened: new, returned after a fix, or ignored and far more than usual.
+    why: Literal["new", "returned", "jumped"]
+    returns: int
+    decided_at: dt.datetime | None
+    decided_by: str
+    decided_note: str
+    # Fixed in code the product does not run yet: only counted until it runs a new release.
+    waits_for_release: bool
+    investigation: int | None
+    # `failure-investigations`' status; "" with none.
+    investigation_status: str
+    # Who has it now, by name: its agent, or the person it was handed to (`with_person`, and what they are asked).
+    held_by: str
+    with_person: bool
+    asked_for: str
+
+
+class ProductProblemsOut(StrictModel):
+    product: str
+    name: str
+    workspace: str
+    may_manage: bool
+    # Whether canopy hears from the product: `stopped` is not healthy, whatever the list holds.
+    state: Literal["never", "reporting", "stopped"]
+    last_report_at: dt.datetime | None
+    last_test_at: dt.datetime | None
+    release: str
+    # Who its problems go to; null when no agent of its organisation can take them.
+    responder: ProblemAgentOut | None
+    # A manager chose it, rather than canopy's default.
+    responder_chosen: bool
+    open: int
+    fixed: int
+    ignored: int
+    problems: list[ProductProblemOut]
+
+
+class ProblemDecideIn(StrictModel):
+    status: Literal["fixed", "ignored", "open"]
+    next_release: bool = Field(False, description="With `fixed`: the fix is not live yet, so only count the error until "
+                                                  "the product runs a new release.")
+    note: str = Field("", max_length=2000)

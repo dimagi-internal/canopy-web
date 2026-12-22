@@ -122,6 +122,10 @@ ARG RUNNER_CLOUD_CODE_SHA=""
 ENV RUNNER_CLOUD_CODE_SHA=$RUNNER_CLOUD_CODE_SHA
 ARG RUNNER_CLOUD_CODE_COMMITTED_AT="0"
 ENV RUNNER_CLOUD_CODE_COMMITTED_AT=$RUNNER_CLOUD_CODE_COMMITTED_AT
+# The commit this image was built from: the release canopy reports its own errors
+# with (apps/products/own_errors.py). It changes every build, so it goes last.
+ARG CANOPY_RELEASE=""
+ENV CANOPY_RELEASE=$CANOPY_RELEASE
 
 EXPOSE 8000
 # --ws-ping-interval 5: uvicorn sends a WebSocket ping every 5s. This IS the idle

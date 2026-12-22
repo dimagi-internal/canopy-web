@@ -2,6 +2,19 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.46.0 — 2026-12-22
+
+**A product tells canopy which errors it has.**
+
+- New `canopy_sdk.errors`: `install(client, release=…, root=…)` groups a process's errors and sends canopy a summary
+  every few minutes: the class, the code path of the latest time (file, function, line), how often, first and last
+  seen, the release and a request id. Never a message, a log line, a local variable, the request or a person. It covers
+  web requests, background jobs and threads, and an error that was caught and logged. It never raises, never blocks, and
+  waits quietly when canopy is away or does not take error reports.
+- In Django: `canopy_sdk.django.errors.install("my-product", release=…)` from `AppConfig.ready`, and `manage.py
+  canopy_test_error` to prove the connection.
+- `ProductClient.report_errors`, and `errors.check_report`: the contract, checked by both halves.
+
 ## 0.45.0 — 2026-12-22
 
 **A site calls Claude through canopy, with Anthropic's own SDK and no Anthropic key.**
