@@ -10,6 +10,7 @@ import { createChartSync, type TimeSelection } from '@/components/timeChart/time
 import { momentLabel } from '@/components/timeChart/timeScale'
 import { usePolled } from '@/hooks/usePolled'
 import { runnerHref, scopedPath } from '@/lib/scopedLinks'
+import { statusWord } from '@/lib/statusWords'
 import { HealthViews } from '../HealthViews'
 import { MachineRangeBar, useMachineRange } from './MachineRangeBar'
 import { TurnLanes } from './TurnLanes'
@@ -77,11 +78,11 @@ function Machine({ d, onZoom }: { d: MachineDetailOut; onZoom: (s: TimeSelection
           <div className="space-y-3">
             <TimeChart {...frame} title="Memory" height={170} stacked max={total} format={size}
                        summary={`least free ${size(m.lowest_available_mb)}`}
-                       limit={{ value: total - MEMORY_FLOOR_MB, label: 'no new turns above this' }}
+                       limit={{ value: total - MEMORY_FLOOR_MB, label: 'no new runs above this' }}
                        marks={m.points.filter((p) => p.oom_kills).map((p) => ({ t: Date.parse(p.at), label: `${p.oom_kills} killed` }))}
                        series={[
                          { key: 'other_mb', label: 'everything else', stroke: 'stroke-muted-foreground', fill: 'fill-muted-foreground' },
-                         { key: 'turns_mb', label: 'turns', stroke: 'stroke-info', fill: 'fill-info' },
+                         { key: 'turns_mb', label: 'runs', stroke: 'stroke-info', fill: 'fill-info' },
                        ]} />
             <TimeChart {...frame} title="Processor" height={100} max={100} format={percent}
                        series={[{ key: 'cpu_pct', label: 'busy', stroke: 'stroke-info', fill: 'fill-info' }]} />
@@ -93,19 +94,19 @@ function Machine({ d, onZoom }: { d: MachineDetailOut; onZoom: (s: TimeSelection
                          { key: 'io_wait', label: 'disk', stroke: 'stroke-special' },
                        ]} />
             <TimeChart {...frame} title="Disk" height={90} max={disk} format={size}
-                       limit={{ value: disk - DISK_FLOOR_MB, label: 'no new turns above this' }}
+                       limit={{ value: disk - DISK_FLOOR_MB, label: 'no new runs above this' }}
                        series={[{ key: 'disk_used_mb', label: 'used', stroke: 'stroke-info', fill: 'fill-info' }]} />
-            <TimeChart {...frame} title="Turns at once" height={90} max={Math.max(cap, most(m.points.map((p) => p.turns)), 1)}
+            <TimeChart {...frame} title="Runs at once" height={90} max={Math.max(cap, most(m.points.map((p) => p.turns)), 1)}
                        format={(n) => String(Math.round(n * 10) / 10)}
                        series={[{ key: 'turns', label: 'running', stroke: 'stroke-info', fill: 'fill-info' }]} />
           </div>
         )}
 
-      <section aria-label="Turns">
+      <section aria-label="Runs">
         <h3 className="text-[13px] font-semibold text-foreground">What ran</h3>
         <p className="mb-2 text-[12px] text-muted-foreground">
-          One bar per turn, stronger in colour the more memory it took. Choose one to see it and open its session.
-          {d.turns_cut && ` Only the newest ${d.turns.length} of ${m.turns} turns are listed.`}
+          One bar per run, stronger in colour the more memory it took. Choose one to see it and open its session.
+          {d.turns_cut && ` Only the newest ${d.turns.length} of ${m.turns} runs are listed.`}
         </p>
         <TurnLanes turns={d.turns} startMs={frame.startMs} endMs={frame.endMs} sync={sync} chosen={chosen} onChoose={setChosen} />
         {turn && <TurnFacts turn={turn} frame={frame} />}
@@ -113,9 +114,9 @@ function Machine({ d, onZoom }: { d: MachineDetailOut; onZoom: (s: TimeSelection
       </section>
 
       {d.outside_turns.length > 0 && (
-        <section aria-label="Outside turns" className="text-[12px]">
-          <h3 className="text-[13px] font-semibold text-foreground">Running now, outside any turn</h3>
-          <p className="text-muted-foreground">The runner itself, and anything a finished turn left behind.</p>
+        <section aria-label="Outside runs" className="text-[12px]">
+          <h3 className="text-[13px] font-semibold text-foreground">Running now, outside any run</h3>
+          <p className="text-muted-foreground">The runner itself, and anything a finished run left behind.</p>
           <p className="mt-1 tabular-nums text-foreground">{d.outside_turns.map((p) => `${p.name} ${size(p.mb)}`).join(' · ')}</p>
         </section>
       )}
@@ -156,7 +157,7 @@ function TurnFacts({ turn, frame }: {
     <div className="my-3 rounded-lg border border-border bg-card p-3 text-[12px]" data-testid="turn-facts">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <span className="font-medium text-foreground">{turn.agent || 'No agent'}: <TurnName turn={turn} /></span>
-        <span className="text-muted-foreground">{momentLabel(Date.parse(turn.started_at))}, {lasted(turn)}, {turn.status}</span>
+        <span className="text-muted-foreground">{momentLabel(Date.parse(turn.started_at))}, {lasted(turn)}, {statusWord('run', turn.status).label.toLowerCase()}</span>
       </div>
       <dl className="mb-2 flex flex-wrap gap-x-6 gap-y-1">
         {fact('Highest', size(peakOf(turn) || null))}
@@ -166,7 +167,7 @@ function TurnFacts({ turn, frame }: {
           : turn.finished_at ? 'not measured' : 'known when it ends')}
       </dl>
       {points.length > 0
-        ? <TimeChart {...frame} startMs={startMs} endMs={endMs} shadeGaps={false} title="This turn’s memory" points={points} height={100} format={size}
+        ? <TimeChart {...frame} startMs={startMs} endMs={endMs} shadeGaps={false} title="This run’s memory" points={points} height={100} format={size}
                      max={Math.ceil(most(points.map((p) => p.v.mb)) / 512) * 512}
                      series={[{ key: 'mb', label: 'held', stroke: 'stroke-info', fill: 'fill-info' }]} />
         : <p className="text-muted-foreground">
@@ -184,7 +185,7 @@ function TurnsTable({ turns, chosen, onChoose }: {
 }): JSX.Element {
   const [byMemory, setByMemory] = useState(true)
   const rows = byMemory ? [...turns].sort((a, b) => peakOf(b) - peakOf(a)) : turns
-  if (!turns.length) return <p className="mt-2 text-[12px] text-muted-foreground">No turn ran here in this range.</p>
+  if (!turns.length) return <p className="mt-2 text-[12px] text-muted-foreground">Nothing ran here in this range.</p>
   const head = (label: string, on: boolean, set: () => void) => (
     <button type="button" onClick={set} aria-pressed={on} className={on ? 'text-foreground underline' : 'hover:underline'}>{label}</button>
   )

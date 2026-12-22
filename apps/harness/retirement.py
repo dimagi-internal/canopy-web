@@ -91,6 +91,7 @@ RULES: dict[str, str] = {
     "harness.RunnerLeave.runner": KEEP,
     "harness.RunnerLeave.to_runner": KEEP,
     "harness.RunnerDrill.runner": KEEP,
+    "harness.MachineSample.runner": KEEP,  # pruned by age (`machine_samples.prune`)
     "harness.RunnerProjectRequest.runner": KEEP,
     "harness.RunnerMint.runner": KEEP,
     "harness.SignInRequest.runner": KEEP,

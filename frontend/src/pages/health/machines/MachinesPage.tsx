@@ -36,13 +36,13 @@ export function MachinesPage(): JSX.Element {
 type Metric = 'memory' | 'cpu' | 'turns' | 'disk'
 const METRICS: { value: Metric; label: string }[] = [
   { value: 'memory', label: 'Memory' }, { value: 'cpu', label: 'Processor' },
-  { value: 'turns', label: 'Turns' }, { value: 'disk', label: 'Disk' },
+  { value: 'turns', label: 'Runs' }, { value: 'disk', label: 'Disk' },
 ]
 const LINES: Record<Metric, { series: ChartSeries[]; format: (n: number) => string; stacked?: boolean }> = {
   memory: {
     stacked: true, format: size,
     series: [{ key: 'other_mb', label: 'everything else', stroke: 'stroke-muted-foreground', fill: 'fill-muted-foreground' },
-      { key: 'turns_mb', label: 'turns', stroke: 'stroke-info', fill: 'fill-info' }],
+      { key: 'turns_mb', label: 'runs', stroke: 'stroke-info', fill: 'fill-info' }],
   },
   cpu: { format: percent, series: [{ key: 'cpu_pct', label: 'busy', stroke: 'stroke-info', fill: 'fill-info' }] },
   turns: { format: (n) => String(Math.round(n * 10) / 10), series: [{ key: 'turns', label: 'at once', stroke: 'stroke-info', fill: 'fill-info' }] },
@@ -79,8 +79,8 @@ function Fleet({ fleet, workspace, search, onZoom }: {
           <thead><Tr head="plain">
             <Th density="cozy-gap">Machine</Th><Th density="cozy-gap">Now</Th>
             <Th density="cozy-gap" align="right">Memory used</Th><Th density="cozy-gap" align="right">Least free</Th>
-            <Th density="cozy-gap" align="right">Processor</Th><Th density="cozy-gap" align="right">Turns now</Th>
-            <Th density="cozy-gap" align="right">Disk free</Th><Th density="cozy-gap" align="right">Turns in range</Th>
+            <Th density="cozy-gap" align="right">Processor</Th><Th density="cozy-gap" align="right">Runs now</Th>
+            <Th density="cozy-gap" align="right">Disk free</Th><Th density="cozy-gap" align="right">Runs in range</Th>
             <Th density="cozy-gap" align="right">Killed, out of memory</Th><Th density="cozy">Recorded</Th>
           </Tr></thead>
           <tbody>
@@ -145,14 +145,14 @@ function firstWords(machines: readonly MachineOut[]): string {
 function Agents({ fleet }: { fleet: MachineFleetOut }): JSX.Element {
   return (
     <section aria-label="Memory by agent" className="overflow-x-auto">
-      <h2 className="text-[13px] font-semibold text-foreground">Memory a turn takes, by agent</h2>
+      <h2 className="text-[13px] font-semibold text-foreground">Memory a run takes, by agent</h2>
       <p className="mb-2 text-[12px] text-muted-foreground">
-        Each turn’s highest moment, counting everything it started. “Measured” is how many of the turns reported it.
+        Each run’s highest moment, counting everything it started. “Measured” is how many of the runs reported it.
       </p>
-      {fleet.agents.length === 0 ? <p className="text-[12px] text-muted-foreground">No turns ran in this range.</p> : (
+      {fleet.agents.length === 0 ? <p className="text-[12px] text-muted-foreground">Nothing ran in this range.</p> : (
         <table className="w-full max-w-3xl text-[12px]" data-testid="machine-agents">
           <thead><Tr head="plain">
-            <Th density="compact-gap">Agent</Th><Th density="compact-gap" align="right">Turns</Th>
+            <Th density="compact-gap">Agent</Th><Th density="compact-gap" align="right">Runs</Th>
             <Th density="compact-gap" align="right">Measured</Th><Th density="compact-gap" align="right">Half stay under</Th>
             <Th density="compact-gap" align="right">9 in 10 stay under</Th><Th density="compact" align="right">Largest</Th>
           </Tr></thead>

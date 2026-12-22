@@ -28,7 +28,7 @@ export function size(mb: number | null | undefined): string {
 export const percent = (n: number | null | undefined): string => (n == null ? '—' : `${Math.round(n)}%`)
 
 const WHY: Record<string, string> = {
-  setup: 'setting up', turn_cap: 'at its limit of turns', memory: 'low on memory', disk: 'low on disk',
+  setup: 'setting up', turn_cap: 'at its limit of runs', memory: 'low on memory', disk: 'low on disk',
   token_refused: 'its login was refused', data_mode: 'its data mode is not known',
 }
 
