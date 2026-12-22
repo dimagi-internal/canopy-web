@@ -102,7 +102,7 @@ def messages_before(session: Session, before: int, limit: int | None = None):
 
 
 def _normalized_prompt(text: str) -> str:
-    return authorship.without_attachment_note(text or "").strip()
+    return authorship.as_sent(text or "").strip()
 
 
 def program_prompts(session: Session) -> set[str]:

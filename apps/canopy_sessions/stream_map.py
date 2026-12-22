@@ -66,6 +66,8 @@ def turn_event_to_frames(evt: dict, resolve_message_id: Callable[[int], str]) ->
             # the result back in the payload so a watcher does not have to
             # wait for a reload to see it.
             author = payload.get("author")
+            if author is not None:
+                text = authorship.without_rider_note(text)  # as the stored row reads
         data = {"message_id": mid, "turn_index": ordinal, "plaintext": text, "author": author}
         # The send's nonce, when this line was a web send (session_sync hands it
         # over from the stored row): the sender's browser matches its own
