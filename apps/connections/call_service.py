@@ -40,15 +40,15 @@ from datetime import timedelta
 from urllib.parse import quote, quote_plus
 from uuid import UUID
 
-import orjson
 import requests
 import urllib3
 from django.db.models import DateTimeField, F, Value
 from django.db.models.functions import Least
 from django.urls import reverse
 from django.utils import timezone
+from pydantic_core import PydanticSerializationError
 
-from apps.api.renderers import orjson_bytes
+from apps.api.renderers import json_bytes
 from apps.common.rate_limit import over
 from apps.common.views_debug import is_machine
 from apps.workspaces.links import base_url
@@ -710,8 +710,8 @@ def _without(raw: bytes, token: str) -> bytes:
 
 
 def _answer(status: int, raw: bytes, provider: str, matched: calls.Match, sent: _Sent) -> dict:
-    """What goes back, with Salesforce's `limits` when it sent them. JSON orjson can't write (a number
-    over 64 bits, nesting too deep) is refused here, where a sentence can still be said: the renderer's
+    """What goes back, with Salesforce's `limits` when it sent them. JSON the renderer can't write
+    quickly (nesting too deep) is refused here, where a sentence can still be said: the renderer's
     slow fallback is for stored data, not a provider's answer. A provider limiting calls is refused as
     `provider_rate_limited` (`_limited`)."""
     extra = {"limits": sent.limits} if sent.limits else {}
@@ -720,8 +720,8 @@ def _answer(status: int, raw: bytes, provider: str, matched: calls.Match, sent: 
         return {"status": status, "body": None, **extra}
     try:
         out = {"status": status, "body": json.loads(raw), **extra}
-        orjson_bytes(out)
-    except (RecursionError, orjson.JSONEncodeError):
+        json_bytes(out)
+    except (RecursionError, PydanticSerializationError):
         sent.outcome = "unreadable"
         raise _unreadable(provider, matched) from None
     except ValueError:

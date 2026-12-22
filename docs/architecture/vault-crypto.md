@@ -137,7 +137,8 @@ a chartered member only when a trusted person endorsed its RSA key. Operator ste
   writer trusts (`frontend/src/vault/trust.ts::assess`); a person's RSA key through their verified binding.
   canopy-web serves both with the recipients (`zk_endorse.recipients`). A writer that cannot verify a
   recipient's RSA key does not seal RSA to it. A sealed AWS grant's approver is shown an unendorsed RSA
-  key of a machine they trust and confirms it by fingerprint; their endorsement is stored with the approval
+  key of a machine they trust, named by its fleet, and confirms it by fingerprint; their endorsement travels in the
+  approval and is stored by its touch (`zk_endorse.add_with_approval`), before any touch is asked for
   (`frontend/src/aws/sealedSession.ts::machinesToSealTo`), because the downgrade guard refuses P-256 to it.
 - **`zks3` waits for the readers' CLI.** A sealed value is `zks3` when any entry is RSA and every machine
   among its readers runs a canopy CLI that reads zk-v3 (`apps/harness/canopy_release.py::reads_vault_v3`,

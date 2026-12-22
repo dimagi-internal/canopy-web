@@ -393,7 +393,7 @@ ADAPTER_BIN = "claude-agent-acp"
 #: The one adapter version every runner runs: the signed bundle installs it
 #: (`runner/packaging/versions.json`, which the build checks against this), and
 #: `install_adapter` installs it and replaces any other version under its prefix.
-ADAPTER_VERSION = "0.109.1"
+ADAPTER_VERSION = "0.119.2"
 #: The oldest Claude Code a turn may run on (`runner/packaging/versions.json`
 #: `claude_code.min_version`, which a test checks against this).
 #:

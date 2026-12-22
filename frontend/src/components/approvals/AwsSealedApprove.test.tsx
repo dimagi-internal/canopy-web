@@ -14,6 +14,7 @@ vi.mock('@/aws/sealedSession', () => ({
   machinesToSealTo: (...a: unknown[]) => machinesToSealTo(...a),
   makeSealedSession: (...a: unknown[]) => makeSealedSession(...a),
   vouchForMachineKeys: (...a: unknown[]) => vouchForMachineKeys(...a),
+  selfOf: (ks: { user_id: string }) => ({ userId: ks.user_id, publicJwk: {} }),
   SealedSessionError: class extends Error {},
 }))
 vi.mock('@/api/awsSealed', () => ({
@@ -26,6 +27,7 @@ vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: () =
 vi.mock('@/vault/UnlockPrompt', () => ({ useUnlockPrompt: () => ({ prompt: vi.fn(), element: null }) }))
 vi.mock('@/vault/trust', () => ({ savePins: vi.fn() }))
 
+import { MemoryRouter } from 'react-router-dom'
 import type { ApprovalCard } from '@/api/approvals'
 import { AwsSealedApprove } from './AwsSealedApprove'
 
@@ -71,13 +73,18 @@ describe('AwsSealedApprove', () => {
 
   it('shows an RSA key nobody confirmed, then approves with it confirmed', async () => {
     approveSealedGrant
-      .mockResolvedValueOnce({ kind: 'keys', keys: [{ kid: 'onqU6Y2Z79oG9qiX', machines: ['fleet-1', 'fleet-2'] }] })
+      .mockResolvedValueOnce({ kind: 'keys', keys: [{ kid: 'onqU6Y2Z79oG9qiX', machines: ['box-1', 'box-2'], fleet: {
+        id: 'f1', name: 'dimagi-fleet-1', workspace: 'dimagi', rsa_approved_by: 'jj@dimagi.com', rsa_approved_at: '2026-12-05T12:00:00Z' } }] })
       .mockResolvedValueOnce({ kind: 'approved', card: CARD, session: SESSION })
-    render(<AwsSealedApprove card={CARD} step={STEP} comment="" onCard={() => undefined} />)
+    render(<MemoryRouter><AwsSealedApprove card={CARD} step={STEP} comment="" onCard={() => undefined} /></MemoryRouter>)
     fireEvent.click(screen.getByTestId('aws-sealed-run'))
     const prompt = await screen.findByTestId('confirm-machine-keys')
     expect(prompt.textContent).toContain('ONQU 6Y2Z 79OG 9QIX')
-    expect(prompt.textContent).toContain('fleet-1, fleet-2')
+    // The fleet they approved, never a list of machines they cannot place.
+    expect(prompt.textContent).toContain('ace runs on the fleet dimagi-fleet-1')
+    expect(prompt.textContent).toContain('jj@dimagi.com approved this key')
+    expect(prompt.textContent).not.toContain('box-1')
+    expect(prompt.querySelector('a')?.getAttribute('href')).toBe('/w/dimagi/settings/topology/fleets/f1')
     fireEvent.click(screen.getByTestId('confirm-machine-keys-accept'))
     await waitFor(() => expect(screen.getByTestId('aws-sealed-done')).toBeTruthy())
     expect([...approveSealedGrant.mock.calls[1][4]]).toEqual(['onqU6Y2Z79oG9qiX'])
@@ -106,6 +113,24 @@ describe('AwsSealedApprove', () => {
     expect(approveSealedGrant).not.toHaveBeenCalled()
     expect(putSealedSession).toHaveBeenCalledWith('ace', 5, { value_zk: 'zks1:x', expires_at: '2030-01-01T01:00:00Z' })
     expect(vouchForMachineKeys.mock.calls[0][2]).toEqual(['k1'])
+  })
+
+  it('renewing asks about a key before the touch, so it still takes one', async () => {
+    getAwsGrant.mockResolvedValue(grant(120, 20))
+    unlock.mockResolvedValue({ userId: '7', publicJwk: {} })
+    machinesToSealTo
+      .mockResolvedValueOnce({ keys: [{ kid: 'onqU6Y2Z79oG9qiX', machines: ['my-laptop'] }] })
+      .mockResolvedValueOnce({ to: [], vouch: ['onqU6Y2Z79oG9qiX'] })
+    makeSealedSession.mockResolvedValue(SESSION)
+    putSealedSession.mockResolvedValue({})
+    render(<AwsSealedApprove card={{ ...CARD, status: 'done', can_decide: false }} step={STEP} comment="" renew
+                             onCard={() => undefined} />)
+    fireEvent.click(await screen.findByTestId('aws-sealed-run'))
+    expect((await screen.findByTestId('confirm-machine-keys')).textContent).toContain('ace runs on my-laptop')
+    expect(unlock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('confirm-machine-keys-accept'))
+    await waitFor(() => expect(screen.getByTestId('aws-sealed-done')).toBeTruthy())
+    expect(unlock).toHaveBeenCalledTimes(1)
   })
 
   it('an approved grant whose keys last as long as it does says so, with no button to press', async () => {

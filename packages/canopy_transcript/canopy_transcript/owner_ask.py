@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 
+from .narration import spoken_text
 from .records import read_tail_records
 
 #: `For Hal's owner: <ask>`, alone on its line, tolerating markdown dressing
@@ -68,9 +69,7 @@ def final_text(records: list[dict]) -> str:
         if isinstance(content, str):
             parts.append(content)
         elif isinstance(content, list):
-            parts.extend(b["text"] for b in reversed(content)
-                         if isinstance(b, dict) and b.get("type") == "text"
-                         and isinstance(b.get("text"), str))
+            parts.extend(said for b in reversed(content) if (said := spoken_text(b)))
     return "\n".join(reversed(parts))
 
 

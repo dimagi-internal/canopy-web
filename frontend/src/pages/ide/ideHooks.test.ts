@@ -204,7 +204,7 @@ describe('useIdeData', () => {
   it('replaces "Deleting…" with "Deleted" once the runner retires the row', async () => {
     const { result } = renderHook(() => useIdeData('active'))
     await waitFor(() => expect(result.current.loading).toBe(false))
-    act(() => result.current.trackClose('s1', 'Deleting “IDE” on jj-mbp-cdp…', 'Deleted “IDE”'))
+    act(() => result.current.trackClose(['s1'], 'Deleting “IDE” on jj-mbp-cdp…', 'Deleted “IDE”'))
     expect(result.current.note?.text).toBe('Deleting “IDE” on jj-mbp-cdp…')
     expect(Object.keys(result.current.closing)).toEqual(['s1'])
     // Still listed: the line keeps saying it is in hand.
@@ -217,11 +217,25 @@ describe('useIdeData', () => {
     expect(result.current.closing).toEqual({})
   })
 
+  it('says several deletes are done only when the last of them is', async () => {
+    const row = (id: string) => ({ id, status: 'active' })
+    chat.listSessions.mockResolvedValue([row('s1'), row('s2')])
+    const { result } = renderHook(() => useIdeData('active'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    act(() => result.current.trackClose(['s1', 's2'], 'Deleting 2…', 'Deleted both'))
+    chat.listSessions.mockResolvedValue([row('s2')])
+    await act(async () => { await result.current.refresh() })
+    expect(result.current.note?.text).toBe('Deleting 2…')
+    chat.listSessions.mockResolvedValue([])
+    await act(async () => { await result.current.refresh() })
+    expect(result.current.note).toEqual({ text: 'Deleted both', error: false })
+  })
+
   it('a delete the runner never confirms turns "Deleting…" into an error, not a standing line', async () => {
     const { result } = renderHook(() => useIdeData('active'))
     await waitFor(() => expect(result.current.loading).toBe(false))
     vi.useFakeTimers({ toFake: ['Date'] })
-    act(() => result.current.trackClose('s1', 'Deleting “IDE” on jj-mbp-cdp…', 'Deleted “IDE”'))
+    act(() => result.current.trackClose(['s1'], 'Deleting “IDE” on jj-mbp-cdp…', 'Deleted “IDE”'))
     vi.setSystemTime(Date.now() + 46_000)
     await act(async () => { await result.current.refresh() })
     expect(result.current.note).toEqual({ text: UNCONFIRMED_DELETE, error: true })
@@ -231,7 +245,7 @@ describe('useIdeData', () => {
   it('a different line written since is left alone when the delete lands', async () => {
     const { result } = renderHook(() => useIdeData('active'))
     await waitFor(() => expect(result.current.loading).toBe(false))
-    act(() => result.current.trackClose('s1', 'Deleting…', 'Deleted “IDE”'))
+    act(() => result.current.trackClose(['s1'], 'Deleting…', 'Deleted “IDE”'))
     act(() => result.current.setNote({ text: 'Archived “other”', error: false }))
     chat.listSessions.mockResolvedValue([])
     await act(async () => { await result.current.refresh() })

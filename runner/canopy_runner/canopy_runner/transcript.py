@@ -98,6 +98,7 @@ _SUFFIX_RE = re.compile(r"-[0-9a-z]+$")
 from canopy_transcript import encode_project_dir  # noqa: E402,F401
 from canopy_transcript import resolve_cli_transcript as _resolve_cli
 from canopy_transcript import resolve_emdash_transcript as _resolve_emdash
+from canopy_transcript import spoken_text
 
 from . import emdash as _emdash
 
@@ -166,18 +167,13 @@ def resolve_transcript(
 
 
 def _assistant_text(content) -> str:
-    """The assistant's spoken output for a turn — TEXT blocks only. tool_use blocks
+    """The assistant's spoken output for a turn — text blocks and narration. tool_use blocks
     are intermediate machinery, not final output, so they're dropped."""
     if isinstance(content, str):
         return content.strip()
     if not isinstance(content, list):
         return ""
-    parts = [
-        b.get("text", "")
-        for b in content
-        if isinstance(b, dict) and b.get("type") == "text"
-    ]
-    return " ".join(p for p in parts if p).strip()
+    return " ".join(p for b in content if (p := spoken_text(b))).strip()
 
 
 def _user_text(content) -> str:

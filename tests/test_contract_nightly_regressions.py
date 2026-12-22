@@ -27,7 +27,7 @@ from apps.api.api import api
 from apps.api.errors import UNSTORABLE_TITLE
 from apps.api.nul_guard import holds_nul
 from apps.api.openapi_doc import NO_NUL_PATTERN
-from apps.api.renderers import OrjsonRenderer
+from apps.api.renderers import JsonRenderer
 from apps.common.pg_datetime import OffsetSafeDatetimeDumper
 from apps.common.schemas import TRIMMED_PATTERN, StrictModel
 from apps.embedding.jwks import JwksError, _refuse_private
@@ -190,8 +190,22 @@ def test_a_utc_offset_postgres_cannot_parse_is_written_as_utc():
 
 
 def test_an_integer_past_64_bits_in_stored_json_renders_instead_of_500():
-    body = OrjsonRenderer().render(None, {"payload": {"n": 2**70}}, response_status=200)
+    body = JsonRenderer().render(None, {"payload": {"n": 2**70}}, response_status=200)
     assert json.loads(body) == {"payload": {"n": 2**70}}
+
+
+def test_the_renderer_writes_nesting_its_fast_writer_refuses():
+    deep = []
+    for _ in range(300):
+        deep = [deep]
+    body = JsonRenderer().render(None, deep, response_status=200)
+    assert json.loads(body) == deep
+
+
+def test_the_renderer_keeps_the_wire_format():
+    data = {"at": dt.datetime(2026, 1, 2, 3, 4, 5, 678, tzinfo=dt.UTC), "nan": float("nan"), 1: "é"}
+    body = JsonRenderer().render(None, data, response_status=200)
+    assert body == '{"at":"2026-01-02T03:04:05.000678Z","nan":null,"1":"é"}'.encode()
 
 
 def test_a_century_of_since_minutes_is_every_row_not_an_overflow(client):

@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from canopy_transcript import is_narration, spoken_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -89,8 +91,8 @@ def parse_lines(lines: Iterable[str], *, max_turns: int | None = None) -> Parsed
 
             for block in blocks:
                 block_type = block.get("type")
-                if block_type == "text":
-                    current_assistant_text.append(block.get("text", ""))
+                if block_type == "text" or is_narration(block):
+                    current_assistant_text.append(spoken_text(block))
                 elif block_type == "tool_use":
                     if current_assistant_text:
                         session.turns.append(ParsedTurn(

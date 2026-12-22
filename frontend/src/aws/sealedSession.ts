@@ -15,14 +15,14 @@
  *      key; `zks1` while a machine's CLI cannot read zk-v3 (`writers.sealTo`). A machine whose RSA key
  *      nobody trusted has endorsed is neither: canopy-web refuses a P-256 copy to it (the downgrade
  *      guard), so the approver confirms that key by its fingerprint first (`MachineKey`), and their
- *      endorsement is stored afterwards so they are asked once per agent;
+ *      endorsement goes with the approval (step 4) so they are asked once per agent;
  *   4. send the assertion with the sealed session (`attachment`): the server approves and stores it
  *      in one transaction, so a grant is never approved without its keys.
  * A keyset with no passkey seal opens with the passphrase first, then the touch approves.
  */
 import { finishPasskeyApproval, beginPasskeyApproval, type ApprovalCard } from '@/api/approvals'
 import type { AwsSealedHolder, AwsSealing } from '@/api/awsSealed'
-import { addZkEndorsements, type VaultKeysetOut, type ZkRecipientsOut } from '@/api/vault'
+import { addZkEndorsements, type VaultKeysetOut, type ZkEndorsementIn, type ZkRecipientsOut } from '@/api/vault'
 import { endorseRsa } from '@/vault/endorsements'
 import { touchWithPrf } from '@/vault/prf'
 import { assess, changedKey, loadPins, newEndorsers, rsaOfRecipient, type Endorser, type Self } from '@/vault/trust'
@@ -38,10 +38,20 @@ export class SealedSessionError extends Error {}
 
 export interface SealedSession { valueZk: string; expiresAt: string }
 
-export const selfOf = (ks: VaultKeysetOut): Self => ({ userId: ks.user_id, publicJwk: ks.public_jwk as unknown as PublicJwk })
+/** Me, before my vault key is open: enough to decide who to seal to, so any question comes before a touch. */
+export function selfOf(ks: VaultKeysetOut): Self {
+  if (!ks.public_jwk) throw new SealedSessionError('Set up your vault key first (Settings → Security).')
+  return { userId: ks.user_id, publicJwk: ks.public_jwk as unknown as PublicJwk }
+}
 
 /** An RSA key the machines named hold, that nobody this browser trusts has vouched for. */
-export interface MachineKey { kid: string; machines: string[] }
+export interface MachineKey { kid: string; machines: string[]; fleet?: MachineFleet }
+
+/** The fleet those machines are in, as canopy-web names it (`aws_sealed.agent_devices`): words that
+ *  tell the approver whose key they are asked about, never a reason to trust it. */
+export interface MachineFleet {
+  id: string; name: string; workspace: string; rsa_approved_by?: string; rsa_approved_at?: string | null
+}
 
 /** The machines to seal to, or what the approver must decide first: the people who vouched for
  *  them, or the machines' RSA keys. `confirmed`: the kids of RSA keys the approver has confirmed;
@@ -93,17 +103,28 @@ async function withRsaKeys(machines: ZkRecipientsOut, devices: WriteTarget[],
     // A fleet's machines share one key: one question, naming each of them.
     const kid = named[named.length - 1].kid
     const names = rows.map((r) => (r.label ?? '').split(' · ')[0]).filter(Boolean)
-    ask.set(kid, { kid, machines: [...new Set([...(ask.get(kid)?.machines ?? []), ...names])] })
+    const fleet = rows.map((r) => (r as { fleet?: MachineFleet }).fleet).find(Boolean)
+    ask.set(kid, { kid, ...(fleet ? { fleet } : {}), machines: [...new Set([...(ask.get(kid)?.machines ?? []), ...names])] })
   }
   return ask.size ? { keys: [...ask.values()] } : { to, vouch: [...vouch] }
 }
 
-/** Store my endorsement (v3) of each RSA key I just confirmed, so no writer has to ask me again.
- *  Never throws: the keys are already made, and without it the next approval only asks once more. */
-export async function vouchForMachineKeys(machines: ZkRecipientsOut, me: Unlocked, kids: string[]): Promise<void> {
-  if (!kids.length) return
+/** My endorsement (v3) of each RSA key I just confirmed, so no writer has to ask me again. Never
+ *  throws: without them the next approval only asks once more. */
+export async function endorsementsOfKeys(machines: ZkRecipientsOut, me: Unlocked, kids: string[]): Promise<ZkEndorsementIn[]> {
   try {
-    const items = await Promise.all(kids.map((k) => endorseRsa(me, machines.agent_id, 'device', k, k)))
+    return await Promise.all(kids.map((k) => endorseRsa(me, machines.agent_id, 'device', k, k)))
+  } catch {
+    return []
+  }
+}
+
+/** Store them by themselves, for a flow whose unlock already stepped up (`useVaultUnlock`): the route
+ *  needs a recent step-up, so anywhere else this would ask for a second touch. */
+export async function vouchForMachineKeys(machines: ZkRecipientsOut, me: Unlocked, kids: string[]): Promise<void> {
+  const items = await endorsementsOfKeys(machines, me, kids)
+  if (!items.length) return
+  try {
     await addZkEndorsements(machines.agent, items)
   } catch {
     // Asked again at the next approval.
@@ -150,7 +171,6 @@ export interface ApproveDeps {
   unlock?: typeof unlockWithTouch
   finish?: typeof finishPasskeyApproval
   fetcher?: typeof fetch
-  vouch?: typeof vouchForMachineKeys
 }
 
 export type Approved = { kind: 'trust'; people: Endorser[] } | { kind: 'keys'; keys: MachineKey[] } | { kind: 'approved'; card: ApprovalCard; session: SealedSession }
@@ -182,8 +202,10 @@ export async function approveSealedGrant(cardId: number, comment: string, accept
     }
   }
   const session = await makeSealedSession(sealing, me, decided.to, deps.fetcher)
+  // Keys confirmed here are vouched for by this same approval, never by a call of its own.
+  const endorsements = await endorsementsOfKeys(machines, me, decided.vouch)
   const card = await finish(cardId, touched.credential, {
-    comment, attachment: { value_zk: session.valueZk, expires_at: session.expiresAt } })
-  await (deps.vouch ?? vouchForMachineKeys)(machines, me, decided.vouch)
+    comment, attachment: { value_zk: session.valueZk, expires_at: session.expiresAt,
+                           ...(endorsements.length ? { endorsements } : {}) } })
   return { kind: 'approved', card, session }
 }

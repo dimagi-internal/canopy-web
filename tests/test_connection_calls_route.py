@@ -703,15 +703,21 @@ def test_a_refused_call_does_not_mark_it_used(w):
 
 # ---- answers that cannot be passed on -------------------------------------------------------
 
-UNREADABLE = [b'{"n": ' + str(2 ** 70).encode() + b"}", b"[" * 400 + b"]" * 400, b"[" * 200000 + b"]" * 200000]
+UNREADABLE = [b"[" * 400 + b"]" * 400, b"[" * 200000 + b"]" * 200000]
 
 
-@pytest.mark.parametrize("raw", UNREADABLE, ids=["over_64_bits", "too_deep", "deeper_than_the_parser"])
+@pytest.mark.parametrize("raw", UNREADABLE, ids=["too_deep", "deeper_than_the_parser"])
 def test_an_unreadable_answer_is_a_plain_502(w, raw):
     with FakeSF(), Salesforce(Answer(raw=raw)):
         r = post(w)
     assert r.status_code == 502 and error_of(r) == "response_unreadable"
     assert "gone through" not in r.json()["detail"]
+
+
+def test_a_number_over_64_bits_is_passed_on_whole(w):
+    with FakeSF(), Salesforce(Answer(raw=b'{"n": ' + str(2 ** 70).encode() + b"}")):
+        r = post(w)
+    assert r.status_code == 200 and r.json()["body"] == {"n": 2 ** 70}
 
 
 def test_an_unreadable_answer_to_a_write_says_it_may_have_landed(w):

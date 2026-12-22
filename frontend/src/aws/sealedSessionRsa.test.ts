@@ -195,6 +195,35 @@ describe('a trusted machine whose RSA key nobody has vouched for', () => {
     expect(begin).not.toHaveBeenCalled()
   })
 
+  it('names the fleet the machines are in, as canopy-web says it', async () => {
+    const w = await fleet()
+    const f = { id: 'f1', name: 'dimagi-fleet-1', workspace: 'dimagi' }
+    w.machines.recipients.forEach((r) => Object.assign(r, { fleet: f }))
+    expect(await w.decide()).toMatchObject({ keys: [{ kid: w.rsa.kid, fleet: f }] })
+  })
+
+  it('a confirmed key is vouched for by the approval itself: one touch, no call of its own', async () => {
+    const w = await fleet()
+    const roleKey = await sealTo(JSON.stringify({ AccessKeyId: 'AKIA', SecretAccessKey: 's' }), 'aws-role:r', 'AWS_ACCESS_KEY', 0,
+                                 [{ kind: 'member', target: '7', publicJwk: w.me.publicJwk }])
+    const touch = vi.fn().mockResolvedValue({ credential: {}, cred: 'c', prf: new Uint8Array(32) })
+    const finish = vi.fn().mockResolvedValue({ id: 9, status: 'done' })
+    const out = await approveSealedGrant(9, '', new Set(), {
+      keyset: async () => ({ user_id: '7', public_jwk: w.me.publicJwk, seals: [{ alg: 'prf', cred: 'c' }] }),
+      sealing: async () => ({ machines: w.machines, role: 'r', key_value_zk: roleKey, key_binding: 'aws-role:r', key_name: 'AWS_ACCESS_KEY',
+                              sts: {}, session_binding: 'aws-grant:5', session_name: 'AWS_SESSION', kv: 0 }),
+      begin: vi.fn().mockResolvedValue({}), touch, unlock: async () => w.unlocked, finish,
+    } as unknown as ApproveDeps, new Set([w.rsa.kid]))
+    expect(out).toMatchObject({ kind: 'approved' })
+    expect(touch).toHaveBeenCalledTimes(1)
+    expect(addZkEndorsements).not.toHaveBeenCalled()
+    const { attachment } = finish.mock.calls[0][2] as { attachment: { value_zk: string; endorsements: object[] } }
+    expect(attachment.value_zk.startsWith('zks3:')).toBe(true)
+    // What it carried is what stops the next approval asking.
+    w.machines.endorsements.push(...attachment.endorsements.map((e) => ({ ...e, ...w.by })))
+    expect(await w.decide()).toMatchObject({ vouch: [] })
+  })
+
   it('an endorsement canopy-web refuses does not undo the approval', async () => {
     const w = await fleet()
     addZkEndorsements.mockRejectedValue(new Error('403'))

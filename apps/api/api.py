@@ -31,7 +31,7 @@ from .errors import (
     ProblemError,
     status_title,
 )
-from .renderers import OrjsonRenderer
+from .renderers import JsonRenderer
 from .openapi_doc import correct as correct_openapi
 
 logger = logging.getLogger(__name__)
@@ -164,7 +164,7 @@ api = CanopyNinjaAPI(
         "Errors are RFC 7807 application/problem+json."
     ),
     urls_namespace="api_v2",
-    renderer=OrjsonRenderer(),
+    renderer=JsonRenderer(),
     docs_url=None,  # Scalar is mounted separately in config/urls.py
     openapi_url="/openapi.json",
 )
@@ -200,7 +200,7 @@ def _problem_response(request: HttpRequest, problem: Problem, members: dict | No
     # Extension members sit beside the standard ones and never replace them.
     body = {**(members or {}), **problem.model_dump(exclude_none=True)}
     response = HttpResponse(
-        content=OrjsonRenderer().render(request, body, response_status=problem.status),
+        content=JsonRenderer().render(request, body, response_status=problem.status),
         status=problem.status,
         content_type="application/problem+json",
     )

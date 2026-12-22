@@ -77,6 +77,7 @@ import time
 import uuid
 from pathlib import Path
 
+from canopy_transcript import spoken_text
 from canopy_transcript.result_note import cap, turn_url
 
 from . import caller, claude_model, session_naming, stored_agents, transfer
@@ -1170,8 +1171,8 @@ def events_from_record(rec: dict) -> list[dict]:
     out: list[dict] = []
     if rec.get("type") == "assistant":
         for block in content:
-            if block.get("type") == "text" and block.get("text", "").strip():
-                out.append({"kind": "assistant", "payload": {"text": block["text"]}})
+            if (said := spoken_text(block)).strip():
+                out.append({"kind": "assistant", "payload": {"text": said}})
             elif block.get("type") == "tool_use":
                 out.append({"kind": "tool_start", "payload": {
                     "id": block.get("id", ""), "name": block.get("name", ""),

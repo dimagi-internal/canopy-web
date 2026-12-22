@@ -30,7 +30,7 @@ import { repoChoices } from '@/components/chat/runnerEligibility'
 import { copyText } from 'canopy-ui/lib'
 import { ChatPage } from '@/pages/ChatPage'
 import { closeResultMessage } from '@/components/chat/closeAction'
-import { SessionContextMenu, type IdeAction } from './SessionContextMenu'
+import { BundleContextMenu, SessionContextMenu, type IdeAction } from './SessionContextMenu'
 import { scopedPath } from '@/lib/scopedLinks'
 import { SessionInfoPanel } from '@/components/chat/SessionInfoPanel'
 import { AddRepoToRunnerDialog } from '@/components/supervisor/AddRepoToRunnerDialog'
@@ -107,6 +107,7 @@ export function IdePage() {
   const listShown = phone ? !id || listOpenAt === locationKey : !railHidden
   const searchRef = useRef<HTMLInputElement>(null)
   const [menu, setMenu] = useState<{ session: ChatSession; x: number; y: number } | null>(null)
+  const [bundleMenu, setBundleMenu] = useState<{ title: string; sessions: ChatSession[]; x: number; y: number } | null>(null)
 
   // ⌘B / Ctrl-B hides the rail; "/" jumps to the filter box (not while typing).
   useEffect(() => {
@@ -244,7 +245,10 @@ export function IdePage() {
     window.addEventListener('pointerup', up)
   }
 
-  const dismissMenu = useCallback(() => setMenu(null), [])
+  const dismissMenu = useCallback(() => {
+    setMenu(null)
+    setBundleMenu(null)
+  }, [])
   const label = sessionLabel
   const failed = (e: unknown, fallback: string) =>
     setNote({ text: e instanceof Error ? e.message : fallback, error: true })
@@ -254,7 +258,7 @@ export function IdePage() {
   // that (marked, then gone, or an error in the note), so the transcript of a
   // session you just closed has no reason to stay up.
   const afterClose = (s: ChatSession, relayed: boolean) => {
-    if (relayed) trackClose(s.id, `Deleting “${label(s)}” on ${s.runner_name ?? 'its runner'}…`, `Deleted “${label(s)}”`)
+    if (relayed) trackClose([s.id], `Deleting “${label(s)}” on ${s.runner_name ?? 'its runner'}…`, `Deleted “${label(s)}”`)
     else setNote({ text: `Deleted “${label(s)}”`, error: false })
     if (s.id !== id) return
     const below = sessionBelow(visibleRows(), s.id, closing)
@@ -353,6 +357,46 @@ export function IdePage() {
     } catch (e) {
       failed(e, 'That did not work')
     }
+  }
+
+  // Every session of one team email at once. One that refuses is named; the rest still go.
+  const runBundle = async (title: string, rows: ChatSession[], kind: 'archive' | 'close') => {
+    setBundleMenu(null)
+    const n = rows.length === 1 ? '1 session' : `${rows.length} sessions`
+    if (kind === 'close') {
+      const working = rows.filter((s) => s.running).length
+      const still = working ? ` ${working} still working.` : ''
+      if (!window.confirm(`Delete ${n} of “${title}”?${still} This stops them on their runners.`)) return
+    }
+    const refused: string[] = []
+    const gone: ChatSession[] = []
+    const relayed: string[] = []
+    await Promise.all(
+      rows.map(async (s) => {
+        try {
+          if (kind === 'archive') await archiveSession(s.id)
+          else {
+            const r = await closeSession(s.id)
+            const why = closeResultMessage(r, s)
+            if (why) throw new Error(why)
+            if (r.closing) relayed.push(s.id)
+          }
+          gone.push(s)
+        } catch (e) {
+          refused.push(`${s.agent_slug ?? label(s)}: ${e instanceof Error ? e.message : 'that did not work'}`)
+        }
+      }),
+    )
+    const did = kind === 'archive' ? 'Archived' : 'Deleted'
+    if (relayed.length) trackClose(relayed, `Deleting ${n} of “${title}”…`, `${did} “${title}”`)
+    else if (!refused.length) setNote({ text: `${did} “${title}”`, error: false })
+    if (refused.length) setNote({ text: `${did} ${gone.length} of ${rows.length}. ${refused.join(' · ')}`, error: true })
+    if (kind === 'close' && gone.some((s) => s.id === id)) {
+      const leaving = { ...closing, ...Object.fromEntries(gone.map((s) => [s.id, true])) }
+      const below = id ? sessionBelow(visibleRows(), id, leaving) : null
+      navigate(below ? `/ide/${below.id}` : '/ide', { replace: true })
+    }
+    void refresh()
   }
 
   const header = (
@@ -550,6 +594,7 @@ export function IdePage() {
           toggleLinks={toggleLinks}
           menuSessionId={menu?.session.id}
           onRowMenu={(session, x, y) => setMenu({ session, x, y })}
+          onBundleMenu={(folder, x, y) => setBundleMenu({ title: folder.label, sessions: folder.sessions, x, y })}
           renamingId={renamingId}
           onRename={setRenamingId}
           onChanged={() => void refresh()}
@@ -639,6 +684,14 @@ export function IdePage() {
           runners={runners}
           me={me}
           onAction={(a) => void runAction(menu.session, a)}
+          onDismiss={dismissMenu}
+        />
+      )}
+      {bundleMenu && (
+        <BundleContextMenu
+          {...bundleMenu}
+          onArchive={(rows) => void runBundle(bundleMenu.title, rows, 'archive')}
+          onClose={(rows) => void runBundle(bundleMenu.title, rows, 'close')}
           onDismiss={dismissMenu}
         />
       )}

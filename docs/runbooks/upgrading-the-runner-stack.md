@@ -34,8 +34,12 @@ Then the usual PR. Tests fail if the mirrored constants and `versions.json` disa
 - **Claude Code itself needs no PR**: every box installs the latest on its next start. Raise
   `min_version` only when canopy relies on something newer (as artifacts needed 2.1.353).
 - **An adapter bump is the risky one**: a new adapter can change the ACP shapes canopy reads
-  (permission menus, `AskUserQuestion`, session `_meta`). Run `runner/canopy_acp` tests and the live test
-  (`ACP_ADAPTER_PATH=… pytest runner/canopy_acp/tests/test_live_adapter.py`) before merging.
+  (permission menus, `AskUserQuestion`, session `_meta`). `npm install` the new version in a scratch
+  folder and, before merging, run the contract test against it (`ACP_ADAPTER_PATH=… pytest
+  runner/canopy_acp/tests/test_adapter_contract.py`, under a minute): the real adapter and Claude Code
+  against a scripted API, so it needs no sign-in and works in an agent's shell. Run it on the old version
+  too: what fails only on the new one is the bump's. `test_live_adapter.py` does the same against the
+  real model, where a signed-in `claude` is available.
 - Node / Python: edit `versions.json` by hand, copying each sha256 from the upstream checksum file.
 
 ## How the fleet picks it up
