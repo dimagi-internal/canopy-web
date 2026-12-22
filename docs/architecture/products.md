@@ -21,7 +21,13 @@ can show which areas are busy. Code: `apps/products/`. Routes: `apps/products/ap
 * `AreaWeek`: one number of one area for one week (its Monday, UTC): a metric from the closed list
   `vocabulary.METRICS`, a non-negative int, and its source (`canopy` counting itself, or the `product` reporting).
   Only `error_class` carries a word, its class name, which must look like one (`vocabulary.is_error_class`). Every
-  writer and `AreaWeek.save` ask `models.check_week`, so an id, an email or a sentence cannot be stored.
+  writer and `AreaWeek.save` ask `models.check_week`, so an id, an email or a sentence cannot be stored. A row's
+  `actor` is "" for the area's total, or `person` / `agent` for the part of it that is theirs: people using the product
+  themselves, or AI agents and other software calling it (one working for a person included).
+* `AreaReport`: the record of a week being counted: when, how the product proved itself, whether the week was whole,
+  where it was counted from, what each metric counts (`definitions`: a version and one line) and which list of areas
+  it used. The newest of a (product, week, source) describes the numbers held. A finished week keeps every different
+  report; an unfinished one is provisional and gives way to the next.
 
 ## Who may
 
@@ -34,12 +40,12 @@ is any member of its workspace's.
 ## The manifest, and imports as proposals
 
 A product describes its areas in its own repo, `.canopy/product-areas.yaml` (`manifest.parse`): `product`, `name` and
-`areas`, each with a `key`, a `name`, a `description` and its matchers, any of which may be left out (a product whose source is not canopy's to see names no `code`). An import
-(`services.import_manifest`) never changes an area: it proposes the difference (`manifest.diff`). A new area is held
-as `proposed`; a change to a confirmed area, or an area the manifest no longer names, waits in its `pending`; a retired
-key the manifest names again is refused. An owner confirms or rejects each (`services.decide`): rejecting a proposed
-area removes it (the log keeps it). The manifest's sha is kept on the product, so the same manifest is not proposed
-twice.
+`areas`, each with a `key`, a `name`, a `description` and its matchers, any of which may be left out (a product whose
+source is not canopy's to see names no `code`). An import (`services.import_manifest`) never changes an area: it
+proposes the difference (`manifest.diff`). A new area is held as `proposed`; a change to a confirmed area, or an area
+the manifest no longer names, waits in its `pending`; a retired key the manifest names again is refused. An owner
+confirms or rejects each (`services.decide`): rejecting a proposed area removes it (the log keeps it). The manifest's
+sha is kept on the product, so the same manifest is not proposed twice.
 
 Canopy's own manifest is `.canopy/product-areas.yaml` in this repo; a `code` glob prefixed `canopy:` is in the canopy
 plugin repo. `apps/products/tests/test_canopy.py` fails when a canopy-web glob matches no file or a page route is not
@@ -50,18 +56,31 @@ the image's copy differs from the last import, so a deploy that changes it puts 
 
 A product reports a week with `POST /api/products/<slug>/area-usage` (operation `post_area_usage`), the payload its
 own `GET /api/analytics/area-usage` returns: counts per area and `unmapped.requests`. The schema forbids every field
-it does not name, so a report carrying an identifying field is refused whole; an unknown metric, a value that is not
-a non-negative int or an error class that is not a class name is refused (`usage.check_report`). `unmapped`'s
-prefixes are checked and never stored. Posting a week again replaces it (`usage.store`). An area canopy holds no live
-area for is returned as `unknown`, not stored. Each product sends its own last complete week through the product API (below).
+it does not name, so a report carrying an identifying field is refused whole; an unknown metric, a value that is not a
+non-negative int or an error class that is not a class name is refused (`usage.check_report`). `unmapped`'s prefixes
+are checked and never stored. Posting a week again replaces the whole week, except a retired area's numbers
+(`usage.store`); a count older than the one held is refused. An area canopy holds no live area for is returned as
+`unknown`, not stored. Each product sends its own last complete week through the product API (below).
+
+What keeps a number honest when it is read:
+
+* **People and agents.** `metrics` is the total; `by_actor` the parts, never more than it. Pulse shows the agents' share.
+* **What may be added up.** `vocabulary.KIND`: only a `sum` (requests, actions, errors, views). Different people or
+  sessions, a percentile and a share may not be, across areas or weeks (`metrics[].adds_up`).
+* **How it was counted.** A metric's definition carries a version. Weeks either side of a new version are never compared:
+  Pulse raises no flag across it, and an outcome uses only the weeks counted like the newest one.
+* **How whole the week is.** `reports[].state` is `complete`, `partial` or `none`. A week nobody reported is not a
+  week of no use, and a partial one is not compared.
 
 Canopy's own numbers are counted inside canopy-web (`canopy_usage.count_week`) from the analytics fact log, across
 every workspace (a product's analytics are product-wide; counts only): MCP calls to the area's `mcp_tools` (requests;
 the ones that change something are actions; errors), runs of its `agents`, facts of its `events` kinds, page views of
 its `routes`, and the chat sessions begun that week whose footprint (`Session.activity`) called its tools through a
-canopy MCP server. `top_share_pct` is the share of the area's use from its busiest person: the power-user signal,
-never who. A metric an area has no matcher for is not stored. The tick `products.canopy_usage` refreshes the week the
-clock is in and the one before it every hour, and the first time the last twelve.
+canopy MCP server. A call over MCP is an agent's use whoever it works for; a page view, or a run a person asked for,
+is a person's; what an agent, a schedule or canopy starts is an agent's (`canopy_usage._side`). `top_share_pct` is the
+share of the area's use from its busiest person: the power-user signal, never who. A metric an area has no matcher for
+is not stored. The tick `products.canopy_usage` refreshes the week the clock is in and the one before it every hour,
+and the first time the last twelve.
 
 ### Page views
 
@@ -92,10 +111,11 @@ Either speaks for one `Product`, which belongs to one workspace, so what it may 
 | out | `GET /api/product/v1/areas` | its areas as canopy holds them, and whether a change waits on its owners |
 | out | `GET /api/product/v1/area-usage` | its numbers as canopy holds them |
 
-* **What either reaches.** `/api/product/v1/` only, for its own product. The bearer middleware refuses a key anywhere else
-  (`apps/tokens/middleware.py`); a signed request is bound to its URL and body, lives 60 seconds and is used once. Neither
-  is a canopy user or an MCP tool, and a report or manifest naming another product is refused. It can confirm, retire or change nothing confirmed: only the owning
-  workspace's owners and admins decide (`decide_product_area`).
+* **What either reaches.** `/api/product/v1/` only, for its own product. The bearer middleware refuses a key anywhere
+  else (`apps/tokens/middleware.py`); a signed request is bound to its method, URL, query and body, lives 60 seconds
+  and is used once. Neither is a canopy user or an MCP tool, and a report or manifest naming another product is
+  refused. It can confirm, retire or change nothing confirmed: only the owning workspace's owners and admins decide
+  (`decide_product_area`).
 * **Who makes keys.** The owning workspace's owners and admins (`mint_product_key`, `list_product_keys`,
   `revoke_product_key`), from a browser session or a personal access token. The value is returned once and goes
   straight into the product's own secrets; only its hash is kept. Minting is not an MCP tool, so a key never passes
@@ -104,8 +124,11 @@ Either speaks for one `Product`, which belongs to one workspace, so what it may 
   scheduler, with `canopy_sdk.products` or plain HTTPS. canopy keeps when it last reported and how
   (`get_product_connection`), shown on its card. Each product keeps its own staff-only endpoint for people who read it
   directly; canopy never needs to call into a product to learn its numbers.
-* **Growing the contract.** A new metric, a new kind of report or a new thing a product may read back is added here
-  once, for every product: closed vocabularies (`vocabulary.METRICS`), strict schemas, counts only.
+* **Method and query.** A signed request from an SDK older than 0.44.0 lacks those two claims and still passes
+  (`verify_request(require_bound=False)`).
+* **Growing the contract.** New fields are optional and mean what they meant before when left out. A new metric, a new
+  kind of report or a new thing a product may read back is added here once, for every product: closed vocabularies
+  (`vocabulary.METRICS`), strict schemas, counts only.
 
 ### Going deeper is a separate, time-boxed grant
 
@@ -119,16 +142,16 @@ deeper look widens the product key or what canopy holds.
 
 `GET /api/workspaces/<slug>/pulse/products` (`workspace_pulse_products`, any member) lists the products owned by the
 workspaces of the tree the viewer is a member of, each area with its status, description, evidence and any proposal,
-and its weeks: requests, actions or views (the first it has), people, errors, `top_share_pct` and error classes, flagged
-by the busy-areas rule (`apps/pulse/areas.py`, `pulse.md` § Busy areas). Flagged areas also join the Busy areas card,
-as kind `area` (`apps/pulse/products.py`).
+and its weeks: requests, actions or views (the first it has) with the agents' part, people, errors, `top_share_pct`
+and error classes, flagged by the busy-areas rule (`apps/pulse/areas.py`, `pulse.md` § Busy areas). Flagged areas also
+join the Busy areas card, as kind `area` (`apps/pulse/products.py`).
 
 ## Brain
 
 * An area is a knowledge-graph entity, `area:<product>/<key>`; a learner may state a finding is `about` one
   (`project.check_stated` checks it exists and is not retired). `brain-knowledge-graph.md`.
-* A finding may name an area number as its outcome signal, `area_metric:<product>/<key>:<metric>`
-  (`brain.outcomes`): compared per whole week before and after the fix, in the direction that is better for the
+* A finding may name an area number as its outcome signal, `area_metric:<product>/<key>:<metric>` (`brain.outcomes`):
+  compared per whole week, counted the same way, before and after the fix, in the direction that is better for the
   metric (`vocabulary.BETTER`: errors and slowness down, use up).
 * A learning run reads the numbers of the products its workspace or one above it owns with `GET
   /api/brain/run/area-usage` (`brain_run_area_usage`, the run's caller token only): counts only.

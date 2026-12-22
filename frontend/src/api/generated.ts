@@ -23578,8 +23578,11 @@ export interface paths {
          * The weekly area numbers of the products this run's workspace owns
          * @description For a turn in a learning run: the products owned by the workspace the run was started for, or by one above it,
          *     with each area's numbers for the last `weeks` (1-26) Monday weeks (requests, actions, people, sessions, errors,
-         *     error classes, p95, views, the busiest person's share). Counts only: no person, no id, no words. Read them with
-         *     the sessions: a finding may say it is `about` an area (`area:<product>/<key>`) and name the number its fix should
+         *     error classes, p95, views, the busiest person's share), and under `by_actor` how much of it was people using it
+         *     themselves and how much agents: a busy area may be agents alone. Before you call a move real, read `reports`: a
+         *     week that is not `complete` is not a whole week, and weeks whose `versions` of a metric differ were counted
+         *     differently. Add up only a metric whose `adds_up` is true. Counts only: no person, no id. Read them with the
+         *     sessions: a finding may say it is `about` an area (`area:<product>/<key>`) and name the number its fix should
          *     move (`outcome_signal` `area_metric:<product>/<key>:<metric>`).
          */
         readonly get: operations["brain_run_area_usage"];
@@ -24445,7 +24448,8 @@ export interface paths {
         /**
          * A product's weekly area usage
          * @description The last `weeks` (1-26) Monday weeks of the product's area numbers, oldest first: every metric it has, per area
-         *     (canopy's own counts or the product's report; the product's own wins where both exist), and the error classes.
+         *     (canopy's own counts or the product's report; the product's own wins where both exist), the part that was people and
+         *     the part that was agents, and the error classes; with what each metric counts and how each week was counted.
          *     Counts only: no person, no id, no words.
          */
         readonly get: operations["get_area_usage"];
@@ -24455,7 +24459,7 @@ export interface paths {
          * @description One week of the product's area numbers, as its `GET /api/analytics/area-usage` returns them: counts per area
          *     from the closed metrics (requests, actions, people, sessions, errors, error_classes, p95_ms, views, top_share_pct),
          *     and `unmapped.requests`. Anything else is refused: an unknown field or metric, a value that is not a
-         *     non-negative int, an error class that is not a class name. Posting a week again replaces it. Areas canopy holds no
+         *     non-negative int, an error class that is not a class name. Posting a week again replaces all of it. Areas canopy holds no
          *     live area for are not stored (`unknown`): import the manifest first.
          */
         readonly post: operations["post_area_usage"];
@@ -24551,8 +24555,9 @@ export interface paths {
         readonly put?: never;
         /**
          * Report one week of this product's area usage (counts only)
-         * @description The contract's weekly report for the calling product: counts per area from the closed metrics, and
-         *     `unmapped.requests`. Anything identifying is refused whole. Posting a week again replaces it.
+         * @description The contract's weekly report for the calling product: counts per area from the closed metrics (split between
+         *     people and agents where it can), `unmapped.requests`, and what the numbers mean. Anything identifying is refused
+         *     whole. Posting a week again replaces all of it.
          */
         readonly post: operations["product_post_area_usage"];
         readonly delete?: never;
@@ -50572,6 +50577,60 @@ export interface components {
             readonly areas?: components["schemas"]["PulseAreasOut"] | null;
             readonly scope: components["schemas"]["PulseScopeOut"];
         };
+        /** AreaMetricOut */
+        readonly AreaMetricOut: {
+            /** Metric */
+            readonly metric: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "sum" | "distinct" | "percentile" | "share";
+            /** Adds Up */
+            readonly adds_up: boolean;
+            /**
+             * Better
+             * @enum {string}
+             */
+            readonly better: "up" | "down";
+            /** Means */
+            readonly means: string;
+            /** Version */
+            readonly version: number;
+        };
+        /**
+         * AreaReportOut
+         * @description How one week was counted.
+         */
+        readonly AreaReportOut: {
+            /**
+             * Week Start
+             * Format: date
+             */
+            readonly week_start: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "complete" | "partial" | "none";
+            /** Source */
+            readonly source?: ("canopy" | "product") | null;
+            /** Counted At */
+            readonly counted_at?: string | null;
+            /** Received At */
+            readonly received_at?: string | null;
+            /** Counted From */
+            readonly counted_from?: readonly string[];
+            /**
+             * Areas Version
+             * @default
+             */
+            readonly areas_version: string;
+            /** Versions */
+            readonly versions?: {
+                readonly [key: string]: number;
+            };
+        };
         /** PulseAreaRuleOut */
         readonly PulseAreaRuleOut: {
             /** Baseline Weeks */
@@ -50591,6 +50650,10 @@ export interface components {
             readonly unit: string;
             /** Work */
             readonly work: readonly number[];
+            /** By People */
+            readonly by_people: readonly (number | null)[];
+            /** By Agents */
+            readonly by_agents: readonly (number | null)[];
             /** People */
             readonly people: readonly (number | null)[];
             /** Errors */
@@ -50653,6 +50716,10 @@ export interface components {
             readonly areas: readonly components["schemas"]["PulseProductAreaOut"][];
             /** Unmapped */
             readonly unmapped?: readonly number[] | null;
+            /** Reports */
+            readonly reports: readonly components["schemas"]["AreaReportOut"][];
+            /** Metrics */
+            readonly metrics: readonly components["schemas"]["AreaMetricOut"][];
         };
         /** PulseProductsOut */
         readonly PulseProductsOut: {
@@ -65424,6 +65491,12 @@ export interface components {
             readonly metrics: {
                 readonly [key: string]: number;
             };
+            /** By Actor */
+            readonly by_actor?: {
+                readonly [key: string]: {
+                    readonly [key: string]: number;
+                };
+            };
             /** Error Classes */
             readonly error_classes: {
                 readonly [key: string]: number;
@@ -65439,6 +65512,10 @@ export interface components {
             readonly weeks: readonly string[];
             /** Areas */
             readonly areas: readonly components["schemas"]["AreaUsageOut"][];
+            /** Metrics */
+            readonly metrics: readonly components["schemas"]["AreaMetricOut"][];
+            /** Reports */
+            readonly reports: readonly components["schemas"]["AreaReportOut"][];
         };
         /** BrainEmitOut */
         readonly BrainEmitOut: {
@@ -68111,6 +68188,8 @@ export interface components {
             readonly stored: number;
             /** Unknown */
             readonly unknown: readonly string[];
+            /** Complete */
+            readonly complete?: boolean | null;
         };
         /** AreaMetricsIn */
         readonly AreaMetricsIn: {
@@ -68135,11 +68214,39 @@ export interface components {
             /** Top Share Pct */
             readonly top_share_pct?: number | null;
         };
+        /**
+         * AreaPartIn
+         * @description One side's part of an area's totals.
+         */
+        readonly AreaPartIn: {
+            /** Requests */
+            readonly requests?: number | null;
+            /** Actions */
+            readonly actions?: number | null;
+            /** People */
+            readonly people?: number | null;
+            /** Sessions */
+            readonly sessions?: number | null;
+            /** Errors */
+            readonly errors?: number | null;
+            /** Views */
+            readonly views?: number | null;
+        };
+        /** AreaSplitIn */
+        readonly AreaSplitIn: {
+            /** @description People using it themselves, through its own interface. */
+            readonly person?: components["schemas"]["AreaPartIn"] | null;
+            /** @description AI agents and other software calling it, ones working for a person included. */
+            readonly agent?: components["schemas"]["AreaPartIn"] | null;
+        };
         /** AreaUsageAreaIn */
         readonly AreaUsageAreaIn: {
             /** Key */
             readonly key: string;
+            /** @description The area's totals: everyone and everything. */
             readonly metrics: components["schemas"]["AreaMetricsIn"];
+            /** @description How much of the totals was people and how much was agents, for the metrics the product can tell apart. */
+            readonly by_actor?: components["schemas"]["AreaSplitIn"] | null;
         };
         /** AreaUsageIn */
         readonly AreaUsageIn: {
@@ -68150,16 +68257,50 @@ export interface components {
              * Format: date
              */
             readonly week_start: string;
-            /** Generated At */
+            /**
+             * Generated At
+             * @description When it was counted; now, when not given.
+             */
             readonly generated_at?: string | null;
             /**
              * Source
-             * @description Where the product counted from (audit_trail, umami): checked, not stored.
+             * @description Where the product counted from (audit_trail, umami).
              */
             readonly source?: readonly string[];
+            /**
+             * Complete
+             * @description False when the count is missing part of the week. A week not over when it was counted is never complete.
+             */
+            readonly complete?: boolean | null;
+            /**
+             * Definitions
+             * @description What each metric counts in this product, by metric.
+             */
+            readonly definitions?: {
+                readonly [key: string]: components["schemas"]["MetricDefinitionIn"];
+            };
+            /**
+             * Areas Version
+             * @description Which list of areas it counted with: the sha256 of its manifest.
+             * @default
+             */
+            readonly areas_version: string;
             /** Areas */
             readonly areas: readonly components["schemas"]["AreaUsageAreaIn"][];
             readonly unmapped?: components["schemas"]["UnmappedIn"] | null;
+        };
+        /** MetricDefinitionIn */
+        readonly MetricDefinitionIn: {
+            /**
+             * Version
+             * @description Raise it when the way this number is counted changes: weeks either side are then not compared.
+             */
+            readonly version: number;
+            /**
+             * Means
+             * @description What it counts, in one line.
+             */
+            readonly means: string;
         };
         /** UnmappedIn */
         readonly UnmappedIn: {

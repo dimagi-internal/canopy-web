@@ -5,8 +5,12 @@ Who sees what is Pulse's rule (`service`): the products owned by the workspaces 
 (the adoption lens's scope), every area with its status, description and evidence, and its weekly numbers (counts
 only: `products.AreaWeek`, canopy's own or the product's report). Proposals waiting for a decision are listed with
 whether the viewer may decide them. An area's WORK, the series a flag judges, is the first of its requests, actions
-and views it has; its people and errors ride beside it, and `top_share_pct` is the share of its use from its busiest
-person: one power user, never named."""
+and views it has, with the part of it that was people and the part that was agents where the product tells them apart;
+its people and errors ride beside it, and `top_share_pct` is the share of its use from its busiest person: one power
+user, never named.
+
+A flag says use changed, so it needs weeks that can be compared (`_comparable`): it and its baseline all counted, whole
+but for the week still running, and counted the same way. A week nobody reported is not a week of no use."""
 from __future__ import annotations
 
 from apps.brain import actor as actor_mod
@@ -37,20 +41,47 @@ def _metric(s: usage.AreaSeries | None, metric: str, n: int) -> list[int | None]
     return list(s.values[metric]) if s is not None and metric in s.values else [None] * n
 
 
-def judged(products: list[Product], shown: list[Week]) -> dict[tuple[str, str], dict]:
-    """{(product, area key): its shown weeks and flags} for every area with numbers, judged against the
-    `areas.BASELINE_WEEKS` before the first shown."""
+def _part(s: usage.AreaSeries | None, actor: str, metric: str, n: int) -> list[int | None]:
+    return list(s.by_actor.get(actor, {}).get(metric, [None] * n)) if s is not None else [None] * n
+
+
+def _comparable(states: list[str], how: list[int], i: int) -> bool:
+    """May week `i` be judged against the `BASELINE_WEEKS` before it: were they all counted whole (`i` itself may
+    still be running), by one definition (`how`, its version each week)?"""
+    before = range(i - busy_areas.BASELINE_WEEKS, i)
+    return states[i] != usage.NONE and all(states[j] == usage.COMPLETE and how[j] == how[i] for j in before)
+
+
+def judged(products: list[Product], shown: list[Week], *, now=None) -> tuple[dict, dict]:
+    """({(product, area key): its shown weeks and flags} for every area with numbers, judged against the
+    `areas.BASELINE_WEEKS` before the first shown; {product: how each shown week was counted and what its metrics
+    mean})."""
     weeks = busy_areas.with_baseline(shown)
-    got = usage.series(products, _mondays(weeks))
-    partial = [w.partial for w in weeks]
+    mondays = _mondays(weeks)
+    got = usage.series(products, mondays)
+    held = usage.reports({p.slug for p in products}, mondays)
+    counted = {(slug, m) for (slug, _), s in got.items() for vals in s.values.values()
+               for m, x in zip(mondays, vals, strict=True) if x is not None}
     skip = busy_areas.BASELINE_WEEKS
+    how = {}
+    for p in products:
+        rows = [usage.report_out(m, held.get((p.slug, m)), counted=(p.slug, m) in counted, now=now) for m in mondays]
+        newest = next((held[(p.slug, m)] for m in reversed(mondays) if (p.slug, m) in held), None)
+        how[p.slug] = {"all": rows, "reports": rows[skip:], "metrics": usage.metrics_out(newest)}
     out = {}
     for key, s in got.items():
+        rows = how[key[0]]["all"]
+        states = [r["state"] for r in rows]
+        partial = [w.partial or state != usage.COMPLETE for w, state in zip(weeks, states, strict=True)]
         metric, work = _work(s, len(weeks))
+        versions = [r.get("versions", {}).get(metric, 0) for r in rows]
         people = [x or 0 for x in _metric(s, pv.PEOPLE, len(weeks))]
-        flags = busy_areas.judge(work, people, partial) if metric else []
+        flags = [f for f in (busy_areas.judge(work, people, partial) if metric else [])
+                 if _comparable(states, versions, f.index)]
         out[key] = {
-            "unit": metric, "work": work[skip:], "people": _metric(s, pv.PEOPLE, len(weeks))[skip:],
+            "unit": metric, "work": work[skip:],
+            "by_people": _part(s, pv.PERSON, metric, len(weeks))[skip:],
+            "by_agents": _part(s, pv.AGENT, metric, len(weeks))[skip:], "people": _metric(s, pv.PEOPLE, len(weeks))[skip:],
             "errors": _metric(s, pv.ERRORS, len(weeks))[skip:],
             "top_share_pct": _metric(s, pv.TOP_SHARE_PCT, len(weeks))[skip:],
             "error_classes": s.error_classes[-1] if s.error_classes else {},
@@ -58,7 +89,7 @@ def judged(products: list[Product], shown: list[Week]) -> dict[tuple[str, str], 
             "flags": [{"week": weeks[f.index].start.date(), "kind": f.kind, "value": f.value, "baseline": f.baseline}
                       for f in flags if f.index >= skip],
         }
-    return out
+    return out, how
 
 
 def view(request, slugs: list[str], shown: list[Week]) -> list[dict]:
@@ -66,7 +97,7 @@ def view(request, slugs: list[str], shown: list[Week]) -> list[dict]:
     products = list(Product.objects.filter(workspace_id__in=sorted(slugs)).order_by("slug"))
     if not products:
         return []
-    numbers = judged(products, shown)
+    numbers, how = judged(products, shown)
     actor, _why = actor_mod.resolve(request)
     out = []
     for p in products:
@@ -84,7 +115,8 @@ def view(request, slugs: list[str], shown: list[Week]) -> list[dict]:
                     "description": p.description,
                     "may_manage": actor is not None and actor.may_manage(p.workspace_id),
                     "proposals": sum(r["proposal"] for r in rows), "areas": rows,
-                    "unmapped": unmapped["work"] if unmapped else None})
+                    "unmapped": unmapped["work"] if unmapped else None,
+                    "reports": how[p.slug]["reports"], "metrics": how[p.slug]["metrics"]})
     return out
 
 
@@ -103,7 +135,7 @@ def busy(slugs: list[str], shown: list[Week]) -> list[dict]:
              .exclude(status=ProductArea.RETIRED).select_related("product")}
     owners = {p.slug: (p.name, p.workspace_id) for p in products}
     out = []
-    for (slug, key), n in judged(products, shown).items():
+    for (slug, key), n in judged(products, shown)[0].items():
         if not n["flags"] or (slug, key) not in names:
             continue
         name, ws = owners[slug]

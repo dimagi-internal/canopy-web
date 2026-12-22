@@ -21,5 +21,13 @@ describe('what fixed a finding, in words', () => {
       signal: 'mcp_tool_errors:brain_*', derived: false, verdict: 'too_few',
       before: { ...w, bad: 0, total: 0, rate: null }, after: { ...w, bad: 0, total: 3, rate: 0 },
     })).toBe('Errors from brain_*: none of 0 before, 0% of 3 after — too few to tell.')
+    expect(outcomeText({
+      signal: 'area_metric:shop/cart:actions', derived: false, verdict: 'improved',
+      before: { ...w, bad: 20, total: 2, rate: 10 }, after: { ...w, bad: 60, total: 1, rate: 60 },
+    })).toBe('shop/cart actions a week: 10 before, 60 after — improved.')
+    expect(outcomeText({
+      signal: 'area_metric:shop/cart:errors', derived: false, verdict: 'no_change',
+      before: { ...w, bad: 5, total: 100, rate: 0.05 }, after: { ...w, bad: 5, total: 100, rate: 0.05 },
+    })).toBe('shop/cart errors: 5% before, 5% after — did not move.')
   })
 })

@@ -11,7 +11,7 @@ from django.test import Client
 from apps.brain import outcomes
 from apps.brain.knowledge import project as kproject
 from apps.products import usage
-from apps.products.models import AreaWeek, Product, ProductArea
+from apps.products.models import AreaReport, AreaWeek, Product, ProductArea
 from apps.pulse import weeks
 from apps.pulse import products as pulse_products
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -32,12 +32,12 @@ def world(db):
     return {"owner": owner, "viewer": viewer, "ws": ws, "product": p}
 
 
-def _weeks(p, values: dict[str, list[int]], first: dt.date):
+def _weeks(p, values: dict[str, list[int]], first: dt.date, *, definitions=lambda _i: {}, now=None):
     n = len(next(iter(values.values())))
     for i in range(n):
         monday = first + dt.timedelta(weeks=i)
-        rows = [("cea", m, "", vals[i]) for m, vals in values.items()]
-        usage.store(p, monday, AreaWeek.PRODUCT, rows, areas={"cea"})
+        rows = [usage.Row("cea", m, vals[i]) for m, vals in values.items()]
+        usage.store(p, monday, AreaWeek.PRODUCT, rows, counted=usage.Counted(definitions=definitions(i)), now=now)
 
 
 @pytest.mark.django_db
@@ -72,6 +72,46 @@ def test_an_area_metric_is_an_outcome_signal_read_in_its_better_direction(world)
     assert early["verdict"] == outcomes.WAITING
 
 
+def _requests_v(n):
+    return {"requests": {"version": n, "means": "Requests."}}
+
+
+def _verdict(p, metric, at, now):
+    sig = f"area_metric:connect-labs/cea:{metric}"
+    got = outcomes.tally({"connect"}, {sig}, dt.date(2026, 11, 2), dt.date(2026, 12, 1))
+    return outcomes.check(sig, at, got[sig], now=now)
+
+
+@pytest.mark.django_db
+def test_a_new_way_of_counting_is_not_read_as_a_change_in_use(world):
+    first, at, now = dt.date(2026, 11, 2), dt.datetime(2026, 11, 16, 12, tzinfo=dt.UTC), dt.datetime(
+        2026, 12, 20, tzinfo=dt.UTC)
+    use = {"requests": [40, 40, 0, 400, 400]}
+    _weeks(world["product"], use, first, definitions=lambda i: _requests_v(1))
+    assert _verdict(world["product"], "requests", at, now)["verdict"] == outcomes.IMPROVED
+    _weeks(world["product"], use, first, definitions=lambda i: _requests_v(1 if i < 3 else 2))
+    assert _verdict(world["product"], "requests", at, now)["verdict"] == outcomes.TOO_FEW
+
+
+@pytest.mark.django_db
+def test_a_week_not_counted_whole_is_left_out_of_an_outcome(world):
+    first, at, now = dt.date(2026, 11, 2), dt.datetime(2026, 11, 16, 12, tzinfo=dt.UTC), dt.datetime(
+        2026, 12, 20, tzinfo=dt.UTC)
+    _weeks(world["product"], {"requests": [400, 400, 0, 20, 20]}, first)
+    assert _verdict(world["product"], "requests", at, now)["verdict"] == outcomes.WORSE
+    AreaReport.objects.filter(week_start__gte=dt.date(2026, 11, 23)).update(complete=False)
+    assert _verdict(world["product"], "requests", at, now)["verdict"] == outcomes.TOO_FEW
+
+
+@pytest.mark.django_db
+def test_a_response_time_is_judged_by_its_ratio_not_as_a_count(world):
+    first, at, now = dt.date(2026, 11, 2), dt.datetime(2026, 11, 16, 12, tzinfo=dt.UTC), dt.datetime(
+        2026, 12, 20, tzinfo=dt.UTC)
+    for after, word in ((900, outcomes.NO_CHANGE), (400, outcomes.IMPROVED), (2000, outcomes.WORSE)):
+        _weeks(world["product"], {"p95_ms": [840, 840, 840, after, after]}, first)
+        assert _verdict(world["product"], "p95_ms", at, now)["verdict"] == word
+
+
 NOW = dt.datetime(2026, 12, 17, 15, tzinfo=dt.UTC)
 
 
@@ -94,3 +134,16 @@ def test_pulse_shows_the_products_areas_numbers_and_flags_a_spike(world):
     c.force_login(world["owner"])
     areas = c.get("/api/w/connect/workspaces/connect/pulse?weeks=26").json()["areas"]["areas"]
     assert ("area", "connect-labs/cea") in {(a["kind"], a["key"]) for a in areas}
+
+
+@pytest.mark.django_db
+def test_a_first_report_or_a_new_way_of_counting_is_not_a_spike(world):
+    shown = weeks.recent(4, now=NOW)
+    use = {"requests": [25, 25, 25, 25, 25, 25, 142], "people": [2] * 7}
+    # Nothing was reported before this week: there is no baseline, only silence.
+    _weeks(world["product"], {k: vals[-1:] for k, vals in use.items()}, dt.date(2026, 12, 7))
+    assert pulse_products.busy(["connect"], shown) == []
+    _weeks(world["product"], use, dt.date(2026, 10, 26), definitions=lambda i: _requests_v(1))
+    assert len(pulse_products.busy(["connect"], shown)) == 1
+    _weeks(world["product"], use, dt.date(2026, 10, 26), definitions=lambda i: _requests_v(1 if i < 6 else 2))
+    assert pulse_products.busy(["connect"], shown) == []

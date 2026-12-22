@@ -44,7 +44,9 @@ The lists say what grounds an area. A product whose source is private leaves `co
 
 ## 4. Send each week
 
-Once a week is over (weeks start on Monday, UTC), send it. Sending it again replaces it, so a retry or a backfill is safe.
+Once a week is over (weeks start on Monday, UTC), send it. Sending it again replaces ALL of it, so a retry or a backfill is
+safe: name every area each time, with its zeros, because one left out loses its numbers for that week (a retired area
+keeps them). A count older than the one canopy holds is refused.
 
 In Python, `canopy_sdk.products` does all of it:
 
@@ -59,8 +61,12 @@ client = ProductClient("my-product", canopy_url="https://canopy.dimagi.com",
 
 monday = date.today() - timedelta(days=date.today().weekday() + 7)   # the last whole week's Monday
 client.propose_areas(open("product-areas.yaml").read())
-client.report_week(monday, {"reports": {"requests": 120, "actions": 14, "people": 9, "errors": 1}},
-                   unmapped_requests=7)
+client.report_week(
+    monday,
+    {"reports": {"requests": 120, "actions": 14, "people": 9, "errors": 1,          # the area's totals
+                 "by_actor": {"person": {"requests": 80}, "agent": {"requests": 40}}}},
+    unmapped_requests=7,
+    definitions={"requests": {"version": 1, "means": "Web requests by signed-in people, and agent tool calls."}})
 client.areas()          # the areas canopy holds, and which are confirmed
 client.usage(weeks=4)   # the numbers as canopy holds them
 ```
@@ -74,9 +80,22 @@ In anything else, four HTTPS calls under `https://canopy.dimagi.com/api/product/
 | `GET /areas` | |
 | `GET /area-usage?weeks=4` | |
 
+Four optional things in the `area-usage` body make the numbers worth comparing. Send them all if you can:
+
+| Field | What it says |
+|---|---|
+| `areas[].by_actor` | `{"person": {...}, "agent": {...}}`: how much of the area's `metrics` (its totals) was people using the product themselves, and how much was AI agents or other software calling it, one working for a person included. Any of `requests`, `actions`, `people`, `sessions`, `errors`, `views`; never more than the total. Leave out what you cannot tell apart |
+| `definitions` | `{"requests": {"version": 1, "means": "..."}}`: what each metric counts in your product, in one line. Raise its `version` when the way you count changes, and canopy will not read that as a change in use |
+| `generated_at` | when you counted (now, when left out). A week not over by then is held as partial. `"complete": false` says part of a finished week is missing |
+| `areas_version` | which list of areas you counted with: the hex SHA-256 of the manifest's text (`manifest_version` in the SDK) |
+
+`source` lists where you counted from (`["audit_trail"]`).
+
 `unknown` in the answer lists area keys canopy holds no area for: propose them, then send the week again. The metrics are
 `requests`, `actions`, `people`, `sessions`, `errors`, `error_classes` (class names to counts), `p95_ms`, `views` and
-`top_share_pct` (the busiest person's share, never who).
+`top_share_pct` (the busiest person's share, never who). `requests`, `actions`, `errors` and `views` may be added up across
+areas and weeks; `people` and `sessions` may not (the same person is in many), nor `p95_ms` or `top_share_pct`. `GET
+/area-usage` says so for each metric (`metrics[].adds_up`), and in `reports` how each week was counted.
 
 **With a product key**, send `Authorization: Bearer cprk_…`.
 
@@ -88,6 +107,8 @@ In anything else, four HTTPS calls under `https://canopy.dimagi.com/api/product/
 | `iss` | the site's name in canopy |
 | `product` | the product's slug |
 | `aud` | the URL called, without its query |
+| `method` | `GET` or `POST` |
+| `query_sha256` | hex SHA-256 of the query string exactly as sent, without its `?`; of nothing when there is none |
 | `iat`, `exp` | at most 60 seconds apart |
 | `jti` | unique: a request is used once |
 | `body_sha256` | hex SHA-256 of the exact body sent; of nothing for a GET |
@@ -96,5 +117,5 @@ In anything else, four HTTPS calls under `https://canopy.dimagi.com/api/product/
 ## When it is refused
 
 `detail` starts with a code: `not_linked` (link the site on the product's card), `unknown_issuer` (no such site in that
-workspace, or revoked), `bad_signature` (canopy's keys for the site do not match), `wrong_audience`, `wrong_body`,
+workspace, or revoked), `bad_signature` (canopy's keys for the site do not match), `wrong_audience`, `wrong_method`, `wrong_query`, `wrong_body`,
 `expired`, `replayed`, `rate_limited`. A 422 names what is wrong in the report or the areas.
