@@ -3,7 +3,7 @@
     IN   POST /api/product/v1/area-usage   one week of its area numbers (counts only; `usage.ingest` checks it)
          POST /api/product/v1/manifest     its `.canopy/product-areas.yaml`, imported as PROPOSALS its owners decide
          POST /api/product/v1/errors       the kinds of error it had since its last report, or none (`problems.ingest`)
-    OUT  GET  /api/product/v1/areas        its areas as canopy holds them (proposed, confirmed, retired)
+    OUT  GET  /api/product/v1/areas        its areas as canopy holds them (live and retired)
          GET  /api/product/v1/area-usage   its numbers as canopy holds them (`?weeks=1..26`)
 
 The caller speaks for ONE product and no person (`product_auth`): a host site signing with its own key, or a
@@ -81,12 +81,12 @@ def product_post_area_usage(request: HttpRequest, payload: AreaUsageIn) -> dict:
 
 
 @router.post("/v1/manifest", response={200: ManifestImportOut, **refusals(401, 403, 409, 422, 429)},
-             summary="Propose this product's areas from its manifest")
+             summary="Send this product's areas, from its manifest")
 @gate("product-key", kind="request")
 def product_post_manifest(request: HttpRequest, payload: ManifestImportIn) -> dict:
-    """The product's `.canopy/product-areas.yaml`. canopy proposes the difference (new, changed, gone); nothing
-    confirmed changes until an owner or admin of the product's workspace decides each. Send it when it changes (the
-    same manifest twice proposes nothing new)."""
+    """The product's `.canopy/product-areas.yaml`. canopy applies what is different at once: `new`, `changed`, `gone`
+    (retired) and `back` (named again). What a person changed, added or retired in canopy is left alone (`kept`,
+    `retired`). Send it when it changes; the same manifest twice changes nothing."""
     p = _product(request)
     try:
         got = services.import_manifest(p, ProductActor(), payload.manifest, via="product")
@@ -99,7 +99,8 @@ def product_post_manifest(request: HttpRequest, payload: ManifestImportIn) -> di
         return [{"key": s.key, "name": s.name} for s in specs]
 
     return {"product": p.slug, "new": brief(got.new), "changed": brief(spec for _, spec in got.changed),
-            "gone": brief(got.gone), "unchanged": got.unchanged, "retired": got.retired}
+            "gone": brief(got.gone), "back": brief(got.back), "unchanged": got.unchanged, "retired": got.retired,
+            "kept": got.kept}
 
 
 @router.post("/v1/errors", response={200: ErrorReportOut, **refusals(401, 403, 409, 422, 429)},
@@ -121,12 +122,12 @@ def product_post_errors(request: HttpRequest, payload: ErrorReportIn) -> dict:
             summary="This product's areas as canopy holds them")
 @gate("product-key")
 def product_get_areas(request: HttpRequest) -> dict:
-    """Every area canopy holds for the calling product, with its status and whether a change waits on its owners: what
+    """Every area canopy holds for the calling product, live or retired: what
     the product's analytics should map requests to."""
     p = _product(request)
     return {"product": p.slug, "name": p.name, "workspace": p.workspace_id,
             "areas": [{"key": a.key, "name": a.name, "description": a.description, "status": a.status,
-                       "matchers": a.matchers or {}, "pending": services.has_proposal(a)}
+                       "kind": a.kind, "matchers": a.matchers or {}, "pending": False}
                       for a in p.areas.order_by("key")]}
 
 

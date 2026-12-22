@@ -2,6 +2,11 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.46.1 — 2026-12-22
+
+- `ProductClient.propose_areas`: canopy applies a product's areas at once, and its answer lists what a person changed
+  and canopy kept (`kept`). An area may say `kind: foundation`. No code change.
+
 ## 0.46.0 — 2026-12-22
 
 **A product tells canopy which errors it has.**

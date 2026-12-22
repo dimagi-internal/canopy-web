@@ -2,8 +2,8 @@
 
 A PRODUCT is something people use (an app, a site, a service), owned by one canopy workspace
 and divided into areas a user would recognise. It sends canopy counts per area per week,
-never a person, an id or a message, and proposes its list of areas; its owners in canopy
-confirm them. Works for any product, inside canopy's organisation or not::
+never a person, an id or a message, and its own list of areas. Works for any product,
+inside canopy's organisation or not::
 
     from canopy_sdk.products import ProductClient
 
@@ -224,7 +224,8 @@ class ProductClient:
 
     def propose_areas(self, manifest: Mapping | str) -> dict:
         """The product's areas (``{product, name, areas: [{key, name, description, …}]}`` or its
-        YAML text). Only proposes: the product's owners confirm each in canopy."""
+        YAML text). Applied at once; what a person changed in canopy stays as they put it
+        (``kept`` in the answer)."""
         return self._call("POST", MANIFEST, {"manifest": manifest})
 
     def areas(self) -> dict:

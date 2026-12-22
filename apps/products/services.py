@@ -1,10 +1,11 @@
-"""Changing a product's areas: create, edit, retire, import a manifest as proposals, and decide a proposal. Every change
-writes one `AreaChange` (who, for whom, before, after), in the same transaction as the change.
+"""Changing a product's areas: create, edit, retire, and import the product's manifest. Every change takes effect at once
+and writes one `AreaChange` (who, for whom, before, after), in the same transaction.
 
 Who may: the caller `brain.actor` resolves (a person as themselves, or an admin agent in its own turn a person answers
 for), where both may manage learning in the product's workspace (`actor.may_manage`: its owners and admins, and an
-ancestor's). The routes ask that; this module takes the actor as given. An import never changes an area: it proposes,
-and a person or an admin agent confirms or rejects each proposal (`decide`)."""
+ancestor's); and the product itself, its own manifest (`product_api`). The routes ask that; this module takes the actor
+as given. Nobody confirms an import: the list is kept from the product's code, and a person who disagrees changes the
+area, which an import then leaves alone (`manifest.merged`)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ class AreaError(ValueError):
 
 
 class AreaConflict(AreaError):
-    """The change conflicts with what is held (a key taken, nothing to decide)."""
+    """The change conflicts with what is held (a key taken, an area retired)."""
 
 
 class ProductTaken(AreaConflict):
@@ -120,8 +121,8 @@ def owned_by_tree(slug: str) -> list[Product]:
 def state_of(area: ProductArea | None) -> dict | None:
     if area is None:
         return None
-    return {"name": area.name, "description": area.description, "status": area.status, "matchers": area.matchers,
-            "provenance": area.provenance, "evidence": area.evidence, "pending": area.pending}
+    return {"name": area.name, "description": area.description, "kind": area.kind, "status": area.status,
+            "matchers": area.matchers, "provenance": area.provenance, "evidence": area.evidence}
 
 
 def _log(product: Product, key: str, action: str, actor, *, via: str, before=None, after=None) -> None:
@@ -153,35 +154,40 @@ def _texts(name, description) -> tuple[str, str]:
         raise AreaError(str(e)) from e
 
 
+def _check_kind(kind: str) -> None:
+    if kind not in v.AREA_KINDS:
+        raise AreaError(f"kind is {' or '.join(v.AREA_KINDS)}")
+
+
 @transaction.atomic
 def create(product: Product, actor, *, key: str, name: str, description: str = "", matchers=None, evidence=None,
-           propose: bool = False, provenance: str = ProductArea.PERSON) -> ProductArea:
-    """A new area: confirmed at once, or `propose`d for an owner to decide. A key held before (retired too) is refused."""
+           kind: str = v.FEATURE, provenance: str = ProductArea.PERSON) -> ProductArea:
+    """A new area. A key held before (retired too) is refused."""
     if not v.is_key(key or "") or key == v.UNMAPPED:
         raise AreaError("key is kebab-case")
     if ProductArea.objects.filter(product=product, key=key).exists():
         raise AreaConflict(f"{product.slug} already has an area {key!r} (a retired key is never reused)")
     if provenance not in dict(ProductArea.PROVENANCES):
         raise AreaError("provenance is manifest, usage or person")
+    _check_kind(kind)
     name, description = _texts(name, description)
     try:
         matchers = v.check_matchers(matchers)
     except ValueError as e:
         raise AreaError(str(e)) from e
-    now = timezone.now()
     area = ProductArea.objects.create(
-        product=product, key=key, name=name, description=description, matchers=matchers,
-        evidence=_evidence(evidence), provenance=provenance,
-        status=ProductArea.PROPOSED if propose else ProductArea.CONFIRMED, proposed_by=actor.user,
-        decided_by=None if propose else actor.user, decided_at=None if propose else now)
-    _log(product, key, AreaChange.PROPOSED if propose else AreaChange.CREATED, actor, via="create",
-         after=state_of(area))
+        product=product, key=key, name=name, description=description, kind=kind, matchers=matchers,
+        evidence=_evidence(evidence), provenance=provenance, proposed_by=actor.user, decided_by=actor.user,
+        decided_at=timezone.now())
+    _log(product, key, AreaChange.CREATED, actor, via="create", after=state_of(area))
     return area
 
 
 @transaction.atomic
-def edit(area: ProductArea, actor, *, name=None, description=None, matchers=None, evidence=None) -> ProductArea:
-    """Change an area that is not retired, at once. A pending proposal stays for its own decision."""
+def edit(area: ProductArea, actor, *, name=None, description=None, matchers=None, evidence=None,
+         kind=None) -> ProductArea:
+    """Change an area that is not retired. What is changed here stays as it is when the product's manifest is next
+    imported (`manifest.merged`)."""
     if area.status == ProductArea.RETIRED:
         raise AreaConflict("a retired area is not edited")
     before = state_of(area)
@@ -195,6 +201,12 @@ def edit(area: ProductArea, actor, *, name=None, description=None, matchers=None
             raise AreaError(str(e)) from e
     if evidence is not None:
         area.evidence = _evidence(evidence)
+    if kind is not None:
+        _check_kind(kind)
+        area.kind = kind
+    if state_of(area) == before:
+        return area
+    area.decided_by, area.decided_at = actor.user, timezone.now()
     area.save()
     _log(area.product, area.key, AreaChange.EDITED, actor, via="edit", before=before, after=state_of(area))
     return area
@@ -205,54 +217,66 @@ def retire(area: ProductArea, actor) -> ProductArea:
     if area.status == ProductArea.RETIRED:
         raise AreaConflict("already retired")
     before = state_of(area)
-    area.status, area.pending = ProductArea.RETIRED, None
+    area.status = ProductArea.RETIRED
     area.decided_by, area.decided_at = actor.user, timezone.now()
     area.save()
     _log(area.product, area.key, AreaChange.RETIRED, actor, via="retire", before=before, after=state_of(area))
     return area
 
 
+def _dropped(product: Product) -> frozenset[str]:
+    """The retired areas a manifest retired, by the last word in each one's log: a manifest may bring those back."""
+    keys = ProductArea.objects.filter(product=product, status=ProductArea.RETIRED).values_list("key", flat=True)
+    last = {}
+    for key, via in AreaChange.objects.filter(product=product, area_key__in=list(keys)).order_by(
+            "pk").values_list("area_key", "via"):
+        last[key] = via
+    return frozenset(k for k, via in last.items() if via.endswith(":gone"))
+
+
 @transaction.atomic
 def import_manifest(product: Product, actor, raw, *, via: str = "import") -> mf.Diff:
-    """Read `raw` (CONTRACT §1) and propose the difference: a new area is held as `proposed`; a change to an area, or
-    an area the manifest no longer names, waits in its `pending` for a decision. An area still proposed takes the
-    manifest's words in place. Nothing confirmed changes until someone decides."""
+    """Read `raw` (CONTRACT §1) and apply what is different (`manifest.diff`): add the areas it names for the first time,
+    change the ones it says something new about, retire the ones it no longer names, and bring back one it dropped
+    before. A field a person changed here, an area a person added and one a person retired are left alone."""
     parsed = mf.parse(raw)
     if parsed.product != product.slug:
         raise mf.ManifestError(f"this manifest is for {parsed.product!r}, not {product.slug!r}")
     areas = list(ProductArea.objects.select_for_update().filter(product=product))
-    got = mf.diff(areas, parsed)
+    got = mf.diff(areas, parsed, dropped=_dropped(product))
     by_key = {a.key: a for a in areas}
-    for spec in got.new:
-        area = ProductArea.objects.create(product=product, key=spec.key, name=spec.name,
-                                          description=spec.description, matchers=spec.matchers,
-                                          provenance=ProductArea.MANIFEST, status=ProductArea.PROPOSED,
-                                          evidence=[f"code:{c}" for c in spec.matchers.get("code", [])][:20],
-                                          proposed_by=actor.user)
-        _log(product, spec.key, AreaChange.PROPOSED, actor, via=f"{via}:new", after=state_of(area))
-    for _held, spec in got.changed:
-        area = by_key[spec.key]
+    now = timezone.now()
+
+    def write(area: ProductArea, want: mf.AreaSpec, action: str, why: str) -> None:
         before = state_of(area)
-        want = {"name": spec.name, "description": spec.description, "matchers": spec.matchers, "retire": False,
-                "provenance": ProductArea.MANIFEST}
-        if area.pending == want:
-            continue
-        if area.status == ProductArea.PROPOSED:
-            area.name, area.description, area.matchers, area.pending = (spec.name, spec.description, spec.matchers,
-                                                                        None)
-        else:
-            area.pending = want
+        for f in mf.FIELDS:
+            setattr(area, f, getattr(want, f))
+        area.status, area.decided_by, area.decided_at = ProductArea.CONFIRMED, actor.user, now
         area.save()
-        _log(product, spec.key, AreaChange.PROPOSED, actor, via=f"{via}:changed", before=before,
-             after=state_of(area))
+        _log(product, area.key, action, actor, via=f"{via}:{why}", before=before, after=state_of(area))
+
+    for spec in got.new:
+        area = ProductArea.objects.create(product=product, key=spec.key, **spec.said(),
+                                          provenance=ProductArea.MANIFEST,
+                                          evidence=[f"code:{c}" for c in spec.matchers.get("code", [])][:20],
+                                          proposed_by=actor.user, decided_by=actor.user, decided_at=now)
+        _log(product, spec.key, AreaChange.CREATED, actor, via=f"{via}:new", after=state_of(area))
+    for _held, want in got.changed:
+        write(by_key[want.key], want, AreaChange.EDITED, "changed")
+    for spec in got.back:
+        write(by_key[spec.key], spec, AreaChange.RESTORED, "back")
     for spec in got.gone:
         area = by_key[spec.key]
-        if (area.pending or {}).get("retire"):
-            continue
         before = state_of(area)
-        area.pending = {"retire": True, "provenance": ProductArea.MANIFEST}
+        area.status, area.decided_by, area.decided_at = ProductArea.RETIRED, actor.user, now
         area.save()
-        _log(product, spec.key, AreaChange.PROPOSED, actor, via=f"{via}:gone", before=before, after=state_of(area))
+        _log(product, spec.key, AreaChange.RETIRED, actor, via=f"{via}:gone", before=before, after=state_of(area))
+    # What it says now, whatever stands here, is what the next import is compared with.
+    said = {spec.key: spec.said() for spec in parsed.areas}
+    for area in ProductArea.objects.filter(product=product, key__in=said):
+        if area.manifest != said[area.key]:
+            area.manifest = said[area.key]
+            area.save(update_fields=["manifest"])
     product.name = parsed.name or product.name
     product.manifest_sha = sha_of(raw)
     product.save(update_fields=["name", "manifest_sha", "updated_at"])
@@ -270,45 +294,3 @@ class SystemActor:
     user: object = None
     person: object = None
     agent: object = None
-
-
-CONFIRM, REJECT = "confirm", "reject"
-
-
-def has_proposal(area: ProductArea) -> bool:
-    return area.status == ProductArea.PROPOSED or bool(area.pending)
-
-
-@transaction.atomic
-def decide(area: ProductArea, actor, decision: str) -> ProductArea | None:
-    """Confirm or reject what is proposed for `area`: a proposed area (confirmed, or rejected and removed: the log
-    keeps it), or its pending change (applied, or dropped). Returns the area, or None when a rejection removed it."""
-    if decision not in (CONFIRM, REJECT):
-        raise AreaError("decision is confirm or reject")
-    if not has_proposal(area):
-        raise AreaConflict("nothing is proposed for this area")
-    before = state_of(area)
-    now = timezone.now()
-    action = AreaChange.CONFIRMED if decision == CONFIRM else AreaChange.REJECTED
-    if area.pending:
-        change, area.pending = area.pending, None
-        if decision == CONFIRM:
-            if change.get("retire"):
-                area.status = ProductArea.RETIRED
-            else:
-                area.name = change.get("name", area.name)
-                area.description = change.get("description", area.description)
-                area.matchers = change.get("matchers", area.matchers)
-                area.provenance = change.get("provenance", area.provenance)
-        area.decided_by, area.decided_at = actor.user, now
-        area.save()
-    elif decision == CONFIRM:
-        area.status, area.decided_by, area.decided_at = ProductArea.CONFIRMED, actor.user, now
-        area.save()
-    else:
-        product, key = area.product, area.key
-        area.delete()
-        _log(product, key, action, actor, via="decide", before=before, after=None)
-        return None
-    _log(area.product, area.key, action, actor, via="decide", before=before, after=state_of(area))
-    return area

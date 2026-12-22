@@ -63,10 +63,11 @@ def canopy(db):
 
 
 @pytest.mark.django_db
-def test_canopys_own_manifest_is_proposed_once(canopy):
+def test_canopys_own_manifest_is_imported_once(canopy):
     assert scheduler.own_manifest() == "imported"
     assert scheduler.own_manifest() == "same"
-    assert set(ProductArea.objects.values_list("status", flat=True)) == {"proposed"}
+    assert set(ProductArea.objects.values_list("status", flat=True)) == {"confirmed"}
+    assert ProductArea.objects.get(key="vaults").kind == "foundation"
     assert ProductArea.objects.filter(key="brain").exists()
 
 

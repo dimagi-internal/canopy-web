@@ -25,10 +25,11 @@ A host site needs no agent, no page and no OAuth settings to report: its name an
 pasted PEM) are enough. The site must be registered in the product's own workspace. Unlinking a site, revoking it or
 revoking a key stops it at once. Both credentials open the five calls below, for that one product, and nothing else.
 
-## 3. Propose its areas
+## 3. Send its areas
 
-An area is a part a user would recognise; most products have 5 to 20. Propose them once, and again when they change. An
-owner confirms each on the product's card; numbers are kept for a proposed area too.
+An area is a part a user would recognise; most products have 5 to 20. Send them once, and again when they change: canopy
+applies the difference at once. `kind: foundation` marks one the others stand on (sign-in, an API), judged by whether it
+works; leave it out for a feature. An owner may change an area on the product's card, and their change stays.
 
 ```yaml
 product: my-product
@@ -67,7 +68,7 @@ client.report_week(
                  "by_actor": {"person": {"requests": 80}, "agent": {"requests": 40}}}},
     unmapped_requests=7,
     definitions={"requests": {"version": 1, "means": "Web requests by signed-in people, and agent tool calls."}})
-client.areas()          # the areas canopy holds, and which are confirmed
+client.areas()          # the areas canopy holds, live and retired
 client.usage(weeks=4)   # the numbers as canopy holds them
 ```
 
@@ -92,7 +93,7 @@ Four optional things in the `area-usage` body make the numbers worth comparing. 
 
 `source` lists where you counted from (`["audit_trail"]`).
 
-`unknown` in the answer lists area keys canopy holds no area for: propose them, then send the week again. The metrics are
+`unknown` in the answer lists area keys canopy holds no area for: send them, then send the week again. The metrics are
 `requests`, `actions`, `people`, `sessions`, `errors`, `error_classes` (class names to counts), `p95_ms`, `views` and
 `top_share_pct` (the busiest person's share, never who). `requests`, `actions`, `errors` and `views` may be added up across
 areas and weeks; `people` and `sessions` may not (the same person is in many), nor `p95_ms` or `top_share_pct`. `GET

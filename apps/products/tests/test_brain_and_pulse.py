@@ -138,6 +138,18 @@ def test_pulse_shows_the_products_areas_numbers_and_flags_a_spike(world):
 
 
 @pytest.mark.django_db
+def test_a_foundation_is_flagged_for_failing_more_never_for_being_used_more(world):
+    ProductArea.objects.filter(key="cea").update(kind="foundation")
+    shown = weeks.recent(4, now=NOW)
+    use = {"requests": [25, 25, 25, 25, 25, 25, 142], "people": [2] * 7, "errors": [0, 0, 1, 0, 0, 0, 4]}
+    _weeks(world["product"], use, dt.date(2026, 10, 26))
+    assert pulse_products.busy(["connect"], shown) == []
+    _weeks(world["product"], {**use, "errors": [0, 0, 1, 0, 0, 0, 14]}, dt.date(2026, 10, 26))
+    [cea] = pulse_products.busy(["connect"], shown)
+    assert [(f["kind"], f["value"], f["baseline"]) for f in cea["flags"]] == [("failing", 10, 1.0)]
+
+
+@pytest.mark.django_db
 def test_a_first_report_or_a_new_way_of_counting_is_not_a_spike(world):
     shown = weeks.recent(4, now=NOW)
     use = {"requests": [25, 25, 25, 25, 25, 25, 142], "people": [2] * 7}

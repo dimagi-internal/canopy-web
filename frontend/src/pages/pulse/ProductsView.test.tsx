@@ -22,23 +22,25 @@ const DATA: PulseProductsOut = {
   workspace: 'connect', weeks: WEEKS, rule: RULE, may_add: true,
   products: [{
     slug: 'connect-labs', name: 'Connect Labs', workspace: 'connect', repos: [], description: 'Labs.',
-    may_manage: true, proposals: 1, unmapped: null,
+    may_manage: true, unmapped: null,
     reports: [report('2026-12-07', 'complete'), report('2026-12-14', 'partial')],
     metrics: [
       { metric: 'requests', kind: 'sum', adds_up: true, better: 'up', means: 'Web requests and agent calls.', version: 1 },
       { metric: 'people', kind: 'distinct', adds_up: false, better: 'up', means: 'Different people.', version: 1 },
     ],
     areas: [
-      { key: 'cea', name: 'CEA', description: 'Cost per outcome.', status: 'confirmed', provenance: 'manifest',
-        evidence: [], proposal: false, pending: null, entity: 'area:connect-labs/cea', usage },
-      { key: 'maps', name: 'Maps', description: '', status: 'proposed', provenance: 'manifest', evidence: [],
-        proposal: true, pending: null, entity: 'area:connect-labs/maps', usage: null },
+      { key: 'cea', name: 'CEA', description: 'Cost per outcome.', kind: 'feature', provenance: 'manifest',
+        evidence: [], entity: 'area:connect-labs/cea', usage },
+      { key: 'sign-in', name: 'Sign-in', description: '', kind: 'foundation', provenance: 'manifest', evidence: [],
+        entity: 'area:connect-labs/sign-in', usage: { ...usage, flags: [{ week: '2026-12-07', kind: 'failing', value: 2, baseline: 0.5 }] } },
     ],
   }],
 }
 
 const getPulseProducts = vi.fn(async () => DATA)
-const decideArea = vi.fn<(p: string, k: string, d: string) => Promise<void>>(async () => {})
+const editArea = vi.fn<(p: string, k: string, b: object) => Promise<void>>(async () => {})
+const CHANGE = { area_key: 'cea', action: 'edited', via: 'edit', by: 'Owner', agent: '', by_for: '', at: '2026-12-21T00:00:00Z',
+  before: { name: 'Cost', kind: 'feature' }, after: { name: 'CEA', kind: 'feature' } }
 const createProduct = vi.fn<(b: object) => Promise<void>>(async () => {})
 const linkProductSite = vi.fn<(p: string, s: string) => Promise<void>>(async () => {})
 const mintProductKey = vi.fn<(p: string, l: string) => Promise<object>>(async () => ({ ...KEY, key: 'cprk_once' }))
@@ -55,7 +57,8 @@ vi.mock('@/api/products', async (orig) => ({
   listProductKeys: async () => [KEY],
   mintProductKey: (p: string, l: string) => mintProductKey(p, l),
   revokeProductKey: (p: string, id: number) => revokeProductKey(p, id),
-  decideArea: (p: string, k: string, d: string) => decideArea(p, k, d),
+  editArea: (p: string, k: string, b: object) => editArea(p, k, b),
+  listAreaChanges: async () => [CHANGE, { ...CHANGE, action: 'created', via: 'import:new', by: '', before: null }],
 }))
 
 const { ProductsView } = await import('./ProductsView')
@@ -63,15 +66,39 @@ const { ProductsView } = await import('./ProductsView')
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('ProductsView', () => {
-  it('shows each area’s last whole week, its power-user share and flag, and lets an owner confirm a proposal', async () => {
+  it('shows each area’s last whole week, its power-user share and flag', async () => {
     renderWithRouter(<ProductsView slug="connect" weeks={8} />)
     const row = await screen.findByTestId('pulse-product-area-cea')
     expect(row.textContent).toContain('142')
     expect(row.textContent).toContain('60%')
     expect(row.textContent).toContain('Spike')
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
-    await waitFor(() => expect(decideArea).toHaveBeenCalledWith('connect-labs', 'maps', 'confirm'))
+  })
+
+  it('reads a foundation by whether it works, not by who uses it', async () => {
+    renderWithRouter(<ProductsView slug="connect" weeks={8} />)
+    const group = await screen.findByTestId('pulse-areas-connect-labs-foundation')
+    expect(group.textContent).not.toContain('Top share')
+    const row = screen.getByTestId('pulse-product-area-sign-in')
+    expect(row.textContent).toContain('2.1%')          // 3 errors in 142 uses
+    expect(row.textContent).toContain('Failing more')
+    expect(row.textContent).not.toContain('60%')
+  })
+
+  it('lets an owner change an area, sending only what changed', async () => {
+    renderWithRouter(<ProductsView slug="connect" weeks={8} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit CEA' }))
+    fireEvent.change(screen.getByLabelText('Judged by'), { target: { value: 'foundation' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(editArea).toHaveBeenCalledWith('connect-labs', 'cea', { kind: 'foundation' }))
     await waitFor(() => expect(getPulseProducts).toHaveBeenCalledTimes(2))
+  })
+
+  it('says what changed in the list, and who or what changed it', async () => {
+    renderWithRouter(<ProductsView slug="connect" weeks={8} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'What changed in this list' }))
+    const log = await screen.findByTestId('area-history-connect-labs')
+    expect(log.textContent).toContain('CEA changed (name, was “Cost”) by Owner')
+    expect(log.textContent).toContain('CEA added by the product’s own list')
   })
 
   it('says how much of the use was agents, and what each number counts', async () => {

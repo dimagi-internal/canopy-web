@@ -4,11 +4,11 @@ recognise, each with its weekly numbers. `docs/architecture/products.md`.
   Product      a product (`canopy`, `connect-labs`, …), owned by ONE workspace: that workspace's owners and admins (and
                an ancestor's) shape its areas, its members see them.
   ProductArea  one area of it, with what grounds it (matchers: code, docs, routes, MCP tools, events, agents), where it
-               came from (a manifest, usage, a person) and its status: proposed until an owner confirms it, retired
-               when it is gone (a retired key is never reused). An open change to a confirmed area waits in `pending`.
-  AreaChange   the append-only log of every change to an area: who proposed, who decided, before and after.
+               came from (a manifest, usage, a person), whether it is a feature or a foundation others stand on
+               (`kind`), and its status: confirmed (live), or retired when it is gone.
+  AreaChange   the append-only log of every change to an area: who or what made it, before and after.
   ProductKey   a product's own credential (`cprk_`), for one that is not a host site (`Product.site`): it speaks for the PRODUCT, not a person, and reaches only
-               `/api/product/v1/` (that product's in/out API: report usage, propose its manifest, read its areas and
+               `/api/product/v1/` (that product's in/out API: report usage, send its manifest, read its areas and
                numbers back). Minted and revoked by the product workspace's owners and admins; only its hash is kept.
   AreaWeek     one number of one area for one week: a metric from a closed list, a non-negative int, and where it came
                from (canopy counting itself, or the product reporting). Counts only: nothing here can hold an id, an
@@ -70,8 +70,9 @@ class Product(models.Model):
 
 
 class ProductArea(models.Model):
-    PROPOSED, CONFIRMED, RETIRED = "proposed", "confirmed", "retired"
-    STATUSES = [(PROPOSED, "Proposed"), (CONFIRMED, "Confirmed"), (RETIRED, "Retired")]
+    CONFIRMED, RETIRED = "confirmed", "retired"
+    STATUSES = [(CONFIRMED, "Confirmed"), (RETIRED, "Retired")]
+    KINDS = [(v.FEATURE, "Feature"), (v.FOUNDATION, "Foundation")]
     MANIFEST, USAGE, PERSON = "manifest", "usage", "person"
     PROVENANCES = [(MANIFEST, "Manifest"), (USAGE, "Usage"), (PERSON, "Person")]
 
@@ -79,14 +80,21 @@ class ProductArea(models.Model):
     key = models.CharField(max_length=64)
     name = models.CharField(max_length=100)
     description = models.TextField(blank=True, default="")
-    status = models.CharField(max_length=12, choices=STATUSES, default=PROPOSED)
+    status = models.CharField(max_length=12, choices=STATUSES, default=CONFIRMED)
+    #: A feature people choose to use, or a foundation the others stand on (sign-in, agent access): a foundation is
+    #: judged by whether it works, never by how much it is used.
+    kind = models.CharField(max_length=12, choices=KINDS, default=v.FEATURE)
     #: What grounds it: {code, docs, routes, mcp_tools, events, agents: [str]} (`vocabulary.check_matchers`).
     matchers = models.JSONField(default=dict, blank=True)
     provenance = models.CharField(max_length=12, choices=PROVENANCES, default=PERSON)
     #: What it rests on: references (`code:<path>`, `doc:<path>`, `finding:<id>`, `week:<date>`), never words.
     evidence = models.JSONField(default=list, blank=True)
-    #: A change proposed to it and not yet decided: {name, description, matchers, retire, provenance}.
+    #: What the product's manifest last said of it ({name, description, kind, matchers}); null when it never named it.
+    #: Where the area differs from this, a person changed it, and their word stands (`services.import_manifest`).
+    manifest = models.JSONField(null=True, blank=True)
+    #: Read by nothing: dropped once no running release has it in its queries.
     pending = models.JSONField(null=True, blank=True)
+    #: Who added it, and who last changed it and when; null when canopy did (its own manifest) or the product.
     proposed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                     related_name="+")
     decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -109,16 +117,16 @@ class ProductArea(models.Model):
 
 
 class AreaChange(models.Model):
-    """One change to an area, never edited or deleted: the record of who proposed and who decided."""
+    """One change to an area, never edited or deleted: what it was, what it became, and who or what changed it."""
 
-    PROPOSED, CREATED, EDITED, CONFIRMED, REJECTED, RETIRED = (
-        "proposed", "created", "edited", "confirmed", "rejected", "retired")
-    ACTIONS = [(a, a) for a in (PROPOSED, CREATED, EDITED, CONFIRMED, REJECTED, RETIRED)]
+    CREATED, EDITED, RETIRED, RESTORED = "created", "edited", "retired", "restored"
+    #: `proposed`, `confirmed` and `rejected` are only in old rows: a change takes effect at once.
+    ACTIONS = [(a, a) for a in (CREATED, EDITED, RETIRED, RESTORED, "proposed", "confirmed", "rejected")]
 
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="area_changes")
     area_key = models.CharField(max_length=64)
     action = models.CharField(max_length=12, choices=ACTIONS)
-    #: Why: `import`, `edit`, `retire`, `decide`, …, and for an import the diff it came from (`new`, `changed`, `gone`).
+    #: Why: `create`, `edit`, `retire`, or for a manifest `<import|product>:<new|changed|gone|back>`.
     via = models.CharField(max_length=24, blank=True, default="")
     by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                            related_name="+")
@@ -308,7 +316,7 @@ class ProductProblem(models.Model):
 
 class ProductKey(models.Model):
     """The product's own credential for canopy's product API (`/api/product/v1/`): it reports that product's usage,
-    proposes its manifest and reads its own areas and numbers back, and nothing else. No canopy user, ever: it can
+    sends its manifest and reads its own areas and numbers back, and nothing else. No canopy user, ever: it can
     confirm nothing and read nothing of anyone's. Only the sha256 of the raw key is stored; the raw value is shown
     once, when minted."""
 
