@@ -100,7 +100,8 @@ def brain_run_area_usage(request: HttpRequest, weeks: int = 8) -> list[dict]:
     error classes, p95, views, the busiest person's share), and under `by_actor` how much of it was people using it
     themselves and how much agents: a busy area may be agents alone. Before you call a move real, read `reports`: a
     week that is not `complete` is not a whole week, and weeks whose `versions` of a metric differ were counted
-    differently. Add up only a metric whose `adds_up` is true. Counts only: no person, no id. Read them with the
+    differently. An area whose `kind` is `foundation` (sign-in, agent access) is what the features stand on: judge it by
+    its errors and speed, and never read its use as interest in it. Add up only a metric whose `adds_up` is true. Counts only: no person, no id. Read them with the
     sessions: a finding may say it is `about` an area (`area:<product>/<key>`) and name the number its fix should
     move (`outcome_signal` `area_metric:<product>/<key>:<metric>`)."""
     run, _turn = _run_of(request)

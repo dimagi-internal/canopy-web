@@ -84,9 +84,10 @@ class PulseScopeOut(StrictModel):
 
 
 class PulseAreaFlagOut(StrictModel):
-    # The week flagged (its Monday) and how: far above its baseline, rising week on week, or far below it.
+    # The week flagged (its Monday) and how: far above its baseline, rising week on week, or far below it; or, for a
+    # product's foundation, failing more than it did (`value` and `baseline` are then errors per 100 uses).
     week: dt.date
-    kind: Literal["spike", "growth", "drop"]
+    kind: Literal["spike", "growth", "drop", "failing"]
     value: int
     # The mean of the weeks before it it was judged against (`areas.BASELINE_WEEKS`).
     baseline: float
@@ -193,12 +194,10 @@ class PulseProductAreaOut(StrictModel):
     key: str
     name: str
     description: str
-    status: Literal["proposed", "confirmed"]
+    # A feature people choose to use, or a foundation the others stand on, judged by whether it works.
+    kind: Literal["feature", "foundation"]
     provenance: str
     evidence: list[str]
-    # Something waits for an owner's decision: the area itself (proposed) or a change to it (`pending`).
-    proposal: bool
-    pending: dict | None = None
     entity: str
     usage: PulseAreaUsageOut | None = None
 
@@ -210,7 +209,6 @@ class PulseProductOut(StrictModel):
     repos: list[str]
     description: str
     may_manage: bool
-    proposals: int
     areas: list[PulseProductAreaOut]
     # Requests no area claims, per shown week (the product's `unmapped`), when it reports them.
     unmapped: list[int] | None = None

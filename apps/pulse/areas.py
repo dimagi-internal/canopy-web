@@ -42,7 +42,7 @@ AGENT, TOOL, PROJECT = "agent", "tool", "project"
 #: A product's area (`apps/products`), judged from its weekly numbers by `pulse.products.busy`, keyed
 #: `<product>/<area key>`.
 AREA = "area"
-SPIKE, GROWTH, DROP = "spike", "growth", "drop"
+SPIKE, GROWTH, DROP, FAILING = "spike", "growth", "drop", "failing"
 
 #: The weeks before a week that make its baseline (their mean).
 BASELINE_WEEKS = 4
@@ -53,6 +53,8 @@ MIN_CHANGE = 30
 #: The least distinct people a spike or growth needs. One: a single power user's jump is worth learning from, and the
 #: people column says how many were behind it.
 MIN_PEOPLE = 1
+#: The least errors in a week before a foundation is said to be failing more.
+MIN_ERRORS = 5
 #: Rises in a row that make sustained growth.
 GROWTH_WEEKS = 3
 #: Areas a page shows at most: the most recently flagged first.
@@ -128,6 +130,20 @@ def judge(values: list[int], people: list[int], partial: list[bool]) -> list[Fla
         else:
             continue
         out.append(Flag(i, kind, v, round(base, 1)))
+    return out
+
+
+def judge_failing(errors: list[int], work: list[int]) -> list[Flag]:
+    """The weeks a foundation (sign-in, agent access) failed more than it did: at least `MIN_ERRORS` errors, and a share
+    of its use at least `SPIKE_RATIO` times that of the `BASELINE_WEEKS` before it. More use brings more errors, so it
+    is the share that is judged; how much it is used is never news. `value` and `baseline` are errors per 100 uses."""
+    out = []
+    for i in range(BASELINE_WEEKS, len(errors)):
+        before = range(i - BASELINE_WEEKS, i)
+        base = 100 * sum(errors[j] for j in before) / max(1, sum(work[j] for j in before))
+        share = 100 * errors[i] / max(1, work[i])
+        if errors[i] >= MIN_ERRORS and share > 0 and share >= SPIKE_RATIO * base:
+            out.append(Flag(i, FAILING, round(share), round(base, 1)))
     return out
 
 

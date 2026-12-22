@@ -12,31 +12,25 @@ from apps.common.schemas import StrictModel
 from . import vocabulary as v
 
 Matchers = dict[str, list[str]]
-
-
-class AreaPendingOut(StrictModel):
-    # The change proposed and not yet decided: new words and matchers, or retiring the area.
-    name: str | None = None
-    description: str | None = None
-    matchers: Matchers | None = None
-    retire: bool = False
-    provenance: str = ""
+AreaKind = Literal["feature", "foundation"]
 
 
 class ProductAreaOut(StrictModel):
     key: str
     name: str
     description: str
-    status: Literal["proposed", "confirmed", "retired"]
+    # confirmed: live.
+    status: Literal["confirmed", "retired"]
+    # A feature people choose to use, or a foundation the others stand on, judged by whether it works.
+    kind: AreaKind
     matchers: Matchers
     provenance: Literal["manifest", "usage", "person"]
     # References (code:<path>, doc:<path>, finding:<id>), never words.
     evidence: list[str]
-    pending: AreaPendingOut | None = None
-    # Who proposed it and who decided it last, by name, for the product's members; "" when canopy did (its own manifest).
-    proposed_by: str = ""
-    decided_by: str = ""
-    decided_at: dt.datetime | None = None
+    # Who added it and who changed it last, by name, for the product's members; "" when its manifest did.
+    added_by: str = ""
+    changed_by: str = ""
+    changed_at: dt.datetime | None = None
     # The knowledge-graph entity a finding names to say it is about this area.
     entity: str
 
@@ -47,11 +41,9 @@ class ProductOut(StrictModel):
     workspace: str
     repos: list[str]
     description: str
-    # Whether the caller may change its areas and decide its proposals (an owner or admin of its workspace, or above).
+    # Whether the caller may change its areas (an owner or admin of its workspace, or above).
     may_manage: bool
     areas: list[ProductAreaOut]
-    # Areas with something proposed for an owner to decide.
-    proposals: int
 
 
 class ProductIn(StrictModel):
@@ -98,24 +90,17 @@ class ProductAreaIn(StrictModel):
                                            "path prefixes or names.")
     evidence: list[str] = Field(default_factory=list,
                                 description="References it rests on (code:<path>, doc:<path>, finding:<id>).")
-    propose: bool = Field(False, description="Hold it as a proposal for an owner to confirm instead of confirming it.")
+    kind: AreaKind = Field("feature", description="feature, or foundation: what the others stand on (sign-in, agent "
+                                                  "access), judged by whether it works.")
     provenance: Literal["usage", "person"] = "person"
 
 
 class ProductAreaPatchIn(StrictModel):
     name: str | None = None
     description: str | None = None
+    kind: AreaKind | None = None
     matchers: Matchers | None = None
     evidence: list[str] | None = None
-
-
-class AreaDecideIn(StrictModel):
-    decision: Literal["confirm", "reject"]
-
-
-class AreaDecideOut(StrictModel):
-    # The area after the decision; null when a rejected proposal for a new area removed it.
-    area: ProductAreaOut | None
 
 
 class ManifestImportIn(StrictModel):
@@ -130,13 +115,16 @@ class ManifestDiffAreaOut(StrictModel):
 
 class ManifestImportOut(StrictModel):
     product: str
-    # Proposed: areas held as proposals, changes waiting on confirmed areas, areas the manifest no longer names.
+    # What it changed: areas added, changed, retired because it no longer names them, and brought back.
     new: list[ManifestDiffAreaOut]
     changed: list[ManifestDiffAreaOut]
     gone: list[ManifestDiffAreaOut]
+    back: list[ManifestDiffAreaOut]
     unchanged: list[str]
-    # Keys the manifest names that were retired: never reused, so not proposed.
+    # Keys it names that a person retired: they stay retired.
     retired: list[str]
+    # Keys where a person's own change stands over what it says.
+    kept: list[str]
 
 
 class AreaChangeOut(StrictModel):
@@ -246,6 +234,8 @@ class AreaUsageOut(StrictModel):
     key: str
     name: str
     status: str
+    # A foundation is judged by whether it works (errors, speed), not by how much it is used; "" for what is no area.
+    kind: Literal["feature", "foundation", ""]
     weeks: list[AreaWeekOut]
 
 
@@ -326,9 +316,10 @@ class ProductSelfAreaOut(StrictModel):
     key: str
     name: str
     description: str
-    status: Literal["proposed", "confirmed", "retired"]
+    status: Literal["confirmed", "retired"]
+    kind: AreaKind
     matchers: Matchers
-    # A change proposed and not yet decided by the product's owners.
+    # Always false: a manifest takes effect at once. Kept because the contract's first readers ask for it.
     pending: bool
 
 

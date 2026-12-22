@@ -1,14 +1,14 @@
 """A product's area manifest (`.canopy/product-areas.yaml`, CONTRACT §1): read it, check it, and diff it against the
 areas canopy holds.
 
-The manifest lives in the product's own repo and is written from reviewing its code and docs; canopy never takes it
-as the truth on its own. An import is a DIFF of proposals (`diff`): areas the manifest names that canopy does not hold
-(`new`), ones whose name, description or matchers differ (`changed`), and ones canopy holds that the manifest no longer
-names (`gone`). An owner confirms or rejects each (`services.decide`)."""
+The manifest lives in the product's own repo and is written, by an agent as a rule, from reviewing its code and docs. An
+import (`services.import_manifest`) applies what is different (`diff`): areas the manifest names that canopy does not
+hold (`new`), ones it now says something else about (`changed`), ones it named and no longer does (`gone`), and ones it
+dropped before and names again (`back`). What a person changed or added here stays theirs."""
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import yaml
 
@@ -26,15 +26,21 @@ class ManifestError(ValueError):
     """The manifest is not one canopy can read: the message says where."""
 
 
+#: What a manifest says of an area, beside its key.
+FIELDS = ("name", "description", "kind", "matchers")
+
+
 @dataclass(frozen=True)
 class AreaSpec:
     key: str
     name: str
     description: str = ""
     matchers: dict = field(default_factory=dict)
+    kind: str = v.FEATURE
 
-    def as_dict(self) -> dict:
-        return {"key": self.key, "name": self.name, "description": self.description, "matchers": self.matchers}
+    def said(self) -> dict:
+        """Everything but its key, as `ProductArea.manifest` keeps it."""
+        return {f: getattr(self, f) for f in FIELDS}
 
 
 @dataclass(frozen=True)
@@ -75,8 +81,8 @@ def _text(value, what: str, most: int, *, required: bool = False) -> str:
 
 
 def parse(raw) -> Manifest:
-    """`raw` checked: a kebab-case product slug, and areas each with a unique kebab-case key, a name, a description and
-    matchers of the kinds `vocabulary.MATCHER_KINDS` names. ManifestError saying where, otherwise."""
+    """`raw` checked: a kebab-case product slug, and areas each with a unique kebab-case key, a name, a description, a
+    kind (`vocabulary.AREA_KINDS`, a feature when left out) and matchers of the kinds `vocabulary.MATCHER_KINDS` names. ManifestError saying where, otherwise."""
     data = load(raw)
     extra = set(data) - {"product", "name", "areas", "description"}
     if extra:
@@ -98,48 +104,72 @@ def parse(raw) -> Manifest:
         if key in seen:
             raise ManifestError(f"areas[{i}].key {key!r} is named twice")
         seen.add(key)
-        extra = set(row) - {"key", "name", "description", *v.MATCHER_KINDS}
+        extra = set(row) - {"key", "name", "description", "kind", *v.MATCHER_KINDS}
         if extra:
             raise ManifestError(f"areas[{i}] ({key}) does not take {', '.join(sorted(extra))}")
+        kind = row.get("kind", v.FEATURE)
+        if kind not in v.AREA_KINDS:
+            raise ManifestError(f"areas[{i}] ({key}): kind is {' or '.join(v.AREA_KINDS)}")
         try:
             matchers = v.check_matchers({k: row[k] for k in v.MATCHER_KINDS if k in row})
         except ValueError as e:
             raise ManifestError(f"areas[{i}] ({key}): {e}") from e
         specs.append(AreaSpec(key=key, name=_text(row.get("name"), f"areas[{i}].name", NAME_MAX, required=True),
                               description=_text(row.get("description"), f"areas[{i}].description", DESCRIPTION_MAX),
-                              matchers=matchers))
+                              matchers=matchers, kind=kind))
     return Manifest(product=product, name=_text(data.get("name"), "name", NAME_MAX) or product, areas=tuple(specs))
 
 
 def spec_of(area) -> AreaSpec:
-    """What a held `ProductArea` says now, as a spec (its pending change not applied)."""
-    return AreaSpec(key=area.key, name=area.name, description=area.description or "", matchers=area.matchers or {})
+    """What a held `ProductArea` says now, as a spec."""
+    return AreaSpec(key=area.key, name=area.name, description=area.description or "", matchers=area.matchers or {},
+                    kind=area.kind)
 
 
 @dataclass
 class Diff:
     new: list[AreaSpec] = field(default_factory=list)
-    changed: list[tuple[AreaSpec, AreaSpec]] = field(default_factory=list)   # (held, manifest)
+    changed: list[tuple[AreaSpec, AreaSpec]] = field(default_factory=list)   # (held, what it becomes)
     gone: list[AreaSpec] = field(default_factory=list)
+    back: list[AreaSpec] = field(default_factory=list)
     unchanged: list[str] = field(default_factory=list)
-    #: Keys the manifest names that were retired: a retired key is never reused, so these are refused.
+    #: Keys the manifest names that a person retired: they stay retired.
     retired: list[str] = field(default_factory=list)
+    #: Keys the manifest and the area disagree on, because a person changed the area here: their word stands.
+    kept: list[str] = field(default_factory=list)
 
 
-def diff(held, manifest: Manifest) -> Diff:
-    """`held` (every area of the product, retired ones included) against the manifest."""
+def merged(area, spec: AreaSpec) -> AreaSpec:
+    """What `area` becomes under `spec`: each field takes the manifest's word, unless a person changed that field here
+    (it differs from what the manifest last said, `area.manifest`)."""
+    held, base = spec_of(area), area.manifest
+    if base is None:
+        return spec if area.provenance == "manifest" else held
+    theirs = {f: getattr(held, f) for f in FIELDS if f in base and getattr(held, f) != base[f]}
+    return replace(spec, **theirs)
+
+
+def diff(held, manifest: Manifest, *, dropped: frozenset[str] = frozenset()) -> Diff:
+    """`held` (every area of the product, retired ones included) against the manifest. `dropped`: the retired keys a
+    manifest retired, which one may bring back."""
     out = Diff()
     by_key = {a.key: a for a in held if a.status != "retired"}
     retired = {a.key for a in held if a.status == "retired"}
     for spec in manifest.areas:
         area = by_key.pop(spec.key, None)
         if spec.key in retired:
-            out.retired.append(spec.key)
-        elif area is None:
+            (out.back if spec.key in dropped else out.retired).append(spec if spec.key in dropped else spec.key)
+            continue
+        if area is None:
             out.new.append(spec)
-        elif spec_of(area) != spec:
-            out.changed.append((spec_of(area), spec))
+            continue
+        want = merged(area, spec)
+        if want != spec:
+            out.kept.append(spec.key)
+        if want != spec_of(area):
+            out.changed.append((spec_of(area), want))
         else:
             out.unchanged.append(spec.key)
-    out.gone = [spec_of(a) for a in by_key.values()]
+    # Only what a manifest brought may a manifest take away.
+    out.gone = [spec_of(a) for a in by_key.values() if a.manifest is not None or a.provenance == "manifest"]
     return out

@@ -14,6 +14,7 @@ const FLAG: Record<PulseAreaOut['flags'][number]['kind'], { word: string; tone: 
   spike: { word: 'Spike', tone: 'text-warning' },
   growth: { word: 'Growing', tone: 'text-warning' },
   drop: { word: 'Drop', tone: 'text-muted-foreground' },
+  failing: { word: 'Failing more, errors per 100 uses', tone: 'text-destructive' },
 }
 
 /** One line on what the card flags, from the numbers the server judged by. */

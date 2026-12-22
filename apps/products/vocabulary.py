@@ -73,6 +73,11 @@ COUNTED_FROM = re.compile(r"^[a-z][a-z0-9_.-]{0,39}$")
 #: The largest value a metric may carry: a count past this is a bug, not a week.
 MAX_VALUE = 10**12
 
+#: What an area is: a feature a person would say they use, or a foundation the features stand on (sign-in, agent
+#: access, an admin screen), which is judged by whether it works and not by how much it is used.
+FEATURE, FOUNDATION = "feature", "foundation"
+AREA_KINDS = (FEATURE, FOUNDATION)
+
 #: What an area's matchers may name (CONTRACT §1, plus `agents`: canopy agent slugs whose runs are the area's).
 MATCHER_KINDS = ("code", "docs", "routes", "mcp_tools", "events", "agents")
 MATCHER_MAX = 50

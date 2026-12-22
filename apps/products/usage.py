@@ -312,6 +312,7 @@ def product_usage(p: Product, weeks: int, *, now=None) -> dict:
         a = areas.get(key)
         out.append({"key": key, "name": a.name if a else ("Unmapped" if key == v.UNMAPPED else key),
                     "status": a.status if a else ("unmapped" if key == v.UNMAPPED else "unknown"),
+                    "kind": a.kind if a else "",
                     "weeks": [{"week_start": m,
                                "metrics": {k: vals[i] for k, vals in (s.values.items() if s else ()) if
                                            vals[i] is not None},

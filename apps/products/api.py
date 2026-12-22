@@ -1,4 +1,4 @@
-"""Products and their areas: list them, shape them, import a product's manifest as proposals, decide proposals, take a
+"""Products and their areas: list them, shape them, import a product's manifest, take a
 product's weekly area numbers, and record the browser's page views canopy's own areas count. `docs/architecture/products.md`.
 
 Who may:
@@ -6,7 +6,7 @@ Who may:
            the caller's one organisation (`wsvc.request_workspace_slugs`).
   change   `brain.actor`: a person as themselves, or an admin agent in its own turn a person answers for, where both may
            manage learning (`brain.manage`) in the product's workspace. Never a learning run's own turn, a caller token
-           or an OAuth client. An import only proposes; the same actors confirm or reject.
+           or an OAuth client.
   report   a product's weekly numbers are posted by the same actors (Ada's weekly pull runs as an admin agent).
   views    only the person's own browser session; never a token, never over MCP."""
 from __future__ import annotations
@@ -33,7 +33,7 @@ from apps.workspaces import services as wsvc
 from . import manifest as mf
 from . import page_routes, problem_work, problems, services, usage
 from .models import AreaChange, ErrorFeed, Product, ProductArea, ProductKey, ProductProblem
-from .schemas import (AreaChangeOut, AreaDecideIn, AreaDecideOut, AreaUsageIn, AreaUsageStoredOut,
+from .schemas import (AreaChangeOut, AreaUsageIn, AreaUsageStoredOut,
                       ManifestImportIn, ManifestImportOut, PageViewsIn, PageViewsOut, ProductAreaIn, ProductAreaOut,
                       ProductAreaPatchIn, ProductConnectionOut, ProductIn, ProductKeyIn, ProductKeyMintedOut,
                       ProductKeyOut, ProductOut, ProductPatchIn, ProductProblemOut, ProductProblemsOut, ProblemDecideIn,
@@ -79,8 +79,8 @@ def _names(user_ids) -> dict[int, str]:
 def area_out(a: ProductArea, names: dict[int, str]) -> dict:
     return {"key": a.key, "name": a.name, "description": a.description, "status": a.status,
             "matchers": a.matchers or {}, "provenance": a.provenance, "evidence": a.evidence or [],
-            "pending": a.pending or None, "proposed_by": names.get(a.proposed_by_id, ""),
-            "decided_by": names.get(a.decided_by_id, ""), "decided_at": a.decided_at,
+            "kind": a.kind, "added_by": names.get(a.proposed_by_id, ""),
+            "changed_by": names.get(a.decided_by_id, ""), "changed_at": a.decided_at,
             "entity": f"area:{a.product.slug}/{a.key}"}
 
 
@@ -89,7 +89,7 @@ def product_out(request: HttpRequest, p: Product) -> dict:
     names = _names([x for a in areas for x in (a.proposed_by_id, a.decided_by_id)])
     return {"slug": p.slug, "name": p.name, "workspace": p.workspace_id, "repos": list(p.repos or []),
             "description": p.description, "may_manage": _may_manage(request, p),
-            "areas": [area_out(a, names) for a in areas], "proposals": sum(services.has_proposal(a) for a in areas)}
+            "areas": [area_out(a, names) for a in areas]}
 
 
 def _refused(e: Exception, title: str = "The area was not changed") -> ProblemError:
@@ -102,8 +102,7 @@ def _refused(e: Exception, title: str = "The area was not changed") -> ProblemEr
 @gate("member")  # products of the workspaces in scope the caller is a member of
 def list_products(request: HttpRequest) -> list[dict]:
     """Every product owned by a workspace in scope (pinned: it and the ones below it you are in; unpinned: your one
-    organisation's), each with its areas (proposed, confirmed and retired), what is proposed for them, and whether you
-    may change them."""
+    organisation's), each with its areas (live and retired) and whether you may change them."""
     return [product_out(request, p) for p in services.visible(request.user, wsvc.request_workspace_slugs(request))]
 
 
@@ -161,8 +160,9 @@ def get_product_connection(request: HttpRequest, slug: str) -> dict:
 @router.get("/products/{slug}", response={200: ProductOut, **refusals(404)}, summary="One product and its areas")
 @gate("member")  # a member of the product's workspace (an owner or admin above it inherits that)
 def get_product(request: HttpRequest, slug: str) -> dict:
-    """The product, its owning workspace and repos, and every area: its status, description, matchers (code, docs,
-    routes, MCP tools, events, agents), where it came from, its evidence, and any change proposed for it."""
+    """The product, its owning workspace and repos, and every area: its status, kind (a feature, or a foundation the others
+    stand on), description, matchers (code, docs, routes, MCP tools, events, agents), where it came from and its
+    evidence."""
     return product_out(request, _product(request, slug))
 
 
@@ -170,7 +170,7 @@ def get_product(request: HttpRequest, slug: str) -> dict:
             summary="Every change to a product's areas, newest first")
 @gate("member")  # a member of the product's workspace
 def list_product_area_changes(request: HttpRequest, slug: str, area: str = "", limit: int = 100) -> list[dict]:
-    """The append-only log of the product's areas: what was proposed, created, edited, confirmed, rejected or retired,
+    """The append-only log of the product's areas: what was added, edited, retired or brought back,
     by whom (and the agent that acted for them), before and after."""
     p = _product(request, slug)
     rows = AreaChange.objects.filter(product=p).order_by("-at", "-pk")
@@ -187,14 +187,14 @@ def list_product_area_changes(request: HttpRequest, slug: str, area: str = "", l
              summary="Add an area to a product")
 @gate("brain.manage", setting=True)  # brain.actor: a person, or an admin agent in its own turn; both manage there
 def create_product_area(request: HttpRequest, slug: str, payload: ProductAreaIn) -> Status:
-    """A new area of the product, confirmed at once, or held as a proposal (`propose`) for an owner to confirm. Ground
-    it in code (`matchers.code`) and say how its use is seen (routes, MCP tools, events, agents). A retired key is
-    never reused."""
+    """A new area of the product, live at once. Ground it in code (`matchers.code`) and say how its use is seen (routes,
+    MCP tools, events, agents). `kind` says whether people choose it (`feature`) or the others stand on it
+    (`foundation`: sign-in, agent access), which is judged by whether it works. A retired key is never reused."""
     p = _product(request, slug)
     actor = _manager(request, p)
     try:
         a = services.create(p, actor, key=payload.key, name=payload.name, description=payload.description,
-                            matchers=payload.matchers, evidence=payload.evidence, propose=payload.propose,
+                            matchers=payload.matchers, evidence=payload.evidence, kind=payload.kind,
                             provenance=payload.provenance)
     except services.AreaError as e:
         raise _refused(e) from e
@@ -202,16 +202,16 @@ def create_product_area(request: HttpRequest, slug: str, payload: ProductAreaIn)
 
 
 @router.patch("/products/{slug}/areas/{key}", response={200: ProductAreaOut, **refusals(403, 404, 409, 422)},
-              summary="Change an area's name, description, matchers or evidence")
+              summary="Change an area's name, description, kind, matchers or evidence")
 @gate("brain.manage", setting=True)  # brain.actor, as create
 def update_product_area(request: HttpRequest, slug: str, key: str, payload: ProductAreaPatchIn) -> dict:
-    """Change the area at once (its key never changes). A change proposed for it by an import stays for its own
-    decision."""
+    """Change the area (its key never changes). What you change stays as you put it when the product's manifest is next
+    imported."""
     p = _product(request, slug)
     actor = _manager(request, p)
     try:
         a = services.edit(_area(p, key), actor, name=payload.name, description=payload.description,
-                          matchers=payload.matchers, evidence=payload.evidence)
+                          matchers=payload.matchers, evidence=payload.evidence, kind=payload.kind)
     except services.AreaError as e:
         raise _refused(e) from e
     return area_out(a, _names([a.proposed_by_id, a.decided_by_id]))
@@ -231,29 +231,14 @@ def retire_product_area(request: HttpRequest, slug: str, key: str) -> dict:
     return area_out(a, _names([a.proposed_by_id, a.decided_by_id]))
 
 
-@router.post("/products/{slug}/areas/{key}/decide", response={200: AreaDecideOut, **refusals(403, 404, 409, 422)},
-             summary="Confirm or reject what is proposed for an area")
-@gate("brain.manage", setting=True)  # brain.actor: a person, or an admin agent in its own turn
-def decide_product_area(request: HttpRequest, slug: str, key: str, payload: AreaDecideIn) -> dict:
-    """Confirm or reject the proposal on this area: a proposed new area (rejecting removes it; the change log keeps
-    it), or a change waiting on a confirmed one (new words or matchers, or retiring it)."""
-    p = _product(request, slug)
-    actor = _manager(request, p)
-    try:
-        a = services.decide(_area(p, key), actor, payload.decision)
-    except services.AreaError as e:
-        raise _refused(e) from e
-    return {"area": area_out(a, _names([a.proposed_by_id, a.decided_by_id])) if a is not None else None}
-
-
 @router.post("/products/{slug}/import", response={200: ManifestImportOut, **refusals(403, 404, 422)},
-             summary="Import a product's area manifest as proposals")
-@gate("brain.manage", setting=True)  # brain.actor; it only proposes
+             summary="Import a product's area manifest")
+@gate("brain.manage", setting=True)  # brain.actor, as create
 def import_product_areas(request: HttpRequest, slug: str, payload: ManifestImportIn) -> dict:
-    """Read the product's `.canopy/product-areas.yaml` (YAML or JSON) and propose the difference: areas it names that
-    canopy does not hold (held as proposed), changes to held areas, and held areas it no longer names (proposed for
-    retiring). Nothing confirmed changes until an owner decides each (`decide_product_area`). Every area must name
-    the code that implements it."""
+    """Read the product's `.canopy/product-areas.yaml` (YAML or JSON) and apply what is different: areas it names for
+    the first time, changes to held ones, and held ones it no longer names (retired; naming one again brings it back).
+    It takes effect at once and is in `list_product_area_changes`. What a person changed, added or retired in canopy is
+    left alone (`kept`, `retired`)."""
     p = _product(request, slug)
     actor = _manager(request, p)
     try:
@@ -265,7 +250,8 @@ def import_product_areas(request: HttpRequest, slug: str, payload: ManifestImpor
         return [{"key": s.key, "name": s.name} for s in specs]
 
     return {"product": p.slug, "new": brief(got.new), "changed": brief(spec for _, spec in got.changed),
-            "gone": brief(got.gone), "unchanged": got.unchanged, "retired": got.retired}
+            "gone": brief(got.gone), "back": brief(got.back), "unchanged": got.unchanged, "retired": got.retired,
+            "kept": got.kept}
 
 
 @router.post("/products/{slug}/area-usage", response={200: AreaUsageStoredOut, **refusals(403, 404, 422)},
@@ -389,7 +375,7 @@ def list_product_keys(request: HttpRequest, slug: str) -> list[dict]:
              summary="Make a key for the product to report to canopy with")
 @gate("brain.manage", setting=True)
 def mint_product_key(request: HttpRequest, slug: str, payload: ProductKeyIn) -> Status:
-    """A new key for the product's own API (`/api/product/v1/`): it reports the product's weekly area usage, proposes
+    """A new key for the product's own API (`/api/product/v1/`): it reports the product's weekly area usage, sends
     its manifest and reads its own areas and numbers back, and nothing else. The value is returned ONCE: put it straight
     into the product's own secrets. Owners and admins of the product's workspace only, from a credential that may mint
     one (a browser session or a personal access token)."""

@@ -1,4 +1,4 @@
-"""Products and their areas (`apps/products`): the manifest, importing it as proposals owners decide, who may change
+"""Products and their areas (`apps/products`): the manifest and importing it, who may change
 areas, the append-only change log, and the weekly usage a product reports (counts only, nothing identifying)."""
 from __future__ import annotations
 
@@ -102,41 +102,69 @@ def test_a_manifest_parses_and_a_broken_one_is_refused():
     assert mf.parse(json.dumps(mf.load(MANIFEST))).areas == m.areas
 
 
-# ---- importing as proposals, deciding them ----------------------------------------------------------------------
+# ---- importing ---------------------------------------------------------------------------------------------------
+
+def imported(world, manifest) -> dict:
+    r = post(world["owner"], "/products/connect-labs/import", {"manifest": manifest})
+    assert r.status_code == 200, r.content
+    return r.json()
+
+
+def log(key) -> list[tuple[str, str]]:
+    return list(AreaChange.objects.filter(area_key=key).order_by("pk").values_list("action", "via"))
+
+
+CEA = "  - key: cea\n    name: CEA\n    code: [connect_labs/cea/**]\n"
+
 
 @pytest.mark.django_db
-def test_an_import_proposes_and_an_owner_confirms(world):
-    r = post(world["owner"], "/products/connect-labs/import", {"manifest": MANIFEST})
-    assert r.status_code == 200, r.content
-    assert [a["key"] for a in r.json()["new"]] == ["data-workspace", "cea"]
-    assert set(ProductArea.objects.values_list("status", flat=True)) == {"proposed"}
-    again = post(world["owner"], "/products/connect-labs/import", {"manifest": MANIFEST}).json()
-    assert again["new"] == [] and sorted(again["unchanged"]) == ["cea", "data-workspace"]
+def test_an_import_takes_effect_at_once_and_is_logged(world):
+    assert [a["key"] for a in imported(world, MANIFEST)["new"]] == ["data-workspace", "cea"]
+    assert set(ProductArea.objects.values_list("status", flat=True)) == {"confirmed"}
+    again = imported(world, MANIFEST)
+    assert again["new"] == again["changed"] == [] and sorted(again["unchanged"]) == ["cea", "data-workspace"]
 
-    r = post(world["owner"], "/products/connect-labs/areas/cea/decide", {"decision": "confirm"})
-    assert r.json()["area"]["status"] == "confirmed"
-    r = post(world["above"], "/products/connect-labs/areas/data-workspace/decide", {"decision": "reject"})
-    assert r.status_code == 200 and r.json()["area"] is None
-    assert not ProductArea.objects.filter(key="data-workspace").exists()
-
-    changed = MANIFEST.replace("name: CEA", "name: Cost effectiveness").replace("  - key: data-workspace", "  - key: x",
-                                                                              1)
-    got = post(world["owner"], "/products/connect-labs/import", {"manifest": changed}).json()
+    got = imported(world, MANIFEST.replace("name: CEA", "name: Cost effectiveness\n    kind: foundation"))
     assert [a["key"] for a in got["changed"]] == ["cea"]
     cea = ProductArea.objects.get(key="cea")
-    assert cea.name == "CEA" and cea.pending["name"] == "Cost effectiveness"     # confirmed: waits for a decision
-    post(world["owner"], "/products/connect-labs/areas/cea/decide", {"decision": "confirm"})
-    cea.refresh_from_db()
-    assert cea.name == "Cost effectiveness" and cea.pending is None
+    assert (cea.name, cea.kind) == ("Cost effectiveness", "foundation")
 
-    gone = MANIFEST.replace("  - key: cea\n    name: CEA\n    code: [connect_labs/cea/**]\n", "")
-    assert [a["key"] for a in post(world["owner"], "/products/connect-labs/import",
-                                   {"manifest": gone}).json()["gone"]] == ["cea", "x"]
-    post(world["owner"], "/products/connect-labs/areas/cea/decide", {"decision": "confirm"})
+    assert [a["key"] for a in imported(world, MANIFEST.replace(CEA, ""))["gone"]] == ["cea"]
     assert ProductArea.objects.get(key="cea").status == "retired"
-    assert post(world["owner"], "/products/connect-labs/import", {"manifest": MANIFEST}).json()["retired"] == ["cea"]
-    actions = list(AreaChange.objects.filter(area_key="cea").order_by("pk").values_list("action", flat=True))
-    assert actions == ["proposed", "confirmed", "proposed", "confirmed", "proposed", "confirmed"]
+    assert [a["key"] for a in imported(world, MANIFEST)["back"]] == ["cea"]       # dropped by mistake, and named again
+    cea.refresh_from_db()
+    assert (cea.status, cea.name, cea.kind) == ("confirmed", "CEA", "feature")
+    assert log("cea") == [("created", "import:new"), ("edited", "import:changed"), ("retired", "import:gone"),
+                          ("restored", "import:back")]
+
+
+@pytest.mark.django_db
+def test_what_a_person_changed_added_or_retired_an_import_leaves_alone(world):
+    imported(world, MANIFEST)
+    c = client(world["owner"])
+    r = c.patch("/api/w/connect/products/connect-labs/areas/cea", data=json.dumps({"name": "Cost per outcome"}),
+                content_type="application/json")
+    assert r.status_code == 200 and r.json()["changed_by"] == "owner@x.org"
+    post(world["owner"], "/products/connect-labs/areas", {"key": "mine", "name": "Mine"})
+    post(world["owner"], "/products/connect-labs/areas/data-workspace/retire", {})
+
+    got = imported(world, MANIFEST.replace("name: CEA", "name: Renamed\n    description: What an outcome costs."))
+    cea = ProductArea.objects.get(key="cea")
+    assert (cea.name, cea.description) == ("Cost per outcome", "What an outcome costs.")    # only their word stands
+    assert got["kept"] == ["cea"] and got["retired"] == ["data-workspace"] and got["gone"] == []
+    assert ProductArea.objects.get(key="mine").status == "confirmed"
+    # Agreeing with the manifest again hands the name back to it.
+    c.patch("/api/w/connect/products/connect-labs/areas/cea", data=json.dumps({"name": "Renamed"}),
+            content_type="application/json")
+    imported(world, MANIFEST.replace("name: CEA", "name: Third"))
+    cea.refresh_from_db()
+    assert cea.name == "Third"
+
+
+def test_an_area_is_a_feature_or_a_foundation():
+    assert [a.kind for a in mf.parse(MANIFEST).areas] == ["feature", "feature"]
+    with pytest.raises(mf.ManifestError, match="feature or foundation"):
+        mf.parse(MANIFEST.replace("name: CEA", "name: CEA\n    kind: important"))
 
 
 @pytest.mark.django_db

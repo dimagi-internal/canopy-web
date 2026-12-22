@@ -1,5 +1,5 @@
 """The product's own API (`/api/product/v1/`) and its keys: a key speaks for ONE product and no person, reaches that
-prefix only, reports usage and proposes the manifest, reads its own areas and numbers back, and can confirm nothing."""
+prefix only, reports usage and sends its manifest, and reads its own areas and numbers back."""
 from __future__ import annotations
 
 import json
@@ -48,12 +48,12 @@ def call(raw, method, path, body=None):
     return getattr(c, method)(path, **kw)
 
 
-def test_the_key_proposes_the_manifest_and_reports_usage(world):
+def test_the_key_sends_the_manifest_and_reports_usage(world):
     r = call(world["raw"], "post", "/api/product/v1/manifest", {"manifest": MANIFEST})
     assert r.status_code == 200, r.content
     assert [a["key"] for a in r.json()["new"]] == ["cea"]
     area = ProductArea.objects.get(product=world["labs"], key="cea")
-    assert area.status == ProductArea.PROPOSED  # a key proposes; only an owner confirms
+    assert area.status == ProductArea.CONFIRMED
     assert AreaChange.objects.filter(product=world["labs"], via="product:new", by=None).exists()
 
     r = call(world["raw"], "post", "/api/product/v1/area-usage", REPORT)
@@ -69,7 +69,7 @@ def test_the_key_reads_its_own_product_back(world):
     assert r.status_code == 200
     body = r.json()
     assert body["product"] == "connect-labs"
-    assert body["areas"][0]["key"] == "cea" and body["areas"][0]["pending"] is True
+    assert body["areas"][0]["key"] == "cea" and body["areas"][0]["kind"] == "feature"
     assert call(world["raw"], "get", "/api/product/v1/area-usage?weeks=2").status_code == 200
 
 
@@ -87,7 +87,7 @@ def test_an_identifying_field_is_refused_whole(world):
 
 
 @pytest.mark.parametrize(("method", "path"), [
-    ("get", "/api/products"), ("get", "/api/me"), ("post", "/api/products/connect-labs/areas/cea/decide"),
+    ("get", "/api/products"), ("get", "/api/me"), ("post", "/api/products/connect-labs/areas/cea/retire"),
     ("get", "/api/products/connect-labs/keys"),
 ])
 def test_the_key_opens_nothing_outside_the_product_api(world, method, path):

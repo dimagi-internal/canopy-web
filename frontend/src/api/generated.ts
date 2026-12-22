@@ -23738,7 +23738,8 @@ export interface paths {
          *     error classes, p95, views, the busiest person's share), and under `by_actor` how much of it was people using it
          *     themselves and how much agents: a busy area may be agents alone. Before you call a move real, read `reports`: a
          *     week that is not `complete` is not a whole week, and weeks whose `versions` of a metric differ were counted
-         *     differently. Add up only a metric whose `adds_up` is true. Counts only: no person, no id. Read them with the
+         *     differently. An area whose `kind` is `foundation` (sign-in, agent access) is what the features stand on: judge it by
+         *     its errors and speed, and never read its use as interest in it. Add up only a metric whose `adds_up` is true. Counts only: no person, no id. Read them with the
          *     sessions: a finding may say it is `about` an area (`area:<product>/<key>`) and name the number its fix should
          *     move (`outcome_signal` `area_metric:<product>/<key>:<metric>`).
          */
@@ -24402,8 +24403,7 @@ export interface paths {
         /**
          * The products your workspaces own, with their areas
          * @description Every product owned by a workspace in scope (pinned: it and the ones below it you are in; unpinned: your one
-         *     organisation's), each with its areas (proposed, confirmed and retired), what is proposed for them, and whether you
-         *     may change them.
+         *     organisation's), each with its areas (live and retired) and whether you may change them.
          */
         readonly get: operations["list_products"];
         readonly put?: never;
@@ -24429,8 +24429,9 @@ export interface paths {
         };
         /**
          * One product and its areas
-         * @description The product, its owning workspace and repos, and every area: its status, description, matchers (code, docs,
-         *     routes, MCP tools, events, agents), where it came from, its evidence, and any change proposed for it.
+         * @description The product, its owning workspace and repos, and every area: its status, kind (a feature, or a foundation the others
+         *     stand on), description, matchers (code, docs, routes, MCP tools, events, agents), where it came from and its
+         *     evidence.
          */
         readonly get: operations["get_product"];
         readonly put?: never;
@@ -24477,7 +24478,7 @@ export interface paths {
         };
         /**
          * Every change to a product's areas, newest first
-         * @description The append-only log of the product's areas: what was proposed, created, edited, confirmed, rejected or retired,
+         * @description The append-only log of the product's areas: what was added, edited, retired or brought back,
          *     by whom (and the agent that acted for them), before and after.
          */
         readonly get: operations["list_product_area_changes"];
@@ -24500,9 +24501,9 @@ export interface paths {
         readonly put?: never;
         /**
          * Add an area to a product
-         * @description A new area of the product, confirmed at once, or held as a proposal (`propose`) for an owner to confirm. Ground
-         *     it in code (`matchers.code`) and say how its use is seen (routes, MCP tools, events, agents). A retired key is
-         *     never reused.
+         * @description A new area of the product, live at once. Ground it in code (`matchers.code`) and say how its use is seen (routes,
+         *     MCP tools, events, agents). `kind` says whether people choose it (`feature`) or the others stand on it
+         *     (`foundation`: sign-in, agent access), which is judged by whether it works. A retired key is never reused.
          */
         readonly post: operations["create_product_area"];
         readonly delete?: never;
@@ -24525,9 +24526,9 @@ export interface paths {
         readonly options?: never;
         readonly head?: never;
         /**
-         * Change an area's name, description, matchers or evidence
-         * @description Change the area at once (its key never changes). A change proposed for it by an import stays for its own
-         *     decision.
+         * Change an area's name, description, kind, matchers or evidence
+         * @description Change the area (its key never changes). What you change stays as you put it when the product's manifest is next
+         *     imported.
          */
         readonly patch: operations["update_product_area"];
         readonly trace?: never;
@@ -24552,27 +24553,6 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
-    readonly "/api/products/{slug}/areas/{key}/decide": {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path?: never;
-            readonly cookie?: never;
-        };
-        readonly get?: never;
-        readonly put?: never;
-        /**
-         * Confirm or reject what is proposed for an area
-         * @description Confirm or reject the proposal on this area: a proposed new area (rejecting removes it; the change log keeps
-         *     it), or a change waiting on a confirmed one (new words or matchers, or retiring it).
-         */
-        readonly post: operations["decide_product_area"];
-        readonly delete?: never;
-        readonly options?: never;
-        readonly head?: never;
-        readonly patch?: never;
-        readonly trace?: never;
-    };
     readonly "/api/products/{slug}/import": {
         readonly parameters: {
             readonly query?: never;
@@ -24583,11 +24563,11 @@ export interface paths {
         readonly get?: never;
         readonly put?: never;
         /**
-         * Import a product's area manifest as proposals
-         * @description Read the product's `.canopy/product-areas.yaml` (YAML or JSON) and propose the difference: areas it names that
-         *     canopy does not hold (held as proposed), changes to held areas, and held areas it no longer names (proposed for
-         *     retiring). Nothing confirmed changes until an owner decides each (`decide_product_area`). Every area must name
-         *     the code that implements it.
+         * Import a product's area manifest
+         * @description Read the product's `.canopy/product-areas.yaml` (YAML or JSON) and apply what is different: areas it names for
+         *     the first time, changes to held ones, and held ones it no longer names (retired; naming one again brings it back).
+         *     It takes effect at once and is in `list_product_area_changes`. What a person changed, added or retired in canopy is
+         *     left alone (`kept`, `retired`).
          */
         readonly post: operations["import_product_areas"];
         readonly delete?: never;
@@ -24688,7 +24668,7 @@ export interface paths {
         readonly put?: never;
         /**
          * Make a key for the product to report to canopy with
-         * @description A new key for the product's own API (`/api/product/v1/`): it reports the product's weekly area usage, proposes
+         * @description A new key for the product's own API (`/api/product/v1/`): it reports the product's weekly area usage, sends
          *     its manifest and reads its own areas and numbers back, and nothing else. The value is returned ONCE: put it straight
          *     into the product's own secrets. Owners and admins of the product's workspace only, from a credential that may mint
          *     one (a browser session or a personal access token).
@@ -24779,10 +24759,10 @@ export interface paths {
         readonly get?: never;
         readonly put?: never;
         /**
-         * Propose this product's areas from its manifest
-         * @description The product's `.canopy/product-areas.yaml`. canopy proposes the difference (new, changed, gone); nothing
-         *     confirmed changes until an owner or admin of the product's workspace decides each. Send it when it changes (the
-         *     same manifest twice proposes nothing new).
+         * Send this product's areas, from its manifest
+         * @description The product's `.canopy/product-areas.yaml`. canopy applies what is different at once: `new`, `changed`, `gone`
+         *     (retired) and `back` (named again). What a person changed, added or retired in canopy is left alone (`kept`,
+         *     `retired`). Send it when it changes; the same manifest twice changes nothing.
          */
         readonly post: operations["product_post_manifest"];
         readonly delete?: never;
@@ -24822,7 +24802,7 @@ export interface paths {
         };
         /**
          * This product's areas as canopy holds them
-         * @description Every area canopy holds for the calling product, with its status and whether a change waits on its owners: what
+         * @description Every area canopy holds for the calling product, live or retired: what
          *     the product's analytics should map requests to.
          */
         readonly get: operations["product_get_areas"];
@@ -50676,7 +50656,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            readonly kind: "spike" | "growth" | "drop";
+            readonly kind: "spike" | "growth" | "drop" | "failing";
             /** Value */
             readonly value: number;
             /** Baseline */
@@ -50955,20 +50935,14 @@ export interface components {
             /** Description */
             readonly description: string;
             /**
-             * Status
+             * Kind
              * @enum {string}
              */
-            readonly status: "proposed" | "confirmed";
+            readonly kind: "feature" | "foundation";
             /** Provenance */
             readonly provenance: string;
             /** Evidence */
             readonly evidence: readonly string[];
-            /** Proposal */
-            readonly proposal: boolean;
-            /** Pending */
-            readonly pending?: {
-                readonly [key: string]: unknown;
-            } | null;
             /** Entity */
             readonly entity: string;
             readonly usage?: components["schemas"]["PulseAreaUsageOut"] | null;
@@ -50987,8 +50961,6 @@ export interface components {
             readonly description: string;
             /** May Manage */
             readonly may_manage: boolean;
-            /** Proposals */
-            readonly proposals: number;
             /** Areas */
             readonly areas: readonly components["schemas"]["PulseProductAreaOut"][];
             /** Unmapped */
@@ -66517,6 +66489,11 @@ export interface components {
             readonly name: string;
             /** Status */
             readonly status: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "feature" | "foundation" | "";
             /** Weeks */
             readonly weeks: readonly components["schemas"]["AreaWeekOut"][];
         };
@@ -68691,27 +68668,6 @@ export interface components {
             /** Levels */
             readonly levels: readonly components["schemas"]["BrainLevel"][];
         };
-        /** AreaPendingOut */
-        readonly AreaPendingOut: {
-            /** Name */
-            readonly name?: string | null;
-            /** Description */
-            readonly description?: string | null;
-            /** Matchers */
-            readonly matchers?: {
-                readonly [key: string]: readonly string[];
-            } | null;
-            /**
-             * Retire
-             * @default false
-             */
-            readonly retire: boolean;
-            /**
-             * Provenance
-             * @default
-             */
-            readonly provenance: string;
-        };
         /** ProductAreaOut */
         readonly ProductAreaOut: {
             /** Key */
@@ -68724,7 +68680,12 @@ export interface components {
              * Status
              * @enum {string}
              */
-            readonly status: "proposed" | "confirmed" | "retired";
+            readonly status: "confirmed" | "retired";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "feature" | "foundation";
             /** Matchers */
             readonly matchers: {
                 readonly [key: string]: readonly string[];
@@ -68736,19 +68697,18 @@ export interface components {
             readonly provenance: "manifest" | "usage" | "person";
             /** Evidence */
             readonly evidence: readonly string[];
-            readonly pending?: components["schemas"]["AreaPendingOut"] | null;
             /**
-             * Proposed By
+             * Added By
              * @default
              */
-            readonly proposed_by: string;
+            readonly added_by: string;
             /**
-             * Decided By
+             * Changed By
              * @default
              */
-            readonly decided_by: string;
-            /** Decided At */
-            readonly decided_at?: string | null;
+            readonly changed_by: string;
+            /** Changed At */
+            readonly changed_at?: string | null;
             /** Entity */
             readonly entity: string;
         };
@@ -68768,8 +68728,6 @@ export interface components {
             readonly may_manage: boolean;
             /** Areas */
             readonly areas: readonly components["schemas"]["ProductAreaOut"][];
-            /** Proposals */
-            readonly proposals: number;
         };
         /** ProductIn */
         readonly ProductIn: {
@@ -68897,11 +68855,12 @@ export interface components {
              */
             readonly evidence?: readonly string[];
             /**
-             * Propose
-             * @description Hold it as a proposal for an owner to confirm instead of confirming it.
-             * @default false
+             * Kind
+             * @description feature, or foundation: what the others stand on (sign-in, agent access), judged by whether it works.
+             * @default feature
+             * @enum {string}
              */
-            readonly propose: boolean;
+            readonly kind: "feature" | "foundation";
             /**
              * Provenance
              * @default person
@@ -68915,24 +68874,14 @@ export interface components {
             readonly name?: string | null;
             /** Description */
             readonly description?: string | null;
+            /** Kind */
+            readonly kind?: ("feature" | "foundation") | null;
             /** Matchers */
             readonly matchers?: {
                 readonly [key: string]: readonly string[];
             } | null;
             /** Evidence */
             readonly evidence?: readonly string[] | null;
-        };
-        /** AreaDecideOut */
-        readonly AreaDecideOut: {
-            readonly area: components["schemas"]["ProductAreaOut"] | null;
-        };
-        /** AreaDecideIn */
-        readonly AreaDecideIn: {
-            /**
-             * Decision
-             * @enum {string}
-             */
-            readonly decision: "confirm" | "reject";
         };
         /** ManifestDiffAreaOut */
         readonly ManifestDiffAreaOut: {
@@ -68951,10 +68900,14 @@ export interface components {
             readonly changed: readonly components["schemas"]["ManifestDiffAreaOut"][];
             /** Gone */
             readonly gone: readonly components["schemas"]["ManifestDiffAreaOut"][];
+            /** Back */
+            readonly back: readonly components["schemas"]["ManifestDiffAreaOut"][];
             /** Unchanged */
             readonly unchanged: readonly string[];
             /** Retired */
             readonly retired: readonly string[];
+            /** Kept */
+            readonly kept: readonly string[];
         };
         /** ManifestImportIn */
         readonly ManifestImportIn: {
@@ -69411,7 +69364,12 @@ export interface components {
              * Status
              * @enum {string}
              */
-            readonly status: "proposed" | "confirmed" | "retired";
+            readonly status: "confirmed" | "retired";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "feature" | "foundation";
             /** Matchers */
             readonly matchers: {
                 readonly [key: string]: readonly string[];
@@ -103457,69 +103415,6 @@ export interface operations {
             };
             /** @description Conflict */
             readonly 409: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readonly decide_product_area: {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path: {
-                readonly slug: string;
-                readonly key: string;
-            };
-            readonly cookie?: never;
-        };
-        readonly requestBody: {
-            readonly content: {
-                readonly "application/json": components["schemas"]["AreaDecideIn"];
-            };
-        };
-        readonly responses: {
-            /** @description OK */
-            readonly 200: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/json": components["schemas"]["AreaDecideOut"];
-                };
-            };
-            /** @description Forbidden */
-            readonly 403: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Not Found */
-            readonly 404: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Conflict */
-            readonly 409: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unprocessable Content */
-            readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

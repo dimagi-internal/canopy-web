@@ -164,6 +164,7 @@ counts four weeks more than it shows:
 | `spike` | at least `SPIKE_RATIO` (2) times the baseline, at least `MIN_CHANGE` (30) more, from at least `MIN_PEOPLE` (1) people: one power user's jump is a lead |
 | `growth` | `GROWTH_WEEKS` (3) rises in a row adding up to at least `MIN_CHANGE`, from at least `MIN_PEOPLE` people |
 | `drop` | a week that is over, at most half the baseline and at least `MIN_CHANGE` below it |
+| `failing` | only for a product's foundation, and its only flag: `MIN_ERRORS` errors or more, at a share of its use `SPIKE_RATIO` times the baseline's |
 
 A week carries one flag at most, spike before growth before drop. The page lists every area flagged in a shown week
 (at most `MOST_AREAS`, the most recently flagged first), links each to its page, and says which learners are aimed

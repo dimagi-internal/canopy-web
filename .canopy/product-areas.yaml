@@ -2,7 +2,8 @@
 # from reviewing both repos' code and docs. CONTRACT: docs/architecture/products.md. A `code` glob prefixed
 # `canopy:` is in the canopy plugin repo; every other glob is in canopy-web and is checked to match a file
 # (apps/products/tests/test_canopy_manifest.py), and every page route to be one of the SPA's pages.
-# canopy-web imports this file as proposals when it changes (apps/products/scheduler.py); owners confirm them.
+# canopy-web applies this file when it changes (apps/products/scheduler.py). `kind: foundation` is an area the others
+# stand on, judged by whether it works; an area without one is a feature.
 product: canopy
 name: Canopy
 areas:
@@ -67,6 +68,7 @@ areas:
     docs: [docs/architecture/products.md]
     mcp_tools: ["*product*", "*area_usage*"]
   - key: runners
+    kind: foundation
     name: Runners and fleets
     description: The machines that run agent turns - laptops and cloud boxes, pairing, fleets and where work is routed.
     code: [apps/harness/api_runner_fleets.py, apps/harness/api_runner_invitations.py, frontend/src/pages/runner/**, "canopy:src/orchestrator/runner_cli.py"]
@@ -75,6 +77,7 @@ areas:
     mcp_tools: ["*runner*"]
     events: [runner.*]
   - key: vaults
+    kind: foundation
     name: Vaults and credentials
     description: Keeping secrets and credentials sealed for agents, workspaces and projects, and who may open them.
     code: [apps/agents/credentials/**, frontend/src/pages/vault/**, "canopy:src/orchestrator/vault_cli.py"]
@@ -82,6 +85,7 @@ areas:
     routes: [/w/:workspace/vaults, /w/:workspace/settings/secrets, /aws-keys, /w/:workspace/people/:userId/confirm-vault-key]
     mcp_tools: ["*vault*", "*secret*", "*credential*", "*key_cop*", "*aws_sealed*"]
   - key: connections
+    kind: foundation
     name: Connections
     description: Connecting outside systems and accounts (OAuth, host sites) so agents can act in them.
     code: [apps/connections/**, apps/host_grants/**, frontend/src/pages/connections/**]
@@ -131,6 +135,7 @@ areas:
     routes: [/home, /supervisor, /approvals, /w/:workspace/approvals, /ide]
     mcp_tools: ["*attention*", "*approval*", "*handoff*"]
   - key: workspaces-access
+    kind: foundation
     name: Workspaces, members and access
     description: Workspaces and teams, inviting members, roles, access requests, admission rules and retention.
     code: [apps/workspaces/**, apps/admission/**, apps/retention/**, frontend/src/pages/WorkspaceMembersPage.tsx]
@@ -145,6 +150,7 @@ areas:
     routes: [/w/:workspace/projects/:handle/kb]
     mcp_tools: ["kb_*", project_file, project_skill, open_project, projects]
   - key: plugin-cli
+    kind: foundation
     name: Canopy plugin and CLI
     description: The canopy plugin and CLI on a person's machine - skills, the agent operating model, and `canopy` commands that drive canopy-web.
     code: ["canopy:plugins/canopy/**", "canopy:src/orchestrator/**"]

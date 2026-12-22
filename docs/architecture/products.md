@@ -12,10 +12,11 @@ can show which areas are busy. Code: `apps/products/`. Routes: `apps/products/ap
   admin adds one (`create_product`) and changes it (`update_product`). The data migration
   `apps/products/migrations/0002_seed_products.py` seeds `canopy` (repos canopy and canopy-web, workspace `strategy`),
   `connect-labs` and `ace-web` (workspace `connect`), where those workspaces exist.
-* `ProductArea`: a kebab-case key (stable; a retired key is never reused), a name and description, a status
-  (`proposed`, `confirmed`, `retired`), matchers (`code`, `docs`, `routes`, `mcp_tools`, `events`, `agents`), where it
-  came from (`manifest`, `usage`, `person`), evidence (references such as `code:<path>`, never words), who proposed and
-  who decided it, and a change proposed for it and not yet decided (`pending`).
+* `ProductArea`: a kebab-case key (stable; a retired key is never reused), a name and description, a `kind`
+  (a `feature` people choose to use, or a `foundation` the features stand on, such as sign-in or agent access), a status
+  (`confirmed`, which is live, or `retired`), matchers (`code`, `docs`, `routes`, `mcp_tools`, `events`, `agents`), where it
+  came from (`manifest`, `usage`, `person`), evidence (references such as `code:<path>`, never words), who added and
+  who last changed it, and what the product's manifest last said of it (`manifest`).
 * `AreaChange`: the append-only log of every change: who, the agent that acted and the person it acted for, before
   and after. `save` refuses an update and `delete` refuses always.
 * `AreaWeek`: one number of one area for one week (its Monday, UTC): a metric from the closed list
@@ -37,20 +38,27 @@ session or a PAT they minted), or an admin agent in its own turn a person answer
 caller token, an OAuth client or an MCP call by a person. Reading a product, its areas, its change log and its numbers
 is any member of its workspace's.
 
-## The manifest, and imports as proposals
+## The manifest
 
 A product describes its areas in its own repo, `.canopy/product-areas.yaml` (`manifest.parse`): `product`, `name` and
-`areas`, each with a `key`, a `name`, a `description` and its matchers, any of which may be left out (a product whose
-source is not canopy's to see names no `code`). An import (`services.import_manifest`) never changes an area: it
-proposes the difference (`manifest.diff`). A new area is held as `proposed`; a change to a confirmed area, or an area
-the manifest no longer names, waits in its `pending`; a retired key the manifest names again is refused. An owner
-confirms or rejects each (`services.decide`): rejecting a proposed area removes it (the log keeps it). The manifest's
-sha is kept on the product, so the same manifest is not proposed twice.
+`areas`, each with a `key`, a `name`, a `description`, a `kind` (a feature when left out) and its matchers, any of which
+may be left out (a product whose source is not canopy's to see names no `code`). It is kept from the product's code, by
+an agent as a rule, so nobody confirms it: an import (`services.import_manifest`) applies the difference
+(`manifest.diff`) at once. A new area is added, a changed one changed, one it no longer names retired, and one it
+dropped and names again brought back.
+
+**A person's word stands.** A field they changed (it differs from what the manifest last said) is not overwritten, an
+area they added is not retired, and one they retired stays retired; the answer lists these (`kept`, `retired`). Saying
+the same as the manifest again hands the field back to it. Every change is in `AreaChange`, shown on the product's card.
+
+**Features and foundations.** A foundation is judged by whether it works. Pulse shows its errors and errors per use, and
+flags only a week it failed more (`pulse.areas.judge_failing`: five errors or more, at twice its earlier share); how
+much it is used is never news, and a Brain run is told the same (`brain_run_area_usage`).
 
 Canopy's own manifest is `.canopy/product-areas.yaml` in this repo; a `code` glob prefixed `canopy:` is in the canopy
 plugin repo. `apps/products/tests/test_canopy.py` fails when a canopy-web glob matches no file or a page route is not
-one of the SPA's pages. The tick `products.own_manifest` (`apps/products/scheduler.py`) imports it as proposals when
-the image's copy differs from the last import, so a deploy that changes it puts the change in front of the owners.
+one of the SPA's pages. The tick `products.own_manifest` (`apps/products/scheduler.py`) imports it when the image's copy
+differs from the last import.
 
 ## Weekly numbers
 
@@ -108,16 +116,16 @@ Either speaks for one `Product`, which belongs to one workspace, so what it may 
 | | Route (`apps/products/product_api.py`) | What |
 |---|---|---|
 | in | `POST /api/product/v1/area-usage` | one week of its area numbers, checked as `post_area_usage` checks them |
-| in | `POST /api/product/v1/manifest` | its `.canopy/product-areas.yaml`, imported as proposals (`via=product:*`) |
+| in | `POST /api/product/v1/manifest` | its `.canopy/product-areas.yaml`, applied at once (`via=product:*`) |
 | in | `POST /api/product/v1/errors` | the kinds of error it had since its last report, or none ([product-problems.md](product-problems.md)) |
-| out | `GET /api/product/v1/areas` | its areas as canopy holds them, and whether a change waits on its owners |
+| out | `GET /api/product/v1/areas` | its areas as canopy holds them |
 | out | `GET /api/product/v1/area-usage` | its numbers as canopy holds them |
 
 * **What either reaches.** `/api/product/v1/` only, for its own product. The bearer middleware refuses a key anywhere
   else (`apps/tokens/middleware.py`); a signed request is bound to its method, URL, query and body, lives 60 seconds
   and is used once. Neither is a canopy user or an MCP tool, and a report or manifest naming another product is
-  refused. It can confirm, retire or change nothing confirmed: only the owning workspace's owners and admins decide
-  (`decide_product_area`).
+  refused. Its manifest changes only its own list of areas, and never over what the owning workspace's owners and
+  admins changed there.
 * **Who makes keys.** The owning workspace's owners and admins (`mint_product_key`, `list_product_keys`,
   `revoke_product_key`), from a browser session or a personal access token. The value is returned once and goes
   straight into the product's own secrets; only its hash is kept. Minting is not an MCP tool, so a key never passes
@@ -141,7 +149,7 @@ deeper look widens the product key or what canopy holds.
 ## Pulse
 
 `GET /api/workspaces/<slug>/pulse/products` (`workspace_pulse_products`, any member) lists the products owned by the
-workspaces of the tree the viewer is a member of, each area with its status, description, evidence and any proposal,
+workspaces of the tree the viewer is a member of, each area with its kind, description and evidence,
 and its weeks: requests, actions or views (the first it has) with the agents' part, people, errors, `top_share_pct`
 and error classes, flagged by the busy-areas rule (`apps/pulse/areas.py`, `pulse.md` § Busy areas). Flagged areas also
 join the Busy areas card, as kind `area` (`apps/pulse/products.py`).

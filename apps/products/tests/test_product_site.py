@@ -59,10 +59,10 @@ def _code(call):
     return exc.value.code
 
 
-def test_a_linked_site_proposes_reports_and_reads_back(acme):
+def test_a_linked_site_sends_its_areas_reports_and_reads_back(acme):
     c = client(acme)
     assert [a["key"] for a in c.propose_areas(MANIFEST)["new"]] == ["cart"]   # no source code named: none is needed
-    assert ProductArea.objects.get().status == ProductArea.PROPOSED
+    assert ProductArea.objects.get().status == ProductArea.CONFIRMED
     assert c.report_week("2026-12-14", {"cart": {"requests": 12}})["stored"] == 1
     assert AreaWeek.objects.get().value == 12
     assert c.areas()["areas"][0]["key"] == "cart"

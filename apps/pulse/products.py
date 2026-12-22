@@ -3,11 +3,11 @@ area (`areas.judge`).
 
 Who sees what is Pulse's rule (`service`): the products owned by the workspaces of the tree the viewer is a member of
 (the adoption lens's scope), every area with its status, description and evidence, and its weekly numbers (counts
-only: `products.AreaWeek`, canopy's own or the product's report). Proposals waiting for a decision are listed with
-whether the viewer may decide them. An area's WORK, the series a flag judges, is the first of its requests, actions
+only: `products.AreaWeek`, canopy's own or the product's report), and whether the viewer may change the areas. An area's WORK, the series a flag judges, is the first of its requests, actions
 and views it has, with how much people used it themselves and how much agents did where the product tells them apart
 (`_side`); its people and errors ride beside it, and `top_share_pct` is the share of its use from its busiest person: one power
-user, never named.
+user, never named. A foundation (`ProductArea.kind`: sign-in, agent access) is judged by whether it works, so only a
+week it failed more is flagged (`areas.judge_failing`), never how much it was used.
 
 A flag says use changed, so it needs weeks that can be compared (`_comparable`): it and its baseline all counted, whole
 but for the week still running, and counted the same way. A week nobody reported is not a week of no use."""
@@ -16,7 +16,6 @@ from __future__ import annotations
 from django.db.models import Prefetch
 
 from apps.brain import actor as actor_mod
-from apps.products import services as psvc
 from apps.products import usage
 from apps.products import vocabulary as pv
 from apps.products.models import Product, ProductArea
@@ -74,6 +73,8 @@ def judged(products: list[Product], shown: list[Week], *, now=None) -> tuple[dic
         rows = [usage.report_out(m, held.get((p.slug, m)), counted=(p.slug, m) in counted, now=now) for m in mondays]
         newest = next((held[(p.slug, m)] for m in reversed(mondays) if (p.slug, m) in held), None)
         how[p.slug] = {"all": rows, "reports": rows[skip:], "metrics": usage.metrics_out(newest)}
+    foundations = {(slug, key) for slug, key in ProductArea.objects.filter(
+        product__in=products, kind=pv.FOUNDATION).values_list("product__slug", "key")}
     out = {}
     for key, s in got.items():
         rows = how[key[0]]["all"]
@@ -82,8 +83,12 @@ def judged(products: list[Product], shown: list[Week], *, now=None) -> tuple[dic
         metric, work = _work(s, len(weeks))
         versions = [r.get("versions", {}).get(metric, 0) for r in rows]
         people = [x or 0 for x in _metric(s, pv.PEOPLE, len(weeks))]
-        flags = [f for f in (busy_areas.judge(work, people, partial) if metric else [])
-                 if _comparable(states, versions, f.index)]
+        found = []
+        if metric and key in foundations:
+            found = busy_areas.judge_failing([x or 0 for x in _metric(s, pv.ERRORS, len(weeks))], work)
+        elif metric:
+            found = busy_areas.judge(work, people, partial)
+        flags = [f for f in found if _comparable(states, versions, f.index)]
         out[key] = {
             "unit": metric, "work": work[skip:],
             "by_people": _side(s, pv.PERSON, len(weeks))[skip:],
@@ -113,15 +118,14 @@ def view(request, slugs: list[str], shown: list[Week]) -> list[dict]:
         rows = []
         for a in live:
             n = numbers.get((p.slug, a.key))
-            rows.append({"key": a.key, "name": a.name, "description": a.description, "status": a.status,
+            rows.append({"key": a.key, "name": a.name, "description": a.description, "kind": a.kind,
                          "provenance": a.provenance, "evidence": list(a.evidence or []),
-                         "proposal": psvc.has_proposal(a), "pending": a.pending or None,
                          "entity": f"area:{p.slug}/{a.key}", "usage": n})
         unmapped = numbers.get((p.slug, pv.UNMAPPED))
         out.append({"slug": p.slug, "name": p.name, "workspace": p.workspace_id, "repos": list(p.repos or []),
                     "description": p.description,
                     "may_manage": actor is not None and actor.may_manage(p.workspace_id),
-                    "proposals": sum(r["proposal"] for r in rows), "areas": rows,
+                    "areas": rows,
                     "unmapped": unmapped["work"] if unmapped else None,
                     "reports": how[p.slug]["reports"], "metrics": how[p.slug]["metrics"]})
     return out

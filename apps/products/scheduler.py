@@ -2,9 +2,8 @@
 
   products.canopy_usage   count canopy's own area weeks (`canopy_usage.refresh`): hourly, so the week still growing
                           stays current and a finished week takes its late facts;
-  products.own_manifest   propose canopy's own areas from the manifest this image ships (`.canopy/product-areas.yaml`)
-                          when it differs from the last one imported (`own_manifest`), so a deploy that changes the
-                          manifest puts its changes in front of canopy's owners to confirm;
+  products.own_manifest   canopy's own areas from the manifest this image ships (`.canopy/product-areas.yaml`), applied
+                          when it differs from the last one imported (`own_manifest`);
   products.problems       open the problem of a product that stopped reporting, start work its brakes held, and pass on
                           what an agent left (`problems.note_silence`, `problem_work.drain`);
   products.old_problems   forget problems fixed long ago.
@@ -32,7 +31,7 @@ OWN_MANIFEST = Path(settings.BASE_DIR) / ".canopy" / "product-areas.yaml"
 
 
 def own_manifest() -> str:
-    """Import canopy's own manifest as proposals if it changed since the last import: "imported", "same" or why
+    """Import canopy's own manifest if it changed since the last import: "imported", "same" or why
     not."""
     product = Product.objects.filter(slug=CANOPY).first()
     if product is None or not OWN_MANIFEST.exists():

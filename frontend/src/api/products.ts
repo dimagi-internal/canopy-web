@@ -13,12 +13,26 @@ export async function getPulseProducts(slug: string, weeks: number): Promise<Pul
   return res.data as unknown as PulseProductsOut
 }
 
-/** Confirm or reject what is proposed for an area (an owner or admin of the product's workspace). */
-export async function decideArea(product: string, key: string, decision: 'confirm' | 'reject'): Promise<void> {
-  const res = await apiV2.POST('/api/products/{slug}/areas/{key}/decide', {
-    params: { path: { slug: product, key } }, body: { decision },
-  })
-  ensureOk(res, 'Failed to decide the proposal')
+export type AreaChangeOut = components['schemas']['AreaChangeOut']
+
+/** Change an area (an owner or admin of the product's workspace); only what is given changes, and it stays so. */
+export async function editArea(product: string, key: string, body: {
+  name?: string; description?: string; kind?: PulseProductAreaOut['kind']
+}): Promise<void> {
+  const res = await apiV2.PATCH('/api/products/{slug}/areas/{key}', { params: { path: { slug: product, key } }, body })
+  ensureOk(res, 'Failed to change the area')
+}
+
+export async function retireArea(product: string, key: string): Promise<void> {
+  const res = await apiV2.POST('/api/products/{slug}/areas/{key}/retire', { params: { path: { slug: product, key } } })
+  ensureOk(res, 'Failed to retire the area')
+}
+
+/** Every change to a product's areas, newest first. */
+export async function listAreaChanges(product: string): Promise<AreaChangeOut[]> {
+  const res = await apiV2.GET('/api/products/{slug}/changes', { params: { path: { slug: product }, query: { limit: 50 } } })
+  ensureOk(res, 'Failed to load what changed')
+  return res.data as unknown as AreaChangeOut[]
 }
 
 export type ProductConnectionOut = components['schemas']['ProductConnectionOut']
