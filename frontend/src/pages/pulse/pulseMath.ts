@@ -8,14 +8,17 @@
  */
 import type { StatusTone } from 'canopy-ui/lib'
 
-import type { PulseMeasureOut, PulseWeekOut } from '@/api/pulse'
+import type { PulseMeasureOut, PulseTrendOut, PulseWeekOut } from '@/api/pulse'
 
 type Unit = PulseMeasureOut['unit']
 type Better = PulseMeasureOut['better']
 
+/** Decimals shown, by unit: a `number` (an error, an average) is told apart by its hundredths. */
+const DIGITS: Record<Unit, number> = { count: 1, percent: 1, days: 1, ratio: 1, number: 3 }
+
 export function formatValue(v: number | null | undefined, unit: Unit): string {
   if (v === null || v === undefined) return '—'
-  const n = Number.isInteger(v) ? v.toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: 1 })
+  const n = v.toLocaleString(undefined, { maximumFractionDigits: DIGITS[unit] })
   if (unit === 'percent') return `${n}%`
   if (unit === 'days') return `${n} d`
   if (unit === 'ratio') return `${n}×`
@@ -26,7 +29,7 @@ export function formatValue(v: number | null | undefined, unit: Unit): string {
 export function formatChange(delta: number | null, unit: Unit): string {
   if (delta === null) return ''
   if (delta === 0) return 'no change'
-  const size = Math.abs(delta).toLocaleString(undefined, { maximumFractionDigits: 1 })
+  const size = Math.abs(delta).toLocaleString(undefined, { maximumFractionDigits: DIGITS[unit] })
   const sign = delta > 0 ? '+' : '−'
   return unit === 'percent' ? `${sign}${size} pts` : unit === 'days' ? `${sign}${size} d` : `${sign}${size}`
 }
@@ -51,18 +54,15 @@ export function headline(values: readonly (number | null)[], at: number): {
 } {
   const value = values[at] ?? null
   const previous = at > 0 ? values[at - 1] ?? null : null
-  const delta = value !== null && previous !== null ? Math.round((value - previous) * 10) / 10 : null
+  const delta = value !== null && previous !== null ? Math.round((value - previous) * 1000) / 1000 : null
   return { value, previous, delta }
 }
 
-/** "8–14 Dec": a week by its Monday and its Sunday. */
+/** "Dec 8 – 14", as the reader's language writes it: a week by its Monday and its Sunday. */
 export function weekLabel(w: PulseWeekOut): string {
   const start = new Date(`${w.start}T00:00:00Z`)
   const sunday = new Date(start.getTime() + 6 * 86_400_000)
-  const fmt = (d: Date, month: boolean) =>
-    d.toLocaleDateString(undefined, { day: 'numeric', ...(month ? { month: 'short' } : {}), timeZone: 'UTC' })
-  const sameMonth = start.getUTCMonth() === sunday.getUTCMonth()
-  return `${fmt(start, !sameMonth)}–${fmt(sunday, true)}`
+  return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }).formatRange(start, sunday)
 }
 
 /** A measure that moved between the last two whole weeks, and how. */
@@ -80,7 +80,7 @@ export interface Mover {
 }
 
 /** The smallest move worth naming, by unit: below it a change is noise, not news. */
-const FLOOR: Record<Unit, number> = { count: 2, percent: 1, days: 2, ratio: 0.5 }
+const FLOOR: Record<Unit, number> = { count: 2, percent: 1, days: 2, ratio: 0.5, number: 0.01 }
 
 /** What moved most between the last two whole weeks, good news and bad apart, biggest first.
  *  Activity (`better: ''`) never moves anything: it is neither. A count must move by a fifth as well
@@ -107,32 +107,7 @@ export function movers(lenses: readonly { key: string; measures: readonly PulseM
   return { better: pick('success'), worse: pick('destructive') }
 }
 
-/** Which way a measure is heading over several whole weeks, said in one word. */
-export interface Trend {
-  verdict: 'rising' | 'falling' | 'steady'
-  /** Good news, bad news or neither, from the measure's own `better`; `steady` is always neutral. */
-  tone: StatusTone
-  /** The average of the newest `span` whole weeks, and of the `span` weeks before them. */
-  recent: number
-  before: number
-  span: number
-}
-
-/** A trend, not a week: the average of the newest whole weeks (up to three) against the same number of
- *  weeks before them, so one odd week does not read as a turn. The week still growing never counts.
- *  It is `steady` unless the move clears the same floor `movers` uses and, for a count, a tenth of
- *  where it was. `null` when there are fewer than two whole weeks with a value. */
-export function trend(values: readonly (number | null)[], weeks: readonly PulseWeekOut[],
-  unit: Unit, better: Better, maxSpan = 3): Trend | null {
-  const whole = values.filter((v, i): v is number => v !== null && !weeks[i]?.partial)
-  const span = Math.min(maxSpan, Math.floor(whole.length / 2))
-  if (span < 1) return null
-  const mean = (xs: number[]) => Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10
-  const recent = mean(whole.slice(-span))
-  const before = mean(whole.slice(-2 * span, -span))
-  const delta = Math.round((recent - before) * 10) / 10
-  const relative = before === 0 ? (delta === 0 ? 0 : 1) : Math.abs(delta) / Math.abs(before)
-  const moved = Math.abs(delta) >= FLOOR[unit] && (unit === 'percent' || relative >= 0.1)
-  if (!moved) return { verdict: 'steady', tone: 'neutral', recent, before, span }
-  return { verdict: delta > 0 ? 'rising' : 'falling', tone: changeTone(delta, better), recent, before, span }
+/** The colour of a trend, from whether the server says it is good news. */
+export function trendTone(t: PulseTrendOut): StatusTone {
+  return t.tone === 'good' ? 'success' : t.tone === 'bad' ? 'destructive' : 'neutral'
 }

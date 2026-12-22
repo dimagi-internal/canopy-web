@@ -12,16 +12,19 @@ const WEEKS = [
 ]
 
 const measure = (key: string, label: string, values: (number | null)[], over = {}) => ({
-  key, label, values, unit: 'count' as const, better: 'up' as const, help: `${label}.`, headline: false, href: '', ...over,
+  key, label, values, unit: 'count' as const, better: 'up' as const, help: `${label}.`, headline: false, href: '', agents: [], trend: null, ...over,
 })
 
 const ORG: PulseLensOut = {
-  key: 'org', label: 'Adoption', question: 'Is it spreading and sticking — and what got done?',
-  measures: [measure('people_regular', 'People on 3+ days', [4, 6, 2], { headline: true, href: 'settings/members' }),
-    measure('failed_pct', 'Runs that failed', [5, 3.5, 1], { unit: 'percent', better: 'down' })],
+  key: 'org', lead: 'people_regular', label: 'Adoption', question: 'Is it spreading and sticking — and what got done?',
+  measures: [measure('people_regular', 'People on 3+ days', [4, 6, 2], { headline: true, href: 'settings/members',
+    trend: { verdict: 'rising', tone: 'good', recent: 6, before: 4, span: 1 } }),
+    measure('failed_pct', 'Runs that failed', [5, 3.5, 1], { unit: 'percent', better: 'down', headline: true,
+      trend: { verdict: 'rising', tone: 'bad', recent: 5, before: 3.5, span: 1 },
+      agents: [{ agent: 'hal', name: 'Hal', href: '/w/dimagi/agents/hal', recent: 4, before: 2 }] })],
 }
 const YOU: PulseLensOut = {
-  key: 'you', label: 'You', question: 'Is it doing more for you?',
+  key: 'you', lead: 'you_messages', label: 'You', question: 'Is it doing more for you?',
   measures: [measure('you_messages', 'Messages you sent', [10, 12, 3], { better: '' })],
 }
 const MEMBER: WorkspacePulseOut = {
@@ -33,14 +36,34 @@ const getWorkspacePulse = vi.fn<(slug: string, weeks: number) => Promise<Workspa
 vi.mock('@/api/pulse', async (orig) => ({
   ...(await orig<typeof import('@/api/pulse')>()),
   getWorkspacePulse: (slug: string, weeks: number) => getWorkspacePulse(slug, weeks),
+  getPulseOpportunities: (slug: string, q: object) => getPulseOpportunities(slug, q),
+}))
+
+vi.mock('./ProductsView', () => ({ ProductsView: () => <p>Products here</p> }))
+
+const finding = (over = {}) => ({
+  id: 7, title: 'Hal loses its login', status: 'open', may_set_status: true, may_request_fix: true,
+  fixer: { slug: 'ada', name: 'Ada' }, fix_session: null,
+  body: { what_happened: 'The token expired.', suggested_fix: 'Renew it.', fix_belongs: { repo: 'shop' } }, ...over,
+})
+const NEXT = {
+  workspace: 'dimagi', open: 9, places: [{ repo: 'shop', open: 8 }, { repo: '', open: 1 }],
+  opportunities: [{ finding: finding(), measure: 'runs_failed', because: 'About Hal, which had 6 of the 9 failed runs.' }],
+}
+const getPulseOpportunities = vi.fn<(slug: string, q: object) => Promise<unknown>>(async () => NEXT)
+const askFix = vi.fn(async () => ({ output: finding({ status: 'accepted', fix_session: '/w/dimagi/sessions/s1' }) }))
+const setOutputStatus = vi.fn(async (_ws: string, _id: number, status: string) => finding({ status }))
+vi.mock('@/api/brain', async (orig) => ({
+  ...(await orig<typeof import('@/api/brain')>()),
+  askFix: (...a: []) => askFix(...a), setOutputStatus: (...a: [string, number, string]) => setOutputStatus(...a),
 }))
 
 const { PulsePage } = await import('./PulsePage')
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
-function renderPage() {
-  renderWithRouter(<PulsePage />, { at: '/w/dimagi/pulse', path: '/w/:workspace/pulse' })
+function renderPage(query = '') {
+  renderWithRouter(<PulsePage />, { at: `/w/dimagi/pulse${query}`, path: '/w/:workspace/pulse' })
 }
 
 async function renderAll() {
@@ -50,15 +73,96 @@ async function renderAll() {
 }
 
 describe('the pulse page', () => {
-  it('opens on trends: one line per lens, the way it is heading, and nothing else', async () => {
+  it('opens on how it is going: each lens, the word the server gives it, and the agents behind it', async () => {
     renderPage()
     const org = await screen.findByTestId('pulse-trend-org')
-    expect(within(org).getByText('People on 3+ days').closest('a')?.getAttribute('href')).toBe('/w/dimagi/settings/members')
-    expect(within(org).getByText('Rising').className).toContain('text-success')     // 4 → 6 whole weeks, more is better
-    expect(within(org).getByText(/Last week: 6 on average, against 4 the week before/)).toBeTruthy()
-    expect(screen.queryByTestId('pulse-trend-you')).toBeNull()                     // activity alone has no way to be better
+    expect(within(org).getByText('Rising').className).toContain('text-success')
+    expect(within(org).getByText(/Last week: 6, against 4 the week before/)).toBeTruthy()
+    expect(within(screen.getByTestId('pulse-trend-you')).getByText(/Not enough whole weeks/)).toBeTruthy()
+    const summary = screen.getByTestId('pulse-summary')
+    expect(within(summary).getByText('Getting better').parentElement?.textContent).toContain('People on 3+ days')
+    expect(within(summary).getByText('Getting worse').parentElement?.textContent).toContain('Runs that failed')
     expect(screen.queryByTestId('pulse-lens-org')).toBeNull()
-    expect(screen.queryByTestId('pulse-moved')).toBeNull()
+  })
+
+  it('shows any other measure of a lens, and which agents it came from', async () => {
+    renderPage()
+    const org = await screen.findByTestId('pulse-trend-org')
+    fireEvent.change(within(org).getByLabelText('Adoption measure'), { target: { value: 'failed_pct' } })
+    const behind = await screen.findByTestId('pulse-behind-org')
+    expect(behind.textContent).toBe('Mostly Hal 4 a week (was 2)')
+    expect(within(behind).getByRole('link').getAttribute('href')).toBe('/w/dimagi/agents/hal')
+  })
+
+  it('opens on the measure, range and place its address names', async () => {
+    renderPage('?org=failed_pct&weeks=13&repo=')
+    expect(await screen.findByTestId('pulse-behind-org')).toBeTruthy()
+    expect(getWorkspacePulse).toHaveBeenLastCalledWith('dimagi', 13)
+    expect(getPulseOpportunities).toHaveBeenLastCalledWith('dimagi', { repo: '', limit: undefined })
+  })
+
+  it('reads any week by tapping it or with the arrow keys', async () => {
+    renderPage()
+    const org = await screen.findByTestId('pulse-trend-org')
+    const chart = within(org).getByRole('slider')
+    expect(chart.getAttribute('aria-valuetext')).toMatch(/: 6$/)            // the last whole week
+    fireEvent.click(within(org).getByTestId('pulse-week-people_regular-0'))
+    expect(chart.getAttribute('aria-valuetext')).toMatch(/: 4$/)
+    fireEvent.keyDown(chart, { key: 'ArrowRight' })
+    fireEvent.keyDown(chart, { key: 'ArrowRight' })
+    expect(chart.getAttribute('aria-valuetext')).toMatch(/: 2$/)
+    expect(within(org).getByText(/so far/)).toBeTruthy()
+  })
+
+  it('offers what to do next, and asks for a fix in one tap', async () => {
+    renderPage()
+    const next = await screen.findByTestId('pulse-opportunities')
+    expect(within(next).getByText('About Hal, which had 6 of the 9 failed runs.')).toBeTruthy()
+    expect(within(next).getByText('Renew it.')).toBeTruthy()
+    expect(within(next).getByText('Details').getAttribute('href')).toBe('/w/dimagi/brain?tab=findings&finding=7')
+    fireEvent.click(within(next).getByRole('button', { name: 'Ask Ada to fix this' }))
+    expect((await within(next).findByText('the conversation')).getAttribute('href')).toBe('/w/dimagi/sessions/s1')
+    expect(askFix).toHaveBeenCalledWith('dimagi', 7)
+  })
+
+  it('closes one that is not worth it, and takes that back', async () => {
+    renderPage()
+    const next = await screen.findByTestId('pulse-opportunities')
+    fireEvent.click(within(next).getByRole('button', { name: 'Not worth fixing' }))
+    fireEvent.click(await within(next).findByRole('button', { name: 'Undo' }))
+    await within(next).findByRole('button', { name: 'Not worth fixing' })
+    expect(setOutputStatus.mock.calls.map((c) => c[2])).toEqual(['dismissed', 'open'])
+  })
+
+  it('says why when a decision is refused, and keeps the card', async () => {
+    setOutputStatus.mockRejectedValueOnce(new Error('Not yours to set'))
+    renderPage()
+    const next = await screen.findByTestId('pulse-opportunities')
+    fireEvent.click(within(next).getByRole('button', { name: 'Not worth fixing' }))
+    expect((await within(next).findByRole('alert')).textContent).toBe('Not yours to set')
+    expect(within(next).getByText('Hal loses its login')).toBeTruthy()
+  })
+
+  it('narrows to one place, and shows more', async () => {
+    renderPage()
+    const next = await screen.findByTestId('pulse-opportunities')
+    fireEvent.change(within(next).getByLabelText('Fix belongs in'), { target: { value: 'shop' } })
+    await vi.waitFor(() => expect(getPulseOpportunities).toHaveBeenLastCalledWith('dimagi', { repo: 'shop', limit: undefined }))
+    fireEvent.click(await within(next).findByRole('button', { name: 'Show more' }))
+    await vi.waitFor(() => expect(getPulseOpportunities).toHaveBeenLastCalledWith('dimagi', { repo: 'shop', limit: 20 }))
+  })
+
+  it('shows nothing to do to someone with nothing to decide', async () => {
+    getPulseOpportunities.mockResolvedValueOnce({ workspace: 'dimagi', open: 0, places: [], opportunities: [] })
+    renderPage()
+    await screen.findByTestId('pulse-trends')
+    expect(screen.queryByTestId('pulse-opportunities')).toBeNull()
+  })
+
+  it('opens Products without waiting for the pulse', async () => {
+    renderPage('?view=products')
+    expect(await screen.findByText('Products here')).toBeTruthy()
+    expect(getWorkspacePulse).not.toHaveBeenCalled()
   })
 
   it('shows every measure a tap away', async () => {

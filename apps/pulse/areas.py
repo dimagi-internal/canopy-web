@@ -160,8 +160,9 @@ def _fold(row, area: Area, k: str, *, enqueued: bool, failed: bool) -> None:
         area.failed[k] += n
 
 
-def count_areas(slugs: list[str], weeks: list[Week]) -> dict[tuple[str, str], Area]:
-    """{(kind, key): Area} over `slugs` for `weeks`: three grouped reads of the fact log and one of source links."""
+def count_areas(slugs: list[str], weeks: list[Week], *, agents_only: bool = False) -> dict[tuple[str, str], Area]:
+    """{(kind, key): Area} over `slugs` for `weeks`: three grouped reads of the fact log and one of source links
+    (`agents_only`: one read, the agents)."""
     areas: dict[tuple[str, str], Area] = {}
 
     def area(kind: str, key: str) -> Area:
@@ -182,6 +183,9 @@ def count_areas(slugs: list[str], weeks: list[Week]) -> dict[tuple[str, str], Ar
         if (k := of(row["day"])) is not None:
             _fold(row, area(AGENT, row["agent_slug"]), k, enqueued=row["kind"] == activity.TURN_ENQUEUED,
                   failed=is_failed(row))
+
+    if agents_only:
+        return areas
 
     for row in (facts.filter(kind=activity.MCP_CALL).values("day", "meta__tool", "meta__ok", "actor_id", "actor_kind")
                 .annotate(n=Count("id"))):
@@ -208,6 +212,12 @@ def count_areas(slugs: list[str], weeks: list[Week]) -> dict[tuple[str, str], Ar
 
 # ---- what a page shows -----------------------------------------------------------------------------------------
 
+def agent_names(slugs) -> dict[str, tuple[str, str]]:
+    """{agent slug: (name, its page)}; one since deleted has no entry."""
+    return {slug: (name or slug, f"/w/{ws}/agents/{slug}")
+            for slug, name, ws in Agent.objects.filter(slug__in=slugs).values_list("slug", "name", "workspace_id")}
+
+
 def _names(flagged: list[Area], root_slug: str, viewer) -> dict[tuple[str, str], tuple[str, str, list[str] | None]]:
     """(label, href, learners aimed at it) per flagged area. A tool family has no learner to aim (None). A project
     `viewer` may not read (a personal one), or one since deleted, gets no entry: the caller drops it."""
@@ -222,8 +232,8 @@ def _names(flagged: list[Area], root_slug: str, viewer) -> dict[tuple[str, str],
                 aimed[(AGENT, slug)].append(learner)
             if pk:
                 aimed[(PROJECT, str(pk))].append(learner)
-    for slug, name, ws in Agent.objects.filter(slug__in=agents).values_list("slug", "name", "workspace_id"):
-        out[(AGENT, slug)] = (name or slug, f"/w/{ws}/agents/{slug}", sorted(set(aimed[(AGENT, slug)])))
+    for slug, (name, href) in agent_names(agents).items():
+        out[(AGENT, slug)] = (name, href, sorted(set(aimed[(AGENT, slug)])))
     for pk, handle, name, ws in AgentProject.objects.filter(project_read_q(viewer), pk__in=projects).values_list(
             "pk", "handle", "name", "workspace_id"):
         out[(PROJECT, str(pk))] = (name or handle, f"/w/{ws}/projects/{handle}", sorted(set(aimed[(PROJECT, str(pk))])))
@@ -235,15 +245,15 @@ def _names(flagged: list[Area], root_slug: str, viewer) -> dict[tuple[str, str],
     return out
 
 
-def busy(slugs: list[str], shown: list[Week], *, root_slug: str, viewer) -> dict:
-    """The busy-areas block of a workspace's pulse: every area flagged in a shown week, with its numbers for the
-    shown weeks and its flags, the most recently flagged first. A project is shown only to a `viewer` who may read
+def busy(counted: dict[tuple[str, str], Area], shown: list[Week], *, root_slug: str, viewer) -> dict:
+    """The busy-areas block of a workspace's pulse, from `count_areas` over `with_baseline(shown)`: every area flagged
+    in a shown week, with its numbers for the shown weeks and its flags, the most recently flagged first. A project is shown only to a `viewer` who may read
     it."""
     weeks = with_baseline(shown)
     keys = [w.key for w in weeks]
     partial = [w.partial for w in weeks]
     flagged: list[tuple[Area, list[Flag]]] = []
-    for a in count_areas(slugs, weeks).values():
+    for a in counted.values():
         flags = judge([a.work[k] for k in keys], [len(a.people[k]) for k in keys], partial)
         if flags:
             flagged.append((a, flags))

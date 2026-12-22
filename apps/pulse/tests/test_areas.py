@@ -123,7 +123,9 @@ def _labsdata_history(w):
 
 
 def _busy(w, n: int, viewer=None) -> dict:
-    return areas.busy(["acme", "acme-lab"], weeks.recent(n, now=NOW), root_slug="acme", viewer=viewer or w["owner"])
+    shown = weeks.recent(n, now=NOW)
+    counted = areas.count_areas(["acme", "acme-lab"], areas.with_baseline(shown))
+    return areas.busy(counted, shown, root_slug="acme", viewer=viewer or w["owner"])
 
 
 @pytest.mark.django_db

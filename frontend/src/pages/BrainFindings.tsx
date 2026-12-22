@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Button, StatusBadge } from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 
@@ -107,11 +107,17 @@ function matches(o: BrainOutput, f: Filters, skip?: keyof Filters): boolean {
 export function Findings({ ws }: { ws: string }): JSX.Element {
   const [rows, setRows] = useState<BrainOutput[] | null>(null)
   const [error, setError] = useState('')
-  const [filters, setFilters] = useState<Filters>({ status: 'working', severity: ANY, repo: ANY, route: ANY, q: '' })
-  const [openId, setOpenId] = useState(0)
+  const [search] = useSearchParams()
+  const [filters, setFilters] = useState<Filters>({ status: search.get('finding') ? 'all' : 'working', severity: ANY, repo: ANY, route: ANY, q: '' })
+  const asked = Number(search.get('finding')) || 0       // a link to one finding opens it, whatever its status
+  const [openId, setOpenId] = useState(asked)
   useEffect(() => {
     listBrainOutputs(ws).then(setRows, (e: unknown) => setError(e instanceof Error ? e.message : 'Could not load'))
   }, [ws])
+  const loaded = rows !== null
+  useEffect(() => {
+    if (loaded && asked) document.getElementById(`finding-${asked}`)?.scrollIntoView?.({ block: 'center' })
+  }, [loaded, asked])
   const replace = (got: BrainOutput) => setRows((rs) => (rs ?? []).map((o) => (o.id === got.id ? got : o)))
   const all = useMemo(() => (rows ?? []).filter((o) => !isDuplicate(o)), [rows])
   const shown = useMemo(() => all.filter((o) => matches(o, filters)).sort(compare), [all, filters])

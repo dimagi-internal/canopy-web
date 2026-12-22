@@ -111,14 +111,12 @@ function MeasureTable({ measures, weeks, at, workspace }: {
   )
 }
 
-const SIZES = { sm: { SW: 96, SH: 28, cls: 'h-7 w-24' }, lg: { SW: 240, SH: 44, cls: 'h-11 w-full max-w-sm' } } as const
+const SW = 96
+const SH = 28
 
 /** A measure's weeks as a line, oldest left. A week with nothing to show (null) breaks the line;
- *  the newest point, still growing, is drawn hollow. `lg` is the Trends view's, wide enough to read. */
-export function Sparkline({ values, label, size = 'sm' }: {
-  values: readonly (number | null)[]; label: string; size?: keyof typeof SIZES
-}): JSX.Element {
-  const { SW, SH, cls } = SIZES[size]
+ *  the newest point, still growing, is drawn hollow. */
+export function Sparkline({ values, label }: { values: readonly (number | null)[]; label: string }): JSX.Element {
   const nums = values.filter((v): v is number => v !== null)
   const max = Math.max(...nums, 0)
   const min = Math.min(...nums, 0)
@@ -137,7 +135,7 @@ export function Sparkline({ values, label, size = 'sm' }: {
   const last = values.length - 1
   const tail = values[last]
   return (
-    <svg viewBox={`0 0 ${SW} ${SH}`} className={`${cls} shrink-0`} role="img"
+    <svg viewBox={`0 0 ${SW} ${SH}`} className="h-7 w-24 shrink-0" role="img"
          aria-label={`${label}, ${values.length} weeks`}>
       {runs.map((pts) => <polyline key={pts} points={pts} fill="none" className="stroke-primary" strokeWidth={1.5} />)}
       {tail !== null && tail !== undefined && (

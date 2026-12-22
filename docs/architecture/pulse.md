@@ -16,14 +16,44 @@ emitted at its one source (`docs/architecture/analytics.md`).
 A measure also says whether its lens leads with it (`headline`: three per lens, never activity, which is neither
 good nor bad) and where to look into it (`href`, a page under the workspace).
 
-**The page opens on Trends: one line per lens and nothing else**, so it reads in a glance on a phone. Each line
-is the measure the lens leads with (its first headline), its value for the last whole week, a wide line of
-every week shown, and one word for where it is heading (`pulseMath.ts::trend`): the average of the newest
-whole weeks, up to three, against as many before them, `Rising` / `Falling` coloured by the measure's `better`,
-`Steady` below the same floor `movers` uses. The week still growing never counts, and one week is never a trend.
+**The page opens on the Overview: how it is going, then what to do next.** It must read on a phone. In order:
+
+- one line each for what is getting better and what is getting worse, over the lenses' headline measures;
+- **a card per lens**: one measure (the lens's `lead`, or any other the reader picks), its value, its weeks as a line
+  (tap or arrow to a week to read it), the word for where it is heading and the agents most of it came from;
+- **Worth doing next**: a few of the findings the reader may decide (§ What to do next).
+
+What is picked lives in the address (`weeks`, `view`, `<lens>=<measure>`, `repo`), so a view can be sent to someone.
+
+**The server says which way a measure is heading, never a screen** (`apps/pulse/trends.py`), so the page, a dynamic
+view, an agent and an email use one word for one set of numbers. `trend` compares the average of the newest whole weeks, up
+to `SPAN` (3), with as many before them: `rising` or `falling`, `good` or `bad` by the measure's `better`, `steady`
+below its unit's `FLOOR` or, for anything but a share, a tenth of where it was. The week still growing never counts,
+and one week is never a trend. `lead` is the lens's first headline with a trend to tell. `agents` names the few most
+of a measure came from over the same weeks (`DRIVEN_BY` says which measures agents' own numbers add up to), only for a
+viewer who runs every workspace the lens counts.
+
 **All measures** (one tap) is the full page: what moved most between the last two whole weeks
 (`pulseMath.ts::movers`, good news and bad apart, activity never, and a count only when it moved by a fifth as
 well as by a floor, so noise is not news), then every lens with its headline cards and its table.
+
+## What to do next
+
+`GET /api/workspaces/{slug}/pulse/opportunities` (`apps/pulse/opportunities.py`) is the open findings the caller may
+decide (`brain.review.decidable`), ranked by Brain's `review.score` and lifted when the pulse already shows what they are
+about. `because` says it as a fact: the finding is about an agent most of the failed runs came from, or it has waited
+21 days or more. It never claims the fix will move the number. Each comes with what is wrong, the fix and what the
+caller may do, as a `BrainOutputOut`; the card's buttons are the Brain page's own calls. `places` counts them by the
+repository the fix belongs in, and `repo` narrows to one.
+
+It is a route of its own because a finding's words are not for everyone the numbers are for: it answers the person
+themselves, never a turn's or an agent's token, and it stays out of the dynamic-view catalog (a test pins that).
+
+## Building on the numbers
+
+A [dynamic view](dynamic-views.md) reads the pulse as its viewer through the catalog's `pulse` and `pulse_products`, so
+anyone can lay the same numbers out another way without new code here. A measure's `unit` says how to write it: `ratio`
+is times (2.5×), `number` a plain decimal.
 
 ## Lenses and tiers
 

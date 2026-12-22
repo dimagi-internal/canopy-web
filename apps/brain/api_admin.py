@@ -263,7 +263,7 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     if subject:
         qs = qs.filter(subject=subject)
     qs = qs.filter(status=status) if status else qs.exclude(status=findings.DUPLICATE)
-    rows = _outputs_out(request.user, list(qs[:max(1, min(limit, 500))]), as_person=as_person, acting=acting)
+    rows = outputs_out(request.user, list(qs[:max(1, min(limit, 500))]), as_person=as_person, acting=acting)
     return sorted(rows, key=lambda o: o["faded"])                   # stable: newest first within fresh and faded
 
 
@@ -280,7 +280,7 @@ def review_queue(request: HttpRequest, cap: int = review.CAP) -> dict:
         return {"open": 0, "cap": cap, "findings": [], "shadow": []}
     slugs = scope.of_request(request)
     rows, total = review.queue(request.user, slugs, cap=max(1, min(cap, 50)))
-    return {"open": total, "cap": cap, "findings": _outputs_out(request.user, rows, as_person=True),
+    return {"open": total, "cap": cap, "findings": outputs_out(request.user, rows, as_person=True),
             "shadow": autodecide.agreement(slugs)}
 
 
@@ -332,7 +332,9 @@ def label_audit(request: HttpRequest, audit_id: int, payload: BrainAuditLabelIn)
     return _audit_out(a)
 
 
-def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
+def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
+    """`rows` (already visible to `user`) as `BrainOutputOut`s: what each cites that they may open, its reach, who
+    would fix it, and what they may do with it."""
     cited, named, by_source = _cited(user, rows)
     memo: dict = {}
     fades: dict = {}
@@ -418,7 +420,7 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
                                   refs=refs, initiative=actor.initiative, signal=signal)
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
-    return _outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+    return outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
 
 
 @router.post("/brain/outputs/{output_id}/refs", response={200: BrainOutputOut, **refusals(403, 404, 422)},
@@ -440,7 +442,7 @@ def add_output_fix_refs(request: HttpRequest, output_id: int, payload: BrainOutp
                                 signal=signal)
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
-    return _outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]
+    return outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]
 
 
 def _fixable_or_404(request: HttpRequest, output_id: int) -> BrainOutput:
@@ -483,7 +485,7 @@ def ask_output_fix(request: HttpRequest, output_id: int) -> dict:
         raise ProblemError(e.status, "Refused" if e.status == 403 else "Invalid request", type_=kind,
                            detail=str(e)) from e
     out.refresh_from_db()
-    return {"output": _outputs_out(request.user, [out], as_person=True)[0], "session_id": str(session.pk),
+    return {"output": outputs_out(request.user, [out], as_person=True)[0], "session_id": str(session.pk),
             "session_url": scoped_url(session.workspace_id, f"/sessions/{session.pk}"),
             "turn_id": str(turn.pk) if turn else None}
 
@@ -516,7 +518,7 @@ def merge_outputs(request: HttpRequest, output_id: int, payload: BrainOutputMerg
     except findings.MergeRefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     out.refresh_from_db()
-    return _outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+    return outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
 
 
 @router.post("/brain/outputs/{output_id}/restate", response={200: BrainOutputOut, **refusals(403, 404, 422)},
@@ -537,7 +539,7 @@ def restate_output(request: HttpRequest, output_id: int, payload: BrainRestateIn
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     findings.record_restated(out, was, by=user, acting=actor.record() if actor.is_agent else None,
                              fields=sorted(payload.body), titled=bool(payload.title.strip()))
-    return _outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+    return outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
 
 
 def _cited(user, rows) -> tuple[dict, dict, dict]:

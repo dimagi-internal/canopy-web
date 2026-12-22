@@ -243,7 +243,7 @@ def test_every_measure_is_in_a_lens_and_says_which_way_is_better():
     assert {m.lens for m in measures.MEASURES} == set(measures.LENSES)
     assert len(measures.BY_KEY) == len(measures.MEASURES)
     for m in measures.MEASURES:
-        assert m.unit in (measures.COUNT, measures.PERCENT, measures.DAYS, measures.RATIO)
+        assert m.unit in (measures.COUNT, measures.PERCENT, measures.DAYS, measures.RATIO, measures.NUMBER)
         assert m.better in (measures.UP, measures.DOWN, measures.NEUTRAL)
         assert m.help.endswith(".") and m.label
     for lens in measures.LENSES:
