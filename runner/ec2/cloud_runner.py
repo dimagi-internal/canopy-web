@@ -693,6 +693,9 @@ def build_info(*, refresh: bool = False) -> dict:
     return info
 
 
+_MARKER_LOCK = threading.Lock()
+
+
 def _mark_in_flight(count: int) -> None:
     """Publish how many turns this box is carrying, for the auto-updater.
 
@@ -702,10 +705,20 @@ def _mark_in_flight(count: int) -> None:
     crash-looping) and therefore must NOT read as busy: that is the case
     auto-update exists to rescue.
 
+    `count` is what the caller's heartbeat names, which is not always every turn: the
+    start and credential beats name none and a lease renewal names its own. The marker
+    always says at least how many are really running (`_running_turns`), or root takes a
+    busy runner for an idle one and restarts it under its turns. Written atomically: a
+    half-written marker also reads as idle.
+
     Best-effort: a failure here can never affect a turn.
     """
     try:
         IN_FLIGHT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            count = max(int(count), len(_running_turns()))
+        except Exception:  # noqa: BLE001 — the caller's count is still worth writing
+            pass
         body = {"count": int(count), "at": time.time()}
         try:
             # `pinned`: turns a handoff could not carry (a caller's confined turn, a
@@ -716,7 +729,8 @@ def _mark_in_flight(count: int) -> None:
                 body["handoff"] = 1
         except Exception:  # noqa: BLE001 — the count alone is still the truth
             pass
-        IN_FLIGHT_FILE.write_text(json.dumps(body))
+        with _MARKER_LOCK:  # every beat's thread writes it, through one temporary name
+            _write_json_atomic(IN_FLIGHT_FILE, body, mode=0o644)
     except OSError:
         pass
 
@@ -4007,9 +4021,31 @@ def _read_json(path: pathlib.Path) -> dict:
         return {}
 
 
-def runner_idle(runner: dict, *, now=time.time) -> bool:
+def runner_has_relays(runner: dict, *, proc: pathlib.Path = pathlib.Path("/proc")) -> bool:
+    """Is any turn's relay (`--turn-host <attempt>`) of this runner alive, whatever its marker
+    says? These live in the runner's own unit, so restarting it kills their turns. A turn run as
+    its agent's own user has a unit of its own (and its attempt elsewhere) and is not counted."""
+    turns = str(pathlib.Path(runner["home"]) / ".canopy-runner" / "turns") + "/"
+    try:
+        pids = [d for d in proc.iterdir() if d.name.isdigit()]
+    except OSError:
+        return False
+    for d in pids:
+        try:
+            argv = (d / "cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+        except OSError:
+            continue  # it ended between the listing and the read
+        if "--turn-host" in argv and any(a.startswith(turns) for a in argv):
+            return True
+    return False
+
+
+def runner_idle(runner: dict, *, now=time.time, proc: pathlib.Path = pathlib.Path("/proc")) -> bool:
     """No turn in flight on this runner: its in-flight marker says 0, or is stale
-    (older than 120 s: its runner is not running its loop, so nothing is mid-turn)."""
+    (older than 120 s: its runner is not running its loop), AND no turn's relay is alive
+    in its unit: an idle runner is restarted outright, which would kill it."""
+    if runner_has_relays(runner, proc=proc):
+        return False
     doc = _read_json(pathlib.Path(runner["home"]) / ".canopy-runner" / "in-flight")
     if not doc:
         return True
@@ -17826,6 +17862,23 @@ def _conclude_adopted(runner_id, turn_id, turn, state, ok, text, cli_session_id,
                 _log(f"warn: could not release {cwd}: {exc}")
     finally:
         _FINISHING.discard(turn_id)
+
+
+def _running_turns() -> set[str]:
+    """Every turn running on this box: the ones this daemon carries, and any a previous
+    daemon left whose relay is alive (between a daemon's start and `adopt_turns`)."""
+    ids = set(_in_flight_ids())
+    if TURN_STATE_ROOT.is_dir():
+        for d in TURN_STATE_ROOT.iterdir():
+            if d.name in ids:
+                continue
+            state = _read_json(d / "turn.json") or {}
+            attempt = _state_attempt(d, state)
+            if attempt is None or state.get("reported"):
+                continue
+            if _is_relay((_read_json(attempt / "host.json") or {}).get("host_pid"), attempt):
+                ids.add(d.name)
+    return ids
 
 
 def _adoptable_in_flight() -> tuple[int, int]:

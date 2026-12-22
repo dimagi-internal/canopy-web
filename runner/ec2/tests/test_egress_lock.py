@@ -233,6 +233,25 @@ def test_idle_reads_the_in_flight_marker(cloud_runner, tmp_path):
     assert cloud_runner.runner_idle(runner, now=lambda: 1030.0)
 
 
+def test_a_runner_with_a_live_relay_is_never_idle_whatever_its_marker_says(cloud_runner, tmp_path):
+    """An idle runner gets a full unit restart, which kills every relay in its unit."""
+    home, proc = tmp_path / "home", tmp_path / "proc"
+    (home / ".canopy-runner").mkdir(parents=True)
+    (home / ".canopy-runner" / "in-flight").write_text(json.dumps({"count": 0, "at": 1000.0}))
+    runner = {**RUNNERS[0], "home": str(home)}
+
+    def relay(attempt):
+        (proc / "77").mkdir(parents=True, exist_ok=True)
+        (proc / "77" / "cmdline").write_bytes(
+            b"python3\0/opt/canopy-runner/cloud_runner.py\0--turn-host\0" + str(attempt).encode() + b"\0")
+
+    relay(home / ".canopy-runner" / "turns" / "t1" / "attempt-1")
+    assert not cloud_runner.runner_idle(runner, now=lambda: 1030.0, proc=proc)
+    assert not cloud_runner.runner_idle(runner, now=lambda: 9999.0, proc=proc)
+    relay(tmp_path / "another-runner" / ".canopy-runner" / "turns" / "t1" / "attempt-1")
+    assert cloud_runner.runner_idle(runner, now=lambda: 1030.0, proc=proc)
+
+
 def test_a_locked_runners_env_carries_its_own_proxy(cloud_runner):
     runner = RUNNERS[0]
     env = cloud_runner.runner_env(runner, RUNNERS, BOX, uid=1001, locked=True)
