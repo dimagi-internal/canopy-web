@@ -165,9 +165,11 @@ def file_due(now=None) -> int:
 
     mine = ApprovalRequest.objects.filter(kind=SLUG)
     asked = set()
-    for req in mine.filter(status__in=(ApprovalRequest.PENDING, ApprovalRequest.DECLINED)):
+    for req in mine.filter(status__in=(ApprovalRequest.PENDING, ApprovalRequest.DECLINED, ApprovalRequest.CANCELLED)):
         p = Params.model_validate(req.params)
-        if req.status == ApprovalRequest.DECLINED:
+        if req.status == ApprovalRequest.CANCELLED and (req.result or {}).get("superseded"):
+            continue  # approved on the fleet's page: if that approval is replaced, ask about the new one
+        if req.status != ApprovalRequest.PENDING:  # their answer was no
             asked |= {(k.charter, k.rsa_kid) for k in p.keys}
             continue
         signed = {c.pk: c.rsa_kid for c in FleetCharter.objects.filter(pk__in=[k.charter for k in p.keys],

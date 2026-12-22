@@ -59,6 +59,11 @@ describe('FleetCharter', () => {
     expect(screen.getByText(/canopy fleet approve/)).toBeTruthy()
   })
 
+  it('shows the fingerprint of the key it signs for, whatever text canopy-web sends', async () => {
+    show()
+    expect((await screen.findByTestId('fleet-charter-fingerprint')).textContent).toBe('KMSK EY')
+  })
+
   it('offers to write my approval again once it is mine', async () => {
     api.getFleetCharter.mockResolvedValue([{ ...offer, mine: { id: 'c' }, charters: [{ by_email: 'me@x' }] }])
     renderWithRouter(<FleetCharter fleetId="f1" />, { at: '/x' })

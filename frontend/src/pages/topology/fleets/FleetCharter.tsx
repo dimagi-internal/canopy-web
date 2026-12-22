@@ -18,7 +18,7 @@ import { writeIntoVaults, writeMine } from '@/vault/charterVaults'
 import { vouchedFor, type VouchedCharter } from '@/vault/charterVouch'
 import { NOT_PROVEN } from '@/vault/fleetNewKey'
 import type { RsaJwk } from '@/vault/registry'
-import { signCharter } from '@/vault/zk'
+import { fingerprint, signCharter } from '@/vault/zk'
 import type { Unlocked } from '@/vault/userKey'
 
 const POLL_MS = 60_000
@@ -53,6 +53,9 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
 
   if (!data && !error) return null
   const keyOf = (o: FleetCharterOfferOut) => o.tree ?? 'own'
+  /** The keys a tick was for: it never carries over to others. The fingerprints shown are worked out here
+   *  from the names the signatures cover, never taken from canopy-web's own text. */
+  const compared = (o: FleetCharterOfferOut) => `${keyOf(o)}|${o.ecdh_jkt}|${o.rsa_kid ?? ''}`
   const fromKms = (o: FleetCharterOfferOut) => (kms && kmsTree === keyOf(o) ? kms : '')
   const rsaFromKms = (o: FleetCharterOfferOut) => (kmsRsa && kmsTree === keyOf(o) ? kmsRsa : '')
   /** The fleet has an RSA key my approval (if any) does not cover. */
@@ -86,7 +89,7 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
       }
       // What was asked of me (nothing, for a vouched key; a comparison, for a new fleet) was decided from
       // the page's copy: a different approval of mine now must not skip either check.
-      if (fresh.mine?.id !== o.mine?.id || fresh.mine?.sig !== o.mine?.sig || (byEye(fresh) && !matched[keyOf(o)])) {
+      if (fresh.mine?.id !== o.mine?.id || fresh.mine?.sig !== o.mine?.sig || (byEye(fresh) && !matched[compared(o)])) {
         throw new Error('Your approval of this fleet changed since the page loaded. Reload it. Nothing was approved.')
       }
       if (!matchesKms(fresh)) throw new Error('This is not the fleet key KMS holds. Nothing was approved.')
@@ -139,7 +142,7 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
     if (left.failed.length) {
       setFailed(`The approval could not be written into ${left.failed.length === 1 ? 'this vault' : 'these vaults'}: ` +
         `${left.failed.join(', ')}. Press "Write my approval into every vault" to try again. ` +
-        'If it keeps failing, withdraw your approval and approve the fleet again.')
+        'If it keeps failing, withdraw your approval, wait a few minutes for the vaults to catch up, then approve the fleet again.')
     }
   }
 
@@ -195,11 +198,11 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
               : <StatusBadge tone="warning">Not approved</StatusBadge>}
           </div>
           <div className="mt-2 text-[12px] text-muted-foreground">Fleet key fingerprint (P-256, the original key)</div>
-          <div className="font-mono text-[14px] tracking-wide" data-testid="fleet-charter-fingerprint">{o.fingerprint}</div>
+          <div className="font-mono text-[14px] tracking-wide" data-testid="fleet-charter-fingerprint">{fingerprint(o.ecdh_jkt)}</div>
           {o.rsa_kid && (
             <>
               <div className="mt-2 text-[12px] text-muted-foreground">Fleet key fingerprint (RSA-4096, the new key)</div>
-              <div className="font-mono text-[14px] tracking-wide" data-testid="fleet-charter-rsa-fingerprint">{o.rsa_fingerprint}</div>
+              <div className="font-mono text-[14px] tracking-wide" data-testid="fleet-charter-rsa-fingerprint">{fingerprint(o.rsa_kid)}</div>
             </>
           )}
           <div className="mt-1 text-[12px] text-muted-foreground">
@@ -218,7 +221,7 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
               Your approval covers the original key only. Approve the fleet&rsquo;s new key too, once for every
               agent of {o.tree_root}; until then each agent&rsquo;s approver is asked about it.
               {oldKey(o)
-                ? ' You replaced your vault key since you approved it: withdraw the approval and approve the fleet again.'
+                ? ' You replaced your vault key since you approved it: withdraw the approval, wait a few minutes, then approve the fleet again.'
                 : byVouch(o) && (vouched(o)
                 ? ' The machines sent proof that it is theirs, which your browser checks before it approves.'
                 : ' Waiting for the machines to prove it is theirs; this usually takes a few minutes.')}
@@ -228,14 +231,14 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
             <div className="mt-2 flex flex-wrap items-center gap-3">
               {byEye(o) && (
                 <label className="flex items-center gap-2 text-[12px]">
-                  <input type="checkbox" checked={!!matched[keyOf(o)]}
-                         onChange={(e) => setMatched({ ...matched, [keyOf(o)]: e.target.checked })}
+                  <input type="checkbox" checked={!!matched[compared(o)]}
+                         onChange={(e) => setMatched({ ...matched, [compared(o)]: e.target.checked })}
                          data-testid="fleet-charter-match" />
                   <span>I compared {o.rsa_kid ? 'both fingerprints' : 'the fingerprint'} with
                     what <code>fleet.sh up</code> printed</span>
                 </label>
               )}
-              <Button size="sm" disabled={(byEye(o) && !matched[keyOf(o)]) || busy !== null} onClick={() => void approve(o)}
+              <Button size="sm" disabled={(byEye(o) && !matched[compared(o)]) || busy !== null} onClick={() => void approve(o)}
                       data-testid="fleet-charter-approve">
                 {busy === keyOf(o) ? 'Approving…' : o.mine ? `Approve the new key for ${o.tree_root}` : `Approve for ${o.tree_root}`}
               </Button>

@@ -227,6 +227,8 @@ def test_a_request_that_ended_unanswered_is_filed_again_and_a_declined_one_is_no
     assert (fleet_new_key.file_due(), fleet_new_key.file_due()) == (1, 0)
     services.decide(ApprovalRequest.objects.get(status=ApprovalRequest.PENDING).pk, approved["org"]["user"], "decline")
     assert fleet_new_key.file_due() == 0 and ApprovalRequest.objects.count() == 2
+    ApprovalRequest.objects.filter(status=ApprovalRequest.DECLINED).update(status=ApprovalRequest.CANCELLED)
+    assert fleet_new_key.file_due() == 0  # withdrawing it is an answer too
 
 
 def _second_tree(world):  # noqa: F811
