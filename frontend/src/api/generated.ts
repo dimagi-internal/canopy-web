@@ -14678,6 +14678,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/{fleet_id}/charter/rsa": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Add a runner fleet's RSA key to your approval of it (browser + passkey)
+         * @description Store your signature that your approval of this fleet also covers its RSA-4096 key.
+         *     The approval itself is kept as it is. Keepers and approvers' browsers then use the RSA key
+         *     for every agent of the organisation without asking about it.
+         */
+        readonly post: operations["sign_runner_fleet_charter_rsa"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/{fleet_id}/charter/vaults": {
         readonly parameters: {
             readonly query?: never;
@@ -52044,6 +52066,16 @@ export interface components {
             readonly by_email: string;
             /** By Jkt */
             readonly by_jkt: string;
+            /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
+            /**
+             * Rsa Sig
+             * @default
+             */
+            readonly rsa_sig: string;
         };
         /**
          * RunnerFleetTreeApproveIn
@@ -52234,6 +52266,20 @@ export interface components {
             readonly statement: string;
             /** Fingerprint */
             readonly fingerprint: string;
+            /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
+            /**
+             * Rsa Fingerprint
+             * @default
+             */
+            readonly rsa_fingerprint: string;
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
             /** Can Sign */
             readonly can_sign: boolean;
             readonly mine?: components["schemas"]["FleetCharterOut"] | null;
@@ -52278,6 +52324,16 @@ export interface components {
              * @default
              */
             readonly sig: string;
+            /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
+            /**
+             * Rsa Sig
+             * @default
+             */
+            readonly rsa_sig: string;
         };
         /**
          * FleetCharterIn
@@ -52288,6 +52344,20 @@ export interface components {
             readonly tree?: string | null;
             /** Issued At */
             readonly issued_at: string;
+            /** By Jkt */
+            readonly by_jkt: string;
+            /** Sig */
+            readonly sig: string;
+        };
+        /**
+         * FleetCharterRsaIn
+         * @description Your signature that your approval also covers the fleet's RSA key, made in your browser.
+         */
+        readonly FleetCharterRsaIn: {
+            /** Tree */
+            readonly tree?: string | null;
+            /** Rsa Kid */
+            readonly rsa_kid: string;
             /** By Jkt */
             readonly by_jkt: string;
             /** Sig */
@@ -90508,6 +90578,32 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["FleetCharterIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["FleetCharterOfferOut"][];
+                };
+            };
+        };
+    };
+    readonly sign_runner_fleet_charter_rsa: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["FleetCharterRsaIn"];
             };
         };
         readonly responses: {

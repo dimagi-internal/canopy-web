@@ -307,6 +307,6 @@ def test_a_charter_signs_the_same_statement_with_or_without_an_rsa_key(org, rsa_
     without = fleet_charters.offer(plain)
     plain.rsa_public_jwk, plain.rsa_approved_at = rsa_keys[0], plain.approved_at
     with_rsa = fleet_charters.offer(plain)
-    drop = lambda o: {k: v for k, v in o.items() if k not in ("issued_at", "statement")}  # noqa: E731
+    drop = lambda o: {k: v for k, v in o.items() if k not in ("issued_at", "statement") and "rsa" not in k}  # noqa: E731
     assert drop(without) == drop(with_rsa)
     assert "rsa" not in without["statement"] and without["statement"].startswith("canopy-vault/v1/charter|")

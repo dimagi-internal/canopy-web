@@ -14,19 +14,24 @@
  * is someone this browser trusts — the approver themself, a pinned person with the same key, or
  * one the approver accepts now. The charter must be for the agent's tree, scope=tree, and name
  * the recipient's ECDH key exactly. A changed key stops the seal as it does for endorsements.
+ * A charter may also carry the signer's second signature, over the fleet's RSA-4096 key
+ * (`vault/charterRsa.ts`): that key is then trusted for the machine with nobody asked. Without it the
+ * approver is asked about the RSA key (`sealedSession.ts::withRsaKeys`).
  * Limit: the agent's tree is canopy-web's word (`tree_root`), as it is for the broker's caller;
  * the worst a lying server can do is pick another tree a trusted person chartered.
  */
 import type { ZkRecipientOut } from '@/api/vault'
-import type { Endorser, Pins, Self } from '@/vault/trust'
+import { rsaOfRecipient, type Endorser, type Pins, type Self, type TrustedRsa } from '@/vault/trust'
 import type { WriteTarget } from '@/vault/writers'
+import { charterRsaMsg } from '@/vault/charterRsa'
 import { jkt, verifySignature } from '@/vault/zk'
 
 type Jwk = { x?: string; y?: string }
 
 export interface ChartersIn {
   tree_root?: string
-  charters?: { statement: string; by: string; by_email?: string; by_jkt: string; by_public_jwk?: Jwk | null; sig: string }[]
+  charters?: { statement: string; by: string; by_email?: string; by_jkt: string; by_public_jwk?: Jwk | null; sig: string
+               rsa_kid?: string; rsa_sig?: string }[]
   recipients: ZkRecipientOut[]
 }
 
@@ -40,9 +45,25 @@ export function charterKey(statement: string, tree: string): string | null {
   return parts[3]
 }
 
-/** Devices to seal to on a trusted signer's charter, and signers the approver has not decided about. */
+/** The RSA key of the machines sharing `key` that charter `c` (already verified) also approves, or null. */
+async function charteredRsa(c: NonNullable<ChartersIn['charters']>[number], key: string, recipients: ZkRecipientOut[]):
+    Promise<TrustedRsa | null> {
+  if (!c.rsa_kid || !c.rsa_sig || !c.by_public_jwk) return null
+  const [, tree_root, fleet_id] = c.statement.split('|')
+  const msg = charterRsaMsg({ tree_root, fleet_id, ecdh_jkt: key, sig: c.sig }, c.rsa_kid)
+  if (!(await verifySignature(c.by_public_jwk, c.rsa_sig, msg))) return null
+  for (const r of recipients) {
+    if (r.kind !== 'device' || r.target !== key) continue
+    const rsa = await rsaOfRecipient(r)
+    if (rsa?.kid === c.rsa_kid) return rsa
+  }
+  return null
+}
+
+/** Devices to seal to on a trusted signer's charter, the RSA key of each that a trusted signer's
+ *  charter names (by the device's P-256 key), and signers the approver has not decided about. */
 export async function charteredMachines(data: ChartersIn, opts: { self: Self; pins: Pins; accept: Set<string> }):
-    Promise<{ to: WriteTarget[]; people: Endorser[] }> {
+    Promise<{ to: WriteTarget[]; rsa: Map<string, TrustedRsa>; people: Endorser[] }> {
   const tree = data.tree_root ?? ''
   const selfJkt = await jkt(opts.self.publicJwk)
   // Each device the server names, by the key it really is (a row that lies about its key is dropped).
@@ -52,6 +73,7 @@ export async function charteredMachines(data: ChartersIn, opts: { self: Self; pi
   }
   const signers = new Map<string, Endorser>()
   const trustedKeys = new Set<string>()
+  const rsa = new Map<string, TrustedRsa>()
   for (const c of data.charters ?? []) {
     const key = charterKey(c.statement, tree)
     if (!key || !devices.has(key) || !c.by_public_jwk) continue
@@ -73,16 +95,21 @@ export async function charteredMachines(data: ChartersIn, opts: { self: Self; pi
     if (was) en.was = was
     en.covers.push(`device:${key}`)
     signers.set(c.by, en)
-    if (en.status === 'self' || en.status === 'pinned' || en.status === 'accepted') trustedKeys.add(key)
+    if (en.status === 'self' || en.status === 'pinned' || en.status === 'accepted') {
+      trustedKeys.add(key)
+      const k = await charteredRsa(c, key, data.recipients)
+      if (k) rsa.set(key, k)
+    }
   }
   const changed = [...signers.values()].filter((e) => e.status === 'changed')
-  for (const e of changed) e.covers.forEach((c) => trustedKeys.delete(c.slice('device:'.length)))
+  for (const e of changed) e.covers.forEach((c) => {
+    trustedKeys.delete(c.slice('device:'.length))
+    rsa.delete(c.slice('device:'.length))
+  })
   const to: WriteTarget[] = [...trustedKeys].map((k) => {
     const r = devices.get(k) as ZkRecipientOut
-    // P-256 only: a charter names the fleet's ECDH key, not an RSA one. Its RSA key needs its own
-    // endorsement or the approver's confirmation (`sealedSession.ts::machinesToSealTo`).
     return { kind: 'device', target: r.target, publicJwk: r.public_jwk as Jwk,
              ...(r.kem_algs ? { kemAlgs: r.kem_algs } : {}), ...(r.reads_v3 != null ? { readsV3: r.reads_v3 } : {}) }
   })
-  return { to, people: [...signers.values()] }
+  return { to, rsa, people: [...signers.values()] }
 }

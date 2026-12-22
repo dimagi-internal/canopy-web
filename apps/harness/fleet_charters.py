@@ -8,6 +8,16 @@ organisation's root workspace after they compare the key's fingerprint:
 
     canopy-vault/v1/charter|<tree root>|<fleet id>|<ECDH jkt>|<aws account>|<role arn>|<owner>|scope=tree|<issued at>
 
+The fleet's RSA-4096 key (`fleet_rsa`) is approved by a second signature on the same
+charter, made with it or later (`sign_rsa`):
+
+    canopy-vault/v3/charter|<tree root>|<fleet id>|<ECDH jkt>|rsa-oaep-4096|<RSA kid>|es256|<the charter's own signature>
+
+It names the charter's signature, so it cannot be carried to another charter and ends when
+that one does; the charter itself is unchanged, so what already holds it (a vault's record,
+a connection's statement, a box's AWS broker) goes on reading it. A keeper wraps RSA to the
+fleet's machines, and a browser seals RSA to them, on this signature.
+
 The fingerprint (`fingerprint`) is what `fleet.sh up` prints from KMS under the operator's
 own AWS login, and what the fleet's page shows, so a person compares the key the fleet
 really has with the one they sign for; canopy-web, which serves the page, cannot swap
@@ -40,6 +50,7 @@ import datetime as dt
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.common import crypto_registry
 from apps.workspaces import permissions as perms
 
 from . import device_keys, machine_names
@@ -87,6 +98,23 @@ def msg(*, tree_root: str, fleet_id, ecdh_jkt: str, aws_account: str, role_arn: 
 def msg_of(c: FleetCharter) -> str:
     return msg(tree_root=c.tree_root, fleet_id=c.fleet_id, ecdh_jkt=c.ecdh_jkt, aws_account=c.aws_account,
                role_arn=c.role_arn, owner=c.owner_email, issued_at=c.issued_at)
+
+
+def rsa_msg(*, tree_root: str, fleet_id, ecdh_jkt: str, rsa_kid: str, sig: str) -> str:
+    """The second statement of a charter: the fleet's RSA key, bound to the charter by its
+    signature `sig` (canopy CLI `vault_zk.charter_rsa_msg`, browser `vault/charterRsa.ts`)."""
+    return (f"canopy-vault/v3/charter|{tree_root}|{fleet_id}|{ecdh_jkt}|{crypto_registry.RSA_OAEP_4096}|{rsa_kid}"
+            f"|{crypto_registry.ES256}|{sig}")
+
+
+def _rsa_offer(holder) -> dict:
+    """The holder's RSA key, once a person approved it for the fleet's machines; blank otherwise."""
+    from . import fleet_rsa  # noqa: PLC0415 — fleet_rsa imports this module
+
+    if not fleet_rsa.approved(holder):
+        return {"rsa_kid": "", "rsa_fingerprint": "", "rsa_public_jwk": None}
+    return {"rsa_kid": fleet_rsa.kid_of(holder), "rsa_fingerprint": fleet_rsa.fingerprint(holder),
+            "rsa_public_jwk": dict(holder.rsa_public_jwk)}
 
 
 def fingerprint(jkt: str) -> str:
@@ -138,7 +166,7 @@ def offer(holder, *, now: dt.datetime | None = None) -> dict:
               "aws_account": aws_account_of(fleet.role_arn), "role_arn": fleet.role_arn,
               "owner": getattr(fleet.owner, "email", "") or "", "issued_at": issued}
     return {**fields, "statement": msg(**fields), "fingerprint": fingerprint(jkt),
-            "ecdh_public_jwk": dict(holder.ecdh_public_jwk or {})}
+            "ecdh_public_jwk": dict(holder.ecdh_public_jwk or {}), **_rsa_offer(holder)}
 
 
 def live(qs=None):
@@ -195,6 +223,37 @@ def sign(holder, user, *, issued_at: str, by_jkt: str, sig: str, now: dt.datetim
         except IntegrityError:  # two signs at once: the other one stands
             raise CharterRefused(409, "you just approved this fleet") from None
         keeper_doorbell.ring()
+    return c
+
+
+def sign_rsa(holder, user, *, rsa_kid: str, by_jkt: str, sig: str) -> FleetCharter:
+    """Add `user`'s approval of the fleet's RSA key to their live charter for `holder`. The
+    charter's own signature stays, so nothing that holds it loses the fleet's machines."""
+    from apps.agents.credentials import keeper_doorbell, zk_endorse  # noqa: PLC0415 — agents imports harness
+    from apps.passkeys.models import UserVaultKeyset  # noqa: PLC0415 — as above
+
+    root = tree_root_of(holder)
+    if not may_sign(user, root):
+        raise CharterRefused(403, f"approving a fleet for {root} needs an admin of {root} with a vault key")
+    o = _rsa_offer(holder)
+    if not rsa_kid or rsa_kid != o["rsa_kid"]:
+        raise CharterRefused(409, "that is not this fleet's RSA key now: reload the page and compare it again")
+    c = of_holder(holder).filter(signer=user, ecdh_jkt=_key_jkt(holder)).first()
+    if c is None:
+        raise CharterRefused(409, "approve the fleet first: its RSA key is added to your approval")
+    ks = UserVaultKeyset.objects.filter(user=user).first()
+    my_jkt = device_keys.thumbprint(ks.public_jwk)
+    if by_jkt != my_jkt or c.signer_jkt != my_jkt:
+        raise CharterRefused(422, "sign with the vault key your approval was signed with; if you replaced it, "
+                                  "withdraw the approval and approve the fleet again")
+    statement = rsa_msg(tree_root=c.tree_root, fleet_id=c.fleet_id, ecdh_jkt=c.ecdh_jkt, rsa_kid=rsa_kid, sig=c.sig)
+    if not zk_endorse.verify_p1363(statement.encode(), sig, ks.public_jwk):
+        raise CharterRefused(422, "the signature does not verify")
+    with transaction.atomic():
+        if not FleetCharter.objects.filter(pk=c.pk, withdrawn_at__isnull=True).update(rsa_kid=rsa_kid, rsa_sig=sig):
+            raise CharterRefused(409, "that approval was just withdrawn")
+        keeper_doorbell.ring()
+    c.rsa_kid, c.rsa_sig = rsa_kid, sig
     return c
 
 
@@ -283,7 +342,7 @@ def mine_for_record(user, root: str) -> list[dict]:
     return [{"tree_root": c.tree_root, "fleet_id": str(c.fleet_id), "ecdh_jkt": c.ecdh_jkt,
              "aws_account": c.aws_account, "role_arn": c.role_arn, "owner": c.owner_email,
              "issued_at": c.issued_at, "scope": "tree", "sig": c.sig, "by": str(c.signer_id),
-             "by_email": "", "by_jkt": c.signer_jkt}
+             "by_email": "", "by_jkt": c.signer_jkt, "rsa_kid": c.rsa_kid, "rsa_sig": c.rsa_sig}
             for c in live(FleetCharter.objects.filter(tree_root=root, signer=user)).order_by("created_at")]
 
 
@@ -320,7 +379,7 @@ def vaults_for(user, root: str) -> list[dict]:
 def out(c: FleetCharter) -> dict:
     return {"id": str(c.pk), "tree_root": c.tree_root, "ecdh_jkt": c.ecdh_jkt, "fingerprint": fingerprint(c.ecdh_jkt),
             "by_email": c.signer.email, "issued_at": c.issued_at, "created_at": c.created_at,
-            "by_jkt": c.signer_jkt, "sig": c.sig}
+            "by_jkt": c.signer_jkt, "sig": c.sig, "rsa_kid": c.rsa_kid, "rsa_sig": c.rsa_sig}
 
 
 def holder_for(fleet: RunnerFleet, tree_id) -> object | None:

@@ -101,7 +101,7 @@ later (`manage.py crypto_coverage` → `rsa.runners.reads_v3`).
 
 - A runner invitation (`up.sh`) does not carry the RSA key yet, so a NEW box's RSA key is one
   approval after its pairing ("adding an RSA key"), not part of the pairing's.
-- A fleet charter still names the ECDH key only (`fleet_charters.msg`): a keeper wraps RSA to a
-  chartered fleet's member only when a trusted person endorsed that member's RSA key, so
-  chartered vaults reach fleets as P-256 wraps until the canopy CLI verifies a charter that also
-  names the RSA key.
+- Nothing adds the RSA key to a fleet charter signed before the fleet had one: whoever approved the
+  fleet runs `canopy fleet approve <fleet>` again (`--tree` for another organisation it serves) and
+  approves once more; the page signs only for the new key. Until then keepers wrap P-256 to the
+  fleet, unless a trusted person endorsed its RSA key for that agent.

@@ -12,6 +12,7 @@ export type RunnerFleetRotationIn = components['schemas']['RunnerFleetRotationIn
 export type RunnerFleetSizeIn = components['schemas']['RunnerFleetSizeIn']
 export type FleetCharterOfferOut = components['schemas']['FleetCharterOfferOut']
 export type FleetCharterIn = components['schemas']['FleetCharterIn']
+export type FleetCharterRsaIn = components['schemas']['FleetCharterRsaIn']
 export type FleetCharterVaultOut = components['schemas']['FleetCharterVaultOut']
 export type FleetCharterRecordOut = components['schemas']['FleetCharterRecordOut']
 export type RunnerLeaveOut = components['schemas']['RunnerLeaveOut']
@@ -99,6 +100,12 @@ export async function getMyFleetCharters(q: { agent?: string; vault?: string }):
 export async function signFleetCharter(id: string, body: FleetCharterIn): Promise<FleetCharterOfferOut[]> {
   const res = await apiV2.POST('/api/harness/runner-fleets/{fleet_id}/charter', { ...fleetPath(id), body })
   return unwrap(res, 'signFleetCharter') as FleetCharterOfferOut[]
+}
+
+/** Store my signature that my approval covers the fleet's RSA key too (a passkey, as above). */
+export async function signFleetCharterRsa(id: string, body: FleetCharterRsaIn): Promise<FleetCharterOfferOut[]> {
+  const res = await apiV2.POST('/api/harness/runner-fleets/{fleet_id}/charter/rsa', { ...fleetPath(id), body })
+  return unwrap(res, 'signFleetCharterRsa') as FleetCharterOfferOut[]
 }
 
 export async function withdrawFleetCharter(id: string, tree: string | null): Promise<FleetCharterOfferOut[]> {

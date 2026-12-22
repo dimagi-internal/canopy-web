@@ -18,6 +18,7 @@ import { ApiError } from '@/api/problem'
 import { getKeyset, type ZkStateOut, type ZkTargetOut } from '@/api/vault'
 
 import type { Unlocked } from './userKey'
+import { charterRsaMsg } from './charterRsa'
 import { b64u, charterMsg, decryptValue, encryptValue, jkt, signWithScalar, successionReaches, verifySignature } from './zk'
 
 type Jwk = { kty?: string; crv?: string; x?: string; y?: string }
@@ -29,6 +30,8 @@ export interface RecordPerson { jkt: string; email: string; role: string; jwk?: 
 export interface RecordCharter {
   tree_root: string; fleet_id: string; ecdh_jkt: string; aws_account: string; role_arn: string; owner: string
   issued_at: string; scope: string; by: string; by_email: string; by_jkt: string; by_public_jwk: Jwk; sig: string
+  /** The fleet's RSA key the signer approved too, and their signature over `charterRsaMsg`. */
+  rsa_kid?: string; rsa_sig?: string
 }
 export interface RecordBody {
   binding: string; seq: number; people: Record<string, RecordPerson>; charters: RecordCharter[]
@@ -170,7 +173,8 @@ export const addCharter = (c: RecordCharter) => (body: RecordBody) => {
 }
 
 /** My own approvals as a new vault's record holds them: only those my key really signed
- *  (canopy-web hands them over, so each is checked here), with my public key added. */
+ *  (canopy-web hands them over, so each is checked here), with my public key added. The RSA key a
+ *  row names is kept only when my key signed for that too. */
 export async function myCharters(me: Unlocked, rows: readonly Omit<RecordCharter, 'by_public_jwk'>[]):
   Promise<RecordCharter[]> {
   const myJkt = await jkt(me.publicJwk)
@@ -178,7 +182,9 @@ export async function myCharters(me: Unlocked, rows: readonly Omit<RecordCharter
   for (const r of rows) {
     if (r.by !== me.userId || r.by_jkt !== myJkt) continue
     if (!(await verifySignature(me.publicJwk, r.sig, charterMsg(r)))) continue
-    out.push({ ...r, by_public_jwk: minimal(me.publicJwk) })
+    const { rsa_kid, rsa_sig, ...charter } = r
+    const rsa = !!rsa_kid && !!rsa_sig && await verifySignature(me.publicJwk, rsa_sig, charterRsaMsg(r, rsa_kid))
+    out.push({ ...charter, by_public_jwk: minimal(me.publicJwk), ...(rsa ? { rsa_kid, rsa_sig } : {}) })
   }
   return out
 }

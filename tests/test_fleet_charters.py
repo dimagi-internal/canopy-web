@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import json
+from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives import hashes
@@ -30,6 +32,7 @@ from django.utils import timezone
 
 from apps.agents.credentials import vault_members, zk
 from apps.agents.models import Agent, AgentVaultWrap
+from apps.common import crypto_registry
 from apps.harness import device_keys, fleet_charters, fleets
 from apps.harness.models import FleetCharter, Runner, RunnerAssignment, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
@@ -257,3 +260,86 @@ def test_the_machines_a_sealed_aws_grant_seals_to_carry_the_trees_charters(world
 
     fleet_charters.withdraw(c, by=world["org"]["user"], why="withdrawn")
     assert aws_sealed.agent_devices(world["hal"])["charters"] == []
+
+
+# ---- the second signature: the fleet's RSA key -------------------------------------------
+
+_V3 = json.loads((Path(__file__).parent.parent / "docs/vault/zk-v3/zk_v3_vectors.json").read_text())["inputs"]
+RSA, OTHER_RSA = ({k: _V3[f"rsa_{who}_private_jwk"][k] for k in ("kty", "n", "e")} for who in ("device", "user"))
+
+
+def _give_rsa(world, jwk=RSA, approved=True):
+    f = world["fleet"]
+    f.refresh_from_db()
+    f.rsa_public_jwk, f.rsa_approved_at = jwk, timezone.now() if approved else None
+    f.save()
+
+
+def _approve_rsa(world, *, kid=None, sig_of=None, priv=None, client=None):
+    c = FleetCharter.objects.filter(withdrawn_at__isnull=True).first()
+    kid = kid or crypto_registry.kid(RSA)
+    msg = fleet_charters.rsa_msg(tree_root="connect", fleet_id=world["fleet"].pk, ecdh_jkt=device_keys.thumbprint(ECDH),
+                                 rsa_kid=kid, sig=sig_of or (c.sig if c else "none"))
+    return (client or world["org"]["browser"]).post(
+        f"{FLEETS}{world['fleet'].pk}/charter/rsa",
+        data={"rsa_kid": kid, "by_jkt": device_keys.thumbprint(world["jwk"]), "sig": _sign(priv or world["priv"], msg)},
+        content_type="application/json")
+
+
+def test_the_rsa_statement_is_the_one_the_browser_and_the_cli_build():
+    # The same literal is pinned in canopy's tests/test_vault_zk_v3_writers.py and charter.test.ts.
+    assert fleet_charters.rsa_msg(tree_root="dimagi", fleet_id="f1", ecdh_jkt="EC", rsa_kid="RK", sig="S1") == (
+        "canopy-vault/v3/charter|dimagi|f1|EC|rsa-oaep-4096|RK|es256|S1")
+
+
+def test_the_offer_names_the_rsa_key_once_it_is_approved_for_the_machines(world):
+    assert _offer(world)["rsa_kid"] == ""
+    _give_rsa(world, approved=False)
+    assert _offer(world)["rsa_kid"] == ""
+    _give_rsa(world)
+    o = _offer(world)
+    assert (o["rsa_kid"], o["rsa_public_jwk"]) == (crypto_registry.kid(RSA), RSA)
+    assert o["rsa_fingerprint"] == fleet_charters.fingerprint(crypto_registry.kid(RSA))
+
+
+def test_the_rsa_key_joins_my_approval_and_leaves_the_charter_as_it_was(world):
+    from apps.agents import aws_sealed
+
+    _give_rsa(world)
+    assert _approve(world).status_code == 200
+    before = FleetCharter.objects.get()
+    res = _approve_rsa(world)
+    assert res.status_code == 200, res.content
+    c = FleetCharter.objects.get()
+    assert (c.pk, c.sig, c.withdrawn_at) == (before.pk, before.sig, None)
+    assert res.json()[0]["mine"]["rsa_kid"] == c.rsa_kid == crypto_registry.kid(RSA)
+    browser = world["org"]["browser"]
+    [mine] = browser.get(f"{FLEETS}charters/mine?agent=hal").json()
+    [sealed] = aws_sealed.agent_devices(world["hal"])["charters"]
+    for row in (mine, sealed):
+        assert (row["sig"], row["rsa_kid"], row["rsa_sig"]) == (c.sig, c.rsa_kid, c.rsa_sig)
+    # A key the fleet replaces is approved again, over the same charter.
+    _give_rsa(world, OTHER_RSA)
+    assert _approve_rsa(world).status_code == 409
+    assert _approve_rsa(world, kid=crypto_registry.kid(OTHER_RSA)).status_code == 200
+
+
+def test_an_rsa_signature_over_anything_else_is_refused(world):
+    _give_rsa(world)
+    assert _approve_rsa(world).status_code == 409  # nothing approved to add it to
+    assert _approve(world).status_code == 200
+    assert _approve_rsa(world, sig_of="another-charter").status_code == 422
+    assert _approve_rsa(world, kid="not-the-fleets").status_code == 409
+    assert _approve_rsa(world, priv=_signer()[0]).status_code == 422
+    c = Client()
+    c.force_login(world["org"]["user"])  # no step-up
+    assert _approve_rsa(world, client=c).status_code == 403
+    assert FleetCharter.objects.get().rsa_sig == ""
+
+
+def test_approving_the_fleet_again_does_not_carry_the_rsa_signature_over(world):
+    """It names the first charter's signature, so it would not verify on the new one."""
+    _give_rsa(world)
+    assert _approve(world).status_code == 200 and _approve_rsa(world).status_code == 200
+    assert _approve(world).status_code == 200
+    assert FleetCharter.objects.get(withdrawn_at__isnull=True).rsa_kid == ""
