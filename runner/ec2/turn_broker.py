@@ -185,12 +185,16 @@ def relay_argv(unit: str, user: str, home: pathlib.Path, attempt: pathlib.Path,
     `rw_binds` (the mirror: the turn home at the runner's home path, the agent's adopted folders)
     read-write. `seen_home` is the HOME the turn sees (the runner's path, in a mirror)."""
     props = [
-        "NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectSystem=strict", "ProtectHome=tmpfs",
+        "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=tmpfs",
         "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectControlGroups=yes",
         "RestrictSUIDSGID=yes", "LockPersonality=yes", "UMask=0007", "KillMode=control-group",
-        "ReadWritePaths=" + " ".join([str(home), str(attempt), *(f"-{d}" for _s, d in rw_binds)]),
+        # An adopted folder is written at its real path too: git writes a worktree's gitdir down
+        # resolved, so a worktree the runner makes after the clone was adopted names that path.
+        "ReadWritePaths=" + " ".join([str(home), str(attempt), *(f"-{p}" for pair in rw_binds for p in pair)]),
         "InaccessiblePaths=" + " ".join(f"-{p}" for p in HIDDEN),
     ]
+    if not any(dest == "/tmp" for _s, dest in rw_binds):
+        props.append("PrivateTmp=yes")   # else its conversation's own /tmp is mounted (`tmp_binds`)
     if rw_binds:
         # A mirror: /run/canopy (every runner's per-turn secrets) is an empty tmpfs, where only
         # this turn's own files are mounted.
@@ -230,6 +234,8 @@ PLUGIN_SHARE = (".claude/plugins/cache", ".claude/plugins/data/*/node-deps", ".l
 #: Farms kept per runner (the newest), and how old another must be before it goes: a running
 #: turn has its farm mounted, and removing the files under a mount pulls them from the turn.
 FARMS_KEPT = 2
+#: Which way of making a farm made this one: a farm made another way is never reused or served.
+FARM_LAYOUT = "v:2"
 FARM_MIN_AGE_SECONDS = 24 * 3600
 
 
@@ -300,7 +306,7 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
                 rels.append(rel if p.is_dir() else f"f:{rel}")
     if not rels:
         return []
-    key_src = [str(uid)]
+    key_src = [str(uid), FARM_LAYOUT]
     for name in (".claude/plugins/installed_plugins.json", ".claude/plugins/cache",
                  *(r.removeprefix("f:") for r in rels)):
         with contextlib.suppress(OSError):
@@ -318,7 +324,7 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
             _prune_farms(share, keep=farm.name, now=now)
             return _farm_binds(farm, home)
         ready = _newest_farm(share)
-        if ready is not None and _farm_layout(ready) != set(rels):
+        if ready is not None and _farm_layout(ready) != {*rels, FARM_LAYOUT}:
             # Made by other code (a folder shared or a file rewritten since): serving it would leave
             # out what this code shares, e.g. every plugin marketplace. Make the new one first.
             ready = None
@@ -332,10 +338,13 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
         return []
 
 
-#: Where a turn sees the manifest-only copy of each marketplace that lives outside the shared
-#: folders: in an agent's clone (~/agents/<slug>, every other one hidden from the turn) or in
-#: ~/.claude/plugins/agent-deps. A marketplace's plugins load from the cache; Claude Code only
-#: needs the marketplace's folder to exist with its .claude-plugin/marketplace.json.
+#: Where a turn sees its own copy of each marketplace that lives outside the shared folders: in
+#: an agent's clone (~/agents/<slug>, every other one hidden from the turn) or in
+#: ~/.claude/plugins/agent-deps. Claude Code loads such a (directory) marketplace's plugins from
+#: the MARKETPLACE's folder, not from the cache, so the copy holds each installed plugin whole:
+#: with the manifest alone they load with no skills, commands, hooks or servers, and no error.
+#: The plugins come from the cache, which the turn is given anyway: nothing more of an agent's
+#: clone is shown to another agent.
 MANIFESTS_REL = ".claude/plugins/marketplace-manifests"
 KNOWN_MARKETPLACES_REL = ".claude/plugins/known_marketplaces.json"
 MAX_MANIFEST = 1 << 20
@@ -346,9 +355,10 @@ def _farm_manifests(tmp: pathlib.Path, home: pathlib.Path, rels: list, uid: int,
                     runner_id: str) -> None:
     """Give the farm a known_marketplaces.json of its own whose marketplaces the turn can see:
     a git marketplace in the shared marketplaces folder stays as it is; any other gets a copy of
-    its manifest (read AS THE RUNNER, so root reads nothing the runner could not) under
-    MANIFESTS_REL, and the entry points there. Appends that folder to `rels`. Leaves an entry
-    unchanged when its manifest cannot be read: that marketplace's plugins fail as before."""
+    its manifest and of its installed plugins (both read AS THE RUNNER, so root reads nothing the
+    runner could not) under MANIFESTS_REL, and the entry points there. Appends that folder to
+    `rels`. Leaves an entry unchanged when its manifest cannot be read: that marketplace's plugins
+    fail as before."""
     key = f"f:{KNOWN_MARKETPLACES_REL}"
     if key not in rels:
         return
@@ -360,6 +370,7 @@ def _farm_manifests(tmp: pathlib.Path, home: pathlib.Path, rels: list, uid: int,
     if not isinstance(known, dict):
         return
     shared = home / ".claude" / "plugins" / "marketplaces"
+    installed = _installed_plugins(tmp, home, rels)
     gen = tmp / str(len(rels))
     gen.mkdir(mode=0o755)
     seen_at = home / MANIFESTS_REL
@@ -378,9 +389,12 @@ def _farm_manifests(tmp: pathlib.Path, home: pathlib.Path, rels: list, uid: int,
             manifest = json.loads(res.stdout)
         except ValueError:
             continue
+        if not isinstance(manifest, dict):
+            continue
         dest = gen / name / ".claude-plugin"
         dest.mkdir(mode=0o755, parents=True)
         os.chmod(gen / name, 0o755)
+        _farm_plugins(gen / name, manifest, installed.get(name) or {}, uid, gid, run, runner_id)
         (dest / "marketplace.json").write_text(json.dumps(manifest))
         os.chmod(dest / "marketplace.json", 0o644)
         entry["installLocation"] = str(seen_at / name)
@@ -391,6 +405,56 @@ def _farm_manifests(tmp: pathlib.Path, home: pathlib.Path, rels: list, uid: int,
     known_path.write_text(json.dumps(known, indent=2))
     os.chmod(known_path, 0o644)
     rels.append(f"g:{MANIFESTS_REL}")
+
+
+def _installed_plugins(tmp: pathlib.Path, home: pathlib.Path, rels: list) -> dict:
+    """{marketplace: {plugin: its folder in the FARM's copy of the cache}}, from the farm's copy of
+    installed_plugins.json. Only a plain path inside the runner's plugin cache counts."""
+    file_rel, cache_rel = "f:.claude/plugins/installed_plugins.json", ".claude/plugins/cache"
+    if file_rel not in rels or cache_rel not in rels:
+        return {}
+    try:
+        doc = json.loads((tmp / str(rels.index(file_rel)) / "installed_plugins.json").read_text())
+        plugins = dict(doc["plugins"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    cache, copied = home / cache_rel, tmp / str(rels.index(cache_rel))
+    out: dict = {}
+    for key, entry in plugins.items():
+        plugin, _, marketplace = str(key).partition("@")
+        entry = entry[0] if isinstance(entry, list) and entry else entry
+        path = entry.get("installPath") if isinstance(entry, dict) else None
+        if not (_MARKETPLACE.fullmatch(plugin) and _MARKETPLACE.fullmatch(marketplace)
+                and isinstance(path, str) and os.path.isabs(path)):
+            continue
+        path = os.path.normpath(path)
+        if path != str(cache) and _under(path, cache):
+            out.setdefault(marketplace, {})[plugin] = copied / os.path.relpath(path, cache)
+    return out
+
+
+def _farm_plugins(folder: pathlib.Path, manifest: dict, installed: dict, uid: int, gid: int, run,
+                  runner_id: str) -> None:
+    """Copy a marketplace's installed plugins into `folder`/plugins (hard links, made as the
+    runner), and point the manifest's entries at them."""
+    entries = manifest.get("plugins")
+    wanted = [e for e in entries if isinstance(e, dict) and isinstance(e.get("name"), str)
+              and e["name"] in installed] if isinstance(entries, list) else []
+    if not wanted:
+        return
+    base = folder / "plugins"
+    base.mkdir(mode=0o755)
+    os.chown(base, uid, gid)
+    for entry in wanted:
+        name = entry["name"]
+        res = run(["cp", "-al", "--", str(installed[name]), str(base / name)], user=uid, group=gid,
+                  extra_groups=[], capture_output=True, text=True, timeout=300)
+        if res.returncode != 0:
+            _log(f"runner {runner_id}: plugin {name} not shared ({(res.stderr or '').strip()[:200]})")
+            continue
+        entry["source"] = f"./plugins/{name}"
+    if isinstance(manifest.get("metadata"), dict):
+        manifest["metadata"].pop("pluginRoot", None)   # it would be put before the paths above
 
 
 #: Farms being made, so two turns starting at once make one.
@@ -423,7 +487,7 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
                 return False
         rels = list(rels)
         _farm_manifests(tmp, home, rels, uid, gid, run, runner_id)
-        (tmp / ".done").write_text("\n".join(rels) + "\n")
+        (tmp / ".done").write_text("\n".join([*rels, FARM_LAYOUT]) + "\n")
         if (farm / ".done").exists():
             return True
         shutil.rmtree(farm, ignore_errors=True)
@@ -447,7 +511,7 @@ def _farm_layout(farm: pathlib.Path) -> set:
 
 
 def _farm_binds(farm: pathlib.Path, home: pathlib.Path) -> list[tuple[str, str]]:
-    rels = [r for r in (farm / ".done").read_text().splitlines() if r]
+    rels = [r for r in (farm / ".done").read_text().splitlines() if r and not r.startswith("v:")]
     out = []
     for i, rel in enumerate(rels):
         if rel.startswith("f:"):
@@ -489,12 +553,28 @@ def _prune_farms(share: pathlib.Path, *, keep: str, now: float | None = None) ->
 ADOPT_KINDS = {
     "agent": ("agents/{slug}", None),
     "session": ("work/sessions/{name}", re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")),
+    # A turn with no chat behind it (scheduled, dispatched, an email) runs in a worktree of its own.
+    "worktree": ("work/agents/{slug}/{name}", re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")),
     "transcripts": (".claude/projects/{name}", re.compile(r"-[A-Za-z0-9-]{1,255}")),
     "gog": (".gog/{slug}", None),
+    # What an agent keeps for itself between turns: ~/.<slug>.
+    "dot": (".{slug}", None),
+    # The files a person sent with one turn (`name` is the turn).
+    "attachments": ("work/attachments/{name}", _TURN),
 }
-#: An adopted session or transcript folder the runner has let go of (its link removed) is kept
-#: this long before it goes: a turn may still have it mounted.
-ORPHAN_GRACE_SECONDS = 24 * 3600
+#: ~/.<slug> is never adopted for an agent whose name is also a folder of the runner's own, or of a
+#: tool every agent shares.
+_NOT_A_DOT = re.compile(r"(canopy|claude|ssh|aws|gnupg|config|cache|local|gog|npm|docker|kube|git|mamba"
+                        r"|conda|labs|cargo|rustup|bun|nvm|pki)(-.*)?")
+#: The folder a turn works in: one of these holds its cwd.
+CWD_KINDS = ("session", "worktree", "agent")
+#: Adopted folders that go once the runner lets go of them (its link removed).
+ORPHAN_KINDS = ("session", "worktree", "transcripts")
+#: Where both the runner and the turn user leave 0600 files, whose mode masks the folder's ACL:
+#: shared again at every adopt, so a turn reads what one run as the runner left.
+REGRANT_KINDS = ("transcripts", "gog", "dot")
+#: An orphan is kept this long before it goes: a turn may still have it mounted.
+ADOPTED_GRACE_SECONDS = 24 * 3600
 
 
 def agent_state(root: pathlib.Path, runner_id: str, slug: str) -> pathlib.Path:
@@ -548,6 +628,18 @@ def _open_parent(home: pathlib.Path, parts: list, uid: int, gid: int) -> int:
         raise
 
 
+def close_state(state: pathlib.Path, turn_user_name: str, runner_user: str, run=subprocess.run) -> None:
+    """Only this agent's turn user and its runner may pass into the agent's state folder. The
+    folders adopted into it were private because the runner's home is; many are 0755 themselves,
+    so without this every other agent's turn user could read them here. Set in one step: a chmod
+    first would shut out the turns running in it until the ACL was back."""
+    users = [f"u:{u}:r-x" for u in (turn_user_name, runner_user) if u]
+    spec = ",".join(["u::rwx", "g::---", "o::---", *users, "m::r-x"])
+    res = run(["setfacl", "--set", spec, str(state)], capture_output=True, text=True)
+    if res.returncode != 0:
+        raise Refused(f"Couldn't close the agent's folder to others ({(res.stderr or '').strip()[:200]}).")
+
+
 def grant_both(path: pathlib.Path, turn_user_name: str, runner_user: str, run=subprocess.run) -> None:
     """The agent's turn user and its runner both read and write the tree, now and for new files.
     -P: a symlink inside is never followed."""
@@ -567,13 +659,20 @@ def adopt(root: pathlib.Path, runner: dict, slug: str, kind: str, name: str = ""
     pattern = ADOPT_KINDS[kind][1]
     if (pattern is None and name) or (pattern is not None and not pattern.fullmatch(name or "")):
         raise Refused("That isn't a name the turn broker adopts.")
+    if kind == "dot" and _NOT_A_DOT.fullmatch(slug):
+        raise Refused("That folder isn't the agent's alone.")
     home = pathlib.Path(runner.get("home") or "")
     uid, gid, rid = runner.get("uid"), runner.get("gid"), runner["id"]
     if not home.is_absolute() or type(uid) is not int or type(gid) is not int or uid <= 0:
         raise Refused("That runner has no home the broker knows.")
     dest = adopted_path(root, rid, slug, kind, name)
     state = agent_state(root, rid, slug)
-    _root_dirs(root, runner_root(root, rid), state.parent, state, dest.parent)
+    _root_dirs(root, runner_root(root, rid), state.parent)
+    if not state.is_dir():
+        _root_dirs(state)
+    if os.geteuid() == 0:
+        close_state(state, turn_user(rid, slug), runner["user"], run)
+    _root_dirs(dest.parent)
     *parents, leaf = adopted_rel(kind, slug, name).split("/")
     pfd = _open_parent(home, parents, uid, gid)
     try:
@@ -583,10 +682,18 @@ def adopt(root: pathlib.Path, runner: dict, slug: str, kind: str, name: str = ""
             st = None
         if st is not None and stat.S_ISLNK(st.st_mode):
             if os.readlink(leaf, dir_fd=pfd) == str(dest) and dest.is_dir() and not dest.is_symlink():
+                if kind in REGRANT_KINDS:
+                    grant(dest, turn_user(rid, slug), runner["user"], run)
                 return dest
             raise Refused("That folder is a link the turn broker didn't make.")
         if st is not None and (not stat.S_ISDIR(st.st_mode) or st.st_uid != uid):
             raise Refused("That isn't a folder of the runner's.")
+        if st is not None and kind in ORPHAN_KINDS and dest.is_dir() and not dest.is_symlink():
+            # The runner let go of the old folder and has made it again: the old one waits out its
+            # grace under another name (a turn may still have it mounted).
+            aside = dest.with_name(f"{dest.name[:200]}.gone-{time.time_ns()}")
+            os.rename(dest, aside)
+            os.utime(aside)
         if st is not None and os.path.lexists(dest):
             raise Refused("That folder is adopted already and also back in the runner's home.")
         if st is not None:
@@ -610,7 +717,8 @@ def adopt(root: pathlib.Path, runner: dict, slug: str, kind: str, name: str = ""
     return dest
 
 
-def release(root: pathlib.Path, runner: dict, slug: str, *, keep_orphans: bool = False) -> list[str]:
+def release(root: pathlib.Path, runner: dict, slug: str, *, keep_orphans: bool = False,
+            run=subprocess.run) -> list[str]:
     """Undo `adopt` for one agent: every adopted folder back where it was, its symlink gone. The
     rollback for a box that turns turn users off. -> what moved back."""
     home = pathlib.Path(runner["home"])
@@ -621,6 +729,8 @@ def release(root: pathlib.Path, runner: dict, slug: str, *, keep_orphans: bool =
         if not base.is_dir():
             continue
         for entry in sorted(base.iterdir()):
+            if ".gone-" in entry.name:
+                continue   # the runner let go of it, and made that folder again
             name = "" if entry.name == "_" else entry.name
             *parents, leaf = adopted_rel(kind, slug, name).split("/")
             pfd = _open_parent(home, parents, runner["uid"], runner["gid"])
@@ -639,6 +749,15 @@ def release(root: pathlib.Path, runner: dict, slug: str, *, keep_orphans: bool =
                     _log(f"release: {home}/{'/'.join([*parents, leaf])} exists; leaving {entry}")
             finally:
                 os.close(pfd)
+    # A worktree made while the clone was here names its gitdir by the clone's path here.
+    trees = [str(home / adopted_rel(kind, slug, name)) for kind, _, name in (m.partition(":") for m in moved)
+             if kind in ("session", "worktree")]
+    if trees and "agent:" + slug in moved:
+        res = run(["git", "-C", str(home / adopted_rel("agent", slug, "")), "worktree", "repair", *trees],
+                  user=runner["uid"], group=runner["gid"], extra_groups=[], capture_output=True, text=True,
+                  env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home)})
+        if res.returncode != 0:
+            _log(f"release: {slug}'s worktrees not repaired ({(res.stderr or '').strip()[:200]})")
     return moved
 
 
@@ -653,7 +772,7 @@ def mirror_binds(root: pathlib.Path, runner: dict, slug: str, cwd: str) -> tuple
     state = agent_state(root, rid, slug)
     real = os.path.realpath(cwd)
     found = None
-    for kind in ("session", "agent"):
+    for kind in CWD_KINDS:
         base = state / kind
         if not base.is_dir():
             continue
@@ -664,8 +783,8 @@ def mirror_binds(root: pathlib.Path, runner: dict, slug: str, cwd: str) -> tuple
                 found = (kind, name)
     if found is None:
         raise Refused("A turn runs inside a folder of its own agent's.")
-    want = [("agent", ""), ("gog", "")]
-    if found[0] == "session":
+    want = [("agent", ""), ("gog", ""), ("dot", "")]
+    if found[0] != "agent":
         want.append(found)
     want.append(("transcripts", encode_project_dir(os.path.normpath(cwd))))
     binds = []
@@ -677,8 +796,8 @@ def mirror_binds(root: pathlib.Path, runner: dict, slug: str, cwd: str) -> tuple
 
 
 def gc_orphans(root: pathlib.Path, runner: dict, *, now: float | None = None) -> list[str]:
-    """Adopted sessions and transcripts the runner no longer links to (its sweep removed the link)
-    go once ORPHAN_GRACE_SECONDS have passed."""
+    """Adopted folders of a turn's (ORPHAN_KINDS) the runner no longer links to (its sweep removed
+    the link, and set the folder's time to then) go once ADOPTED_GRACE_SECONDS have passed."""
     now = now or time.time()
     home = pathlib.Path(runner["home"])
     gone = []
@@ -686,7 +805,7 @@ def gc_orphans(root: pathlib.Path, runner: dict, *, now: float | None = None) ->
     if not agents.is_dir():
         return gone
     for state in agents.iterdir():
-        for kind in ("session", "transcripts"):
+        for kind in ORPHAN_KINDS:
             base = state / kind
             if not base.is_dir():
                 continue
@@ -696,9 +815,75 @@ def gc_orphans(root: pathlib.Path, runner: dict, *, now: float | None = None) ->
                     linked = os.readlink(link) == str(entry)
                 except OSError:
                     linked = False
-                if not linked and now - entry.stat().st_mtime > ORPHAN_GRACE_SECONDS:
+                if not linked and now - entry.stat().st_mtime > ADOPTED_GRACE_SECONDS:
                     shutil.rmtree(entry, ignore_errors=True)
                     gone.append(f"{state.name}/{kind}/{entry.name}")
+    return gone
+
+
+# ── a conversation's /tmp ────────────────────────────────────────────────────
+#
+# A turn's /tmp is its conversation's: not the box's (other agents' files are there), and not one
+# made for the attempt. What a turn leaves in /tmp (a clone it is working in, Claude Code's
+# scratchpad) is there for the conversation's next turn, as for a turn run as the runner.
+
+#: How long a conversation's temp folder may go untouched: as the runner's own sweep; longer when it
+#: holds a git repo (work there may exist nowhere else); shorter on a disk that is filling up.
+TMP_MAX_AGE_SECONDS = 72 * 3600
+TMP_REPO_MAX_AGE_SECONDS = 168 * 3600
+TMP_PRESSURE_AGE_SECONDS = 24 * 3600
+TMP_PRESSURE_PCT = 85
+TMP_GC_EVERY = 3600
+_TMP_GC = {"at": 0.0}
+
+
+def tmp_binds(root: pathlib.Path, runner: dict, slug: str, cwd: str, uid: int, gid: int, *,
+              mkdir) -> list[tuple[str, str]]:
+    """(source, dest) for the /tmp and /var/tmp of the conversation in `cwd`: in a folder of
+    root's, the turn user's own."""
+    base = agent_state(root, runner["id"], slug) / "tmp"
+    conversation = base / encode_project_dir(os.path.normpath(cwd))[:255]
+    _root_dirs(base, conversation)
+    out = []
+    for leaf, dest in (("tmp", "/tmp"), ("var-tmp", "/var/tmp")):
+        mkdir(conversation / leaf, uid, gid, 0o700)
+        out.append((str(conversation / leaf), dest))
+    return out
+
+
+def _newest_mtime(path: pathlib.Path, enough: float) -> tuple[float, bool]:
+    """(newest mtime under `path`, whether it holds a git repo). Stops at one past `enough`."""
+    newest, repo = os.lstat(path).st_mtime, False
+    for top, dirs, files in os.walk(path, onerror=lambda e: None):
+        if newest >= enough:
+            break
+        repo = repo or ".git" in dirs or ".git" in files
+        for name in dirs + files:
+            with contextlib.suppress(OSError):
+                newest = max(newest, os.lstat(os.path.join(top, name)).st_mtime)
+    return newest, repo
+
+
+def _disk_pct(path: pathlib.Path) -> float:
+    use = shutil.disk_usage(path)
+    return 100 * use.used / use.total
+
+
+def gc_tmp(root: pathlib.Path, runner: dict, *, now: float | None = None, disk_pct=_disk_pct) -> list[str]:
+    """Remove the temp folders of conversations idle past their age."""
+    now = now or time.time()
+    gone = []
+    agents = runner_root(root, runner["id"]) / "agents"
+    for state in sorted(agents.iterdir()) if agents.is_dir() else []:
+        base = state / "tmp"
+        for entry in sorted(base.iterdir()) if base.is_dir() else []:
+            plain, with_repo = TMP_MAX_AGE_SECONDS, TMP_REPO_MAX_AGE_SECONDS
+            if disk_pct(root) >= TMP_PRESSURE_PCT:
+                plain, with_repo = TMP_PRESSURE_AGE_SECONDS, TMP_MAX_AGE_SECONDS
+            newest, repo = _newest_mtime(entry, now - plain)
+            if now - newest > (with_repo if repo else plain):
+                shutil.rmtree(entry, ignore_errors=True)
+                gone.append(f"{state.name}/tmp/{entry.name}")
     return gone
 
 
@@ -771,8 +956,21 @@ def maintain(root: pathlib.Path, runners, *, run=subprocess.run, now: float | No
             except (KeyError, Refused) as exc:
                 if isinstance(exc, Refused):
                     _log(f"runner {runner['id']}: {agent_home.name}: {exc}")
+        agents = runner_root(root, runner["id"]) / "agents"
+        for state in (agents.iterdir() if agents.is_dir() and os.geteuid() == 0 else []):
+            try:   # one adopted before its folder was closed, on a box with no turn since
+                user = turn_user(runner["id"], state.name)
+                pwd.getpwnam(user)
+                close_state(state, user, runner["user"], run)
+            except (OSError, KeyError, Refused) as exc:
+                _log(f"runner {runner['id']}: {state.name}'s folder not closed: {exc}")
         with contextlib.suppress(OSError, KeyError):
             gc_orphans(root, runner, now=now)
+    if time.time() - _TMP_GC["at"] >= TMP_GC_EVERY:
+        _TMP_GC["at"] = time.time()
+        for runner in runners().values():
+            with contextlib.suppress(OSError):
+                gc_tmp(root, runner, now=now)
 
 
 # ── a turn's own files, outside its agent's folders ──────────────────────────
@@ -891,22 +1089,22 @@ def make_dir(path: pathlib.Path, uid: int, gid: int, mode: int) -> None:
 PLUGIN_DATA_REL = ".claude/plugins/data"
 
 
-def own_plugin_data(home: pathlib.Path, dests: list, uid: int, gid: int) -> None:
-    """The turn user's own ~/.claude/plugins/data, and each plugin's folder in it that a mount
-    (`dests`, relative to the home) sits under.
+def own_mount_parents(home: pathlib.Path, dests: list, uid: int, gid: int) -> None:
+    """Every folder above a mount (`dests`, relative to the home) is the turn user's own, and so is
+    its ~/.claude/plugins/data.
 
-    Claude Code makes data/<plugin>-<marketplace> before it runs ANY of that plugin's hooks, and a
-    hook it cannot start counts as allowed. Left to systemd, the folders above a mount are root's,
-    so that mkdir failed and every plugin hook, canopy's gating guard included, was silently off.
+    Left to systemd those folders are root's, and nothing can be made beside the mount. Claude Code
+    makes data/<plugin>-<marketplace> before it runs ANY of that plugin's hooks, and a hook it
+    cannot start counts as allowed: every plugin hook, canopy's gating guard included, was silently
+    off. uv (~/.local/share/uv), gog and canopy also keep files beside a mount.
 
     The home is the turn user's to write, so every step is opened without following a link, and
     anything there that isn't a folder is replaced (refusing would run the turn as the runner)."""
-    data = PLUGIN_DATA_REL.split("/")
-    wanted = {tuple(data)}
+    wanted = {tuple(PLUGIN_DATA_REL.split("/"))}
     for dest in dests:
         parts = pathlib.PurePath(dest).parts
-        if list(parts[:len(data)]) == data and len(parts) > len(data) + 1:
-            wanted.add(parts[:len(data) + 1])
+        if parts and parts[0] not in ("..", "/"):
+            wanted.update(parts[:n] for n in range(1, len(parts)))
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     for parts in sorted(wanted):
         fd = os.open(home, flags)
@@ -925,6 +1123,26 @@ def own_plugin_data(home: pathlib.Path, dests: list, uid: int, gid: int) -> None
             os.fchmod(fd, 0o755)
         finally:
             os.close(fd)
+
+
+ATTACHMENTS_REL = "work/attachments"
+
+
+def link_attachments(home: pathlib.Path, target: pathlib.Path) -> None:
+    """In the turn's home, ~/work/attachments is a link to the agent's adopted attachments: a turn
+    reads the files sent with it, and with an earlier turn, at the paths its prompts name. Called
+    once `work` is the turn user's folder (`own_mount_parents`)."""
+    parent, leaf = ATTACHMENTS_REL.split("/")
+    fd = os.open(home / parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        with contextlib.suppress(OSError):
+            if os.readlink(leaf, dir_fd=fd) == str(target):
+                return
+        with contextlib.suppress(FileNotFoundError):   # a folder a turn made there is kept, aside
+            os.rename(leaf, f"{leaf}.{time.time_ns()}", src_dir_fd=fd, dst_dir_fd=fd)
+        os.symlink(str(target), leaf, dir_fd=fd)
+    finally:
+        os.close(fd)
 
 
 def load_runners(path: str | None = None) -> dict:
@@ -1017,16 +1235,22 @@ class TurnBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             env, argv = self.overlay(env, req["argv"], runner_home, seen)
             if mirror:
                 env = git_safe_env(env)
-                rw = [(str(home), str(runner_home)), *rw]
+                rw = [(str(home), str(runner_home)), *rw,
+                      *tmp_binds(self.root, runner, slug, req["cwd"], uid, gid, mkdir=self.mkdir)]
             self.egress(uid, int(runner.get("uid") or 0), runner_locked(rid), run=self.run)
             binds = self.share(self.root, rid, runner, run=self.run)
-            try:
-                own_plugin_data(home, [os.path.relpath(d, runner_home) for _s, d in binds], uid, gid)
-            except OSError as exc:
-                raise Refused(f"Couldn't make the turn's plugin data folder ({exc.strerror}).") from None
             if mirror:
                 binds = [*binds, *snapshot_files(turn_file_paths(env, argv), runner, attempt, uid, gid,
                                                  run=self.run)]
+            try:
+                under = [os.path.relpath(d, runner_home) for _s, d in [*rw, *binds]
+                         if d != str(runner_home) and _under(d, runner_home)]
+                own_mount_parents(home, [*under, ATTACHMENTS_REL], uid, gid)
+                sent = agent_state(self.root, rid, slug) / "attachments"
+                if mirror and sent.is_dir():
+                    link_attachments(home, sent)
+            except OSError as exc:
+                raise Refused(f"Couldn't make the turn's folders ({exc.strerror}).") from None
             spec = {"argv": argv, "cwd": req["cwd"], "stdin": req["stdin"], "turn_user": True}
             self._write_owned(attempt / "spawn.json", json.dumps(spec).encode(), uid, gid, 0o640)
             # Only the turn user can read its environment; the relay removes it before it starts.
@@ -1288,7 +1512,7 @@ SELF_CHECK_SLUG = "turn-self-check"
 
 _PROBE = r'''
 import json, os, socket, subprocess, sys
-home, other, runner_home = sys.argv[1], sys.argv[2], sys.argv[3]
+home, other, runner_home, decoy, transcripts = sys.argv[1:6]
 out = {"user": __import__("pwd").getpwuid(os.getuid()).pw_name, "home": os.environ.get("HOME"), "cwd": os.getcwd()}
 def can(fn):
     try:
@@ -1312,6 +1536,15 @@ out["sees_kms"] = (can(lambda: os.listdir("/run/canopy-kms")) or os.path.exists(
                    or can(kms_connect))
 out["sees_device_key"] = os.path.exists(os.path.join(runner_home, ".canopy"))
 out["sees_other_agent"] = bool(other) and os.path.exists(os.path.join(runner_home, "agents", other))
+out["sees_other_state"] = can(lambda: os.listdir(decoy))
+def private(p):
+    with os.fdopen(os.open(p, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f: f.write("probe")
+out["writes_transcript"] = can(lambda: private(os.path.join(transcripts, "probe.jsonl")))
+out["writes_tmp"] = can(lambda: write("/tmp/kept"))
+out["writes_beside"] = can(lambda: os.makedirs(os.path.join(home, ".local", "share", "uv", "tools"), exist_ok=True))
+commit = subprocess.run(["git", "-c", "user.name=probe", "-c", "user.email=probe@localhost", "commit", "-q",
+                         "--allow-empty", "-m", "probe"], capture_output=True, text=True)
+out["commits"], out["commit_err"] = commit.returncode == 0, commit.stderr.strip()[:200]
 out["sees_other_homes"] = sorted(d for d in os.listdir("/home") if d != os.path.basename(runner_home))
 cache = os.path.join(home, ".claude", "plugins", "cache")
 out["plugins"] = os.path.isdir(cache) and bool(os.listdir(cache))
@@ -1361,6 +1594,41 @@ claude = None
 if __import__("shutil").which("claude"):
     claude = subprocess.run(["claude", "--version"], capture_output=True, text=True)
 out["claude"] = (claude.stdout.strip() if claude and claude.returncode == 0 else "")
+# Which plugins Claude Code really loads: its own first event, before it calls any model (the key
+# is not one). Expected: every installed plugin that is on and has a skill or a command.
+def expected_plugins():
+    enabled = json.load(open(os.path.join(home, ".claude", "settings.json"))).get("enabledPlugins") or {}
+    for name, entry in installed.items():
+        root = (entry[0] if isinstance(entry, list) else entry)["installPath"]
+        has = any(os.path.isdir(os.path.join(root, d)) and any(
+            f.endswith(".md") for _t, _d, files in os.walk(os.path.join(root, d)) for f in files)
+            for d in ("skills", "commands"))
+        if enabled.get(name) and has:
+            yield name.partition("@")[0]
+def loaded_plugins():
+    p = subprocess.Popen(["claude", "-p", "hi", "--output-format", "stream-json", "--verbose", "--max-turns", "1"],
+                         env={**os.environ, "ANTHROPIC_API_KEY": "not-a-key"}, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    timer = __import__("threading").Timer(45, p.kill); timer.start()
+    try:
+        for line in p.stdout:
+            try: event = json.loads(line)
+            except ValueError: continue
+            if event.get("type") == "system" and event.get("subtype") == "init":
+                names = [str(n) for k in ("skills", "slash_commands") for n in event.get(k) or []]
+                return {n.partition(":")[0] for n in names if ":" in n}
+    finally:
+        timer.cancel(); p.kill(); p.wait()
+    raise RuntimeError("Claude Code did not start")
+out["plugins_expected"], out["plugins_not_loaded"] = 0, []
+if out["claude"] and installed:
+    try:
+        want = sorted(set(expected_plugins()))
+        out["plugins_expected"] = len(want)
+        got_plugins = loaded_plugins()
+        out["plugins_not_loaded"] = [n for n in want if n not in got_plugins]
+    except Exception as exc:
+        out["plugins_not_loaded"] = [str(exc)[:200]]
 def connect(host, port):
     s = socket.create_connection((host, port), timeout=3); s.close()
 out["imds"] = can(lambda: connect("169.254.169.254", 80))
@@ -1430,7 +1698,8 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
     check(systemd_version() >= MIN_SYSTEMD, f"systemd {systemd_version()} >= {MIN_SYSTEMD}")
     if not all(ok for ok, _w in results):
         return 1
-    others = [p.name for p in (home / "agents").iterdir() if p.name != slug] if (home / "agents").is_dir() else []
+    others = sorted(p.name for p in (home / "agents").iterdir() if p.name != slug and (p / ".git").exists()) \
+        if (home / "agents").is_dir() else []
     broker = TurnBroker.__new__(TurnBroker)   # its ops, without a socket of its own
     broker.root, broker.run, broker.runners, broker.uid_of = root, subprocess.run, load_runners, peer_uid
     broker.ensure, broker.grant, broker.mkdir = ensure_user, grant_runner, make_dir
@@ -1438,17 +1707,26 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
     broker._lock = threading.Lock()
     turn = "00000000-0000-4000-8000-" + f"{int(time.time()) % 10**12:012d}"
     stdin_turn = "00000000-0000-4000-8001-" + turn[-12:]
+    decoy = agent_state(root, runner_id, f"{slug}-other")
+    transcripts = encode_project_dir(str(home / "work" / "sessions" / session))
     try:
-        as_runner(["mkdir", "-p", str(agent), str(home / "work" / "sessions" / session)])
+        as_runner(["mkdir", "-p", str(agent), str(home / "work" / "sessions")])
         as_runner(["git", "init", "-q", str(agent)])
         as_runner(["sh", "-c", f"echo hi > {agent}/hello"])
-        for kind, name in (("agent", ""), ("session", session),
-                           ("transcripts", encode_project_dir(str(home / "work" / "sessions" / session)))):
+        as_runner(["git", "-C", str(agent), "-c", "user.name=probe", "-c", "user.email=probe@localhost",
+                   "commit", "-q", "--allow-empty", "-m", "start"])
+        for kind, name in (("agent", ""), ("session", session), ("transcripts", transcripts)):
             try:
+                if kind == "session":
+                    # As every session after an agent's first: made once its clone was adopted.
+                    as_runner(["git", "-C", str(agent), "worktree", "add", "-q", "--detach",
+                               str(home / "work" / "sessions" / session)])
                 broker._op_adopt({"slug": slug, "kind": kind, "name": name}, b"", runner)
                 check(True, f"adopt {kind}")
             except Refused as exc:
                 check(False, f"adopt {kind}: {exc}")
+        _root_dirs(decoy)   # another agent's state, as `adopt` closes it
+        close_state(decoy, "", runner["user"])
         locked = runner_locked(runner_id)
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "PROBE_PROXY_PORT": str(egress_port(uid)) if locked else ""}
         cwd = str(home / "work" / "sessions" / session)
@@ -1456,7 +1734,8 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         try:
             reply = broker._op_spawn({"turn": turn, "slug": slug, "cwd": cwd, "stdin": False, "size": len(body),
                                       "argv": ["/usr/bin/python3", "-I", "-c", _PROBE, str(home),
-                                               others[0] if others else "", str(home)]}, body, runner)
+                                               others[0] if others else "", str(home), str(decoy),
+                                               str(home / ".claude" / "projects" / transcripts)]}, body, runner)
         except Refused as exc:
             check(False, f"spawn: {exc}")
             return 1
@@ -1485,6 +1764,11 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         check(not got["sees_device_key"], "cannot see the runner's ~/.canopy (device key)")
         tried = others[0] if others else "none to try"
         check(not got["sees_other_agent"], f"cannot see another agent's clone ({tried})")
+        check(not got["sees_other_state"], "cannot see another agent's adopted folders")
+        check(got["commits"], f"commits in a worktree made after its clone was adopted {got['commit_err']}".rstrip())
+        check(got["writes_beside"], "makes files beside what is mounted in its home (uv's tools)")
+        kept = agent_state(root, runner_id, slug) / "tmp" / transcripts / "tmp" / "kept"
+        check(got["writes_tmp"] and kept.is_file(), "its /tmp is kept for the conversation's next turn")
         check(not got["sees_other_homes"], f"cannot see other homes {got['sees_other_homes'] or ''}".rstrip())
         if (home / ".claude" / "plugins" / "cache").is_dir():
             check(got["plugins"] and not got["writes_plugins"], "sees the runner's plugins, read-only")
@@ -1496,6 +1780,10 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
             denied = got["plugin_data_denied"]
             check(not denied, "can make every plugin's data folder, so Claude Code runs their hooks "
                               f"{('denied: ' + ', '.join(denied[:5])) if denied else ''}".rstrip())
+            if got["claude"]:
+                absent = got["plugins_not_loaded"]
+                check(not absent, f"Claude Code loads every installed plugin's skills ({got['plugins_expected']}) "
+                                  f"{('not loaded: ' + ', '.join(absent[:8])) if absent else ''}".rstrip())
             if got["has_canopy"]:
                 check(got["guard"] == [2, 0], f"canopy's gating guard blocks a refused command {got['guard']}")
         if current_shared := (_shared_env().current_gen(SHARED_PREFIX) if _shared_env() else None):
@@ -1510,6 +1798,9 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
             print(f"INFO  runner {runner_id} is not egress-locked: direct internet {direct}")
         back = as_runner(["cat", f"{cwd}/probe.txt"])
         check(back.returncode == 0 and back.stdout == "probe", "the runner reads what the turn wrote")
+        said = as_runner(["cat", str(home / ".claude" / "projects" / transcripts / "probe.jsonl")])
+        check(got["writes_transcript"] and said.returncode == 0 and said.stdout == "probe",
+              f"the runner reads the conversation the turn wrote {(said.stderr or '').strip()[:120]}".rstrip())
         # What the daemon reads, read as the daemon: root reads anything, so only this catches a
         # relay file the runner is locked out of (a 0600 host.json had every real turn fall back).
         for name, key in (("host.json", "child_pid"), ("exit.json", "code")):
@@ -1528,6 +1819,8 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
             release(root, runner, slug)
         as_runner(["rm", "-rf", str(agent), str(home / "work" / "sessions" / session)])
         shutil.rmtree(agent_state(root, runner_id, slug), ignore_errors=True)
+        shutil.rmtree(decoy, ignore_errors=True)
+        as_runner(["rm", "-rf", str(home / ".claude" / "projects" / transcripts)])
     failed = [w for ok, w in results if not ok]
     print(f"\n{len(results) - len(failed)} passed, {len(failed)} failed")
     return 1 if failed else 0

@@ -69,9 +69,13 @@ unused; the runners' own copies were never removed.
    folder is missing: a turn once ran with only its own agent's plugin and no canopy hooks); can make every
    plugin's `~/.claude/plugins/data/<plugin>` (Claude Code makes it before a plugin's hooks and treats a hook
    it cannot start as allowed, so canopy's guards were once silently off); canopy's gating guard exits 2 on a
-   refused command; has the shared
+   refused command; Claude Code itself lists every installed plugin's skills (an agent's plugin whose
+   marketplace folder held only its manifest once loaded as one with no skills, and no error); it cannot
+   read another agent's adopted folders at their real path; it commits in a worktree made after the clone
+   was adopted; its `/tmp` is kept for the conversation's next turn; has the shared
    toolchain; cannot reach instance metadata; on a locked runner reaches only its
-   proxy; the runner reads what it wrote; the runner (not root) reads the relay's `host.json` and
+   proxy; the runner reads what it wrote, its conversation file included (Claude Code
+   makes it 0600, which masks the folder's ACL); the runner (not root) reads the relay's `host.json` and
    `exit.json`; and a line the runner writes to the turn's `in.sock` reaches the CLI's stdin (an ACP turn).
    Those last two are read AS THE RUNNER on purpose: root reads anything, and a 0600 `host.json` once had
    the self check pass while every real turn waited out its start and ran as the runner.
@@ -93,7 +97,10 @@ unused; the runners' own copies were never removed.
 3. Check what the person sees: the session's transcript on canopy-web, a follow-up message in the same
    session (resume), and the turn's result. Then a turn after a runner restart in the middle of it (adoption
    across a restart).
-4. Watch for refusals: `journalctl -u 'canopy-runner@*' | grep "not as its agent's own user"`. Each one names
+4. Watch for refusals: the runner's `turn_users` check on canopy-web goes amber with how many recent turns ran
+   as the runner instead, and why the last one did (every one is in
+   `journalctl -u 'canopy-runner@*' | grep "not as its agent's own user"`). A chat's turn, a scheduled or
+   dispatched one and one an email started must all run as the agent's user. Each refusal names
    why; a refusal is a turn that ran as before, not a failure, but a steady stream means the box or the agent
    needs something the mirror does not give it yet.
 5. A day of that agent's turns with no new failure before the next step.
@@ -117,3 +124,6 @@ safe to remove.
   still work, and the shared folder is read-only.
 - A turn user has no `~/.config/gogcli` (the box's shared gog client): an agent whose gog needs it there will
   show it in Stage 3.
+- It keeps agents from reading each other's folders and the runner's secrets; it is not a wall against an
+  agent set on breaking out. The runner still runs `git` (status, fetch, worktree) in clones the agent's turn
+  can write, and a repo's own config can name commands for git to run.
