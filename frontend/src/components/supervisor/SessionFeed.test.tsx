@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import type { ChatSession } from '@/api/chat'
 import { CLOSE_POLL_MS } from '@/components/chat/closeAction'
@@ -73,6 +73,16 @@ describe('SessionFeed', () => {
     expect(note.textContent).toContain('emdash unreachable over CDP')
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(closeSession).toHaveBeenCalledWith('a'))
+  })
+
+  it('offers Open in Slack on the card of a session in a Slack thread, and on no other', async () => {
+    const slack = { channel: 'C1', channel_name: 'support', is_dm: false, thread_ts: '1.2', shared: false,
+      url: 'https://app.slack.com/x', app_url: 'slack://channel?team=T1&id=C1' }
+    listSessions.mockResolvedValue([s('a', { slack }), s('b')])
+    renderFeed()
+    const card = await screen.findByTestId('feed-card-a')
+    expect(within(card).getByRole('button', { name: 'Open in Slack' })).toBeTruthy()
+    expect(within(screen.getByTestId('feed-card-b')).queryByRole('button', { name: 'Open in Slack' })).toBeNull()
   })
 
   it('tells the agent panel what is on the feed, and hands it those sessions to review', async () => {
