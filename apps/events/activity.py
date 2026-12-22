@@ -188,6 +188,17 @@ def turn_actor(turn):
         turn.enqueued_by if turn.enqueued_by_id else None)
 
 
+#: How a person's own session ended when it closed without saying so (a shut laptop lid): the ordinary sweep marks
+#: the turn `lost`, but no machine of canopy's lost any work, so its fact is not a failure.
+ENDED = "ended"
+
+
+def outcome_of(turn) -> str:
+    """The status a turn's fact carries: the turn's own, except a direct turn (`Turn.ORIGIN_LOCAL`) whose lease
+    lapsed, which is `ENDED`."""
+    return ENDED if turn.origin == turn.ORIGIN_LOCAL and turn.status == turn.LOST else turn.status
+
+
 def for_turn(kind: str, turn, *, at=None, dedupe: bool = False, **meta) -> Activity | None:
     """A turn fact: tenancy from `Turn.tenant_slug`, agent from `acting_agent`,
     person from `turn_actor`, surface from the origin, and — once a box has it —
@@ -204,7 +215,7 @@ def for_turn(kind: str, turn, *, at=None, dedupe: bool = False, **meta) -> Activ
     return emit(kind, workspace=turn.tenant_slug, actor=actor, actor_kind=kind_of_actor,
                 agent=agent, surface=_ORIGIN_SURFACE.get(turn.origin, turn.origin),
                 ref=f"{turn.pk}", at=at, dedupe=dedupe, project=repo_of(turn=turn),
-                meta={"status": turn.status, "origin": turn.origin, **runner_of(turn),
+                meta={"status": outcome_of(turn), "origin": turn.origin, **runner_of(turn),
                       **who_and_where(turn, actor if kind_of_actor == Activity.AGENT else None), **meta})
 
 
