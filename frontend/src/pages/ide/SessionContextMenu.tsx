@@ -99,40 +99,27 @@ export function claudeDesktopLink(
   return { href: `claude://resume?session=${key}` }
 }
 
-export function SessionContextMenu({
-  session,
-  x,
-  y,
-  runners,
-  me,
-  onAction,
-  onDismiss,
-}: {
-  session: ChatSession
+/** The floating box both menus sit in: kept on screen, dismissed by a click away, Escape or blur. */
+function MenuShell({ x, y, title, testId, onDismiss, children }: {
   x: number
   y: number
-  runners: readonly RunnerOut[]
-  /** The viewer's email: whether a handed-off session is theirs to hand back. */
-  me?: string | null
-  onAction: (a: IdeAction) => void
+  title: string
+  testId: string
   onDismiss: () => void
+  children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: x, top: y })
-  const [transferOpen, setTransferOpen] = useState(false)
-  // The fleet whose machines are listed under it ("pick a machine"), if any.
-  const [machinesOpen, setMachinesOpen] = useState<string | null>(null)
 
-  // Keep the menu on screen when opened near the bottom or right edge.
+  // Keep the menu on screen near the bottom or right edge, also when a submenu makes it taller.
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     const { width, height } = el.getBoundingClientRect()
-    setPos({
-      left: Math.max(4, Math.min(x, window.innerWidth - width - 4)),
-      top: Math.max(4, Math.min(y, window.innerHeight - height - 4)),
-    })
-  }, [x, y, transferOpen, machinesOpen])
+    const left = Math.max(4, Math.min(x, window.innerWidth - width - 4))
+    const top = Math.max(4, Math.min(y, window.innerHeight - height - 4))
+    setPos((p) => (p.left === left && p.top === top ? p : { left, top }))
+  }, [x, y, children])
 
   useEffect(() => {
     const away = (e: Event) => {
@@ -162,6 +149,83 @@ export function SessionContextMenu({
     }
   }, [onDismiss])
 
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      data-testid={testId}
+      style={{ left: pos.left, top: pos.top }}
+      className="fixed z-50 w-60 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div className="truncate px-2 pb-1 pt-0.5 text-[11px] text-muted-foreground" title={title}>
+        {title}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** The right-click menu of a team email's heading: the same archive and delete as a
+ *  row's, for every session listed under it. */
+export function BundleContextMenu({ title, sessions, x, y, onArchive, onClose, onDismiss }: {
+  title: string
+  sessions: readonly ChatSession[]
+  x: number
+  y: number
+  onArchive: (sessions: ChatSession[]) => void
+  onClose: (sessions: ChatSession[]) => void
+  onDismiss: () => void
+}) {
+  const active = sessions.filter((s) => s.status === 'active')
+  const closable = active.filter((s) => closeIntent(s).kind === 'ready')
+  const blocked = active.map((s) => closeIntent(s)).find((c) => c.kind === 'blocked')
+  const count = (n: number) => (n === 1 ? '1 session' : `${n} sessions`)
+  return (
+    <MenuShell x={x} y={y} title={title} testId="ide-bundle-menu" onDismiss={onDismiss}>
+      <Item
+        onClick={() => onArchive(active)}
+        disabled={active.length === 0}
+        title="Hide these rows in canopy without touching their runner. Unarchive brings each back."
+        testId="ide-bundle-archive"
+      >
+        Archive {count(active.length)}
+      </Item>
+      <Item
+        danger
+        onClick={() => onClose(closable)}
+        disabled={closable.length === 0}
+        title={blocked?.kind === 'blocked' ? blocked.why : 'Deletes every session listed under this heading'}
+        testId="ide-bundle-close"
+      >
+        Delete {count(closable.length || active.length)}…
+      </Item>
+    </MenuShell>
+  )
+}
+
+export function SessionContextMenu({
+  session,
+  x,
+  y,
+  runners,
+  me,
+  onAction,
+  onDismiss,
+}: {
+  session: ChatSession
+  x: number
+  y: number
+  runners: readonly RunnerOut[]
+  /** The viewer's email: whether a handed-off session is theirs to hand back. */
+  me?: string | null
+  onAction: (a: IdeAction) => void
+  onDismiss: () => void
+}) {
+  const [transferOpen, setTransferOpen] = useState(false)
+  // The fleet whose machines are listed under it ("pick a machine"), if any.
+  const [machinesOpen, setMachinesOpen] = useState<string | null>(null)
+
   const archived = session.status !== 'active'
   const desktop = claudeDesktopLink(session, runners)
   const busy = Boolean(session.running || session.waiting_on_you)
@@ -182,17 +246,7 @@ export function SessionContextMenu({
         : null
 
   return (
-    <div
-      ref={ref}
-      role="menu"
-      data-testid="ide-context-menu"
-      style={{ left: pos.left, top: pos.top }}
-      className="fixed z-50 w-60 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      <div className="truncate px-2 pb-1 pt-0.5 text-[11px] text-muted-foreground" title={session.title}>
-        {sessionTitle(session)}
-      </div>
+    <MenuShell x={x} y={y} title={sessionTitle(session)} testId="ide-context-menu" onDismiss={onDismiss}>
       <Item onClick={() => onAction({ kind: 'open-tab' })}>Open in new tab</Item>
       <Item onClick={() => onAction({ kind: 'copy-link' })}>Copy link</Item>
       <Item
@@ -350,6 +404,6 @@ export function SessionContextMenu({
       >
         Delete session…
       </Item>
-    </div>
+    </MenuShell>
   )
 }
