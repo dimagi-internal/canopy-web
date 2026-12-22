@@ -39,7 +39,8 @@ producer by grepping its constant. What the code does not make obvious:
   transition every path goes through. A turn written already cancelled at enqueue
   makes no transition, so only `backfill_activity` writes its `turn.finished`.
   `meta.status`: `failed` and `lost` count as failures; `cancelled` is a stop, never
-  one.
+  one. `ended` is a person's own session (`origin` local) that closed without saying so: its turn is swept
+  `lost`, but no machine of canopy's lost work (`activity.outcome_of`).
 - `turn.enqueued` and `chat.session.created` come from the rows themselves
   (`harness/signals.py`, post-save receivers), so every creation path counts.
 - `coaching.*` facts come from a coach's own scripts through `POST /api/coaching/facts/`

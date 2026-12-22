@@ -223,3 +223,21 @@ def test_local_is_not_a_postable_origin(world):
 def test_private_runner_rows_exist_only_for_their_owner(world):
     _register(_client(world["editor"]))
     assert PrivateRunner.objects.get().owner == world["editor"]
+
+
+@pytest.mark.parametrize(("origin", "said"), [(Turn.ORIGIN_LOCAL, "ended"), ("email", "lost")])
+def test_a_lapsed_direct_turn_is_lost_but_its_fact_is_not_a_failure(world, origin, said):
+    """A shut laptop lid is not canopy losing work; a runner that lets a lease lapse is."""
+    from datetime import timedelta
+
+    from apps.events import activity
+    from apps.events.models import Activity
+    from apps.harness.claim import sweep_expired_leases
+
+    turn = Turn.objects.create(agent=Agent.objects.get(slug="ace"), prompt="x", origin=origin,
+                               idempotency_key=f"lapse-{origin}", status=Turn.RUNNING,
+                               lease_expires_at=timezone.now() - timedelta(minutes=1))
+    sweep_expired_leases()
+    turn.refresh_from_db()
+    assert turn.status == Turn.LOST
+    assert Activity.objects.get(kind=activity.TURN_FINISHED, ref=str(turn.pk)).meta["status"] == said
