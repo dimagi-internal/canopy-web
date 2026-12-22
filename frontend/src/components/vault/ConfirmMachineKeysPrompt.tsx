@@ -2,6 +2,7 @@ import type { JSX } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
 import type { MachineKey } from '@/aws/sealedSession'
+import { scopedPath } from '@/lib/scopedLinks'
 import { fingerprint } from '@/vault/zk'
 
 const day = (iso: string) => new Date(iso).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' })
@@ -14,7 +15,7 @@ function Where({ k, agent }: { k: MachineKey; agent: string }): JSX.Element {
   return (
     <>
       {agent} runs on the fleet{' '}
-      <Link className="text-primary hover:underline" to={`/w/${workspace}/settings/topology/fleets/${id}`}>{name}</Link>.
+      <Link className="text-primary hover:underline" to={scopedPath(workspace, `/settings/topology/fleets/${id}`)}>{name}</Link>.
       Its machines share one key, so it does not matter which of them {agent} is on now.
       {by && at ? ` canopy-web's record: ${by} approved this key on ${day(at)}.` : ''}
     </>
