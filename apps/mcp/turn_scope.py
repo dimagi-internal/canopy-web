@@ -19,13 +19,14 @@ from __future__ import annotations
 import fnmatch
 
 from asgiref.sync import sync_to_async
-from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
 from apps.agents.sensitive_data import sensitive_tool
 from apps.harness.caller_tokens import PAGE_DRIVE_TOOLS, PAGE_TOOL_PREFIX, SITE_GATEWAY_TOOLS
 from apps.tokens import kinds
+
+from .refusals import Refusal
 
 
 def _turn_claims() -> dict | None:
@@ -172,8 +173,8 @@ class TurnScopeMiddleware(Middleware):
                 tool = await _tool(context, name)
             if not _allowed(name, claims, tool):
                 if tool is not None:
-                    raise ToolError(READ_ONLY_REFUSAL.format(name=name))
-                raise ToolError(f"{name} is not part of what this caller's session may use")
+                    raise Refusal(READ_ONLY_REFUSAL.format(name=name))
+                raise Refusal(f"{name} is not part of what this caller's session may use")
             # Every tool that takes a `turn_id` is pinned to THIS token's own
             # conversation. Without it the argument is the whole gate: a caller
             # could name someone else's turn and be told who THEY are
@@ -184,7 +185,7 @@ class TurnScopeMiddleware(Middleware):
             if name in TURN_PINNED:
                 asked = str((context.message.arguments or {}).get("turn_id") or "")
                 if asked not in set(claims.get("turn_ids") or []):
-                    raise ToolError("turn not found")
+                    raise Refusal("turn not found")
         return await call_next(context)
 
 

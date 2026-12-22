@@ -27,10 +27,12 @@ from __future__ import annotations
 
 from channels.db import database_sync_to_async
 from canopy_sdk.host import DPoPGate, HostNotConfigured, presented_dpop_jkt
-from fastmcp.exceptions import ResourceError, ToolError
+from fastmcp.exceptions import ResourceError
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import Middleware, MiddlewareContext
+
+from .refusals import Refusal
 
 AUTH_METHOD = "delegated"
 
@@ -132,7 +134,7 @@ class DelegatedScopeMiddleware(Middleware):
     async def on_call_tool(self, context: MiddlewareContext, call_next):
         claims = _delegated_claims()
         if claims is not None and not _allowed(context.message.name, claims):
-            raise ToolError(f"{context.message.name} is not within this grant")
+            raise Refusal(f"{context.message.name} is not within this grant")
         return await call_next(context)
 
     async def on_list_resources(self, context: MiddlewareContext, call_next):
@@ -159,5 +161,5 @@ class DelegatedScopeMiddleware(Middleware):
 
     async def on_get_prompt(self, context: MiddlewareContext, call_next):
         if _delegated_claims() is not None:
-            raise ToolError("prompts are not within this grant")
+            raise Refusal("prompts are not within this grant")
         return await call_next(context)

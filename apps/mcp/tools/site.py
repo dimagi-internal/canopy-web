@@ -32,6 +32,7 @@ from fastmcp.exceptions import ToolError
 
 from apps.mcp import page_tools
 from apps.mcp.audit import current_user_id, write_audit
+from apps.mcp.refusals import Refusal
 from apps.mcp.server import mcp
 from apps.mcp.turn_scope import caller_turn_ids
 
@@ -69,11 +70,11 @@ def _current_turn_id() -> str:
     claims = _turn_claims()
     if claims is not None:
         if not claims.get("turn_id"):
-            raise ToolError(NOT_ON_A_PAGE)
+            raise Refusal(NOT_ON_A_PAGE)
         return str(claims["turn_id"])
     turn_id = _chat_turn_id()
     if not turn_id:
-        raise ToolError(NOT_ON_A_PAGE)
+        raise Refusal(NOT_ON_A_PAGE)
     return turn_id
 
 
@@ -166,7 +167,7 @@ async def site_call(tool: str, arguments: dict | None = None, reason: str = "") 
         await write_audit(user_id=current_user_id(), tool="site_call",
                           args_summary=f"tool={host_gateway.host_tool_name(tool)}",
                           ok=False, error="page_action")
-        raise ToolError(
+        raise Refusal(
             f"{tool} is an action of the page the person is on, not one of the site's tools: "
             f"call canopy's own tool `{page_tool}` directly (load it with ToolSearch if it is "
             "not in your list). It runs in their open tab, as them.")
@@ -178,7 +179,7 @@ async def site_call(tool: str, arguments: dict | None = None, reason: str = "") 
     if not ctx.allows(tool):
         await write_audit(user_id=current_user_id(), tool="site_call",
                           args_summary=summary, ok=False, error="not_allowed")
-        raise ToolError(f"{tool} is not something you may use on {ctx.site} here")
+        raise Refusal(f"{tool} is not something you may use on {ctx.site} here")
     try:
         out = await host_gateway.call_tool(ctx, tool, arguments or {})
     except host_gateway.GatewayRefusal as exc:

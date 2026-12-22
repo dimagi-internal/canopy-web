@@ -41,11 +41,11 @@ from canopy_kb.tools import ORIGINAL_TOOL, _base_tools
 from django.db.models import Q
 from apps.common import thread_context as _thread_context
 from fastmcp import FastMCP
-from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.base import Provider
 from fastmcp.tools.base import Tool, ToolResult
 
 from .projects import _call, _current_user, off_the_shared_thread, readable_project
+from .refusals import Refusal
 
 log = logging.getLogger(__name__)
 
@@ -88,16 +88,16 @@ def _openable(user, query: str = "") -> list:
 
 def _resolve(user, ref: str):
     """The project `ref` names — `<ws>/<handle>`, or a handle only one openable
-    project has — if `user` may open it; else a ToolError saying what to do."""
+    project has — if `user` may open it; else a Refusal saying what to do."""
     ref = (ref or "").strip().strip("/").lower()
     projects = _openable(user)
     hit = [p for p in projects if (p.address if "/" in ref else p.handle) == ref]
     if len(hit) == 1:
         return hit[0]
     if len(hit) > 1:
-        raise ToolError(f"{ref!r} names {len(hit)} projects: "
-                        + ", ".join(p.address for p in hit) + " — give the workspace too")
-    raise ToolError(f"no project {ref!r} that you may open carries anything — call projects to list them")
+        raise Refusal(f"{ref!r} names {len(hit)} projects: "
+                      + ", ".join(p.address for p in hit) + " — give the workspace too")
+    raise Refusal(f"no project {ref!r} that you may open carries anything — call projects to list them")
 
 
 def _kb_readable(user, project) -> bool:
@@ -153,10 +153,10 @@ def kb_tool_specs() -> list[dict]:
 def _kb_call(ref: str, tool: str, arguments: dict):
     user = _current_user()
     if user is None:
-        raise ToolError("sign in to canopy to read a project")
+        raise Refusal("sign in to canopy to read a project")
     project = _resolve(user, ref)
     if not project.served.filter(kind="kb").exists() or not _kb_readable(user, project):
-        raise ToolError(f"{project.address} has no knowledge base you may read — open_project shows what it has")
+        raise Refusal(f"{project.address} has no knowledge base you may read — open_project shows what it has")
     return _call(project.workspace_id, project.handle, tool, arguments)
 
 
@@ -233,7 +233,7 @@ def _card(user, project) -> str:
 def _need_user():
     user = _current_user()
     if user is None:
-        raise ToolError("sign in to canopy to open projects")
+        raise Refusal("sign in to canopy to open projects")
     return user
 
 
@@ -270,7 +270,7 @@ def _skill(project_ref: str, skill: str) -> str:
             return f"# {name} ({project.address}, files revision {live.number})\n\n{text}{tail}"
         names = ", ".join(sorted(set(project.served.filter(kind="skill").values_list("name", flat=True))
                                  | set(stored))) or "none"
-        raise ToolError(f"{project.address} has no skill {skill!r} (its skills: {names})")
+        raise Refusal(f"{project.address} has no skill {skill!r} (its skills: {names})")
     if svc.instructions:
         return f"# {svc.name} ({project.address})\n\n{svc.instructions}"
     return (f"{svc.name} ({project.address}) has no instructions in canopy yet; they live at {svc.url}. "
@@ -286,7 +286,7 @@ def _file(project_ref: str, path: str) -> str:
     data = project_files.read(live, (path or "").strip().lstrip("/")) if live is not None else None
     if data is None:
         listing = ", ".join(sorted((live.tree or {}) if live is not None else {})) or "none"
-        raise ToolError(f"{project.address} has no file {path!r} (its files: {listing})")
+        raise Refusal(f"{project.address} has no file {path!r} (its files: {listing})")
     return data.decode("utf-8", errors="replace")
 
 

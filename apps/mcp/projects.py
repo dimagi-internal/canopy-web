@@ -44,6 +44,8 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.base import Provider
 from fastmcp.tools.base import Tool, ToolResult
 
+from .refusals import Refusal
+
 log = logging.getLogger(__name__)
 
 #: Where the dispatcher puts `(workspace, handle)` on the ASGI scope.
@@ -108,7 +110,7 @@ def _call(workspace: str, handle: str, name: str, arguments: dict):
 
     project = readable_project(_current_user(), workspace, handle)
     if project is None:
-        raise ToolError(f"no workspace project {workspace}/{handle} serving tools")
+        raise Refusal(f"no workspace project {workspace}/{handle} serving tools")
     kb = kb_store.open_kb(project)
     try:
         # `search` reranks its word and card matches when a reranker is set. Vectors
@@ -117,7 +119,9 @@ def _call(workspace: str, handle: str, name: str, arguments: dict):
         semantic = kb_vectors.semantic_for(project) if name == "search" else None
         link = kb_store.original_link(project) if name == "original" else None
         return run(kb, name, arguments, semantic, rerank, link)
-    except (KBError, KeyError, ValueError, TypeError) as exc:
+    except KBError as exc:
+        raise Refusal(f"{name}: {exc}") from exc
+    except (KeyError, ValueError, TypeError) as exc:
         raise ToolError(f"{name}: {exc}") from exc
     finally:
         kb.db.close()
