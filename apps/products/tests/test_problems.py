@@ -462,3 +462,26 @@ def test_canopy_reports_its_own_errors_the_same_way(world, settings, monkeypatch
         sdk.uninstall()
     row = ProductProblem.objects.get(product=canopy)
     assert (row.count, row.file, row.last_release) == (3, "apps/products/tests/test_problems.py", "abc123")
+
+
+def test_a_gap_in_reporting_marks_its_days_as_not_whole(world):
+    now = timezone.now()
+    report(world, now=now - dt.timedelta(days=2))
+    report(world, now=now)
+    days = ErrorFeed.objects.get().quiet_days
+    assert days == [(now - dt.timedelta(days=i)).date().isoformat() for i in (2, 1, 0)]
+    report(world, now=now + dt.timedelta(minutes=5))
+    assert ErrorFeed.objects.get().quiet_days == days
+
+
+def test_daily_counts_are_kept_for_months_and_the_page_is_given_thirty_days(world):
+    now = timezone.now()
+    report(world, problem())
+    row = ProductProblem.objects.get()
+    row.days = {(now - dt.timedelta(days=i)).date().isoformat(): 1 for i in (1, 40, 200, 400)}
+    row.save()
+    report(world, problem())
+    row.refresh_from_db()
+    assert [n for n in (40, 200, 400) if (now - dt.timedelta(days=n)).date().isoformat() in row.days] == [40, 200]
+    got = as_user(world["viewer"]).get("/api/products/shop/problems").json()["problems"][0]["days"]
+    assert sorted(got.values()) == [1, 1]
