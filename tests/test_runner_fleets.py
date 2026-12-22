@@ -559,6 +559,56 @@ def test_a_chat_on_a_gone_member_moves_to_a_live_one(world, aws):
     assert routing.blocking_turn(queued).pk == transfer.pk
 
 
+def _idle_chat(world, key="abc", **kw):
+    org = world["org"]
+    session = Session.objects.create(workspace=org["ws"], created_by=org["user"], agent=world["agent"], **kw)
+    RunnerBinding.objects.create(session=session, runner=world["one"], session_key=key, host="h")
+    Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                        idempotency_key=f"done-{key}", prompt="hello", enqueued_by=org["user"],
+                        turn_mode="manual", status=Turn.DONE, claimed_by=world["one"],
+                        claimed_at=timezone.now(), finished_at=timezone.now())
+    return session
+
+
+def _vanish(world, aws):
+    """AWS terminated the machine itself (a failed status check): no leave emptied it."""
+    del aws.instances[I1]
+    Runner.objects.filter(pk=world["one"].pk).update(
+        status=Runner.DISCONNECTED, last_heartbeat_at=timezone.now() - dt.timedelta(minutes=10))
+
+
+def test_an_idle_open_chat_on_a_machine_that_vanished_moves_to_a_live_one(world, aws):
+    aws.add(I2)
+    aws.desired = 2
+    two = _member(world["fleet"], I2)
+    RunnerAssignment.objects.create(agent=world["agent"], runner=two, rank=1)
+    chat, closed = _idle_chat(world), _idle_chat(world, "closed", status=Session.ARCHIVED)
+    _vanish(world, aws)
+    fleets.tick()
+    chat.runner_binding.refresh_from_db()
+    closed.runner_binding.refresh_from_db()
+    assert chat.runner_binding.runner_id == two.pk
+    assert closed.runner_binding.runner_id == world["one"].pk
+    handoff = chat.handoffs.get()
+    assert handoff.capture_status == "unreachable" and handoff.turn.pinned_runner_id == two.pk
+    fleets.tick()
+    assert chat.handoffs.count() == 1  # moved once
+
+
+def test_an_idle_chat_waits_for_a_machine_when_none_is_in_service_yet(world, aws):
+    chat = _idle_chat(world)
+    _vanish(world, aws)
+    fleets.tick()
+    chat.runner_binding.refresh_from_db()
+    assert chat.runner_binding.runner_id == world["one"].pk
+    aws.add(I2)
+    two = _member(world["fleet"], I2)
+    RunnerAssignment.objects.create(agent=world["agent"], runner=two, rank=1)
+    fleets.tick()
+    chat.runner_binding.refresh_from_db()
+    assert chat.runner_binding.runner_id == two.pk
+
+
 def test_fail_over_never_picks_a_leaving_member(world, aws):
     aws.add(I2)
     aws.add(I3)
