@@ -1,5 +1,5 @@
 import type { MachineOut, MachinePointOut, MachineRange, MachineTurnOut } from '@/api/machines'
-import type { ChartPoint } from '@/components/timeChart/TimeChart'
+import type { ChartPoint, ChartSeries } from '@/components/timeChart/TimeChart'
 
 /** The same floors the box itself uses before it stops taking turns (`cloud_runner.claim_gate`). */
 export const MEMORY_FLOOR_MB = 1024
@@ -52,14 +52,27 @@ export function recorded(m: MachineOut): string {
   return `${share}% of ${span}`
 }
 
-/** A machine's history as chart points; `other` is memory in use that no turn here holds. */
+/**
+ * The memory lines. Not a stack: what the runs hold counts their swapped-out part, which the
+ * machine's own "in use" does not, so the runs can hold more than is in use.
+ */
+export const MEMORY_LINES: ChartSeries[] = [
+  { key: 'mem_used_mb', label: 'in use', stroke: 'stroke-muted-foreground', fill: 'fill-muted-foreground' },
+  { key: 'turns_mb', label: 'held by runs, swap included', stroke: 'stroke-info' },
+  { key: 'swap_used_mb', label: 'swapped out', stroke: 'stroke-special' },
+]
+
+/** The top of a memory chart: the machine's memory, or more when the runs hold more. */
+export const memoryTop = (points: readonly MachinePointOut[]): number =>
+  Math.max(most(points.map((p) => p.mem_total_mb)), most(points.map((p) => p.turns_mb)), most(points.map((p) => p.swap_used_mb)))
+
+/** A machine's history as chart points. */
 export function chartPoints(points: readonly MachinePointOut[]): ChartPoint[] {
   return points.map((p) => ({
     t: Date.parse(p.at),
     v: {
       turns_mb: p.turns_mb,
-      other_mb: p.mem_used_mb == null ? null : Math.max(0, p.mem_used_mb - (p.turns_mb ?? 0)),
-      mem_used_mb: p.mem_used_mb, cpu_pct: p.cpu_pct, turns: p.turns,
+      mem_used_mb: p.mem_used_mb, swap_used_mb: p.swap_used_mb, cpu_pct: p.cpu_pct, turns: p.turns,
       cpu_wait: p.cpu_wait_pct, memory_wait: p.memory_wait_pct, io_wait: p.io_wait_pct,
       disk_used_mb: p.disk_total_mb == null || p.disk_free_mb == null ? null : p.disk_total_mb - p.disk_free_mb,
     },

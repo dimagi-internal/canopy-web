@@ -14,7 +14,7 @@ import { statusWord } from '@/lib/statusWords'
 import { HealthViews } from '../HealthViews'
 import { MachineRangeBar, useMachineRange } from './MachineRangeBar'
 import { TurnLanes } from './TurnLanes'
-import { chartPoints, DISK_FLOOR_MB, machineState, memoryUse, MEMORY_FLOOR_MB, most, peakOf, percent, recorded, size } from './machineWords'
+import { chartPoints, DISK_FLOOR_MB, machineState, memoryTop, memoryUse, MEMORY_FLOOR_MB, MEMORY_LINES, most, peakOf, percent, recorded, size } from './machineWords'
 
 /** One cloud machine over time, and under the same clock the turns that ran on it: choose
  *  one to see what it held and open its session. */
@@ -76,14 +76,11 @@ function Machine({ d, onZoom }: { d: MachineDetailOut; onZoom: (s: TimeSelection
         ? <p className="text-[13px] text-muted-foreground">Nothing was recorded on this machine in this range.</p>
         : (
           <div className="space-y-3">
-            <TimeChart {...frame} title="Memory" height={170} stacked max={total} format={size}
+            <TimeChart {...frame} title="Memory" height={170} max={memoryTop(m.points)} format={size}
                        summary={`least free ${size(m.lowest_available_mb)}`}
                        limit={{ value: total - MEMORY_FLOOR_MB, label: 'no new runs above this' }}
                        marks={m.points.filter((p) => p.oom_kills).map((p) => ({ t: Date.parse(p.at), label: `${p.oom_kills} killed` }))}
-                       series={[
-                         { key: 'other_mb', label: 'everything else', stroke: 'stroke-muted-foreground', fill: 'fill-muted-foreground' },
-                         { key: 'turns_mb', label: 'runs', stroke: 'stroke-info', fill: 'fill-info' },
-                       ]} />
+                       series={MEMORY_LINES} />
             <TimeChart {...frame} title="Processor" height={100} max={100} format={percent}
                        series={[{ key: 'cpu_pct', label: 'busy', stroke: 'stroke-info', fill: 'fill-info' }]} />
             <TimeChart {...frame} title="Waiting for" height={100} max={Math.max(10, Math.ceil(waits / 10) * 10)} format={percent}
