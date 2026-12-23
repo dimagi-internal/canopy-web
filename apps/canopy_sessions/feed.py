@@ -72,8 +72,12 @@ PRECEDENCE, first match wins (`move_of` is written in this order):
  11. working managed children it dispatched are still running ("N managed sessions
              running"): the agent ended its turn to wait for them, and they report
              back here — unless the agent handed back explicitly asking (`asks`)
- 12. yours   the agent spoke last
- 13. done    nothing has been said in it yet
+ 12. done    the agent's newest turn answered mail to its team's address, acting on its own
+             (ANSWERED_BY_EMAIL): what it had to say went out by email, and there is nothing
+             to do here. Not when it handed back asking (`asks`), and not in manual mode,
+             where the reply is a draft waiting for a yes. /ide still lists it
+ 13. yours   the agent spoke last
+ 14. done    nothing has been said in it yet
 
 That is yours(blocking) > working > yours > done, with two deliberate refinements: a
 box that cannot move (1) outranks even a blocking `yours`, and an explicit close (7)
@@ -142,6 +146,9 @@ STOPPED_PARTWAY = "stopped partway: send a message to continue"
 #: `why` of a session nobody has said anything in yet. /ide keeps such a session of
 #: yours in its tree whatever the filters (`NOTHING_SAID`, frontend/src/pages/ide/ideTree.ts).
 NOTHING_SAID = "nothing said yet"
+#: `why` of a session whose agent just answered mail to its team's address. /ide keeps it in
+#: its tree though Done is hidden there (`ANSWERED_BY_EMAIL`, frontend/src/pages/ide/ideTree.ts).
+ANSWERED_BY_EMAIL = "answered by email"
 #: `why` of the person's own unsent text blocking their message.
 PROMPT_HELD = "your message is held: send or clear the text in this session's prompt box"
 # What the agent said when it handed back (`Session.handback`).
@@ -199,6 +206,8 @@ class Facts:
     #: Its open managed children with a turn queued or in flight
     #: (`session_state.prime_children_working`, once per page).
     children_working: int = 0
+    #: The newest turn answered mail to its team's address in auto mode (`transcript_read.with_prompt_blocked`).
+    answered_team_mail: bool = False
 
 
 def _verdict(move: str, why: str = "", *, qualifier: str = "", blocking: bool = False,
@@ -283,10 +292,13 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
     # children report back here, so nothing is the person's yet — unless it asked.
     if f.children_working and qualifier_of(f) != ASKS:
         return _verdict(WORKING, children_why(f.children_working), running=True)
-    # 12.
+    # 12. One email to a team wakes every agent of it: each answers by email, not here.
+    if f.agent_spoke_last and f.answered_team_mail and qualifier_of(f) != ASKS:
+        return _verdict(DONE, ANSWERED_BY_EMAIL)
+    # 13.
     if f.agent_spoke_last:
         return _verdict(YOURS, qualifier=qualifier_of(f))
-    # 13.
+    # 14.
     return _verdict(DONE, NOTHING_SAID)
 
 
@@ -430,6 +442,7 @@ def facts_of(session, binding, *, waiting_on_you: bool, agent_spoke_last: bool, 
         runner_name=runner.name if runner is not None else "",
         investigation=getattr(session, "_investigation", None),
         children_working=int(getattr(session, "_children_working", 0) or 0),
+        answered_team_mail=bool(getattr(session, "_newest_turn_team_mail", False)),
     )
 
 

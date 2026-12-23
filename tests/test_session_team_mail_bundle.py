@@ -6,7 +6,8 @@ import pytest
 from django.contrib.auth.models import User
 
 from apps.agents.models import Agent
-from apps.canopy_sessions.models import Session
+from apps.canopy_sessions import feed
+from apps.canopy_sessions.models import Message, Session
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import pat_headers
@@ -80,3 +81,48 @@ def test_the_list_across_your_workspaces_carries_it_too(client, w):
     s = _mail(ws, a["ben"], "<one@x>")
     r = client.get("/api/me/sessions/?state=all", **pat_headers(owner))
     assert {row["id"]: row["bundle"] for row in r.json()}[str(s.pk)]["team"] == "Virtual board"
+
+
+def _verdict(client, owner, session):
+    from apps.push.services import _worth_a_push
+
+    r = client.get("/api/me/sessions/?state=all&reply=true", **pat_headers(owner))
+    row = {row["id"]: row for row in r.json()}[str(session.pk)]
+    return row["attention"]["why"], row["feed_status"], _worth_a_push(session, owner)
+
+
+def _said(session, text="Sent one reply-all."):
+    n = Message.objects.filter(session=session).count()
+    Message.objects.create(session=session, turn_index=n + 1, role=Message.ASSISTANT, plaintext=text)
+
+
+def test_an_answered_team_email_is_off_the_feed_and_the_phone_but_still_listed(client, w):
+    owner, ws, a = w
+    s = _mail(ws, a["ben"], "<one@x>")
+    _said(s)
+    assert _verdict(client, owner, s) == (feed.ANSWERED_BY_EMAIL, "", False)
+
+
+def test_a_reply_drafted_in_manual_mode_is_still_their_move(client, w):
+    owner, ws, a = w
+    s = _mail(ws, a["ben"], "<one@x>")
+    Turn.objects.filter(canopy_session=s).update(turn_mode="manual")
+    _said(s, "Here is my draft.")
+    assert _verdict(client, owner, s) == ("", feed.WAITING, True)
+
+
+def test_writing_in_the_session_makes_its_answer_their_move_again(client, w):
+    owner, ws, a = w
+    s = _mail(ws, a["ben"], "<one@x>")
+    _said(s)
+    Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, idempotency_key="chat", turn_mode="auto",
+                        status=Turn.DONE, initiator_kind="user", initiator_user=owner)
+    _said(s, "Here is more on that.")
+    assert _verdict(client, owner, s) == ("", feed.WAITING, True)
+
+
+def test_mail_to_one_agent_is_unchanged(client, w):
+    owner, ws, a = w
+    s = _mail(ws, a["ben"], "<one@x>", via="")
+    _said(s)
+    assert _verdict(client, owner, s) == ("", feed.WAITING, True)

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_FILTERS,
+  ANSWERED_BY_EMAIL,
   NOTHING_SAID,
   NO_RUNNER,
   buildTree,
@@ -101,6 +102,13 @@ describe('matches — states', () => {
     expect(matches(fresh, with_({ unseenOnly: true }))).toBe(true)
     expect(matches(seen, with_({ unseenOnly: true }))).toBe(false)
     expect(matches(seen, ALL)).toBe(true)
+  })
+
+  it('keeps an answered team email in the tree though Done is hidden, until it is closed', () => {
+    const answered = s({ turn_mode: 'auto', attention: { move: 'done', why: ANSWERED_BY_EMAIL } })
+    expect(matches(answered, DEFAULT_FILTERS)).toBe(true)
+    expect(matches({ ...answered, status: 'archived' }, DEFAULT_FILTERS)).toBe(false)
+    expect(matches(s({ turn_mode: 'auto', attention: { move: 'done', why: 'reported back' } }), DEFAULT_FILTERS)).toBe(false)
   })
 
   it('keeps a session you just started, nothing said yet, under its agent whatever the filters', () => {

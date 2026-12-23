@@ -139,6 +139,10 @@ export function isNewSession(s: IdeSession): boolean {
   return Boolean(s.started_by_you) && s.status !== 'archived' && s.attention?.why === NOTHING_SAID
 }
 
+/** The server's `why` for a session whose agent answered mail to its team by email
+ *  (`feed.ANSWERED_BY_EMAIL`, apps/canopy_sessions/feed.py — keep the two in step). */
+export const ANSWERED_BY_EMAIL = 'answered by email'
+
 /** New agent output since the viewer last opened it (`attention.unseen`). */
 export function isUnseen(s: IdeSession): boolean {
   return Boolean(s.attention?.unseen)
@@ -226,7 +230,10 @@ export function matches(s: IdeSession, f: IdeFilters, me?: string | null): boole
   if (!isNewSession(s)) {
     // Only an explicit `false` hides a state, so a filter saved before a state
     // existed still shows it.
-    if (f.states[sessionState(s)] === false) return false
+    // A team email's sessions are `done` as soon as they are answered, and this tree is
+    // where they are found (the supervisor feed leaves them out), so they stay until closed.
+    const teamMail = s.attention?.why === ANSWERED_BY_EMAIL
+    if (f.states[sessionState(s)] === false && !teamMail) return false
     if (!f.modes[sessionMode(s)]) return false
     if (f.unseenOnly && !isUnseen(s)) return false
   }
