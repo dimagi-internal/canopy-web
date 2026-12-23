@@ -27,7 +27,7 @@ from apps.api.route_gates import gate
 from apps.passkeys import stepup
 from apps.tokens import kinds as token_kinds
 
-from . import aws_grants, aws_sealed
+from . import aws_askers, aws_grants, aws_sealed
 from .gates import agent_for_work
 from .models import AwsSealedKey
 
@@ -237,7 +237,8 @@ class AwsSealedCredentialsOut(Schema):
 def agent_aws_sealed_credentials(request: HttpRequest, slug: str, payload: AwsSealedCredentialsIn):
     """What this agent's machine can open for `role`: its standing key (`kind: key`, with what to
     ask STS), or the session an approver sealed to it for its live sealed grant (`kind: session`).
-    404 `no_sealed_source` when neither exists (use `POST aws-credentials`); 409 `session_pending`
+    A grant answers only the conversation that asked for it. With neither: 403 `approval_required` for a role
+    delivered sealed only, else 404 `no_sealed_source` (use `POST aws-credentials`); 409 `session_pending`
     while a sealed grant waits for its approver's browser to hand the session over."""
     agent = agent_for_work(request, slug, allow_own_login=True,
                            forbidden=f"AWS credentials for {slug} need the editor role or above, "
@@ -251,7 +252,7 @@ def agent_aws_sealed_credentials(request: HttpRequest, slug: str, payload: AwsSe
         return AwsSealedCredentialsOut(
             kind="key", value_zk=standing.value_zk, binding=aws_sealed.key_binding(role, agent),
             name=aws_sealed.KEY_NAME, sts=aws_sealed.sts_request(agent, role, caller=caller, seconds=3600))
-    grant = aws_sealed.live_sealed_grant(agent, role)
+    grant = aws_sealed.live_sealed_grant(agent, role, aws_askers.of_request(request))
     if grant is not None:
         if not aws_sealed.session_ok(grant):
             raise ProblemError(409, "Waiting for the approver's browser",
@@ -262,6 +263,8 @@ def agent_aws_sealed_credentials(request: HttpRequest, slug: str, payload: AwsSe
         return AwsSealedCredentialsOut(kind="session", value_zk=grant.sealed_session,
                                        binding=aws_sealed.session_binding(grant), name=aws_sealed.SESSION_NAME,
                                        expires_at=grant.sealed_session_expires_at, grant=grant.pk)
+    if aws_grants.sealed_only(role) and agent.slug not in (aws_grants.standing(role) or []):
+        raise aws_grants.needs_approval(agent, role)
     raise ProblemError(404, "No sealed source", detail=f"{agent.slug} has no sealed key or sealed grant for {role}",
                        members={"error": "no_sealed_source"})
 

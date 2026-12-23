@@ -229,9 +229,6 @@ def store_session(grant: AgentAwsRoleRequest, value: str, expires_at: dt.datetim
     return grant
 
 
-def live_sealed_grant(agent, role: str, now=None) -> AgentAwsRoleRequest | None:
-    now = now or timezone.now()
-    return (AgentAwsRoleRequest.objects.filter(agent=agent, role=role, status=AgentAwsRoleRequest.APPROVED,
-                                               delivery=AgentAwsRoleRequest.SEALED, revoked_at__isnull=True,
-                                               expires_at__gt=now)
-            .order_by("-expires_at").first())
+def live_sealed_grant(agent, role: str, asker, now=None) -> AgentAwsRoleRequest | None:
+    """`asker`'s live sealed grant (`aws_grants.live_grant`)."""
+    return aws_grants.live_grant(agent, role, asker, delivery=AgentAwsRoleRequest.SEALED, now=now)

@@ -203,7 +203,9 @@ box holds the role key sealed to it and asks STS itself. **A turn user cannot op
 hidden from it, because it would derive for everything sealed to the runner), so the AWS broker does, on
 `{"op": "open_session"}`: only a value sealed as an approved grant's AWS session, and only once AWS
 (`GetCallerIdentity`) says it is a session of that role named for the caller's own agent
-(`aws_broker.answer_open_session`). Set up and migration: `docs/runbooks/aws-sealed-keys.md`.
+(`aws_broker.answer_open_session`). It opens only the sealed value it is handed and keeps nothing, and canopy-web
+hands that value only to the conversation the grant belongs to; the CLI never writes a grant's keys to its cache
+(only a standing role's). Set up and migration: `docs/runbooks/aws-sealed-keys.md`.
 
 ### The job broker (`canopy-job-broker`)
 

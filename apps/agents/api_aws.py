@@ -29,7 +29,9 @@ Fenced roles are requested when needed and approved by a person. A role named in
 `settings.CANOPY_AWS_ROLE_AGENTS` is fenced, and every role is. The agents listed beside a
 role get it with no approval (labs-read: the devops agents, Ada and Hal; the write roles: none);
 any other agent gets it only while it holds a LIVE GRANT (`AgentAwsRoleRequest`,
-`apps/agents/aws_grants.py`):
+`apps/agents/aws_grants.py`). A grant belongs to the ONE conversation that asked for it, not to the agent:
+another conversation of the same agent is refused and asks for its own. `apps/agents/aws_askers.py` says how the
+conversation is known, and what a caller with none gets:
 
 1. The agent (its own login or turn, or a member who may work it) asks:
    `POST /api/agents/{slug}/aws-role-requests {role, reason, minutes}` (15 to 480 minutes,
@@ -87,7 +89,7 @@ from apps.api.route_gates import gate
 from apps.events import services as events
 from apps.passkeys import stepup
 
-from . import aws_grants, aws_sealed
+from . import aws_askers, aws_grants, aws_sealed
 from .models import AgentAwsRoleRequest
 from .gates import agent_for_work
 
@@ -116,6 +118,9 @@ class AwsCredentialsOut(Schema):
     #: Not part of the credential_process contract (the CLI ignores extra keys);
     #: says which role these keys are, for a person reading `canopy aws credentials`.
     RoleArn: str
+    #: The grant these keys came under, null for a role the agent stands for. The CLI keeps only the latter on
+    #: disk: the cache is one agent's, and a grant is one conversation's.
+    grant: int | None = None
 
 
 def sts_client():
@@ -135,7 +140,7 @@ def agent_aws_credentials(request: HttpRequest, slug: str, payload: AwsCredentia
     `labs-readwrite` = admin minus guardrails, `labs-config` = app secrets; all fenced), with
     the agent stamped on the session (`SourceIdentity=canopy-agent-<slug>`). A fenced role goes to
     the agents listed for it, and to another agent only while it holds a live grant a person
-    approved (`POST /api/agents/{slug}/aws-role-requests`), for at most the grant's remaining time.
+    approved for THIS conversation (`POST /api/agents/{slug}/aws-role-requests`), for at most the grant's remaining time.
     404 for a role name canopy-web does not vend; 403 for a browser session, or `approval_required`
     (with `request_with`) for a fenced role and no live grant; 502 when AWS refused."""
     agent = agent_for_work(request, slug, allow_own_login=True,
@@ -162,18 +167,10 @@ def agent_aws_credentials(request: HttpRequest, slug: str, payload: AwsCredentia
     duration, grant = SESSION_SECONDS, None
     only = aws_grants.standing(payload.role)
     if only is not None and agent.slug not in only:
-        grant = aws_grants.live_grant(agent, payload.role)
+        grant = aws_grants.live_grant(agent, payload.role, aws_askers.of_request(request))
         left = int((grant.expires_at - timezone.now()).total_seconds()) if grant else 0
         if left < MIN_SESSION_SECONDS:
-            request_with = f"POST /api/agents/{agent.slug}/aws-role-requests"
-            raise ProblemError(
-                403, "This AWS role needs a person's approval",
-                detail=(f"{agent.slug} holds no live grant for {payload.role}"
-                        + (" (the grant ends in under 15 minutes)" if grant else "")
-                        + f". Ask with {request_with} {{role, reason, minutes}} (canopy aws request "
-                        f"--role {payload.role} --reason ...); an owner of {agent.workspace_id} approves it "
-                        "with a passkey."),
-                members={"error": "approval_required", "request_with": request_with})
+            raise aws_grants.needs_approval(agent, payload.role, ending=grant is not None)
         duration = min(SESSION_SECONDS, left)
     caller = "agent-login" if agent.is_own_login(request.user) else f"user-{request.user.pk}"
     stamp = aws_sealed.sts_request(agent, payload.role, caller=caller, seconds=duration,
@@ -209,4 +206,4 @@ def agent_aws_credentials(request: HttpRequest, slug: str, payload: AwsCredentia
         pass
     return AwsCredentialsOut(AccessKeyId=creds["AccessKeyId"], SecretAccessKey=creds["SecretAccessKey"],
                              SessionToken=creds["SessionToken"], Expiration=str(expiration),
-                             RoleArn=role_arn)
+                             RoleArn=role_arn, grant=grant.pk if grant else None)
