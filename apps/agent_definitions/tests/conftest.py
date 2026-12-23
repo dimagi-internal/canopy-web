@@ -8,7 +8,15 @@ from apps.agents.models import Agent, AgentAdmin
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.access_helpers import editors_run
+from tests.fixtures.stored_agent_git import world  # noqa: F401 — a fixture for the git tests
 from tests.fixtures.stored_agents import SLUG, _browser
+
+
+@pytest.fixture(autouse=True)
+def tests_before_publishing(monkeypatch):
+    """Off here: the factory gives every agent tests, and these files are about everything else a
+    publish does. `test_publish_checks.py` turns it back on."""
+    monkeypatch.setattr("apps.agent_definitions.checks.needed", lambda files: False)
 
 
 @pytest.fixture

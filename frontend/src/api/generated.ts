@@ -6325,8 +6325,8 @@ export interface paths {
         };
         /**
          * An agent's stored definition: live, draft, policy
-         * @description `source` says where the definition lives. For a stored agent, the live revision, the one
-         *     draft (if any) and the file policy every write is held to. `can_draft` / `can_publish` say
+         * @description `source` says where the definition lives. For a stored agent, the live revision, the open
+         *     drafts (`draft` is the newest) and the file policy every write is held to. `can_draft` / `can_publish` say
          *     what the caller may do here: `can_publish` is a person who administers the agent, or
          *     another agent that does, signed in as itself.
          */
@@ -6429,10 +6429,11 @@ export interface paths {
         readonly get?: never;
         readonly put?: never;
         /**
-         * Propose changes to a stored agent's definition (creates or replaces its one draft)
+         * Propose changes to a stored agent's definition (creates or replaces the draft on a branch)
          * @description `changes` are applied to the LIVE revision `base`: `content` (text) or `content_b64`
-         *     writes a file, `content: null` deletes one. The result replaces any earlier draft (whose
-         *     approval request, if any, is withdrawn). A `base` that is not live is 409 `stale_base`; a
+         *     writes a file, `content: null` deletes one. The result replaces an earlier draft on the same
+         *     `branch` (whose approval request, if any, is withdrawn); drafts on other branches stay. The
+         *     same draft can be made with `git push` to a branch of `git_url`. A `base` that is not live is 409 `stale_base`; a
          *     change the file policy refuses is 422 with `problems`. Nothing goes live: whoever may
          *     publish it does (`publish`). When an agent writes it (its own login, or any turn's token),
          *     canopy files an approval request (`approval_id`) to the agent's owner and admins, who
@@ -6458,13 +6459,21 @@ export interface paths {
         /**
          * Publish a stored agent's draft: it becomes what its runners run
          * @description Draft `number` goes live and the old live revision is superseded; the files canopy writes
-         *     itself are rewritten for it, and the agent's skill catalog is read again from it. 409 when
-         *     `number` is not the draft, or was drafted on a revision that is no longer live. Its owner
+         *     itself are rewritten for it, and the agent's skill catalog is read again from it. A draft
+         *     made on an earlier revision is brought onto the live one file by file, and takes the next
+         *     number when a later one is live: read `number` in the answer. 409 when `number` is not a
+         *     draft, or `conflict` (with `problems`) when the live revision changed the same files. Its owner
          *     or an admin publishes it, as themselves or through an agent they let act as them (an
          *     act-as-you permission, read + write, named in `acted_by`); so may ANOTHER agent that
          *     administers this one, signed in as itself (named in `published_by_agent`). 403 for the
          *     agent's own login, a caller token, or an agent that is not its admin. An approval the
          *     draft waited on is closed as superseded.
+         *
+         *     A definition with tests (`tests/test_*.py`, or a `check` job in `.canopy/jobs.yaml`) is tested
+         *     first, on a cloud runner with no credentials: the answer is then still a `draft` whose `check` is
+         *     `running`, it goes live by itself when they pass, and stays a draft with `check.note` when they
+         *     fail. When no runner can test it, 409 `no_checker` unless `tested` names the draft's
+         *     `root_sha256`: the publisher ran them. `skip_checks` publishes without them.
          */
         readonly post: operations["publish_agent_definition"];
         readonly delete?: never;
@@ -6505,7 +6514,7 @@ export interface paths {
         /**
          * Roll a stored agent back to an earlier revision
          * @description A NEW revision with revision `revision`'s files is created and published; history is
-         *     never rewritten. Any open draft is discarded. 409 for a revision that was never published.
+         *     never rewritten. Open drafts stay. 409 for a revision that was never published.
          *     Who may: the same as `publish`.
          */
         readonly post: operations["rollback_agent_definition"];
@@ -6531,6 +6540,28 @@ export interface paths {
          *     agent they can see. It holds no credential.
          */
         readonly get: operations["get_agent_definition_archive"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/agents/{slug}/definition/checks/{turn_id}/archive": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The draft a runner is testing, as a gzip'd tar
+         * @description `application/gzip`: the files of the draft whose tests turn `turn_id` runs, as they would
+         *     go live. Only for the runner executing that turn, with its own token; 404 for anyone else, and
+         *     once the draft was replaced, discarded or published.
+         */
+        readonly get: operations["get_definition_check_archive"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -37540,6 +37571,25 @@ export interface components {
             /** Turn Id */
             readonly turn_id?: string | null;
         };
+        /**
+         * DefinitionCheckOut
+         * @description The definition's own tests, run before it goes live. While `running` the revision
+         *     stays a draft, and it publishes itself when they pass.
+         */
+        readonly DefinitionCheckOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "running" | "passed" | "failed" | "skipped";
+            /** Turn Id */
+            readonly turn_id?: string | null;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
+        };
         /** DefinitionRevisionSummaryOut */
         readonly DefinitionRevisionSummaryOut: {
             /** Number */
@@ -37556,6 +37606,16 @@ export interface components {
              * @default
              */
             readonly commit: string;
+            /**
+             * Branch
+             * @default draft
+             */
+            readonly branch: string;
+            /**
+             * Pushed
+             * @default false
+             */
+            readonly pushed: boolean;
             /** Message */
             readonly message: string;
             /** Parent */
@@ -37578,6 +37638,7 @@ export interface components {
             readonly published_by_agent?: string | null;
             /** Approval Id */
             readonly approval_id?: number | null;
+            readonly check?: components["schemas"]["DefinitionCheckOut"] | null;
             readonly acted_by?: components["schemas"]["DefinitionActedByOut"] | null;
         };
         /** DefinitionConvertIn */
@@ -37661,6 +37722,8 @@ export interface components {
             readonly exported_to: string;
             readonly live?: components["schemas"]["DefinitionRevisionSummaryOut"] | null;
             readonly draft?: components["schemas"]["DefinitionRevisionSummaryOut"] | null;
+            /** Drafts */
+            readonly drafts?: readonly components["schemas"]["DefinitionRevisionSummaryOut"][];
             readonly policy: components["schemas"]["DefinitionPolicyOut"];
             /**
              * Can Draft
@@ -37707,6 +37770,16 @@ export interface components {
              * @default
              */
             readonly commit: string;
+            /**
+             * Branch
+             * @default draft
+             */
+            readonly branch: string;
+            /**
+             * Pushed
+             * @default false
+             */
+            readonly pushed: boolean;
             /** Message */
             readonly message: string;
             /** Parent */
@@ -37729,6 +37802,7 @@ export interface components {
             readonly published_by_agent?: string | null;
             /** Approval Id */
             readonly approval_id?: number | null;
+            readonly check?: components["schemas"]["DefinitionCheckOut"] | null;
             readonly acted_by?: components["schemas"]["DefinitionActedByOut"] | null;
             /** Tree */
             readonly tree: {
@@ -37785,6 +37859,11 @@ export interface components {
         readonly DefinitionDraftIn: {
             /** Base */
             readonly base: number;
+            /**
+             * Branch
+             * @default draft
+             */
+            readonly branch: string;
             /** Changes */
             readonly changes: readonly components["schemas"]["DefinitionChangeIn"][];
             /**
@@ -37792,6 +37871,19 @@ export interface components {
              * @default
              */
             readonly message: string;
+        };
+        /** DefinitionPublishIn */
+        readonly DefinitionPublishIn: {
+            /**
+             * Skip Checks
+             * @default false
+             */
+            readonly skip_checks: boolean;
+            /**
+             * Tested
+             * @default
+             */
+            readonly tested: string;
         };
         /** DefinitionRollbackIn */
         readonly DefinitionRollbackIn: {
@@ -81002,7 +81094,11 @@ export interface operations {
             };
             readonly cookie?: never;
         };
-        readonly requestBody?: never;
+        readonly requestBody?: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["DefinitionPublishIn"] | null;
+            };
+        };
         readonly responses: {
             /** @description OK */
             readonly 200: {
@@ -81117,6 +81213,27 @@ export interface operations {
             readonly header?: never;
             readonly path: {
                 readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    readonly get_definition_check_archive: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly turn_id: string;
             };
             readonly cookie?: never;
         };

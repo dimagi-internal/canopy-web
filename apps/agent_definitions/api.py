@@ -58,13 +58,15 @@ from apps.common import request_context
 from apps.events import audit
 from apps.harness import act_as, acting_person
 from apps.harness.models import Runner, Turn
+from apps.harness.routing import EXECUTING
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import services
+from . import checks, services
 from .schemas import (
     DefinitionActedByOut,
     DefinitionAuthorOut,
+    DefinitionCheckOut,
     DefinitionConvertIn,
     DefinitionDetachIn,
     DefinitionDiffOut,
@@ -73,6 +75,7 @@ from .schemas import (
     DefinitionMovedOut,
     DefinitionOut,
     DefinitionPolicyOut,
+    DefinitionPublishIn,
     DefinitionRevisionOut,
     DefinitionRevisionSummaryOut,
     DefinitionRollbackIn,
@@ -221,12 +224,22 @@ def _authoring_turn(request: HttpRequest, agent: Agent) -> Turn | None:
     return None
 
 
+def draft_author(request: HttpRequest, agent: Agent) -> dict:
+    """Who a draft made on this request is by, as `services.create_draft` and `push_branch`
+    take it. An agent's draft asks its admins for approval, unless that agent may publish it."""
+    by_agent = acting_person.refusal(request) is not None or agent.is_own_login(request.user)
+    return {"by": request.user, "by_agent": by_agent,
+            "turn": _authoring_turn(request, agent) if by_agent else None,
+            "asks_approval": by_agent and isinstance(acting_person.admin_agent(request, agent), str)}
+
+
 def _summary(rev: AgentDefinitionRevision | None) -> DefinitionRevisionSummaryOut | None:
     if rev is None:
         return None
     tree = rev.tree or {}
     return DefinitionRevisionSummaryOut(
         number=rev.number, status=rev.status, root_sha256=rev.root_sha256, commit=rev.commit or "",
+        branch=rev.branch, pushed=rev.pushed,
         message=rev.message,
         parent=rev.parent.number if rev.parent_id else None,
         author=DefinitionAuthorOut(email=getattr(rev.author_user, "email", "") or "", by_agent=rev.by_agent,
@@ -237,6 +250,8 @@ def _summary(rev: AgentDefinitionRevision | None) -> DefinitionRevisionSummaryOu
                       else getattr(rev.published_by, "email", None) if rev.published_by_id else None),
         published_by_agent=rev.published_by_agent.slug if rev.published_by_agent_id else None,
         approval_id=rev.approval_id if rev.status == AgentDefinitionRevision.DRAFT else None,
+        check=(DefinitionCheckOut(status=rev.publish_check["status"], turn_id=rev.publish_check.get("turn"),
+                                  note=rev.publish_check.get("note", "")) if rev.publish_check else None),
         acted_by=_revision_acted_by(rev))
 
 
@@ -422,17 +437,18 @@ def detach_agent_definition(request: HttpRequest, slug: str, payload: Definition
 @router.get("/{slug}/definition", response=DefinitionOut, summary="An agent's stored definition: live, draft, policy")
 @gate("member")
 def get_agent_definition(request: HttpRequest, slug: str) -> DefinitionOut:
-    """`source` says where the definition lives. For a stored agent, the live revision, the one
-    draft (if any) and the file policy every write is held to. `can_draft` / `can_publish` say
+    """`source` says where the definition lives. For a stored agent, the live revision, the open
+    drafts (`draft` is the newest) and the file policy every write is held to. `can_draft` / `can_publish` say
     what the caller may do here: `can_publish` is a person who administers the agent, or
     another agent that does, signed in as itself."""
     agent = agent_for_read(request, slug)
     publisher = (not isinstance(acting_person.person_act_as_or_admin_agent(request, agent), str)
                  and not agent.is_own_login(request.user))
+    drafts = [_summary(r) for r in services.drafts(agent).select_related(*_REVISION_RELATED)]
     return DefinitionOut(
         source=agent.source, git_url=store.git_url(agent) if store.has_repository(agent) else None,
         exported_to=agent.definition_exported_to,
-        live=_summary(agent.live_revision), draft=_summary(services.draft(agent)),
+        live=_summary(agent.live_revision), draft=drafts[0] if drafts else None, drafts=drafts,
         policy=DefinitionPolicyOut(**policy.policy()),
         can_draft=agent.is_stored and not agent.definition_exported_to and access.may_edit_agent(request.user, agent),
         can_publish=agent.is_stored and not agent.definition_exported_to and publisher and agent.is_admin(request.user))
@@ -502,13 +518,14 @@ def diff_agent_definition_revisions(request: HttpRequest, slug: str, number: int
 
 
 @router.post("/{slug}/definition/drafts", response={201: DefinitionRevisionSummaryOut, **refusals(409, 422)},
-             summary="Propose changes to a stored agent's definition (creates or replaces its one draft)")
+             summary="Propose changes to a stored agent's definition (creates or replaces the draft on a branch)")
 # agent_edit on the agent, which its own login holds; an agent's draft asks its admins to publish
 @gate("agent-edit", "agent-login", kind="request")
 def draft_agent_definition(request: HttpRequest, slug: str, payload: DefinitionDraftIn) -> Status:
     """`changes` are applied to the LIVE revision `base`: `content` (text) or `content_b64`
-    writes a file, `content: null` deletes one. The result replaces any earlier draft (whose
-    approval request, if any, is withdrawn). A `base` that is not live is 409 `stale_base`; a
+    writes a file, `content: null` deletes one. The result replaces an earlier draft on the same
+    `branch` (whose approval request, if any, is withdrawn); drafts on other branches stay. The
+    same draft can be made with `git push` to a branch of `git_url`. A `base` that is not live is 409 `stale_base`; a
     change the file policy refuses is 422 with `problems`. Nothing goes live: whoever may
     publish it does (`publish`). When an agent writes it (its own login, or any turn's token),
     canopy files an approval request (`approval_id`) to the agent's owner and admins, who
@@ -516,8 +533,6 @@ def draft_agent_definition(request: HttpRequest, slug: str, payload: DefinitionD
     another agent that administers this one, signed in as itself, asks for no approval."""
     agent = agent_for_edit(request, slug)
     _stored_or_409(agent)
-    by_agent = acting_person.refusal(request) is not None or agent.is_own_login(request.user)
-    admin_agent = acting_person.admin_agent(request, agent) if by_agent else None
     changes = []
     for c in payload.changes:
         if c.content is not None and c.content_b64 is not None:
@@ -527,9 +542,7 @@ def draft_agent_definition(request: HttpRequest, slug: str, payload: DefinitionD
         changes.append({"path": c.path, "content": data, "executable": c.executable})
     try:
         rev = services.create_draft(agent, base=payload.base, changes=changes, message=payload.message,
-                                    by=request.user, by_agent=by_agent,
-                                    turn=_authoring_turn(request, agent) if by_agent else None,
-                                    asks_approval=by_agent and isinstance(admin_agent, str))
+                                    branch=payload.branch, **draft_author(request, agent))
     except services.Refused as exc:
         raise _problem(exc) from None
     rev = _revision_or_404(agent, rev.number)
@@ -540,25 +553,41 @@ def draft_agent_definition(request: HttpRequest, slug: str, payload: DefinitionD
                                                                        **refusals(409, 422)},
              summary="Publish a stored agent's draft: it becomes what its runners run")
 @gate("agent-admin", setting=True)  # a person admin, an act-as agent, or another admin agent; never its own login
-def publish_agent_definition(request: HttpRequest, slug: str, number: int) -> DefinitionRevisionSummaryOut:
+def publish_agent_definition(request: HttpRequest, slug: str, number: int,
+                             payload: DefinitionPublishIn = None) -> DefinitionRevisionSummaryOut:
     """Draft `number` goes live and the old live revision is superseded; the files canopy writes
-    itself are rewritten for it, and the agent's skill catalog is read again from it. 409 when
-    `number` is not the draft, or was drafted on a revision that is no longer live. Its owner
+    itself are rewritten for it, and the agent's skill catalog is read again from it. A draft
+    made on an earlier revision is brought onto the live one file by file, and takes the next
+    number when a later one is live: read `number` in the answer. 409 when `number` is not a
+    draft, or `conflict` (with `problems`) when the live revision changed the same files. Its owner
     or an admin publishes it, as themselves or through an agent they let act as them (an
     act-as-you permission, read + write, named in `acted_by`); so may ANOTHER agent that
     administers this one, signed in as itself (named in `published_by_agent`). 403 for the
     agent's own login, a caller token, or an agent that is not its admin. An approval the
-    draft waited on is closed as superseded."""
+    draft waited on is closed as superseded.
+
+    A definition with tests (`tests/test_*.py`, or a `check` job in `.canopy/jobs.yaml`) is tested
+    first, on a cloud runner with no credentials: the answer is then still a `draft` whose `check` is
+    `running`, it goes live by itself when they pass, and stays a draft with `check.note` when they
+    fail. When no runner can test it, 409 `no_checker` unless `tested` names the draft's
+    `root_sha256`: the publisher ran them. `skip_checks` publishes without them."""
     agent = agent_for_admin(request, slug)
     _stored_or_409(agent)
     grant, acting = _require_publisher(request, agent, "Publishing a definition")
     before = agent.live_revision.number if agent.live_revision_id else None
     try:
-        rev = services.publish(agent, number, by=request.user, act_as=grant, admin_agent=acting)
+        rev = services.publish(agent, number, by=request.user, act_as=grant, admin_agent=acting,
+                               skip_checks=payload is not None and payload.skip_checks,
+                               tested=payload.tested if payload is not None else "")
     except services.Refused as exc:
         raise _problem(exc) from None
+    if rev.status == AgentDefinitionRevision.DRAFT:
+        audit.note_change(scope=f"agent:{agent.slug}/definition/draft", before={"draft": number},
+                          after={"draft": number, "check": rev.publish_check["status"]})
+        return _summary(_revision_or_404(agent, rev.number))
     audit.note_change(scope=f"agent:{agent.slug}/definition", before={"revision": before},
-                      after={"revision": rev.number, "root_sha256": rev.root_sha256})
+                      after={"revision": rev.number, "root_sha256": rev.root_sha256,
+                             **({"check": rev.publish_check["status"]} if rev.publish_check else {})})
     return _summary(_revision_or_404(agent, rev.number))
 
 
@@ -583,7 +612,7 @@ def discard_agent_definition(request: HttpRequest, slug: str, number: int) -> De
 @gate("agent-admin", setting=True)  # a person admin, an act-as agent, or another admin agent; never its own login
 def rollback_agent_definition(request: HttpRequest, slug: str, payload: DefinitionRollbackIn) -> Status:
     """A NEW revision with revision `revision`'s files is created and published; history is
-    never rewritten. Any open draft is discarded. 409 for a revision that was never published.
+    never rewritten. Open drafts stay. 409 for a revision that was never published.
     Who may: the same as `publish`."""
     agent = agent_for_admin(request, slug)
     _stored_or_409(agent)
@@ -643,5 +672,23 @@ def get_agent_definition_archive(request: HttpRequest, slug: str, revision: str 
     response["X-Canopy-Workspace"] = agent.workspace_id
     response["X-Canopy-Root-Sha256"] = rev.root_sha256
     response["X-Canopy-Published-At"] = _http_date(rev.published_at or rev.created_at)
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@router.get("/{slug}/definition/checks/{turn_id}/archive",
+            summary="The draft a runner is testing, as a gzip'd tar")
+@gate("runner-holds-agent")  # only the box executing that very check, while it does
+def get_definition_check_archive(request: HttpRequest, slug: str, turn_id: uuid.UUID) -> HttpResponse:
+    """`application/gzip`: the files of the draft whose tests turn `turn_id` runs, as they would
+    go live. Only for the runner executing that turn, with its own token; 404 for anyone else, and
+    once the draft was replaced, discarded or published."""
+    rtok = getattr(request, "runner_token", None)
+    turn = (Turn.objects.filter(pk=turn_id, agent__slug=slug, claimed_by_id=rtok.runner_id, status__in=EXECUTING)
+            .first() if rtok is not None else None)
+    rev = checks.revision_checked_by(turn) if turn is not None else None
+    if rev is None:
+        raise ProblemError(404, "this runner is not testing that draft", type_=TYPE_NOT_FOUND)
+    response = HttpResponse(checks.archive(rev), content_type="application/gzip")
     response["Cache-Control"] = "private, no-store"
     return response

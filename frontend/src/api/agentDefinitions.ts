@@ -1,5 +1,5 @@
 // A stored agent's definition (apps/agent_definitions; docs/architecture/stored-agents.md):
-// its revisions, the one draft, publish / discard / rollback, and creating one.
+// its revisions, its drafts, publish / discard / rollback, and creating one.
 import { apiV2 } from './client.v2'
 import { ApiError } from './problem'
 import type { components } from './generated'
@@ -53,9 +53,13 @@ export async function getRevisionFile(slug: string, number: number, path: string
   return res.data as unknown as string
 }
 
-export async function publishRevision(slug: string, number: number): Promise<DefinitionRevisionSummaryOut> {
+/** A definition with tests comes back still a draft, `check.status` "running": it publishes
+ * itself when they pass. `skipChecks` publishes without them. */
+export async function publishRevision(slug: string, number: number,
+  skipChecks = false): Promise<DefinitionRevisionSummaryOut> {
   const res = await apiV2.POST('/api/agents/{slug}/definition/revisions/{number}/publish', {
     params: { path: { slug, number } },
+    body: { skip_checks: skipChecks, tested: '' },
   })
   if (!res.response.ok || !res.data) fail(res, 'Could not publish the draft.')
   return res.data as unknown as DefinitionRevisionSummaryOut

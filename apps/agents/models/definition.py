@@ -39,8 +39,8 @@ class AgentGitObject(models.Model):
 
 
 class AgentGitRef(models.Model):
-    """One ref of a stored agent's repository: `refs/heads/main` (live),
-    `refs/heads/draft`, `refs/tags/r<N>` and `refs/heads/imported`."""
+    """One ref of a stored agent's repository: `refs/heads/main` (live), one
+    `refs/heads/<branch>` per open draft, `refs/tags/r<N>` and `refs/heads/imported`."""
 
     agent = models.ForeignKey("agents.Agent", on_delete=models.CASCADE, related_name="git_refs")
     name = models.CharField(max_length=200)
@@ -61,7 +61,7 @@ class AgentDefinitionRevision(models.Model):
     written, and kept so the API answers without reading every file. Rows are never
     deleted and a tree is never edited once published: a draft becomes `published` (and
     the old live one `superseded`) or `discarded`; a rollback is a NEW revision copying
-    an old tree. At most one draft per agent.
+    an old tree. An agent has any number of open drafts, one per branch.
     """
 
     DRAFT, PUBLISHED, SUPERSEDED, DISCARDED = "draft", "published", "superseded", "discarded"
@@ -73,7 +73,12 @@ class AgentDefinitionRevision(models.Model):
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     tree = models.JSONField(default=dict)
     root_sha256 = models.CharField(max_length=64)
-    #: The revision's commit (SHA-1 hex). A draft's is the commit on `refs/heads/draft`;
+    #: The branch a draft is on (`refs/heads/<branch>`); kept once it is published or discarded.
+    branch = models.CharField(max_length=100, default="draft", db_default="draft")
+    #: True for a draft that arrived by `git push`: `commit` is then the pusher's own, and
+    #: publishing keeps it, with its history, behind the live commit.
+    pushed = models.BooleanField(default=False, db_default=False)
+    #: The revision's commit (SHA-1 hex). A draft's is the commit on its branch;
     #: a published revision's is the commit `refs/tags/r<number>` names.
     commit = models.CharField(max_length=40, blank=True, default="")
     message = models.TextField(blank=True, default="")
@@ -92,6 +97,10 @@ class AgentDefinitionRevision(models.Model):
     published_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                      on_delete=models.SET_NULL, related_name="+")
     published_at = models.DateTimeField(null=True, blank=True)
+    #: The tests run before it goes live (`agent_definitions.checks`): their `status`
+    #: (running, passed, failed, skipped), the `content` and `commit` tested, the `turn` that
+    #: runs them, a `note`, and who asked to publish. Empty when none were asked for.
+    publish_check = models.JSONField(default=dict, blank=True, db_default={})
     #: The agent that did this revision's person's act (create, convert, publish, roll back)
     #: AS that person, under the act-as-you permission `act_as_grant` they approved with
     #: their passkey (`harness.acting_person.person_or_act_as`). `author_user` /
@@ -112,8 +121,8 @@ class AgentDefinitionRevision(models.Model):
         ordering = ["agent", "-number"]
         constraints = [
             models.UniqueConstraint(fields=["agent", "number"], name="uniq_agent_definition_revision"),
-            models.UniqueConstraint(fields=["agent"], condition=models.Q(status="draft"),
-                                    name="one_agent_definition_draft"),
+            models.UniqueConstraint(fields=["agent", "branch"], condition=models.Q(status="draft"),
+                                    name="one_agent_definition_draft_per_branch"),
         ]
 
     def __str__(self) -> str:  # pragma: no cover

@@ -106,10 +106,14 @@ so the chat "Run on" picker offers it ("directed only"): start a chat on it and 
 chat binds to it. `--test` refuses the live name and needs `--workspace`;
 `--workspace <slug>` (→ `RunnerWorkspace`) also works on any other `up.sh` run.
 
-**Tear down** (it bills hourly): `./down.sh [--name X]`. It deletes the stack, then
-retires the runner row — only a row that has STOPPED heartbeating, so a same-name
+**Tear down** (it bills hourly): `./down.sh [--name X]`. It finds the stack from the
+machine canopy-web says the runner is on (a renamed runner's name no longer gives its
+stack), deletes it with its key and observe-grant stacks, then retires every runner row
+on that machine — only a row that has STOPPED heartbeating, so a same-name
 replacement that is still alive is never touched — then checks no agent's list or
-rules still name it. Secrets stay (they are shared by every runner stack).
+rules still name it. Secrets stay (they are shared by every runner stack), and so do the
+box's KMS keys: it prints the command that schedules each. It does not back up the disk —
+the runner's `scratch` health check lists git work that exists nowhere else.
 
 **Which Claude credentials a new box gets: none, until its owner signs it in.** A
 box's tokens and API keys live only in a vault its own device key opens (see
@@ -843,6 +847,11 @@ frames, so a job can't print its own exit. When a job ends, however it ends, the
 is gone and the broker empties the jobs root. A non-zero exit, a timeout or a stop is never run
 again, and nor is a job a restart cut short: its runner going away stops it, and it finishes
 FAILED, "This machine restarted during the job."
+
+**A stored agent's draft is tested as a job** (`job_repo` `canopy:<id>`, `_is_definition_check`): the
+files come from canopy-web instead of GitHub, the command is the draft's own `check` job or pytest
+over `tests/` with `uv`, and no token is staged or copied. The box reports `definition_checks`
+exactly while it reports `jobs`.
 
 **One job at a time per box**, by a flock on `/run/canopy/job.lock`: canopy-web checks per runner
 and not atomically, and a box of several runners has several runner processes. A second job

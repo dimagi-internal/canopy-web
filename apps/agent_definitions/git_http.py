@@ -1,12 +1,12 @@
-"""A stored agent's repository over git's smart HTTP: clone and fetch only, never push.
+"""A stored agent's repository over git's smart HTTP: clone and fetch (a push is `git_push`).
 
     GET  /git/<workspace>/<slug>.git/info/refs?service=git-upload-pack
     POST /git/<workspace>/<slug>.git/git-upload-pack
 
 A bare Django view, not a Ninja route: its addresses are what `git` asks for, it speaks
 git's pkt-line protocol rather than JSON, and it must not become an MCP tool. It
-authenticates itself (so `LoginRequiredMiddleware` admits `/git/`, and CSRF does not
-apply — nothing here writes):
+authenticates itself (so `LoginRequiredMiddleware` admits `/git/`), and CSRF does not
+apply: a browser session is never a credential here:
 
 * the credential is a canopy token, sent as HTTP Basic (any username, the token as the
   password: what git's credential helpers send) or as `Authorization: Bearer <token>`
@@ -22,9 +22,7 @@ apply — nothing here writes):
   ask), and a `computer` runner none. Anything else is 404, as for a repository that
   does not exist;
 * a runner is served `main` and the `r<N>` tags; a person and the agent's login also
-  `draft` and `imported` (dulwich only sends what a served ref reaches);
-* `git-receive-pack` is answered with a refusal for everyone, before any credential is
-  read: canopy is the only writer, through `canopy agent definition edit`.
+  the drafts' branches and `imported` (dulwich only sends what a served ref reaches).
 
 The token is read here, used for one lookup, and never logged or echoed. The pack is
 streamed: dulwich's upload-pack runs on a worker thread over a repository read into
@@ -46,7 +44,7 @@ from collections.abc import AsyncIterator, Iterator
 from django.core.handlers.asgi import ASGIRequest
 from django.http import HttpRequest, HttpResponse, StreamingHttpResponse
 from django.views.decorators.csrf import csrf_exempt
-from dulwich.protocol import ReceivableProtocol, pkt_line
+from dulwich.protocol import ReceivableProtocol
 from dulwich.server import DictBackend, UploadPackHandler
 
 from apps.agents import definition_git as git
@@ -58,18 +56,17 @@ from apps.tokens import principal as P
 from apps.tokens.models import client_label
 from apps.workspaces import services as wsvc
 
+from . import git_push
+
 logger = logging.getLogger(__name__)
 
 UPLOAD_PACK = "git-upload-pack"
 RECEIVE_PACK = "git-receive-pack"
-PUSH_REFUSED = ("pushes are refused: canopy is the only writer of a stored agent's repository. "
-                "Propose a change with `canopy agent definition edit`; a person who administers "
-                "the agent publishes it")
 #: The largest upload-pack request (wants and haves) taken, once ungzipped.
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 
 
-def _unauthorized() -> HttpResponse:
+def unauthorized() -> HttpResponse:
     resp = HttpResponse("Authenticate with a canopy token: as the password of HTTP Basic (any "
                         "username), or as `Authorization: Bearer <token>`.\n", status=401,
                         content_type="text/plain; charset=utf-8")
@@ -77,11 +74,11 @@ def _unauthorized() -> HttpResponse:
     return resp
 
 
-def _not_found() -> HttpResponse:
+def not_found() -> HttpResponse:
     return HttpResponse("repository not found\n", status=404, content_type="text/plain; charset=utf-8")
 
 
-def _raw_token(request: HttpRequest) -> str:
+def raw_token(request: HttpRequest) -> str:
     header = request.META.get("HTTP_AUTHORIZATION", "")
     scheme, _, value = header.partition(" ")
     if scheme.lower() == "bearer":
@@ -106,7 +103,7 @@ class _Reader:
 
 
 def _reader(request: HttpRequest) -> _Reader | None:
-    raw = _raw_token(request)
+    raw = raw_token(request)
     if not raw:
         return None
     found = P.resolve_bearer(raw, accept=frozenset({P.PAT, P.RUNNER_KEY}), client=client_label(
@@ -136,19 +133,11 @@ def _served_refs(agent: Agent, reader: _Reader) -> dict[str, str]:
     return refs
 
 
-def _agent(ws: str, slug: str) -> Agent | None:
+def stored_agent(ws: str, slug: str) -> Agent | None:
     agent = Agent.objects.filter(slug=slug, workspace_id=ws).first()
     if agent is None or not store.has_repository(agent):
         return None
     return agent
-
-
-def _push_refused_advertisement() -> HttpResponse:
-    body = (pkt_line(f"# service={RECEIVE_PACK}\n".encode()) + pkt_line(None)
-            + pkt_line(f"ERR {PUSH_REFUSED}\n".encode()))
-    resp = HttpResponse(body, content_type=f"application/x-{RECEIVE_PACK}-advertisement")
-    resp["Cache-Control"] = "no-cache"
-    return resp
 
 
 def _body(request: HttpRequest) -> bytes | None:
@@ -216,10 +205,7 @@ def _stream(request: HttpRequest, repo, body: bytes, *, advertise: bool, content
 def serve(request: HttpRequest, ws: str, slug: str, rest: str) -> HttpResponse:
     service = request.GET.get("service", "")
     if rest == RECEIVE_PACK or (rest == "info/refs" and service == RECEIVE_PACK):
-        # No credential is read and no repository looked up: a push is refused to everyone.
-        if request.method == "GET":
-            return _push_refused_advertisement()
-        return HttpResponse(PUSH_REFUSED + "\n", status=403, content_type="text/plain; charset=utf-8")
+        return git_push.serve(request, ws, slug, advertise=rest == "info/refs")
     if rest == "info/refs":
         if request.method not in ("GET", "HEAD"):
             return HttpResponse(status=405)
@@ -234,14 +220,14 @@ def serve(request: HttpRequest, ws: str, slug: str, rest: str) -> HttpResponse:
             return HttpResponse("expected application/x-git-upload-pack-request\n", status=415,
                                 content_type="text/plain; charset=utf-8")
     else:
-        return _not_found()
+        return not_found()
 
     reader = _reader(request)
     if reader is None:
-        return _unauthorized()
-    agent = _agent(ws, slug)
+        return unauthorized()
+    agent = stored_agent(ws, slug)
     if agent is None or not _may_read(reader, agent):
-        return _not_found()
+        return not_found()
     objects = store.object_store(agent)
     refs = _served_refs(agent, reader)
     if rest == "info/refs":

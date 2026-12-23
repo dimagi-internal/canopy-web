@@ -15,6 +15,7 @@ import {
   type DefinitionRevisionOut,
   type DefinitionRevisionSummaryOut,
 } from '@/api/agentDefinitions'
+import { ApiError } from '@/api/problem'
 import { Td, Th, Tr } from '@/components/DataTable'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -22,7 +23,7 @@ import { PageHeader } from '@/components/PageHeader'
 
 /**
  * A STORED agent's definition (docs/architecture/stored-agents.md): the files of its
- * live revision and of its one draft, the draft's changes against live, and every
+ * live revision and of its drafts (one per branch), what the chosen draft changes, and every
  * revision. Publish and Rollback show only to whoever the server lets publish
  * (`can_publish`: the agent's owner and admins, or another agent that administers it);
  * Discard to anyone who may draft. A revision another agent published as an admin names it.
@@ -35,6 +36,8 @@ export function AgentDefinitionSection(): JSX.Element {
   const [revisions, setRevisions] = useState<DefinitionRevisionSummaryOut[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState('')
+  // The publish that was refused because no runner can run the draft's tests.
+  const [untestable, setUntestable] = useState('')
 
   const load = useCallback(async () => {
     try {
@@ -62,10 +65,12 @@ export function AgentDefinitionSection(): JSX.Element {
 
   const act = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(label)
+    setUntestable('')
     try {
       await fn()
       await load()
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'no_checker') setUntestable(label)
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy('')
@@ -83,7 +88,8 @@ export function AgentDefinitionSection(): JSX.Element {
     )
   }
 
-  const draft = def?.draft ?? null
+  const drafts = def?.drafts ?? []
+  const shown = drafts.find((d) => d.number === selected) ?? drafts[0]
   return (
     <div className="max-w-6xl px-6 py-8">
       <PageHeader title="Definition" />
@@ -106,12 +112,23 @@ export function AgentDefinitionSection(): JSX.Element {
                 {def.live ? <RevisionLine rev={def.live} /> : 'none'}
               </Td>
             </Tr>
-            <Tr rule="bottom">
-              <Th>Draft</Th>
-              <Td>
-                {draft ? (
-                  <div className="flex flex-wrap items-center gap-2">
+            {drafts.length === 0 && (
+              <Tr rule="bottom">
+                <Th>Draft</Th>
+                <Td>
+                  <span className="text-muted-foreground">
+                    No draft. Propose one with <code>canopy agent definition edit</code>, or push a branch.
+                  </span>
+                </Td>
+              </Tr>
+            )}
+            {drafts.map((draft) => (
+              <Tr key={draft.number} rule="bottom">
+                <Th>Draft</Th>
+                <Td>
+                  <div className="flex flex-wrap items-center gap-2" data-testid={`definition-draft-${draft.branch}`}>
                     <RevisionLine rev={draft} />
+                    <code className="text-[11px]">{draft.branch}</code>
                     {draft.approval_id && (
                       <Link className="text-primary hover:underline"
                         to={scopedPath(agent.workspace ?? '', `/approvals/${draft.approval_id}`)}>
@@ -120,29 +137,36 @@ export function AgentDefinitionSection(): JSX.Element {
                     )}
                     {def.can_publish && (
                       <Button size="sm" disabled={Boolean(busy)}
-                        onClick={() => void act('publish', () => publishRevision(agent.slug, draft.number))}>
-                        {busy === 'publish' ? 'Publishing…' : 'Publish'}
+                        onClick={() => void act(`publish-${draft.number}`, () => publishRevision(agent.slug, draft.number))}>
+                        {busy === `publish-${draft.number}` ? 'Publishing…' : 'Publish'}
+                      </Button>
+                    )}
+                    {def.can_publish && (draft.check || untestable === `publish-${draft.number}`) && (
+                      <Button size="sm" variant="outline" disabled={Boolean(busy)}
+                        onClick={() => {
+                          if (window.confirm(`Publish draft ${draft.number} without running its tests?`)) {
+                            void act(`publish-${draft.number}`, () => publishRevision(agent.slug, draft.number, true))
+                          }
+                        }}>
+                        Publish without tests
                       </Button>
                     )}
                     {def.can_draft && (
                       <Button size="sm" variant="outline" disabled={Boolean(busy)}
-                        onClick={() => void act('discard', () => discardRevision(agent.slug, draft.number))}>
-                        {busy === 'discard' ? 'Discarding…' : 'Discard'}
+                        onClick={() => void act(`discard-${draft.number}`, () => discardRevision(agent.slug, draft.number))}>
+                        {busy === `discard-${draft.number}` ? 'Discarding…' : 'Discard'}
                       </Button>
                     )}
                   </div>
-                ) : (
-                  <span className="text-muted-foreground">
-                    No draft. Propose one with <code>canopy agent definition edit</code>.
-                  </span>
-                )}
-              </Td>
-            </Tr>
+                  {draft.check && <CheckLine check={draft.check} />}
+                </Td>
+              </Tr>
+            ))}
           </tbody>
         </table>
       )}
 
-      {draft && <DraftDiff slug={agent.slug} draft={draft.number} />}
+      {shown && <DraftDiff slug={agent.slug} draft={shown.number} branch={shown.branch} />}
 
       {selected > 0 && (
         <FileBrowser
@@ -222,7 +246,23 @@ function RevisionLine({ rev }: { rev: DefinitionRevisionSummaryOut }): JSX.Eleme
   )
 }
 
-function DraftDiff({ slug, draft }: { slug: string; draft: number }): JSX.Element {
+const CHECK_SAYS = {
+  running: 'Its tests are running. It goes live when they pass.',
+  passed: 'Its tests passed.',
+  failed: 'Its tests did not pass, so it is not live.',
+  skipped: '',
+}
+
+function CheckLine({ check }: { check: NonNullable<DefinitionRevisionSummaryOut['check']> }): JSX.Element {
+  return (
+    <div className="mt-1 text-[12px] text-muted-foreground" data-testid="definition-check">
+      {CHECK_SAYS[check.status]}
+      {check.note && <pre className="mt-1 whitespace-pre-wrap">{check.note}</pre>}
+    </div>
+  )
+}
+
+function DraftDiff({ slug, draft, branch }: { slug: string; draft: number; branch: string }): JSX.Element {
   const [diff, setDiff] = useState<DefinitionDiffOut | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -235,7 +275,7 @@ function DraftDiff({ slug, draft }: { slug: string; draft: number }): JSX.Elemen
   }, [slug, draft])
   return (
     <section className="mb-6" data-testid="definition-draft-diff">
-      <h3 className="mb-2 text-sm font-semibold text-foreground">Draft changes against live</h3>
+      <h3 className="mb-2 text-sm font-semibold text-foreground">What draft {draft} ({branch}) changes</h3>
       {error && <p className="text-[13px] text-destructive">{error}</p>}
       {diff?.files.map((f) => (
         <details key={f.path} className="mb-2 rounded border border-border" open={diff.files.length <= 3}>

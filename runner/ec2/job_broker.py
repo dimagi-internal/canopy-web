@@ -74,7 +74,8 @@ BOX_ENV_FILE = "/etc/canopy-runner/box.env"
 UNIT_PATH = pathlib.Path("/etc/systemd/system/canopy-job-broker.service")
 JOBS_ROOT = "/var/lib/canopy-jobs"
 JOB_USER = "canopy-job"
-JOB_PATH = "/usr/local/bin:/usr/bin:/bin"
+#: The box's shared tools last (root-owned, read-only: `uv` above all, which a definition's tests run with).
+JOB_PATH = "/usr/local/bin:/usr/bin:/bin:/opt/canopy-shared/current/bin"
 #: What the job's environment holds, in this order, and nothing else.
 SIX = ("PATH", "HOME", "LANG", "CANOPY_AGENT_SLUG", "CANOPY_TURN_ID", "CANOPY_JOB_TOKENS")
 #: `--expand-environment` arrived in 254; the box's Ubuntu 24.04 has 255.

@@ -104,8 +104,18 @@ class DefinitionChangeIn(_FileContentIn):
 class DefinitionDraftIn(StrictModel):
     #: The live revision these changes are made on.
     base: int = Field(ge=1)
+    #: The branch the draft is on. A draft already there is replaced; other branches' stay.
+    branch: str = Field(default="draft", min_length=1, max_length=100)
     changes: list[DefinitionChangeIn] = Field(min_length=1, max_length=agent_definition.MAX_FILES)
     message: str = Field(default="", max_length=4000)
+
+
+class DefinitionPublishIn(StrictModel):
+    #: Publish without running the definition's own tests. Recorded on the revision.
+    skip_checks: bool = False
+    #: The draft's `root_sha256`, from a publisher who ran its tests on it and saw them pass.
+    #: Believed (and recorded as their word) only when no runner can run them.
+    tested: str = Field(default="", max_length=64)
 
 
 class DefinitionRollbackIn(StrictModel):
@@ -132,12 +142,27 @@ class DefinitionActedByOut(StrictModel):
     act_as_grant: str = ""
 
 
+class DefinitionCheckOut(StrictModel):
+    """The definition's own tests, run before it goes live. While `running` the revision
+    stays a draft, and it publishes itself when they pass."""
+
+    status: Literal["running", "passed", "failed", "skipped"]
+    #: The turn that runs them (its output is the turn's).
+    turn_id: str | None = None
+    #: Why it failed (the last lines printed), or why it is not live although it passed.
+    note: str = ""
+
+
 class DefinitionRevisionSummaryOut(StrictModel):
     number: int
     status: Literal["draft", "published", "superseded", "discarded"]
     root_sha256: str
     #: The revision's commit in the agent's repository (`DefinitionOut.git_url`).
     commit: str = ""
+    #: The branch a draft is on (or was, once published or discarded).
+    branch: str = "draft"
+    #: True when it arrived by `git push`.
+    pushed: bool = False
     message: str
     parent: int | None = None
     author: DefinitionAuthorOut
@@ -152,6 +177,8 @@ class DefinitionRevisionSummaryOut(StrictModel):
     published_by_agent: str | None = None
     #: The approval request an agent's own draft filed, while it waits.
     approval_id: int | None = None
+    #: Its tests, once someone asked to publish it; null when it has none or none were run.
+    check: DefinitionCheckOut | None = None
     #: When an agent created or published this revision AS its person (`published_by`, or
     #: the author of a revision created live), the agent and its permission; else null.
     acted_by: DefinitionActedByOut | None = None
@@ -175,7 +202,10 @@ class DefinitionOut(StrictModel):
     #: `owner/name` the definition moved to, once exported; nothing here can change then.
     exported_to: str = ""
     live: DefinitionRevisionSummaryOut | None = None
+    #: The newest open draft.
     draft: DefinitionRevisionSummaryOut | None = None
+    #: Every open draft, newest first: one per branch.
+    drafts: list[DefinitionRevisionSummaryOut] = Field(default_factory=list)
     policy: DefinitionPolicyOut
     #: May the caller draft, publish (and roll back), or discard here.
     can_draft: bool = False
