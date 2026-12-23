@@ -24,6 +24,7 @@ from . import (
     conversation_keys,
     private_attachments,
     services,
+    staleness,
     transcript_ingest,
     transcript_read,
 )
@@ -477,9 +478,8 @@ def queued_messages(session: Session) -> list[dict]:
 
 ENDED_SENDS_LIMIT = 50
 #: How long a DONE send's own transcript row may take to land before the send is
-#: listed as never delivered: the runner ships the row with the turn's transcript,
-#: which can trail the turn's end by a report or two.
-DONE_LANDING_GRACE = _dt.timedelta(minutes=2)
+#: listed as never delivered.
+DONE_LANDING_GRACE = staleness.DONE_LANDING_GRACE
 #: The final states a send can end in without its words reaching the transcript.
 UNLANDED_STATES = (Turn.CANCELLED, Turn.FAILED, Turn.LOST, Turn.MISSED, Turn.DONE)
 

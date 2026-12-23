@@ -67,8 +67,11 @@ PRECEDENCE, first match wins (`move_of` is written in this order):
      yours   a person asked for it (STOPPED_PARTWAY). Its cause is still investigated;
              that repairs canopy, and does not finish their work
      working nobody did: delayed `failed`
- 10. working the person spoke last and nothing picked it up, delayed `unpicked` —
-             or "waiting for <runner>" when its box is paused/offline (`_held_or`)
+ 10. the person spoke last:
+     working its newest turn just ended, or was open when the words were read: the reply
+             may still be landing (LANDING_WHY, `_reply_may_be_landing`)
+     working nothing picked it up, delayed `unpicked` — or "waiting for <runner>" when its
+             box is paused/offline (`_held_or`)
  11. working managed children it dispatched are still running ("N managed sessions
              running"): the agent ended its turn to wait for them, and they report
              back here — unless the agent handed back explicitly asking (`asks`)
@@ -112,7 +115,7 @@ from dataclasses import dataclass
 
 from django.utils import timezone
 
-from apps.harness.models import Runner
+from apps.harness.models import Runner, Turn
 
 from . import access, serializers, session_state, staleness, transcript_read
 from .models import Session
@@ -141,6 +144,8 @@ WAITING_FOR = "waiting for "
 STOPPED_WHY = "stopped"
 #: `why` of a session whose failed turn canopy is about to pick up by itself.
 RESUMING_WHY = "picking up where it stopped"
+#: `why` of a session whose newest turn just ended and whose reply is not stored yet.
+LANDING_WHY = "finishing up"
 #: `why` of a session whose person's turn failed or was lost, with nothing coming.
 STOPPED_PARTWAY = "stopped partway: send a message to continue"
 #: `why` of a session nobody has said anything in yet. /ide keeps such a session of
@@ -185,6 +190,7 @@ class Facts:
     last_activity_at: dt.datetime | None = None
     newest_turn_status: str = ""
     newest_turn_at: dt.datetime | None = None
+    newest_turn_finished_at: dt.datetime | None = None
     prompt_blocked: bool = False
     #: The newest turn failed and canopy will pick it up by itself; a person asked for it
     #: (`faults.mark_failed`, once per page).
@@ -232,6 +238,18 @@ def _held_or(f: Facts, kind: str, parked: bool) -> dict:
     if parked:
         return _verdict(WORKING, WAITING_FOR + (f.runner_name or "its runner"))
     return _delayed(f, kind)
+
+
+def _reply_may_be_landing(f: Facts, now: dt.datetime) -> bool:
+    """Who spoke last cannot yet say that nobody picked the message up: the newest turn
+    ended DONE less than `staleness.DONE_LANDING_GRACE` ago (its rows can trail it), or was
+    still open when the words were read. The turn's status here comes from the same query as
+    the last speaker; `turn_open` is a later read, so a turn that finishes between the two
+    is open in one and closed in the other."""
+    if f.newest_turn_status in Turn.NON_TERMINAL:
+        return True
+    return (f.newest_turn_status == Turn.DONE and f.newest_turn_finished_at is not None
+            and now - f.newest_turn_finished_at < staleness.DONE_LANDING_GRACE)
 
 
 def qualifier_of(f: Facts) -> str:
@@ -287,6 +305,8 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
         return _verdict(YOURS, STOPPED_PARTWAY) if f.asked_by_person else _delayed(f, FAILED)
     # 10.
     if f.person_spoke_last:
+        if _reply_may_be_landing(f, now):
+            return _verdict(WORKING, LANDING_WHY)
         return _held_or(f, UNPICKED, parked)
     # 11. The agent dispatched managed work and ended its turn to wait for it: the
     # children report back here, so nothing is the person's yet — unless it asked.
@@ -428,6 +448,7 @@ def facts_of(session, binding, *, waiting_on_you: bool, agent_spoke_last: bool, 
         last_activity_at=transcript_read.last_activity_at(session, binding),
         newest_turn_status=getattr(session, "_newest_turn_status", None) or "",
         newest_turn_at=getattr(session, "_newest_turn_at", None),
+        newest_turn_finished_at=getattr(session, "_newest_turn_finished_at", None),
         prompt_blocked=bool(getattr(session, "_prompt_blocked", False)),
         resuming=bool(getattr(session, "_resuming", False)),
         asked_by_person=bool(getattr(session, "_asked_by_person", False)),

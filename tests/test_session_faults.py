@@ -18,7 +18,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions import carry_on, faults, feed, provenance
+from apps.canopy_sessions import carry_on, faults, feed, provenance, staleness, transcript_read
 from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionParticipant
 from apps.harness.ledger import append_events
 from apps.harness.models import FailureInvestigation, Runner, Turn
@@ -233,6 +233,34 @@ def test_a_message_never_picked_up_is_investigated_once_and_names_who_has_it(wor
     assert inv.occurrences == 1
     # The fault is counted in how the session went (Brain provenance).
     assert provenance.of(s)["faults"] == 1
+
+
+def test_a_reply_still_landing_is_not_an_unpicked_message(world):
+    """A turn's rows can trail its finish: nothing is investigated until they had time to land."""
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"),))
+    t = _turn(world, s, Turn.DONE, ago=dt.timedelta(seconds=1))
+    attention = _row(world, s)["attention"]
+    assert (attention["why"], attention["delayed"]) == (feed.LANDING_WHY, None)
+    assert faults.sweep() == {"retried": 0, "opened": 0}
+    # Nothing landed in time: now it is a fault.
+    Turn.objects.filter(pk=t.pk).update(finished_at=timezone.now() - staleness.DONE_LANDING_GRACE)
+    assert faults.sweep() == {"retried": 0, "opened": 1}
+
+
+def test_a_turn_that_finishes_while_the_sweep_reads_is_not_an_unpicked_message(world, monkeypatch):
+    """The words are read with the turn open; by the time `turn_open` is asked it is done."""
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"),))
+    t = _turn(world, s, Turn.RUNNING)
+    prime = transcript_read.prime_page
+
+    def then_it_finishes(rows, **kw):
+        out = prime(rows, **kw)
+        Message.objects.create(session=s, turn_index=1, role="assistant", plaintext="Shipped.")
+        Turn.objects.filter(pk=t.pk).update(status=Turn.DONE, finished_at=timezone.now())
+        return out
+
+    monkeypatch.setattr(transcript_read, "prime_page", then_it_finishes)
+    assert faults.sweep() == {"retried": 0, "opened": 0}
 
 
 def test_a_message_withdrawn_by_stop_is_the_persons_not_a_fault(world):

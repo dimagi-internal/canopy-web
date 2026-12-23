@@ -91,6 +91,10 @@ def fault(**facts):
     ({"newest_turn_status": "lost"}, ("working", "", "", False)),
     # 9. the person spoke last and nothing picked it up: the fleet's
     ({"person_spoke_last": True}, ("working", "", "", False)),
+    # ...not while its newest turn's reply may still be landing, or was open when the words were read
+    ({"person_spoke_last": True, "newest_turn_status": "done", "newest_turn_finished_at": AGO(seconds=1)},
+     ("working", feed.LANDING_WHY, "", False)),
+    ({"person_spoke_last": True, "newest_turn_status": "running"}, ("working", feed.LANDING_WHY, "", False)),
     # 10. the agent handed back
     ({"agent_spoke_last": True}, ("yours", "", "", False)),
     # ...on a paused box with nothing held up there: still just yours

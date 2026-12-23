@@ -21,7 +21,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions import feed
+from apps.canopy_sessions import feed, staleness
 from apps.canopy_sessions.models import Message, RunnerBinding
 from apps.harness import services
 from apps.harness.models import Runner, Turn
@@ -110,7 +110,9 @@ def test_a_reply_nothing_picked_up_is_the_fleets_not_the_persons(world):
     """The person spoke last and no turn took it: a fault the fleet owns — `working`,
     delayed, off their feed."""
     jj, agent, cloud = world
-    session, _turn = _email_turn_finished(agent, cloud, mode="manual")
+    session, turn = _email_turn_finished(agent, cloud, mode="manual")
+    # Long enough ago that its own rows have landed.
+    Turn.objects.filter(pk=turn.pk).update(finished_at=timezone.now() - staleness.DONE_LANDING_GRACE)
     Message.objects.create(session=session, turn_index=3, role=Message.USER,
                            plaintext="Send it", content={}, typed=True)
     row = _row(jj, session)
