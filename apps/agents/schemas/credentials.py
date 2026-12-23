@@ -456,6 +456,13 @@ class TeamAgentOut(StrictModel):
     role: str
     #: Its address, when it has one.
     email: str = ""
+    #: What it does here, in a line: its own description, which its teammates are given.
+    description: str = ""
+
+
+class TeamPurposeIn(StrictModel):
+    purpose: str = Field(max_length=600, description="What the team is for. Its agents are given it on every turn. "
+                                                     "Blank clears it.")
 
 
 class TeamMachineOut(StrictModel):
@@ -479,6 +486,8 @@ class TeamPageOut(StrictModel):
     #: The caller's role in it.
     role: str
     can_manage: bool = False
+    #: What it is for; its agents are given it on every turn.
+    purpose: str = ""
     people: list[TeamPersonOut] = Field(default_factory=list)
     agents: list[TeamAgentOut] = Field(default_factory=list)
     machines: list[TeamMachineOut] = Field(default_factory=list)

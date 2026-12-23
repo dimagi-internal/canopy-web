@@ -13155,10 +13155,31 @@ export interface paths {
         };
         /**
          * A team you are in: its people, agents and the machines they run on
-         * @description Who is in the team (people and agents, with their roles) and the machines its agents run on.
+         * @description What the team is for, who is in it (people and agents, with their roles) and the machines its
+         *     agents run on.
          */
         readonly get: operations["get_team"];
         readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspaces/{slug}/team/purpose": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Say what a team is for (its admins and owners)
+         * @description The team's agents are given this, with who else is in the team, at the start of every turn.
+         */
+        readonly put: operations["set_team_purpose"];
         readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
@@ -49557,6 +49578,11 @@ export interface components {
              * @default
              */
             readonly email: string;
+            /**
+             * Description
+             * @default
+             */
+            readonly description: string;
         };
         /**
          * TeamMachineOut
@@ -49598,6 +49624,11 @@ export interface components {
              * @default false
              */
             readonly can_manage: boolean;
+            /**
+             * Purpose
+             * @default
+             */
+            readonly purpose: string;
             /** People */
             readonly people?: readonly components["schemas"]["TeamPersonOut"][];
             /** Agents */
@@ -49618,6 +49649,14 @@ export interface components {
             readonly name: string;
             /** Role */
             readonly role: string;
+        };
+        /** TeamPurposeIn */
+        readonly TeamPurposeIn: {
+            /**
+             * Purpose
+             * @description What the team is for. Its agents are given it on every turn. Blank clears it.
+             */
+            readonly purpose: string;
         };
         /** RetentionChoice */
         readonly RetentionChoice: {
@@ -90441,6 +90480,32 @@ export interface operations {
             readonly cookie?: never;
         };
         readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TeamPageOut"];
+                };
+            };
+        };
+    };
+    readonly set_team_purpose: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["TeamPurposeIn"];
+            };
+        };
         readonly responses: {
             /** @description OK */
             readonly 200: {

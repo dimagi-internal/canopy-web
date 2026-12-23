@@ -25,12 +25,13 @@ class MailConfig(AppConfig):
 
         # Hosted mailboxes for agents, and domain sign-in, through the framework's seams
         # (apps/agents/mailbox.py, workspaces.login_gate.register_verified_domain_owner).
-        from apps.agents import mailbox
+        from apps.agents import mailbox, team_context
         from apps.workspaces import login_gate
 
         from . import domains
 
         mailbox.register(domains.MailboxProvider())
+        team_context.register_address(domains.team_address)
 
         # Every agent gets <slug>@<domain> where a domain says so: kept in sync as agents
         # are created and moved and workspaces re-parented (auto_addresses.py).
