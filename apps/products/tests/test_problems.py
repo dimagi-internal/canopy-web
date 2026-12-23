@@ -191,7 +191,10 @@ def test_a_full_product_makes_room_by_forgetting_what_was_fixed_longest_ago(worl
     assert report(world, problem(function="a"), problem(function="b")).not_kept == 0
     got = report(world, problem(function="c"), problem(function="a"))
     assert (got.stored, got.not_kept) == (1, 1)                 # what is open is never given up
+    full = lambda: as_user(world["viewer"]).get("/api/products/shop/problems").json()["full"]  # noqa: E731
+    assert full() is True
     _decide(ProductProblem.objects.get(function="b"), "fixed")
+    assert full() is False
     assert report(world, problem(function="c")).not_kept == 0
     assert set(ProductProblem.objects.values_list("function", flat=True)) == {"a", "c"}
 

@@ -16428,6 +16428,27 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/errors": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A runner reports which kinds of error it had (never what they said)
+         * @description What `canopy_sdk.errors` counted on the runner's machine: per kind of error, its class, where in canopy's code,
+         *     how often, and the code path. 404 also when this canopy is not one of its own products.
+         */
+        readonly post: operations["post_runner_errors"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/connections/{connection_id}/refresh-lease": {
         readonly parameters: {
             readonly query?: never;
@@ -55249,6 +55270,94 @@ export interface components {
             /** Account Label */
             readonly account_label: string;
         };
+        /** ErrorReportOut */
+        readonly ErrorReportOut: {
+            /** Product */
+            readonly product: string;
+            /** Stored */
+            readonly stored: number;
+            /** Test */
+            readonly test: boolean;
+            /** Again */
+            readonly again: boolean;
+            /** Not Kept */
+            readonly not_kept: number;
+        };
+        /**
+         * ErrorFrame
+         * @description One step of a code path. The product's own files are relative to its root; code canopy cannot name is `other`.
+         */
+        readonly ErrorFrame: {
+            /** File */
+            readonly file: string;
+            /** Function */
+            readonly function: string;
+            /** Line */
+            readonly line: number;
+        };
+        /**
+         * ErrorProblemIn
+         * @description One kind of error, since the last report. These are the names and types of the fields; what each may hold, and how
+         *     long, is `canopy_sdk.errors.check_report`'s to say, for every report however it arrives. No field can hold a
+         *     sentence.
+         */
+        readonly ErrorProblemIn: {
+            /**
+             * Type
+             * @description The exception's class, dotted by its module.
+             */
+            readonly type: string;
+            /** File */
+            readonly file: string;
+            /** Function */
+            readonly function: string;
+            /** Line */
+            readonly line: number;
+            /** Count */
+            readonly count: number;
+            /**
+             * First At
+             * @description ISO 8601, with a time zone.
+             */
+            readonly first_at: string;
+            /** Last At */
+            readonly last_at: string;
+            /**
+             * Area
+             * @description The product area it is in, when the product knows.
+             * @default
+             */
+            readonly area: string;
+            /**
+             * Request Id
+             * @default
+             */
+            readonly request_id: string;
+            /**
+             * Frames
+             * @description The latest time's code path, outermost first.
+             */
+            readonly frames: readonly components["schemas"]["ErrorFrame"][];
+        };
+        /**
+         * RunnerErrorReportIn
+         * @description What a runner says of its errors. Which product and what kind of process it is are not its to say.
+         */
+        readonly RunnerErrorReportIn: {
+            /**
+             * Report Id
+             * @description 32 hex characters, new for each report and kept for a retry.
+             */
+            readonly report_id: string;
+            /**
+             * Release
+             * @description The release that had the errors; for a runner, the commit it was built from.
+             * @default
+             */
+            readonly release: string;
+            /** Problems */
+            readonly problems: readonly components["schemas"]["ErrorProblemIn"][];
+        };
         /** ConnectionKeeperOut */
         readonly ConnectionKeeperOut: {
             /** Connections */
@@ -69683,18 +69792,6 @@ export interface components {
             /** Requests */
             readonly requests: number;
         };
-        /**
-         * ErrorFrame
-         * @description One step of a code path. The product's own files are relative to its root; code canopy cannot name is `other`.
-         */
-        readonly ErrorFrame: {
-            /** File */
-            readonly file: string;
-            /** Function */
-            readonly function: string;
-            /** Line */
-            readonly line: number;
-        };
         /** ProblemAgentOut */
         readonly ProblemAgentOut: {
             /** Slug */
@@ -69733,7 +69830,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            readonly source: "" | "web" | "worker";
+            readonly source: "" | "web" | "worker" | "installed";
             /** Type */
             readonly type: string;
             /** File */
@@ -69935,64 +70032,8 @@ export interface components {
             /** Views */
             readonly views: readonly components["schemas"]["PageViewIn"][];
         };
-        /** ErrorReportOut */
-        readonly ErrorReportOut: {
-            /** Product */
-            readonly product: string;
-            /** Stored */
-            readonly stored: number;
-            /** Test */
-            readonly test: boolean;
-            /** Again */
-            readonly again: boolean;
-        };
-        /**
-         * ErrorProblemIn
-         * @description One kind of error, since the last report. The shapes are `canopy_sdk.errors.check_report`'s: no field here can
-         *     hold a sentence.
-         */
-        readonly ErrorProblemIn: {
-            /**
-             * Type
-             * @description The exception's class, dotted by its module.
-             */
-            readonly type: string;
-            /** File */
-            readonly file: string;
-            /** Function */
-            readonly function: string;
-            /** Line */
-            readonly line: number;
-            /** Count */
-            readonly count: number;
-            /**
-             * First At
-             * @description ISO 8601, with a time zone.
-             */
-            readonly first_at: string;
-            /** Last At */
-            readonly last_at: string;
-            /**
-             * Area
-             * @description The product area it is in, when the product knows.
-             * @default
-             */
-            readonly area: string;
-            /**
-             * Request Id
-             * @default
-             */
-            readonly request_id: string;
-            /**
-             * Frames
-             * @description The latest time's code path, outermost first.
-             */
-            readonly frames: readonly components["schemas"]["ErrorFrame"][];
-        };
         /** ErrorReportIn */
         readonly ErrorReportIn: {
-            /** Product */
-            readonly product: string;
             /**
              * Report Id
              * @description 32 hex characters, new for each report and kept for a retry.
@@ -70000,18 +70041,21 @@ export interface components {
             readonly report_id: string;
             /**
              * Release
+             * @description The release that had the errors; for a runner, the commit it was built from.
              * @default
              */
             readonly release: string;
+            /** Problems */
+            readonly problems: readonly components["schemas"]["ErrorProblemIn"][];
+            /** Product */
+            readonly product: string;
             /**
              * Source
-             * @description What sent it: a process serving the site, or one working in the background.
+             * @description What sent it: a process serving the site, one working in the background, or a copy installed on somebody's own machine.
              * @default
              * @enum {string}
              */
-            readonly source: "" | "web" | "worker";
-            /** Problems */
-            readonly problems: readonly components["schemas"]["ErrorProblemIn"][];
+            readonly source: "" | "web" | "worker" | "installed";
         };
         /** ProductSelfAreaOut */
         readonly ProductSelfAreaOut: {
@@ -94042,6 +94086,59 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ConnectionMaterialOut"];
+                };
+            };
+        };
+    };
+    readonly post_runner_errors: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RunnerErrorReportIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorReportOut"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

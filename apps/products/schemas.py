@@ -462,7 +462,8 @@ class ProductProblemsOut(StrictModel):
     open: int
     fixed: int
     ignored: int
-    # canopy keeps so many problems of one product and no more: while true, a new kind of error may not be kept.
+    # canopy keeps so many problems of one product, and none of these is fixed, so there is nothing to forget: a new kind
+    # of error is not kept.
     full: bool
     # The days (UTC) of the last 30 it was silent for part of: a problem's count on one is not the whole day's.
     quiet_days: list[dt.date]
