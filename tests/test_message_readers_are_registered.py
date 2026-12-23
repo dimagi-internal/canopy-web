@@ -30,6 +30,8 @@ READERS: dict[str, str] = {
     "apps/agents/move.py": PLUMBING,
     "apps/brain/lineage.py": ("a learning run's own conversation, for the links its turn reported making (URLs only, "
                               "stored as ids and links, never a word: `lineage.record_reported`)"),
+    "apps/brain/happened.py": ("when each message a finding already quotes was written: times only, never a word, for a "
+                               "reader who sees the finding"),
     "apps/brain/reading.py": BRAIN,
     "apps/brain/grounding.py": ("a learning run's emit checking its quotes against rows that same run was already "
                                 "served (`BrainRunRead`), in the run's own view, scrubbed; nothing leaves it but the "

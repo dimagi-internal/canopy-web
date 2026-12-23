@@ -37,6 +37,14 @@ else `improved` or `worse` by a pooled two-proportion z-test at |z| >= 1.96, oth
 finding's workspace and the ones below it, it is `outcome` on each done finding the outputs routes return
 (`outcomes.checks`, two grouped reads per workspace), shown on the Learning page beside the finding's status.
 
+**Asking an agent** (`apps/brain/fixes.py`, `GET|POST /api/w/<ws>/brain/outputs/{id}/fix`). The person who may set its
+status asks the learner's operator, or any agent of the finding's organisation that would answer them whole
+(`fixes.askable`), to `fix` it (it becomes `accepted`) or only to `check` whether it is already fixed (it stays as it
+is). Asking gives the agent no permission: one that may set the status closes it, any other reports back.
+
+**When it happened** (`apps/brain/happened.py`): `happened_at` is the time of the message its evidence quotes, read not
+stored; `last_seen_at` is when a run last read of it, often a day later. Compare a fix with the first, never the second.
+
 **Reopened.** A done finding set back to `open` or `accepted` (`findings.set_status`) records `brain.finding.reopened`
 (`facts.reopened`): the people saying its fix did not do it.
 

@@ -4,13 +4,15 @@ from __future__ import annotations
 import pytest
 from django.test import Client
 
-from apps.agents.models import Agent
+from apps.agents.models import Agent, AgentGrant
+from apps.brain import fixes
 from apps.brain.models import BrainOutput
 from apps.canopy_sessions.models import Session
 from apps.harness.models import Turn
+from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 from tests.fixtures.brain_world import brain_world, member, user
 from tests.token_helpers import bearer_headers, pat_token
-from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -23,7 +25,7 @@ BODY = {"severity": "high", "what_happened": "Cards keep coming back.", "suggest
 def w():
     out = brain_world()
     login = user("ada-login")
-    member(login, out["ws"])
+    member(login, out["ws"], WorkspaceMembership.ADMIN)
     out["ada"] = Agent.objects.create(slug="ada", name="Ada", workspace=out["ws"], owner=out["owner"], user=login)
     out["sys"].operators.set([out["ada"]])
     out["finding"] = BrainOutput.objects.create(capability=out["sys"], kind="finding", workspace=out["ws"],
@@ -60,6 +62,7 @@ def test_asking_starts_the_persons_own_conversation_with_the_brief_and_marks_it_
     assert got["output"]["status"] == "accepted" and got["output"]["fix_session"] == f"/w/acme/sessions/{session.pk}"
     listed = {o["id"]: o for o in _as(w["owner"]).get("/api/w/acme/brain/outputs/").json()}
     assert listed[w["finding"].pk]["fix_session"] == f"/w/acme/sessions/{session.pk}"
+    assert listed[w["finding"].pk]["fix_agent"] == {"slug": "ada", "name": "Ada"}
     assert listed[w["finding"].pk]["fixer"] == {"slug": "ada", "name": "Ada"}
     assert listed[w["finding"].pk]["may_request_fix"] is True
     again = _as(w["owner"]).post(_url(w), content_type="application/json").json()
@@ -76,10 +79,76 @@ def test_only_the_people_who_act_for_it_ask_and_never_through_a_token(w):
     assert not Session.objects.filter(agent=w["ada"]).exists()
 
 
-def test_a_learner_with_no_operator_has_nobody_to_ask(w):
+def _ask(w, **body):
+    return _as(w["owner"]).post(_url(w), body, content_type="application/json")
+
+
+def _agent(w, slug, ws, role=WorkspaceMembership.EDITOR):
+    login = user(f"{slug}-login")
+    member(login, ws, role)
+    return Agent.objects.create(slug=slug, name=slug.title(), workspace=ws, owner=w["owner"], user=login)
+
+
+def test_any_agent_of_the_organisation_that_answers_the_person_whole_can_be_asked(w):
+    team = Workspace.objects.create(slug="acme-team", display_name="Team", parent=w["ws"], created_by=w["owner"])
+    other = Workspace.objects.create(slug="elsewhere", display_name="Elsewhere", created_by=w["owner"])
+    member(w["owner"], other, WorkspaceMembership.OWNER)
+    _agent(w, "otto", team)
+    _agent(w, "stranger", other)
+    plan = _as(w["owner"]).get(_url(w)).json()
+    slugs = [a["slug"] for a in plan["agents"]]
+    assert slugs[0] == "ada" and "otto" in slugs and "stranger" not in slugs   # never another organisation's
+    named = _as(w["owner"]).get(_url(w, "?agent=otto")).json()
+    assert named["label"] == "Ask Otto to fix this"
+    got = _ask(w, agent="otto").json()
+    session = Session.objects.get(pk=got["session_id"])
+    assert session.agent.slug == "otto" and session.created_by == w["owner"]
+    assert got["output"]["status"] == "accepted" and got["output"]["fix_agent"] == {"slug": "otto", "name": "Otto"}
+    for asked in (_as(w["owner"]).get(_url(w, "?agent=stranger")), _ask(w, agent="stranger")):
+        assert asked.status_code == 422
+    assert not Session.objects.filter(agent__slug="stranger").exists()
+
+
+def test_an_agent_that_would_not_answer_the_person_whole_is_not_offered(w):
+    """alice is not on otto's access list, so it is not hers to direct; the owner of the workspace directs it."""
+    otto = _agent(w, "otto", w["ws"])
+    for a in AgentGrant.objects.filter(agent=otto) | AgentGrant.objects.filter(workspace=w["ws"]):
+        a.delete()
+    assert "otto" in {a.slug for a in fixes.askable(w["finding"], w["owner"])}
+    assert "otto" not in {a.slug for a in fixes.askable(w["finding"], w["alice"])}
+    with pytest.raises(fixes.FixRefusedError):
+        fixes.chosen(w["finding"], w["alice"], "otto")
+
+
+def test_asking_an_agent_gives_it_no_say_over_the_finding(w):
+    """One that manages learning there is told to close the finding; any other is told to report, and cannot."""
+    _agent(w, "otto", w["ws"])
+    _agent(w, "root", w["ws"], WorkspaceMembership.ADMIN)
+    otto, root = (_as(w["owner"]).get(_url(w, f"?agent={s}")).json() for s in ("otto", "root"))
+    for words in (otto["brief"], otto["check"]["brief"]):
+        assert "set_output_status" not in words and "to mark it done" in words
+    for words in (otto["what_happens"], otto["check"]["what_happens"]):
+        assert "so you can mark it done" in words
+    assert f"set finding {w['finding'].pk} to `done`" in root["brief"]
+    assert "set_output_status" in root["check"]["brief"] and "marks this finding done" in root["what_happens"]
+
+
+def test_a_check_changes_nothing_and_leaves_the_finding_open(w):
+    BrainOutput.objects.filter(pk=w["finding"].pk).update(judgment={"link": "https://github.com/acme/relay/pull/12"})
+    got = _ask(w, purpose="check").json()
+    assert got["output"]["status"] == "open" and got["output"]["fix_session"]
+    session = Session.objects.get(pk=got["session_id"])
+    prompt = Turn.objects.get(chat_session=session).prompt
+    assert session.title.startswith("Check: ") and "Change nothing" in prompt and "pull/12" in prompt
+    assert "regression test" not in prompt
+    assert _ask(w, purpose="fix").json()["session_id"] == str(session.pk)          # a fix carries on where the check was
+    assert _ask(w, purpose="guess").status_code == 422
+
+
+def test_a_learner_with_no_operator_asks_nobody_by_itself(w):
     w["sys"].operators.clear()
-    assert _as(w["owner"]).get("/api/w/acme/brain/outputs/").json()[0]["may_request_fix"] is False
     plan = _as(w["owner"]).get(_url(w)).json()
     assert plan["agent"] is None and plan["label"] == ""
     r = _as(w["owner"]).post(_url(w), content_type="application/json")
     assert r.status_code == 422
+    assert _ask(w, agent="ada").status_code == 200                              # until they name one

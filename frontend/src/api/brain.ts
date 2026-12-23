@@ -171,16 +171,22 @@ export async function setOutputStatus(ws: string, id: number, status: BrainOutpu
 export type BrainFixPlan = components['schemas']['BrainOutputFixPlanOut']
 export type BrainFixStarted = components['schemas']['BrainOutputFixOut']
 
-/** What asking for a finding's fix would do: who is asked, the button's words, what happens, the brief. */
-export async function getFixPlan(ws: string, id: number): Promise<BrainFixPlan> {
-  const res = await apiV2.GET('/api/brain/outputs/{output_id}/fix', { params: { path: { output_id: id } }, headers: pin(ws) })
-  return unwrap(res, 'Could not load what fixing it does') as BrainFixPlan
+/** What asking an agent about a finding would do: who may be asked, and for this one (`agent`, else the learner's
+ * operator) the buttons' words, what happens and the brief, for a fix and for a check. */
+export async function getFixPlan(ws: string, id: number, agent = ''): Promise<BrainFixPlan> {
+  const res = await apiV2.GET('/api/brain/outputs/{output_id}/fix', {
+    params: { path: { output_id: id }, query: agent ? { agent } : {} }, headers: pin(ws),
+  })
+  return unwrap(res, 'Could not load what asking does') as BrainFixPlan
 }
 
-/** Ask the learner's operator agent to fix a finding: your conversation with it, and the finding set to Fixing. */
-export async function askFix(ws: string, id: number): Promise<BrainFixStarted> {
-  const res = await apiV2.POST('/api/brain/outputs/{output_id}/fix', { params: { path: { output_id: id } }, headers: pin(ws) })
-  return unwrap(res, 'Could not ask for the fix') as BrainFixStarted
+/** Ask an agent to fix a finding (it becomes Fixing) or to check whether it is already fixed (it stays as it is):
+ * your conversation with that agent about it. */
+export async function askFix(ws: string, id: number, body: { agent?: string; purpose?: 'fix' | 'check' } = {}): Promise<BrainFixStarted> {
+  const res = await apiV2.POST('/api/brain/outputs/{output_id}/fix', {
+    params: { path: { output_id: id } }, body: { agent: body.agent ?? '', purpose: body.purpose ?? 'fix' }, headers: pin(ws),
+  })
+  return unwrap(res, 'Could not ask the agent') as BrainFixStarted
 }
 
 export type BrainTargetBudgetIn = components['schemas']['BrainTargetBudgetIn']
