@@ -237,6 +237,8 @@ class RunnerFleetTreeOut(Schema):
     has_rsa_key: bool = False
     rsa_fingerprint: str = ""
     rsa_waiting: bool = False
+    #: What each of the tree's runners has switched on (`PUT …/trees/{id}/box-features`), unless its own is set.
+    box_features: dict = {}
     #: Who approved it, and owns its runners.
     owner_email: str = ""
     approved_at: dt.datetime | None = None

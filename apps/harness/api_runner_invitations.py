@@ -125,7 +125,7 @@ def fleet_tree_out(tree) -> RunnerFleetTreeOut:
         workspace=tree.workspace_id, status=tree.status,
         fleet_owner_email=fleet.owner.email or "", role_arn=fleet.role_arn, region=fleet.region,
         group_name=fleet.group_name, member_turns=fleet.member_turns, has_ecdh_key=bool(tree.ecdh_public_jwk),
-        **_rsa_out(tree),
+        **_rsa_out(tree), box_features=tree.box_features or {},
         owner_email=(tree.owner.email or "") if tree.owner_id else "", approved_at=tree.approved_at,
         held_since=tree.lost_since, held_reason=tree.lost_reason,
         held_until=(tree.lost_since + fleets.tree_grace()) if tree.lost_since else None,

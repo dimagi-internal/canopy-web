@@ -293,7 +293,9 @@ and the next daemon starts with the rewritten env file while the turns run on (a
 idle: its rules could cut a running turn off). A busy fleet member is rarely idle, so waiting for idle alone
 left a switch unapplied for hours. A fleet's owner sets the same for every machine of the fleet at once,
 the ones that join later included: `PUT /api/harness/runner-fleets/{id}/box-features`
-(`RunnerFleet.box_features`, the fleet's own tree only). A runner's own setting, once made, is what counts for
+(`RunnerFleet.box_features`, the fleet's own tree only), and each other tree the fleet serves has the same for its
+runners, `PUT /api/harness/runner-fleets/trees/{id}/box-features` (`RunnerFleetTree.box_features`), set by the tree's
+owner or an admin of its root workspace. A runner's own setting, once made, is what counts for
 that runner, so one member can be ahead of or behind its fleet. The box-wide pieces (the toolchain's timer, the turn broker) are installed when any runner needs
 them. They only switch pieces on (box.env stands), and a sensitive-data box takes none.
 

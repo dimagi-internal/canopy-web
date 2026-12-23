@@ -146,6 +146,48 @@ def test_another_trees_runner_on_the_machine_does_not_take_the_fleets_features(w
     assert {x["name"]: x["features"] for x in _box_read(monkeypatch).json()["runners"]}["fleet-1-a-marshellis"] == {}
 
 
+@pytest.fixture()
+def tree(w, fleet):
+    root = Workspace.objects.create(slug="marshellis", display_name="M", created_by=w["owner"])
+    WorkspaceMembership.objects.create(user=w["stranger"], workspace=root, role=WorkspaceMembership.EDITOR)
+    WorkspaceMembership.objects.create(user=w["admin"], workspace=root, role=WorkspaceMembership.OWNER)
+    owner = User.objects.create_user("mo", "mo@marshellis.com", "pw")
+    WorkspaceMembership.objects.create(user=owner, workspace=root, role=WorkspaceMembership.EDITOR)
+    tree = RunnerFleetTree.objects.create(fleet=fleet, requested_by=w["owner"], owner=owner, workspace=root,
+                                          status=RunnerFleetTree.ACTIVE)
+    Runner.objects.filter(pk=w["other"].pk).update(fleet=fleet, fleet_tree=tree, instance_id="i-1")
+    return tree
+
+
+def _put_tree(c, tree, **body):
+    return c.put(f"/api/harness/runner-fleets/trees/{tree.pk}/box-features", data=body, content_type="application/json")
+
+
+def test_a_trees_setting_reaches_its_runner_on_every_machine_and_no_other(w, fleet, tree, monkeypatch):
+    r = _put_tree(_client(tree.owner), tree, **ON)
+    assert r.status_code == 200 and r.json()["box_features"] == ON
+    Runner.objects.create(name="fleet-1-new-marshellis", kind=Runner.CLOUD, owner=tree.owner, workspace=tree.workspace,
+                          fleet=fleet, fleet_tree=tree, instance_id="i-2", machine_id=w["box"].machine_id)
+    rows = {x["name"]: x["features"] for x in _box_read(monkeypatch).json()["runners"]}
+    assert rows == {"fleet-1-a": {}, "fleet-1-a-marshellis": ON, "fleet-1-new-marshellis": ON}
+
+
+def test_a_trees_runner_with_a_setting_of_its_own_keeps_it(w, tree, monkeypatch):
+    _put_tree(_client(tree.owner), tree, **ON)
+    _put(_client(w["owner"]), w["other"], shared_env=False, turn_users=False)
+    assert {x["name"]: x["features"] for x in _box_read(monkeypatch).json()["runners"]}["fleet-1-a-marshellis"] == {}
+
+
+def test_only_the_trees_owner_or_an_admin_of_its_root_sets_it(w, tree):
+    assert _put_tree(_client(w["stranger"]), tree, **ON).status_code in (403, 404)
+    assert _put_tree(_client(w["owner"]), tree, **ON).status_code == 403  # the fleet's owner, as such
+    tree.refresh_from_db()
+    assert tree.box_features == {}
+    assert _put_tree(_client(w["admin"]), tree, **ON).status_code == 200
+    assert _put_tree(_client(tree.owner), tree, turn_users=True, turn_users_agents=["../x"]).status_code == 422
+    assert SettingChange.objects.filter(operation="set_runner_fleet_tree_box_features").exists()
+
+
 def test_only_the_fleets_owner_sets_them_and_agents_are_checked(w, fleet):
     assert _put_fleet(_client(w["admin"]), fleet, **ON).status_code == 404
     assert _put_fleet(_client(w["owner"]), fleet, turn_users=True, turn_users_agents=["../x"]).status_code == 422
