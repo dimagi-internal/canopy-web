@@ -253,7 +253,8 @@ worktree's gitdir and a transcript's cwd read the same to both.
   every minute. A rule that will not go in refuses the turn user.
 - **Who:** only an agent's full-profile turns, of the agents in `RUNNER_TURN_USERS_AGENTS` ("" = all). A
   confined or sensitive-data turn, or one whose Claude login is a folder of the runner's, stays the runner's.
-  Any refusal relays the turn as the runner, exactly as with it off, and shows in the `turn_users` check.
+  Any refusal relays the turn as the runner, exactly as with it off, and shows in the `turn_users` check,
+  which also counts, per agent, the last day's turns that did run as their own user and those left to the runner by design.
 
 Before turning it on for a box, `turn_broker.py --self-check <runner>` there must print no FAIL; the order is
 [`docs/runbooks/turn-users-rollout.md`](../runbooks/turn-users-rollout.md).

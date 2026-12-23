@@ -2087,6 +2087,8 @@ def _box_feature_checks() -> None:
             detail = (f"{rep.get('passed', 0)} passed, {len(failed)} failed"
                       + (": " + "; ".join(str(f) for f in failed)[:600] if failed else "")
                       + f" (checked {_ago(time.time() - float(rep.get('at') or 0))} ago)")
+            tally = _turn_user_tally()
+            detail += f". Turns {tally}" if tally else ""
             fell_back = _turn_user_fallback_note()
             _set_check("turn_users", "fail" if not rep.get("ok") else "warn" if fell_back else "ok",
                        detail + (f". {fell_back}" if fell_back else ""))
@@ -17418,18 +17420,25 @@ def _require_worktree_of(path: pathlib.Path, clone: pathlib.Path) -> None:
 #: (when, turn, why) of the turns that should have run as their agent's own user and ran as the
 #: runner: shown in the `turn_users` check, or isolation would be off for them and nobody told.
 _TURN_USER_FALLBACKS: collections.deque = collections.deque(maxlen=200)
+#: (when, agent) of the turns that did run as their agent's own user, and of those that ran as the
+#: runner by design (`_RUNS_AS_THE_RUNNER`): without them "no fallbacks" also reads as "no turns".
+_TURN_USER_RUNS: collections.deque = collections.deque(maxlen=2000)
+_TURN_USER_BY_DESIGN: collections.deque = collections.deque(maxlen=2000)
 #: The same on disk: a daemon is replaced at every release, several times a day.
 TURN_USER_FALLBACKS_FILE = IN_FLIGHT_FILE.parent / "turn-user-fallbacks.json"
 
 
 def _load_turn_user_fallbacks() -> None:
-    """The fallbacks earlier daemons saw, once per daemon."""
+    """What earlier daemons saw, once per daemon."""
     with _TURN_USER_FALLBACKS_LOCK:   # turns fall back on threads of their own
         if _TURN_USER_FALLBACKS_LOADED.is_set():
             return
-        kept = [tuple(f) for f in _read_json(TURN_USER_FALLBACKS_FILE).get("fallbacks") or []
-                if isinstance(f, list) and len(f) == 3 and isinstance(f[0], (int, float))]
-        _TURN_USER_FALLBACKS.extendleft(reversed(kept))
+        doc = _read_json(TURN_USER_FALLBACKS_FILE)
+        for into, key, size in ((_TURN_USER_FALLBACKS, "fallbacks", 3), (_TURN_USER_RUNS, "ran", 2),
+                                (_TURN_USER_BY_DESIGN, "by_design", 2)):
+            kept = [tuple(f) for f in doc.get(key) or []
+                    if isinstance(f, list) and len(f) == size and isinstance(f[0], (int, float))]
+            into.extendleft(reversed(kept))
         _TURN_USER_FALLBACKS_LOADED.set()
 
 
@@ -17439,15 +17448,36 @@ TURN_USER_FALLBACK_WINDOW = 24 * 3600
 _RUNS_AS_THE_RUNNER = "a confined or sensitive-data turn runs as the runner"
 
 
-def _note_turn_user_fallback(turn_id: str, why: str) -> None:
-    if why != _RUNS_AS_THE_RUNNER:
-        _load_turn_user_fallbacks()
-        try:
-            with _TURN_USER_FALLBACKS_LOCK:
-                _TURN_USER_FALLBACKS.append((time.time(), str(turn_id)[:8], why[:200]))
-                _write_json_atomic(TURN_USER_FALLBACKS_FILE, {"fallbacks": list(_TURN_USER_FALLBACKS)})
-        except OSError as exc:
-            _log(f"turn {str(turn_id)[:8]}: its fallback is not on record past this daemon ({exc})")
+def _note_turn_user(turn_id: str, into: collections.deque, *entry) -> None:
+    _load_turn_user_fallbacks()
+    try:
+        with _TURN_USER_FALLBACKS_LOCK:
+            into.append((time.time(), *entry))
+            _write_json_atomic(TURN_USER_FALLBACKS_FILE, {
+                "fallbacks": list(_TURN_USER_FALLBACKS), "ran": list(_TURN_USER_RUNS),
+                "by_design": list(_TURN_USER_BY_DESIGN)})
+    except OSError as exc:
+        _log(f"turn {str(turn_id)[:8]}: whose user it ran as is not on record past this daemon ({exc})")
+
+
+def _note_turn_user_fallback(turn_id: str, why: str, slug: str = "") -> None:
+    if why == _RUNS_AS_THE_RUNNER:
+        _note_turn_user(turn_id, _TURN_USER_BY_DESIGN, slug)
+    else:
+        _note_turn_user(turn_id, _TURN_USER_FALLBACKS, str(turn_id)[:8], why[:200])
+
+
+def _turn_user_tally(now: float | None = None) -> str:
+    """Whose turns ran as their own user in the last day, with the count for each, or ""."""
+    _load_turn_user_fallbacks()
+    now = time.time() if now is None else now
+
+    def counts(entries) -> str:
+        n = collections.Counter(str(slug) for at, slug in list(entries) if now - at < TURN_USER_FALLBACK_WINDOW)
+        return ", ".join(f"{slug} {k}" for slug, k in sorted(n.items()))
+    ran, by_design = counts(_TURN_USER_RUNS), counts(_TURN_USER_BY_DESIGN)
+    return "; ".join(s for s in (f"as their own user in the last day: {ran}" if ran else "",
+                                 f"as the runner by design: {by_design}" if by_design else "") if s)
 
 
 def _turn_user_fallback_note(now: float | None = None) -> str:
@@ -17518,13 +17548,14 @@ class RelayProc:
         base = _turn_dir(turn_id)
         if base is None:
             raise OSError(f"no state directory for turn {turn_id!r}")
-        if _turn_user_for(getattr(_TURN_ENV, "relay_slug", "") or ""):
+        slug = getattr(_TURN_ENV, "relay_slug", "") or ""
+        if _turn_user_for(slug):
             try:
                 attempt = _turn_user_attempt(turn_id, argv, cwd, env, stdin)
             except OSError as exc:
                 # Never a turn lost to turn users: one the broker refuses is relayed as before.
                 _log(f"turn {turn_id[:8]}: not as its agent's own user ({exc}); as the runner")
-                _note_turn_user_fallback(turn_id, str(exc))
+                _note_turn_user_fallback(turn_id, str(exc), slug)
             else:
                 try:
                     info = cls._wait_started(attempt, None)
@@ -17541,6 +17572,7 @@ class RelayProc:
                 else:
                     _update_turn_state(turn_id, attempt=attempt.name, attempt_dir=str(attempt),
                                        executor=executor, turn_user=True)
+                    _note_turn_user(turn_id, _TURN_USER_RUNS, slug)
                     _watch_turn_memory(turn_id, int(info.get("host_pid") or 0))
                     return cls(attempt, info, stdin=stdin, turn_user=True)
         TURN_STATE_ROOT.mkdir(parents=True, exist_ok=True)
