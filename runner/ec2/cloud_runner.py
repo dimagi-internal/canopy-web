@@ -17256,11 +17256,16 @@ TURN_USERS = _bool_env("RUNNER_TURN_USERS", False)
 TURN_BROKER_SOCKET = os.environ.get("CANOPY_TURN_BROKER_SOCKET", "/run/canopy-turns/sock")
 
 
+#: How long to wait for the turn broker's answer. Generous for the two that share folders (an
+#: agent's first adopt sets an ACL on every file of its clone): giving up runs the turn as the runner.
+TURN_BROKER_WAIT = {"spawn": 180, "adopt": 180}
+
+
 def _turn_broker(op: str, body: bytes = b"", **fields) -> dict:
     """One request to the root turn broker and its reply. Raises OSError on a refusal."""
     conn = socket.socket(socket.AF_UNIX)
     try:
-        conn.settimeout(30)
+        conn.settimeout(TURN_BROKER_WAIT.get(op, 30))
         conn.connect(TURN_BROKER_SOCKET)
         conn.sendall(json.dumps({"op": op, **fields}).encode() + b"\n" + body)
         buf = b""

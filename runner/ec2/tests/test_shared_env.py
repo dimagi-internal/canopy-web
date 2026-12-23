@@ -470,10 +470,17 @@ def test_a_turn_user_sees_the_runners_plugins_through_a_farm_root_owns(tb, tmp_p
     assert (home / ".claude/plugins/data/ace-ace/node-deps/h").stat().st_mode & 0o777 == 0o700
     # A plugin's own state is not shared, only its built deps.
     assert not any("state.json" in str(p) for p in share.rglob("*"))
-    # Unchanged plugins: the same farm, no copying.
+    # Unchanged plugins: the same farm, no copying, marked used; and the turn does not wait for
+    # old farms to be deleted (37 s, live: past the runner's wait, so it ran as the runner).
     calls.clear()
+    farm = next(p for p in share.iterdir() if not p.name.startswith("."))
+    olds = [share / f"old{i}" for i in range(4)]
+    for d in (farm, *olds):
+        d.mkdir(exist_ok=True)
+        os.utime(d, (1, 1))
     assert tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner(calls)) == binds
     assert calls == []
+    assert farm.stat().st_mtime > 1 and all(d.is_dir() for d in olds)
 
 
 def test_changed_plugins_start_on_the_last_farm_while_the_new_one_is_made(tb, tmp_path):
