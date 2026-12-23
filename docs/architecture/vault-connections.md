@@ -57,7 +57,7 @@ A provider that has MCP servers of its own (Google's Workspace servers at `*mcp.
 
 Salesforce's hosted MCP servers take another kind of app than the one a workspace sets up here, and may be billed, so agents get canopy's own tools instead: the `salesforce_*` tools on the canopy-web server every run already has. They are routes (`apps/connections/api_salesforce.py`), so a run starts no process for them.
 
-- **Who.** Only an agent's own login, inside a run that is going now and isn't confined to a caller (`agent_calls.caller`). A person or a stored token is refused `not_in_a_run`.
+- **Who.** An agent, inside a run that is going now and isn't confined to a caller (`agent_calls.caller`): with its own login, or, when someone who doesn't run the agent asked for the run, with the token that reaches canopy as them, which only reads whatever the lend allows (`caller_tokens.reading_run`). A person or a stored token is refused `not_in_a_run`.
 - **Which account.** The one whoever started the run lent it for a while, else the agent's own connection, else the one lent to it. `salesforce_account` says which, and what it may do.
 - **What.** The same allowlist as screens (`calls.SALESFORCE_RULES`; people, permissions and code are never written), and the lend's tool classes, checked by canopy-web on each call: `read`, `change`, `delete`. A lend starts at `read`. "canopy-web can use this" must be on.
 - **Record.** Every write is an Event naming the run; what was asked and answered is not kept. A refusal by Salesforce is a tool error in its own words.

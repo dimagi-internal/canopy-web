@@ -1,6 +1,6 @@
 """canopy's Salesforce tools for an agent inside its run (`apps/connections/agent_calls.py`, `api_salesforce.py`).
 
-Pinned: only an agent's own login in a running, unconfined turn may call; the account is its own or the one lent to
+Pinned: only an agent in a running, unconfined turn may call, and one asked by someone who doesn't run it only reads; the account is its own or the one lent to
 it; the server refuses what a lend's classes don't allow; people, permissions and code are never written; a refusal
 by Salesforce is an error in its own words; every write is an Event naming the run; and Dimagi's meeting rule.
 """
@@ -13,14 +13,22 @@ from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
+from fastmcp.exceptions import ToolError
+from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
+from apps.agents import roles
+from apps.agents.models import AgentGrant
 from apps.connections import server_tokens
 from apps.connections.models import ConnectionGrant
 from apps.events.models import Event
+from apps.harness import caller_tokens
 from apps.harness.models import Turn, TurnAgentToken
+from apps.mcp.auth import CanopyPATVerifier
+from apps.mcp.server import mcp
 from apps.tokens.models import PersonalToken
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 
@@ -52,6 +60,16 @@ class World(TokensWorld):
         TurnAgentToken.objects.create(turn=turn, runner=box, token=tok)
         self.turns[agent.slug] = turn
         return _Caller(raw)
+
+    def asked_by_an_editor(self, agent):
+        """A whole-agent run someone on the access list asked for: it reaches canopy as them (`is_caller_scoped`)."""
+        user, _ = get_user_model().objects.get_or_create(username="ed", email="ed@dimagi.com")
+        AgentGrant.objects.get_or_create(agent=agent, kind=AgentGrant.PERSON, user=user, role=roles.EDITOR)
+        turn = Turn.objects.create(
+            agent=agent, origin=Turn.ORIGIN_API, prompt="x", idempotency_key=uuid.uuid4().hex, status=Turn.RUNNING,
+            initiator_user=user, initiator_kind="user", initiator_assurance="session")
+        self.turns[agent.slug] = turn
+        return turn, _Caller(caller_tokens.mint(turn, scoped=True))
 
     def lend(self, agent, *classes):
         ConnectionGrant.objects.filter(connection=self.conn, agent=agent).update(tool_classes=list(classes))
@@ -98,6 +116,46 @@ def test_a_finished_or_confined_run_a_stored_token_and_a_person_are_refused(w):
         for who in (w.client(w.eva, status=Turn.DONE), w.client(w.eva, capability="page"), _Caller(raw),
                     _Caller(persons)):
             assert _error(who.get("query", soql="SELECT Id FROM Lead")) == (403, "not_in_a_run")
+    assert sf.calls == []
+
+
+def test_a_run_someone_else_asked_for_reads_and_never_writes(w):
+    w.lend(w.echo, "read", "change", "delete")
+    turn, ed = w.asked_by_an_editor(w.echo)
+    assert caller_tokens.is_caller_scoped(turn)
+    assert ed.get("account").json() == {
+        "account": w.conn.account_label, "whose": "lent", "held_by": "eva", "may": ["read"]}
+    with Salesforce(_rows({"Id": LEAD})) as sf:
+        assert ed.get("query", soql="SELECT Id FROM Lead").json()["total"] == 1
+        assert ed.send("patch", f"records/Lead/{LEAD}", {"fields": {"Title": "x"}}).status_code == 403
+        assert len(sf.calls) == 1
+
+
+def test_it_reads_through_the_mcp_server_too(w):
+    turn, _ = w.asked_by_an_editor(w.echo)
+    access = async_to_sync(CanopyPATVerifier().verify_token)(caller_tokens.mint(turn, scoped=True))
+    tok = auth_context_var.set(AuthenticatedUser(access))
+    try:
+        got = async_to_sync(mcp.call_tool)("salesforce_account", {}).structured_content
+        with pytest.raises(ToolError):
+            async_to_sync(mcp.call_tool)("salesforce_delete_record", {"object_name": "Lead", "record_id": LEAD})
+    finally:
+        auth_context_var.reset(tok)
+    assert "read" in json.dumps(got) and w.conn.account_label in json.dumps(got)
+
+
+def test_it_stops_with_the_run_the_lend_or_the_persons_access(w):
+    turn, ed = w.asked_by_an_editor(w.echo)
+    ask = lambda: _error(ed.get("query", soql="SELECT Id FROM Lead"))  # noqa: E731
+    with Salesforce() as sf:
+        w.lend(w.echo)
+        assert ask() == (403, "tool_not_given")
+        w.lend(w.echo, "read")
+        Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE, finished_at=timezone.now())
+        assert ask() == (403, "not_in_a_run")
+        Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, finished_at=None)
+        AgentGrant.objects.filter(agent=w.echo).delete()
+        assert ask() == (403, "not_in_a_run")
     assert sf.calls == []
 
 

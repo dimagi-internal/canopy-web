@@ -143,12 +143,38 @@ def canopy_tool_globs(entry: dict | None) -> list[str]:
 
 def resolve(raw: str) -> Grant | None:
     """The grant behind a raw token, or None. Fails closed on anything odd."""
-    from apps.agents.published_profiles import profile
-
     if not raw or not raw.startswith(PREFIX):
         return None
-    tok = (CallerToken.objects.select_related("turn", "chat_session")
-           .filter(token_hash=_hash(raw)).first())
+    return _resolve_row(CallerToken.objects.select_related("turn", "chat_session")
+                        .filter(token_hash=_hash(raw)).first())
+
+
+def reading_run(user, credential: dict | None) -> Turn | None:
+    """The whole-agent run `user`'s request is made INSIDE when that run reaches canopy as its asker: `credential` is
+    the caller token canopy-web issued it, resolved again now, and its turn is running, not confined, not sensitive
+    and an agent's its asker may still use whole. None otherwise. The token only reads (`Grant.read_only`), so whatever is given on this answer
+    must be a read. The agent's own login has `turn_asker.serving_turn`."""
+    from apps.agents import turn_context  # noqa: PLC0415 — cycle: turn_context -> harness -> this
+    from apps.tokens import kinds  # noqa: PLC0415 — tokens.middleware imports this module
+
+    from .routing import EXECUTING  # noqa: PLC0415 — routing imports the models this module is imported beside
+
+    cred = credential or {}
+    if user is None or kinds.kind_of(cred) is not kinds.KINDS[kinds.CALLER_TOKEN] or cred.get("id") is None:
+        return None
+    grant = _resolve_row(CallerToken.objects.select_related("turn", "chat_session").filter(pk=cred["id"]).first())
+    if grant is None or not grant.read_only or grant.sensitive or grant.user is None or grant.user.pk != user.pk:
+        return None
+    turn = grant.turn
+    if turn.status not in EXECUTING and not _handed_to_session(turn):
+        return None
+    # Asked again now: someone taken off the agent's access list mid-run has no more reads.
+    return turn if turn_context.for_turn(turn, turn.acting_agent).access == turn_context.FULL else None
+
+
+def _resolve_row(tok: CallerToken | None) -> Grant | None:
+    from apps.agents.published_profiles import profile
+
     now = timezone.now()
     if tok is None or tok.expires_at <= now:
         return None

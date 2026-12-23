@@ -7,7 +7,8 @@ A box still stages the connection's token for scripts (`canopy cred connection-t
 its scopes allow, so the classes hold for these tools and are not a wall around the account.
 
 Who is calling is the server's own answer, never the caller's: the login canopy-web issued for a turn that is running
-now and isn't confined (`turn_asker.serving_turn`). Which account: the one the person who started the turn lent it
+now and isn't confined (`turn_asker.serving_turn`). A run asked for by someone who doesn't run the agent reaches
+canopy as that person, only to read (`caller_tokens.reading_run`): it uses the agent's account too, only to read. Which account: the one the person who started the turn lent it
 for a while, else the agent's own connection, else the one lent to it (`services.connection_for_agent`), the same
 order a box uses. Then the allowlist (`calls`), the classes, and `call_service.send`, the path a screen's calls take,
 so limits, one renewal on a 401 and the audit are the same. A write is an Event naming the run.
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from apps.harness import turn_asker
+from apps.harness import caller_tokens, turn_asker
 
 from . import access_sources, call_service, mcp_catalog, mcp_manifest, server_key, server_tokens, services, temporary
 
@@ -47,22 +48,29 @@ class Caller:
 def caller(request, provider: str) -> Caller:
     user = request.user
     turn = turn_asker.serving_turn(user, session_login_live=True)
+    reads_only = turn is None
+    if reads_only:
+        turn = caller_tokens.reading_run(user, getattr(request, "auth_credential", None))
     agent = turn_asker.turn_agent(turn) if turn is not None else None
-    if agent is None or not agent.is_own_login(user):
-        raise services.ConnectionError("not_in_a_run", "Only an agent's own login, inside a run that is going now and "
-                                                       "isn't confined to a caller, can use this.")
+    if agent is None or not (reads_only or agent.is_own_login(user)):
+        raise services.ConnectionError("not_in_a_run", "Only an agent, inside a run that is going now and isn't "
+                                                       "confined to a caller, can use this.")
     title = access_sources.title(provider)
+
+    def may(classes) -> tuple[str, ...]:
+        return tuple(c for c in classes if c == "read" or not reads_only)
+
     row = temporary.for_turn(agent, provider, turn)
     if row is not None:
         return Caller(user, agent, turn, access_sources.GrantSource(row, provider, agent.workspace_id),
-                      mcp_catalog.CLASSES, row.account_label, "person", "the person who started this run")
+                      may(mcp_catalog.CLASSES), row.account_label, "person", "the person who started this run")
     try:
         conn = services.connection_for_agent(agent, provider, turn=turn)
     except services.NotConnected:
         raise services.NotConnected(f"{agent.slug} has no {title} connection. An admin of {agent.slug} can connect one "
                                     f"on its page, or lend it another agent's.") from None
     own = conn.agent_id == agent.pk
-    return Caller(user, agent, turn, access_sources.ConnectionSource(conn), mcp_manifest.classes_for(agent, conn),
+    return Caller(user, agent, turn, access_sources.ConnectionSource(conn), may(mcp_manifest.classes_for(agent, conn)),
                   conn.account_label, "own" if own else "lent",
                   conn.agent.slug if conn.agent_id else "the person who lent it")
 

@@ -144,7 +144,8 @@ Vocabulary (closed — add to it deliberately, never in passing):
 * ``caller-token`` — a confined turn's ``cct_`` caller token
   (``apps/harness/caller_tokens.py``): the turn is read from the token, never an
   argument. Used by ``HAND_TOOL_GATES``, and by the two agent-task routes a turn that
-  holds a task answers it through (``apps/agent_tasks/api.py``).
+  holds a task answers it through (``apps/agent_tasks/api.py``). Beside ``agent-login`` on the
+  Salesforce reads, it is the whole-agent run's token (``caller_tokens.reading_run``).
 * ``host-grant`` — a person's own DPoP-bound host-grant token, the only credential
   an MCP Apps View's button call carries (``apps/mcp/delegation.py``). Used only by
   ``HAND_TOOL_GATES``.

@@ -2,7 +2,8 @@
 
 Each route is an MCP tool of the same name on the canopy-web server every agent already has. They use the agent's own
 Salesforce connection or the one lent to it, and a lend's classes decide which work (`agent_calls`): reads need
-`read`, creating and updating `change`, deleting `delete`. People at a screen use `connections/salesforce/request`.
+`read`, creating and updating `change`, deleting `delete`. A run asked for by someone
+who doesn't run the agent only reads (`caller_tokens.reading_run`). People at a screen use `connections/salesforce/request`.
 """
 from __future__ import annotations
 
@@ -123,7 +124,7 @@ def _said(fn):
 
 
 @router.get("/account", response={200: SalesforceAccountOut, **_REFUSED}, summary="My Salesforce account and what I may do")
-@gate("agent-login")
+@gate("agent-login", "caller-token")
 def salesforce_account(request: HttpRequest) -> dict:
     """Which Salesforce account this agent's calls are made as, and whether it may read, change or delete. Calls
     nothing at Salesforce. 409 `not_connected` when the agent has none."""
@@ -132,7 +133,7 @@ def salesforce_account(request: HttpRequest) -> dict:
 
 
 @router.get("/query", response={200: SalesforceRowsOut, **_REFUSED}, summary="Run a SOQL query in Salesforce")
-@gate("agent-login")
+@gate("agent-login", "caller-token")
 def salesforce_query(request: HttpRequest, soql: str = Query("", max_length=20000),
                      next_page: str = Query("", max_length=60)) -> dict:
     """Send `soql`, or `next_page` from the answer before. Reports and dashboards are records too: find one with
@@ -145,7 +146,7 @@ def salesforce_query(request: HttpRequest, soql: str = Query("", max_length=2000
 
 
 @router.get("/search", response={200: SalesforceAnswerOut, **_REFUSED}, summary="Search Salesforce text (SOSL)")
-@gate("agent-login")
+@gate("agent-login", "caller-token")
 def salesforce_search(request: HttpRequest, sosl: str = Query(..., min_length=1, max_length=20000)) -> dict:
     """Search across objects, as in `FIND {Acme} IN NAME FIELDS RETURNING Account(Id, Name), Contact(Id, Name)`."""
     return _said(lambda who: {"answer": tools.plain(agent_calls.call(who, "GET", "search", {"q": sosl}))})(request)
@@ -153,7 +154,7 @@ def salesforce_search(request: HttpRequest, sosl: str = Query(..., min_length=1,
 
 @router.get("/relationship", response={200: SalesforceRelationshipOut, **_REFUSED},
             summary="How recently an organisation was dealt with")
-@gate("agent-login")
+@gate("agent-login", "caller-token")
 def salesforce_relationship(request: HttpRequest,
                             name: list[str] = Query(..., min_length=1, max_length=6, description="Its names: send both "
                                                     "the acronym and the full name."),
@@ -166,7 +167,7 @@ def salesforce_relationship(request: HttpRequest,
 
 @router.get("/objects/{object_name}", response={200: SalesforceAnswerOut, **_REFUSED},
             summary="A Salesforce object's fields and relationships")
-@gate("agent-login")
+@gate("agent-login", "caller-token")
 def salesforce_describe(request: HttpRequest, object_name: str, everything: bool = False) -> dict:
     """Each field's name, label, type, picklist values and whether it can be set, and the child relationships. With
     `everything`, Salesforce's whole description, which is very large."""
@@ -174,7 +175,7 @@ def salesforce_describe(request: HttpRequest, object_name: str, everything: bool
 
 
 @router.get("/reports/{report_id}", response={200: SalesforceAnswerOut, **_REFUSED}, summary="Run a Salesforce report")
-@gate("agent-login")
+@gate("agent-login", "caller-token")
 def salesforce_report(request: HttpRequest, report_id: str, describe_only: bool = False,
                       where: list[str] = Query([], description="`COLUMN=value`, each replacing the report's own "
                                                                "filters.")) -> dict:
@@ -196,7 +197,7 @@ def salesforce_report(request: HttpRequest, report_id: str, describe_only: bool 
 
 @router.get("/dashboards/{dashboard_id}", response={200: SalesforceAnswerOut, **_REFUSED},
             summary="A Salesforce dashboard's data")
-@gate("agent-login")
+@gate("agent-login", "caller-token")
 def salesforce_dashboard(request: HttpRequest, dashboard_id: str, describe_only: bool = False) -> dict:
     """Each component's data as of the dashboard's last refresh. `describe_only` gives its layout and filters."""
     path = f"analytics/dashboards/{dashboard_id}" + ("/describe" if describe_only else "")
