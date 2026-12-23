@@ -131,7 +131,7 @@ def test_the_cli_runs_as_the_box_and_its_output_is_parsed(cr, monkeypatch):
 def test_a_cli_failure_carries_its_own_words(cr, monkeypatch):
     monkeypatch.setattr(cr.subprocess, "run", lambda argv, **kw: types.SimpleNamespace(
         returncode=1, stdout="", stderr="Error: no runner token"))
-    with pytest.raises(RuntimeError, match="no runner token"):
+    with pytest.raises(cr.CanopyCliFailed, match="no runner token"):
         cr._run_vault_cli("rid")
 
 
