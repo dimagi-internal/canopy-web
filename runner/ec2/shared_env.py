@@ -29,7 +29,7 @@ The rules it exists to keep:
   writable — the caches under .build/ are root's alone.
 * **Never in place.** A generation is built in its final directory (uv and npm write absolute paths)
   marked `.incomplete`, made current only when whole, and the previous one is kept, so a turn that
-  started on it keeps working. Older ones are removed.
+  started on it keeps working. Older ones are removed once no process runs from them.
 * **Nothing changes until something new is published.** Same versions as `current`: no build.
 
 Stdlib only; runs with the system python3. `--build` (the timer), `--check` (exit 1 if `current`
@@ -483,7 +483,31 @@ def publish(prefix: pathlib.Path, gen: pathlib.Path) -> None:
     os.replace(tmp, prefix / "current")
 
 
-def prune_generations(prefix: pathlib.Path, keep: int = KEEP_GENERATIONS) -> list[str]:
+def generations_running(prefix: pathlib.Path, *, proc: pathlib.Path = pathlib.Path("/proc")) -> set[str] | None:
+    """The generations a process on this machine was started from (its program or its command line
+    is in one: every turn's Claude Code or adapter is); None when that cannot be known."""
+    pattern = re.compile(re.escape(f"{prefix}/gens/") + r"([^/\s\0]+)/")
+    found: set[str] = set()
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return None
+    if not pids:
+        return None
+    for pid in pids:
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            try:
+                found.update(pattern.findall((proc / pid / "cmdline").read_text(errors="replace")))
+                found.update(pattern.findall(os.readlink(proc / pid / "exe")))
+            except PermissionError:
+                return None
+    return found
+
+
+def prune_generations(prefix: pathlib.Path, keep: int = KEEP_GENERATIONS, *,
+                      running=None) -> list[str]:
+    """Remove all but the newest `keep` generations and any a running turn was started from: its
+    tools would go from under it."""
     gens = prefix / "gens"
     if not gens.is_dir():
         return []
@@ -495,6 +519,9 @@ def prune_generations(prefix: pathlib.Path, keep: int = KEEP_GENERATIONS) -> lis
         if len(keep_set) >= keep:
             break
         keep_set.add(g.name)
+    if any(g.name not in keep_set for g in complete):
+        in_use = (running or generations_running)(prefix)
+        keep_set |= {g.name for g in complete} if in_use is None else in_use
     removed = []
     for g in gens.iterdir():
         if g.name in keep_set:
@@ -701,7 +728,7 @@ Description=Canopy shared toolchain: rebuild when its inputs move
 
 [Timer]
 OnBootSec=3min
-OnUnitActiveSec=6h
+OnUnitActiveSec=1h
 RandomizedDelaySec=10min
 Persistent=true
 
