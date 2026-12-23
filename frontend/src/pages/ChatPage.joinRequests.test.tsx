@@ -70,7 +70,7 @@ afterEach(() => {
   sessionStorage.clear()
 })
 
-const page = () => renderWithRouter(<ChatPage />, { at: '/w/w1/sessions/s1', path: '/w/:workspace/sessions/:id' })
+const page = () => renderWithRouter(<ChatPage />, { at: '/ide/s1', path: '/ide/:id' })
 
 describe('a request to join, in the chat page', () => {
   it('shows its owner who asked, inline, with Add them and Decline', async () => {

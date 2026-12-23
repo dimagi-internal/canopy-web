@@ -147,33 +147,11 @@ const ThreadPage = lazySection(() =>
   import('./pages/threads/ThreadPage').then((m) => ({ default: m.ThreadPage })),
 )
 
-// The standalone live-chat route is lazy — it pulls in the canopy-ui/chat kit
-// (WebSocket hook + presentational tree) and react-markdown only when opened.
-const ChatPage = lazySection(() =>
-  import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })),
-)
-// The desktop session IDE: project tree + the open chat. Lazy for the same
-// reason as ChatPage, which it embeds.
+// Your sessions: the tree beside the open chat. Lazy — it pulls in the canopy-ui/chat
+// kit (WebSocket hook + presentational tree) and react-markdown only when opened.
 const IdePage = lazySection(() =>
   import('./pages/ide/IdePage').then((m) => ({ default: m.IdePage })),
 )
-const ChatListPage = lazySection(() =>
-  import('./pages/ChatListPage').then((m) => ({ default: m.ChatListPage })),
-)
-
-// Force a full remount of ChatPage per session id. Without this, navigating
-// chat/A -> chat/B reuses the same component instance (react-router only
-// re-renders on a param change) — its useState cells (scroll-back cursor,
-// oldestTurn, etc.) and the WS socket from useSessionSocket all carry over,
-// so an in-flight loadAll/loadFull response from session A can splice
-// into session B's transcript. Keying on `id` makes React tear down and
-// rebuild the whole subtree (state + attach/detach + WS effects all
-// re-fire cleanly) on every session switch.
-function ChatPageRoute() {
-  const { id } = useParams()
-  return <ChatPage key={id} />
-}
-
 // Legacy flat tenant surface (e.g. /agents, /ddd/foo) → the active workspace's
 // scoped path. Waits for the workspace list so `active` is known.
 export function TenantRedirect({ to }: { to: string }) {
@@ -222,12 +200,12 @@ function WorkspaceIndex() {
   return <Navigate to={scopedPath(workspace, '/agents')} replace />
 }
 
-// /w/:workspace/chat(/:id) → /w/:workspace/sessions(/:id), query and hash kept.
+// /w/:workspace/sessions(/:id), and its older name /chat(/:id) → /ide(/:id), where every
+// session opens. Query and hash kept: `?agent=` narrows the list to one agent.
 export function SessionsRedirect() {
-  const { workspace = '', id } = useParams()
+  const { id } = useParams()
   const { search, hash } = useLocation()
-  const page = scopedPath(workspace, id ? `/sessions/${encodeURIComponent(id)}` : '/sessions')
-  return <Navigate to={`${page}${search}${hash}`} replace />
+  return <Navigate to={`${id ? `/ide/${encodeURIComponent(id)}` : '/ide'}${search}${hash}`} replace />
 }
 
 // /w/:workspace/projects/:agent/:ref → the project's one page at its address;
@@ -478,28 +456,14 @@ export const routeTable: RouteObject[] = [
       { path: '/w/:workspace/projects/:agent/:ref', handle: REDIRECT, element: <ProjectPageRedirect /> },
       { path: '/w/:workspace/projects/:agent/:ref/people/:person', handle: REDIRECT, element: <ProjectPageRedirect /> },
       { path: '/w/:workspace/schedules', element: <SchedulesPage /> },
-      {
-        path: '/w/:workspace/sessions',
-        element: (
-          <LazySection>
-            <ChatListPage />
-          </LazySection>
-        ),
-      },
-      {
-        path: '/w/:workspace/sessions/:id',
-        element: (
-          <LazySection>
-            <ChatPageRoute />
-          </LazySection>
-        ),
-      },
-      // One failure investigation, in words: the /ide delayed marker, the session page,
+      // One failure investigation, in words: the session's delayed marker,
       // the Supervisor's failure alert and a stuck-message email open it.
       { path: '/w/:workspace/investigations/:id', element: <InvestigationPage /> },
-      // The page's old address: Slack threads, pushes and mail already carry it.
-      { path: '/w/:workspace/chat', element: <SessionsRedirect /> },
-      { path: '/w/:workspace/chat/:id', element: <SessionsRedirect /> },
+      // A session's workspace address: Slack threads, pushes, mail and join links carry it.
+      { path: '/w/:workspace/sessions', handle: REDIRECT, element: <SessionsRedirect /> },
+      { path: '/w/:workspace/sessions/:id', handle: REDIRECT, element: <SessionsRedirect /> },
+      { path: '/w/:workspace/chat', handle: REDIRECT, element: <SessionsRedirect /> },
+      { path: '/w/:workspace/chat/:id', handle: REDIRECT, element: <SessionsRedirect /> },
       { path: '/w/:workspace/activity', element: <ActivityPage /> },
       // A team of agents syncing in rounds (canopy `huddle`), derived from turns.
       { path: '/w/:workspace/huddles', element: <LazySection><HuddlesPage /></LazySection> },

@@ -74,12 +74,12 @@ describe('closeResultMessage', () => {
 
 describe('closeDestination', () => {
   it('goes back when the previous entry is a page of this app', () => {
-    expect(closeDestination(3, 'dimagi')).toBe(-1)
+    expect(closeDestination(3)).toBe(-1)
   })
 
   it('falls back to the chat list when the chat was opened directly', () => {
-    expect(closeDestination(0, 'dimagi')).toBe('/w/dimagi/sessions')
-    expect(closeDestination(undefined, 'dimagi')).toBe('/w/dimagi/sessions')
+    expect(closeDestination(0)).toBe('/ide')
+    expect(closeDestination(undefined)).toBe('/ide')
   })
 })
 

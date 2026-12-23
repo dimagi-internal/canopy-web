@@ -23,6 +23,7 @@ import { refreshAccountMenu, useAccountMenu } from './accountMenuStore'
 import { scopedPath } from '@/lib/scopedLinks'
 import { wsUrl } from '@/lib/wsUrl'
 import { usePresenceReconnectNonce } from '@/presence/usePresenceReconnectNonce'
+import { useOpenSessionPath } from '@/presence/openSession'
 import { canopyPresenceRules } from '@/presence/routes'
 import { CanopyWidget } from '@/widget/CanopyWidget'
 import { CommandPalette } from '@/components/work/CommandPalette'
@@ -30,7 +31,6 @@ import { KeyboardHelp } from '@/components/work/KeyboardHelp'
 import { ACCOUNT_ITEMS, HELP_ITEMS, activeHref, guestNav, isNavEntryActive, menuSections, resolveNav, switchWorkspacePath, type ResolvedNavEntry, type ResolvedNavItem } from './nav'
 import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import { useAppBarHidden } from './appBarStore'
-import { useIsPhone } from '@/hooks/useIsPhone'
 import { isAppPagePath, useAppChrome } from '@/workspaceApps/appChrome'
 
 /**
@@ -436,7 +436,8 @@ function NewWorkspaceLink() {
 // `usePresence` hook from canopy-ui.
 function PresenceHeaderBadge() {
   const { pathname } = useLocation()
-  const location = pageKeyFor('canopy', pathname, canopyPresenceRules)
+  const openSession = useOpenSessionPath()
+  const location = pageKeyFor('canopy', openSession ?? pathname, canopyPresenceRules)
   const { viewers } = usePresence({ url: wsUrl('ws/presence/'), location })
   return <PresenceBadge viewers={viewers} />
 }
@@ -578,17 +579,9 @@ function AppShell() {
     /^\/(me|people\/me|settings)(\/|$)/.test(location.pathname) ||
     // An individual Agent Workspace (/agents/<slug>) is a full-bleed workbench
     // like DDD; the bare /agents LIST stays in the standard container.
-    /^\/agents\/[^/]+/.test(location.pathname) ||
-    // The standalone live chat (/w/:ws/sessions/:id) is a full-height surface —
-    // the composer must sit at the viewport bottom with the list scrolling
-    // above it, not flow inside the padded max-w container.
-    /\/sessions\/[^/]+/.test(location.pathname)
-  // /ide can fold the app bar away for vertical room; its own ☰ brings it back. On a
-  // phone the standalone chat can too (`PhoneChatNav`); from md up its bar always shows.
-  const phone = useIsPhone()
-  const appBarHidden = useAppBarHidden() && (
-    location.pathname.startsWith('/ide') || (phone && /^\/w\/[^/]+\/sessions\/[^/]+/.test(location.pathname))
-  )
+    /^\/agents\/[^/]+/.test(location.pathname)
+  // /ide can fold the app bar away for vertical room; its own ☰ brings it back.
+  const appBarHidden = useAppBarHidden() && location.pathname.startsWith('/ide')
   // An installed app's page takes the whole width, unpadded: its own header and frame lay it out
   // (`WorkspaceAppPage`). One whose page asks for it lets this bar fold away (`appChrome.ts`): sticky,
   // sliding up while the person scrolls down, gone while the app's toggle has folded it.

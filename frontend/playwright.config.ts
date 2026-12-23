@@ -43,11 +43,11 @@ export default defineConfig({
     // A project's testIgnore replaces the top-level one, so it repeats it. phone-lists is a
     // phone check: a desktop browser at 390px still has hover and a fine pointer, so it draws
     // the desktop table, which rightly does not fit.
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] }, testIgnore: [...IGNORE, /phone-lists\.spec\.ts/] },
+    { name: 'desktop', use: { ...devices['Desktop Chrome'] }, testIgnore: [...IGNORE, /phone-(lists|chat-header)\.spec\.ts/] },
     {
       name: 'mobile',
       use: { ...devices['Pixel 7'] },
-      testMatch: /(supervisor|mobile-a11y|phone-lists)\.spec\.ts/,
+      testMatch: /(supervisor|mobile-a11y|phone-lists|phone-chat-header)\.spec\.ts/,
     },
   ],
   webServer: [

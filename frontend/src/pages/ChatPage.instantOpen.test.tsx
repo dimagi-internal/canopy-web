@@ -62,7 +62,7 @@ afterEach(() => {
   forgetAll()
 })
 
-const page = () => renderWithRouter(<ChatPage compact />, { at: '/ide/s1', path: '/ide/:id' })
+const page = () => renderWithRouter(<ChatPage />, { at: '/ide/s1', path: '/ide/:id' })
 
 describe('opening a chat', () => {
   it('opens one a list named as ordinary at once, and paints the REST tail before the snapshot', async () => {

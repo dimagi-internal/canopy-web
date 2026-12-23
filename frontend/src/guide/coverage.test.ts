@@ -57,6 +57,6 @@ describe('isDocumentable', () => {
 
   it('includes real surfaces', () => {
     expect(isDocumentable('/settings')).toBe(true)
-    expect(isDocumentable('/w/:workspace/sessions/:id')).toBe(true)
+    expect(isDocumentable('/ide/:id')).toBe(true)
   })
 })

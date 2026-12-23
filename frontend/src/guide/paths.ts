@@ -60,10 +60,10 @@ export const USER_ROLES: UserRole[] = [
     title: 'User — you interact with an agent',
     who: 'Someone with work to hand to an agent, or a question waiting on them.',
     enforcement: 'Workspace member. Any role, including viewer.',
-    startHere: 'Open Sessions in a workspace and start a chat with an agent.',
+    startHere: 'Open Sessions and start a chat with an agent.',
     surfaces: [
-      '/w/:workspace/sessions',
-      '/w/:workspace/sessions/:id',
+      '/ide',
+      '/ide/:id',
       '/supervisor',
       '/settings',
       '/system',

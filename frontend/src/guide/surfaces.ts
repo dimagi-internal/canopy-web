@@ -116,15 +116,15 @@ export const SURFACES: SurfaceDescriptor[] = [
   },
   {
     path: '/ide',
-    flat: 'personal/global: the desktop session IDE — your sessions across every workspace and runner',
-    title: 'IDE',
-    use: 'When you run sessions on several runners or computers and want them in one tree.',
+    flat: 'personal/global: your sessions across every workspace and runner',
+    title: 'Sessions',
+    use: 'When you want to pick up any of your sessions, from any device, or start one.',
   },
   {
     path: '/ide/:id',
-    flat: 'personal/global: one session open in the IDE; the session itself names its workspace',
-    title: 'IDE — one session',
-    use: 'When you want one session open beside the IDE tree.',
+    flat: 'personal/global: one session open beside the list; the session itself names its workspace',
+    title: 'One session',
+    use: 'When you talk with an agent.',
   },
   {
     path: '/schedules',
@@ -663,18 +663,8 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want to see this workspace\'s recurring schedules.',
   },
   {
-    path: '/w/:workspace/sessions',
-    title: 'Sessions',
-    use: 'When you want to pick up a chat or runner session from any device.',
-  },
-  {
-    path: '/w/:workspace/sessions/:id',
-    title: 'One chat',
-    use: 'When you talk with an agent.',
-  },
-  {
     path: '/w/:workspace/investigations/:id',
-    home: '/w/:workspace/sessions',
+    home: '/w/:workspace/agents',
     title: 'One failure investigation',
     use: 'When a message of yours failed or waited, and you want to know what went wrong and who is fixing it.',
   },

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { isFolded, withFold } from '@/components/sessions/sessionBundle'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { ChevronDown, ChevronUp, Menu, MoreHorizontal } from 'lucide-react'
 import { WorkbenchRail, WorkbenchShell } from 'canopy-ui'
@@ -51,11 +51,12 @@ import {
   collapsedIds,
   deleteConsequence,
   sessionBelow,
+  type IdeFilters,
   type IdeState,
 } from './ideTree'
 
 /**
- * /ide — a desktop, emdash-style session viewer across every runner and login:
+ * /ide — an emdash-style session viewer across every runner and login:
  * a tree of emdash projects (repos and agents) with their sessions, each row
  * showing what the server reports about it, and the open session on the right.
  *
@@ -67,8 +68,8 @@ export function IdePage() {
   const { id } = useParams()
   const navigate = useNavigate()
   const {
-    filters,
-    setFilters,
+    filters: savedFilters,
+    setFilters: setSavedFilters,
     collapsed,
     setCollapsed,
     collapsedLinks,
@@ -78,6 +79,17 @@ export function IdePage() {
     railHidden,
     setRailHidden,
   } = useIdePrefs()
+  // `?agent=` (an agent page's "All sessions"): that agent's sessions only, until
+  // "Show all". It has filters of its own, never saved: everyone's sessions with that
+  // agent, whatever your saved filters hide.
+  const [params] = useSearchParams()
+  const [onlyAgent, setOnlyAgent] = useState(() => params.get('agent'))
+  const [agentFilters, setAgentFilters] = useState<IdeFilters>({
+    ...DEFAULT_FILTERS,
+    states: { yours: true, working: true, done: true },
+  })
+  const filters = onlyAgent ? agentFilters : savedFilters
+  const setFilters = onlyAgent ? setAgentFilters : setSavedFilters
   const state = filters.archived ? 'all' : 'active'
   const {
     sessions,
@@ -141,7 +153,7 @@ export function IdePage() {
     return sourceChips(listed, (s) => (s.agent_slug ? names.get(s.agent_slug) ?? s.agent_slug : s.project || s.emdash_project || 'no agent'))
   }, [agents, sessions, filters.archived])
 
-  const tree = useMemo(() => buildTree(sessions, filters, undefined, me), [sessions, filters, me])
+  const tree = useMemo(() => buildTree(onlyAgent ? sessions.filter((s) => s.agent_slug === onlyAgent) : sessions, filters, undefined, me), [sessions, onlyAgent, filters, me])
   // What each folder's + starts a session with: the agent of that name, else a
   // repo some online runner holds. A folder with neither gets no +.
   const repos = useMemo(() => repoChoices(runners), [runners])
@@ -191,8 +203,10 @@ export function IdePage() {
   const filteredOut = sessions.filter(
     (s) => (filters.archived || s.status !== 'archived') && !collapsedKids.has(s.id),
   ).length - shown.length
-  const showAll = () =>
+  const showAll = () => {
+    if (onlyAgent) return setOnlyAgent(null)
     setFilters((f) => ({ ...DEFAULT_FILTERS, archived: f.archived }))
+  }
   // The agent panel's close review reads what is on screen, as you.
   useCloseReview(shown, state)
   const totals = useMemo(() => {
@@ -659,7 +673,6 @@ export function IdePage() {
         {id ? (
           <ChatPage
             key={id}
-            compact
             editTitle={id === justCreated}
             onTitleChange={() => void refresh()}
             onLeave={(relayed) => {

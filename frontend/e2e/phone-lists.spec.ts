@@ -8,7 +8,7 @@ import { test, expect } from '@playwright/test'
 // Runs on the mobile project (playwright.config testMatch). PHONE_SHOTS=<dir> also saves a
 // full-page screenshot of each list, for a PR's before/after.
 
-const LISTS = ['/w/dimagi/agents', '/w/dimagi/projects', '/w/dimagi/tasks', '/w/dimagi/sessions', '/w/dimagi/activity']
+const LISTS = ['/w/dimagi/agents', '/w/dimagi/projects', '/w/dimagi/tasks', '/w/dimagi/activity']
 
 test.use({ viewport: { width: 390, height: 844 } })
 

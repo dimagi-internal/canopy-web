@@ -112,8 +112,6 @@ PAGES: frozenset[str] = frozenset({
     "/w/:workspace/mcp",
     "/w/:workspace/agents/new",
     "/w/:workspace/schedules",
-    "/w/:workspace/sessions",
-    "/w/:workspace/sessions/:id",
     "/w/:workspace/investigations/:id",
     "/w/:workspace/activity",
     "/w/:workspace/huddles",

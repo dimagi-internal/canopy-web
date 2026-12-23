@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SessionAudienceLine } from '@/components/SessionAudienceLine'
-import { clsx } from 'clsx'
 import { useParams } from 'react-router-dom'
 import {
   appResourceUpdate,
@@ -35,7 +34,6 @@ import { SlackThreadChip } from '@/components/chat/SlackThreadChip'
 import { MessageContextMenu } from '@/components/chat/MessageContextMenu'
 import { useSessionMemory } from '@/components/chat/SessionMemoryToggles'
 import { TitleInput } from '@/components/chat/TitleInput'
-import { PhoneChatNav } from '@/components/chat/PhoneChatNav'
 import { SessionStatusChip } from '@/components/chat/SessionStatusChip'
 import { runsInLabel } from '@/lib/vocabulary'
 import { sessionTargetLabel } from '@/components/chat/sessionTargetLabel'
@@ -72,21 +70,19 @@ import { SessionLoadFailed, SessionUnavailable } from '@/components/chat/Session
 import { openInBrowser, passkeysWorkHere } from '@/auth/passkeyHere'
 import { useAuth } from '@/auth/AuthProvider'
 import { cachedMessages, rememberMessages } from './chat/sessionCache'
+import { scopedPath } from '@/lib/scopedLinks'
+import { setOpenSessionPath } from '@/presence/openSession'
 import { readableSessionTitle, UNTITLED_SESSION } from '@/components/chat/sessionDisplayTitle'
 
 /**
- * Standalone live-chat route (/w/:workspace/sessions/:id). Wires canopy's
+ * One session's live chat, the right pane of /ide/:id. Wires canopy's
  * WebSocket URL + REST session-meta/history/liveness + react-markdown into the
  * reusable `canopy-ui/chat` ChatPanel. All live chat state lives in
- * `useSessionSocket`; this page supplies seams (attach/detach, scroll-back,
+ * `useSessionSocket`; this supplies seams (attach/detach, scroll-back,
  * full backfill, running/idle) + a minimal title shell.
  *
- * Also the right pane of /ide/:id, where `onLeave` replaces the page's own
- * navigation: closing a session opens the next one in the tree instead of
- * leaving /ide, and a move between workspaces keeps the /ide URL (it names no workspace).
- * `compact` is /ide's denser header: title, target and status on one line.
- * `sessionPath` is where another session opens (a fork made here); /ide keeps
- * it in /ide.
+ * `onLeave`: closing a session opens the next one in the tree instead of
+ * going back. `sessionPath` is where another session opens (a fork made here).
  */
 // Why Share to Slack is off in a sensitive conversation (the server refuses it too).
 const SENSITIVE_NO_SHARE = 'A sensitive conversation is never shared to Slack.'
@@ -104,13 +100,11 @@ export function ChatPage(props: Parameters<typeof ChatPageInner>[0] = {}) {
 
 function ChatPageInner({
   onLeave,
-  compact = false,
   sessionPath,
   editTitle = false,
   onTitleChange,
 }: {
   onLeave?: (relayed: boolean) => void
-  compact?: boolean
   sessionPath?: (s: ChatSession) => string
   /** Open with the title already being renamed — /ide's just-created session. */
   editTitle?: boolean
@@ -440,6 +434,12 @@ function ChatPageInner({
     pendingAnswer: answeredResuming,
     runnerFallback: meta?.runner_name ?? null,
   })
+  // Who else is here: /ide's address names no workspace, so the session says it.
+  const presencePath = meta && id ? scopedPath(meta.workspace, `/sessions/${encodeURIComponent(id)}`) : null
+  useEffect(() => {
+    setOpenSessionPath(presencePath)
+    return () => setOpenSessionPath(null)
+  }, [presencePath])
   // An untitled session reads as what it is and who it is with, never "Chat".
   const title = meta?.sensitive
     ? privateTitle(meta)
@@ -464,24 +464,23 @@ function ChatPageInner({
     <div className="flex h-full flex-col">
       {/* The header is for READING: the title and whether the agent is working.
           Actions live in ChatSessionMenu. Five buttons here once ran 145px past
-          a phone screen and scrolled the whole page sideways. */}
+          a phone screen and scrolled the whole page sideways. Everything but the
+          menu sits in one column that shrinks (the status under the title on a
+          phone), so no title, status or note can push the menu off the screen. */}
       <div
-        className={clsx(
-          'flex items-center gap-2 border-b border-border bg-background',
-          compact ? 'px-3 py-1' : 'px-4 py-2',
-        )}
+        className="flex items-center gap-2 border-b border-border bg-background px-3 py-1"
       >
-        {!compact && <PhoneChatNav />}
-        <div className={clsx('min-w-0', compact && 'flex items-baseline gap-1.5')}>
+        <div className="flex min-w-0 flex-1 flex-col md:flex-row md:items-center md:gap-2">
+        <div className="flex min-w-0 items-baseline gap-1.5">
           {actions.renaming && meta && canRename ? (
             <TitleInput
               initial={meta.title ?? ''}
               onSave={actions.renameTo}
               onCancel={() => actions.setRenaming(false)}
-              className={clsx('w-64 font-semibold', compact ? 'text-[13px]' : 'text-sm')}
+              className="w-64 max-w-full text-[13px] font-semibold"
             />
           ) : canRename ? (
-            <h1 className={clsx('truncate font-semibold text-foreground', compact ? 'text-[13px]' : 'text-sm')}>
+            <h1 className="truncate text-[13px] font-semibold text-foreground">
               <button
                 type="button"
                 onClick={() => actions.setRenaming(true)}
@@ -493,17 +492,17 @@ function ChatPageInner({
               </button>
             </h1>
           ) : (
-            <h1 className={clsx('truncate font-semibold text-foreground', compact ? 'text-[13px]' : 'text-sm')}>
+            <h1 className="truncate text-[13px] font-semibold text-foreground">
               {title}
             </h1>
           )}
           {targetLabel && (
             <p className="truncate text-[11px] text-muted-foreground">
-              {compact && '· '}
-              {targetLabel}
+              · {targetLabel}
             </p>
           )}
         </div>
+        <div className="flex min-w-0 items-center gap-2 md:max-w-[60%] md:shrink-0">
         <SessionStatusChip
           view={turn}
           boundRunner={meta?.runner_name}
@@ -515,12 +514,16 @@ function ChatPageInner({
         {id && meta?.delayed && (
           <DelayedMark id={id} workspace={meta.workspace} delayed={meta.delayed} testPrefix="session-delayed" />
         )}
-        {metaError && <span className="text-xs text-muted-foreground">· {metaError}</span>}
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+        {metaError && <span className="min-w-0 truncate text-xs text-muted-foreground">· {metaError}</span>}
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 md:ml-auto">
           {actions.closeNote && <span className="text-[12px] text-muted-foreground">{actions.closeNote}</span>}
           {actions.deleteNote && <span role="alert" className="text-[12px] text-destructive">{actions.deleteNote}</span>}
           {actions.resetNote && <span className="text-[12px] text-muted-foreground">{actions.resetNote}</span>}
           {actions.slackNote && <span className="text-[12px] text-muted-foreground">{actions.slackNote}</span>}
+        </div>
+        </div>
+        <div className="flex shrink-0 items-center">
           {id && (
             <ChatSessionMenu
               sessionId={id}

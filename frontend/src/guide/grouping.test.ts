@@ -46,8 +46,8 @@ describe('guideGroups', () => {
   })
 
   it('puts a detail route with its list route', () => {
-    const chats = guideGroups().find((g) => g.surfaces.some((s) => s.path === '/w/:workspace/sessions'))
-    expect(chats?.surfaces.map((s) => s.path)).toContain('/w/:workspace/sessions/:id')
+    const chats = guideGroups().find((g) => g.surfaces.some((s) => s.path === '/ide'))
+    expect(chats?.surfaces.map((s) => s.path)).toContain('/ide/:id')
   })
 
   it('files every page under a menu, its home, or its own group', () => {

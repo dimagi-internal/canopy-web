@@ -57,8 +57,8 @@ export const NAV: NavEntry[] = [
     label: 'Agents',
     items: [
       { path: 'agents', label: 'All agents', tenant: true },
-      // Where you talk to an agent: the workspace's live chats.
-      { path: 'sessions', label: 'Sessions', tenant: true },
+      // Where you talk to an agent: your sessions, across every workspace.
+      { path: '/ide', label: 'Sessions', tenant: false },
       { path: 'agents/new', label: 'New agent', tenant: true, capability: 'agent.work' },
       // The fleet syncing as a team: what each agent is on, and what they agree to push.
       { path: 'huddles', label: 'Huddles', tenant: true },
@@ -125,7 +125,6 @@ export const ACCOUNT_ITEMS: NavItem[] = [
   { path: '/settings', label: 'Settings', tenant: false },
   { path: '/sessions', label: 'Shared transcripts', tenant: false },
   { path: '/supervisor', label: 'Supervisor', tenant: false },
-  { path: '/ide', label: 'IDE', tenant: false },
 ]
 
 /** A destination with its href already resolved against the active tenant. */

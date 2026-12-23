@@ -1,5 +1,4 @@
 import type { ChatSession, CloseResult } from '@/api/chat'
-import { scopedPath } from '../../lib/scopedLinks'
 
 /**
  * Can this session be closed right now, and should we ask first?
@@ -64,10 +63,10 @@ export function closeResultMessage(r: CloseResult, s: CloseSubject): string | nu
  * previous entry is a page of this app, and going back returns you there (the
  * session list, a board, an agent page). A chat opened straight from a link or
  * a notification has nothing of ours behind it. Going back there would leave
- * the app, so it falls back to the workspace's chat list.
+ * the app, so it falls back to the session list.
  */
-export function closeDestination(historyIdx: unknown, workspace: string): -1 | string {
-  return typeof historyIdx === 'number' && historyIdx > 0 ? -1 : scopedPath(workspace, '/sessions')
+export function closeDestination(historyIdx: unknown): -1 | string {
+  return typeof historyIdx === 'number' && historyIdx > 0 ? -1 : '/ide'
 }
 
 /** How often, and for how long, the page checks whether a close relayed to a

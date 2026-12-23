@@ -124,7 +124,7 @@ describe('HomePage', () => {
     expect(await screen.findByText('My idle chat')).toBeTruthy()
     expect(screen.queryByText('Their chat')).toBeNull()
     expect(screen.queryByText('My archived chat')).toBeNull()
-    expect(screen.getByText('My idle chat').closest('a')?.getAttribute('href')).toBe('/w/connect/sessions/a')
+    expect(screen.getByText('My idle chat').closest('a')?.getAttribute('href')).toBe('/ide/a')
   })
 
   it('says when a session needs an answer', async () => {

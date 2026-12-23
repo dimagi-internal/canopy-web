@@ -21,7 +21,6 @@ import {
   closeResultMessage,
 } from '@/components/chat/closeAction'
 import type { MoveTarget } from '@/components/chat/MoveWorkspaceForm'
-import { scopedPath } from '@/lib/scopedLinks'
 import { forget as forgetSession } from './sessionCache'
 import { ApiError } from '@/api/problem'
 
@@ -127,7 +126,7 @@ export function useSessionActions({
     if (intent.confirm && !window.confirm('This chat is still working. Close it anyway?')) return
     const leave = () => {
       if (onLeave) return onLeave(false)
-      const to = closeDestination(window.history.state?.idx, meta.workspace)
+      const to = closeDestination(window.history.state?.idx)
       if (to === -1) navigate(-1)
       else navigate(to, { replace: true })
     }
@@ -179,7 +178,7 @@ export function useSessionActions({
       await deleteSessionContent(sessionId)
       forgetSession(sessionId)
       if (onLeave) return onLeave(false)
-      const to = closeDestination(window.history.state?.idx, meta.workspace)
+      const to = closeDestination(window.history.state?.idx)
       if (to === -1) navigate(-1)
       else navigate(to, { replace: true })
     } catch (err) {
@@ -232,12 +231,7 @@ export function useSessionActions({
     if (!sessionId) return
     const moved = await moveSession(sessionId, workspace)
     setMeta((prev) => (prev ? { ...prev, workspace: moved.workspace } : prev))
-    if (onLeave) return
-    // The URL names the workspace; keep it true so a reload lands here.
-    navigate(scopedPath(moved.workspace, `/sessions/${encodeURIComponent(sessionId)}`), {
-      replace: true,
-    })
-  }, [sessionId, setMeta, onLeave, navigate])
+  }, [sessionId, setMeta])
 
   // --- notify on every completion: optimistic, rolled back on failure.
   const toggleNotify = useCallback(async () => {
