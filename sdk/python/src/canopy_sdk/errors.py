@@ -18,7 +18,8 @@ WHAT IS CAUGHT, in web requests, background jobs and threads alike: everything l
 above, with the exception it was logged for (``exc_info``, or the one being handled when the line was
 logged, so ``logger.error("...")`` inside an ``except`` counts), and an exception nothing handled.
 Being refused is not a problem: Django's 404, 403 and bad requests are left out, and any class in
-``ignore=``. One exception is counted once, however many times it is logged on its way up.
+``ignore=``, also when a library logs one as an error (the product's own ``logger.error`` about one still
+counts). One exception is counted once, however many times it is logged on its way up.
 
 WHAT IS SENT, and nothing else (``check_report`` is the contract, on both sides): the exception's
 class, where in the code it happened, how often, when first and last, the code path of the latest
@@ -337,11 +338,15 @@ class Reporter:
         ambient = sys.exc_info()[1]
         if exc is not None:
             self._exception(exc)
-        elif ambient is not None and not self._expected(ambient):
+        elif ambient is None:
+            self._add(LOGGED_ERROR, self._stack())
+        elif not self._expected(ambient):
             self._exception(ambient)
         else:
-            # Nothing being handled, or something expected that the product still calls an error.
-            self._add(LOGGED_ERROR, self._stack())
+            # Something expected. The product may still call it an error; a library that logs it does not know better.
+            places = self._stack()
+            if places and places[-1][1]:
+                self._add(LOGGED_ERROR, places)
 
     def _expected(self, exc: BaseException) -> bool:
         return not isinstance(exc, Exception) or isinstance(exc, self._ignore + _expected_classes())

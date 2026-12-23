@@ -2,6 +2,13 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.49.0 — 2026-12-23
+
+**An exception you say is expected is not counted because a library logged it.**
+
+- A class in `ignore=` (or Django's 404, 403 and bad requests) was still counted, as `LoggedError`, when a framework
+  wrote its own error line while handling it. Now only the product's own `logger.error` about one counts.
+
 ## 0.48.0 — 2026-12-23
 
 **canopy being away no longer makes healthy products look stopped, and an installed copy can report.**

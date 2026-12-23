@@ -130,6 +130,26 @@ def test_being_refused_is_not_a_problem_but_an_upstream_refusal_is(reporter, cli
     assert p["type"].endswith("AuthenticationError")
 
 
+def test_an_expected_exception_counts_when_the_product_calls_it_an_error_not_when_a_library_does(reporter, client):
+    class Refused(Exception):
+        pass
+    reporter._ignore = (Refused,)
+    framework = {"log": logging.getLogger("framework")}
+    exec(compile("def handle():\n    log.error('Error calling tool')", "/opt/framework/server.py", "exec"), framework)
+
+    def refuse(say):
+        try:
+            raise Refused("no")
+        except Refused:
+            say()
+    refuse(framework["handle"])
+    refuse(lambda: log.exception("no"))      # logged with the exception itself: still expected
+    assert _sent(reporter, client) == []
+    refuse(lambda: log.error("the shop calls this one an error"))
+    framework["handle"]()                    # nothing expected is being handled
+    assert [(p["type"], p["count"]) for p in _sent(reporter, client)] == [("LoggedError", 1), ("LoggedError", 1)]
+
+
 def test_a_library_failure_is_placed_in_the_product_and_unknown_code_is_not_named(reporter, client):
     try:
         json.loads("{")

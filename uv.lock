@@ -457,6 +457,7 @@ dependencies = [
     { name = "canopy-acp" },
     { name = "canopy-cron" },
     { name = "canopy-transcript" },
+    { name = "dimagi-canopy" },
 ]
 
 [package.metadata]
@@ -465,6 +466,7 @@ requires-dist = [
     { name = "canopy-cron", editable = "packages/canopy_cron" },
     { name = "canopy-transcript", editable = "packages/canopy_transcript" },
     { name = "cryptography", marker = "extra == 'keys'", specifier = ">=42" },
+    { name = "dimagi-canopy", editable = "sdk/python" },
     { name = "websocket-client", marker = "extra == 'realtime'", specifier = ">=1.8,<2" },
 ]
 provides-extras = ["keys", "realtime"]
@@ -991,7 +993,7 @@ wheels = [
 
 [[package]]
 name = "dimagi-canopy"
-version = "0.48.0"
+version = "0.49.0"
 source = { editable = "sdk/python" }
 dependencies = [
     { name = "pyjwt", extra = ["crypto"] },
