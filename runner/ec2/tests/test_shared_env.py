@@ -435,12 +435,41 @@ def test_a_turn_user_gets_the_shared_tools_and_its_own_home(se, tb, tmp_path, mo
                                   ["/home/cu-dimagi/.local/bin/claude", "-p"], runner_home,
                                   pathlib.Path("/var/lib/canopy-turns/dimagi/home/ada"), prefix)
     shared_bin = str(se.current_gen(prefix) / "bin")
-    assert env["PATH"] == f"{shared_bin}:/usr/bin" and env["HOME"] == "/var/lib/canopy-turns/dimagi/home/ada"
+    # PATH follows a rebuild (a turn that began with an old canopy CLI gets the new one); the command
+    # itself is named in its generation, which is how a rebuild knows a turn still runs from it.
+    assert env["PATH"] == f"{prefix}/current/bin:/usr/bin" and env["HOME"] == "/var/lib/canopy-turns/dimagi/home/ada"
     assert argv == [f"{shared_bin}/claude", "-p"]
+    assert tb.shared_overlay({}, [f"{prefix}/current/tools/claude"], runner_home, pathlib.Path("/h"),
+                             prefix)[1] == [f"{shared_bin}/claude"]
     # A command that is not the runner's, or has no shared copy, is left alone.
     assert tb.shared_overlay({}, ["/usr/bin/git"], runner_home, pathlib.Path("/h"), prefix)[1] == ["/usr/bin/git"]
     assert tb.shared_overlay({}, ["/home/cu-dimagi/x"], runner_home, pathlib.Path("/h"), prefix)[1] == \
         ["/home/cu-dimagi/x"]
+
+
+def test_a_runners_newer_canopy_plugin_rebuilds_the_shared_toolchain(tb, tmp_path, monkeypatch):
+    """An older CLI refuses to send email, so an hourly rebuild left turn users mute after a release."""
+    monkeypatch.setattr(tb, "_CANOPY_STEP", {"at": 0.0})
+    prefix, home, asked = tmp_path / "shared", tmp_path / "home", []
+    clone = home / ".claude/plugins/marketplaces/canopy/pyproject.toml"
+    clone.parent.mkdir(parents=True)
+    clone.write_text('[project]\nname = "canopy"\nversion = "0.2.1067"\n')
+
+    def ask(now):
+        return tb.keep_canopy_in_step(lambda: {1: {"id": "dimagi", "home": str(home)}}, now=now, prefix=prefix,
+                                      run=lambda argv, **k: asked.append(argv))
+    assert ask(1000) is False                                     # no shared toolchain here
+    lib = prefix / "current/uv-tools/canopy/lib/python3.13/site-packages"
+    (lib / "canopy-0.2.1066.dist-info").mkdir(parents=True)
+    assert ask(1000) is True and asked == [["systemctl", "start", "--no-block", "canopy-shared-env.service"]]
+    assert ask(1060) is False and ask(1000 + tb.CANOPY_STEP_EVERY) is True     # still behind: not every minute
+    (lib / "canopy-0.2.1066.dist-info").rename(lib / "canopy-0.2.1067.dist-info")
+    assert ask(9000) is False                                     # in step
+    clone.write_text('version = "not a version"')
+    assert ask(9000) is False
+    clone.unlink()
+    clone.symlink_to("/etc/passwd")                               # the runner's to write: never followed
+    assert ask(9000) is False
 
 
 def test_without_a_published_toolchain_only_home_changes(se, tb, tmp_path, monkeypatch):
