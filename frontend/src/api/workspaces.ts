@@ -109,6 +109,13 @@ export async function getTeam(slug: string): Promise<TeamPageOut> {
   return res.data as unknown as TeamPageOut
 }
 
+/** Say what a team is for: its agents are given it on every turn. Its admins and owners. */
+export async function setTeamPurpose(slug: string, purpose: string): Promise<TeamPageOut> {
+  const res = await apiV2.PUT('/api/workspaces/{slug}/team/purpose', { params: { path: { slug } }, body: { purpose } })
+  ensureOk(res, 'Could not save it')
+  return res.data as unknown as TeamPageOut
+}
+
 /** People and agents of the organisation who could be added to team `slug`. */
 export async function listTeamCandidates(slug: string): Promise<TeamCandidateOut[]> {
   const res = await apiV2.GET('/api/workspaces/{slug}/team-candidates', { params: { path: { slug } } })

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, screen } from '@testing-library/react'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
 
 const getTeam = vi.fn()
-vi.mock('@/api/workspaces', () => ({ getTeam }))
+const setTeamPurpose = vi.fn()
+vi.mock('@/api/workspaces', () => ({ getTeam, setTeamPurpose }))
 
 const { TeamPage } = await import('./TeamPage')
 const { renderWithRouter } = await import('@/testing/render')
@@ -40,6 +41,36 @@ describe('TeamPage', () => {
     expect(screen.getByTestId('team-accounts').textContent).toContain('pick these agents on its page')
     expect(screen.getByRole('link', { name: 'the workspace' }).getAttribute('href')).toBe('/w/strategy/settings/connections')
     expect(screen.queryByText('Sign in to Google')).toBeNull()
+  })
+
+  it('says what the team is for, and lets a manager change it', async () => {
+    getTeam.mockResolvedValue(team({ purpose: 'Advice on decks' }))
+    setTeamPurpose.mockResolvedValue(team({ purpose: 'Advice on hard calls' }))
+    show()
+    expect(await screen.findByText('Advice on decks')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('What this team is for', { selector: 'textarea' }), { target: { value: 'Advice on hard calls' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Advice on hard calls')).toBeTruthy()
+    expect(setTeamPurpose).toHaveBeenCalledWith('strategy-board-1a2b', 'Advice on hard calls')
+  })
+
+  it('keeps what was typed when saving fails', async () => {
+    getTeam.mockResolvedValue(team({ purpose: '' }))
+    setTeamPurpose.mockRejectedValue(new Error('Could not save it'))
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add it' }))
+    fireEvent.change(screen.getByLabelText('What this team is for', { selector: 'textarea' }), { target: { value: 'Mine' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not save it')
+    expect((screen.getByLabelText('What this team is for', { selector: 'textarea' }) as HTMLTextAreaElement).value).toBe('Mine')
+  })
+
+  it('offers no edit to someone who may not manage it, and no empty heading', async () => {
+    getTeam.mockResolvedValue(team({ can_manage: false, purpose: '' }))
+    show()
+    await screen.findByText('Paul Graham')
+    expect(screen.queryByTestId('team-purpose')).toBeNull()
   })
 
   it('offers member management only to someone who may manage the team', async () => {

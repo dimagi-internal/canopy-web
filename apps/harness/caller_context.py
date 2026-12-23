@@ -448,6 +448,11 @@ def build(turn, *, reader_user=None) -> dict:
         # See `_ship_grant` for the conditions; an envelope without the field (an
         # older canopy-web) means no grant.
         "ship_grant": _ship_grant(turn, agent, rel),
+        # THE TEAM THE AGENT LIVES IN, when it lives in one (`apps/agents/team_context.py`): what the
+        # team is for, its address, its people, and its other agents with a line on what each does.
+        # null for an agent of a workspace, and on a turn someone outside the team asked for: a team
+        # is closed, so the turn answering them is not handed who is in it. Additive.
+        "team": _team(agent, rel),
         # THE YES THE DISPATCH CARRIED: {approved_by, parent_turn, dispatched_by, scope, at,
         # statement, covers} when a person, verified and in their own running turn, approved
         # this work and their yes approves this agent's outbound (`dispatch_approval.check`).
@@ -740,6 +745,14 @@ def _trigger(turn, ref: dict) -> dict:
         # on `who.trigger`.
         "agent_trigger": who.describe(turn).get("trigger"),
     }
+
+
+def _team(agent, rel: str) -> dict | None:
+    if agent is None or rel not in (OWNER, ADMIN, MEMBER, SYSTEM):
+        return None
+    from apps.agents import team_context  # noqa: PLC0415 — agents imports harness
+
+    return team_context.for_agent(agent)
 
 
 def _reads_for(turn) -> dict | None:

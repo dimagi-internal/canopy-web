@@ -48,6 +48,10 @@ What does reach it, because it is how the machinery runs and shows nobody anythi
 - **An agent's own login belongs where its agent lives.** It can always be added to that team, and stays when it leaves every other workspace (`teams.home_of`).
 - **Leaving the organisation** leaves its teams (`teams.leave_with_organisation`). If that was the last owner, the person with the highest role who has been there longest becomes owner. A team with no person left has no owner, and `manage.py team_owner <team> <email>` names one.
 
+## What its agents are told about it
+
+A team has a **purpose** (`Workspace.purpose`, up to 600 characters), set by its owners and admins on the team's page (`PUT /api/workspaces/{team}/team/purpose`). At the start of every turn each of its agents is given the envelope's `team` (`apps/agents/team_context.py`): the team's name, purpose and address, its people, and its other agents with each one's own `description`, the line that says what it does. It is read live, so a new member or a changed purpose reaches every agent on its next turn and no agent's files name the others. The canopy plugin's hook shows it with who is asking. A turn asked for by someone outside the team (`relationship: contact`) carries no `team`.
+
 ## Which machines run its work
 
 A runner serves a team only if the runner's owner may work in the team (`apps/harness/routing_orders.py::runner_tenant_slugs`). The owner of a machine can read what runs on it, so put a team's agents only on machines whose owner is in the team. Someone who administers such a machine without being in the team sees none of the team's sessions through canopy.
@@ -64,4 +68,4 @@ A member can make a public link to something in the team, or post it to Slack, a
 
 ## Tests
 
-`tests/test_teams_never_leak.py` walks every GET as the workspace's owner, admin, superuser and editor and as a canopy operator, and finds nothing of the team, its address included. `tests/test_mail_team_address.py` covers the team address. `tests/test_team_records.py` covers what is written down, counted and refused. `tests/test_teams.py` covers making, adding and leaving. `tests/test_connections_team_agents.py` covers a connection lent to a team's agents, `tests/test_projects_team_share.py` a project shared with a team, `apps/workspace_apps/tests/test_workspace_apps_team_grants.py` an app role given to one.
+`tests/test_teams_never_leak.py` walks every GET as the workspace's owner, admin, superuser and editor and as a canopy operator, and finds nothing of the team, its address included. `tests/test_mail_team_address.py` covers the team address. `tests/test_team_records.py` covers what is written down, counted and refused. `tests/test_teams.py` covers making, adding and leaving. `tests/test_team_context.py` covers the purpose and what the agents are told. `tests/test_connections_team_agents.py` covers a connection lent to a team's agents, `tests/test_projects_team_share.py` a project shared with a team, `apps/workspace_apps/tests/test_workspace_apps_team_grants.py` an app role given to one.

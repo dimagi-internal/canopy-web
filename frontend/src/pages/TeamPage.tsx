@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { getTeam, type TeamPageOut } from '@/api/workspaces'
 import { PageHeader } from '@/components/PageHeader'
 import { scopedPath } from '@/lib/scopedLinks'
+import { TeamPurpose } from './TeamPurpose'
 
 
 /** One team, as its members see it: who is in it and the machines its agents run on. An account
@@ -31,6 +32,7 @@ export function TeamPage(): JSX.Element | null {
         !error && <div className="h-16 animate-pulse rounded-lg bg-muted" />
       ) : (
         <>
+          <TeamPurpose team={team} onSaved={setTeam} />
           <section>
             <h2 className="mb-2 text-sm font-semibold text-foreground">People</h2>
             <ul className="divide-y divide-border rounded-lg border border-border text-[13px]">
@@ -54,9 +56,10 @@ export function TeamPage(): JSX.Element | null {
             ) : (
               <ul className="divide-y divide-border rounded-lg border border-border text-[13px]">
                 {(team.agents ?? []).map((a) => (
-                  <li key={a.slug} className="flex gap-4 px-4 py-2">
+                  <li key={a.slug} className="flex flex-wrap gap-x-4 px-4 py-2">
                     <Link to={scopedPath(slug, `/agents/${a.slug}`)} className="min-w-0 flex-1 text-foreground hover:text-primary">{a.name}</Link>
                     <span className="text-muted-foreground">{a.email}</span>
+                    {a.description && <span className="w-full text-muted-foreground">{a.description}</span>}
                   </li>
                 ))}
               </ul>

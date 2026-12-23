@@ -410,6 +410,12 @@ def _check_team_address(workspace, domain: MailDomain, local: str) -> None:
         raise DomainError(409, f"this team's address is {other.address}: remove it first")
 
 
+def team_address(workspace) -> str:
+    """The address that reaches this whole team, "" when it has none."""
+    route = MailRoute.objects.filter(workspace=workspace, kind=MailRoute.TEAM).select_related("domain").first()
+    return route.address if route else ""
+
+
 def team_agent_routes(route: MailRoute) -> list[MailRoute]:
     """The mailbox of each agent in the team that holds team address `route`: the agent's own
     working agent route, one per agent (on the team address's domain when it has one there)."""
