@@ -262,7 +262,7 @@ def _report(**kw):
     {"problem": {"type": "Order12345678"}}, {"problem": {"file": "../../etc"}}, {"problem": {"function": "a b"}},
     {"problem": {"request_id": "pat@example.org"}}, {"problem": {"count": 0}}, {"problem": {"count": True}},
     {"problem": {"first_at": "yesterday"}}, {"problem": {"first_at": "2026-12-22T10:00:00"}},
-    {"problem": {"area": "Not An Area"}}, {"release": "a release note"}, {"report_id": "x"},
+    {"problem": {"area": "Not An Area"}}, {"source": "pat@example.org"}, {"source": 1}, {"release": "a release note"}, {"report_id": "x"},
     {"problem": {"frames": [{"file": "a.py", "function": "f", "line": 1, "vars": {}}]}},
 ])
 def test_the_contract_refuses_everything_else_without_quoting_it(bad):
@@ -270,6 +270,29 @@ def test_the_contract_refuses_everything_else_without_quoting_it(bad):
     with pytest.raises(ValueError) as exc:
         errors.check_report(_report(**bad))
     assert "pat@example.org" not in str(exc.value) and "invalid key" not in str(exc.value)
+
+
+def test_a_report_says_what_kind_of_process_sent_it_and_nothing_else_about_it(client, monkeypatch):
+    monkeypatch.setattr(errors.Reporter, "start", lambda self: None)
+    assert errors.Reporter(client, source="worker").send()
+    assert errors.Reporter(client).send() and errors.Reporter(client, source="host-10-0-0-7").send()
+    assert [r.get("source") for r in client.sent] == ["worker", None, None]
+    assert errors.check_report({**client.sent[0], "product": "shop"})["source"] == "worker"
+    assert errors.check_report({**client.sent[1], "product": "shop"})["source"] == ""
+
+
+@pytest.mark.parametrize(("argv", "source", "stays"), [
+    (["/usr/bin/uvicorn", "app"], "web", True), (["/usr/bin/gunicorn", "app"], "web", True),
+    (["/lib/site-packages/uvicorn/__main__.py", "app"], "web", True), (["manage.py", "runserver"], "web", True),
+    (["/usr/bin/celery", "-A", "shop", "worker", "-B"], "worker", True), (["manage.py", "celery", "worker"], "worker", True),
+    (["/usr/bin/celery", "-A", "shop", "beat"], "", True), (["manage.py", "migrate"], "", False),
+    (["/lib/site-packages/django/__main__.py", "migrate"], "", False), (["/app/run.py"], "", True), ([], "", True),
+])
+def test_django_works_out_what_the_process_is(monkeypatch, argv, source, stays):
+    from canopy_sdk.django import errors as django_errors
+
+    monkeypatch.setattr(sys, "argv", argv)
+    assert (django_errors.source(), django_errors.keeps_running()) == (source, stays)
 
 
 def test_the_client_signs_it_to_the_errors_route():

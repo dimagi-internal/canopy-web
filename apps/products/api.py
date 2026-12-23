@@ -294,7 +294,7 @@ def _problem_out(p: ProductProblem, names: dict[int, str]) -> dict:
     inv = p.investigation
     person = inv is not None and inv.status == inv.ESCALATED
     has = names.get(inv.handler_id, "") if person else (inv.agent.name or inv.agent.slug) if inv and inv.agent else ""
-    return {"id": p.pk, "kind": p.kind, "type": p.type, "file": p.file, "function": p.function, "line": p.line,
+    return {"id": p.pk, "kind": p.kind, "source": p.source, "type": p.type, "file": p.file, "function": p.function, "line": p.line,
             "area": p.area_key, "frames": p.frames, "request_id": p.request_id, "count": p.count,
             "days": problems.shown_days(p),
             "first_seen_at": p.first_seen_at, "last_seen_at": p.last_seen_at, "first_release": p.first_release,
@@ -317,7 +317,8 @@ def list_product_problems(request: HttpRequest, slug: str,
                           status: Literal["open", "fixed", "ignored"] = "open") -> dict:
     """What is wrong with the product now: each kind of error it reported (its class, where in the code, how often, the
     trend, the code path of the latest time), who has it, and its state. `state` says whether canopy is hearing from the
-    product at all: `never`, `reporting`, or `stopped`, which is not healthy however short the list. canopy holds no
+    product at all: `never`, `reporting`, or `stopped`, which is not healthy however short the list; `parts` says it for
+    its website and its background worker apart. canopy holds no
     error's message. The latest 200, most recent first."""
     p = _product(request, slug)
     feed = ErrorFeed.objects.filter(product=p).first()
@@ -326,7 +327,8 @@ def list_product_problems(request: HttpRequest, slug: str,
     shown = list(rows.filter(status=status).select_related("investigation__agent")[:200])
     agent = problem_work.responder(p)
     return {"product": p.slug, "name": p.name, "workspace": p.workspace_id, "may_manage": _may_manage(request, p),
-            "state": problems.state_of(feed), "last_report_at": feed.last_report_at if feed else None,
+            "state": problems.state_of(feed), "parts": problems.parts_of(feed),
+            "last_report_at": feed.last_report_at if feed else None,
             "last_test_at": feed.last_test_at if feed else None, "release": feed.release if feed else "",
             "responder": _agent_ref(agent), "responder_chosen": bool(agent and p.responder_id == agent.pk),
             "open": counts.get("open", 0), "fixed": counts.get("fixed", 0), "ignored": counts.get("ignored", 0),

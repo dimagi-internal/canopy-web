@@ -135,11 +135,15 @@ thread of its own. It never raises and never waits on the network in your code. 
 `request_id=` is a callable giving the current request's id. Then prove it: `python manage.py canopy_test_error` (or
 `errors.send_test_error()`); the product's page says when it arrived.
 
+In Django it also says whether the process is the web server or a Celery worker, so canopy notices when one stops and the
+other does not. Elsewhere pass `source="web"` or `source="worker"`.
+
 Anything else posts to `/errors` every five minutes, **with an empty `problems` when there were none**: a product that
 stops reporting is shown as stopped, not healthy.
 
 ```json
 {"product": "my-product", "report_id": "<32 hex characters, new each time, the same for a retry>", "release": "4f2c1e9",
+ "source": "worker",
  "problems": [{"type": "vendor.AuthenticationError", "file": "reviews/ai.py", "function": "ask", "line": 42, "count": 60,
                "first_at": "2026-12-22T10:00:00Z", "last_at": "2026-12-22T10:04:00Z", "request_id": "req-81f2",
                "frames": [{"file": "reviews/ai.py", "function": "ask", "line": 42}]}]}

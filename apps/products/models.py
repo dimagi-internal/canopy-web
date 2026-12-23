@@ -256,6 +256,10 @@ class ErrorFeed(models.Model):
     #: The days (UTC) it stopped reporting for part of, back to `problems.DAYS_KEPT`: a count of errors on one of them
     #: is not the whole day's.
     quiet_days = models.JSONField(default=list, blank=True)
+    #: {source: when it last reported}, for the parts (`web`, `worker`) that have said which they are.
+    parts = models.JSONField(default=dict, blank=True, db_default={})
+    #: When it last came back from having stopped: its parts are given time from then to be heard from.
+    resumed_at = models.DateTimeField(null=True, blank=True)
 
 
 class ProductProblem(models.Model):
@@ -270,6 +274,8 @@ class ProductProblem(models.Model):
 
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="problems")
     kind = models.CharField(max_length=8, choices=KINDS, default=ERROR)
+    #: The part of the product it last happened in (`web`, `worker`), or that stopped; "" = not said, or all of it.
+    source = models.CharField(max_length=8, blank=True, default="", db_default="")
     #: What makes it one problem: the class and the product's own file and function it happened in.
     fingerprint = models.CharField(max_length=64)
     type = models.CharField(max_length=150, blank=True, default="")

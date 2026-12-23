@@ -12,7 +12,8 @@ What makes work, once each (`problem_work.start`):
 Everything else only counts.
 
 SILENCE IS A STATE. A product that reported and then stops is `stopped`, shown so and given to its agent as a problem of
-its own (`SILENCE`), closed by its next report. One that never reported is `never`, not healthy either.
+its own (`SILENCE`), closed by its next report. One that never reported is `never`, not healthy either. So is a part of
+it (`parts_of`: its website, its background worker) that stops while the rest still reports.
 """
 from __future__ import annotations
 
@@ -79,6 +80,17 @@ def state_of(feed: ErrorFeed | None, now: dt.datetime | None = None) -> str:
     return STOPPED if (now or timezone.now()) - feed.last_report_at > SILENT_AFTER else REPORTING
 
 
+def parts_of(feed: ErrorFeed | None, now: dt.datetime | None = None) -> list[dict]:
+    """Each part of the product that has said which it is, whether it still reports, and when it last did. After the
+    whole product was away, a part has as long as anyone to be heard from again."""
+    now, out = now or timezone.now(), []
+    for source, at in sorted((feed.parts if feed is not None else {}).items()):
+        last = dt.datetime.fromisoformat(at)
+        gone = now - max(last, feed.resumed_at or last) > SILENT_AFTER or state_of(feed, now) == STOPPED
+        out.append({"source": source, "state": STOPPED if gone else REPORTING, "last_report_at": last})
+    return out
+
+
 # ---- in --------------------------------------------------------------------------
 
 
@@ -115,10 +127,15 @@ def _count(product: Product, report: dict, now: dt.datetime) -> Taken:
         got.test, feed.last_test_at = True, now
     if real or not got.test:
         feed.first_report_at = feed.first_report_at or now
-        feed.quiet_days = _quiet_days(feed, now)
+        source = report["source"]
+        feed.quiet_days = _quiet_days(feed, source, now)
+        if state_of(feed, now) == STOPPED:
+            feed.resumed_at = now
         feed.last_report_at = now
+        if source:
+            feed.parts = {**feed.parts, source: now.isoformat()}
         feed.release = report["release"] or feed.release
-        _speaks_again(product, now)
+        _speaks_again(product, source, now)
     feed.save()
     if not real:
         return got
@@ -134,7 +151,7 @@ def _count(product: Product, report: dict, now: dt.datetime) -> Taken:
             continue
         if row is None:
             room -= 1
-        row, work = _add(product, row, fp, given, report["release"], areas, now)
+        row, work = _add(product, row, fp, given, report, areas, now)
         held[fp] = row
         got.stored += 1
         if work and row not in got.work:
@@ -142,11 +159,13 @@ def _count(product: Product, report: dict, now: dt.datetime) -> Taken:
     return got
 
 
-def _quiet_days(feed: ErrorFeed, now: dt.datetime) -> list[str]:
-    """The feed's quiet days, with those between its last report and this one when it had stopped in between."""
+def _quiet_days(feed: ErrorFeed, source: str, now: dt.datetime) -> list[str]:
+    """The feed's quiet days, with those between its last report and this one when it, or the part of it reporting now,
+    had stopped in between."""
     oldest, days = (now - dt.timedelta(days=DAYS_KEPT)).date().isoformat(), set(feed.quiet_days)
-    if feed.last_report_at and now - feed.last_report_at > SILENT_AFTER:
-        first, last = (at.astimezone(dt.timezone.utc).date() for at in (feed.last_report_at, now))
+    before = dt.datetime.fromisoformat(feed.parts[source]) if source in feed.parts else feed.last_report_at
+    if before and now - before > SILENT_AFTER:
+        first, last = (at.astimezone(dt.timezone.utc).date() for at in (before, now))
         span = min((last - first).days, DAYS_KEPT)
         days |= {(last - dt.timedelta(days=i)).isoformat() for i in range(span + 1)}
     return sorted(d for d in days if d > oldest)
@@ -156,7 +175,8 @@ def shown_days(row: ProductProblem, now: dt.datetime | None = None) -> dict[str,
     return _trimmed(row.days, now or timezone.now(), DAYS_SHOWN)
 
 
-def _add(product, row, fp, given, release, areas, now) -> tuple[ProductProblem, bool]:
+def _add(product, row, fp, given, report, areas, now) -> tuple[ProductProblem, bool]:
+    release = report["release"]
     last = max(min(given["last_at"], now), now - OLDEST)
     first = max(min(given["first_at"], last), now - OLDEST)
     new = row is None
@@ -169,6 +189,7 @@ def _add(product, row, fp, given, release, areas, now) -> tuple[ProductProblem, 
     if new or last >= row.last_seen_at:
         row.last_seen_at, row.line, row.frames = last, given["line"], given["frames"]
         row.request_id, row.last_release = given["request_id"], release or row.last_release
+        row.source = report["source"]
     row.area_key = given["area"] if given["area"] in areas else _area_of(areas, given)
     work = new or _is_work_again(row, last, release, now)
     row.save()
@@ -223,37 +244,50 @@ def _area_of(areas: dict[str, list[str]], given: dict) -> str:
 # ---- silence ---------------------------------------------------------------------
 
 
-def _speaks_again(product: Product, now: dt.datetime) -> None:
-    row = ProductProblem.objects.filter(product=product, kind=ProductProblem.SILENCE, status=ProductProblem.OPEN).first()
-    if row is not None:
+def _silence_key(source: str) -> str:
+    return f"{SILENCE_FINGERPRINT}:{source}" if source else SILENCE_FINGERPRINT
+
+
+def _speaks_again(product: Product, source: str, now: dt.datetime) -> None:
+    for row in ProductProblem.objects.filter(product=product, kind=ProductProblem.SILENCE, status=ProductProblem.OPEN,
+                                             fingerprint__in={_silence_key(""), _silence_key(source)}):
         decide(row, ProductProblem.FIXED, note="It is reporting again.", now=now)
 
 
 def note_silence(now: dt.datetime | None = None) -> int:
-    """Open the silence problem of every product that has stopped reporting. Not before canopy itself has been up as
-    long: while canopy was away, nobody's reports arrived."""
-    from . import problem_work  # noqa: PLC0415 — it reads this module's states
-
+    """Open the silence problem of every product that has stopped reporting, and of every part that has while the rest of
+    its product reports. Not before canopy itself has been up as long: while canopy was away, nobody's reports arrived."""
     if time.monotonic() - _started < SILENT_AFTER.total_seconds():
         return 0
     now, opened = now or timezone.now(), 0
-    for feed in ErrorFeed.objects.filter(last_report_at__lt=now - SILENT_AFTER).select_related("product"):
-        with transaction.atomic():
-            row = (ProductProblem.objects.select_for_update()
-                   .filter(product=feed.product, fingerprint=SILENCE_FINGERPRINT).first())
-            if row is not None and row.status != ProductProblem.FIXED:
-                continue
-            if row is None:
-                row = ProductProblem(product=feed.product, kind=ProductProblem.SILENCE, fingerprint=SILENCE_FINGERPRINT,
-                                     first_seen_at=feed.last_report_at)
-            else:
-                row.why, row.returns = ProductProblem.RETURNED, row.returns + 1
-            row.status, row.last_seen_at, row.last_release = ProductProblem.OPEN, feed.last_report_at, feed.release
-            row.count += 1
-            row.save()
-        problem_work.start(feed.product, [row], now=now)
-        opened += 1
+    for feed in ErrorFeed.objects.filter(last_report_at__isnull=False).select_related("product"):
+        if state_of(feed, now) == STOPPED:
+            opened += _note_silent(feed, "", feed.last_report_at, now)
+            continue
+        for part in parts_of(feed, now):
+            if part["state"] == STOPPED:
+                opened += _note_silent(feed, part["source"], part["last_report_at"], now)
     return opened
+
+
+def _note_silent(feed: ErrorFeed, source: str, last: dt.datetime, now: dt.datetime) -> bool:
+    from . import problem_work  # noqa: PLC0415 — it reads this module's states
+
+    with transaction.atomic():
+        row = (ProductProblem.objects.select_for_update()
+               .filter(product=feed.product, fingerprint=_silence_key(source)).first())
+        if row is not None and row.status != ProductProblem.FIXED:
+            return False
+        if row is None:
+            row = ProductProblem(product=feed.product, kind=ProductProblem.SILENCE, fingerprint=_silence_key(source),
+                                 source=source, first_seen_at=last)
+        else:
+            row.why, row.returns = ProductProblem.RETURNED, row.returns + 1
+        row.status, row.last_seen_at, row.last_release = ProductProblem.OPEN, last, feed.release
+        row.count += 1
+        row.save()
+    problem_work.start(feed.product, [row], now=now)
+    return True
 
 
 def forget_old(now: dt.datetime | None = None) -> int:

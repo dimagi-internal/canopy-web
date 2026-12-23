@@ -398,6 +398,75 @@ def test_a_product_that_stops_reporting_is_a_problem_until_it_reports(world, mon
     assert got["state"] == "reporting" and got["open"] == 0
 
 
+def _silent(world, **ago):
+    """Move when the product, or a part of it, last reported back by so many minutes."""
+    feed, now = ErrorFeed.objects.get(product=world["shop"]), timezone.now()
+    for part, minutes in ago.items():
+        at = now - dt.timedelta(minutes=minutes)
+        if part == "product":
+            feed.last_report_at = at
+        else:
+            feed.parts[part] = at.isoformat()
+    feed.save()
+
+
+def test_a_worker_that_dies_behind_a_healthy_website_is_a_problem(world, monkeypatch):
+    monkeypatch.setattr(problems, "_started", -10**9)
+    report(world, source="web")
+    report(world, source="worker")
+    assert problems.note_silence() == 0
+    _silent(world, worker=31)
+    assert problems.note_silence() == 1 and problems.note_silence() == 0
+    got = as_user(world["viewer"]).get("/api/products/shop/problems").json()
+    assert got["state"] == "reporting"
+    assert [(p["source"], p["state"]) for p in got["parts"]] == [("web", "reporting"), ("worker", "stopped")]
+    assert [(p["kind"], p["source"]) for p in got["problems"]] == [("silence", "worker")]
+    assert "its background worker stopped reporting" in Alert.objects.get().title
+    assert "background worker is down" in turns().get().prompt
+    report(world, source="web")                                 # the website cannot answer for the worker
+    assert ProductProblem.objects.get().status == "open"
+    report(world, source="worker")
+    assert ProductProblem.objects.get().status == "fixed" and Alert.objects.get().status == Alert.RESOLVED
+
+
+def test_when_everything_stops_it_is_one_problem_and_each_part_gets_time_to_return(world, monkeypatch):
+    monkeypatch.setattr(problems, "_started", -10**9)
+    report(world, source="web")
+    report(world, source="worker")
+    _silent(world, product=40, web=40, worker=40)
+    assert problems.note_silence() == 1
+    assert [p["state"] for p in problems.parts_of(ErrorFeed.objects.get())] == ["stopped", "stopped"]
+    now = timezone.now()
+    report(world, source="web")
+    assert ProductProblem.objects.get().status == "fixed" and problems.note_silence() == 0
+    later = now + dt.timedelta(minutes=32)
+    for at in (now + dt.timedelta(minutes=16), later):
+        report(world, source="web", now=at)
+    assert problems.note_silence(later) == 1
+    assert ProductProblem.objects.get(status="open").source == "worker"
+
+
+def test_a_product_that_does_not_say_is_only_judged_as_a_whole(world, monkeypatch):
+    monkeypatch.setattr(problems, "_started", -10**9)
+    report(world, problem())
+    assert problems.parts_of(ErrorFeed.objects.get()) == [] and problems.note_silence() == 0
+    assert ProductProblem.objects.get().source == ""
+    report(world, problem(), source="worker")
+    assert ProductProblem.objects.get().source == "worker"
+    with pytest.raises(problems.ReportRefused):
+        report(world, source="laptop")
+
+
+def test_a_part_that_was_quiet_leaves_its_days_not_whole(world):
+    now = timezone.now()
+    report(world, source="worker", now=now - dt.timedelta(days=1))
+    for i in range(48, -1, -1):
+        report(world, source="web", now=now - dt.timedelta(minutes=30 * i))
+    assert ErrorFeed.objects.get().quiet_days == []
+    report(world, source="worker", now=now)
+    assert ErrorFeed.objects.get().quiet_days == [(now - dt.timedelta(days=i)).date().isoformat() for i in (1, 0)]
+
+
 def test_canopy_just_started_calls_nobody_silent(world, monkeypatch):
     report(world)
     ErrorFeed.objects.update(last_report_at=timezone.now() - dt.timedelta(hours=3))

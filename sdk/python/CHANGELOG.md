@@ -2,6 +2,15 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.47.0 — 2026-12-23
+
+**canopy notices a background worker that died while the website is fine.**
+
+- `errors.install(..., source="web" | "worker")` says what kind of process is reporting, and nothing more about it. In
+  Django it is worked out from how the process was started (a web server, `celery ... worker`).
+- `python -m uvicorn` and its like count as a server that keeps running, so they report with no errors too.
+- Needs a canopy that knows the field: an older one refuses the whole report.
+
 ## 0.46.1 — 2026-12-22
 
 - `ProductClient.propose_areas`: canopy applies a product's areas at once, and its answer lists what a person changed

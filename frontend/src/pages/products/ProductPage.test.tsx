@@ -12,7 +12,7 @@ vi.mock('@/api/agents', () => ({ listAgents: vi.fn(async () => ({ items: [{ slug
 vi.mock('@/pages/pulse/ProductConnection', () => ({ ProductConnection: () => null }))
 
 const PROBLEM: ProductProblemOut = {
-  id: 4, kind: 'error', type: 'vendor.AuthenticationError', file: 'shop/ai.py', function: 'ask', line: 7, area: 'reviews',
+  id: 4, kind: 'error', source: 'worker', type: 'vendor.AuthenticationError', file: 'shop/ai.py', function: 'ask', line: 7, area: 'reviews',
   frames: [{ file: 'shop/jobs.py', function: 'nightly', line: 3 }, { file: 'shop/ai.py', function: 'ask', line: 7 }],
   request_id: 'req-0001', count: 1204, days: {}, first_seen_at: '2026-12-01T00:00:00Z', last_seen_at: '2026-12-22T00:00:00Z',
   first_release: 'r1', last_release: 'r2', status: 'open', why: 'returned', returns: 1, decided_at: null, decided_by: '',
@@ -20,7 +20,7 @@ const PROBLEM: ProductProblemOut = {
   with_person: false, asked_for: '',
 }
 const PAGE: ProductProblemsOut = {
-  product: 'shop', name: 'Shop', workspace: 'acme', may_manage: true, state: 'reporting',
+  product: 'shop', name: 'Shop', workspace: 'acme', may_manage: true, state: 'reporting', parts: [],
   last_report_at: '2026-12-22T00:00:00Z', last_test_at: null, release: 'r2', responder: { slug: 'keeper', name: 'Keeper' },
   responder_chosen: true, open: 1, fixed: 2, ignored: 0, problems: [PROBLEM],
 }
@@ -63,6 +63,17 @@ describe('ProductPage', () => {
     expect(await screen.findByText('Stopped reporting')).toBeTruthy()
     expect(screen.queryByText('No open problems.')).toBeNull()
     expect(screen.getByTestId('product-state').textContent).toContain('heard nothing since')
+  })
+
+  it('says which part stopped while the rest still reports', async () => {
+    const at = '2026-12-22T00:00:00Z'
+    show({
+      open: 1, parts: [{ source: 'web', state: 'reporting', last_report_at: at }, { source: 'worker', state: 'stopped', last_report_at: at }],
+      problems: [{ ...PROBLEM, kind: 'silence', type: '', file: '', function: '', area: '' }],
+    })
+    expect(within(await screen.findByTestId('problem-4')).getByRole('button', { name: 'The background worker stopped reporting' })).toBeTruthy()
+    expect(screen.queryByText('Reporting')).toBeNull()
+    expect(screen.getByTestId('product-state').textContent).toContain('nothing from the background worker since')
   })
 
   it('opens the steps for a product that never reported, and says an empty list means nothing', async () => {
