@@ -36,6 +36,11 @@ from django.utils import timezone
 
 from . import lifecycle
 
+#: How long a DONE turn's transcript rows (the person's line, the agent's reply) may take
+#: to land: the runner ships them apart from the finish, and they can trail it by a report
+#: or two. Until then a missing row says nothing about whether the message was picked up.
+DONE_LANDING_GRACE = dt.timedelta(minutes=2)
+
 # How long a session survives with no sighting from a runner that posts wholesale
 # session reports before it drops out of `state=active`. Such a runner re-reports
 # its whole open-task set every `session_report_seconds` (10s) and skips the report

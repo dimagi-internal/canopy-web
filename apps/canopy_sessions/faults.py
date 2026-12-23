@@ -19,7 +19,8 @@ about it, and this module sees that someone does have it:
 * **stalled** — the engine says it is running, no turn is in flight, and it has written
   nothing for `feed.STALLED_AFTER`. Nothing finishes, so nothing reports it: `sweep` opens
   the investigation (`auto_debug.on_turn_troubled`, against its newest turn).
-* **unpicked** — the person spoke last and no turn picked it up. `sweep` opens the
+* **unpicked** — the person spoke last and no turn picked it up (never judged while the
+  newest turn's reply may still be landing, `feed.LANDING_WHY`). `sweep` opens the
   investigation; a newest turn of the person's that was dropped unclaimed (`missed`: it
   waited too long for a computer) is offered again, once.
 

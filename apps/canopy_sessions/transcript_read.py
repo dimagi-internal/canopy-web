@@ -498,6 +498,7 @@ def with_prompt_blocked(sessions):
         _newest_turn=Subquery(newest.values("pk")[:1]),
         _newest_turn_status=Subquery(newest.values("status")[:1]),
         _newest_turn_at=Subquery(newest.values("created_at")[:1]),
+        _newest_turn_finished_at=Subquery(newest.values("finished_at")[:1]),
     )
     return sessions.annotate(
         _prompt_collision=Exists(TurnEvent.objects.filter(
@@ -527,7 +528,7 @@ def prime_page(rows, *, reply: bool, viewer=None) -> list:
     if reply:
         qs = with_prompt_blocked(with_last_reply(qs))
         names += ["_last_speaker", "_last_reply", "_newest_turn", "_newest_turn_status", "_newest_turn_at",
-                  "_prompt_collision", "_newest_turn_stopped", "_newest_turn_auto_mail"]
+                  "_newest_turn_finished_at", "_prompt_collision", "_newest_turn_stopped", "_newest_turn_auto_mail"]
         if getattr(viewer, "pk", None) is not None:
             qs = with_seen_by(qs, viewer)
             names.append("_seen_at")
