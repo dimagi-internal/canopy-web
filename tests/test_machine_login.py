@@ -190,6 +190,16 @@ def test_switched_on_the_stored_login_opens_only_the_trade(world, settings, agen
     assert principal.resolve_bearer(raw, accept={principal.PAT}) is not None
 
 
+def test_a_refused_use_is_recorded_and_logged_without_the_login(world, settings, caplog):
+    settings.CANOPY_STORED_LOGIN_NEEDS_MACHINE = ["echo"]
+    with caplog.at_level("WARNING", logger="apps.tokens.stored_login"):
+        assert _me(world.stored) == 403
+    use = AgentStoredLoginUse.objects.get()
+    assert (use.last_status, use.token) == (403, world.stored_row) and "me" in use.route
+    (line,) = [r.getMessage() for r in caplog.records if "stored-login refused" in r.getMessage()]
+    assert "echo@dimagi-ai.com GET" in line and world.stored not in line
+
+
 def test_switched_on_for_one_agent_it_touches_nobody_else(world, settings):
     settings.CANOPY_STORED_LOGIN_NEEDS_MACHINE = ["hal"]
     assert _me(world.stored) == 200
