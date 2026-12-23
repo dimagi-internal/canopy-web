@@ -16,8 +16,8 @@ remember to look:
 * **idle** — a turn in the child ended done, nothing more is queued, running or waiting on
   a dialog, and the child sent its parent no report of any kind during that turn. Nobody
   heard the end of that work, so the parent is told at once rather than after
-  `SESSION_ORPHAN_TTL`, with the child's asking line when its last reply asks something, and
-  the other sessions it messaged that turn instead (`side_send_note`). One message per turn.
+  `SESSION_ORPHAN_TTL`, with the child's last reply (clipped), its asking line when that asks
+  something, and the other sessions it messaged that turn instead (`side_send_note`). One message per turn.
   Never for a sensitive child: its words cannot be read to tell idle from just started.
   A child that DID report finished is closed at once when it is clearly done
   (`ownership.reap` for that one session, the reaper's own rule).
@@ -63,6 +63,8 @@ _SIDE_SENDS_KEPT = 20
 IDLE_WINDOW = timedelta(hours=24)
 IDLE_BATCH = 50
 _QUESTION_MAX, _OPTION_MAX, _OPTIONS_SHOWN = 600, 160, 8
+#: How much of a quiet child's last reply its parent is told (`tell_idle`).
+_REPLY_MAX = 3000
 
 
 # -- who to tell -----------------------------------------------------------------------
@@ -301,12 +303,16 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     if verdict == ownership.UNSURE:
         return None  # its reply has not arrived yet, or cannot be read: the backstop tries again
     asking = why if verdict == ownership.ASKS else ""
+    reply = ownership.last_agent_reply(child)
     others = _side_sends_since(child, turn.created_at)
     told = _tell(child, via=VIA_IDLE, key=str(turn.pk), text=(
         "its turn ended and nothing more is queued, but it sent this conversation no report. "
         + (f"Its last reply asks: “{_clip(asking, _QUESTION_MAX)}”. " if asking else "")
         + (f"It messaged {len(others)} other session(s) instead ({', '.join(others[:5])}). " if others else "")
-        + "Read where it stands, then close it (close_session) if its work is finished, send it what it needs, "
+        + (f"Its last reply: “{_clip(reply, _REPLY_MAX)}” " if reply else "")
+        + ("Read the rest there if you need it" if len(reply) > _REPLY_MAX else
+           "Judge from that where it stands" if reply else "Read where it stands")
+        + ", then close it (close_session) if its work is finished, send it what it needs, "
         "or tell the person here what is waiting on them."))
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=child.pk)

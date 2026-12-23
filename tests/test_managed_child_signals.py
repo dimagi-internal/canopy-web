@@ -128,6 +128,16 @@ def test_a_child_whose_turn_ends_without_a_report_tells_the_parent_once(w, djang
     assert _told(w, child_signals.VIA_IDLE).count() == 1
 
 
+def test_the_parent_is_told_what_the_quiet_child_last_said(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    _reply(child, "All 14 links open. " + "x" * child_signals._REPLY_MAX)
+    _end(django_capture_on_commit_callbacks, turn)
+    told = _told(w, child_signals.VIA_IDLE).get()
+    assert "Its last reply: “All 14 links open." in told.prompt and "Read the rest there" in told.prompt
+    assert len(told.prompt) < child_signals._REPLY_MAX + 1500
+
+
 def test_a_child_that_reported_this_turn_or_is_still_busy_says_nothing(w, django_capture_on_commit_callbacks):
     child = _managed_child(w)
     turn = _child_turn(child)
