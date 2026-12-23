@@ -16,8 +16,8 @@ vault and credentials, so:
 * the files canopy writes itself or completes (`definition_store.generated_files`) are
   written again on every revision;
 * a draft goes live only by a PERSON who administers the agent, or by ANOTHER agent that
-  administers it, or by the agent ITSELF on a turn that carries its ship grant (the turns a
-  repo agent merges its own pull request on, `harness.acting_person.own_publisher`):
+  administers it, or by the agent ITSELF on a turn whose asker may change it (the turns a
+  repo agent may merge its own pull request on, `harness.acting_person.own_publisher`):
   `publish` and `rollback` are refused to the agent's own login on every other turn, to every
   turn token and to an agent that is not its admin (the routes ask
   `harness.acting_person.person_act_as_or_admin_agent`); `convert`, `export` and `detach`

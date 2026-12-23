@@ -6394,7 +6394,7 @@ export interface paths {
          * @description `source` says where the definition lives. For a stored agent, the live revision, the open
          *     drafts (`draft` is the newest) and the file policy every write is held to. `can_draft` / `can_publish` say
          *     what the caller may do here: `can_publish` is a person who administers the agent, another agent
-         *     that does, signed in as itself, or the agent itself on a turn that carries its ship grant.
+         *     that does, signed in as itself, or the agent itself on a turn whose asker may change it.
          */
         readonly get: operations["get_agent_definition"];
         readonly put?: never;
@@ -6532,7 +6532,7 @@ export interface paths {
          *     or an admin publishes it, as themselves or through an agent they let act as them (an
          *     act-as-you permission, read + write, named in `acted_by`); so may ANOTHER agent that
          *     administers this one, signed in as itself (named in `published_by_agent`), and the agent itself
-         *     on a turn such an agent dispatched (its envelope's `ship_grant`). 403 for the
+         *     on a turn whose asker may change it (`agent_edit` in its envelope's `permissions`). 403 for the
          *     agent's own login on any other turn, a caller token, or an agent that is not its admin. An approval the
          *     draft waited on is closed as superseded.
          *

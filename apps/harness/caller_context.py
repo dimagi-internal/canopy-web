@@ -881,9 +881,9 @@ def _ship_grant(turn, agent, rel: str) -> dict | None:
       (a stored agent) — the grant is scoped to it, so with neither there is
       nothing to grant.
 
-    For a stored agent canopy-web enforces it too: its own login publishes its
-    definition on the turns this answers for, and on no others
-    (`acting_person.own_publisher`).
+    For a stored agent the actions are on its own definition, which its login may
+    publish on any turn whose asker may change it
+    (`acting_person.may_publish_itself`); the grant says it need not ask first.
     """
     if agent is None or not turn.agent_id:
         return None
@@ -908,9 +908,9 @@ def _ship_grant(turn, agent, rel: str) -> dict | None:
     }
 
 
-def ship_grant(turn, agent) -> dict | None:
-    """The ship grant `turn` carries for `agent`, as its envelope says it (`_ship_grant`)."""
-    return _ship_grant(turn, agent, relationship(turn, agent))
+def permissions(turn, agent) -> list[str]:
+    """What the turn's asker holds on `agent` for this turn, as its envelope says it (`_grant`)."""
+    return _grant(turn, agent)["permissions"]
 
 
 def _authority(turn, agent) -> dict | None:
