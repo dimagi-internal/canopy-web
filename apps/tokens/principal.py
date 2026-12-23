@@ -53,13 +53,16 @@ def credential(kind: str, pk, label: str) -> dict:
     return {"type": kind, "id": pk, "label": (label or "")[:200]}
 
 
-def resolve_bearer(raw: str, *, accept=ALL_KINDS, client: str | None = None) -> Principal | None:
+def resolve_bearer(raw: str, *, accept=ALL_KINDS, client: str | None = None,
+                   stored_login_may_trade: bool = False) -> Principal | None:
     """The principal `raw` names, among the kinds `accept`, or None.
 
     Only the accepted kinds are looked up, so an entry point that takes one kind pays
     for one query. `client` (from `models.client_label`) stamps a PAT's use;
     None stamps nothing — for a re-check, or a request a session already
-    signed in."""
+    signed in. An agent's stored login that needs a machine's signature
+    (`stored_login.must_trade`) is None here too, unless the caller says it handles
+    that itself (`stored_login_may_trade`: REST, where the trade is)."""
     raw = (raw or "").strip()
     if not raw:
         return None
@@ -106,6 +109,10 @@ def resolve_bearer(raw: str, *, accept=ALL_KINDS, client: str | None = None) -> 
     if PAT in accept:
         pat = PersonalToken.lookup(raw)
         if pat is not None:
+            from . import stored_login  # noqa: PLC0415 — loads with the models, like the rest here
+
+            if not stored_login_may_trade and stored_login.must_trade(pat.pk):
+                return None
             if client is not None:
                 note_used(pat, client)
             return Principal(PAT, pat, user=pat.user, auth_method=PAT,

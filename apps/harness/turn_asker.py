@@ -46,7 +46,7 @@ from apps.tokens import kinds
 
 from . import initiator as who
 from .caller_context import acting_cap, is_verified
-from .models import Turn, TurnAgentToken
+from .models import MachineAgentToken, Turn, TurnAgentToken
 from .routing import EXECUTING
 from .turn_agent_tokens import turn_agent
 
@@ -218,7 +218,8 @@ def serving_turn(user, *, credential: dict | None = None,
 def login_facts(user, credential: dict | None) -> dict:
     """Which login an agent's own request came with, from the server's record alone (nothing
     the request says about itself): `{"kind": "turn" | "session", "turn", "runner"}` for one
-    canopy-web issued to a machine that had proved itself with its key, `{"kind": "stored"}`
+    canopy-web issued to a machine that had proved itself with its key, `{"kind": "machine",
+    "runner"}` for one a machine signed for outside a turn, `{"kind": "stored"}`
     for the agent's long-lived token, which works wherever it is copied. {} when the request
     is not an agent's own token (a person, a browser, a runner's key)."""
     cred = credential or {}
@@ -230,6 +231,10 @@ def login_facts(user, credential: dict | None) -> dict:
     if grant is not None:
         return {"kind": "session" if grant.session_id else "turn", "turn": str(grant.turn_id),
                 "runner": grant.runner.name}
+    machine = MachineAgentToken.objects.select_related("runner").filter(
+        token_id=cred["id"], token__user_id=user.pk).first()
+    if machine is not None:
+        return {"kind": "machine", "runner": machine.runner.name}
     return {"kind": "stored"} if Agent.objects.filter(user_id=user.pk).exists() else {}
 
 

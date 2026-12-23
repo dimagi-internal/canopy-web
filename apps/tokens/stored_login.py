@@ -1,4 +1,5 @@
-"""Recording every use of an agent's STORED canopy login — logging only.
+"""An agent's STORED canopy login: recording every use, and (once switched on) refusing it
+without a machine's signature.
 
 An agent's stored login is its long-lived `PersonalToken` for `Agent.user` (the vault's
 `CANOPY_WEB_PAT`). A runner turn should act with the login canopy-web issues for that turn
@@ -9,11 +10,16 @@ reviews which uses are legitimate, so each one is recorded here as an `AgentStor
 (`GET /api/agents/stored-login-uses`).
 
 * **Which tokens.** A `PersonalToken` whose user is some `Agent.user` and that has no
-  `TurnAgentToken` row. The answer per token is cached (`_CLASS_TTL`): a turn token gets
-  its row when it is minted, before its first use, so it never changes.
+  `TurnAgentToken` or `MachineAgentToken` row. The answer per token is cached (`_CLASS_TTL`):
+  an issued token gets its row when it is minted, before its first use, so it never changes.
 * **What is kept.** One row per (agent, token, day, method, route template, via, client,
   address, `X-Canopy-Login-Fallback` reason, `X-Canopy-Turn-Id`): first and last seen, a
   count and the last status. Never a token value, never a raw path.
+* **The switch.** `CANOPY_STORED_LOGIN_NEEDS_MACHINE` names the agents (or `*`) whose stored
+  login opens nothing but `POST /api/agents/{slug}/machine-login`, where a machine's device
+  key signs for a short-lived one (`must_trade`; asked by `principal.resolve_bearer`, so
+  every entry point refuses). That trade is not recorded as a use, so the uses recorded are
+  exactly what the switch would refuse. Off by default.
 * **Never in the way.** Called after the response is built; any error is logged and
   swallowed. A busy caller writes at most once a `FLUSH_S` per row: uses in between are
   counted in the cache and added at the next write, so a count is exact up to the last
@@ -25,6 +31,7 @@ import hashlib
 import logging
 import re
 
+from django.conf import settings
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import F
@@ -48,9 +55,40 @@ def clean_reason(value: str) -> str:
     return _REASON.sub("", (value or "").strip().lower())[:64]
 
 
+def is_pat(cred) -> bool:
+    """Whether a request's credential is a `PersonalToken`, the only kind a stored login is."""
+    return isinstance(cred, dict) and cred.get("type") in _PAT_TYPES
+
+
+#: The one route a stored login opens once its agent needs a machine's signature.
+_TRADE = re.compile(r"^/api/agents/[^/]+/machine-login/?$")
+REFUSED = ("this agent's long-lived login works only with a machine's signature: trade it at "
+           "POST /api/agents/{slug}/machine-login with a device proof (the canopy CLI does this)")
+
+
+def is_trade(request) -> bool:
+    return request.method == "POST" and bool(_TRADE.match(request.path_info))
+
+
+def must_trade(token_id) -> bool:
+    """Whether this token is the stored login of an agent switched to needing a machine's
+    signature, and so opens nothing but the trade."""
+    slugs = settings.CANOPY_STORED_LOGIN_NEEDS_MACHINE
+    if not slugs:
+        return False
+    agent_id = agent_for_token(token_id)
+    if agent_id is None:
+        return False
+    if "*" in slugs:
+        return True
+    from apps.agents.models import Agent  # noqa: PLC0415 — only a switched-on deployment pays for it
+
+    return Agent.objects.filter(pk=agent_id, slug__in=slugs).exists()
+
+
 def agent_for_token(token_id) -> int | None:
     """The agent whose STORED login `PersonalToken` `token_id` is, or None (not an
-    agent's login, or a turn's or session's own)."""
+    agent's login, or one issued to a machine: a turn's, a session's or a signed-for one)."""
     if not token_id:
         return None
     key = f"stored-login:token:{token_id}"
@@ -58,11 +96,12 @@ def agent_for_token(token_id) -> int | None:
     if hit is not None:
         return hit or None
     from apps.agents.models import Agent  # noqa: PLC0415 — only a PAT request pays for it
-    from apps.harness.models import TurnAgentToken  # noqa: PLC0415 — only a PAT request pays for it
+    from apps.harness.models import MachineAgentToken, TurnAgentToken  # noqa: PLC0415 — only a PAT request pays for it
 
     agent_id = (Agent.objects.filter(user__isnull=False, user__personal_tokens__pk=token_id)
                 .values_list("pk", flat=True).first())
-    if agent_id is not None and TurnAgentToken.objects.filter(token_id=token_id).exists():
+    if agent_id is not None and (TurnAgentToken.objects.filter(token_id=token_id).exists()
+                                 or MachineAgentToken.objects.filter(token_id=token_id).exists()):
         agent_id = None
     cache.set(key, agent_id or 0, _CLASS_TTL)
     return agent_id
@@ -78,7 +117,7 @@ def note_request(request, response) -> None:
     """Record `request` if it signed in with an agent's stored login. Never raises."""
     try:
         cred = getattr(request, "auth_credential", None)
-        if not isinstance(cred, dict) or cred.get("type") not in _PAT_TYPES:
+        if not is_pat(cred) or is_trade(request):
             return
         if getattr(request, "runner_token", None) is not None:
             return

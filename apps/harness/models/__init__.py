@@ -64,6 +64,7 @@ from .turn import (  # noqa: F401
     FailureInvestigation,
     PendingMail,
     Turn,
+    MachineAgentToken,
     TurnAgentToken,
     TurnEvent,
     TurnTranscript,

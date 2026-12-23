@@ -895,6 +895,11 @@ CANOPY_SCHEDULE_TICK_S = env.int("CANOPY_SCHEDULE_TICK_S", default=60)
 # are resolved more than this many times inside a 5-minute window.
 CANOPY_VAULT_READ_BURST_LIMIT = env.int("CANOPY_VAULT_READ_BURST_LIMIT", default=50)
 
+# Agents (slugs, or `*`) whose STORED canopy login works only with a machine's signature:
+# it opens nothing but POST /api/agents/{slug}/machine-login (apps/tokens/stored_login.py).
+# Empty = off.
+CANOPY_STORED_LOGIN_NEEDS_MACHINE = env.list("CANOPY_STORED_LOGIN_NEEDS_MACHINE", default=[])
+
 # --- Content retention (apps/retention) ---
 # OFF. When true, the off-request clock purges chat, turn and shared-transcript
 # content past its RetentionRule's keep_days, at most hourly. Off means nothing
