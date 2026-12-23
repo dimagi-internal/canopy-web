@@ -18,6 +18,7 @@
  * Thumbprints are recomputed here; the server's `key_jkt` is never trusted.
  */
 import type { ZkEndorsementOut, ZkRecipientOut, ZkRecipientsOut } from '@/api/vault'
+import { breather } from './breathe'
 import { jkt, publicJwkOfScalar, type Recipient } from './zk'
 import { RSA_OAEP_4096, RSA_PSS_4096, kid, verifyEndorsement, type RsaJwk } from './registry'
 import { verifyRsaBinding } from './keysetV3'
@@ -101,10 +102,13 @@ export interface Self { userId: string; publicJwk: Jwk }
 
 const keyOf = (kind: string, target: string) => `${kind}:${target}`
 
-export async function assess(data: ZkRecipientsOut, opts: { self?: Self | null; pins?: Pins; accept?: Set<string> } = {}):
+export async function assess(data: ZkRecipientsOut, opts: { self?: Self | null; pins?: Pins; accept?: Set<string>
+                                                             /** One shared by a caller that assesses many agents. */
+                                                             breathe?: () => Promise<void> } = {}):
     Promise<Assessment> {
   const pins = opts.pins ?? {}
   const accept = opts.accept ?? new Set<string>()
+  const breathe = opts.breathe ?? breather()
   const selfJkt = opts.self ? await jkt(opts.self.publicJwk) : ''
   // 1. Each recipient's REAL thumbprint; a row whose key does not match what it claims is dropped.
   const real = new Map<string, { r: ZkRecipientOut; jkt: string }>()
@@ -112,6 +116,7 @@ export async function assess(data: ZkRecipientsOut, opts: { self?: Self | null; 
   // Each recipient's RSA key, by the name an endorsement v3 gives it (a machine's kid, a person's id).
   const rsaReal = new Map<string, { r: ZkRecipientOut; rsa: TrustedRsa }>()
   for (const r of data.recipients) {
+    await breathe()
     const k = await jkt(r.public_jwk as Jwk)
     if (k !== r.key_jkt || (r.kind === 'device' && r.target !== k)) {
       unconfirmed.push({ ...r, why: 'its key does not match its thumbprint' })
@@ -125,6 +130,7 @@ export async function assess(data: ZkRecipientsOut, opts: { self?: Self | null; 
   const endorsers = new Map<string, Endorser>()
   const rsaCovered = new Map<string, Set<string>>()  // endorser → the recipients whose RSA key they vouched for
   for (const e of data.endorsements as ZkEndorsementOut[]) {
+    await breathe()
     let signer: string | null
     let covers: string
     if (e.v === 3) {
