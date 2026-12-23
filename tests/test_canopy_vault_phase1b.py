@@ -429,37 +429,57 @@ def _ask(raw, turn, **extra):
                         HTTP_X_CANOPY_COMMAND="canopy cred exec", **extra)
 
 
+def _turn_login(turn, runner):
+    """The login canopy-web hands the machine running `turn`."""
+    from apps.harness import turn_agent_tokens
+
+    return turn_agent_tokens.issue(turn, runner)["token"]
+
+
 def test_an_agents_own_running_turn_being_refused_is_an_event_not_an_alert(fleet, sts):
     """A turn is kept apart from its machine's key, so its own ask is refused by design. The
     owner was mailed about it with nothing they could do."""
     from apps.events.models import Event
 
-    raw, turn = _own_turn(fleet)
-    assert _ask(raw, turn).status_code == 401  # still refused
+    _, turn = _own_turn(fleet)
+    assert _ask(_turn_login(turn, fleet["runner"]), turn).status_code == 401  # still refused
     assert _alerts("device-proof") == [] and _unified("device-proof") is None and mail.outbox == []
     ev = Event.objects.get(kind="agent.credentials.refused")
     assert ev.payload["reason"] == "own_turn" and ev.payload["command"] == "canopy cred exec"
     assert ev.payload["turn"] == str(turn.pk)
 
 
-def test_anything_short_of_the_agents_own_running_turn_still_alerts(fleet, sts):
-    """Quiet only for the exact harmless case: a finished turn, another agent's turn, a
-    person's login or a bad proof may each be somebody else holding the login."""
+def test_the_stored_login_naming_a_running_turn_still_alerts_and_says_the_machine_is_unproven(fleet, sts):
+    """The turn id is the caller's own word: a copied stored login that names a real running
+    turn must not be refused silently."""
+    stored, turn = _own_turn(fleet)
+    assert _ask(stored, turn).status_code == 401
+    (alert,) = _alerts("device-proof")
+    assert alert.context["login"] == {"kind": "stored"}
+    assert "Which machine: not proven." in _unified("device-proof").body
+
+
+def test_a_turns_own_login_with_a_bad_proof_alerts_and_names_the_machine(fleet, sts):
+    _, turn = _own_turn(fleet)
+    assert _ask(_turn_login(turn, fleet["runner"]), turn, HTTP_DPOP="junk").status_code == 401
+    (alert,) = _alerts("device-proof")
+    assert alert.context["login"] == {"kind": "turn", "turn": str(turn.pk), "runner": fleet["runner"].name}
+    assert f"Which machine: {fleet['runner'].name}." in _unified("device-proof").body
+
+
+def test_a_persons_login_or_another_agents_turn_still_alerts(fleet, sts):
+    """Quiet only for the exact harmless case."""
     from apps.harness.models import Turn
 
-    def alerted():
-        n = len(_alerts("device-proof"))
-        AgentCredentialAlert.objects.all().delete()
-        return n == 1
-
-    raw, turn = _own_turn(fleet)
-    assert _ask(fleet["pat"], turn).status_code == 401 and alerted()       # a person's login
-    assert _ask(raw, turn, HTTP_DPOP="junk").status_code == 401 and alerted()  # a bad proof
-    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
-    assert _ask(raw, turn).status_code == 401 and alerted()                # a finished turn
+    _, turn = _own_turn(fleet)
+    login = _turn_login(turn, fleet["runner"])
+    assert _ask(fleet["pat"], turn).status_code == 401
+    (alert,) = _alerts("device-proof")
+    assert "login" not in alert.context  # a person's token: nothing to say about a machine
+    AgentCredentialAlert.objects.all().delete()
     hal = Agent.objects.create(slug="hal", name="Hal", workspace=fleet["ws"], owner=fleet["user"])
-    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, agent=hal)
-    assert _ask(raw, turn).status_code == 401 and alerted()                # another agent's turn
+    Turn.objects.filter(pk=turn.pk).update(agent=hal)
+    assert _ask(login, turn).status_code == 401 and len(_alerts("device-proof")) == 1
 
 
 @pytest.mark.parametrize("refusal,says", [
