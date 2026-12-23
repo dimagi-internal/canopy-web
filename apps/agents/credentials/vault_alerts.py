@@ -34,8 +34,9 @@ This module sends no email.
   (`unrouted_box_refused`) — nor the caller's OWN machine whose key is
   enrolled and waiting for them to approve it (`pending_key_refused`: only they can
   approve it, and they were already emailed the link), nor the agent's own login
-  asking from inside one of its own running turns (`own_turn_refused`: a turn is kept
-  apart from its machine's key by design, so nobody has anything to do).
+  asking with the login canopy-web issued for one of its own running turns
+  (`own_turn_refused`: a turn is kept apart from its machine's key by design, so nobody
+  has anything to do).
 * `zk-wrap-missing` — an approved machine with no copy of the vault key. Told to
   whoever can end the wait (`zk.wrap_route`): nobody while a keeper is about to grant
   an endorsed machine (`wrap_waiting_for_keeper`, an event), the machine's own person
@@ -164,27 +165,23 @@ def device_proof_refused(agent, request, *, reason: str, runner=None):
 
 
 def _own_running_turn(agent, request):
-    """The turn this refused request came from, when it is the agent's OWN login, inside one
-    of its OWN turns that a machine is running now, and it carried no proof at all. None for
-    anything else: a person's login, another agent's turn, a finished turn, a bad proof."""
+    """The turn this refused request came from, when it was made with the login canopy-web
+    issued for one of the agent's OWN turns that a machine is running now, and it carried no
+    proof at all. The login is the evidence, never `X-Canopy-Turn-Id`: anyone holding the
+    agent's stored token could name a running turn and be refused without a word. None for
+    anything else: the stored token, a person's login, a finished turn, a bad proof."""
     from apps.harness.aws_iam_proof import PROOF_HEADER  # noqa: PLC0415 — agents→harness only here
-    from apps.harness.models import Turn  # noqa: PLC0415 — agents→harness only here
+    from apps.harness.turn_agent_tokens import turn_agent  # noqa: PLC0415 — agents→harness only here
+    from apps.harness.turn_asker import serving_turn  # noqa: PLC0415 — agents→harness only here
 
-    if not agent.user_id or agent.user_id != getattr(request.user, "pk", None):
-        return None
     if (getattr(request, "runner_token", None) is not None or request.META.get("HTTP_DPOP")
             or request.META.get(PROOF_HEADER)):
         return None
-    try:
-        tid = uuid.UUID(request.META.get("HTTP_X_CANOPY_TURN_ID", "").strip())
-    except ValueError:
+    turn = serving_turn(request.user, credential=getattr(request, "auth_credential", None))
+    if turn is None or turn.claimed_by_id is None:
         return None
-    turn = (Turn.objects.select_related("claimed_by", "chat_session")
-            .filter(pk=tid, status=Turn.RUNNING, claimed_by__isnull=False).first())
-    if turn is None:
-        return None
-    runs = turn.agent_id or (turn.chat_session.agent_id if turn.chat_session_id else None)
-    return turn if runs == agent.pk else None
+    runs = turn_agent(turn)
+    return turn if runs is not None and runs.pk == agent.pk else None
 
 
 def own_turn_refused(agent, request, *, turn) -> None:
@@ -397,12 +394,22 @@ def request_context(request, turn_id: str = "") -> dict:
             out["via"] = RUNNER_TOKEN
         if refusal_kind(request):
             out["refusal"] = refusal_kind(request)
+        login = _login_facts(request)
+        if login:
+            out["login"] = login
         turn = turn_summary(turn_id or request.META.get("HTTP_X_CANOPY_TURN_ID", ""))
         if turn:
             out["turn"] = turn
     except Exception:  # noqa: BLE001 — context is an addition to the alert, never its failure
         logger.exception("vault alert context failed")
     return out
+
+
+def _login_facts(request) -> dict:
+    """What the login itself proves about where the request came from (`turn_asker.login_facts`)."""
+    from apps.harness.turn_asker import login_facts  # noqa: PLC0415 — agents→harness only here
+
+    return login_facts(getattr(request, "user", None), getattr(request, "auth_credential", None))
 
 
 def runner_software(runner) -> dict:
@@ -473,9 +480,22 @@ _ORIGIN_WORDS = {"canopy_web_chat": "Canopy chat", "slack": "Slack", "email": "e
                  "site_message": "a host site's message"}
 
 
+def _where_from(login: dict) -> str:
+    """Whether canopy KNOWS which machine asked, or only what the request said about itself."""
+    if login.get("kind") == "stored":
+        return ("Which machine: not proven. The request used the agent's stored login, which works from "
+                "anywhere it is copied to, so any turn named here is only what the request said.")
+    if login.get("runner"):
+        return f"Which machine: {login['runner']}. Canopy issued the login used to that machine alone."
+    return ""
+
+
 def context_lines(context: dict) -> list[str]:
     """`context` as short plain lines for the email and the alert list."""
     lines = []
+    where = _where_from(context.get("login") or {})
+    if where:
+        lines.append(where)
     turn = context.get("turn") or {}
     if turn.get("found"):
         origin = turn.get("origin") or ""

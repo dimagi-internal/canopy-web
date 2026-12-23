@@ -196,20 +196,41 @@ def _serving(user, credential: dict | None, *, session_login_live: bool = False)
     return grant, current, agent
 
 
-def serving_turn(user, *, session_login_live: bool = False) -> Turn | None:
+def serving_turn(user, *, credential: dict | None = None,
+                 session_login_live: bool = False) -> Turn | None:
     """The one turn `user`'s request is made INSIDE: `user` is an agent's own login and the
     request carries the per-turn login canopy-web issued for a turn of that agent that is
     running now (not a stored token, a finished or confined turn). A session-scoped login
     (a laptop) counts only for a caller that passes `session_login_live`, and then while
     its session is held (`session_held`), serving that session's newest turn. Worked out
-    from the server's own record, never from anything the agent sends. None otherwise."""
-    cred = getattr(user, CREDENTIAL_ATTR, None) if user is not None else None
+    from the server's own record, never from anything the agent sends. `credential`: what the
+    request authenticated with (`request.auth_credential`), for a REST caller, where nothing
+    was noted on the user (`remember`). None otherwise."""
+    cred = (credential or getattr(user, CREDENTIAL_ATTR, None)) if user is not None else None
     if not cred:
         return None
     try:
         return _serving(user, cred, session_login_live=session_login_live)[1]
     except Refused:
         return None
+
+
+def login_facts(user, credential: dict | None) -> dict:
+    """Which login an agent's own request came with, from the server's record alone (nothing
+    the request says about itself): `{"kind": "turn" | "session", "turn", "runner"}` for one
+    canopy-web issued to a machine that had proved itself with its key, `{"kind": "stored"}`
+    for the agent's long-lived token, which works wherever it is copied. {} when the request
+    is not an agent's own token (a person, a browser, a runner's key)."""
+    cred = credential or {}
+    kind = kinds.kind_of(cred) if user is not None and cred else None
+    if kind is None or not kind.may_act_on_behalf or not cred.get("id"):
+        return {}
+    grant = TurnAgentToken.objects.select_related("runner").filter(
+        token_id=cred["id"], token__user_id=user.pk).first()
+    if grant is not None:
+        return {"kind": "session" if grant.session_id else "turn", "turn": str(grant.turn_id),
+                "runner": grant.runner.name}
+    return {"kind": "stored"} if Agent.objects.filter(user_id=user.pk).exists() else {}
 
 
 def _check(user, credential: dict | None, email: str | None, *,
