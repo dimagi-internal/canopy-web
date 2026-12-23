@@ -454,6 +454,8 @@ def policy_for(app: str, cfg: dict) -> dict:
                 "application-autoscaling:DeleteScalingPolicy",
                 "application-autoscaling:DescribeScalingPolicies",
                 "application-autoscaling:DescribeScalingActivities",
+                # Read by nightly drift detection (infra-drift.yml), as the caller.
+                "application-autoscaling:DescribeScheduledActions",
                 "application-autoscaling:TagResource",
             ],
             "Resource": "*",
