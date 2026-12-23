@@ -992,14 +992,16 @@ retire_legacy_caches() {
   done
 }
 
-# (A file linked in two of them counts once, for the first: the plugin copies in
-# /var/lib/canopy-turns are links into the homes.)
+# An agent with a user of its own has two folders: /var/lib/canopy-turns/<runner>/home/<agent>
+# (its home) and …/agents/<agent> (its clone, its chats and their /tmp).
 # Where the space is, for the runners' `disk` check: they run as their own users and
 # cannot read the other homes, so root measures them and leaves the answer here.
 # Only when the volume is at warn — du over every home is not free.
 DISK_USAGE_FILE="${DISK_USAGE_FILE:-$RUNNER_HOME/disk-usage.json}"
 DISK_USAGE_ROOT="${DISK_USAGE_ROOT:-/}"
 DISK_WARN_PCT="${DISK_WARN_PCT:-80}"
+DISK_USAGE_LIMIT_S="${DISK_USAGE_LIMIT_S:-120}"
+DISK_USAGE_EVERY_MIN="${DISK_USAGE_EVERY_MIN:-30}"
 record_disk_usage() {
   local pct p paths=()
   pct="$(df -P "$DISK_USAGE_ROOT" 2>/dev/null | awk 'NR==2 {gsub("%","",$5); print $5}')"
@@ -1008,23 +1010,31 @@ record_disk_usage() {
     return 0
   fi
   for p in "${DISK_USAGE_ROOT%/}"/home/* "${DISK_USAGE_ROOT%/}"/tmp \
-           "${DISK_USAGE_ROOT%/}"/var/lib/canopy-turns "${DISK_USAGE_ROOT%/}"/opt; do
+           "${DISK_USAGE_ROOT%/}"/var/lib/canopy-turns/*/{home,agents}/* "${DISK_USAGE_ROOT%/}"/opt; do
     [ -d "$p" ] && paths+=("$p")
   done
   [ ${#paths[@]} -gt 0 ] || return 0
-  local limit=""; command -v timeout >/dev/null && limit="timeout 300"
-  # shellcheck disable=SC2086 # limit is empty or `timeout 300`
-  $limit du -xs --block-size=1 "${paths[@]}" 2>/dev/null | python3 -c '
+  # One `du` and one time limit per folder: with one for all of them, the folder that took too
+  # long (the largest) was missing from the answer and nothing said so. Not on every tick: over
+  # millions of files this keeps the disk busy for minutes.
+  [ -n "$(find "$DISK_USAGE_FILE" -mmin -"$DISK_USAGE_EVERY_MIN" 2>/dev/null)" ] && return 0
+  local limit=""; command -v timeout >/dev/null && limit="timeout $DISK_USAGE_LIMIT_S"
+  for p in "${paths[@]}"; do
+    # shellcheck disable=SC2086 # limit is empty or `timeout N`
+    $limit du -xs --block-size=1 "$p" 2>/dev/null || printf 'missed\t%s\n' "$p"
+  done | python3 -c '
 import json, os, sys, time
-rows = []
+sizes, missed = {}, []
 for line in sys.stdin:
     size, _, path = line.rstrip("\n").partition("\t")
     if size.isdigit():
-        rows.append([path, int(size)])
-rows.sort(key=lambda r: -r[1])
+        sizes[path] = int(size)
+    elif size == "missed" and path not in sizes:   # du also fails when a file went meanwhile
+        missed.append(path)
+rows = sorted(([p, n] for p, n in sizes.items()), key=lambda r: -r[1])
 tmp = sys.argv[1] + ".new"
 with open(tmp, "w") as fh:
-    json.dump({"at": int(time.time()), "pct": int(sys.argv[2]), "largest": rows[:6]}, fh)
+    json.dump({"at": int(time.time()), "pct": int(sys.argv[2]), "largest": rows[:8], "missed": missed}, fh)
 os.chmod(tmp, 0o644)
 os.replace(tmp, sys.argv[1])
 ' "$DISK_USAGE_FILE" "$pct" || log "could not record where the disk space is"

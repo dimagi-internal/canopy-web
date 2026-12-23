@@ -229,6 +229,23 @@ def test_a_full_disk_says_where_the_space_is(cloud_runner, monkeypatch, tmp_path
     assert "largest: /home/ubuntu 35.0 GiB, /tmp 12.0 GiB, /home/cu-dimagi 8.0 GiB" in disk["detail"]
 
 
+def test_a_folder_too_slow_to_measure_is_named(cloud_runner, monkeypatch, tmp_path):
+    import time
+    record = {"at": time.time(), "pct": 89, "largest": [["/tmp", 2**30]], "missed": ["/var/lib/x"]}
+    assert "too long to measure: /var/lib/x" in _at(cloud_runner, monkeypatch, 89, record, tmp_path)["detail"]
+
+
+def test_what_the_agents_sweeps_did_is_reported(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(tmp_path))
+    monkeypatch.setattr(cloud_runner, "RUNNER_INSTANCE", "dimagi")
+    assert cloud_runner._home_sweeps_note() == ""
+    (tmp_path / "dimagi").mkdir()
+    (tmp_path / "dimagi" / "sweeps.json").write_text(json.dumps(
+        {"ada": {"freed": 3 * 2**20, "kept": 2}, "eva": {"freed": 0, "kept": 0, "error": "refused"}}))
+    note = cloud_runner._home_sweeps_note()
+    assert "2 swept, 3 MB freed" in note and "git work: ada 2" in note and "not swept: eva (refused)" in note
+
+
 def test_a_stale_or_missing_record_is_not_quoted(cloud_runner, monkeypatch, tmp_path):
     assert "largest" not in _at(cloud_runner, monkeypatch, 89, None, tmp_path)["detail"]
     old = {"at": 1, "pct": 89, "largest": [["/home/ubuntu", 35 * 2**30]]}
