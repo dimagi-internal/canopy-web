@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { enabled } from '@/testing/interact'
 import { Outlet, Route, Routes } from 'react-router-dom'
 import { renderWithRouter } from '@/testing/render'
@@ -26,13 +26,14 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const SHA = 'b'.repeat(64)
 
 function rev(number: number, status: string, extra: Record<string, unknown> = {}) {
-  return { number, status, root_sha256: SHA, message: `r${number}`, parent: number > 1 ? number - 1 : null,
+  return { number, status, branch: 'draft', pushed: false, root_sha256: SHA, message: `r${number}`, parent: number > 1 ? number - 1 : null,
     author: { email: 'olive@dimagi.com', by_agent: false, turn_id: null }, files: 2, size: 10,
     created_at: '2026-11-21T00:00:00Z', published_at: null, published_by: null, approval_id: null, ...extra }
 }
 
-function setup(canPublish: boolean, revisions?: ReturnType<typeof rev>[]) {
-  m.getDefinition.mockResolvedValue({ source: 'stored', live: rev(2, 'published'), draft: rev(3, 'draft'),
+function setup(canPublish: boolean, revisions?: ReturnType<typeof rev>[], drafts = [rev(3, 'draft')]) {
+  m.getDefinition.mockResolvedValue({ source: 'stored', live: rev(2, 'published'),
+    draft: drafts[0], drafts,
     policy: { max_files: 200, max_file_bytes: 1, max_tree_bytes: 1, editable: [], generated: [] },
     can_draft: true, can_publish: canPublish })
   m.listRevisions.mockResolvedValue(revisions ?? [rev(3, 'draft'), rev(2, 'published'), rev(1, 'superseded')])
@@ -69,6 +70,14 @@ describe('AgentDefinitionSection', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     fireEvent.click(await enabled(screen.getByRole('button', { name: 'Roll back to this' })))
     await waitFor(() => expect(m.rollbackTo).toHaveBeenCalledWith('scout', 1))
+  })
+
+  it('lists every open draft, each with its own Publish', async () => {
+    setup(true, undefined, [rev(4, 'draft', { branch: 'count' }), rev(3, 'draft')])
+    const row = await screen.findByTestId('definition-draft-count')
+    expect(screen.getByTestId('definition-draft-draft').textContent).toContain('Revision 3')
+    fireEvent.click(within(row).getByRole('button', { name: 'Publish' }))
+    await waitFor(() => expect(m.publishRevision).toHaveBeenCalledWith('scout', 4))
   })
 
   it('names the agent that published a revision as its person', async () => {

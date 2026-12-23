@@ -6325,8 +6325,8 @@ export interface paths {
         };
         /**
          * An agent's stored definition: live, draft, policy
-         * @description `source` says where the definition lives. For a stored agent, the live revision, the one
-         *     draft (if any) and the file policy every write is held to. `can_draft` / `can_publish` say
+         * @description `source` says where the definition lives. For a stored agent, the live revision, the open
+         *     drafts (`draft` is the newest) and the file policy every write is held to. `can_draft` / `can_publish` say
          *     what the caller may do here: `can_publish` is a person who administers the agent, or
          *     another agent that does, signed in as itself.
          */
@@ -6429,10 +6429,11 @@ export interface paths {
         readonly get?: never;
         readonly put?: never;
         /**
-         * Propose changes to a stored agent's definition (creates or replaces its one draft)
+         * Propose changes to a stored agent's definition (creates or replaces the draft on a branch)
          * @description `changes` are applied to the LIVE revision `base`: `content` (text) or `content_b64`
-         *     writes a file, `content: null` deletes one. The result replaces any earlier draft (whose
-         *     approval request, if any, is withdrawn). A `base` that is not live is 409 `stale_base`; a
+         *     writes a file, `content: null` deletes one. The result replaces an earlier draft on the same
+         *     `branch` (whose approval request, if any, is withdrawn); drafts on other branches stay. The
+         *     same draft can be made with `git push` to a branch of `git_url`. A `base` that is not live is 409 `stale_base`; a
          *     change the file policy refuses is 422 with `problems`. Nothing goes live: whoever may
          *     publish it does (`publish`). When an agent writes it (its own login, or any turn's token),
          *     canopy files an approval request (`approval_id`) to the agent's owner and admins, who
@@ -6458,8 +6459,10 @@ export interface paths {
         /**
          * Publish a stored agent's draft: it becomes what its runners run
          * @description Draft `number` goes live and the old live revision is superseded; the files canopy writes
-         *     itself are rewritten for it, and the agent's skill catalog is read again from it. 409 when
-         *     `number` is not the draft, or was drafted on a revision that is no longer live. Its owner
+         *     itself are rewritten for it, and the agent's skill catalog is read again from it. A draft
+         *     made on an earlier revision is brought onto the live one file by file, and takes the next
+         *     number when a later one is live: read `number` in the answer. 409 when `number` is not a
+         *     draft, or `conflict` (with `problems`) when the live revision changed the same files. Its owner
          *     or an admin publishes it, as themselves or through an agent they let act as them (an
          *     act-as-you permission, read + write, named in `acted_by`); so may ANOTHER agent that
          *     administers this one, signed in as itself (named in `published_by_agent`). 403 for the
@@ -6505,7 +6508,7 @@ export interface paths {
         /**
          * Roll a stored agent back to an earlier revision
          * @description A NEW revision with revision `revision`'s files is created and published; history is
-         *     never rewritten. Any open draft is discarded. 409 for a revision that was never published.
+         *     never rewritten. Open drafts stay. 409 for a revision that was never published.
          *     Who may: the same as `publish`.
          */
         readonly post: operations["rollback_agent_definition"];
@@ -37531,6 +37534,16 @@ export interface components {
              * @default
              */
             readonly commit: string;
+            /**
+             * Branch
+             * @default draft
+             */
+            readonly branch: string;
+            /**
+             * Pushed
+             * @default false
+             */
+            readonly pushed: boolean;
             /** Message */
             readonly message: string;
             /** Parent */
@@ -37636,6 +37649,8 @@ export interface components {
             readonly exported_to: string;
             readonly live?: components["schemas"]["DefinitionRevisionSummaryOut"] | null;
             readonly draft?: components["schemas"]["DefinitionRevisionSummaryOut"] | null;
+            /** Drafts */
+            readonly drafts?: readonly components["schemas"]["DefinitionRevisionSummaryOut"][];
             readonly policy: components["schemas"]["DefinitionPolicyOut"];
             /**
              * Can Draft
@@ -37682,6 +37697,16 @@ export interface components {
              * @default
              */
             readonly commit: string;
+            /**
+             * Branch
+             * @default draft
+             */
+            readonly branch: string;
+            /**
+             * Pushed
+             * @default false
+             */
+            readonly pushed: boolean;
             /** Message */
             readonly message: string;
             /** Parent */
@@ -37760,6 +37785,11 @@ export interface components {
         readonly DefinitionDraftIn: {
             /** Base */
             readonly base: number;
+            /**
+             * Branch
+             * @default draft
+             */
+            readonly branch: string;
             /** Changes */
             readonly changes: readonly components["schemas"]["DefinitionChangeIn"][];
             /**

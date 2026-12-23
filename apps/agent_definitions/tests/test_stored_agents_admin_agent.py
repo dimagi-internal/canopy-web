@@ -264,10 +264,10 @@ def test_approving_still_publishes_and_closes_as_done(w, agent):
     assert _live(agent) == 2
 
 
-def test_an_admin_agent_rolling_past_a_pending_draft_closes_its_approval(w, agent, ace):
+def test_an_admin_agent_rolling_back_leaves_a_pending_draft_and_its_approval(w, agent, ace):
     rid = _draft(pat_client(w["bot"])).json()["approval_id"]
     assert _post(pat_client(ace.user), f"/api/agents/{SLUG}/definition/rollback", {"revision": 1}).status_code == 201
-    assert ApprovalRequest.objects.get(pk=rid).status == ApprovalRequest.CANCELLED
+    assert ApprovalRequest.objects.get(pk=rid).status == ApprovalRequest.PENDING
 
 
 # --- the creator stays an admin ---------------------------------------------------------

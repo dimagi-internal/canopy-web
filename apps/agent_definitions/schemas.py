@@ -104,6 +104,8 @@ class DefinitionChangeIn(_FileContentIn):
 class DefinitionDraftIn(StrictModel):
     #: The live revision these changes are made on.
     base: int = Field(ge=1)
+    #: The branch the draft is on. A draft already there is replaced; other branches' stay.
+    branch: str = Field(default="draft", min_length=1, max_length=100)
     changes: list[DefinitionChangeIn] = Field(min_length=1, max_length=agent_definition.MAX_FILES)
     message: str = Field(default="", max_length=4000)
 
@@ -138,6 +140,10 @@ class DefinitionRevisionSummaryOut(StrictModel):
     root_sha256: str
     #: The revision's commit in the agent's repository (`DefinitionOut.git_url`).
     commit: str = ""
+    #: The branch a draft is on (or was, once published or discarded).
+    branch: str = "draft"
+    #: True when it arrived by `git push`.
+    pushed: bool = False
     message: str
     parent: int | None = None
     author: DefinitionAuthorOut
@@ -175,7 +181,10 @@ class DefinitionOut(StrictModel):
     #: `owner/name` the definition moved to, once exported; nothing here can change then.
     exported_to: str = ""
     live: DefinitionRevisionSummaryOut | None = None
+    #: The newest open draft.
     draft: DefinitionRevisionSummaryOut | None = None
+    #: Every open draft, newest first: one per branch.
+    drafts: list[DefinitionRevisionSummaryOut] = Field(default_factory=list)
     policy: DefinitionPolicyOut
     #: May the caller draft, publish (and roll back), or discard here.
     can_draft: bool = False

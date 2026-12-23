@@ -45,6 +45,7 @@ DRAFT = "refs/heads/draft"
 IMPORTED = "refs/heads/imported"
 HEAD = "HEAD"
 TAG_PREFIX = "refs/tags/r"
+BRANCH_PREFIX = "refs/heads/"
 
 #: Who commits every revision: canopy, whoever wrote it.
 COMMITTER = b"canopy <agents@canopy.dimagi.com>"
@@ -127,6 +128,17 @@ class AgentObjectStore(MemoryObjectStore):
             for sha, type_num, data in rows.values_list("sha", "type", "data").iterator():
                 key = sha.encode("ascii")
                 self._data[key] = ShaFile.from_raw_string(type_num, zlib.decompress(bytes(data)), sha=key)
+
+    def missing(self, shas: Iterable[bytes]) -> set[bytes]:
+        """Which of these objects the repository does not hold; reads none of them."""
+        want = {s for s in shas if s not in self._data}
+        if self._complete or not want:
+            return want
+        names = [s.decode("ascii") for s in want]
+        for i in range(0, len(names), 500):
+            found = self._model.objects.filter(**{self._owner: self.agent_id}, sha__in=names[i:i + 500])
+            want -= {sha.encode("ascii") for sha in found.values_list("sha", flat=True)}
+        return want
 
     def closed(self) -> AgentObjectStore:
         """This store with what it has read so far and no more: it queries nothing again,
@@ -400,6 +412,11 @@ def read_bundle(data: bytes) -> ImportedHistory:
 def _secret_problems(store, objects: list[ShaFile]) -> list[dict]:
     """Every blob in `objects` with a secret-shaped string, named by a path and commit it
     appears at (a blob no commit reaches is named by its sha)."""
+    scanned = ((obj, policy.secret_kinds(obj.as_raw_string().decode("utf-8", errors="replace")))
+               for obj in objects if isinstance(obj, Blob))
+    leaky = [(obj, kinds) for obj, kinds in scanned if kinds]
+    if not leaky:
+        return []
     where: dict[bytes, str] = {}
     for obj in objects:
         if isinstance(obj, Commit):
@@ -410,16 +427,162 @@ def _secret_problems(store, objects: list[ShaFile]) -> list[dict]:
             except KeyError:
                 continue
     problems = []
-    for obj in objects:
-        if not isinstance(obj, Blob):
-            continue
-        kinds = policy.secret_kinds(obj.as_raw_string().decode("utf-8", errors="replace"))
-        if kinds:
-            problems.append({"path": where.get(obj.id, f"blob {obj.id.decode('ascii')[:12]}"), "code": "secret",
-                             "message": f"looks like it holds a secret ({', '.join(kinds)}); a secret in "
-                                        "history is still a secret — remove it from the history, or "
-                                        "convert without it"})
+    for obj, kinds in leaky:
+        problems.append({"path": where.get(obj.id, f"blob {obj.id.decode('ascii')[:12]}"), "code": "secret",
+                         "message": f"looks like it holds a secret ({', '.join(kinds)}); a secret in history is "
+                                    "still a secret: remove it from the history too"})
     return sorted(problems, key=lambda p: p["path"])
+
+
+# --- receiving a push ----------------------------------------------------------
+
+#: The largest pack one push may send, and the most its objects may come to once unpacked.
+#: Both are held in the web task's memory while the push is checked.
+MAX_PACK_BYTES = 64 * 1024 * 1024
+MAX_UNPACKED_BYTES = 256 * 1024 * 1024
+_OFS_DELTA, _REF_DELTA = 6, 7
+
+
+def _varint(data, pos: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        byte = data[pos]
+        value |= (byte & 0x7F) << shift
+        pos += 1
+        shift += 7
+        if not byte & 0x80:
+            return value, pos
+        if shift > 63:
+            raise ValueError("a size in the pack is too long")
+
+
+def _check_pack_sizes(pack: bytes) -> None:
+    """Refuse a pack whose objects are too large once unpacked, before any is kept: a few
+    kilobytes of zlib or delta can stand for gigabytes."""
+    too_large = GitError(f"the push holds an object over {policy.MAX_FILE_BYTES // (1024 * 1024)} MB, or more than "
+                         f"{MAX_UNPACKED_BYTES // (1024 * 1024)} MB in all", code="too_large", status=413)
+    view = memoryview(pack)
+    pos, total = 12, 0
+    for _ in range(int.from_bytes(pack[8:12], "big")):
+        byte = view[pos]
+        kind, size, shift = (byte >> 4) & 7, byte & 15, 4
+        pos += 1
+        while byte & 0x80:
+            byte = view[pos]
+            size |= (byte & 0x7F) << shift
+            shift += 7
+            pos += 1
+        if kind == _REF_DELTA:
+            pos += 20
+        elif kind == _OFS_DELTA:
+            while view[pos] & 0x80:
+                pos += 1
+            pos += 1
+        if size > policy.MAX_FILE_BYTES:
+            raise too_large
+        inflate, head, got = zlib.decompressobj(), b"", 0
+        while not inflate.eof:
+            chunk = view[pos:pos + 65536]
+            if not chunk:
+                raise ValueError("the pack ends early")
+            out = inflate.decompress(chunk, size - got + 1)
+            got += len(out)
+            head = head or out[:32]
+            pos += len(chunk) - len(inflate.unused_data)
+            if got > size or inflate.unconsumed_tail:
+                raise ValueError("an object is longer than the pack says")
+        if kind in (_OFS_DELTA, _REF_DELTA):
+            _, after = _varint(head, 0)
+            size, _ = _varint(head, after)
+        total += size
+        if size > policy.MAX_FILE_BYTES or total > MAX_UNPACKED_BYTES:
+            raise too_large
+
+
+def read_pack(pack: bytes) -> MemoryObjectStore:
+    """The objects of a pushed pack, held apart from the repository until they are checked."""
+    scratch = MemoryObjectStore()
+    if not pack:
+        return scratch  # a push that only moves or deletes refs sends none
+    if len(pack) > MAX_PACK_BYTES:
+        raise GitError(f"the push is larger than {MAX_PACK_BYTES // (1024 * 1024)} MB", code="too_large", status=413)
+    try:
+        if pack[:4] != b"PACK":
+            raise ValueError("no PACK header")
+        _check_pack_sizes(pack)
+        handle, commit, abort = scratch.add_pack()
+        try:
+            handle.write(pack)
+            commit()
+        except BaseException:
+            abort()
+            raise
+    except GitError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — zlib, dulwich and indexing each raise their own for a bad pack
+        raise GitError(f"the pack could not be read ({type(exc).__name__}: {str(exc)[:200]})",
+                       code="bad_pack") from None
+    return scratch
+
+
+def take_push(objects: AgentObjectStore, scratch: MemoryObjectStore, tip: str) -> None:
+    """Add to `objects` (unflushed) everything `tip` reaches that only the push holds.
+
+    Refused (GitError), with nothing added: a tip that is no commit, an object neither the
+    push nor the repository holds, a symlink, a submodule, a name git would not check
+    out, and a secret-shaped string in any new blob of any new commit."""
+    new: dict[bytes, ShaFile] = {}
+    known: set[bytes] = set()
+    todo = [tip.encode("ascii")]
+    while todo:
+        sha = todo.pop()
+        if sha in new or sha in known:
+            continue
+        if sha not in scratch:
+            known.add(sha)
+            continue
+        obj = new[sha] = scratch[sha]
+        if isinstance(obj, Commit):
+            todo += [obj.tree, *obj.parents]
+        elif isinstance(obj, Tree):
+            for entry in obj.iteritems():
+                name = entry.path.decode("utf-8", errors="surrogateescape")
+                if entry.mode not in (_FILE_MODE, _EXEC_MODE, _DIR_MODE):
+                    raise GitError(f"{name} is a symbolic link, a submodule or an unusual file; a definition holds "
+                                   "ordinary files only, in every commit", code="symlink")
+                if policy.path_problem(name) is not None or "/" in name:
+                    raise GitError(f"{name!r} is not a name a definition may hold", code="bad_path")
+                todo.append(entry.sha)
+    missing = objects.missing(known)
+    if missing:
+        raise GitError(f"the push is incomplete: {sorted(missing)[0].decode('ascii', 'replace')[:12]} is not in it "
+                       "or in the repository", code="incomplete")
+    top = new.get(tip.encode("ascii"))
+    if not isinstance(top if top is not None else objects[tip.encode("ascii")], Commit):
+        raise GitError("the branch does not name a commit", code="not_a_commit")
+    for obj in new.values():
+        objects.add_object(obj)
+    problems = _secret_problems(objects, list(new.values()))
+    if problems:
+        raise GitError("; ".join(f"{p['path']}: {p['message']}" for p in problems[:5]), code="secret",
+                       problems=problems)
+
+
+def newest_ancestor(store, tip: str, revisions: dict[str, int]) -> int | None:
+    """The highest of `revisions` (`{commit: number}`) that `tip` is or descends from."""
+    best, seen, level = None, set(), [tip.encode("ascii")]
+    while level:
+        _fetch(store, level)
+        above: list[bytes] = []
+        for sha in level:
+            number = revisions.get(sha.decode("ascii"))
+            if number is not None:  # what is behind a published revision is older ones
+                best = max(best or 0, number)
+                continue
+            above += [p for p in store[sha].parents if p not in seen]
+            seen.update(store[sha].parents)
+        level = list(dict.fromkeys(above))
+    return best
 
 
 # --- pushing ---------------------------------------------------------------

@@ -8,6 +8,7 @@ from apps.agents.models import Agent, AgentAdmin
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.access_helpers import editors_run
+from tests.fixtures.stored_agent_git import world  # noqa: F401 — a fixture for the git tests
 from tests.fixtures.stored_agents import SLUG, _browser
 
 
