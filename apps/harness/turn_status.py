@@ -146,6 +146,13 @@ class TurnStatus:
     #: For PICKING_UP: every runner that would take it is restarting or replacing a
     #: tool (`Runner.setting_up`), so "picking this up" is a moment away, not now.
     setting_up: bool = False
+    #: For PICKING_UP: every runner that would take it is full (`capacity.full`), and of
+    #: what: "turns" (`full_cap` is how many it runs at once), "memory" or "disk". It
+    #: starts when something there ends, which can be a long wait.
+    full: str | None = None
+    full_cap: int | None = None
+    #: While QUEUED: when it was queued, so a client times the wait from there.
+    queued_at: datetime | None = None
 
     def quiet_since(self, now: datetime) -> datetime | None:
         """When anything last came back from a WORKING turn, if that was at least
@@ -196,6 +203,9 @@ class TurnStatus:
             "midturn": self.midturn,
             "midturn_blocked": self.midturn_blocked,
             "setting_up": self.setting_up,
+            "full": self.full,
+            "full_cap": self.full_cap,
+            "queued_at": self.queued_at.isoformat() if self.queued_at else None,
             "settled": self.settled,
             "stuck": self.stuck,
         }
@@ -267,8 +277,27 @@ def movable_lost(turn: Turn) -> bool:
                                         created_at__gt=turn.created_at).exists())
 
 
+def takers(turn: Turn, reach) -> list:
+    """The runners a QUEUED turn's next claim could come from."""
+    if turn.pinned_runner_id:
+        return [turn.pinned_runner]
+    return list(reach.runners) if reach is not None else []
+
+
+def fullness(turn: Turn, reach):
+    """`capacity.Full` when a live runner would take this queued turn but every one that
+    could is full; else None. An input to `derive`, which reads no rows itself."""
+    from . import capacity, claim  # noqa: PLC0415 — claim imports the routing stack
+
+    if turn.status != Turn.QUEUED or reach is None or reach.kind != claim.LIVE:
+        return None
+    if getattr(reach, "behind", None) is not None or getattr(reach, "transfer", False):
+        return None  # it waits for what is ahead of it, whatever room there is
+    return capacity.all_full(takers(turn, reach))
+
+
 def derive(turn: Turn, *, reach=None, cloud=None, menu_pending: bool = False,
-           progress_at: datetime | None = None) -> TurnStatus:
+           progress_at: datetime | None = None, full=None) -> TurnStatus:
     """The state, from facts already in hand.
 
     Pure: every input is injected, so a channel that already paid for `reach`
@@ -329,12 +358,15 @@ def derive(turn: Turn, *, reach=None, cloud=None, menu_pending: bool = False,
     else:
         state, runners = FAILED, ((claimed_by,) if claimed_by else ())
 
-    takers = (([turn.pinned_runner] if turn.pinned_runner_id else list(reach.runners))
-              if state == PICKING_UP else [])
+    could_take = takers(turn, reach) if state == PICKING_UP else []
+    full = full if state == PICKING_UP else None
 
     return TurnStatus(
         state=state,
-        setting_up=bool(takers) and all(getattr(r, "setting_up", "") for r in takers),
+        setting_up=bool(could_take) and all(getattr(r, "setting_up", "") for r in could_take),
+        full=full.by if full else None,
+        full_cap=full.cap if full else None,
+        queued_at=getattr(turn, "created_at", None) if turn.status == Turn.QUEUED else None,
         agent_slug=agent_slug,
         runners=runners,
         claimed_by=claimed_by,
@@ -413,7 +445,7 @@ def resolve(turn: Turn) -> TurnStatus:
     if turn.chat_session_id:
         menu = pending_menu(turn.chat_session) is not None
     status = derive(turn, reach=reach, cloud=cloud, menu_pending=menu,
-                    progress_at=progress_at(turn))
+                    progress_at=progress_at(turn), full=fullness(turn, reach))
     if status.state != WORKING:
         return status
     rides, blocked = midturn_of(turn, menu_pending=menu)

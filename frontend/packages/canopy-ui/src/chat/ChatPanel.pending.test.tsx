@@ -216,6 +216,21 @@ describe("the server's turn status", () => {
     expect(onStop).toHaveBeenCalledWith(null);
   });
 
+  it("times a queued message from when it was queued, not from the last one answered", () => {
+    panel({
+      state: state({
+        messages: [message({ created_at: new Date(Date.now() - 754_000).toISOString() })],
+        turn_status: status({
+          state: "picking_up", claimed_by: null, full: "turns", full_cap: 10,
+          queued_at: new Date(Date.now() - 72_000).toISOString(),
+        }),
+      }),
+    });
+    const line = screen.getByTestId("pending-reply").textContent;
+    expect(line).toContain("jj-mbp is full (10 of 10 turns running)");
+    expect(line).toContain("1m 12s");
+  });
+
   it("offers no Stop on the line to a viewer, who has no composer", () => {
     panel({ state: state({ active_draft: null, turn_status: status({ state: "working" }) }) });
     expect(screen.getByTestId("pending-reply")).not.toBeNull();

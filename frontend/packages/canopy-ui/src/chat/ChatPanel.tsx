@@ -374,7 +374,7 @@ export function ChatPanel({
             pendingLabel={pendingLabel}
             pendingWorking={pendingWorking || inFlightMessage?.status === "streaming"}
             pendingRunner={status?.claimed_by ?? null}
-            pendingStartedAt={pendingWorking ? status?.claimed_at ?? null : null}
+            pendingStartedAt={(pendingWorking ? status?.claimed_at : status?.queued_at) ?? null}
             onStopTurn={canStop ? stopTurn : undefined}
             stopping={stopping}
             liveTurn={view.listLive}

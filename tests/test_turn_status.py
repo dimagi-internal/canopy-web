@@ -329,6 +329,9 @@ def test_as_dict_is_flat_json_native_and_carries_the_derived_questions():
         "midturn": False,
         "midturn_blocked": None,
         "setting_up": False,
+        "full": None,
+        "full_cap": None,
+        "queued_at": None,
         "settled": False,
         "stuck": True,
     }

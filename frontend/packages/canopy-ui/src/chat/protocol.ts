@@ -264,6 +264,13 @@ export interface TurnStatus {
   /** For `picking_up`: every runner that would take it is restarting, so it starts
    *  in a moment rather than now. Absent on an older server. */
   setting_up?: boolean;
+  /** For `picking_up`: every runner that would take it is full, so it starts when
+   *  something there ends: `turns` (it runs `full_cap` at once), `memory` or `disk`.
+   *  Absent on an older server. */
+  full?: string | null;
+  full_cap?: number | null;
+  /** While queued: when it was queued (ISO). Absent on an older server. */
+  queued_at?: string | null;
   /** A runner it could be moved to right now, when moving it would help. Only
    *  ever an offer; acting on it re-checks everything server-side. */
   cloud_runner: string | null;

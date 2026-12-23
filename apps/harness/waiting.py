@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 
 from django.utils import timezone
 
-from . import claim
+from . import capacity, claim
 from .ledger import append_events
 from .models import FleetHold, Turn, TurnEvent
 
@@ -86,6 +86,11 @@ def _runner_phrase(runner, turn: Turn, now: datetime) -> str:
     if polled is None:
         return (f"{runner.name} is online ({seen}) but canopy has no record of it ever asking for work — "
                 f"a heartbeat alone does not take turns, so the app that does may be asleep, stuck or closed.")
+    if why := capacity.full(runner, now):
+        # Before the poll's age: a full box stops asking, and is neither asleep nor stuck.
+        what = (f"is running {why.cap} of {why.cap} turns" if why.cap
+                else f"is short of {'disk space' if why.by == capacity.DISK else why.by}")
+        return f"{runner.name} is online ({seen}) but full: it {what}. It takes this turn when there is room."
     quiet = now - polled
     held = _claim_held(runner) if quiet > STALE_POLL else ""
     if held:
