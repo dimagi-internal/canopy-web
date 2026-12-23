@@ -69,14 +69,13 @@ APPS = {
         # canopy-web was transferred into the org, so GitHub mints the IMMUTABLE
         # subject. The name-based form silently fails AssumeRoleWithWebIdentity.
         #
-        # MAIN ONLY, not `:*`. Both workflows that assume this role run from
+        # MAIN ONLY, not `:*`. The workflows that assume this role run from
         # main and nowhere else: deploy-labs.yml refuses any other ref in its
-        # `guard` job, and infra-drift.yml runs on a schedule (default branch)
-        # plus a dispatch that now refuses a branch too. With `:*` any branch
+        # `guard` job. With `:*` any branch
         # of this repo — a dispatch from an unmerged PR branch — could mint
         # this role and push an image or change the stack; the in-workflow
         # guard was the only thing stopping it, and the workflow file on that
-        # branch is exactly what such a branch controls. Neither workflow uses
+        # branch is exactly what such a branch controls. No such workflow uses
         # a GitHub `environment:`, which would change the subject's shape to
         # `:environment:<name>` — adding one means updating this.
         "sub": "repo:dimagi-internal@272902307/canopy-web@1193139337:ref:refs/heads/main",
@@ -116,7 +115,7 @@ APPS = {
         # new fleet member booted 12-day-old code. Write-only, its names only: never
         # GetSecretValue, never another canopy/cloud-runner/* secret.
         "runner_seed": "canopy/cloud-runner/runner-seed",
-        # The stack's own buckets, which drift detection reads (`DriftReadsOwnResources`).
+        # The stack's own buckets, whose settings the role may read (`DriftReadsOwnResources`).
         "drift_buckets": ["labs-jj-canopy-web-attachments-858923557655"],
     },
     "ace-web": {
@@ -175,7 +174,7 @@ def policy_for(app: str, cfg: dict) -> dict:
                 "cloudformation:DescribeStackResources", "cloudformation:GetTemplate",
                 "cloudformation:UpdateStack", "cloudformation:CreateStack",
                 # Detecting a stack's drift detects each resource's, which is its own action:
-                # without it DetectStackDrift is AccessDenied (the daily drift check).
+                # without it DetectStackDrift is AccessDenied. Nothing scheduled runs it.
                 "cloudformation:DetectStackDrift", "cloudformation:DetectStackResourceDrift",
                 "cloudformation:DescribeStackResourceDrifts",
                 "cloudformation:CreateUploadBucket",
@@ -401,7 +400,7 @@ def policy_for(app: str, cfg: dict) -> dict:
         })
 
     if cfg.get("drift_buckets"):
-        # Drift detection (the daily Infra drift check) reads every property of every
+        # CloudFormation drift detection (no workflow runs it) reads every property of every
         # resource in the stack AS THIS ROLE. A property the role cannot read comes
         # back null: the resource reads UNKNOWN, or as if its settings had been
         # removed (the attachments bucket's encryption and public-access block).
@@ -454,8 +453,6 @@ def policy_for(app: str, cfg: dict) -> dict:
                 "application-autoscaling:DeleteScalingPolicy",
                 "application-autoscaling:DescribeScalingPolicies",
                 "application-autoscaling:DescribeScalingActivities",
-                # Read by nightly drift detection (infra-drift.yml), as the caller.
-                "application-autoscaling:DescribeScheduledActions",
                 "application-autoscaling:TagResource",
             ],
             "Resource": "*",
