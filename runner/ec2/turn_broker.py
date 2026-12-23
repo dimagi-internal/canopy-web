@@ -268,7 +268,11 @@ def shared_overlay(env: dict, argv: list, runner_home: pathlib.Path, turn_home: 
                    prefix: pathlib.Path | None = None) -> tuple[dict, list]:
     """The turn's environment and command line with the shared toolchain in them. HOME is the
     turn's own; PATH loses the runner's folders (hidden in the unit) and starts with the shared
-    bin/. Without a published toolchain only HOME changes."""
+    bin/. Without a published toolchain only HOME changes.
+
+    PATH names the CURRENT toolchain, not this generation: canopy refuses to send email from a CLI
+    older than the plugins, so a turn that started just before a rebuild must pick up the new one.
+    The CLI itself starts from a named generation, which keeps it while the turn runs."""
     env = {**env, "HOME": str(turn_home)}
     se = _shared_env()
     extra = se.turn_env(prefix or SHARED_PREFIX) if se else {}
@@ -277,9 +281,10 @@ def shared_overlay(env: dict, argv: list, runner_home: pathlib.Path, turn_home: 
     shared_bin = extra["CANOPY_SHARED_BIN"]
     keep = [p for p in env.get("PATH", "").split(":") if p and not _under(p, runner_home)]
     env.update(extra)
-    env["PATH"] = ":".join([shared_bin, *(keep or ["/usr/local/bin", "/usr/bin", "/bin"])])
+    env["PATH"] = ":".join([str((prefix or SHARED_PREFIX) / "current" / "bin"), *(keep or ["/usr/local/bin", "/usr/bin", "/bin"])])
     first = argv[0] if argv else ""
-    if os.path.isabs(first) and _under(first, runner_home):
+    replaced = (runner_home, (prefix or SHARED_PREFIX) / "current")
+    if os.path.isabs(first) and any(_under(first, d) for d in replaced):
         swap = os.path.join(shared_bin, os.path.basename(first))
         if os.path.exists(swap):
             argv = [swap, *argv[1:]]
@@ -1061,6 +1066,55 @@ def trim_caches(root: pathlib.Path, runners, *, run=subprocess.run, running=uid_
     return done
 
 
+#: The shared toolchain's service (`shared_env.SERVICE`), and how often a lagging canopy may start it.
+SHARED_ENV_UNIT = "canopy-shared-env.service"
+CANOPY_STEP_EVERY = 300
+_CANOPY_STEP = {"at": 0.0}
+_VERSION = re.compile(r'^version\s*=\s*"(\d+(?:\.\d+){1,3})"', re.M)
+
+
+def _runner_canopy_version(home: pathlib.Path) -> tuple:
+    """The version of a runner's canopy plugin clone, () when unknown. The file is the runner's to
+    write: only a plain file is read, a little of it, and only a version is taken from it."""
+    try:
+        fd = os.open(home / ".claude/plugins/marketplaces/canopy/pyproject.toml",
+                     os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return ()
+    try:
+        text = os.read(fd, 16384).decode(errors="replace") if stat.S_ISREG(os.fstat(fd).st_mode) else ""
+    finally:
+        os.close(fd)
+    found = _VERSION.search(text)
+    return tuple(int(n) for n in found[1].split(".")) if found else ()
+
+
+def _shared_canopy_version(prefix: pathlib.Path) -> tuple:
+    """The version of the canopy CLI in the current shared toolchain, () when there is none."""
+    for info in (prefix / "current" / "uv-tools" / "canopy" / "lib").glob("*/site-packages/canopy-*.dist-info"):
+        version = info.name.removeprefix("canopy-").removesuffix(".dist-info")
+        if re.fullmatch(r"\d+(\.\d+){1,3}", version):
+            return tuple(int(n) for n in version.split("."))
+    return ()
+
+
+def keep_canopy_in_step(runners, *, run=subprocess.run, now: float | None = None,
+                        prefix: pathlib.Path | None = None) -> bool:
+    """Rebuild the shared toolchain now, not at its hourly tick, when a runner's canopy plugin is
+    newer than the CLI in it: until then no turn user can send email. -> was a rebuild asked for."""
+    now = time.time() if now is None else now
+    have = _shared_canopy_version(prefix or SHARED_PREFIX)
+    if not have or now - _CANOPY_STEP["at"] < CANOPY_STEP_EVERY:
+        return False
+    if not any(_runner_canopy_version(pathlib.Path(r["home"])) > have
+               for r in runners().values() if r.get("home")):
+        return False
+    _CANOPY_STEP["at"] = now
+    _log("the shared canopy CLI is older than a runner's canopy plugin: rebuilding the shared toolchain")
+    run(["systemctl", "start", "--no-block", SHARED_ENV_UNIT], capture_output=True)
+    return True
+
+
 def maintain(root: pathlib.Path, runners, *, run=subprocess.run, now: float | None = None) -> None:
     """Every minute: each known turn user's egress as its runner's is now, and orphans gone."""
     for runner_uid, runner in runners().items():
@@ -1086,6 +1140,8 @@ def maintain(root: pathlib.Path, runners, *, run=subprocess.run, now: float | No
         with contextlib.suppress(OSError):
             if share.is_dir():
                 _prune_farms(share, now=now)
+    with contextlib.suppress(OSError):
+        keep_canopy_in_step(runners, run=run)
     if time.time() - _TMP_GC["at"] >= TMP_GC_EVERY:
         _TMP_GC["at"] = time.time()
         for runner in runners().values():

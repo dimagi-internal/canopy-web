@@ -269,7 +269,9 @@ build user (`canopy-shared-build`). Each build is a generation, `gens/<id>/`, ma
 and passing its audit (root-owned, nothing group/other-writable, no setuid, no hard link out of the tree);
 the previous one is kept. Same inputs as `current`: nothing is built. Browsers go in `ms-playwright/` for the
 Playwright versions runners' plugins pin, and root installs the Ubuntu packages they need (`install-deps`'s
-names, run by root's own apt-get). `shared_env.py --check` says what is current and whether it is sound.
+names, run by root's own apt-get). It rebuilds hourly when a pin moves, and within a minute when a runner's
+canopy plugin is newer than its canopy CLI (`turn_broker.keep_canopy_in_step`): canopy refuses to send email
+from an older CLI. A turn user's PATH names `current/`, so a running turn gets the new CLI too. `shared_env.py --check` says what is current and whether it is sound.
 
 On only with `RUNNER_SHARED_ENV=1` in box.env (`cloud_runner.install_shared_env`), or for one runner from
 canopy-web (below). Then each runner puts the
