@@ -431,12 +431,12 @@ class ConnectionDeadline(Exception):
     """The client did not send one whole request line in time."""
 
 
-def read_request(sock, deadline: float) -> bytes | None:
+def read_request(sock, deadline: float, limit: int = MAX_REQUEST) -> bytes | None:
     """One request line by `deadline` (a monotonic time). None when it is too long;
     raises ConnectionDeadline when time runs out first."""
     buf = b""
     while b"\n" not in buf:
-        if len(buf) > MAX_REQUEST:
+        if len(buf) > limit:
             return None
         left = deadline - time.monotonic()
         if left <= 0:
@@ -450,7 +450,7 @@ def read_request(sock, deadline: float) -> bytes | None:
             break
         buf += chunk
     line = buf.split(b"\n", 1)[0]
-    return None if len(line) > MAX_REQUEST else line
+    return None if len(line) > limit else line
 
 
 class _Handler(socketserver.BaseRequestHandler):

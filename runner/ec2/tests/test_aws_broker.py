@@ -321,7 +321,25 @@ def test_stdlib_only():
             mods |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom) and node.module:
             mods.add(node.module.split(".")[0])
-    assert mods - set(sys.stdlib_module_names) == {"kms_broker"}
+    # `cryptography` is the system python's own, imported only when a sealed session is opened.
+    assert mods - set(sys.stdlib_module_names) == {"kms_broker", "cryptography"}
+    top = {a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names}
+    top |= {n.module for n in tree.body if isinstance(n, ast.ImportFrom)}
+    assert not any(m.startswith("cryptography") for m in top)
+
+
+def test_install_restarts_a_running_broker_when_its_code_changed(ab, tmp_path, monkeypatch):
+    for n in ("aws_broker.py", "kms_broker.py"):
+        (tmp_path / n).write_bytes((_DIR / n).read_bytes())
+    monkeypatch.setattr(ab, "__file__", str(tmp_path / "aws_broker.py"))
+    calls, unit = [], tmp_path / "u.service"
+    run = lambda argv, **kw: calls.append(argv)  # noqa: E731
+    assert ab.install(run=run, unit_path=unit) is True
+    assert ab.install(run=run, unit_path=unit) is False
+    calls.clear()
+    (tmp_path / "aws_broker.py").write_text("# newer\n")
+    assert ab.install(run=run, unit_path=unit) is True
+    assert ["systemctl", "restart", "--no-block", "canopy-aws-broker.service"] in calls
 
 
 def test_only_the_read_only_role_is_vended(ab):
