@@ -22,6 +22,8 @@ WHERE THINGS LIVE
 - `mcp_catalog.py` + `mcp_catalogs/` a provider's MCP servers and their tools (a checked-in snapshot,
   `manage.py mcp_catalog <provider> --check`); `mcp_manifest.py` generates, from the connections and
   lends, which of those servers a turn's agent is given (docs/architecture/vault-connections.md)
+- `agent_calls.py` an agent's own call from inside its run, for a provider whose tools are canopy's own:
+  Salesforce's (`api_salesforce.py`, `salesforce_tools.py`)
 
 AUDIT. One vocabulary, `services.AUDITED`: `connected`, `disconnected`,
 `shared`, `granted`, `grant_revoked`, `token_issued` (names `to`, the `runner`

@@ -318,14 +318,21 @@ def _access_source(request, user, provider: str, surface: declarations.Surface,
 
 def _call_on_source(source: access_sources.AccessSource, user, surface: declarations.Surface, plan: _Planned,
                     payload) -> dict:
-    """The one path every call takes once its source is chosen: a write spends its places on the lease,
-    the call takes a place in flight, is sent on the source's token, and on a 401 (refused, so it did not
-    land) is sent once more on a renewed one; a second 401, or a source that can't renew, has ended
-    (`ended_error`). Whatever went out is audited against the source's subject, composite calls and the
-    duplicate-rule header included."""
-    provider = source.provider
+    """The one path every screen's call takes once its source is chosen: a write spends its places on the
+    lease, then `send`."""
     if plan.writes:
         _check_operation(user, surface, payload.operation_id, plan.writes)
+    return send(source, user, surface, plan, operation_id=payload.operation_id, as_=payload.as_)
+
+
+def send(source: access_sources.AccessSource, user, surface, plan: _Planned, *, operation_id: str | None,
+         as_: str) -> dict:
+    """A checked call, sent: it takes a place in flight, goes out on the source's token, and on a 401
+    (refused, so it did not land) is sent once more on a renewed one; a second 401, or a source that can't
+    renew, has ended (`ended_error`). Whatever went out is audited against the source's subject, composite
+    calls and the duplicate-rule header included. A screen's calls (`_call_on_source`) and an agent's run's
+    (`agent_calls`) both end here; `surface` is only what the audit names (`kind`, `ref`, `revision`)."""
+    provider = source.provider
     sent = _Sent()
     with _in_flight(user.pk):
         try:
@@ -345,8 +352,7 @@ def _call_on_source(source: access_sources.AccessSource, user, surface: declarat
         finally:
             if sent.sent:
                 source.used()
-                _audit_plan(source.subject, provider, user, surface, plan, payload.operation_id, payload.as_,
-                            sent, via=source.via)
+                _audit_plan(source.subject, provider, user, surface, plan, operation_id, as_, sent, via=source.via)
 
 
 def open_operation(request, surface_ref: dict) -> dict:
@@ -426,6 +432,21 @@ def _require_session(request) -> None:
     if is_machine(request) or getattr(request, "delegated_app", None) is not None:
         raise services.ConnectionError("session_required", "Only a person signed in to canopy-web can make this call; "
                                                            "a token can't.")
+
+
+def plan_call(provider: str, method: str, path: str, query=None, body=None, *,
+              allow_duplicates: bool = False) -> _Planned:
+    """A single (never composite) call checked against the allowlist, for a caller that is not a screen."""
+    try:
+        matched = calls.match(provider, method, path)
+        if calls.is_composite(matched):
+            raise calls.NotAllowed("Make these calls one at a time.")
+        return _Planned(matched, calls.check_query(query, provider, matched.path), body,
+                        headers=_duplicates_header(provider, matched, allow_duplicates))
+    except calls.NotSupported as exc:
+        raise services.ConnectionError("provider_not_supported", str(exc)) from None
+    except calls.NotAllowed as exc:
+        raise services.ConnectionError("not_allowed", str(exc)) from None
 
 
 def _allowed(provider: str, payload) -> _Planned:
@@ -683,7 +704,7 @@ def _too_large(provider: str, matched: calls.Match) -> services.ConnectionError:
     if matched.rule.kind == "write":  # it landed or may have, so this must not invite a repeat
         return services.ConnectionError("response_too_large", "The change may have gone through, but the answer was "
                                                               "too large to read.")
-    return services.ConnectionError("response_too_large", f"{_title(provider)}'s answer is too large for a screen; "
+    return services.ConnectionError("response_too_large", f"{_title(provider)}'s answer is too large; "
                                                           "ask for less of it.")
 
 

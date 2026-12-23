@@ -53,6 +53,19 @@ A provider that has MCP servers of its own (Google's Workspace servers at `*mcp.
 - **`gog` stays for an agent's own mailbox** until that mailbox is a connection too.
 - **Not yet confirmed on a live run:** that a `headersHelper` from `--mcp-config` runs under `claude -p` and is re-run after a 401 (the runner re-stages the token on its heartbeat, so the retry gets a fresh one), and that a static `Authorization` header stops Claude Code attempting Google's OAuth discovery itself.
 
+### Salesforce tools for agents
+
+Salesforce's hosted MCP servers take another kind of app than the one a workspace sets up here, and may be billed, so agents get canopy's own tools instead: the `salesforce_*` tools on the canopy-web server every run already has. They are routes (`apps/connections/api_salesforce.py`), so a run starts no process for them.
+
+- **Who.** Only an agent's own login, inside a run that is going now and isn't confined to a caller (`agent_calls.caller`). A person or a stored token is refused `not_in_a_run`.
+- **Which account.** The one whoever started the run lent it for a while, else the agent's own connection, else the one lent to it. `salesforce_account` says which, and what it may do.
+- **What.** The same allowlist as screens (`calls.SALESFORCE_RULES`; people, permissions and code are never written), and the lend's tool classes, checked by canopy-web on each call: `read`, `change`, `delete`. A lend starts at `read`. "canopy-web can use this" must be on.
+- **Record.** Every write is an Event naming the run; what was asked and answered is not kept. A refusal by Salesforce is a tool error in its own words.
+- **How recently.** `salesforce_relationship` says whether an organisation is new, dormant or active from every matching account and its activity and opportunities, so nobody judges it from one account's date.
+- **Meetings.** `salesforce_log_meeting` holds Dimagi's rule: held is an Event, booked is a Task, on the open Lead first, once.
+
+A box still stages the connection's token for scripts, so the classes bind these tools, not the account.
+
 ### Connection audit
 
 Every record goes through one function, `apps/connections/services.record`, in one vocabulary; the verbs that are the owner's history are `services.AUDITED` (listed with the rest in the `apps/connections/__init__.py` docstring). An audited verb about an **agent's** connection is an Event (`source=connections`) in the owning agent's workspace; about a **person's** it is a log line on `apps.connections.services`. Other verbs are operational log lines for every owner. Never a token, code, state, verifier or client secret (`tests/test_connections_audit.py` scans every log record and Event of a full run for each one). A log line is always one line (`connections.<kind> key=value …`); `services.parse_log_line` recovers the exact values. The cloud runner logs the same vocabulary for what happens on the box (`connections.stage_failed`, `connections.waiting`, `connections.not_for_this_box`; `runner/ec2/cloud_runner.py`).

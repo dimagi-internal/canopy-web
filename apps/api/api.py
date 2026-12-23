@@ -419,6 +419,7 @@ from apps.connections.api import me_router as connections_me_router  # noqa: E40
 from apps.connections.api import router as connections_router  # noqa: E402
 from apps.connections.api import workspaces_router as connection_apps_router  # noqa: E402
 from apps.connections.api_runner import router as connections_runner_router  # noqa: E402
+from apps.connections.api_salesforce import router as salesforce_router  # noqa: E402
 from apps.connections.api_turns import router as connections_turns_router  # noqa: E402
 from apps.contacts.api import router as contacts_router
 from apps.contacts.contact_api import contact_router, contact_token_router  # noqa: E402
@@ -522,6 +523,7 @@ api.add_router("/tokens", oauth_connected_router)
 # the `tokens` tag) where its routes and MCP tool names were published.
 api.add_router("/tokens", github_router)
 api.add_router("/connections", connections_router)  # server-held OAuth connections (Salesforce first)
+api.add_router("/salesforce", salesforce_router)  # an agent's own Salesforce tools, inside its run
 api.add_router("/me/connections", connections_me_router)  # my CLI's material, lease, write-back — before "/me"
 api.add_router("/feedback", feedback_router)
 api.add_router("/events", events_router)

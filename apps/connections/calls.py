@@ -319,7 +319,7 @@ def match(provider: str, method: str, path: str) -> Match:
             shape_known = True
             if rule.method == verb:
                 if rule.kind == "write" and rule.name == "sobject" and segments[1].lower() in GUARDED_OBJECTS:
-                    raise NotAllowed("Screens may not change people, permissions or code in Salesforce.")
+                    raise NotAllowed("canopy may not change people, permissions or code in Salesforce.")
                 return Match(rule, "/".join(segments))
     if shape_known:
         raise NotAllowed("Screens may not use that method on this path.")
