@@ -85,7 +85,7 @@ describe('ProductPage', () => {
       expect(tab(/^Fixed 2$/)).toBeTruthy()
 
       await fixed.give({ ...PAGE, problems: [{ ...SECOND, status: 'fixed' }] })
-      expect(screen.getByTestId('problem-5')).toBeTruthy()
+      expect(await screen.findByTestId('problem-5')).toBeTruthy()
       expect(screen.getByTestId('address').textContent).toBe('/w/acme/products/shop?status=fixed')
     })
 
@@ -147,8 +147,8 @@ describe('ProductPage', () => {
       expect(button('Fixed: KeyError in total').disabled).toBe(false)
 
       await after.give({ ...TWO, open: 1, problems: [SECOND] })
-      expect(screen.queryByTestId('problem-4')).toBeNull()
-      expect(document.activeElement).toBe(button('KeyError'))
+      await waitFor(() => expect(screen.queryByTestId('problem-4')).toBeNull())
+      await waitFor(() => expect(document.activeElement).toBe(button('KeyError')))
     })
 
     it('gives the keyboard to the list itself when the last problem leaves it', async () => {
@@ -264,7 +264,7 @@ describe('ProductPage', () => {
       await saving.give(PAGE)
       await waitFor(() => expect(screen.getByTestId('product-responsible').textContent).toContain('Keeper'))
       expect(api.setProductAgent).toHaveBeenCalledWith('shop', 'keeper')
-      expect(screen.queryByRole('combobox')).toBeNull()
+      await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull())
     })
 
     it('stays as it was when cancelled', async () => {

@@ -35,6 +35,7 @@ _LAZY_NON_STDLIB = {
     "canopy_acp": "canopy-web checkout (packages/canopy_acp)",
     "canopy_transcript": "canopy-web checkout (packages/canopy_transcript)",
     "canopy_runner": "canopy-web checkout (runner/canopy_runner)",
+    "canopy_sdk": "canopy-web checkout (sdk/python/src); its error reporter only, which needs nothing installed",
     # Optional: run_over_ws() falls back to REST on ImportError.
     "websocket": "apt python3-websocket (runner.cfn.yaml UserData)",
     # Plain jobs: `_job_spec` parses .canopy/jobs.yaml with yaml.safe_load. Imported
