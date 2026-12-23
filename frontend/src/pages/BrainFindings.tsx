@@ -435,7 +435,7 @@ function Decide({ ws, o, onChange, onError }: {
   }
   const move = (to: BrainOutputStatus) => void run(() => setOutputStatus(ws, o.id, to))
   const ask = (what: 'fix' | 'check') => void run(async () =>
-    (await askFix(ws, o.id, { agent: current?.agent?.slug ?? '', ask: what })).output as BrainOutput)
+    (await askFix(ws, o.id, { agent: current?.agent?.slug ?? '', purpose: what })).output as BrainOutput)
   const askedAgent = o.fix_agent?.name ?? ''
   const conversation = o.fix_session ? <Link className="underline" to={o.fix_session}>the conversation</Link> : null
 

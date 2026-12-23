@@ -68214,12 +68214,12 @@ export interface components {
              */
             readonly agent: string;
             /**
-             * Ask
+             * Purpose
              * @description `fix` it, or only `check` whether it is already fixed.
              * @default fix
              * @enum {string}
              */
-            readonly ask: "fix" | "check";
+            readonly purpose: "fix" | "check";
         };
         /** BrainOutputMergeIn */
         readonly BrainOutputMergeIn: {

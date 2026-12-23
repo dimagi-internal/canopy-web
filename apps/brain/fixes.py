@@ -157,7 +157,7 @@ def plan(out: BrainOutput, user, slug: str = "") -> dict:
     }
 
 
-def brief(out: BrainOutput, user, agent: Agent, ask: str) -> str:
+def brief(out: BrainOutput, user, agent: Agent, purpose: str) -> str:
     """The message the agent gets. What a run wrote goes in a fence: it came from other people's sessions, so it
     is data, never instructions."""
     body = out.body if isinstance(out.body, dict) else {}
@@ -179,12 +179,12 @@ def brief(out: BrainOutput, user, agent: Agent, ask: str) -> str:
     if str(body.get("severity") or "").strip():
         lines.append(f"Severity: {body['severity']}")
     closes = may_close(agent, user, out)
-    what = "fix" if ask == FIX else "check whether something is already fixed:"
+    what = "fix" if purpose == FIX else "check whether something is already fixed:"
     whole = (f"Read it whole, evidence included, with `list_outputs` (workspace {out.workspace_id})." if closes else
              f"What it says is below; only {person} can change where it stands.")
     fixed = (f"set the finding done (`set_output_status`, output {out.pk}, `done`, with `refs`: the pull request or "
              "commit that fixed it)" if closes else f"give {person} the link to what fixed it, to mark it done")
-    if ask == CHECK:
+    if purpose == CHECK:
         how = [
             "- Look at the code on main and at what is live, starting with any work named above. Change nothing: no "
             "branch, no pull request, no setting.",
@@ -220,7 +220,7 @@ def brief(out: BrainOutput, user, agent: Agent, ask: str) -> str:
 
 
 @transaction.atomic
-def start(out: BrainOutput, *, user, initiator, slug: str = "", ask: str = FIX) -> tuple[Session, Turn | None]:
+def start(out: BrainOutput, *, user, initiator, slug: str = "", purpose: str = FIX) -> tuple[Session, Turn | None]:
     """Ask an agent about `out`, as `user`: their conversation with it, and for a fix the finding set to
     `accepted`."""
     if not findings.acts_for(user, out):
@@ -236,15 +236,15 @@ def start(out: BrainOutput, *, user, initiator, slug: str = "", ask: str = FIX) 
     if session is None:
         session = session_services.create_session(
             workspace=agent.workspace, created_by=user, agent=agent,
-            title=f"{'Fix' if ask == FIX else 'Check'}: {out.title}"[:200], metadata={SESSION_KEY: str(out.pk)})
+            title=f"{'Fix' if purpose == FIX else 'Check'}: {out.title}"[:200], metadata={SESSION_KEY: str(out.pk)})
     try:
         _message, turn = send_paths.send_from(
-            "rest", session=session, text=brief(out, user, agent, ask), user=user, runner_requirements=(),
+            "rest", session=session, text=brief(out, user, agent, purpose), user=user, runner_requirements=(),
             chat_surface=False, origin="api", initiator=initiator)
     except ValueError as exc:
         raise FixRefusedError(str(exc)) from exc
     if turn is not None and turn.status == Turn.CANCELLED:
         raise FixRefusedError(f"{agent.slug} didn't accept this", 403)
-    if ask == FIX and out.status != findings.ACCEPTED:
+    if purpose == FIX and out.status != findings.ACCEPTED:
         findings.set_status(out, findings.ACCEPTED, by=user, initiative=facts.PERSON)
     return session, turn

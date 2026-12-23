@@ -182,9 +182,9 @@ export async function getFixPlan(ws: string, id: number, agent = ''): Promise<Br
 
 /** Ask an agent to fix a finding (it becomes Fixing) or to check whether it is already fixed (it stays as it is):
  * your conversation with that agent about it. */
-export async function askFix(ws: string, id: number, body: { agent?: string; ask?: 'fix' | 'check' } = {}): Promise<BrainFixStarted> {
+export async function askFix(ws: string, id: number, body: { agent?: string; purpose?: 'fix' | 'check' } = {}): Promise<BrainFixStarted> {
   const res = await apiV2.POST('/api/brain/outputs/{output_id}/fix', {
-    params: { path: { output_id: id } }, body: { agent: body.agent ?? '', ask: body.ask ?? 'fix' }, headers: pin(ws),
+    params: { path: { output_id: id } }, body: { agent: body.agent ?? '', purpose: body.purpose ?? 'fix' }, headers: pin(ws),
   })
   return unwrap(res, 'Could not ask the agent') as BrainFixStarted
 }

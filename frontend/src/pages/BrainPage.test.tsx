@@ -236,7 +236,7 @@ describe('BrainPage', () => {
     askFix.mockResolvedValue({ output: { ...OUTPUTS[0], status: 'accepted', fix_agent: { slug: 'ada', name: 'Ada' },
       fix_session: '/w/dimagi/sessions/f1' }, session_id: 'f1', session_url: 'https://x/w/dimagi/sessions/f1' })
     fireEvent.click(ask)
-    await waitFor(() => expect(askFix).toHaveBeenCalledWith('dimagi', 1, { agent: 'ada', ask: 'fix' }))
+    await waitFor(() => expect(askFix).toHaveBeenCalledWith('dimagi', 1, { agent: 'ada', purpose: 'fix' }))
     expect(await within(card).findByText(/Ada is fixing this/)).toBeTruthy()
     expect(within(card).getByRole('link', { name: 'the conversation' }).getAttribute('href')).toBe('/w/dimagi/sessions/f1')
     expect(within(card).getByText('Fixing')).toBeTruthy()
@@ -261,7 +261,7 @@ describe('BrainPage', () => {
     askFix.mockResolvedValue({ output: { ...OUTPUTS[0], may_request_fix: true, fix_agent: { slug: 'otto', name: 'Otto' },
       fix_session: '/w/connect/sessions/c1' }, session_id: 'c1', session_url: 'https://x/w/connect/sessions/c1' })
     fireEvent.click(within(card).getByRole('button', { name: 'Check if this was fixed' }))
-    await waitFor(() => expect(askFix).toHaveBeenCalledWith('dimagi', 1, { agent: 'otto', ask: 'check' }))
+    await waitFor(() => expect(askFix).toHaveBeenCalledWith('dimagi', 1, { agent: 'otto', purpose: 'check' }))
     expect(await within(card).findByText(/Otto was asked about this/)).toBeTruthy()
     expect(within(card).queryByText('Fixing')).toBeNull()
   })

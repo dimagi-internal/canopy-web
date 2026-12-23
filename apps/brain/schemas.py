@@ -175,7 +175,7 @@ class BrainOutputFixPlanOut(StrictModel):
 class BrainOutputFixIn(StrictModel):
     agent: str = Field("", description="The slug of the agent to ask, one of the plan's `agents`. Left out, the "
                        "learner's operator.")
-    ask: Literal["fix", "check"] = Field("fix", description="`fix` it, or only `check` whether it is already fixed.")
+    purpose: Literal["fix", "check"] = Field("fix", description="`fix` it, or only `check` whether it is already fixed.")
 
 
 class BrainFixRef(StrictModel):

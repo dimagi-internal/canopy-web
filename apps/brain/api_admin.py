@@ -488,7 +488,7 @@ def ask_output_fix(request: HttpRequest, output_id: int, payload: BrainOutputFix
     payload = payload or BrainOutputFixIn()
     out = _fixable_or_404(request, output_id)
     try:
-        session, turn = fixes.start(out, user=request.user, slug=payload.agent, ask=payload.ask,
+        session, turn = fixes.start(out, user=request.user, slug=payload.agent, purpose=payload.purpose,
                                     initiator=who.for_request(request, via="brain-fix"))
     except fixes.FixRefusedError as e:
         kind = TYPE_FORBIDDEN if e.status == 403 else TYPE_VALIDATION

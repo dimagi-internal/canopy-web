@@ -135,14 +135,14 @@ def test_asking_an_agent_gives_it_no_say_over_the_finding(w):
 
 def test_a_check_changes_nothing_and_leaves_the_finding_open(w):
     BrainOutput.objects.filter(pk=w["finding"].pk).update(judgment={"link": "https://github.com/acme/relay/pull/12"})
-    got = _ask(w, ask="check").json()
+    got = _ask(w, purpose="check").json()
     assert got["output"]["status"] == "open" and got["output"]["fix_session"]
     session = Session.objects.get(pk=got["session_id"])
     prompt = Turn.objects.get(chat_session=session).prompt
     assert session.title.startswith("Check: ") and "Change nothing" in prompt and "pull/12" in prompt
     assert "regression test" not in prompt
-    assert _ask(w, ask="fix").json()["session_id"] == str(session.pk)          # a fix carries on where the check was
-    assert _ask(w, ask="guess").status_code == 422
+    assert _ask(w, purpose="fix").json()["session_id"] == str(session.pk)          # a fix carries on where the check was
+    assert _ask(w, purpose="guess").status_code == 422
 
 
 def test_a_learner_with_no_operator_asks_nobody_by_itself(w):
