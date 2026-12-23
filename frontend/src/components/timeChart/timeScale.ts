@@ -32,14 +32,3 @@ export function unbroken<P extends { t: number }>(points: readonly P[], stepMs: 
   }
   return out
 }
-
-/** The stretches between the first point and `endMs` in which nothing was recorded. */
-export function gaps(points: readonly { t: number }[], stepMs: number, endMs: number): { from: number; to: number }[] {
-  const out: { from: number; to: number }[] = []
-  points.forEach((p, i) => {
-    const next = points[i + 1]?.t ?? endMs
-    // The newest step may still be filling, and the box sends once a minute.
-    if (next - p.t > stepMs * (i + 1 < points.length ? 1.5 : 3)) out.push({ from: p.t + stepMs, to: next })
-  })
-  return out
-}
