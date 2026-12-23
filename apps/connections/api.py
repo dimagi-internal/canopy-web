@@ -29,7 +29,7 @@ from apps.api.auth import session_auth
 from apps.api.errors import ProblemError
 from apps.api.route_gates import gate
 from apps.common.request_context import CLIENT_HEADER
-from apps.harness.models import RunnerDeviceKey
+from apps.harness.models import Runner, RunnerDeviceKey
 from apps.passkeys import stepup
 from apps.tokens import kinds
 from apps.workspaces import permissions as perms
@@ -167,7 +167,9 @@ def _holders(conn: Connection, *, lent: bool = False) -> list[str]:
     # its owner uses it on is not the business of a grantee's admins.
     hidden = set((conn.statement or {}).get("my_computers") or []) if lent else set()
     return sorted({k.runner.name for k in rcpt.holders(conn)
-                   if not rcpt.names_of(k) & hidden})
+                   if not rcpt.names_of(k) & hidden
+                   # A replaced fleet machine is named only by the key it shared with those that run now.
+                   and not (k.runner.fleet_id and k.runner.status == Runner.RETIRED)})
 
 
 def _fingerprint(jkt: str) -> str:

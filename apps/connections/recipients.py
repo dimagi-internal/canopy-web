@@ -677,7 +677,7 @@ def needs_update(conn: Connection, *, pairs=None, facts: ServingFacts | None = N
     carries fleet charters (`canopy_release.CONNECTION_CHARTERS_MIN_CLI`, `needs`): `{runner, version,
     needs, last_heard_at, offline}`, by runner name, each once. Each is still sealed to and still allowed,
     so it reads the same statement as soon as it updates; until then it is told so when it asks
-    (`tokens.material`). Those the statement allows and those holding a copy now. Empty for a
+    (`tokens.material`). Those the statement allows and those holding a copy now, never a retired one. Empty for a
     statement with no charters, which every canopy reads, unless `chartering`: the owner is about
     to sign one in, and is told beforehand who will read it once updated. `pairs`: this
     connection's `device_reasons`, when already read."""
@@ -689,7 +689,9 @@ def needs_update(conn: Connection, *, pairs=None, facts: ServingFacts | None = N
     out: dict[str, dict] = {}
     for k in keys:
         r = k.runner
-        if r.name in out or canopy_release.reads_connection_charters(r.health):
+        # A fleet's machines share a key, so the copy sealed to it names its replaced ones too:
+        # one that is retired will never update, and is nobody's to act on.
+        if r.name in out or r.status == Runner.RETIRED or canopy_release.reads_connection_charters(r.health):
             continue
         out[r.name] = {"runner": r.name, "version": canopy_release.reported(r.health),
                        "needs": canopy_release.CONNECTION_CHARTERS_MIN_CLI,

@@ -6,10 +6,11 @@ import type { JSX } from 'react'
 import { Button } from 'canopy-ui/ui'
 import { setGrantTools, setTeamTools, type ShareStateOut } from '@/api/connections'
 import { Section } from '@/components/objectPage/settingsLayout'
+import { NeedsUpdate } from '@/components/settings/NeedsUpdate'
 import { SharedWithList, type SharedWithRow } from '@/components/sharing/SharedWithList'
 import { ShareWithPicker, type ShareRecipient } from '@/components/sharing/ShareWithPicker'
 import {
-  agentCantUse, CANT_USE, confirmPrompt, confirmWarning, needsUpdateLead, needsUpdateNote, shareAgainPrompt, vaultSetUpWarning,
+  agentCantUse, CANT_USE, confirmPrompt, confirmWarning, shareAgainPrompt, vaultSetUpWarning,
   type UnreachableReason,
 } from '@/connections/reachWords'
 import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
@@ -43,7 +44,7 @@ export function sharedRows(state: ShareStateOut, opts: {
       return {
         key: t.slug, kind: 'team', name: t.name,
         note: notes(
-          waiting.size ? `${waiting.size} new ${waiting.size === 1 ? 'agent waits' : 'agents wait'} for your passkey` : undefined,
+          waiting.size ? `${waiting.size} new ${waiting.size === 1 ? "agent can't" : "agents can't"} use it yet` : undefined,
           cant ? `${cant} of ${t.agents.length} ${t.agents.length === 1 ? 'agent' : 'agents'} can't use it yet` : undefined),
         warn: waiting.size > 0 || cant > 0,
         control: (
@@ -55,7 +56,7 @@ export function sharedRows(state: ShareStateOut, opts: {
         members: [
           ...t.agents.map((a) => ({
             key: a.id, kind: 'agent' as const, name: a.name,
-            note: waiting.has(a.id) ? (removed.has(a.id) ? 'taken off before; joins when you let them in' : 'joins when you let them in')
+            note: waiting.has(a.id) ? (removed.has(a.id) ? 'new; you took it off before' : 'new')
               : cantUse(a.slug),
             warn: waiting.has(a.id) || why.has(a.slug),
           })),
@@ -128,12 +129,10 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
   const unvouchedAgents = (state.unreachable ?? []).filter((u) => u.reason === 'unvouched')
   const shareAgainAgents = (state.unreachable ?? []).filter((u) => u.reason === 'share_again')
   const vaultSetup = state.vault_setup ?? []
-  const oldRunners = state.needs_update ?? []
   return (
     <Section
       id="connection-shares"
       title="Shared with"
-      description="The teams and agents that can use this account. Removing one, or changing what it may do, applies at once. Adding one asks for your passkey."
     >
       <div className="space-y-3">
         {reconnected && (
@@ -146,14 +145,6 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
           <div data-testid="share-again-prompt" className="flex flex-wrap items-center gap-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
             <p>{shareAgainPrompt(shareAgainAgents.length, vaultSetup)}</p>
             <Button size="sm" disabled={busy || share.unsafe} onClick={() => void share.apply({}, true)}>Share again with your passkey</Button>
-          </div>
-        )}
-        {!reconnected && oldRunners.length > 0 && (
-          <div data-testid="needs-update" className="space-y-1 rounded border border-border bg-muted/40 p-3 text-[13px] text-foreground">
-            <p>{needsUpdateLead(oldRunners.length, shareAgainAgents.length > 0)}</p>
-            <ul className="list-disc pl-5">
-              {oldRunners.map((m) => <li key={m.runner}>{needsUpdateNote(m)}</li>)}
-            </ul>
           </div>
         )}
         {share.pendingSetUp && (
@@ -186,10 +177,7 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
             : 'Everyone you could share it with already has it.'}
           testId="share-with"
         />
-        <p className="text-[12px] text-muted-foreground">
-          Sharing with a team lends it to every agent in the team. An agent that joins the team later waits until you
-          let it in with your passkey; one that leaves stops at once.
-        </p>
+        {!reconnected && <NeedsUpdate runners={state.needs_update ?? []} />}
       </div>
     </Section>
   )

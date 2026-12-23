@@ -16,7 +16,8 @@ import {
 } from '@/api/connections'
 import { Badge, Button } from 'canopy-ui/ui'
 import { scopedPath } from '@/lib/scopedLinks'
-import { agentCantUse, needsUpdateNote } from '@/connections/reachWords'
+import { agentCantUse } from '@/connections/reachWords'
+import { NeedsUpdate } from './NeedsUpdate'
 import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
 
 /**
@@ -311,6 +312,8 @@ export function listed(cs: readonly ConnectionOut[]): ConnectionOut[] {
 }
 
 const shareLink = 'text-primary hover:underline'
+/** Up to this many runners that hold it are named in the row; more are folded under their count. */
+const HOLDERS_INLINE = 3
 
 const CLASSICAL = 'Classical (P-256)'
 const CLASSICAL_WHY = 'Shared with classical P-256 keys. Sharing it again moves it to RSA-4096 once everything it '
@@ -416,16 +419,20 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
       {machines.length > 0 && (
         <p>Used on your computers: {machines.map((m) => `${m.name || 'Unnamed computer'} (${m.fingerprint})`).join(', ')}</p>
       )}
-      {holders.length > 0 && <p>Held by: {holders.join(', ')}</p>}
+      {holders.length > 0 && holders.length <= HOLDERS_INLINE && <p>Held by: {holders.join(', ')}</p>}
+      {holders.length > HOLDERS_INLINE && (
+        <details data-testid="holders">
+          <summary className="cursor-pointer">Held by {holders.length} runners</summary>
+          <p className="mt-1">{holders.join(', ')}</p>
+        </details>
+      )}
       {(c.unreachable ?? []).map((u) => (
         <p key={u.agent} className="text-warning" data-testid="cant-use">
           {agentCantUse(u.agent, u.reason)}{' '}
           {canChange && <Link to={href} className={shareLink}>{u.reason === 'unvouched' ? 'Confirm runners' : u.reason === 'share_again' ? 'Share again' : 'Open it'}</Link>}
         </p>
       ))}
-      {(c.needs_update ?? []).map((m) => (
-        <p key={m.runner} data-testid="needs-update">{needsUpdateNote(m)}</p>
-      ))}
+      <NeedsUpdate runners={c.needs_update ?? []} />
       {waiting.length > 0 && (
         <>
           <p className="text-warning">

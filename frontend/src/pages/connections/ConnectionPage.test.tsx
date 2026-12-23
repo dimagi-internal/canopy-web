@@ -142,7 +142,8 @@ describe('ConnectionPage: who has it, with no passkey', () => {
     expect(screen.getByTestId('connection-status').textContent).toBe('Shared')
     expect(listed('Eva')).toBe(true)
     expect(await shareChoice('Add agent Hal')).toBeTruthy()
-    expect(screen.getByText('Connected as Server Label')).toBeTruthy()
+    // The title names the account: no section says it again.
+    expect(screen.queryByTestId('connection-account')).toBeNull()
     expect(unlock).not.toHaveBeenCalled()
     expect(openForOwner).not.toHaveBeenCalled()
   })
@@ -204,7 +205,7 @@ describe('ConnectionPage: who has it, with no passkey', () => {
     expect(await screen.findByText("You can't open this connection's sharing right now. Try again.")).toBeTruthy()
   })
 
-  it('offers Share again with your passkey while an old, offline laptop holds it, and says it keeps the account', async () => {
+  it('offers Share again with your passkey while an old, offline laptop holds it, and folds what it needs', async () => {
     const { state } = SHARED([EVA], {
       unreachable: [{ agent: 'eva', reason: 'share_again' }],
       needs_update: [{ runner: 'jj-mbp-cdp', version: '0.2.1025', needs: '0.2.1034', last_heard_at: null, offline: true }],
@@ -213,9 +214,9 @@ describe('ConnectionPage: who has it, with no passkey', () => {
     open()
     expect((await screen.findAllByRole('button', { name: 'Share again with your passkey' })).length).toBeGreaterThan(0)
     const note = screen.getByTestId('needs-update')
-    expect(note.textContent).toContain("Sharing again doesn't wait for this runner, and takes nothing from it:")
-    expect(note.textContent).toContain('jj-mbp-cdp is offline, on canopy 0.2.1025: it keeps the account and picks up '
-      + 'the change when it updates to canopy 0.2.1034 or later.')
+    expect(note.textContent).toContain('1 runner needs a canopy update before it can use this')
+    expect(note.textContent).toContain('jj-mbp-cdp: offline, on canopy 0.2.1025 (needs 0.2.1034)')
+    expect((note as HTMLDetailsElement).open).toBe(false)
     expect(screen.queryByRole('button', { name: 'Confirm runners' })).toBeNull()
   })
 
@@ -324,7 +325,7 @@ describe('ConnectionPage: adding asks for the passkey once, and shares at once',
     openForOwner.mockResolvedValue({ account: ACCOUNT, statement: signed })
     open()
     await ready()
-    expect(screen.getByTestId('shared-with-team-board-1a2b').textContent).toContain('1 new agent waits for your passkey')
+    expect(screen.getByTestId('shared-with-team-board-1a2b').textContent).toContain("1 new agent can't use it yet")
     fireEvent.click(screen.getByRole('button', { name: 'Let the new agents of Board in' }))
     await waitFor(() => expect(putShare).toHaveBeenCalled())
     expect(buildShare.mock.calls[0][2].agents).toEqual(['12', '50', '51'])
