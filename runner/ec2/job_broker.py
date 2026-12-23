@@ -74,7 +74,8 @@ BOX_ENV_FILE = "/etc/canopy-runner/box.env"
 UNIT_PATH = pathlib.Path("/etc/systemd/system/canopy-job-broker.service")
 JOBS_ROOT = "/var/lib/canopy-jobs"
 JOB_USER = "canopy-job"
-JOB_PATH = "/usr/local/bin:/usr/bin:/bin"
+#: The box's shared tools last (root-owned, read-only: `uv` above all, which a definition's tests run with).
+JOB_PATH = "/usr/local/bin:/usr/bin:/bin:/opt/canopy-shared/current/bin"
 #: What the job's environment holds, in this order, and nothing else.
 SIX = ("PATH", "HOME", "LANG", "CANOPY_AGENT_SLUG", "CANOPY_TURN_ID", "CANOPY_JOB_TOKENS")
 #: `--expand-environment` arrived in 254; the box's Ubuntu 24.04 has 255.
@@ -338,8 +339,14 @@ def stop_unit(turn: str) -> bool:
         return False
 
 
+#: Every unit this broker starts: a job (its turn's uuid) and a helper. Never `canopy-job-*`: that
+#: is this broker's own unit too, so the sweep at its start stopped it, and systemd does not restart
+#: what was asked to stop. The box then reported no jobs until its next setup did the same again.
+JOB_UNIT_GLOBS = (f"canopy-job-{'-'.join('?' * n for n in (8, 4, 4, 4, 12))}.service", "canopy-job-helper-*.service")
+
+
 def stop_all_units() -> None:
-    subprocess.run(["systemctl", "stop", "canopy-job-*.service"], capture_output=True, timeout=60)
+    subprocess.run(["systemctl", "stop", *JOB_UNIT_GLOBS], capture_output=True, timeout=60)
 
 
 def unit_state_of(unit: str) -> str:

@@ -97,6 +97,9 @@ def attachment(vault: Vault, *, agent: Agent | None = None, workspace=None, runn
     if sum(x is not None for x in (agent, workspace, runner, project)) != 1:
         raise ZkError(422, "vault_bad_attachment", "attach to exactly one agent, workspace, project or runner")
     if runner is not None:
+        if vault.approved_jobs_only:
+            raise ZkError(422, "vault_bad_attachment", "a locked vault opens only for an app's approved job, so it "
+                                                       "cannot hold a runner's credentials")
         _check_runner(vault, runner, allowed)
         where = runner.workspace_id
     elif project is not None:

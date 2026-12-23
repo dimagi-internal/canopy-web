@@ -27,7 +27,6 @@ from apps.api.auth import session_auth
 from apps.api.errors import ProblemError
 from apps.api.route_gates import gate
 from apps.events import services as events
-from apps.harness.routing import EXECUTING
 
 from . import jobs, services
 from .models import LIVE, AppJobRun
@@ -87,11 +86,8 @@ def turn_app_job(request: HttpRequest, runner_id: uuid.UUID, turn_id: uuid.UUID)
     if rtok is None:
         raise ProblemError(403, "A runner token is required",
                            detail="only a runner, signed in with its device key, may ask for a job's access")
-    run = (AppJobRun.objects.select_related("installation", "turn__agent")
-           .filter(turn_id=turn_id, turn__claimed_by=rtok.runner_id, turn__status__in=EXECUTING,
-                   status=AppJobRun.LIVE, installation__enabled=True).first()
-           if str(rtok.runner_id) == str(runner_id) else None)
-    if run is None or run.over() or not runner_may_hold_agent(rtok.runner, run.turn.agent):
+    run = jobs.running(turn_id, rtok.runner_id) if str(rtok.runner_id) == str(runner_id) else None
+    if run is None or not runner_may_hold_agent(rtok.runner, run.turn.agent):
         raise HttpError(404, "turn not found")
     now, aws = timezone.now(), {}
     for name, entry in jobs.aws_for(run, now).items():
@@ -119,7 +115,7 @@ def _run(request: HttpRequest) -> AppJobRun:
 
 def _record_out(run: AppJobRun) -> AppJobRecordOut:
     run.record.refresh_from_db()
-    return AppJobRecordOut(id=run.record_id, data=run.record.data, access_until=run.access_until.isoformat())
+    return AppJobRecordOut(id=run.record_id, data=jobs.record_data(run), access_until=run.access_until.isoformat())
 
 
 @job_router.get("/app-jobs/record", response=AppJobRecordOut, auth=None, summary="The record a running app job works for")

@@ -1,14 +1,14 @@
 """Kind: run an app's job (`jobs.py`), with what it may use while it runs.
 
 Filed only by the app's own action (`jobs.request`). What it unlocks (AWS roles, a project's locked
-vault) is more than the app's roles say, so the bar is an owner of the workspace or a superuser, with a
-passkey; never an agent. The person who pressed Start may approve it when they are an owner: the passkey is
+vault) is more than the app's roles say, so the bar is an owner of the workspace, with a passkey; never an
+agent, and a canopy superuser only as an owner. The person who pressed Start may approve it when they are an owner: the passkey is
 the deliberate second step, not a second person.
 """
 from __future__ import annotations
 
 from apps.agents.credentials import workspace_vaults
-from apps.agents.models import Agent, VaultSecret
+from apps.agents.models import Vault
 from apps.approvals.kinds import Described, ExecError, Kind, KindError, register
 from apps.approvals.kinds.agent_aws_role import duration_words, is_agent_login
 from apps.common.schemas import StrictModel
@@ -36,7 +36,7 @@ class AppJob(Kind):
     slug = SLUG
     label = "Run an app's job"
     params_model = Params
-    needs = "an owner of the app's workspace, or a canopy superuser who is a member of it, with a passkey confirmation"
+    needs = "an owner of the app's workspace, with a passkey confirmation"
     does = ("Runs the job the app names, on a canopy machine with no AI model, and lets that job alone use the "
             "AWS roles and the locked vault named here until it ends.")
     step_up = True
@@ -60,11 +60,10 @@ class AppJob(Kind):
                 entry = jobs.aws_role(name, app=app, repo=spec["repo"], job=spec["job"]) or {}
                 plan.append(f"It may use the AWS role {name} {until}: {entry.get('summary') or 'no longer available'}")
         if spec["vault_project"]:
-            agent = Agent.objects.filter(slug=spec["agent"], workspace_id=inst.workspace_id).first()
-            vaults = jobs._vaults(inst.workspace_id, spec["vault_project"], agent) if agent else []
-            names = sorted(VaultSecret.objects.filter(vault__in=vaults).values_list("name", flat=True))
-            plan.append(f"It opens the locked vault of the project {spec['vault_project']} until it has cleared up: "
-                        + (", ".join(names) if names else "nothing is saved there yet"))
+            for vault in Vault.objects.filter(pk__in=spec["vaults"]).order_by("created_at", "pk"):
+                names = ", ".join(sorted(vault.secrets.values_list("name", flat=True)))
+                plan.append(f"It opens the locked vault {vault.name} of the project {spec['vault_project']} until it "
+                            f"has cleared up: {names}")
         plan += ["Stop in the app ends it early", "Approving needs your passkey"]
         return Described(workspace=inst.workspace_id, title=f"{inst.name}: {what} for {lasts}"[:300],
                          summary=f"{what}, for {lasts} from your approval.", plan=plan,
@@ -73,7 +72,7 @@ class AppJob(Kind):
     def may_approve(self, user, p: Params, d: Described) -> bool:
         if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", True):
             return False
-        return not is_agent_login(user) and (bool(user.is_superuser) or perms.can(user, d.workspace, perms.OWN))
+        return not is_agent_login(user) and perms.can(user, d.workspace, perms.OWN)
 
     def lapsed(self, p: Params) -> str | None:
         from . import jobs  # noqa: PLC0415 — as above

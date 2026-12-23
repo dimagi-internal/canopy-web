@@ -6,8 +6,10 @@ jobs), the record it works for, and what it may use while it runs. An action tha
 makes the record AND asks for the approval, in one transaction. Then:
 
 * **Nothing is unlocked by the app.** An owner of the workspace approves with a passkey
-  (`jobs_kind.AppJob`), on a page canopy renders from `AppJobRun.spec`: a copy taken when it was
-  asked, so a new version of the app never changes what was approved.
+  (`jobs_kind.AppJob`), on a page canopy renders from `AppJobRun.spec`: a copy, taken when it was
+  asked, of the manifest's entry, the fields the person filled in (`inputs`) and which vaults it opens
+  (`vaults`). So neither a new version of the app, an edit of the record nor a vault attached later
+  changes what was approved, and the job reads the approved `inputs` (`record_data`).
 * **What the approval unlocks**, for the turn running THIS run and no other: the vaults of the
   project the job names that are marked `Vault.approved_jobs_only` (`vaults_for_turn`, read by
   `/credentials/resolve`), and AWS roles from `settings.CANOPY_APP_JOB_AWS_ROLES`, each bound there
@@ -23,9 +25,11 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import secrets
 
 from django.conf import settings
 from django.core import signing
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -72,31 +76,42 @@ def _app(inst: AppInstallation) -> str:
 
 
 def _vaults(workspace_id: str, handle: str, agent: Agent) -> list[Vault]:
-    if not handle:
-        return []
-    project = AgentProject.objects.filter(workspace_id=workspace_id, handle=handle).first()
+    """The locked vaults holding something that the project `handle` gives `agent`."""
+    project = AgentProject.objects.filter(workspace_id=workspace_id, handle=handle).first() if handle else None
     if project is None:
         return []
-    rows = (Vault.objects.filter(attachments__project=project, kind=Vault.WORKSPACE, approved_jobs_only=True)
+    return [v for v in _locked_vaults(agent, attachments__project=project) if v.secrets.exists()]
+
+
+def _locked_vaults(agent: Agent, **where) -> list[Vault]:
+    rows = (Vault.objects.filter(kind=Vault.WORKSPACE, approved_jobs_only=True, kv__gt=0, **where)
             .distinct().order_by("created_at", "pk"))
     return [v for v in rows if any(a.pk == agent.pk for a in vault_members.attached_agents(v))]
 
 
-def vaults_for_turn(turn_id: str, runner) -> list[Vault]:
-    """The vaults an approved run opens for the machine executing its turn. Registered with
-    `workspace_vaults.on_job_vaults`; anything else gets none."""
+def running(turn_id, runner_id) -> AppJobRun | None:
+    """The live run whose job `runner_id` is executing as `turn_id`: the turn canopy queued for it,
+    still that very job. Everything an approval unlocks is asked for through here."""
     try:
         run = (AppJobRun.objects.select_related("installation", "turn__agent")
-               .filter(turn_id=turn_id, turn__claimed_by=runner, turn__status__in=EXECUTING,
+               .filter(turn_id=turn_id, turn__claimed_by=runner_id, turn__status__in=EXECUTING,
                        status=AppJobRun.LIVE, installation__enabled=True).first())
-    except (ValueError, TypeError):
-        return []
-    except Exception as exc:  # noqa: BLE001 — a malformed id raises ValidationError; nothing is unlocked
-        logger.warning("app job vaults: %s", exc)
-        return []
-    if run is None or run.over():
-        return []
-    return _vaults(run.installation.workspace_id, run.spec.get("vault_project") or "", run.turn.agent)
+    except (ValueError, TypeError, ValidationError):  # not a turn's id
+        return None
+    if run is None or run.over() or not _is_its_job(run, run.turn):
+        return None
+    return run
+
+
+def _is_its_job(run: AppJobRun, turn: Turn) -> bool:
+    return (turn.job, turn.job_repo, turn.agent.slug) == (run.spec["job"], run.spec["repo"], run.spec["agent"])
+
+
+def vaults_for_turn(turn_id: str, runner) -> list[Vault]:
+    """The vaults an approved run opens for the machine executing its turn: those it was approved
+    with that still serve its agent. Registered with `workspace_vaults.on_job_vaults`."""
+    run = running(turn_id, runner.pk)
+    return _locked_vaults(run.turn.agent, pk__in=run.spec["vaults"]) if run else []
 
 
 def aws_for(run: AppJobRun, now=None) -> dict[str, dict]:
@@ -120,6 +135,9 @@ def request(inst: AppInstallation, name: str, spec: dict, rec: AppRecord, user) 
     for role in [*spec["aws"]["while_approved"], *spec["aws"]["until_done"]]:
         if aws_role(role, app=_app(inst), repo=spec["repo"], job=spec["job"]) is None:
             raise JobRefused(f"canopy does not give this app's job the AWS role '{role}'")
+    vaults = _vaults(inst.workspace_id, spec["vault_project"], agent)
+    if spec["vault_project"] and not vaults:
+        raise JobRefused(f"the project '{spec['vault_project']}' has no locked vault with anything saved in it yet")
     try:
         minutes = round(float(rec.data.get(spec["hours_field"]) or 0) * 60)
     except (TypeError, ValueError):
@@ -128,6 +146,7 @@ def request(inst: AppInstallation, name: str, spec: dict, rec: AppRecord, user) 
         raise JobRefused(f"ask for between 15 minutes and {spec['max_hours']} hours")
     if AppJobRun.objects.filter(installation=inst, name=name, status__in=AppJobRun.OPEN).exists():
         raise JobRefused("one is already waiting or running; end it first")
+    spec = {**spec, "vaults": [str(v.pk) for v in vaults], "inputs": _inputs(inst, name, rec)}
     try:
         with transaction.atomic():
             run = AppJobRun.objects.create(installation=inst, name=name, record=rec, spec=spec, minutes=minutes,
@@ -142,6 +161,17 @@ def request(inst: AppInstallation, name: str, spec: dict, rec: AppRecord, user) 
     run.save(update_fields=["approval"])
     _write(run, rec, {spec["approval_field"]: cards.page_url(req)}, "asked for approval")
     return run
+
+
+def _inputs(inst: AppInstallation, name: str, rec: AppRecord) -> dict:
+    """What a person fills in to start job `name`, as `rec` holds it."""
+    asked = {f for a in inst.manifest["actions"].values() if a.get("job") == name for f in a.get("input") or []}
+    return {f: rec.data.get(f) for f in sorted(asked)}
+
+
+def record_data(run: AppJobRun) -> dict:
+    """The record as the job reads it: what was approved wins over a later edit."""
+    return {**run.record.data, **run.spec["inputs"]}
 
 
 def _write(run: AppJobRun, rec: AppRecord | None, values: dict, action: str) -> None:
@@ -185,6 +215,8 @@ def approve(run_id: int, approval_id: int, user) -> AppJobRun:
         raise JobRefused("the app is switched off")
     if not wanted(run, rec):
         raise JobRefused("it was cancelled in the app")
+    if any(rec.data.get(f) != v for f, v in run.spec["inputs"].items()):
+        raise JobRefused("it was changed in the app after this was asked; cancel it there and start it again")
     now = timezone.now()
     run.status, run.approved_by, run.approved_at = AppJobRun.LIVE, user, now
     run.access_until = now + dt.timedelta(minutes=run.minutes)
@@ -217,12 +249,17 @@ def _start(run: AppJobRun) -> None:
         run.save(update_fields=["note"])
         return
     run.starts += 1
-    run.turn, _ = harness.enqueue_turn(
-        agent=agent, origin=Turn.ORIGIN_API, idempotency_key=f"app-job:{run.pk}:{run.starts}", prompt="",
+    # The key is random: one a caller could guess would let them queue a turn of their own under it first,
+    # and be handed what this run unlocks.
+    turn, made = harness.enqueue_turn(
+        agent=agent, origin=Turn.ORIGIN_API, prompt="",
+        idempotency_key=f"app-job:{run.pk}:{run.starts}:{secrets.token_urlsafe(16)}",
         origin_ref={"app_job": run.pk, "app": _app(run.installation), "schedule_name": run.installation.name},
         routing=Turn.CLOUD_ONLY, job=run.spec["job"], job_repo=run.spec["repo"],
         initiator=initiator.system(via=f"app-job:{run.pk}", accountable=run.approved_by))
-    run.next_start_at = None
+    if not made or not _is_its_job(run, turn):
+        raise RuntimeError(f"app job run {run.pk}: the queue answered with a turn that is not its own")
+    run.turn, run.next_start_at = turn, None
     run.save(update_fields=["starts", "turn", "next_start_at", "note"])
 
 
@@ -236,8 +273,9 @@ def step(run_id: int, now=None) -> None:
         if run.status == AppJobRun.WAITING:
             if not wanted(run, rec) or not run.installation.enabled:
                 _end(run, AppJobRun.CLOSED, "cancelled in the app")
-                if run.approval_id:
-                    approvals.supersede(run.approval_id, None, why="Cancelled in the app.")
+                if run.approval_id:   # after this commits: a decision locks the request, then the record
+                    transaction.on_commit(lambda pk=run.approval_id: approvals.supersede(
+                        pk, None, why="Cancelled in the app."))
             return
         if not wanted(run, rec):
             _end(run, AppJobRun.ENDED, "")
@@ -296,5 +334,5 @@ def by_token(raw: str) -> AppJobRun | None:
         return None
     run = (AppJobRun.objects.select_related("installation", "record", "turn")
            .filter(pk=said.get("r"), turn_id=said.get("t"), turn__status__in=EXECUTING, status=AppJobRun.LIVE,
-                   record__isnull=False).first())
+                   installation__enabled=True, record__isnull=False).first())
     return None if run is None or run.over() else run

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import json
 import os
 import pathlib
@@ -133,7 +134,7 @@ JOB_DIR = f"/var/lib/canopy-jobs/{T}"
     "InaccessiblePaths=-/opt/canopy-runner", "InaccessiblePaths=-/opt/canopy-web",
     "InaccessiblePaths=-/etc/canopy-runner", "InaccessiblePaths=-/run/canopy", "InaccessiblePaths=-/run/canopy-kms",
     "InaccessiblePaths=-/run/canopy-aws", "InaccessiblePaths=-/run/canopy-jobs",
-    f"Environment=PATH={'/usr/local/bin:/usr/bin:/bin'}", f"Environment=HOME={JOB_DIR}/home",
+    f"Environment=PATH={'/usr/local/bin:/usr/bin:/bin:/opt/canopy-shared/current/bin'}", f"Environment=HOME={JOB_DIR}/home",
     "Environment=LANG=C.UTF-8", "Environment=CANOPY_AGENT_SLUG=eva", f"Environment=CANOPY_TURN_ID={T}",
     f"Environment=CANOPY_JOB_TOKENS={JOB_DIR}/tokens",
 ])
@@ -198,6 +199,20 @@ def test_helper_units_have_their_own_names(jb):
     one = jb.helper_argv(T, ["true"], root="/var/lib/canopy-jobs", seq=1)
     two = jb.helper_argv(T, ["true"], root="/var/lib/canopy-jobs", seq=2)
     assert f"--unit=canopy-job-helper-1-{T}" in one and f"--unit=canopy-job-helper-2-{T}" in two
+
+
+def test_the_start_sweep_stops_every_job_and_helper_but_never_this_broker(jb, monkeypatch):
+    calls = []
+    monkeypatch.setattr(jb.subprocess, "run", lambda argv, **k: calls.append(argv))
+    jb.stop_all_units()
+    (argv,) = calls
+    assert argv[:2] == ["systemctl", "stop"]
+
+    def stopped(unit):
+        return any(fnmatch.fnmatchcase(unit, glob) for glob in argv[2:])
+
+    assert stopped(jb.unit_name(T)) and stopped(f"canopy-job-helper-7-{T}.service")
+    assert not stopped("canopy-job-broker.service"), "a broker that stops itself is never restarted"
 
 
 def test_nothing_runs_as_the_job_user_outside_a_unit(jb):

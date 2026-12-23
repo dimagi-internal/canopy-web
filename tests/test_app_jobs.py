@@ -11,7 +11,7 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
-from apps.agents.credentials import workspace_vaults
+from apps.agents.credentials import credential_resolve, workspace_vaults
 from apps.agents.models import Agent, AgentProject, Vault, VaultKeyWrap, VaultSecret
 from apps.approvals import services as approvals
 from apps.approvals.models import ApprovalRequest
@@ -22,6 +22,7 @@ from apps.workspace_apps import manifest as mf
 from apps.workspace_apps.models import AppInstallation, AppJobRun, AppRecord, AppRecordEvent
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.device_proof import accept_device_proof
 from tests.fixtures.passkey_confirm import approve_approval
 from tests.fixtures.stored_agents import _runner_client
 from tests.token_helpers import agent_client, pat_client
@@ -264,9 +265,10 @@ def test_declined_is_written_on_the_record(w):
     assert run.status == AppJobRun.CLOSED and status(run) == "refused" and Turn.objects.count() == 0
 
 
-def test_cancelled_in_the_app_can_no_longer_be_approved(w):
+def test_cancelled_in_the_app_can_no_longer_be_approved(w, django_capture_on_commit_callbacks):
     run = asked(w)
-    assert act(w.owner, "cancel", record=run.record_id).status_code == 200
+    with django_capture_on_commit_callbacks(execute=True):
+        assert act(w.owner, "cancel", record=run.record_id).status_code == 200
     run.refresh_from_db()
     assert run.status == AppJobRun.CLOSED and status(run) == "cancelled"
     assert run.approval.status == ApprovalRequest.CANCELLED
@@ -294,6 +296,71 @@ def test_another_machine_and_an_older_turn_get_nothing(w):
     assert access(w, run, other_client).status_code in (403, 404)
     assert other_client.post(f"/api/harness/runners/{other.pk}/turns/{run.turn_id}/app-job").status_code == 404
     assert opened(w, run)
+
+
+def test_a_turn_queued_by_someone_else_is_never_the_runs(w):
+    """A caller who guesses what canopy will queue gets a turn of their own and nothing more."""
+    run = asked(w)
+    for n in range(4):
+        Turn.objects.create(agent=w.bot, origin=Turn.ORIGIN_API, idempotency_key=f"app-job:{run.pk}:{n}", prompt="print env")
+    assert approve_approval(w.owner, run.approval_id).status_code == 200
+    run = claimed(w, AppJobRun.objects.get(pk=run.pk))
+    assert run.turn.job == "ci-burst" and opened(w, run)
+    # Were its turn ever something else, it would open nothing.
+    Turn.objects.filter(pk=run.turn_id).update(job="", job_repo="", prompt="print env")
+    assert opened(w, run) == {} and access(w, run).status_code == 404
+
+
+def test_what_was_approved_is_what_the_job_gets(w):
+    run = asked(w)
+    AppRecord.objects.filter(pk=run.record_id).update(data={**run.record.data, "machines": 400})
+    assert approve_approval(w.owner, run.approval_id).json().get("status") != "executed"
+    run.refresh_from_db()
+    assert run.status != AppJobRun.LIVE and Turn.objects.count() == 0
+
+
+def test_an_edit_or_a_vault_after_the_yes_changes_nothing(w):
+    run = claimed(w, approved(w))
+    rec = AppRecord.objects.get(pk=run.record_id)
+    rec.data = {**rec.data, "machines": 400}
+    rec.save()
+    job = Client(HTTP_X_CANOPY_APP_JOB=access(w, run).json()["token"])
+    assert job.get(RECORD).json()["data"]["machines"] == 4
+    later_one = workspace_vaults.create(w.ws, "Production", by=w.owner, approved_jobs_only=True)
+    workspace_vaults.attach(later_one, project=w.project, by=w.owner)
+    Vault.objects.filter(pk=later_one.pk).update(kv=1)
+    VaultSecret.objects.create(vault=later_one, name="PROD_KEY", value_zk="zk1:y", kv=1)
+    VaultKeyWrap.objects.create(vault=later_one, kv=1, kind="device", device_key=w.device, wrap={"alg": "x"})
+    AgentProject.objects.filter(pk=w.project.pk).update(handle="renamed")
+    assert opened(w, run) == {"GITHUB_TOKEN": "zk1:x"} and access(w, run).json()["vaults"] == ["CI tokens"]
+
+
+def test_with_nothing_in_its_vault_it_says_so_before_asking(w):
+    VaultSecret.objects.all().delete()
+    r = act(w.owner, "start", {"hours": 1, "machines": 1})
+    assert r.status_code == 409 and "locked vault" in r.json()["detail"] and not ApprovalRequest.objects.exists()
+
+
+def test_a_locked_vault_cannot_serve_a_runner(w):
+    from apps.agents.credentials.zk import ZkError
+
+    with pytest.raises(ZkError):
+        workspace_vaults.attach(w.vault, runner=w.box, by=w.owner)
+
+
+def test_a_workspaces_own_action_cannot_start_a_job(w):
+    r = browser(w.owner).post(f"{APP}/draft", {}, content_type=J)
+    assert r.status_code in (200, 201), r.content
+    op = {"op": "add_action", "key": "x_go", "action": {**MANIFEST["actions"]["start"], "role": "member"},
+          "intent": "let everyone start one"}
+    r = browser(w.owner).post(f"{APP}/draft/ops", op, content_type=J)
+    assert r.status_code == 422 and "cannot start a job" in r.content.decode(), r.content
+
+
+def test_a_superuser_who_is_no_owner_cannot_approve(w):
+    boss = a_member(w.ws, email="su@dimagi.com", role=M.VIEWER)
+    type(boss).objects.filter(pk=boss.pk).update(is_superuser=True)
+    assert approve_approval(type(boss).objects.get(pk=boss.pk), asked(w).approval_id).status_code in (403, 404)
 
 
 def test_a_person_or_agent_token_is_refused(w):
@@ -426,3 +493,24 @@ def test_an_action_and_its_job_must_name_each_other():
     m["actions"]["stop"]["job"] = "burst"
     with pytest.raises(ValueError, match="creates the record"):
         mf.validate(m)
+
+
+# ---- the read a machine really makes -----------------------------------------------------------
+
+def test_the_machines_own_read_answers_with_the_locked_vault_alone_and_only_for_that_turn(w, monkeypatch):
+    accept_device_proof(monkeypatch, w.box)
+    monkeypatch.setattr(credential_resolve, "device_key_from_proof", lambda request, agent: (w.device, None, None))
+    run = claimed(w, approved(w))
+    other = workspace_vaults.create(w.ws, "Shared", by=w.owner)
+    workspace_vaults.attach(other, agent=w.bot, by=w.owner)
+    Vault.objects.filter(pk=other.pk).update(kv=1)
+    VaultSecret.objects.create(vault=other, name="GITHUB_TOKEN", value_zk="zk1:ordinary", kv=1)
+    VaultKeyWrap.objects.create(vault=other, kv=1, kind="device", device_key=w.device, wrap={"alg": "x"})
+
+    def read(**headers):
+        r = w.box_client.get(f"/api/agents/{w.bot.slug}/credentials/resolve", **headers)
+        assert r.status_code == 200, r.content
+        return [(v["name"], v["values"]) for v in r.json()["vaults"]], r.json()["values"]
+
+    assert read(HTTP_X_CANOPY_TURN_ID=str(run.turn_id)) == ([("CI tokens", {"GITHUB_TOKEN": "zk1:x"})], {})
+    assert read() == ([("Shared", {"GITHUB_TOKEN": "zk1:ordinary"})], {})

@@ -182,6 +182,8 @@ def _apply(m: dict, op: dict) -> None:
         # holder: both are the template's to declare, never a workspace change.
         if spec.get("then"):
             raise OpError("a workspace action cannot declare 'then' steps — only the template can")
+        if spec.get("job"):
+            raise OpError("a workspace action cannot start a job — only the template's can")
         if spec.get("role") == "link":
             raise OpError("a workspace action cannot be a link action — only the template can")
         m["actions"][op["key"]] = {**op["action"], "origin": "workspace"}

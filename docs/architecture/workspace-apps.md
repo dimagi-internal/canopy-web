@@ -287,8 +287,9 @@ adds or changes a job is an admin's to publish.
 
 - **A person approves each run.** An owner of the workspace, with a passkey (`jobs_kind.AppJob`, `app.job`), never an
   agent. The page says the command, the hours, the AWS roles and the vaults' secret names, rendered from
-  `AppJobRun.spec`: a copy taken when it was asked, so a later version of the app changes nothing about it. One run of a
-  job is open at a time.
+  `AppJobRun.spec`: a copy, taken when it was asked, of the manifest's entry, what the person filled in and which
+  vaults open. A later version of the app, an edit of the record or a vault attached afterwards changes nothing: the job
+  reads the approved values, and an edit before the yes makes it fail. One run of a job is open at a time.
 - **What the yes unlocks**, for the one turn running that run, on the machine holding it: the **locked vaults**
   (`Vault.approved_jobs_only`, [vault.md](vault.md) § Workspace vaults) attached to the project in `vault_project`, and
   AWS roles by name. `settings.CANOPY_APP_JOB_AWS_ROLES` binds each role to one app and one repo's job; an app cannot

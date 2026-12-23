@@ -327,8 +327,11 @@ def resolve(request: HttpRequest, agent, refs: str | None) -> Resolved | Refusal
         values = {k: v for k, v in values.items() if k not in AGENT_ONLY_REFS}
     # The workspace vaults layered under the agent's own (only a device can open them).
     layers = workspace_vaults.layers_payload(agent, device_key, wanted) if device_key is not None else []
-    if runner_read:  # an approved app job's locked vault, for the box running that job's turn only
-        layers += workspace_vaults.job_layers(request.META.get("HTTP_X_CANOPY_TURN_ID", ""), device_key, wanted)
+    if runner_read and (locked := workspace_vaults.job_layers(
+            request.META.get("HTTP_X_CANOPY_TURN_ID", ""), device_key, wanted)):
+        # An approved app job's read, by the box running its turn: its locked vaults and nothing
+        # else, so no value of the agent's own can stand in for one of theirs.
+        layers, values, delegated = locked, {}, {}
     if hold_back_login:
         for layer in layers:
             layer["values"] = {k: v for k, v in layer["values"].items() if k not in AGENT_ONLY_REFS}

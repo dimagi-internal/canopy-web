@@ -5,6 +5,7 @@ with what it does as root stubbed.
 """
 from __future__ import annotations
 
+import gzip
 import importlib.util
 import io
 import json
@@ -18,6 +19,7 @@ import sys
 import tarfile
 import threading
 import time
+import urllib.error
 from types import SimpleNamespace
 
 import pytest
@@ -1597,9 +1599,8 @@ ACCESS = {"record_url": "https://canopy.test/api/app-jobs/record", "token": "rec
           "vaults": ["CI tokens"], "access_until": "2030-01-01T00:00:00+00:00",
           "aws": {"start-role": {"AccessKeyId": "ASIAEXAMPLE", "SecretAccessKey": "aws-secret-value",
                                  "SessionToken": "aws-session-value", "Expiration": "2030-01-01T00:00:00Z"}}}
-OPENED = {"values": {"GITHUB_TOKEN": "github-token-value", "OTHER": "another-vaults-value"},
-          "vault_layers": [{"vault": "CI tokens", "opened": True, "names": ["GITHUB_TOKEN"]},
-                           {"vault": "shared", "opened": True, "names": ["OTHER"]}]}
+OPENED = {"values": {"GITHUB_TOKEN": "github-token-value\nsecond-line"},
+          "vault_layers": [{"vault": "CI tokens", "opened": True, "names": ["GITHUB_TOKEN"]}]}
 
 
 @pytest.fixture
@@ -1629,10 +1630,10 @@ def _go_app(mod, ref={"app_job": 7}):
 
 PRINT_ACCESS = ("import json, os\np = os.environ['CANOPY_JOB_TOKENS'] + '/canopy-run.json'\n"
                 "d = json.load(open(p))\nprint(sorted(d), sorted(d['secrets']), sorted(d['aws']))\n"
-                "print(d['token'], *d['secrets'].values(), *d['aws']['start-role'].values())\n")
+                "print(d['token'], *d['secrets'].values(), *d['aws']['start-role'].values())\nprint(open(p).read())\n")
 
 
-def test_an_app_job_gets_its_access_and_no_other_vaults(app_job):
+def test_an_app_job_gets_its_access_and_none_of_it_reaches_the_output(app_job):
     _define(app_job, ["python3", "x.py"], files={"x.py": PRINT_ACCESS})
     ok, note, out = _go_app(app_job)
     said = _text(out)
@@ -1644,6 +1645,19 @@ def test_an_app_job_gets_its_access_and_no_other_vaults(app_job):
     assert app_job.asked[0] == ("POST", f"/runners/r1/turns/{T1}/app-job") and app_job.read == [("eva", T1)]
 
 
+def test_an_app_jobs_turn_is_never_named_in_the_shared_read(runner, monkeypatch):
+    """`_turn_values` is kept per agent for its later turns, so it must not open this one's locked vault."""
+    asked = []
+    monkeypatch.setattr(runner, "_cred_env_doc",
+                        lambda slug, turn, outside_turn=False: asked.append(outside_turn) or {"values": {}})
+    monkeypatch.setattr(runner, "_TURN_VALUES", {})
+    for app_job in (True, False):
+        monkeypatch.setattr(runner._TURN_ENV, "app_job", app_job, raising=False)
+        runner._TURN_VALUES.clear()
+        runner._turn_values("eva")
+    assert asked == [True, False]
+
+
 def test_an_ordinary_job_asks_for_no_access(app_job):
     _define(app_job, ["ls"])
     assert _go_app(app_job, ref={})[0] is True and app_job.asked == []
@@ -1653,7 +1667,10 @@ def test_an_ordinary_job_asks_for_no_access(app_job):
     ((404, None), OPENED, "approval has ended"),
     ((502, None), OPENED, "didn't give this job its access"),
     ((200, ACCESS), {"values": {}, "vault_layers": [{"vault": "CI tokens", "opened": False, "why": "no copy"}]},
-     "couldn't open the job's vault: CI tokens"),
+     "couldn't open the job's vault (CI tokens): no copy"),
+    ((200, ACCESS), {"values": {"GITHUB_TOKEN": "x" * 9}, "vault_layers": []}, "did not hand it over"),
+    ((200, ACCESS), {"values": {}, "vault_layers": [{"vault": "another", "opened": True, "names": []}]},
+     "did not hand it over"),
 ])
 def test_an_app_job_never_starts_without_its_access(app_job, monkeypatch, tmp_path, answer, opened, says):
     app_job.answers = [answer]
@@ -1676,3 +1693,79 @@ def test_an_app_jobs_access_is_refreshed_and_taken_away_when_it_ends(app_job, mo
     _define(app_job, ["python3", "x.py"], files={"x.py": body})
     ok, _, out = _go_app(app_job)
     assert ok is True and "['recor', 'newer', 'gone']" in _text(out)
+
+
+# ── a stored agent's draft, tested before it goes live ───────────────────────
+
+CHECK_TURN = {"id": T1, "agent_slug": "eva", "job": "check", "job_repo": "canopy:41", "prompt": "",
+              "caller_context": {"profile": "full", "capability": None}}
+
+
+def _draft_tar(files):
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        for name, text in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(text.encode())
+            tar.addfile(info, io.BytesIO(text.encode()))
+    return raw.getvalue()
+
+
+def _serve(mod, monkeypatch, files, *, status=200):
+    asked = []
+
+    def urlopen(req, timeout=None):
+        asked.append((req.full_url, req.get_header("Authorization")))
+        if status != 200:
+            raise urllib.error.HTTPError(req.full_url, status, "Not Found", {}, None)
+        return io.BytesIO(gzip.compress(_draft_tar(files)))
+    monkeypatch.setattr(mod, "BASE_URL", "https://canopy.test")
+    monkeypatch.setattr(mod, "_bearer", lambda: "crt_box")
+    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod, "_job_fetch_archive", lambda *a, **k: pytest.fail("a draft is not on GitHub"))
+    return asked
+
+
+CHECK_JOB = "version: 1\njobs:\n  check: {run: [python3, tests/run.py]}\n"
+
+
+@pytest.mark.parametrize("code,ok", [(0, True), (3, False)])
+def test_a_drafts_own_check_job_decides(jobs, monkeypatch, code, ok):
+    asked = _serve(jobs, monkeypatch, {".canopy/jobs.yaml": CHECK_JOB,
+                                       "tests/run.py": f"print('ran'); raise SystemExit({code})\n"})
+    got, text = jobs._run_job("r1", CHECK_TURN, lambda events: None)
+    assert got is ok and "ran" in text and f"exit code {code}" in text
+    assert asked == [(f"https://canopy.test/api/agents/eva/definition/checks/{T1}/archive", "Bearer crt_box")]
+
+
+def test_a_draft_that_cannot_be_read_does_not_pass(jobs, monkeypatch):
+    _serve(jobs, monkeypatch, {}, status=404)
+    ok, text = jobs._run_job("r1", CHECK_TURN, lambda events: None)
+    assert not ok and "couldn't be read" in text
+
+
+def test_a_draft_with_no_check_job_runs_pytest(runner):
+    spec = runner._definition_check_spec(_draft_tar({"tests/test_a.py": "", ".canopy/jobs.yaml": GOOD}))
+    assert spec.run[:2] == ["uv", "run"] and spec.run[-3:] == ["pytest", "-q", "tests"]
+    assert "requirements.txt" not in spec.run
+    assert "requirements.txt" in runner._definition_check_spec(_draft_tar({"requirements.txt": "x"})).run
+
+
+def test_a_drafts_broken_jobs_file_is_refused_not_ignored(runner):
+    with pytest.raises(runner.JobRefused):
+        runner._definition_check_spec(_draft_tar({".canopy/jobs.yaml": "a: [", "tests/test_a.py": ""}))
+
+
+def test_a_draft_under_test_is_given_no_token(seam, monkeypatch):
+    mod, calls = seam
+    monkeypatch.setattr(mod, "_run_job", lambda rid, turn, emit: calls["order"].append("job") or (True, "ok"))
+    mod._run_turn("r-1", dict(CHECK_TURN))
+    assert "job" in calls["order"] and "stage" not in calls["order"]
+    assert _finish(calls)[0]["status"] == "done"
+
+
+def test_a_box_says_it_tests_drafts_exactly_while_it_runs_jobs(can, monkeypatch):
+    can._apply_job_cap()
+    assert can.RUNNER_CAPS["definition_checks"] is True
+    can._job_drop_capability("wedged")
+    assert can.RUNNER_CAPS["definition_checks"] is False

@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('agents', '0172_stored_definition_branches'),
+        ("agents", "0173_stored_definition_checks"),
     ]
 
     operations = [

@@ -8,4 +8,5 @@ class AgentDefinitionsConfig(AppConfig):
     def ready(self) -> None:
         # The approval kind lives with the feature (approvals' own `kinds/` package
         # registers only what it loads itself), so it registers from here.
-        from . import publish_kind  # noqa: F401, PLC0415 — needs the app registry ready
+        # So does the end of a draft's tests, which is what publishes it.
+        from . import checks, publish_kind  # noqa: F401, PLC0415 — needs the app registry ready
