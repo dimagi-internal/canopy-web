@@ -1037,12 +1037,12 @@ def _disk_check() -> None:
     where = _disk_largest() if pct >= DISK_WARN_PCT else ""
     if pct >= DISK_FAIL_PCT:
         _set_check("disk", "fail", detail + ": turns will start failing on writes. The runner "
-                   "clears old scratch and caches on its own when idle; if this stays, what "
+                   "clears old scratch and caches on its own; if this stays, what "
                    "fills it is not scratch (see the `scratch` check) — grow the volume (VolumeSize)"
                    + where)
     elif pct >= DISK_WARN_PCT:
         _set_check("disk", "warn", detail + ": the runner clears old scratch and caches "
-                   "at its next idle moment" + where)
+                   "every half hour while it is this full" + where)
     else:
         _set_check("disk", "ok", detail)
 
@@ -1126,6 +1126,9 @@ _WORK_DIR_OWN = frozenset({"sessions", "repos", "agents", "attachments", "retire
 #: whose transcript moved since the rung's cutoff are kept. The last rung is the floor.
 SWEEP_PRESSURE_RUNGS_SECONDS = tuple(
     float(h) * 3600 for h in os.environ.get("SWEEP_PRESSURE_RUNG_HOURS", "72,24,12").split(","))
+#: Beside running turns, below fail, nothing idle for less than this goes: the last rung
+#: waits for an idle box or a disk at fail.
+SWEEP_BUSY_FLOOR_SECONDS = float(os.environ.get("SWEEP_BUSY_FLOOR_HOURS", "24")) * 3600
 SWEEP_INTERVAL_SECONDS = 6 * 3600
 #: How soon after the last sweep a disk at warn sweeps again (and prunes caches).
 SWEEP_PRESSURE_SECONDS = 1800
@@ -1343,11 +1346,18 @@ def _reap(path: pathlib.Path) -> bool:
 
 
 def _yield_to_turns() -> bool:
-    """Must the sweep stop for a running turn? Yes, unless the disk is at fail: a box
+    """Must the sweep stop for a running turn? Yes, unless the disk is at warn: a box
     that always has a turn running would otherwise never be swept, and turns die on a
-    full disk (cloud-ec2-live held 7 of 20 slots busy at 96% with no sweep at all). What
-    it may then remove is as old as ever, and nothing a process stands in (`_in_use`)."""
-    return bool(_in_flight_ids()) and _disk_pct() < DISK_FAIL_PCT
+    full disk (cloud-ec2-live held 7 of 20 slots busy at 96% with no sweep at all; a fleet
+    machine sat at 81% with 54 GB in its runners' homes, waiting for an idle moment). What
+    it may then remove is no younger than `_busy_floor`, and nothing a turn has (`_in_use`)."""
+    return bool(_in_flight_ids()) and _disk_pct() < DISK_WARN_PCT
+
+
+def _busy_floor() -> float:
+    """The youngest idle age a sweep may act on now: SWEEP_BUSY_FLOOR beside running turns,
+    until the disk is at fail; otherwise the rungs' own floor."""
+    return SWEEP_BUSY_FLOOR_SECONDS if _in_flight_ids() and _disk_pct() < DISK_FAIL_PCT else 0.0
 
 
 def _process_dirs() -> set[pathlib.Path] | None:
@@ -1363,9 +1373,21 @@ def _process_dirs() -> set[pathlib.Path] | None:
     return out or None
 
 
+def _turn_dirs() -> set[pathlib.Path]:
+    """The folder of every running turn, from its state file: a turn run as its agent's own
+    user has processes whose folders this user cannot read (`_process_dirs`)."""
+    out: set[pathlib.Path] = set()
+    for turn_id in _in_flight_ids():
+        cwd = (_read_json(TURN_STATE_ROOT / str(turn_id) / "turn.json") or {}).get("cwd")
+        if cwd:
+            with contextlib.suppress(OSError):
+                out.add(pathlib.Path(str(cwd)).resolve())
+    return out
+
+
 def _in_use(path: pathlib.Path, cutoff: float) -> bool:
-    """While a turn runs: does a process stand in `path`, or was it just handed to a turn
-    (`_mark_used`)? True when that cannot be told. Always False with no turn running."""
+    """While a turn runs: is `path` a running turn's, does a process stand in it, or was it
+    just handed to a turn (`_mark_used`)? True when that cannot be told. Always False with no turn running."""
     if not _in_flight_ids():
         return False
     dirs = _process_dirs()
@@ -1373,7 +1395,8 @@ def _in_use(path: pathlib.Path, cutoff: float) -> bool:
         return True
     try:
         resolved = path.resolve()
-        return os.lstat(_tree_of(path)).st_mtime >= cutoff or any(d.is_relative_to(resolved) for d in dirs)
+        return (os.lstat(_tree_of(path)).st_mtime >= cutoff
+                or any(d.is_relative_to(resolved) for d in dirs | _turn_dirs()))
     except OSError:
         return True
 
@@ -1611,7 +1634,7 @@ def _under_pressure() -> bool:
 def sweep_scratch(*, now: float | None = None) -> dict:
     """One pass: remove abandoned scratch and idle chat worktrees; keep — and report
     in the `scratch` check — any holding git work that exists nowhere else. Stops
-    the moment a turn is running, unless the disk is at fail (`_yield_to_turns`).
+    the moment a turn is running, unless the disk is at warn (`_yield_to_turns`).
     While the disk is at warn or worse it goes on down the pressure rungs
     (`SWEEP_PRESSURE_RUNGS_SECONDS`) until it is not. Never raises."""
     now = time.time() if now is None else now
@@ -1648,6 +1671,9 @@ def sweep_scratch(*, now: float | None = None) -> dict:
                     relieved = True
                     survivors.append((path, ages))
                     continue
+                if ages[rung] < _busy_floor():
+                    survivors.append((path, ages))
+                    continue
                 cutoff = now - ages[rung]
                 if _touched_since(path, cutoff):
                     survivors.append((path, ages))
@@ -1679,7 +1705,7 @@ def sweep_scratch(*, now: float | None = None) -> dict:
                 if _yield_to_turns():
                     _log("disk sweep: a turn started; stopping here")
                     break
-                f, r = _remove_dependency_dirs(path, now, deps_age)
+                f, r = _remove_dependency_dirs(path, now, max(deps_age, _busy_floor()))
                 deps_freed += f
                 deps_removed += r
         if removed or deps_removed:
@@ -1730,13 +1756,13 @@ def _start_hygiene(target) -> None:
 
 
 def maybe_sweep_disk(*, now: float | None = None) -> bool:
-    """Start a disk sweep if one is due AND no turn is running (or the disk is at fail,
+    """Start a disk sweep if one is due AND no turn is running (or the disk is at warn,
     when it runs beside them: `_yield_to_turns`): every
     SWEEP_INTERVAL_SECONDS, or SWEEP_PRESSURE_SECONDS after the last when the disk
     is at warn — and then the caches are pruned too. Called from the claiming
     thread after a heartbeat; the sweep itself runs on its own thread, re-checks
-    for a running turn before each removal, and stops if one started. The caches are
-    pruned only between turns: a running one may be using them. True when a sweep was
+    for a running turn before each removal, and stops if one started. Beside turns
+    the caches lose only what nothing references: a running one may be using them. True when a sweep was
     started. `DISK_SWEEP=0` turns it off."""
     if os.environ.get("DISK_SWEEP", "1") == "0":
         return False
@@ -1752,13 +1778,10 @@ def maybe_sweep_disk(*, now: float | None = None) -> bool:
 
     def _pass() -> None:
         sweep_scratch()
-        # A box that always has a turn running never reached the caches; at fail
-        # it prunes them anyway, the way bootstrap does beside running turns.
-        pct = _disk_pct()
-        if pct >= DISK_WARN_PCT and not _in_flight_ids():
-            _prune_caches()
-        elif pct >= DISK_FAIL_PCT:
-            _prune_caches(idle=False)
+        # A box that always has a turn running never reached the caches; it prunes
+        # them anyway, the way bootstrap does beside running turns.
+        if _disk_pct() >= DISK_WARN_PCT:
+            _prune_caches(idle=not _in_flight_ids())
 
     _start_hygiene(_pass)
     return True

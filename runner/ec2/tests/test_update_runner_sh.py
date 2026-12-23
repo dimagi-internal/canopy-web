@@ -1093,6 +1093,7 @@ def test_at_warn_root_records_where_the_space_is_for_the_runners(runners_box):
     runners_box.disk_pct.write_text("89")
     (runners_box.root / "home" / "ubuntu").mkdir(parents=True, exist_ok=True)
     (runners_box.root / "tmp").mkdir(exist_ok=True)
+    (runners_box.root / "var" / "lib" / "canopy-turns").mkdir(parents=True, exist_ok=True)
     runners_box._write_stub("du", 'for p in "$@"; do case "$p" in -*) ;; '
                                 '*ubuntu) printf "37580963840\\t%s\\n" "$p";; '
                                 '*) printf "1024\\t%s\\n" "$p";; esac; done\n')
@@ -1101,6 +1102,7 @@ def test_at_warn_root_records_where_the_space_is_for_the_runners(runners_box):
     assert doc["pct"] == 89
     assert doc["largest"][0] == [str(runners_box.root / "home" / "ubuntu"), 37580963840]
     assert str(runners_box.root / "tmp") in [p for p, _ in doc["largest"]]
+    assert str(runners_box.root / "var" / "lib" / "canopy-turns") in [p for p, _ in doc["largest"]]
     # Below warn the record goes away, so a runner never quotes a stale one.
     runners_box.disk_pct.write_text("40")
     assert runners_box.run().returncode == 0

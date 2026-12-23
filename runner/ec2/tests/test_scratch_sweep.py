@@ -14,6 +14,7 @@ clone with uncommitted changes or commits on no remote is kept, and named in a
 """
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import subprocess
@@ -308,8 +309,9 @@ def test_another_users_scratch_is_left_alone(box, monkeypatch):
     assert theirs.exists()
 
 
-def test_nothing_is_swept_while_a_turn_runs(box):
+def test_nothing_is_swept_while_a_turn_runs(box, monkeypatch):
     cr, scratch, *_ = box
+    monkeypatch.setattr(cr, "_disk_pct", lambda: 50.0)
     junk = scratch / "tmp.old"
     junk.mkdir()
     _age(junk)
@@ -338,6 +340,35 @@ def test_at_a_full_disk_old_scratch_goes_while_a_turn_runs_but_nothing_it_stands
     _busy_and_full(cr, monkeypatch, used / "inner")
     cr.sweep_scratch()
     assert not junk.exists() and used.exists()
+
+
+def test_at_warn_a_busy_box_is_swept_too_but_nothing_idle_under_a_day_goes(box, monkeypatch):
+    """A machine that always has a turn running sat at 81% and was never swept."""
+    cr, scratch, work, origin, _ = box
+    old = _clone(origin, work / "scratch" / "old")
+    recent = work / "scratch" / "recent"     # not a clone: two of one origin share inodes
+    recent.mkdir()
+    _age(old, time.time() - 2 * DAY)
+    _age(recent, time.time() - 20 * 3600)
+    _busy_and_full(cr, monkeypatch, scratch, pct=85)
+    cr.sweep_scratch()
+    assert not old.exists() and recent.exists()
+
+
+def test_a_turn_run_as_its_agents_own_user_keeps_its_folder(box, monkeypatch):
+    """Its processes' folders cannot be read, so the turn's own state names it."""
+    cr, scratch, work, origin, _ = box
+    theirs = _clone(origin, work / "sessions" / "theirs")
+    _age(theirs, time.time() - 30 * DAY)
+    _busy_and_full(cr, monkeypatch, scratch)
+    state = cr.TURN_STATE_ROOT / "t1"
+    state.mkdir(parents=True)
+    (state / "turn.json").write_text(json.dumps({"cwd": str(theirs)}))
+    cr.sweep_scratch()
+    assert theirs.exists()
+    (state / "turn.json").unlink()
+    cr.sweep_scratch()
+    assert not theirs.exists()
 
 
 def test_a_busy_full_box_that_cannot_see_its_processes_removes_nothing(box, monkeypatch):
@@ -485,18 +516,18 @@ def test_off_switch(hygiene, monkeypatch):
 def test_a_full_disk_is_swept_while_turns_run_and_its_caches_pruned_as_bootstrap_does(
         hygiene, monkeypatch):
     """A box that always has a turn running never reached its caches (3.7 GB of uv on
-    cloud-ec2-live at 100%): at fail it prunes them, without --idle — only what
+    cloud-ec2-live at 100%): at warn it prunes them, without --idle — only what
     nothing references, as bootstrap does beside running turns."""
     cr, calls, pct = hygiene
-    pct["v"] = 95
+    pct["v"] = 85
     monkeypatch.setattr(cr, "_in_flight_ids", lambda: ["t"])
     assert cr.maybe_sweep_disk(now=1000.0) is True
     assert calls == ["sweep", "prune-busy"]
 
 
-def test_never_while_a_turn_runs_below_fail(hygiene):
+def test_never_while_a_turn_runs_below_warn(hygiene):
     cr, calls, pct = hygiene
-    pct["v"] = 85
+    pct["v"] = 75
     cr._IN_FLIGHT["t"] = None
     try:
         assert cr.maybe_sweep_disk(now=1000.0) is False
@@ -679,6 +710,7 @@ def test_no_dependency_dir_is_removed_while_a_turn_runs(box, monkeypatch):
     (clone / "README").write_text("dirty\n")
     nm = _with_deps(clone)
     _age(clone)
+    monkeypatch.setattr(cr, "_disk_pct", lambda: 50.0)
     monkeypatch.setattr(cr, "_in_flight_ids", lambda: {"t1"})
     cr.sweep_scratch()
     assert nm.exists()

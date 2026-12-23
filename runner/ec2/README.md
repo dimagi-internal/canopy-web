@@ -198,7 +198,7 @@ report of which features work, sent on every heartbeat; the list shows a red/amb
 | `claude.version` | `claude --version` does not run |
 | `canopy.cli` | the canopy CLI did not run (fail) or is behind the marketplace plugin (warn) — Refresh |
 | `plugins` | an installed plugin still lags the clone it is installed from `PLUGIN_REFRESH_GRACE_SECONDS` after that clone moved (the reason is in `~/.claude/canopy/fleet-update.log`), or the installed canopy plugin is older than canopy's release (warn). Ok or not, the detail names each installed version and which were compared with their clone, e.g. `canopy 0.2.920 · ace 0.13.2204 · nova 1.2.0 (the rest current with their clones; nova not compared: no clone)` |
-| `disk` | root volume ≥ 80% (warn) / ≥ 90% (fail) — the runner sweeps scratch and prunes caches on its own at its next idle moment; a fail that stays is not scratch: grow `VolumeSize` (see "Disk") |
+| `disk` | root volume ≥ 80% (warn) / ≥ 90% (fail) — the runner sweeps scratch and prunes caches on its own, beside running turns too; a fail that stays is not scratch: grow `VolumeSize` (see "Disk") |
 | `scratch` | the disk sweep kept an old dir in `/tmp` or `WORK_DIR` because it holds work that exists nowhere else (uncommitted, or commits on no remote) — push or discard it; nothing else needs doing (see "Disk") |
 | `clones` | an agent's (or project's) clone cannot fetch its origin and is older than `CLONE_STALE_SECONDS` (30 min): new chat sessions are cut from it and run STALE skills/CLAUDE.md. A private repo needs the agent's GitHub delegation (the runner fetches with it in its own git process, never in a confined turn's env) |
 | `github.<slug>` | the agent's owner has lent no GitHub token, or it is expired / cannot open a PR on the agent's repo — the OWNER sets it at the agent's Settings → External accounts → GitHub; checked at boot, so Refresh (or wait for the next bootstrap) to re-check |
@@ -594,11 +594,13 @@ installed — 33 canopy, 24 ace, ~9 GB — plus npm/uv caches). Now:
 - the heartbeat health carries a **`disk`** check — warn ≥ 80%, fail ≥ 90% — so the
   runner page says so before turns start failing on writes.
 - the runner **sweeps its own scratch** (`cloud_runner.maybe_sweep_disk`, after a
-  heartbeat, only while no turn runs, on its own thread): every 6 h, and 30 min after
+  heartbeat, on its own thread; below warn only while no turn runs): every 6 h, and 30 min after
   the last sweep while the disk is at warn — when it then also runs `prune_caches.py`.
-  At **fail** (≥ 90%) it no longer waits for the turns to end: a box that always has one
-  running is swept too, leaving anything a process stands in or a turn was just given;
-  its caches are then pruned without `--idle` (only what nothing references).
+  At **warn** it does not wait for the turns to end, or a box that always has one running
+  is never swept: it leaves every running turn's folder, anything a process stands in or
+  a turn was just given, and, until **fail** (≥ 90%), anything idle under a day
+  (`SWEEP_BUSY_FLOOR_HOURS`); the caches are then pruned without `--idle` (only what
+  nothing references).
   **Under pressure** (≥ warn) the ages below step down — 72 h, 24 h, 12 h
   (`SWEEP_PRESSURE_RUNG_HOURS`) — one rung across every candidate at a time, oldest
   first, until the disk is back under warn; dependency dirs then go after 12 h. A busy
