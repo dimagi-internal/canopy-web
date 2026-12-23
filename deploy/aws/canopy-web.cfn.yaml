@@ -495,6 +495,9 @@ Resources:
             # prefix; it is stripped on the way in and never generated. Do NOT
             # set FORCE_SCRIPT_NAME — that would put /canopy back on every URL.
             - { Name: CANOPY_STRIP_PREFIX, Value: /canopy }
+            # Agents whose stored canopy login works only with an approved machine's signature
+            # (apps/tokens/stored_login.py). Comma-separated slugs, or "*"; empty = nobody.
+            - { Name: CANOPY_STORED_LOGIN_NEEDS_MACHINE, Value: "ada,hal,eva" }
             # The Dimagi Canopy extension ids allowed to frame /ext/panel/: the Chrome Web Store
             # listing first, then the unpacked dev build (its `key` pins that id).
             - { Name: BROWSER_EXTENSION_IDS, Value: "eaoepjnnalggpigmhmbbkmpafeloaicl,lkbpnpoflndilnhefmhjpmdibdcopcfo" }
