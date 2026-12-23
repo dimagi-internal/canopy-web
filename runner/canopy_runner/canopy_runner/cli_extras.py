@@ -82,6 +82,18 @@ def kept(home: Optional[Path] = None, env: Optional[dict] = None) -> list[str]:
     return out
 
 
+def source_dir(home: Optional[Path] = None, env: Optional[dict] = None) -> str:
+    """The directory canopy was installed from, "" when uv's receipt names none."""
+    try:
+        doc = tomllib.loads(receipt_path(home, env).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    for req in (doc.get("tool") or {}).get("requirements") or []:
+        if isinstance(req, dict) and str(req.get("name") or "").lower() == TOOL:
+            return str(req.get("directory") or "")
+    return ""
+
+
 def with_args(home: Optional[Path] = None, env: Optional[dict] = None) -> list[str]:
     """`["--with", v, …]` for every requirement to keep across a reinstall."""
     return [arg for value in kept(home, env) for arg in ("--with", value)]
