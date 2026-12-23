@@ -6393,8 +6393,8 @@ export interface paths {
          * An agent's stored definition: live, draft, policy
          * @description `source` says where the definition lives. For a stored agent, the live revision, the open
          *     drafts (`draft` is the newest) and the file policy every write is held to. `can_draft` / `can_publish` say
-         *     what the caller may do here: `can_publish` is a person who administers the agent, or
-         *     another agent that does, signed in as itself.
+         *     what the caller may do here: `can_publish` is a person who administers the agent, another agent
+         *     that does, signed in as itself, or the agent itself on a turn that carries its ship grant.
          */
         readonly get: operations["get_agent_definition"];
         readonly put?: never;
@@ -6531,8 +6531,9 @@ export interface paths {
          *     draft, or `conflict` (with `problems`) when the live revision changed the same files. Its owner
          *     or an admin publishes it, as themselves or through an agent they let act as them (an
          *     act-as-you permission, read + write, named in `acted_by`); so may ANOTHER agent that
-         *     administers this one, signed in as itself (named in `published_by_agent`). 403 for the
-         *     agent's own login, a caller token, or an agent that is not its admin. An approval the
+         *     administers this one, signed in as itself (named in `published_by_agent`), and the agent itself
+         *     on a turn such an agent dispatched (its envelope's `ship_grant`). 403 for the
+         *     agent's own login on any other turn, a caller token, or an agent that is not its admin. An approval the
          *     draft waited on is closed as superseded.
          *
          *     A definition with tests (`tests/test_*.py`, or a `check` job in `.canopy/jobs.yaml`) is tested

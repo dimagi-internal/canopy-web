@@ -16,7 +16,9 @@ vault and credentials, so:
 * the files canopy writes itself or completes (`definition_store.generated_files`) are
   written again on every revision;
 * a draft goes live only by a PERSON who administers the agent, or by ANOTHER agent that
-  administers it: `publish` and `rollback` are refused to the agent's own login, to every
+  administers it, or by the agent ITSELF on a turn that carries its ship grant (the turns a
+  repo agent merges its own pull request on, `harness.acting_person.own_publisher`):
+  `publish` and `rollback` are refused to the agent's own login on every other turn, to every
   turn token and to an agent that is not its admin (the routes ask
   `harness.acting_person.person_act_as_or_admin_agent`); `convert`, `export` and `detach`
   are a person's only (`person_or_act_as`). A draft no admin agent can publish (one an
@@ -580,6 +582,7 @@ def _merged(agent: Agent, base: AgentDefinitionRevision, live_rev: AgentDefiniti
 
 
 def publish(agent: Agent, number: int, *, by, expect_root: str = "", act_as=None, skip_checks: bool = False, tested: str = "",
+            own_turn=None,
             admin_agent: Agent | None = None, by_approval: bool = False) -> AgentDefinitionRevision:
     """Draft `number` goes live; the old live revision is superseded. A draft made on an
     earlier revision is first brought onto the live one (`_merged`), and takes the next
@@ -627,7 +630,7 @@ def publish(agent: Agent, number: int, *, by, expect_root: str = "", act_as=None
                 try:
                     with transaction.atomic():
                         return checks.start(agent, rev, content=content, commit=rev.commit, by=by, act_as=act_as,
-                                            admin_agent=admin_agent, by_approval=by_approval)
+                                            admin_agent=admin_agent, by_approval=by_approval, own_turn=own_turn)
                 except Refused as exc:
                     if exc.code != "no_checker" or not (ran or by_approval):
                         raise

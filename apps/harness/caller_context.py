@@ -34,6 +34,7 @@ from django.utils import timezone
 
 from apps.agents import rolecatalog, roles
 from apps.agents.credentials import authority
+from apps.agents.definition import agent_definition_key
 from apps.agents.models import UNREAD, SenderTrust
 from apps.canopy_sessions.models import SessionParticipant, SessionReviewAsk
 from apps.contacts.models import Contact
@@ -827,7 +828,9 @@ def _agent_repo(agent) -> str | None:
     if agent is None:
         return None
     if agent.source == "stored":
-        return ""  # no repo: the own-repo rail has nothing to allow
+        # canopy keeps its definition and guards it itself, so no GitHub repo is its own and the
+        # rail has nothing to hold. "" would say "its repo is not known", which closes every repo.
+        return None
     from apps.agents.credentials.delegations import agent_repo
 
     return agent_repo(agent)
@@ -849,6 +852,8 @@ def _own_box_turn(turn, agent) -> bool:
 #: What a ship grant covers, by name, and what it pointedly does not. Both travel in
 #: the envelope so the receiving session never has to infer the boundary.
 SHIP_ACTIONS = ("push", "pull_request", "merge")
+#: The same for a stored agent, whose definition canopy keeps: publishing is its merge.
+STORED_SHIP_ACTIONS = ("draft", "publish", "roll_back")
 SHIP_NOT_GRANTED = ("send email or messages", "publish or share documents", "public writes",
                     "deploy or change other systems' state", "spend",
                     "any repo other than the one named")
@@ -872,12 +877,15 @@ def _ship_grant(turn, agent, rel: str) -> dict | None:
       scope for v1, and an agent dispatching itself is `system`, not a grant;
     * that login is the target's OWNER or an ADMIN (`Agent.is_admin`, so a
       workspace owner's agent login counts; `editor` membership does not);
-    * the target names a GitHub repo (`repo_url`) — the grant is scoped to it,
-      so with no repo there is nothing to grant.
+    * the target names a GitHub repo (`repo_url`), or canopy keeps its definition
+      (a stored agent) — the grant is scoped to it, so with neither there is
+      nothing to grant.
+
+    For a stored agent canopy-web enforces it too: its own login publishes its
+    definition on the turns this answers for, and on no others
+    (`acting_person.own_publisher`).
     """
-    if agent is None or not turn.agent_id or agent.source == "stored":
-        # A stored agent has no repo to ship to: it changes itself only by a draft a person
-        # publishes (docs/architecture/stored-agents.md).
+    if agent is None or not turn.agent_id:
         return None
     if turn.initiator_kind != who.USER or not is_verified(turn):
         return None
@@ -887,16 +895,22 @@ def _ship_grant(turn, agent, rel: str) -> dict | None:
     dispatcher = getattr(user, "agent_identity", None) if user is not None else None
     if dispatcher is None or dispatcher.pk == agent.pk:
         return None
-    repo = _agent_repo(agent)
+    stored = agent.source == "stored"
+    repo = agent_definition_key(agent) if stored else _agent_repo(agent)
     if not repo:
         return None
     return {
         "repo": repo,
-        "actions": list(SHIP_ACTIONS),
+        "actions": list(STORED_SHIP_ACTIONS if stored else SHIP_ACTIONS),
         "dispatched_by": {"email": user.email, "agent": dispatcher.slug},
         "basis": f"dispatched by {user.email} (agent {dispatcher.slug}), {rel} of {agent.slug}",
         "not_granted": list(SHIP_NOT_GRANTED),
     }
+
+
+def ship_grant(turn, agent) -> dict | None:
+    """The ship grant `turn` carries for `agent`, as its envelope says it (`_ship_grant`)."""
+    return _ship_grant(turn, agent, relationship(turn, agent))
 
 
 def _authority(turn, agent) -> dict | None:

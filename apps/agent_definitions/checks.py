@@ -29,6 +29,7 @@ from django.dispatch import receiver
 
 from apps.agents import definition_store as store
 from apps.agents.models import Agent, AgentDefinitionRevision
+from apps.harness import caller_context
 from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness.claim_reach import turn_reach
@@ -73,7 +74,8 @@ def passed(rev: AgentDefinitionRevision, content: str) -> bool:
 
 
 def start(agent: Agent, rev: AgentDefinitionRevision, *, content: str, commit: str, by, act_as=None,
-          admin_agent: Agent | None = None, by_approval: bool = False) -> AgentDefinitionRevision:
+          admin_agent: Agent | None = None, by_approval: bool = False, own_turn: Turn | None = None,
+          ) -> AgentDefinitionRevision:
     """Test `commit` (the draft as it would go live) and publish it if it passes. The same
     content already being tested is not tested twice. The caller holds the agent's lock.
     Refused `no_checker` when no runner that takes this agent's work can run it."""
@@ -82,7 +84,8 @@ def start(agent: Agent, rev: AgentDefinitionRevision, *, content: str, commit: s
     rev = AgentDefinitionRevision.objects.select_for_update(of=("self",)).get(pk=rev.pk)
     before = rev.publish_check or {}
     asked = {"by": getattr(by, "pk", None), "act_as": str(act_as.pk) if act_as is not None else None,
-             "admin_agent": admin_agent.pk if admin_agent is not None else None, "by_approval": by_approval}
+             "admin_agent": admin_agent.pk if admin_agent is not None else None, "by_approval": by_approval,
+             "own_turn": str(own_turn.pk) if own_turn is not None else None}
     if (before.get("status") == RUNNING and before.get("content") == content
             and Turn.objects.filter(pk=before.get("turn")).exclude(status__in=Turn.TERMINAL).exists()):
         rev.publish_check = {**before, **asked}
@@ -162,6 +165,15 @@ def _settle(turn_pk) -> None:
         logger.exception("definition check %s could not be settled", turn_pk)
 
 
+def _still_may(agent: Agent, by, check: dict) -> bool:
+    """An admin of the agent still, or the agent itself on a turn whose ship grant still stands
+    (whoever dispatched it still administers the agent)."""
+    if not agent.is_own_login(by):
+        return agent.is_admin(by)
+    turn = Turn.objects.filter(pk=check["own_turn"], agent=agent).first() if check.get("own_turn") else None
+    return turn is not None and caller_context.ship_grant(turn, agent) is not None
+
+
 def _publish(rev: AgentDefinitionRevision, check: dict) -> None:
     """Publish as whoever asked, if they still may."""
     from . import services  # noqa: PLC0415 — services imports this module
@@ -170,7 +182,7 @@ def _publish(rev: AgentDefinitionRevision, check: dict) -> None:
     by = get_user_model().objects.filter(pk=check.get("by"), is_active=True).first()
     grant = ActAsGrant.objects.filter(pk=check["act_as"]).first() if check.get("act_as") else None
     admin_agent = Agent.objects.filter(pk=check["admin_agent"]).first() if check.get("admin_agent") else None
-    if by is None or not agent.is_admin(by) or (check.get("act_as") and grant is None) or (
+    if by is None or not _still_may(agent, by, check) or (check.get("act_as") and grant is None) or (
             check.get("admin_agent") and admin_agent is None):
         why = "Its tests passed, but whoever asked to publish it may no longer do so. Publish it again."
     else:

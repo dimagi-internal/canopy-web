@@ -110,8 +110,9 @@ class AgentDefinitionRevision(models.Model):
     act_as_grant = models.ForeignKey("harness.ActAsGrant", null=True, blank=True, on_delete=models.SET_NULL,
                                      related_name="+")
     #: The agent whose own login published this revision (or created it live, rolling back)
-    #: as ITSELF, because it administers this revision's agent and is not that agent
-    #: (`harness.acting_person.admin_agent`). `published_by` is then that agent's login.
+    #: as ITSELF: another agent that administers this revision's agent
+    #: (`harness.acting_person.admin_agent`), or that agent on a turn that carries its ship
+    #: grant (`own_publisher`). `published_by` is then that agent's login.
     #: Empty when a person published it, themselves or through an act-as-you permission.
     published_by_agent = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.SET_NULL,
                                            related_name="+")

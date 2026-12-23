@@ -8,12 +8,15 @@ Who may do what, and why (docs/architecture/stored-agents.md):
 * a draft is `agent_edit` on the agent, and its own login may write one: an edit by an
   agent (its login, or any turn's token) files an approval request instead of reaching
   anything live — unless that agent may publish it itself (below), when it asks for none;
-* publish and rollback are the agent's owner or admins acting as THEMSELVES, an agent
+* the agent's own login publishes and rolls back its definition on a turn that carries its
+  ship grant, and on no other (`acting_person.own_publisher`): the turns a repo agent merges
+  its own pull request on;
+* publish and rollback are otherwise the agent's owner or admins acting as THEMSELVES, an agent
   acting AS one of them under an act-as-you permission they approved with their passkey
   (live, `write`, naming no other turn), or ANOTHER agent's own login (its PAT or OAuth,
   or its turn's login) when that agent administers this one
-  (`acting_person.person_act_as_or_admin_agent`). Refused to the agent's own login, even
-  when it is its own admin through a workspace role; to caller, contact and runner tokens;
+  (`acting_person.person_act_as_or_admin_agent`). Refused to the agent's own login on any
+  other turn, even when it is its own admin through a workspace role; to caller, contact and runner tokens;
   to `X-Canopy-On-Behalf-Of` without a permission; and to an agent that is not an admin.
   The revision and the response name an admin agent (`published_by_agent`, `published_by`
   "<slug> (agent)") and an act-as agent (`acted_by`);
@@ -119,10 +122,20 @@ def _require_person(request: HttpRequest, agent: Agent, what: str):
     return grant
 
 
+def _agent_to_publish(request: HttpRequest, slug: str) -> Agent:
+    """The agent, for whoever may administer it, or for itself on a turn that carries its ship
+    grant (a repo agent needs no admin role on itself to merge either)."""
+    agent = agent_for_read(request, slug)
+    if acting_person.own_publisher(request, agent) is not None:
+        return agent
+    return agent_for_admin(request, slug)
+
+
 def _require_publisher(request: HttpRequest, agent: Agent, what: str):
     """`what` (publish, roll back) is a person's act, an act-as agent's for them, or ANOTHER
     agent's that administers `agent` (`acting_person.person_act_as_or_admin_agent`). Returns
-    `(grant, admin_agent)`: the act-as permission, or the admin agent acting as itself."""
+    `(grant, admin_agent)`: the act-as permission, or the agent acting as itself: an admin of
+    `agent`, or `agent` on a turn that carries its ship grant."""
     got = acting_person.person_act_as_or_admin_agent(request, agent)
     why, grant, acting = (got, None, None) if isinstance(got, str) else (None, got[1], got[2])
     if why is None and acting is None and agent.is_own_login(request.user):
@@ -134,14 +147,22 @@ def _require_publisher(request: HttpRequest, agent: Agent, what: str):
                            detail=(f"{what} changes what runs with {agent.slug}'s credentials, so only its owner "
                                    f"or an admin may do it: as themselves, through an agent they let act as them "
                                    f"with an act-as-you permission (read + write), or another agent that "
-                                   f"administers {agent.slug}, signed in as itself. Never {agent.slug}'s own "
-                                   f"login, a turn's caller token, or an agent that is not its admin ({why})."),
+                                   f"administers {agent.slug}, signed in as itself. {agent.slug} itself may only on "
+                                   f"a turn such an agent dispatched (its ship grant). Never "
+                                   f"a turn's caller token, or an agent that is not its admin ({why})."),
                            members={"error": "not_a_publisher", "reason": why})
     if acting is not None:
-        audit.note_acting(request, {"agent": acting.slug, "admin_of": agent.slug})
+        own = _own_turn(request, agent, acting)
+        audit.note_acting(request, {"agent": acting.slug, **(
+            {"ship_grant": str(own.pk)} if own is not None else {"admin_of": agent.slug})})
     else:
         _note_acting(request, grant)
     return grant, acting
+
+
+def _own_turn(request: HttpRequest, agent: Agent, acting: Agent | None) -> Turn | None:
+    """The ship-grant turn `agent` publishes itself on, when it is the one publishing."""
+    return acting_person.own_publisher(request, agent) if acting is not None and acting.pk == agent.pk else None
 
 
 def _acted_by(grant) -> DefinitionActedByOut | None:
@@ -230,7 +251,8 @@ def draft_author(request: HttpRequest, agent: Agent) -> dict:
     by_agent = acting_person.refusal(request) is not None or agent.is_own_login(request.user)
     return {"by": request.user, "by_agent": by_agent,
             "turn": _authoring_turn(request, agent) if by_agent else None,
-            "asks_approval": by_agent and isinstance(acting_person.admin_agent(request, agent), str)}
+            "asks_approval": (by_agent and isinstance(acting_person.admin_agent(request, agent), str)
+                              and acting_person.own_publisher(request, agent) is None)}
 
 
 def _summary(rev: AgentDefinitionRevision | None) -> DefinitionRevisionSummaryOut | None:
@@ -455,11 +477,12 @@ def detach_agent_definition(request: HttpRequest, slug: str, payload: Definition
 def get_agent_definition(request: HttpRequest, slug: str) -> DefinitionOut:
     """`source` says where the definition lives. For a stored agent, the live revision, the open
     drafts (`draft` is the newest) and the file policy every write is held to. `can_draft` / `can_publish` say
-    what the caller may do here: `can_publish` is a person who administers the agent, or
-    another agent that does, signed in as itself."""
+    what the caller may do here: `can_publish` is a person who administers the agent, another agent
+    that does, signed in as itself, or the agent itself on a turn that carries its ship grant."""
     agent = agent_for_read(request, slug)
-    publisher = (not isinstance(acting_person.person_act_as_or_admin_agent(request, agent), str)
-                 and not agent.is_own_login(request.user))
+    publisher = (acting_person.own_publisher(request, agent) is not None if agent.is_own_login(request.user)
+                 else not isinstance(acting_person.person_act_as_or_admin_agent(request, agent), str)
+                 and agent.is_admin(request.user))
     drafts = [_summary(r) for r in services.drafts(agent).select_related(*_REVISION_RELATED)]
     return DefinitionOut(
         source=agent.source, git_url=store.git_url(agent) if store.has_repository(agent) else None,
@@ -467,7 +490,7 @@ def get_agent_definition(request: HttpRequest, slug: str) -> DefinitionOut:
         live=_summary(agent.live_revision), draft=drafts[0] if drafts else None, drafts=drafts,
         policy=DefinitionPolicyOut(**policy.policy()),
         can_draft=agent.is_stored and not agent.definition_exported_to and access.may_edit_agent(request.user, agent),
-        can_publish=agent.is_stored and not agent.definition_exported_to and publisher and agent.is_admin(request.user))
+        can_publish=agent.is_stored and not agent.definition_exported_to and publisher)
 
 
 @router.get("/{slug}/definition/revisions", response=list[DefinitionRevisionSummaryOut],
@@ -568,7 +591,8 @@ def draft_agent_definition(request: HttpRequest, slug: str, payload: DefinitionD
 @router.post("/{slug}/definition/revisions/{number}/publish", response={200: DefinitionRevisionSummaryOut,
                                                                        **refusals(409, 422)},
              summary="Publish a stored agent's draft: it becomes what its runners run")
-@gate("agent-admin", setting=True)  # a person admin, an act-as agent, or another admin agent; never its own login
+# a person admin, an act-as agent, another admin agent, or its own login on a ship-grant turn
+@gate("agent-admin", "agent-login", setting=True)
 def publish_agent_definition(request: HttpRequest, slug: str, number: int,
                              payload: DefinitionPublishIn = None) -> DefinitionRevisionSummaryOut:
     """Draft `number` goes live and the old live revision is superseded; the files canopy writes
@@ -578,8 +602,9 @@ def publish_agent_definition(request: HttpRequest, slug: str, number: int,
     draft, or `conflict` (with `problems`) when the live revision changed the same files. Its owner
     or an admin publishes it, as themselves or through an agent they let act as them (an
     act-as-you permission, read + write, named in `acted_by`); so may ANOTHER agent that
-    administers this one, signed in as itself (named in `published_by_agent`). 403 for the
-    agent's own login, a caller token, or an agent that is not its admin. An approval the
+    administers this one, signed in as itself (named in `published_by_agent`), and the agent itself
+    on a turn such an agent dispatched (its envelope's `ship_grant`). 403 for the
+    agent's own login on any other turn, a caller token, or an agent that is not its admin. An approval the
     draft waited on is closed as superseded.
 
     A definition with tests (`tests/test_*.py`, or a `check` job in `.canopy/jobs.yaml`) is tested
@@ -587,13 +612,18 @@ def publish_agent_definition(request: HttpRequest, slug: str, number: int,
     `running`, it goes live by itself when they pass, and stays a draft with `check.note` when they
     fail. When no runner can test it, 409 `no_checker` unless `tested` names the draft's
     `root_sha256`: the publisher ran them. `skip_checks` publishes without them."""
-    agent = agent_for_admin(request, slug)
+    agent = _agent_to_publish(request, slug)
     _stored_or_409(agent)
     grant, acting = _require_publisher(request, agent, "Publishing a definition")
+    skip = payload is not None and payload.skip_checks
+    if skip and acting is not None and acting.pk == agent.pk:
+        raise ProblemError(403, f"{agent.slug} may not publish itself without its tests", type_=TYPE_FORBIDDEN,
+                           detail="Going without them is for a person or another agent that administers it.",
+                           members={"error": "not_a_publisher", "reason": "skip_checks"})
     before = agent.live_revision.number if agent.live_revision_id else None
     try:
         rev = services.publish(agent, number, by=request.user, act_as=grant, admin_agent=acting,
-                               skip_checks=payload is not None and payload.skip_checks,
+                               skip_checks=skip, own_turn=_own_turn(request, agent, acting),
                                tested=payload.tested if payload is not None else "")
     except services.Refused as exc:
         raise _problem(exc) from None
@@ -625,12 +655,13 @@ def discard_agent_definition(request: HttpRequest, slug: str, number: int) -> De
 
 @router.post("/{slug}/definition/rollback", response={201: DefinitionRevisionSummaryOut, **refusals(409, 422)},
              summary="Roll a stored agent back to an earlier revision")
-@gate("agent-admin", setting=True)  # a person admin, an act-as agent, or another admin agent; never its own login
+# a person admin, an act-as agent, another admin agent, or its own login on a ship-grant turn
+@gate("agent-admin", "agent-login", setting=True)
 def rollback_agent_definition(request: HttpRequest, slug: str, payload: DefinitionRollbackIn) -> Status:
     """A NEW revision with revision `revision`'s files is created and published; history is
     never rewritten. Open drafts stay. 409 for a revision that was never published.
     Who may: the same as `publish`."""
-    agent = agent_for_admin(request, slug)
+    agent = _agent_to_publish(request, slug)
     _stored_or_409(agent)
     grant, acting = _require_publisher(request, agent, "Rolling back a definition")
     before = agent.live_revision.number if agent.live_revision_id else None
