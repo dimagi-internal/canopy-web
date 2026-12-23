@@ -33,10 +33,21 @@ function row(over: Record<string, unknown> = {}) {
   return {
     id: 1, kind: 'cron', name: 'Nightly sync', prompt: '', job: '', job_repo: '', cron: '0 9 * * *',
     timezone: 'UTC', enabled: true, next_runs: [], last_status: '', run_once_at: null, last_slot: null,
-    created_by_email: 'jj@dimagi.com', stopped: null, cli: '', sender_address: '', subject_pattern: '',
+    created_by_email: 'jj@dimagi.com', created_via_agent: null, stopped: null, cli: '', sender_address: '', subject_pattern: '',
     turn_mode: '', ...over,
   }
 }
+
+describe('TriggersSection who set it up', () => {
+  it('names the person, and the agent that set it up for them', async () => {
+    listTriggers.mockResolvedValueOnce([
+      row({ id: 1, name: 'Mine' }), row({ id: 2, name: 'Asked for', created_via_agent: 'ada' }),
+    ])
+    render(<TriggersSection />)
+    expect(await screen.findByText('set up by jj@dimagi.com')).toBeTruthy()
+    expect(screen.getByText('set up by ada for jj@dimagi.com')).toBeTruthy()
+  })
+})
 
 describe('TriggersSection plain jobs', () => {
   it('lists a job as "Job: {name} from {repo}"', async () => {

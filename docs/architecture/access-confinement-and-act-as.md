@@ -46,6 +46,7 @@ Decisions judged as that person (`turn_asker.of` / `note`):
 |---|---|---|
 | Pin a turn, or place a chat, on a runner | `access.may_pin_runner` | the target agent admin, or the runner's administrator |
 | Ask for `turn_mode: auto` | `turn_gates.check_requested_turn_mode`; the claim re-checks `requested_turn_mode_by` | the target agent admin |
+| Set up a trigger as theirs (`created_by`) | `schedule_services._creator` | whatever `triggers.may_set_up` asks of them; short of it the trigger is the agent's own |
 
 Reads are unchanged: a turn already reads as its asker where that matters (scoped tokens, above). Each decision is recorded as an `agent.on_behalf.decided` event. Every turn the agent starts from there carries `origin_ref.on_behalf_of`, stamped by `services.enqueue_turn` alone (a client's own is dropped); the turn's initiator stays the agent. The receiving agent's envelope says so in `who.on_behalf_of` (`initiator.py::_on_behalf_of`); `null` means the agent acted on its own.
 
