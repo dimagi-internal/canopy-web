@@ -145,9 +145,17 @@ def session_active(session_id) -> bool:
     return Session.objects.filter(pk=session_id, status=Session.ACTIVE).exists()
 
 
+#: How canopy itself queues news in a conversation of a session it started: that session asked, answered,
+#: went idle, failed or reported back (`canopy_sessions.child_signals`, `child_failed`, `lineage_api`).
+#: Nobody spoke, so `session_person` looks past them.
+CHILD_NEWS_VIAS = ("child_asked", "child_answered", "child_idle", "child_failed", "report_back", "report_back_relay")
+
+
 def session_person(session_id):
-    """The person a session's newest turn works for, or None (`_principal`)."""
-    current = newest_turn(session_id)
+    """The person a session's newest turn works for, or None (`_principal`), looking past canopy's own
+    news of the sessions it started (`CHILD_NEWS_VIAS`). Everything else counts: a colleague, an agent, a
+    schedule."""
+    current = newest_turn(session_id, besides=Q(initiator_kind=who.SYSTEM, initiator_via__in=CHILD_NEWS_VIAS))
     if current is None or current.capability:
         return None
     try:
@@ -303,11 +311,11 @@ def _current_turn(grant: TurnAgentToken) -> Turn | None:
     return newest_turn(grant.session_id)
 
 
-def newest_turn(session_id) -> Turn | None:
+def newest_turn(session_id, *, besides: Q | None = None) -> Turn | None:
     """The newest turn that drove session `session_id`: one filed on it (its `chat_session`, or the chat its
     `origin_ref` names), or one its runner drove it with. A mail turn is filed on its mail-thread conversation while
     the session its runner opened for it is another row, tied to the turn only by the runner and session key its
-    binding holds (`turn_agent_tokens.live_session` finds it the same way)."""
+    binding holds (`turn_agent_tokens.live_session` finds it the same way). `besides`: turns to look past."""
     from apps.canopy_sessions.models import RunnerBinding  # noqa: PLC0415 — only a session check pays
 
     ours = Q(chat_session_id=session_id) | Q(origin_ref__chat_session_id=str(session_id))
@@ -318,6 +326,8 @@ def newest_turn(session_id) -> Turn | None:
         if agent_id is not None:
             ours |= (Q(claimed_by_id=runner_id, session_key=key)
                      & (Q(agent_id=agent_id) | Q(chat_session__agent_id=agent_id)))
+    if besides is not None:
+        ours &= ~besides
     return (Turn.objects.select_related("agent", "chat_session__agent", "initiator_user")
             .filter(ours).order_by("-created_at").first())
 

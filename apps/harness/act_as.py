@@ -465,7 +465,8 @@ def held(grant: ActAsGrant) -> bool:
     """What keeps a request or a permission alive besides its clock: the turn it was asked
     from still runs — or, when it was asked in a conversation (a chat session, or a
     laptop's session-scoped login), that conversation is still active and its newest turn
-    is still this person's. A chat reply carrying the approve link reaches the person only
+    is still this person's, canopy's own news of a session it started aside
+    (`turn_asker.CHILD_NEWS_VIAS`). A chat reply carrying the approve link reaches the person only
     when the asking turn ends, and every message after is a new turn, so the conversation —
     not the one turn — is what the request belongs to."""
     if grant.turn.status in EXECUTING:
