@@ -61,7 +61,7 @@ client = ProductClient("my-product", canopy_url="https://canopy.dimagi.com",
 # with a product key instead:         ProductClient("my-product", canopy_url=..., key="cprk_...")
 
 monday = date.today() - timedelta(days=date.today().weekday() + 7)   # the last whole week's Monday
-client.propose_areas(open("product-areas.yaml").read())
+client.send_areas(open("product-areas.yaml").read())
 client.report_week(
     monday,
     {"reports": {"requests": 120, "actions": 14, "people": 9, "errors": 1,          # the area's totals

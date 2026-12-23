@@ -45,7 +45,8 @@ def _refused(status: int, code: str, message: str) -> ProblemError:
 
 
 def _budget(key: str) -> None:
-    """Per client before anything is parsed, per site before its signature is checked: a product reports weekly."""
+    """Count one request against `key`. A signed one counts against its address before anything is parsed, and against
+    its site only once the signature holds: anyone can write a site's name, and must not use up what it may send."""
     limit = int(getattr(settings, "PRODUCT_API_LIMIT", 120))
     if over(f"products:api:{key}", limit, 60):
         raise _refused(429, "rate_limited", f"at most {limit} requests a minute")
@@ -62,7 +63,6 @@ def _by_site(request: HttpRequest, token: str) -> Caller:
     _budget(f"ip:{client_ip(request) or 'unknown'}")
     try:
         app = site_agents.site_for_request(token)
-        _budget(f"site:{app.pk}")
         keys = assertions.keys_for_app(app, token)
     except site_agents.SiteAgentsRefused as e:
         raise _refused(e.status, e.code, e.message) from e
@@ -81,6 +81,7 @@ def _by_site(request: HttpRequest, token: str) -> Caller:
                                      algorithms=assertions.allowed_algorithms())
     except wire.ProductError as e:
         raise _refused(401, e.code, e.message) from e
+    _budget(f"site:{app.pk}")
     product = Product.objects.filter(slug=claims["product"], site=app, workspace_id=app.workspace_id).first()
     if claims["iss"] != app.name or product is None:
         raise _refused(403, "not_linked", f"{app.name} is not linked to a product {claims['product']!r}: an owner or "
@@ -94,6 +95,7 @@ class ProductAuth:
     def __call__(self, request: HttpRequest) -> Caller:
         key: ProductKey | None = getattr(request, "product_key", None)   # verified by the bearer middleware
         if key is not None:
+            _budget(f"key:{key.pk}")
             ProductKey.objects.filter(pk=key.pk).update(last_used_at=timezone.now())
             return Caller(key.product, KEY)
         scheme, _, token = request.META.get("HTTP_AUTHORIZATION", "").partition(" ")

@@ -419,6 +419,7 @@ from apps.connections.api import me_router as connections_me_router  # noqa: E40
 from apps.connections.api import router as connections_router  # noqa: E402
 from apps.connections.api import workspaces_router as connection_apps_router  # noqa: E402
 from apps.connections.api_runner import router as connections_runner_router  # noqa: E402
+from apps.products.runner_errors import router as runner_errors_router  # noqa: E402
 from apps.connections.api_salesforce import router as salesforce_router  # noqa: E402
 from apps.connections.api_turns import router as connections_turns_router  # noqa: E402
 from apps.contacts.api import router as contacts_router
@@ -679,6 +680,7 @@ api.add_router("", vault_grants_router)  # /vault-grants: every vault I manage w
 api.add_router("/harness", vault_keeper_router)  # the keeper's calls, under the runner's own path
 api.add_router("/harness", capability_keeper_router)  # … and its slot-secret calls
 api.add_router("/harness", connections_turns_router)  # a turn's agent connections and their material
+api.add_router("/harness", runner_errors_router)  # a runner's errors, for canopy as a product (apps/products)
 api.add_router("/harness", connections_runner_router)  # a box's refresh lease and write-back (apps/connections)
 api.add_router("/harness", harness_router)
 api.add_router("/me/canopy-projects", project_opt_in_router)

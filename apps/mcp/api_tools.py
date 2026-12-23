@@ -340,6 +340,26 @@ def tool_operation(method: str, path: str) -> str | None:
     return next((op for m, pattern, op in _tool_operations() if m == method and pattern.match(flat)), None)
 
 
+@functools.cache
+def _tool_methods() -> dict[str, str]:
+    return {name: method for method, _, name in _tool_operations()}
+
+
+#: Tools that only read, though their method is POST (they take a body) or they are not REST routes.
+_READS = frozenset({"kb_objects_have", "kb_objects_links", "check_scaffold_repo", "preview_cron",
+                    "preview_my_memory_search", "app_query", "app_tasks_query", "current_page", "site_read",
+                    "site_tools", "who_is_asking"})
+
+
+def changes_something(tool: str) -> bool:
+    """Whether a call to `tool` can change something, by the method it is served with. A name served no more is judged
+    by its first word."""
+    if tool in _READS:
+        return False
+    method = _tool_methods().get(tool)
+    return method != "GET" if method else not tool.startswith(("get_", "list_", "read_", "search_"))
+
+
 def is_tool_route(method: str, path: str) -> bool:
     """Whether `method path` is a REST operation this server serves as a tool.
 

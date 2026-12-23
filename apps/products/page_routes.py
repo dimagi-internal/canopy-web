@@ -2,7 +2,7 @@
 
 A copy of the `path` of every page in `frontend/src/guide/surfaces.ts` (the one registry of pages), so the server can
 refuse anything that is not a page's pattern: a concrete URL, an id or a query never reaches the fact log.
-`apps/products/tests/test_page_views.py` fails when the two differ; regenerate this list from the registry.
+`apps/products/tests/test_canopy.py` fails when the two differ; regenerate this list from the registry.
 """
 from __future__ import annotations
 

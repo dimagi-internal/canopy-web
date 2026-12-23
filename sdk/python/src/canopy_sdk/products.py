@@ -13,8 +13,8 @@ inside canopy's organisation or not::
     # Any other product uses a product key, made in canopy on the product's card:
     client = ProductClient("my-product", canopy_url="https://canopy.dimagi.com", key="cprk_...")
 
-    client.propose_areas({"product": "my-product", "name": "My product",
-                          "areas": [{"key": "reports", "name": "Reports"}]})
+    client.send_areas({"product": "my-product", "name": "My product",
+                       "areas": [{"key": "reports", "name": "Reports"}]})
     client.report_week(monday, {"reports": {                    # the week's Monday
         "requests": 120, "people": 9, "errors": 1,              # the area's totals
         "by_actor": {"person": {"requests": 80}, "agent": {"requests": 40}}}},
@@ -222,11 +222,14 @@ class ProductClient:
             body["complete"] = complete
         return self._call("POST", AREA_USAGE, body)
 
-    def propose_areas(self, manifest: Mapping | str) -> dict:
+    def send_areas(self, manifest: Mapping | str) -> dict:
         """The product's areas (``{product, name, areas: [{key, name, description, …}]}`` or its
         YAML text). Applied at once; what a person changed in canopy stays as they put it
         (``kept`` in the answer)."""
         return self._call("POST", MANIFEST, {"manifest": manifest})
+
+    #: The earlier name of ``send_areas``, kept for products that call it.
+    propose_areas = send_areas
 
     def areas(self) -> dict:
         return self._call("GET", AREAS)

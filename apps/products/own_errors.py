@@ -1,7 +1,7 @@
-"""canopy reports its own errors as the product `canopy`, the way any product does (`canopy_sdk.errors`).
+"""canopy reports its own errors as its own product (`Product.own`), the way any product does (`canopy_sdk.errors`).
 
 Everything is the SDK's but the last step: canopy does not call itself over HTTP, it hands the report to
-`problems.ingest`, which checks it as it checks anyone's. On where `CANOPY_REPORT_ERRORS` says so (production)."""
+`problem_work.ingest`, which checks it as it checks anyone's. On where `CANOPY_REPORT_ERRORS` says so (production)."""
 from __future__ import annotations
 
 from canopy_sdk.django import errors
@@ -16,20 +16,18 @@ class InProcess:
     """The one call of `ProductClient` a reporter makes. Runs on the reporter's own thread, so it minds its connection."""
 
     def report_errors(self, report) -> dict:
-        from . import problems  # noqa: PLC0415 — installed while apps are still loading
-        from .canopy_usage import CANOPY  # noqa: PLC0415 — as above
+        from . import problem_work, problems  # noqa: PLC0415 — installed while apps are still loading
         from .models import Product  # noqa: PLC0415 — as above
 
         close_old_connections()
         try:
-            product = Product.objects.filter(slug=CANOPY).first()
+            product = Product.own()
             if product is None:
                 raise ProductError("no_product", "canopy is not one of its own products here", status=404)
             try:
-                got = problems.ingest(product, {**report, "product": product.slug})
+                return problem_work.ingest(product, {**report, "product": product.slug}).out(product.slug)
             except problems.ReportRefused as e:
                 raise ProductError("refused", str(e), status=422) from e
-            return {"product": product.slug, "stored": got.stored, "test": got.test, "again": got.again}
         finally:
             close_old_connections()
 

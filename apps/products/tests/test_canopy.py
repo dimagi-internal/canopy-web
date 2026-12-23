@@ -16,6 +16,7 @@ from django.test import Client
 from apps.canopy_sessions.models import Session
 from apps.events import activity
 from apps.events.models import Activity
+from apps.mcp import api_tools
 from apps.products import canopy_usage, page_routes, scheduler, services
 from apps.products import manifest as mf
 from apps.products.models import AreaReport, AreaWeek, Product, ProductArea
@@ -58,7 +59,7 @@ def canopy(db):
     WorkspaceMembership.objects.create(workspace=ws, user=owner, role=WorkspaceMembership.OWNER)
     for p in people:
         WorkspaceMembership.objects.create(workspace=ws, user=p, role=WorkspaceMembership.EDITOR)
-    product = Product.objects.create(slug="canopy", name="Canopy", workspace=ws)
+    product = Product.objects.create(slug="canopy", name="Canopy", workspace=ws, built_in=True)
     return {"owner": owner, "people": people, "ws": ws, "product": product}
 
 
@@ -127,3 +128,37 @@ def test_page_views_keep_the_pattern_only_and_only_the_browsers(canopy):
                                                                      "url": "/home?x=1"}]}),
                  content_type="application/json")
     assert bad.status_code == 422
+
+
+def test_a_call_changes_something_by_how_its_tool_is_served_not_by_its_name():
+    reads = {"brain_read", "knowledge_about", "list_tasks", "agent_readiness", "engagement_summary", "who_is_asking",
+             "kb_objects_have", "get_something_served_no_more"}
+    changes = {"brain_emit", "create_task", "patch_task", "delete_agent", "renamed_and_gone"}
+    assert {t for t in reads | changes if api_tools.changes_something(t)} == changes
+
+
+def test_every_tool_listed_as_only_reading_is_one_that_the_method_gets_wrong():
+    served = api_tools._tool_methods()
+    assert [t for t in api_tools._READS if served.get(t) == "GET"] == []
+
+
+@pytest.mark.django_db
+def test_weeks_are_counted_again_when_what_is_counted_changes(canopy, monkeypatch):
+    now = dt.datetime(2026, 12, 17, tzinfo=dt.UTC)
+    services.create(canopy["product"], services.SystemActor(user=canopy["owner"]), key="brain", name="Brain",
+                    matchers={"mcp_tools": ["brain_*"]})
+    counted = []
+    monkeypatch.setattr(canopy_usage, "count_week", lambda areas, start, end, real=canopy_usage.count_week: (
+        counted.append(start), real(areas, start, end))[1])
+
+    def refresh():
+        counted.clear()
+        canopy_usage.refresh(now=now)
+        return len(counted)
+
+    assert (refresh(), refresh()) == (canopy_usage.FIRST_WEEKS, 2)
+    monkeypatch.setattr(canopy_usage, "DEFINITIONS",
+                        {**canopy_usage.DEFINITIONS, "views": {"version": 9, "means": "Counted another way."}})
+    assert (refresh(), refresh()) == (canopy_usage.FIRST_WEEKS, 2)
+    newest = {r.week_start: r.version("views") for r in AreaReport.objects.order_by("pk")}
+    assert set(newest.values()) == {9} and len(newest) == canopy_usage.FIRST_WEEKS

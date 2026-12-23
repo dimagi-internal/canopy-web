@@ -47,7 +47,9 @@ def _side(s: usage.AreaSeries | None, actor: str, n: int) -> list[int | None]:
     often a request too), so they are not added; and one alone may leave a side out (canopy's requests are all agents',
     its page views all people's)."""
     held = [vals for metric, vals in s.by_actor.get(actor, {}).items() if metric in WORK] if s is not None else []
-    return [max((x for x in week if x is not None), default=None) for week in zip(*held, strict=True)] or [None] * n
+    if not held:
+        return [None] * n
+    return [max((x for x in week if x is not None), default=None) for week in zip(*held, strict=True)]
 
 
 def _comparable(states: list[str], how: list[int], i: int) -> bool:
@@ -111,6 +113,7 @@ def view(request, slugs: list[str], shown: list[Week]) -> list[dict]:
         return []
     numbers, how = judged(products, shown)
     actor, _why = actor_mod.resolve(request)
+    managed = actor.managed({p.workspace_id for p in products}) if actor is not None else set()
     out = []
     for p in products:
         areas = list(p.areas.all())
@@ -124,7 +127,7 @@ def view(request, slugs: list[str], shown: list[Week]) -> list[dict]:
         unmapped = numbers.get((p.slug, pv.UNMAPPED))
         out.append({"slug": p.slug, "name": p.name, "workspace": p.workspace_id, "repos": list(p.repos or []),
                     "description": p.description,
-                    "may_manage": actor is not None and actor.may_manage(p.workspace_id),
+                    "may_manage": p.workspace_id in managed,
                     "areas": rows,
                     "unmapped": unmapped["work"] if unmapped else None,
                     "reports": how[p.slug]["reports"], "metrics": how[p.slug]["metrics"]})

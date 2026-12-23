@@ -6,7 +6,11 @@ class ProductsConfig(AppConfig):
     name = "apps.products"
 
     def ready(self) -> None:
-        from . import own_errors, scheduler  # noqa: PLC0415 — its models load only once the registry is ready
+        from apps.harness import investigation_subjects  # noqa: PLC0415 — models load only once the registry is ready
+        from apps.harness.models import FailureInvestigation  # noqa: PLC0415 — as above
 
+        from . import own_errors, problem_work, scheduler  # noqa: PLC0415 — as above
+
+        investigation_subjects.register(FailureInvestigation.PRODUCT_PREFIX, problem_work)
         scheduler.register()
         own_errors.install()

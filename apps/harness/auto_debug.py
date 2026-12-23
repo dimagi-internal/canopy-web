@@ -95,6 +95,7 @@ from apps.attention import alerts
 from apps.attention.models import Alert
 from apps.workspaces import services as wsvc
 
+from . import investigation_subjects
 from . import runners as harness_runners
 from . import turn_access
 from .models import FailureInvestigation, Runner, RunnerDrill, Turn
@@ -402,7 +403,7 @@ def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> bool:
                f"that runner runs it.")
     else:
         ask = _came_back_ask(inv, agent_slug, name)
-    _with_person(inv, debugger.owner if debugger is not None else None, ask)
+    with_person(inv, debugger.owner if debugger is not None else None, ask)
     return False
 
 
@@ -438,7 +439,8 @@ def _came_back_ask(inv, agent_slug: str, runner_name: str) -> str:
             f"Last time{earlier}: {resolution or 'no note'}")
 
 
-def _with_person(inv, person, ask: str) -> None:
+def with_person(inv, person, ask: str) -> None:
+    """`inv` waits for `person`, who is asked `ask`. The caller saves it and syncs its alert."""
     inv.status = FailureInvestigation.ESCALATED
     inv.handler = person
     ask = _SPACE.sub(" ", ask or "").strip()
@@ -592,7 +594,7 @@ def _record_hold(inv, debugger, blocked: str) -> None:
 # ---- the prompt ------------------------------------------------------------------
 
 
-def _base_url() -> str:
+def base_url() -> str:
     return (getattr(settings, "CANOPY_PUBLIC_BASE_URL", "") or "").rstrip("/")
 
 
@@ -600,7 +602,7 @@ def turn_page_url(turn: Turn) -> str:
     """Where a person (or the debugger) can see this turn on canopy-web. There is
     no single-turn page: an agent turn lives on the agent's Turns tab, a chat
     turn in its chat, anything else in the fleet's /activity log."""
-    base = _base_url()
+    base = base_url()
     ws = turn.tenant_slug
     if turn.chat_session_id and ws:
         return f"{base}/w/{ws}/sessions/{turn.chat_session_id}"
@@ -611,7 +613,7 @@ def turn_page_url(turn: Turn) -> str:
     return f"{base}/activity"
 
 
-def _iso(value) -> str:
+def iso(value) -> str:
     return value.isoformat(timespec="seconds") if value else "-"
 
 
@@ -660,7 +662,7 @@ def _delivery_evidence(turn: Turn) -> list[str]:
         held = [k for k in _CONTENT_KEYS if payload.get(k)]
         if held:
             fields += f" (also recorded, withheld here: {', '.join(held)})"
-        rows.append(f"- {_iso(ev.ts)} {fields}")
+        rows.append(f"- {iso(ev.ts)} {fields}")
     return rows[-EVIDENCE_MAX_EVENTS:]
 
 
@@ -683,7 +685,7 @@ def _lifecycle_evidence(turn: Turn) -> list[str]:
         payload = ev.payload or {}
         fields = " ".join(f"{k}={str(payload[k])[:120]}" for k in _LIFECYCLE_KEYS if k in payload)
         if fields:
-            rows.append(f"- {_iso(ev.ts)} {fields}")
+            rows.append(f"- {iso(ev.ts)} {fields}")
     return rows[-EVIDENCE_MAX_EVENTS:]
 
 
@@ -710,8 +712,8 @@ def _session_timeline(turn: Turn) -> list[str]:
     for t in reversed(earlier):
         note = (t.result_note or "").strip()
         shown = note if _RUNNER_NOTE.match(note) else ("(note withheld)" if note else "-")
-        rows.append(f"- {t.pk} origin={t.origin} status={t.status} created={_iso(t.created_at)} "
-                    f"started={_iso(t.started_at)} finished={_iso(t.finished_at)} note: {shown}")
+        rows.append(f"- {t.pk} origin={t.origin} status={t.status} created={iso(t.created_at)} "
+                    f"started={iso(t.started_at)} finished={iso(t.finished_at)} note: {shown}")
     return rows
 
 
@@ -746,7 +748,7 @@ def runner_snapshot(runner, now=None) -> dict:
     expected = runner.expected_code_sha()
     logins = [
         {"key": lg.key, "kind": lg.kind, "signed_in": lg.signed_in,
-         "reported_at": _iso(lg.reported_at)}
+         "reported_at": iso(lg.reported_at)}
         for lg in harness_runners._entries(runner)
     ]
     checks = [
@@ -755,7 +757,7 @@ def runner_snapshot(runner, now=None) -> dict:
         if isinstance(c, dict) and c.get("status") in ("warn", "fail")
     ]
     return {
-        "at": _iso(now),
+        "at": iso(now),
         "name": runner.name,
         "kind": runner.kind,
         "engine": runner.engine,
@@ -764,8 +766,8 @@ def runner_snapshot(runner, now=None) -> dict:
         "ready_note": (runner.ready_note or "")[:200],
         "signed_out": runner.signed_out,
         "paused": runner.paused,
-        "paused_until": _iso(runner.unpause_at),
-        "last_heartbeat_at": _iso(runner.last_heartbeat_at),
+        "paused_until": iso(runner.unpause_at),
+        "last_heartbeat_at": iso(runner.last_heartbeat_at),
         "code_sha": runner.code_sha,
         "expected_code_sha": expected,
         "code_current": (None if not (runner.code_sha and expected)
@@ -912,7 +914,7 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
 
     It names the failed turn but does NOT link its API record: get_turn /
     read_turn_events 404 on a chat turn by design (the chat ACL). Everything that decides the cause is below instead."""
-    base = _base_url()
+    base = base_url()
     troubled = turn.status == Turn.DONE     # `on_turn_troubled`: what was wrong is the investigation's note, not its own
     note = inv.sample_note if troubled else _note_for(turn)
     if len(note) > NOTE_MAX_CHARS:
@@ -940,8 +942,8 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
         f"- Origin: {turn.origin}",
         f"- Status: {turn.status}",
         f"- Session key (emdash task / Claude session): {turn.session_key or '-'}",
-        f"- Occurrences: {inv.occurrences} (first seen {_iso(inv.first_seen)}, "
-        f"last seen {_iso(inv.last_seen)})",
+        f"- Occurrences: {inv.occurrences} (first seen {iso(inv.first_seen)}, "
+        f"last seen {iso(inv.last_seen)})",
         f"- Agents seen: {', '.join(inv.agents or []) or '-'}; "
         f"runners seen: {', '.join(inv.runners or []) or '-'}",
         f"- Recent failed turns: {', '.join(inv.turn_ids or [])}",
@@ -959,7 +961,7 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
     ]
     if inv.recurred_after_resolve:
         fix = " ".join(x for x in (inv.fix_commit[:10], inv.fix_pr) if x)
-        lines += ["", f"You resolved this on {_iso(inv.resolved_at)}"
+        lines += ["", f"You resolved this on {iso(inv.resolved_at)}"
                       + (f" with {fix}" if fix else "") + ", and it happened again. Either that did not hold, "
                       "or this is a different cause that ends in the same words: check which first. What you "
                       "wrote then:",
@@ -992,7 +994,7 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
             why = "debug turn failed" if r.status == FailureInvestigation.DEBUGGER_FAILED else "held"
             sample = _SPACE.sub(" ", r.sample_note or "")[:300]
             lines.append(f"- investigation {r.pk} [{why}] {r.occurrences}x, last seen "
-                         f"{_iso(r.last_seen)}: {sample}")
+                         f"{iso(r.last_seen)}: {sample}")
     lines += [
         "",
         "Finish each investigation with exactly one of:",
@@ -1087,10 +1089,9 @@ def resolve(inv: FailureInvestigation, *, note: str, by=None, fix_commit: str = 
         deploy = "no runner fix named"
     sync_alert(inv, by=by, payload=_resolution_payload(inv, deploy=deploy, merged=merged),
                close=close_alert)
-    if inv.is_product:
-        from apps.products import problem_work  # noqa: PLC0415 — it starts its turns through this module
-
-        problem_work.resolved(inv, by=by)
+    subject = investigation_subjects.of(inv)
+    if subject is not None:
+        subject.resolved(inv, by=by)
     return inv
 
 
@@ -1116,7 +1117,7 @@ def hand_off(inv: FailureInvestigation, *, ask: str, to=None, by=None) -> Failur
     person = to or default_person(inv)
     if person is None:
         raise ValueError("there is no one to hand it to: name `to`")
-    _with_person(inv, person, ask)
+    with_person(inv, person, ask)
     inv.save()
     sync_alert(inv, by=by)
     return inv

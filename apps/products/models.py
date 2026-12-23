@@ -7,9 +7,9 @@ recognise, each with its weekly numbers. `docs/architecture/products.md`.
                came from (a manifest, usage, a person), whether it is a feature or a foundation others stand on
                (`kind`), and its status: confirmed (live), or retired when it is gone.
   AreaChange   the append-only log of every change to an area: who or what made it, before and after.
-  ProductKey   a product's own credential (`cprk_`), for one that is not a host site (`Product.site`): it speaks for the PRODUCT, not a person, and reaches only
-               `/api/product/v1/` (that product's in/out API: report usage, send its manifest, read its areas and
-               numbers back). Minted and revoked by the product workspace's owners and admins; only its hash is kept.
+  ProductKey   a product's own credential (`cprk_`), for one that is not a host site (`Product.site`): it speaks for
+               the PRODUCT, not a person, and reaches only `/api/product/v1/` (that product's in/out API: report usage
+               and errors, send its manifest, read its areas and numbers back). Minted and revoked by the product workspace's owners and admins; only its hash is kept.
   AreaWeek     one number of one area for one week: a metric from a closed list, a non-negative int, and where it came
                from (canopy counting itself, or the product reporting). Counts only: nothing here can hold an id, an
                email or a sentence (`vocabulary`). `actor` splits a total between people and agents, where known.
@@ -35,7 +35,11 @@ from . import vocabulary as v
 
 class Product(models.Model):
     slug = models.CharField(max_length=64, unique=True)
+    #: What its owners call it. A manifest never renames it.
     name = models.CharField(max_length=100)
+    #: canopy-web itself (`Product.own`): it counts its own use and hands its own errors in, so there is nothing to
+    #: connect. At most one; every other product connects through the product API.
+    built_in = models.BooleanField(default=False, db_default=False, editable=False)
     #: The workspace that owns it: its owners and admins (and an ancestor's) shape its areas; its members see them.
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="products")
     #: The repositories it is built in (short names: `canopy-web`).
@@ -48,7 +52,8 @@ class Product(models.Model):
     #: key, or it does not report.
     site = models.ForeignKey("tokens.AppCredential", null=True, blank=True, on_delete=models.SET_NULL,
                              related_name="products")
-    #: When it last sent canopy something through the product API, and how it proved itself (`site`, `key`).
+    #: When it last sent canopy anything through the product API (numbers, areas, errors), and how it proved itself
+    #: (`site`, `key`).
     last_report_at = models.DateTimeField(null=True, blank=True)
     last_report_via = models.CharField(max_length=8, blank=True, default="")
     #: The agent that looks at its problems (`problem_work.responder`); null = the fleet's debugger agent, where that is
@@ -59,6 +64,8 @@ class Product(models.Model):
 
     class Meta:
         ordering = ["slug"]
+        constraints = [models.UniqueConstraint(fields=["built_in"], condition=models.Q(built_in=True),
+                                               name="product_one_built_in")]
 
     def __str__(self) -> str:
         return self.slug
@@ -67,6 +74,11 @@ class Product(models.Model):
         if not v.is_key(self.slug):
             raise ValidationError(f"product slug {self.slug!r} is not kebab-case")
         super().save(*args, **kwargs)
+
+    @classmethod
+    def own(cls) -> Product | None:
+        """canopy-web itself; None where this canopy does not track itself (a fresh or test database)."""
+        return cls.objects.filter(built_in=True).first()
 
 
 class ProductArea(models.Model):
@@ -93,11 +105,11 @@ class ProductArea(models.Model):
     #: Where the area differs from this, a person changed it, and their word stands (`services.import_manifest`).
     manifest = models.JSONField(null=True, blank=True)
     #: Who added it, and who last changed it and when; null when canopy did (its own manifest) or the product.
-    proposed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
-                                    related_name="+")
-    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
-                                   related_name="+")
-    decided_at = models.DateTimeField(null=True, blank=True)
+    added_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name="+", db_column="proposed_by_id")
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+", db_column="decided_by_id")
+    changed_at = models.DateTimeField(null=True, blank=True, db_column="decided_at")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -251,6 +263,9 @@ class ErrorFeed(models.Model):
     last_test_at = models.DateTimeField(null=True, blank=True)
     #: The release the latest report came from, as the product names it.
     release = models.CharField(max_length=64, blank=True, default="")
+    #: {release: when it was first heard from}, the newest `problems.RECENT_RELEASES`: what tells a release that may
+    #: hold a fix from one that was already running when the fix was made.
+    releases = models.JSONField(default=dict, blank=True, db_default={})
     #: The ids of the latest reports, so one sent again is counted once.
     recent_reports = models.JSONField(default=list, blank=True)
     #: The days (UTC) it stopped reporting for part of, back to `problems.DAYS_KEPT`: a count of errors on one of them
@@ -274,8 +289,9 @@ class ProductProblem(models.Model):
 
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="problems")
     kind = models.CharField(max_length=8, choices=KINDS, default=ERROR)
-    #: The part of the product it last happened in (`web`, `worker`), or that stopped; "" = not said, or all of it.
-    source = models.CharField(max_length=8, blank=True, default="", db_default="")
+    #: The part of the product it last happened in (`canopy_sdk.errors.SOURCES`), or that stopped; "" = not said, or
+    #: all of it.
+    source = models.CharField(max_length=12, blank=True, default="", db_default="")
     #: What makes it one problem: the class and the product's own file and function it happened in.
     fingerprint = models.CharField(max_length=64)
     type = models.CharField(max_length=150, blank=True, default="")
@@ -303,7 +319,8 @@ class ProductProblem(models.Model):
     decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name="+")
     decided_note = models.TextField(blank=True, default="")
-    #: Fixed by code this release does not run yet: from it, the error is only counted. "" = fixed there and then.
+    #: The release running when it was fixed in code not live yet: until a newer one runs, the error is only counted
+    #: (`problems.RELEASE_WAIT` at most). "" = fixed there and then.
     fixed_after_release = models.CharField(max_length=64, blank=True, default="")
     #: The investigation canopy gave its agent, whose alert says who has it.
     investigation = models.OneToOneField("harness.FailureInvestigation", null=True, blank=True,

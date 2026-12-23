@@ -23,19 +23,22 @@ Being refused is not a problem: Django's 404, 403 and bad requests are left out,
 WHAT IS SENT, and nothing else (``check_report`` is the contract, on both sides): the exception's
 class, where in the code it happened, how often, when first and last, the code path of the latest
 time (file, function, line), the release, a request id, an area of the product when you name one, and
-whether the process serves the site or works in the background (``source``).
+what kind of process it was (``source``: one serving the site, a background worker, or a copy installed
+on somebody's own machine).
 Never the message, the log line, local variables, the request or who made it. A file that is not the
 product's, a library's or Python's own is only ever ``other``.
 
 It cannot break or slow the product: capturing only counts, in memory; a daemon thread sends; every
 failure in here is swallowed; and canopy being away, or not having this route yet, means a slower
 retry. A report goes out even when there were no errors, which is how canopy knows the product is
-alive rather than silent; with a ``source``, that its website and its worker each are.
+alive rather than silent; with a ``source``, that its website and its worker each are. An installed copy
+reports only when it has errors: a closed laptop is not a stopped product.
 """
 from __future__ import annotations
 
 import atexit
 import datetime as dt
+import importlib.util
 import logging
 import os
 import re
@@ -49,13 +52,17 @@ from collections.abc import Callable, Iterable, Mapping
 
 logger = logging.getLogger("canopy_sdk.errors")
 
-#: How often a running product reports, errors or none. canopy calls it silent after several of these.
+#: How often a running product reports, errors or none.
 INTERVAL_SECONDS = 300
+#: canopy says a product stopped after this long without a report: long enough for a deploy, or a few lost reports.
+SILENT_AFTER_SECONDS = 6 * INTERVAL_SECONDS
 #: A kind of error this process has not seen before does not wait for the interval.
 NEW_PROBLEM_SECONDS = 15
 #: The least time between two reports of one process.
 MIN_GAP_SECONDS = 60
-MAX_BACKOFF_SECONDS = 3600
+#: The longest wait after a report that did not arrive. Several tries fit in SILENT_AFTER_SECONDS, or canopy being
+#: away for a while would make every healthy product look stopped once it is back.
+MAX_BACKOFF_SECONDS = 2 * INTERVAL_SECONDS
 #: What one report may hold.
 MAX_PROBLEMS = 100
 MAX_FRAMES = 25
@@ -64,20 +71,23 @@ MAX_COUNT = 10**9
 LOGGED_ERROR = "LoggedError"
 #: The class of a test error: canopy notes that it arrived and makes no problem of it.
 TEST_ERROR = "CanopyTestError"
-#: What kind of process a report may come from: one that serves the site, or one that works in the background.
-WEB, WORKER = "web", "worker"
-SOURCES = (WEB, WORKER)
+#: What kind of process a report may come from: one that serves the site, one that works in the background, or a copy
+#: installed on somebody's own machine (a CLI, a desktop app). There are many of those and they come and go, so canopy
+#: takes their errors and concludes nothing from their silence.
+WEB, WORKER, INSTALLED = "web", "worker", "installed"
+SOURCES = (WEB, WORKER, INSTALLED)
 #: Where a frame is when it is not in the product, a library or Python: named no further.
 OTHER = "other"
 
-# What each word may look like. None can hold a sentence, an address or a long number.
-TYPE = re.compile(r"^(?=.{1,150}$)[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
-FILE = re.compile(r"^(?=.{1,200}$)(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9_./+-]*$")
-FUNCTION = re.compile(r"^(?=.{1,150}$)[A-Za-z_<][A-Za-z0-9_.<>]*$")
-RELEASE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:+-]{0,63}$")
-REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:=-]{3,99}$")
-REPORT_ID = re.compile(r"^[a-f0-9]{32}$")
-AREA = re.compile(r"^(?=.{1,64}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+# What each whole word may look like (`fullmatch`: `$` would let a final newline through). None can hold a sentence,
+# an address or a long number.
+TYPE = re.compile(r"(?=.{1,150}$)[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+FILE = re.compile(r"(?=.{1,200}$)(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9_./+-]*")
+FUNCTION = re.compile(r"(?=.{1,150}$)[A-Za-z_<][A-Za-z0-9_.<>]*")
+RELEASE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:+-]{0,63}")
+REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:=-]{3,99}")
+REPORT_ID = re.compile(r"[a-f0-9]{32}")
+AREA = re.compile(r"(?=.{1,64}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _DIGITS = re.compile(r"\d{6,}")
 
 REPORT_FIELDS = frozenset({"product", "report_id", "release", "source", "problems"})
@@ -103,9 +113,9 @@ def _object(raw, fields: frozenset, required: frozenset, what: str) -> Mapping:
 
 def _word(raw: Mapping, key: str, pattern: re.Pattern, what: str, *, optional: bool = False) -> str:
     value = raw.get(key, "")
-    if optional and value in ("", None):
+    if optional and value == "":
         return ""
-    if not isinstance(value, str) or not pattern.match(value) or (
+    if not isinstance(value, str) or not pattern.fullmatch(value) or (
             pattern in (TYPE, FILE, FUNCTION) and _DIGITS.search(value)):
         raise ValueError(f"{what}: {key} is not a valid {key.replace('_', ' ')}")
     return value
@@ -141,9 +151,9 @@ def check_report(raw) -> dict:
     out = {"product": _word(body, "product", AREA, "a report"),
            "report_id": _word(body, "report_id", REPORT_ID, "a report"),
            "release": _word(body, "release", RELEASE, "a report", optional=True), "problems": []}
-    source = body.get("source") or ""
-    if source and source not in SOURCES:
-        raise ValueError(f"a report: source is {' or '.join(SOURCES)}, or left out")
+    source = body.get("source", "")
+    if source not in ("", *SOURCES):
+        raise ValueError(f"a report: source is {', '.join(SOURCES)}, or left out")
     out["source"] = source
     problems = body["problems"]
     if not isinstance(problems, list) or len(problems) > MAX_PROBLEMS:
@@ -177,19 +187,31 @@ _PLUMBING = {os.path.normcase(__file__), os.path.normcase(logging.__file__)}
 
 def _file_word(path: str) -> str:
     word = _DIGITS.sub("N", _NOT_FILE.sub("_", path.replace("\\", "/")))[-200:].lstrip("./+-")
-    return word if FILE.match(word) else OTHER
+    return word if FILE.fullmatch(word) else OTHER
 
 
 def _function_word(name: str) -> str:
     word = _DIGITS.sub("N", _NOT_FUNCTION.sub("_", name or ""))[-150:].lstrip("0123456789.>")
-    return word if FUNCTION.match(word) else "unknown"
+    return word if FUNCTION.fullmatch(word) else "unknown"
+
+
+def _package_folder(name: str) -> str:
+    """Where the package ``name`` is, installed or run from a checkout; "" when it is not here."""
+    try:
+        spec = importlib.util.find_spec(name)
+    except (ImportError, ValueError):
+        return ""
+    folders = list((spec.submodule_search_locations if spec else None) or [])
+    return os.path.normpath(folders[0]) if folders else ""
 
 
 class _Places:
-    """Turns code objects into the words a report may hold, relative to the product's own root."""
+    """Turns code objects into the words a report may hold. The product's own code is what is under ``root``, named
+    relative to it, and the ``packages`` it is installed as, named from the package (``my_tool/main.py``)."""
 
-    def __init__(self, root: str):
+    def __init__(self, root: str, packages: Iterable[str] = ()):
         self.root = os.path.normpath(os.path.abspath(root)) + os.sep if root else ""
+        self.packages = tuple(folder for name in packages if (folder := _package_folder(name)))
 
     def of(self, code, line) -> tuple[dict, bool]:
         """The frame's place, and whether it is the product's own code."""
@@ -198,7 +220,9 @@ class _Places:
         if path.startswith("<frozen "):
             return {"file": "python/frozen", "function": _function_word(name), "line": line}, False
         full = os.path.normpath(path)
-        if packaged := _PACKAGES.match(full):
+        if package := next((p for p in self.packages if full.startswith(p + os.sep)), ""):
+            word, own = _file_word(full[len(os.path.dirname(package)) + 1:]), True
+        elif packaged := _PACKAGES.match(full):
             word, own = _file_word(full[packaged.end():]), False
         elif self.root and full.startswith(self.root):
             word, own = _file_word(full[len(self.root):]), True
@@ -217,7 +241,7 @@ def _class_word(cls: type) -> str:
         name = cls.__name__
     word = _DIGITS.sub("N", name if module in ("", "builtins", "__main__") else f"{module}.{name}")
     for candidate in (word, cls.__name__):
-        if TYPE.match(candidate) and not _DIGITS.search(candidate):
+        if TYPE.fullmatch(candidate) and not _DIGITS.search(candidate):
             return candidate
     return "Exception"
 
@@ -245,19 +269,23 @@ class Reporter:
     connected), asked each time something is sent. ``request_id`` and ``area`` are callables giving the
     current request's id and the product area the current code belongs to ("" when there is none).
     ``source`` is what this process is, ``"web"`` or ``"worker"``: canopy then notices when one of them stops while
-    the other still reports. Leave it out for anything else (a command, a scheduler)."""
+    the other still reports. ``"installed"`` is a copy on somebody's own machine, whose silence means nothing. Leave it
+    out for anything else (a command, a scheduler). ``packages`` names the packages your product is installed as, when
+    it does not run from ``root``: their code is the product's own, not a library's. ``heartbeat`` is whether to report
+    when there were no errors: every kind of process but an installed copy does."""
 
-    def __init__(self, client, *, release: str = "", root: str = "", source: str = "", ignore: Iterable[type] = (),
-                 request_id: Callable[[], str] | None = None, area: Callable[[], str] | None = None,
-                 interval: float = INTERVAL_SECONDS, heartbeat: bool = True,
-                 clock: Callable[[], float] = time.monotonic):
+    def __init__(self, client, *, release: str = "", root: str = "", packages: Iterable[str] = (), source: str = "",
+                 ignore: Iterable[type] = (), request_id: Callable[[], str] | None = None,
+                 area: Callable[[], str] | None = None, interval: float = INTERVAL_SECONDS,
+                 heartbeat: bool | None = None, clock: Callable[[], float] = time.monotonic):
         self._client = client
-        self.release = release if RELEASE.match(release or "") else ""
+        self.release = release if RELEASE.fullmatch(release or "") else ""
         self.source = source if source in SOURCES else ""
-        self._places = _Places(root)
+        self._places = _Places(root, packages)
         self._ignore = tuple(ignore)
         self._request_id, self._area = request_id, area
-        self.interval, self.heartbeat, self._clock = interval, heartbeat, clock
+        self.heartbeat = self.source != INSTALLED if heartbeat is None else heartbeat
+        self.interval, self._clock = interval, clock
         self._here = threading.local()
         self._warned: set[str] = set()
         self._reset()
@@ -374,7 +402,7 @@ class Reporter:
             value = str(source() or "")
         except Exception:  # noqa: BLE001 - an error with no request id is still an error
             return ""
-        return value if pattern.match(value) else ""
+        return value if pattern.fullmatch(value) else ""
 
     def _soonest(self, delay: float) -> float:
         soon = self._clock() + delay

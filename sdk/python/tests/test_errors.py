@@ -189,8 +189,45 @@ def test_an_answer_that_is_no_is_never_an_error_of_the_products(reporter, client
     assert not reporter.send() and not reporter.send()
     assert (reporter._unsent is not None) is kept
     assert len(caplog.records) == warned and all(r.levelno == logging.WARNING for r in caplog.records)
-    if status == 404:
-        assert reporter._due - time.monotonic() > 3000
+
+
+def test_canopy_away_for_a_while_does_not_make_a_healthy_product_look_stopped(reporter, client):
+    """However long it has failed, several tries fit in the time canopy waits before it says a product stopped."""
+    for status in (404, 401, 500):
+        client.fail = ProductError("away", "", status=status)
+        for _ in range(12):
+            reporter.send()
+            assert 0 < reporter._due - time.monotonic() <= errors.SILENT_AFTER_SECONDS / 3
+
+
+def test_an_installed_copy_reports_its_errors_and_nothing_else(client, monkeypatch):
+    monkeypatch.setattr(errors.Reporter, "start", lambda self: None)
+    r = errors.Reporter(client, source="installed", root=str(HERE))
+    assert r.send() and client.sent == []                          # a closed laptop is not a stopped product
+    r.capture(KeyRefusedError("x"))
+    assert r.send() and client.sent[0]["source"] == "installed"
+
+
+def test_a_product_installed_as_packages_is_placed_in_them(client, monkeypatch, tmp_path):
+    site = tmp_path / "site-packages"
+    for name in ("shop_tool", "shop_tool_extras"):
+        (site / name).mkdir(parents=True)
+        (site / name / "__init__.py").write_text("")
+        (site / name / "main.py").write_text("def run():\n    raise KeyError('pat@example.org')\n")
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setattr(errors.Reporter, "start", lambda self: None)
+    import shop_tool.main
+    import shop_tool_extras.main
+    r = errors.Reporter(client, packages=["shop_tool", "not_installed_here"])
+    for module in (shop_tool.main, shop_tool_extras.main):
+        try:
+            module.run()
+        except KeyError as exc:
+            r.capture(exc)
+    own, library = _sent(r, client)
+    assert (own["file"], own["function"]) == ("shop_tool/main.py", "run")
+    assert library["file"] == "shop_tool_extras/main.py"
+    assert [r._places.of(m.run.__code__, 2)[1] for m in (shop_tool.main, shop_tool_extras.main)] == [True, False]
 
 
 def test_nothing_in_here_reaches_the_product(client, monkeypatch):

@@ -1,12 +1,12 @@
 """Canopy's own area analytics: the weekly numbers of product `canopy`'s areas, counted inside canopy-web.
 
-Canopy is a product like the others, so its areas get the same numbers (CONTRACT §2), but it needs no endpoint: they
+Canopy is a product like the others, so its areas get the same numbers but it needs no endpoint: they
 are counted from the analytics fact log (`events.Activity`, never content) and the sessions' footprints, across every
 workspace (a product's own analytics are product-wide, like any product's; counts only), each mapped to an area by its
 matchers (`vocabulary.matches`, `route_matches`):
 
   requests  canopy MCP calls (`mcp.call`) to a tool the area's `mcp_tools` names
-  actions   of those calls, the ones that change something (`canopy_sessions.activity` read verbs excepted); runs
+  actions   of those calls, the ones that change something (`api_tools.changes_something`); runs
             of an agent its `agents` names (`turn.enqueued`); facts of a kind its `events` names
   views     page views (`page.view`) of a page its `routes` claims: the route PATTERN, never a URL
   errors    calls that came back an error, and runs that failed or were lost
@@ -32,24 +32,18 @@ from django.utils import timezone
 from apps.canopy_sessions.models import Session
 from apps.events import activity
 from apps.events.models import Activity
+from apps.mcp import api_tools
 
 from . import usage
 from . import vocabulary as v
 from .models import AreaReport, AreaWeek, Product, ProductArea
 
-CANOPY = "canopy"
-#: Verbs of a tool that only reads (`canopy_sessions.activity._READ_VERBS`, the footprint's rule).
-READ_VERBS = ("get_", "list_", "query_", "read_", "kb_", "open_", "count_", "search_", "preview_", "why_",
-              "who_", "project_file", "project_skill", "projects", "detail", "explain_", "me", "who_is_asking",
-              "knowledge_about", "knowledge_search", "knowledge_counts", "knowledge_health", "knowledge_proposals",
-              "brain_read", "brain_state", "brain_levels", "brain_scorecard", "brain_run_area_usage", "workspace_pulse",
-              "workspace_analytics", "workspace_health", "system_pulse", "agent_access", "agent_roster", "overview")
 #: The weeks a first refresh fills.
 FIRST_WEEKS = 12
 #: What canopy's own numbers count (`AreaReport.definitions`): raise a version with the way its number is counted.
 DEFINITIONS = {
     v.REQUESTS: {"version": 1, "means": "Calls to its MCP tools, by a person's own AI client or a canopy agent."},
-    v.ACTIONS: {"version": 1, "means": "MCP calls that change something, runs of its agents, and its own events."},
+    v.ACTIONS: {"version": 2, "means": "MCP calls that change something, runs of its agents, and its own events."},
     v.VIEWS: {"version": 1, "means": "Opens of its pages in the canopy web app."},
     v.ERRORS: {"version": 1, "means": "MCP calls that came back an error, and runs that failed or were lost."},
     v.PEOPLE: {"version": 1, "means": "Different people behind any of its use; agents are not people."},
@@ -70,10 +64,6 @@ def bare_tool(name: str) -> tuple[str, str]:
 
 def is_canopy_server(server: str) -> bool:
     return "canopy" in server.lower()
-
-
-def is_write(tool: str) -> bool:
-    return not tool.startswith(READ_VERBS)
 
 
 class _Area:
@@ -148,7 +138,7 @@ def count_week(areas: list[ProductArea], start: dt.datetime, end: dt.datetime) -
             for a in held:
                 if tool and a.tool(tool):
                     a.add(v.REQUESTS, row, row["n"], over_mcp=True)
-                    a.add(v.ACTIONS, row, row["n"] if is_write(tool) else 0, over_mcp=True)
+                    a.add(v.ACTIONS, row, row["n"] if api_tools.changes_something(tool) else 0, over_mcp=True)
                     a.add(v.ERRORS, row, row["n"] if row["meta__ok"] is False else 0, over_mcp=True)
                     a.by(row, row["n"], over_mcp=True)
     if any(a.agents for a in held):
@@ -195,9 +185,9 @@ def _midnight(day: dt.date) -> dt.datetime:
 
 def refresh(*, now=None, weeks: int | None = None) -> int:
     """Count and store canopy's area weeks: the week the clock is in and the one before it (a finished week does not
-    change, but facts arrive late), or `FIRST_WEEKS` when no count is recorded yet. Returns rows stored; 0 when there is no
-    `canopy` product or it has no live area."""
-    product = Product.objects.filter(slug=CANOPY).first()
+    change, but facts arrive late), or all `FIRST_WEEKS` when the oldest of them was not counted this way (a first run,
+    `DEFINITIONS` changed, a run that broke off), so the weeks on the page are all counted one way. Returns rows stored; 0 when canopy does not track itself or has no live area."""
+    product = Product.own()
     if product is None:
         return 0
     areas = list(ProductArea.objects.filter(product=product).exclude(status=ProductArea.RETIRED))
@@ -206,7 +196,9 @@ def refresh(*, now=None, weeks: int | None = None) -> int:
     now = now or timezone.now()
     this = usage.monday_of(now.astimezone(dt.UTC).date())
     if weeks is None:
-        weeks = 2 if AreaReport.objects.filter(product=product, source=AreaWeek.CANOPY).exists() else FIRST_WEEKS
+        oldest = AreaReport.objects.filter(product=product, source=AreaWeek.CANOPY,      # counted last, below
+                                           week_start=this - dt.timedelta(weeks=FIRST_WEEKS - 1)).first()
+        weeks = 2 if oldest is not None and oldest.definitions == DEFINITIONS else FIRST_WEEKS
     stored = 0
     for n in range(max(1, weeks)):
         monday = this - dt.timedelta(weeks=n)
