@@ -41,6 +41,9 @@ class ApprovalRequest(models.Model):
                                            related_name="approval_requests")
     requested_by_user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                           on_delete=models.SET_NULL, related_name="+")
+    #: The conversation it was filed from, when canopy knows it: where an approver goes to redirect the asker.
+    session = models.ForeignKey("canopy_sessions.Session", null=True, blank=True, on_delete=models.SET_NULL,
+                                related_name="+")
     #: Send it to this person only (they must still be able to approve it).
     for_user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                  related_name="+")

@@ -745,6 +745,7 @@ WORDS = {  # holds what was said: emptied (or dropped) by `content_deletion`
     "harness.Turn", "harness.TurnEvent", "harness.TurnTranscript", "harness.FailureInvestigation",
     "admission.AdmissionNotice",
     "slack.SlackMenuPost", "slack.SlackChoicePost", "slack.SlackTurnPost",
+    "approvals.ApprovalRequest",  # the asker's reason and quotes (approvals/signals.py); the decision stays
     "tokens.HostReplyDelivery",  # an undelivered reply's text (host_grants/reply_relay.forget_session)
 }
 IDS_ONLY = {  # ids, switches and timestamps; nothing anyone said
