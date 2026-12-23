@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Literal
 
+from canopy_sdk import agent_definition
 from pydantic import ConfigDict, Field
 
 from apps.common.schemas import StrictModel
@@ -30,9 +31,9 @@ class StoredAgentIn(StrictModel):
     stakeholders: str = Field(default="", max_length=2000)
     workspace: str = Field(min_length=1, max_length=80)
     #: Files laid over the factory's scaffold (one of these replaces the scaffold's at its
-    #: path). The files canopy writes itself (`.claude-plugin/`, `.claude/settings.json`,
-    #: `bin/<slug>-email`, `.gitignore`) are ignored if sent.
-    files: list[DefinitionNewFileIn] = Field(default_factory=list, max_length=400)
+    #: path). The files canopy writes itself (`.claude-plugin/marketplace.json`,
+    #: `bin/<slug>-email`) are ignored if sent.
+    files: list[DefinitionNewFileIn] = Field(default_factory=list, max_length=agent_definition.MAX_FILES)
     #: A `git bundle` of the source repository's branch (`git bundle create - main`), base64:
     #: its history is kept under `refs/heads/imported` (every blob secret-scanned) and
     #: revision 1 is a commit on its tip, as `convert` does.
@@ -52,7 +53,7 @@ class DefinitionFileIn(StrictModel):
 
 
 class DefinitionConvertIn(StrictModel):
-    files: list[DefinitionFileIn] = Field(max_length=400)
+    files: list[DefinitionFileIn] = Field(max_length=agent_definition.MAX_FILES)
     message: str = Field(default="", max_length=4000)
     #: A `git bundle` of the repository's branch (`git bundle create - main`), base64: its
     #: history is kept under `refs/heads/imported` and revision 1 is a commit on its tip.
@@ -103,7 +104,7 @@ class DefinitionChangeIn(_FileContentIn):
 class DefinitionDraftIn(StrictModel):
     #: The live revision these changes are made on.
     base: int = Field(ge=1)
-    changes: list[DefinitionChangeIn] = Field(min_length=1, max_length=200)
+    changes: list[DefinitionChangeIn] = Field(min_length=1, max_length=agent_definition.MAX_FILES)
     message: str = Field(default="", max_length=4000)
 
 
