@@ -24,7 +24,7 @@ from apps.api.route_gates import gate
 
 from . import kb_store, kb_versions
 from .api_fleet import _kb_call, _workspace_project_or_404
-from .gates import agent_for_work
+from .gates import agent_for_work, require_specialty_define
 from .models import KbSource, KbVersion
 from .schemas import (
     AgentProjectOut,
@@ -50,6 +50,7 @@ def _steward(request: HttpRequest, workspace: str, handle: str):
     if project.agent_id is None:
         raise HttpError(409, f"{project.address} has no lead agent to keep its knowledge base")
     agent_for_work(request, project.agent.slug)  # the steward's write gate: its curator publishes
+    require_specialty_define(request, project, "keeping its knowledge base")
     return project
 
 

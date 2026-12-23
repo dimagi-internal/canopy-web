@@ -60,7 +60,7 @@ function HowToUse({ address }: { address: string }): JSX.Element {
   const origin = typeof window === 'undefined' ? '' : window.location.origin
   return (
     <details className="mb-3 rounded-lg border border-border bg-card px-3 py-2 text-[13px] text-foreground" data-testid="toolbox-how">
-      <summary className="cursor-pointer text-muted-foreground">How this reaches Claude</summary>
+      <summary className="cursor-pointer text-muted-foreground">How to open it in Claude</summary>
       <p className="mt-1.5 text-muted-foreground">
         Nothing here reaches anyone&apos;s Claude until the work asks for it, so a project costs nothing in sessions that don&apos;t use it.
       </p>

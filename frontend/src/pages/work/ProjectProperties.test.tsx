@@ -34,6 +34,21 @@ describe('PropertyHeader: a specialty', () => {
     expect(save).toHaveBeenCalledWith({ use_when: 'reviewing code' })
   })
 
+  it('leads with what good looks like and who uses it, without the fields of a piece of work', () => {
+    renderWithRouter(
+      <PropertyHeader detail={project({ kind: 'specialty', use_when: 'writing code', outcome: 'Every change is tested.', member_agents: ['eva'] })} workspace="dimagi" onSave={vi.fn(async () => {})} />,
+    )
+    expect(screen.getByRole('heading', { name: 'What good looks like' })).toBeTruthy()
+    expect(screen.getByTestId('project-properties').querySelector('dt')?.textContent).toBe('Used by')
+    for (const label of ['Health', 'Priority', 'Start', 'Target', 'Main screen']) expect(screen.queryByText(label)).toBeNull()
+  })
+
+  it('keeps those fields on a project', () => {
+    renderWithRouter(<PropertyHeader detail={project({ outcome: 'Shipped.' })} workspace="dimagi" onSave={vi.fn(async () => {})} />)
+    expect(screen.queryByRole('heading', { name: 'What good looks like' })).toBeNull()
+    for (const label of ['Status', 'Health', 'Priority', 'Start', 'Target', 'Main screen', 'Agents']) expect(screen.getByText(label)).toBeTruthy()
+  })
+
   it('asks for the line before it makes a project a specialty', () => {
     const save = vi.fn(async () => {})
     renderWithRouter(<PropertyHeader detail={project({})} workspace="dimagi" onSave={save} />)

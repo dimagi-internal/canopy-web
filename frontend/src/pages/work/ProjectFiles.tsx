@@ -97,9 +97,9 @@ export function ProjectFiles({ workspace, handle, specialty = false }: {
   return (
     <Section
       id="project-files"
-      title="Files"
+      title={specialty ? 'Guide and skills' : 'Files'}
       description={specialty
-        ? 'Its guide (README.md) and its skills, kept in a git repository canopy hosts. What is published is what every agent using it works from.'
+        ? 'What the agents using it read: the guide (README.md) first, then the one skill the work needs. A change here reaches all of them once it is published.'
         : "Skills, the scripts they run, and their docs, kept in a git repository canopy hosts for this project. What is published is used in its agents' runs, with its vault."}
     >
       {draft && (

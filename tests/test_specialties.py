@@ -7,6 +7,7 @@ is told every turn is somebody else's words, so who may write them is narrow.
 from __future__ import annotations
 
 import datetime as dt
+from types import SimpleNamespace
 
 import pytest
 from django.test import Client
@@ -20,6 +21,7 @@ from apps.agents.models import Agent, AgentProject, ProjectService, Vault
 from apps.harness import caller_context
 from apps.harness import initiator as who
 from apps.harness import services as harness
+from apps.harness import turn_asker
 from apps.harness.models import Turn
 from apps.mcp.project_gateway import _card
 from apps.tokens.models import PersonalToken
@@ -219,3 +221,57 @@ def test_a_specialty_is_never_due_an_update(w):
     assert AgentProject.objects.get(pk=w.project.pk).update_missing is False
     AgentProject.objects.filter(pk=w.project.pk).update(kind="project")
     assert AgentProject.objects.get(pk=w.project.pk).update_missing is True
+
+
+def _on_behalf(monkeypatch, person):
+    """Every request in the test acts for `person`, as an agent's turn login does."""
+    ob = SimpleNamespace(user=person, email=person.email)
+    monkeypatch.setattr(turn_asker, "of", lambda user: ob)
+    monkeypatch.setattr(turn_asker, "note", lambda *a, **k: None)
+
+
+def test_an_editor_does_not_clear_who_leads_with_a_null(w):
+    assert _patch(w.editor, owner_email=None).status_code == 403
+    w.project.refresh_from_db()
+    assert w.project.owner_user == w.lead
+
+
+@pytest.mark.parametrize(("method", "path", "body"), [
+    ("post", "kb/upload", {}),
+    ("post", "kb/originals", {"files": []}),
+    ("post", "kb/publish", {"key": "k", "sha256": "a" * 64, "base": 0}),
+    ("post", "kb/versions/1/rollback", {}),
+    ("put", "kb/settings", {"drive_replica": True}),
+    ("post", "kb/results", {"blobs": []}),
+    ("post", "kb/sources", {"name": "site", "kind": "web", "config": {}}),
+])
+def test_its_knowledge_base_is_no_way_round_the_publisher(w, method, path, body):
+    # A knowledge base carries its own guide, which the card hands every adopter.
+    w.project.member_agents.add(w.eva)
+    for user in (w.editor, w.eva_login):
+        r = getattr(Client(), method)(f"{URL}{path}", data=body, content_type="application/json", **_pat(user))
+        assert r.status_code == 403, (path, r.status_code, r.content)
+        assert "specialty" in r.json()["detail"]
+    r = getattr(Client(), method)(f"{URL}{path}", data=body, content_type="application/json", **_pat(w.hal_login))
+    assert r.status_code != 403, r.content
+
+
+def test_the_lead_agent_does_not_lend_its_say_to_someone_who_may_not_change_it(w, monkeypatch):
+    w.hal.inherit_workspace_defaults = False
+    w.hal.save(update_fields=["inherit_workspace_defaults"])
+    _on_behalf(monkeypatch, w.editor)
+    assert not specialties.may_define(w.hal_login, w.project)
+    assert not pf.agent_may_publish(w.project, w.hal, w.hal_login)
+    # For its owner, or for one of the specialty's own people, it does.
+    _on_behalf(monkeypatch, w.lead)
+    assert specialties.may_define(w.hal_login, w.project)
+    assert pf.agent_may_publish(w.project, w.hal, w.hal_login)
+
+
+def test_an_agent_is_refused_one_more_than_its_turn_can_name(w, monkeypatch):
+    monkeypatch.setattr(specialties, "HELD_MAX", 1)
+    AgentProject.objects.create(name="Designer", workspace=w.ws, handle="designer", owner_user=w.lead, agent=w.hal,
+                                kind=AgentProject.SPECIALTY, use_when="making a screen").member_agents.add(w.eva)
+    r = _patch(w.lead, member_agents=["hal", "eva"])
+    assert r.status_code == 409, r.content
+    assert "eva" in r.json()["detail"]

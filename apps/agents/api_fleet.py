@@ -45,6 +45,7 @@ from .gates import (
     listed_agent_workspaces,
     project_ws_or_404,
     require_project_edit,
+    require_specialty_define,
     visible_agent_workspaces,
 )
 from .health import _counts
@@ -621,6 +622,7 @@ def kb_upload_target(request: HttpRequest, workspace: str, handle: str) -> KbUpl
 
     project = _workspace_project_or_404(request, workspace, handle)
     require_project_edit(request, project)
+    require_specialty_define(request, project, "keeping its knowledge base")
     return KbUploadOut(**_kb_call(lambda: kb_store.upload_target(project)))
 
 
@@ -635,6 +637,7 @@ def kb_upload_originals(request: HttpRequest, workspace: str, handle: str, paylo
 
     project = _workspace_project_or_404(request, workspace, handle)
     require_project_edit(request, project)
+    require_specialty_define(request, project, "keeping its knowledge base")
     files = [f.model_dump() for f in payload.files]
     return KbOriginalsOut(**_kb_call(lambda: kb_store.originals_upload(project, files)))
 
@@ -651,6 +654,7 @@ def publish_kb(request: HttpRequest, workspace: str, handle: str, payload: KbPub
 
     project = _workspace_project_or_404(request, workspace, handle)
     require_project_edit(request, project)
+    require_specialty_define(request, project, "keeping its knowledge base")
     try:
         project, _ = _kb_call(lambda: kb_versions.publish_full(project, payload.key, payload.sha256,
                                                                base=payload.base, curation=payload.curation,
