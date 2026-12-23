@@ -567,15 +567,25 @@ def _remove_idle(view: View) -> tuple[list[str], bool]:
 
 def _idle_target(view: View, iid: str) -> str:
     """Where an idle machine's open chats would go: a machine in service, ready for every
-    tree it serves. "" when it is not idle, or there is none."""
+    tree it serves. "" when it is not idle, or there is none.
+
+    The one least likely to be emptied next: a machine with work (the least loaded of
+    those), else the one that worked last. Never simply the quietest, which is the next to
+    go idle: its chats would all move again within `idle_stop_after`."""
     rs = view.machines.get(iid, [])
     if not rs or not any(r.power == Runner.POWER_ON for r in rs) or not all(_idle(view, r) for r in rs):
         return ""
     if view.group["desired"] <= view.fleet.min_members or _held_work(rs):
         return ""
     others = [i for i in view.in_service if i != iid and not not_ready(rs, view.machines.get(i, []))]
-    load = {i: sum(view.facts[r.pk].executing for r in view.machines[i]) for i in others}
-    return min(others, key=lambda i: (load[i], i)) if others else ""
+
+    def key(i):
+        fx = [view.facts[r.pk] for r in view.machines[i]]
+        load = sum(f.executing for f in fx)
+        worked = max((f.idle_since.timestamp() for f in fx if f.idle_since is not None), default=0)
+        return (load == 0, load, -worked, i)
+
+    return min(others, key=key) if others else ""
 
 
 def _idle(view: View, r: Runner) -> bool:

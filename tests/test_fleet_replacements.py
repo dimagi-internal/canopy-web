@@ -20,7 +20,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, Vault, VaultKeyWrap
-from apps.canopy_sessions import runner_leave
+from apps.canopy_sessions import handoff, runner_leave
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
 from apps.events.models import Activity
 from apps.harness import fleet_replacements, fleets
@@ -565,6 +565,29 @@ def test_a_machine_the_fleet_no_longer_needs_hands_its_open_chats_over_before_it
     w.tick(late)
     assert aws.calls == [("protect", NEW, False), ("desired", 1)]
     assert {RunnerBinding.objects.get(session=s).runner_id for s in chats} == {w.old[0].pk}
+
+
+@pytest.mark.parametrize("new_is_working", [True, False])
+def test_an_idle_machines_chats_go_to_the_one_least_likely_to_go_next(w, aws, new_is_working):
+    """Not to the quietest: it goes idle next, and every chat moved twice within the hour."""
+    new, third = w.machine(NEW), w.machine(THIRD)
+    aws.desired = 3
+    now, late = timezone.now(), dt.timedelta(minutes=31)
+    chat, _ = w.session(w.old[0], "chat")
+    w.session(new[0], "n1", running=new_is_working)
+    w.session(new[0], "n2")
+    w.session(third[0], "t1")
+    w.session(third[0], "t2")
+    if not new_is_working:  # NEW worked a minute ago, THIRD twenty
+        Runner.objects.filter(instance_id=NEW).update(power_changed_at=now + dt.timedelta(minutes=30))
+        Runner.objects.filter(instance_id=THIRD).update(power_changed_at=now + dt.timedelta(minutes=11))
+    w.tick(late)
+    row = w.row(OLD)
+    assert row.reason == Row.IDLE and row.replacement_instance_id == NEW
+    w.tick(late)
+    assert RunnerBinding.objects.get(session=chat).runner_id == new[0].pk
+    notice = handoff.move_notice(SessionHandoff.objects.get(session=chat))
+    assert "because the old one had been idle and is being shut down" in notice
 
 
 def test_idle_removal_does_not_empty_one_machine_onto_another_that_holds_kept_work(w, aws):
