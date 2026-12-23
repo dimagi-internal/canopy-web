@@ -76,6 +76,10 @@ A skill that runs code keeps that code in the project's **files**, a git reposit
 
 A skill that needs a secret uses the project's **vault**: a workspace vault attached to the project (`VaultAttachment.project`) opens to the project's people and is read in the turns of every member agent in the vault's workspace tree, with no per-agent attachment (`vault.md` § Workspace vaults). The project's detail lists the vaults by name, the secret names and who they serve, never a value.
 
+## A project several agents adopt
+
+A project of kind `specialty` is a way of working rather than work with an end: its member agents adopt it, and each of their turns names it → [specialties.md](specialties.md).
+
 ## A project's toolbox reaches a session only when the work asks
 
 **One connection serves every project, with the same few tools however many projects exist.** Never wire a project's own server into an agent's plugin or every session's config: each one adds its tools to every session that agent runs. The **projects connection** at `/api/mcp/projects/` (`apps/mcp/project_gateway.py`, whose docstring has the find / open / use steps; the canopy plugin declares it as `projects`) keeps the tool list fixed and every call names its project, because under MCP 2026-07-28 a connection has no session to keep state in and a server cannot add one session's tools. A board turn on a task whose project carries something has `open_project("<address>")` in its brief (`apps/harness/dispatch.py::_task_context`). A project's own server (`/api/mcp/projects/<ws>/<handle>/`) still serves one project, for a client that should always have it.

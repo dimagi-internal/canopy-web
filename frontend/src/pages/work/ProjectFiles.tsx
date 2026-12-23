@@ -60,7 +60,12 @@ function byWhom(rev: ProjectFilesRevision): string {
   return rev.author_agent ? `${rev.author_agent} (agent)` : rev.author || 'someone'
 }
 
-export function ProjectFiles({ workspace, handle }: { workspace: string; handle: string }): JSX.Element | null {
+export function ProjectFiles({ workspace, handle, specialty = false }: {
+  workspace: string
+  handle: string
+  /** A specialty: its guide and skills, published by its lead agent or its people. */
+  specialty?: boolean
+}): JSX.Element | null {
   const [data, setData] = useState<ProjectFilesData | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -93,7 +98,9 @@ export function ProjectFiles({ workspace, handle }: { workspace: string; handle:
     <Section
       id="project-files"
       title="Files"
-      description="Skills, the scripts they run, and their docs, kept in a git repository canopy hosts for this project. What is published is used in its agents' runs, with its vault."
+      description={specialty
+        ? 'Its guide (README.md) and its skills, kept in a git repository canopy hosts. What is published is what every agent using it works from.'
+        : "Skills, the scripts they run, and their docs, kept in a git repository canopy hosts for this project. What is published is used in its agents' runs, with its vault."}
     >
       {draft && (
         <div className="mb-3 rounded-lg border border-warning bg-card px-3 py-2 text-[13px]" data-testid="project-files-draft">
@@ -123,7 +130,9 @@ export function ProjectFiles({ workspace, handle }: { workspace: string; handle:
               <span className="text-[12px] text-muted-foreground">
                 {data.person_publishes
                   ? 'Waiting for one of the project’s people to publish it.'
-                  : 'Waiting for one of the project’s people or agents to publish it.'}
+                  : specialty
+                    ? 'Waiting for its lead agent or one of its people to publish it.'
+                    : 'Waiting for one of the project’s people or agents to publish it.'}
               </span>
             )}
             <Button size="sm" variant="ghost" disabled={busy}
@@ -172,7 +181,7 @@ export function ProjectFiles({ workspace, handle }: { workspace: string; handle:
             Only a person publishes these files
           </label>
         ) : (
-          <span>{data.person_publishes ? 'Only a person publishes these files.' : 'Its people or agents publish these files.'}</span>
+          <span>{data.person_publishes ? 'Only a person publishes these files.' : specialty ? 'Its lead agent or its people publish these files.' : 'Its people or agents publish these files.'}</span>
         )}
       </div>
       {error && <div className="mt-2 text-[13px] text-destructive">{error}</div>}

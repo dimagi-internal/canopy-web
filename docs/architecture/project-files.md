@@ -25,7 +25,7 @@ What is published runs in the turns of the project's member agents, with the sec
 
 The mechanics:
 - **Drafting** is anyone in that set. A draft is made on the live revision named as `base` (0 while nothing is live; 409 `stale_base` otherwise) and replaces any earlier draft.
-- **Publishing and rolling back** are anyone in that set, an agent only where a person does not publish (403 `person_publishes`). A browser steps up with a passkey; a PAT is allowed. `expect_root` refuses a draft that changed after it was read (409 `changed`). Both are audited settings (`project:<address>/files`).
+- **Publishing and rolling back** are anyone in that set, an agent only where a person does not publish (403 `person_publishes`), and on a [specialty](specialties.md) only its lead agent (403 `lead_publishes`). A browser steps up with a passkey; a PAT is allowed. `expect_root` refuses a draft that changed after it was read (409 `changed`). Both are audited settings (`project:<address>/files`).
 - **Discarding** a draft is its author, or someone who may publish it.
 - **Reading.** Everyone who reads the project reads its live files; a draft or a discarded revision only those who may write the files.
 

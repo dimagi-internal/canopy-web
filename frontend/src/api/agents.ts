@@ -337,6 +337,8 @@ export async function createProject(
       handle: '',
       priority: 0,
       status: 'active',
+      kind: 'project',
+      use_when: '',
       owner_note: '',
       owner_email: '',
       drive_folder_id: '',

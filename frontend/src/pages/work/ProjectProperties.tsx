@@ -12,6 +12,7 @@ import {
   HealthBadge,
   PersonPicker,
   ProjectStatusBadge,
+  SpecialtyBadge,
 } from '@/components/work/projectBits'
 import { useDirectory } from '@/components/work/useDirectory'
 import { ProjectKbLink, ProjectMcpInstall } from '@/pages/projects/WorkspaceProjects'
@@ -36,6 +37,7 @@ export function PropertyHeader({
   actions?: ReactNode
 }): JSX.Element {
   const editable = detail.may_edit
+  const specialty = detail.kind === 'specialty'
   const directory = useDirectory(workspace)
   const lead = detail.agent_slug || detail.steward_slug || ''
   const members = detail.member_agents ?? []
@@ -56,6 +58,32 @@ export function PropertyHeader({
           <PersonalBadge project={detail} />
           Only its lead and the agents on it can see this project.
         </p>
+      )}
+      {specialty && (
+        <div className="mt-1 text-[13px] text-muted-foreground" data-testid="specialty-when">
+          <p className="flex items-center gap-2">
+            <SpecialtyBadge project={detail} />
+            A way of working. Each agent on it is told in every run when to use it, and opens it then.
+          </p>
+          <label className="mt-1.5 flex items-start gap-2">
+            <span className="shrink-0 py-0.5">Use when</span>
+            {editable ? (
+              <EditableText
+                value={detail.use_when ?? ''}
+                multiline
+                rows={1}
+                maxLength={300}
+                disabled={false}
+                label="Use when"
+                placeholder="writing or reviewing code"
+                onSave={(use_when) => void onSave({ use_when })}
+                className="text-[13px] text-foreground"
+              />
+            ) : (
+              <span className="py-0.5 text-foreground">{detail.use_when}</span>
+            )}
+          </label>
+        </div>
       )}
       {actions}
       <button
@@ -84,7 +112,7 @@ export function PropertyHeader({
         <Prop label="Lead agent">
           <AgentPicker slug={lead} directory={directory} disabled={!editable} onChange={(steward) => void onSave({ steward })} />
         </Prop>
-        <Prop label="Agents">
+        <Prop label={specialty ? 'Used by' : 'Agents'}>
           <AgentsPicker
             slugs={members}
             lead={lead}
@@ -104,6 +132,11 @@ export function PropertyHeader({
         <Prop label="Target">
           <DateField label="Target date" value={detail.target_date} disabled={!editable} onChange={(target_date) => void onSave({ target_date })} />
         </Prop>
+        {editable && detail.visibility !== 'personal' && detail.status !== 'proposed' && (
+          <Prop label="Kind">
+            <KindControl detail={detail} onSave={onSave} />
+          </Prop>
+        )}
         {editable && (
           <Prop label="Main screen">
             <PrimaryScreenField
@@ -123,7 +156,7 @@ export function PropertyHeader({
             multiline
             disabled={false}
             label="Outcome"
-            placeholder="What done looks like"
+            placeholder={specialty ? 'What good looks like' : 'What done looks like'}
             onSave={(outcome) => void onSave({ outcome })}
             className="text-[14px] leading-relaxed text-foreground-secondary"
           />
@@ -199,6 +232,50 @@ function StatusControl({ detail, onChange }: { detail: ProjectDetail; onChange: 
   )
 }
 
+/** Project or specialty. A specialty needs its "use when" line first, so turning it on asks for it. */
+function KindControl({ detail, onSave }: { detail: ProjectDetail; onSave: (body: ProjectPatch) => Promise<void> }): JSX.Element {
+  const [asking, setAsking] = useState(false)
+  const [when, setWhen] = useState(detail.use_when ?? '')
+  const specialty = detail.kind === 'specialty'
+  const pick = (kind: string) => {
+    if (kind === 'specialty') setAsking(true)
+    else {
+      setAsking(false)
+      if (specialty) void onSave({ kind: 'project' })
+    }
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!when.trim()) return
+    setAsking(false)
+    void onSave({ kind: 'specialty', use_when: when.trim() })
+  }
+  const field = 'rounded border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground placeholder:text-placeholder'
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <select aria-label="Kind" value={asking || specialty ? 'specialty' : 'project'} onChange={(e) => pick(e.target.value)} className={field}>
+        <option value="project">Project</option>
+        <option value="specialty">Specialty</option>
+      </select>
+      {asking && !specialty && (
+        <form onSubmit={submit} className="flex flex-wrap items-center gap-1.5" data-testid="specialty-form">
+          <input
+            aria-label="When its agents should use it"
+            placeholder="Use when… writing or reviewing code"
+            value={when}
+            maxLength={300}
+            onChange={(e) => setWhen(e.target.value)}
+            className={`${field} w-56`}
+          />
+          <Button size="xs" type="submit" disabled={!when.trim()}>
+            Save
+          </Button>
+        </form>
+      )}
+    </span>
+  )
+}
+
 function Prop({ label, children }: { label: string; children: ReactNode }): JSX.Element {
   return (
     <>
@@ -238,6 +315,8 @@ function EditableText({
   label,
   className,
   multiline = false,
+  rows = 2,
+  maxLength,
   placeholder,
 }: {
   value: string
@@ -246,6 +325,8 @@ function EditableText({
   label: string
   className: string
   multiline?: boolean
+  rows?: number
+  maxLength?: number
   placeholder?: string
 }): JSX.Element {
   const [draft, setDraft] = useState(value)
@@ -263,7 +344,8 @@ function EditableText({
         value={draft}
         aria-label={label}
         placeholder={placeholder}
-        rows={2}
+        rows={rows}
+        maxLength={maxLength}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         className={`${field} resize-y placeholder:text-placeholder ${className}`}

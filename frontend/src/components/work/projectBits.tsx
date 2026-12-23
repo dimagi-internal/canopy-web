@@ -30,6 +30,16 @@ export function PersonalBadge({ project }: { project: Pick<Project, 'visibility'
   )
 }
 
+/** A way of working several agents adopt, rather than a piece of work with an end. */
+export function SpecialtyBadge({ project }: { project: Pick<Project, 'kind'> }): JSX.Element | null {
+  if (project.kind !== 'specialty') return null
+  return (
+    <span title="A way of working: the agents on it use its skills in their own work" data-testid="specialty-badge">
+      <StatusBadge tone="info">Specialty</StatusBadge>
+    </span>
+  )
+}
+
 export function HealthBadge({
   project,
   missing = true,
