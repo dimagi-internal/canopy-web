@@ -464,7 +464,9 @@ function ChatPageInner({
     <div className="flex h-full flex-col">
       {/* The header is for READING: the title and whether the agent is working.
           Actions live in ChatSessionMenu. Five buttons here once ran 145px past
-          a phone screen and scrolled the whole page sideways. */}
+          a phone screen and scrolled the whole page sideways. Everything but the
+          menu sits in one column that shrinks (the status under the title on a
+          phone), so no title, status or note can push the menu off the screen. */}
       <div
         className={clsx(
           'flex items-center gap-2 border-b border-border bg-background',
@@ -472,13 +474,14 @@ function ChatPageInner({
         )}
       >
         {!compact && <PhoneChatNav />}
+        <div className="flex min-w-0 flex-1 flex-col md:flex-row md:items-center md:gap-2">
         <div className={clsx('min-w-0', compact && 'flex items-baseline gap-1.5')}>
           {actions.renaming && meta && canRename ? (
             <TitleInput
               initial={meta.title ?? ''}
               onSave={actions.renameTo}
               onCancel={() => actions.setRenaming(false)}
-              className={clsx('w-64 font-semibold', compact ? 'text-[13px]' : 'text-sm')}
+              className={clsx('w-64 max-w-full font-semibold', compact ? 'text-[13px]' : 'text-sm')}
             />
           ) : canRename ? (
             <h1 className={clsx('truncate font-semibold text-foreground', compact ? 'text-[13px]' : 'text-sm')}>
@@ -504,6 +507,7 @@ function ChatPageInner({
             </p>
           )}
         </div>
+        <div className="flex min-w-0 items-center gap-2 md:max-w-[60%] md:shrink-0">
         <SessionStatusChip
           view={turn}
           boundRunner={meta?.runner_name}
@@ -515,12 +519,16 @@ function ChatPageInner({
         {id && meta?.delayed && (
           <DelayedMark id={id} workspace={meta.workspace} delayed={meta.delayed} testPrefix="session-delayed" />
         )}
-        {metaError && <span className="text-xs text-muted-foreground">· {metaError}</span>}
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+        {metaError && <span className="min-w-0 truncate text-xs text-muted-foreground">· {metaError}</span>}
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 md:ml-auto">
           {actions.closeNote && <span className="text-[12px] text-muted-foreground">{actions.closeNote}</span>}
           {actions.deleteNote && <span role="alert" className="text-[12px] text-destructive">{actions.deleteNote}</span>}
           {actions.resetNote && <span className="text-[12px] text-muted-foreground">{actions.resetNote}</span>}
           {actions.slackNote && <span className="text-[12px] text-muted-foreground">{actions.slackNote}</span>}
+        </div>
+        </div>
+        <div className="flex shrink-0 items-center">
           {id && (
             <ChatSessionMenu
               sessionId={id}

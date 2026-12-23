@@ -33,13 +33,13 @@ export function SessionStatusChip({
   const chip = statusChip({ view, boundRunner, requestedRunner, runsIn })
   if (!fleet || !chip) return chip
   return (
-    <span className="flex shrink-0 items-center gap-1">
+    <span className="flex min-w-0 items-center gap-1">
       {chip}
       <Link
         to={fleetMachinePath(fleet)}
         data-testid="chat-runner-fleet"
         title="This session's machine in its runner fleet"
-        className="shrink-0 text-[12px] text-muted-foreground hover:text-foreground hover:underline"
+        className="min-w-0 truncate text-[12px] text-muted-foreground hover:text-foreground hover:underline"
       >
         · {fleetMachineLabel(fleet)}
       </Link>
@@ -63,38 +63,38 @@ function statusChip({
   const on = view.runner ? ` · ${where(view.runner)}` : ''
   if (view.phase === 'blocked') {
     return (
-      <span data-testid="turn-phase" data-phase="blocked" title={title} className="flex shrink-0 items-center gap-1 text-[12px] font-medium text-warning">
-        <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-warning" />
-        {view.label}{on}
+      <span data-testid="turn-phase" data-phase="blocked" title={title} className="flex min-w-0 items-center gap-1 text-[12px] font-medium text-warning">
+        <span className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-warning" />
+        <span className="truncate">{view.label}{on}</span>
       </span>
     )
   }
   if (view.phase === 'working') {
     return (
-      <span data-testid="turn-phase" data-phase="working" title={title} className="flex shrink-0 items-center gap-1 text-[12px] font-medium text-success">
-        <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
-        {view.label}{on}
+      <span data-testid="turn-phase" data-phase="working" title={title} className="flex min-w-0 items-center gap-1 text-[12px] font-medium text-success">
+        <span className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-success" />
+        <span className="truncate">{view.label}{on}</span>
       </span>
     )
   }
   if (view.phase === 'queued') {
     return (
-      <span data-testid="turn-phase" data-phase="queued" title={title} className="flex shrink-0 items-center gap-1 text-[12px] font-medium text-muted-foreground">
-        <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground" />
-        {view.label}{on}
+      <span data-testid="turn-phase" data-phase="queued" title={title} className="flex min-w-0 items-center gap-1 text-[12px] font-medium text-muted-foreground">
+        <span className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-muted-foreground" />
+        <span className="truncate">{view.label}{on}</span>
       </span>
     )
   }
   if (boundRunner) {
     return (
-      <span data-testid="turn-phase" data-phase="idle" title={title} className="shrink-0 text-[12px] text-muted-foreground">
+      <span data-testid="turn-phase" data-phase="idle" title={title} className="min-w-0 truncate text-[12px] text-muted-foreground">
         {view.label} · {where(boundRunner)}
       </span>
     )
   }
   if (requestedRunner) {
     return (
-      <span data-testid="turn-phase" data-phase="idle" className="shrink-0 text-[12px] text-muted-foreground">
+      <span data-testid="turn-phase" data-phase="idle" className="min-w-0 truncate text-[12px] text-muted-foreground">
         <span data-testid="chat-requested-runner">starts on {requestedRunner} with your first message</span>
       </span>
     )
