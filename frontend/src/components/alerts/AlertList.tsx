@@ -31,6 +31,7 @@ export const KIND_LABEL: Record<string, string> = {
   runner_fleet: 'Runner fleet',
   turn_failure: 'Failures',
   unclaimable_turns: 'Stuck runs',
+  stalled_turn: 'Stalled run',
   device_key_pending: 'Device key',
   vault_key_missing: 'Vault key',
   vault_read_anomaly: 'Vault read',
