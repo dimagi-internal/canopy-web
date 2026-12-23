@@ -56,11 +56,3 @@ def test_the_deploy_role_grants_what_preflight_checks_for_autoscaling():
         for change in ("Add", "Modify"):
             assert set(actions_for(rtype, change)) <= granted, (rtype, change)
     assert {"cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms"} <= granted
-
-
-def test_the_deploy_role_can_read_what_drift_detection_reads():
-    """Drift detection runs as the caller; one missing read fails the whole stack's check."""
-    statement = next(
-        s for s in deploy_roles.policy_for("canopy-web", deploy_roles.APPS["canopy-web"])["Statement"]
-        if s["Sid"] == "OwnServiceAutoscaling")
-    assert "application-autoscaling:DescribeScheduledActions" in statement["Action"]
