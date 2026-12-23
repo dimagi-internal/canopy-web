@@ -317,7 +317,9 @@ class Reporter:
         if not isinstance(level, int) or level < logging.ERROR:
             return
         name = record.name or ""
-        if name.startswith(("canopy_sdk.errors", "django.security")):
+        # Sentry's own loggers too: they speak of its uploads, not of the product, and it drops these lines itself
+        # only after this hook has seen them.
+        if name.startswith(("canopy_sdk.errors", "django.security", "sentry_sdk")):
             return
         self._guarded(lambda: self._record(record))
 

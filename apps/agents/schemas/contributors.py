@@ -141,7 +141,8 @@ class ContributorBriefOut(StrictModel):
     id: int
     display_name: str
     role: str = ""
-    source: Literal["fact", "turn", "manual", "summary", "review", "backing", "reply", "idea"] = Field(
+    source: Literal["fact", "turn", "manual", "summary", "review", "backing", "reply", "checkin",
+                    "idea"] = Field(
         description="How they joined (a participant row's source), or `idea`: not a participant, "
                     "but an idea's own evidence (its human why, or the turn that raised it) names them.")
     since: dt.datetime
