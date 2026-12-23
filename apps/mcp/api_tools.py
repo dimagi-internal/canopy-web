@@ -273,6 +273,9 @@ EXCLUDED: dict[str, str] = {
     # A login as a turn's agent: only the box's own runner token is accepted (a
     # person's token, and so any MCP call, is refused), so as a tool it could only fail.
     "turn_agent_token": _RUNNER,
+    # Needs the machine's signature on the request itself, which a tool call cannot carry,
+    # and answers with a login.
+    "create_machine_login": "needs a device proof signed for this URL and returns a login; the canopy CLI calls it",
 }
 
 def excluded_reason(path: str, method: str, operation: dict) -> str | None:

@@ -363,6 +363,7 @@ from apps.agents.api_rotation_campaigns import router as rotation_campaigns_rout
 from apps.agents.api_credentials import router as agent_credentials_router  # noqa: E402
 from apps.agents.api_github import router as agent_github_router  # noqa: E402
 from apps.agents.api_pat_rotation import router as agent_pat_rotation_router  # noqa: E402
+from apps.agents.api_machine_login import router as agent_machine_login_router  # noqa: E402
 from apps.agents.api_stored_login import router as agent_stored_login_router  # noqa: E402
 from apps.agents.api_secret_requests import router as agent_secret_requests_router  # noqa: E402
 from apps.agents.api_sender_trust import router as agent_sender_trust_router  # noqa: E402
@@ -586,6 +587,7 @@ api.add_router("/agents", agent_turns_router)
 api.add_router("/agents", agent_skills_router)
 api.add_router("/agents", agent_board_router)
 api.add_router("/agents", agent_credentials_router)
+api.add_router("/agents", agent_machine_login_router)  # an agent login a machine signed for
 # The rest of an agent's secrets, split out of `api_credentials`. None of these paths can be
 # shadowed by `/{slug}/credentials/{name}` or shadow it, so their order among themselves is free.
 api.add_router("/agents", agent_vault_zk_router)

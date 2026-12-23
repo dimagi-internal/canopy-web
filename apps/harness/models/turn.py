@@ -808,6 +808,27 @@ class TurnAgentToken(models.Model):
         return f"turn-agent-token:{self.turn_id}"
 
 
+class MachineAgentToken(models.Model):
+    """An agent login one MACHINE got by signing for it (`machine_logins`), outside any turn.
+
+    `POST /api/agents/{slug}/machine-login` trades the agent's stored login plus a proof
+    from an approved device key for this short-lived `PersonalToken`. The row says which
+    machine it was issued to; it ends with that key (`machine_logins.revoke_for_key`)."""
+
+    agent = models.ForeignKey("agents.Agent", on_delete=models.CASCADE, related_name="+")
+    runner = models.ForeignKey(Runner, on_delete=models.CASCADE, related_name="+")
+    device_key = models.ForeignKey("harness.RunnerDeviceKey", on_delete=models.CASCADE, related_name="+")
+    token = models.OneToOneField("tokens.PersonalToken", on_delete=models.CASCADE,
+                                 related_name="machine_grant")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"machine-agent-token:{self.agent_id}@{self.runner_id}"
+
+
 class ActAsGrant(models.Model):
     """An agent, in a turn a person started, acting AS that person on canopy-web — once
     they approved it with their passkey (`apps/harness/act_as.py`).

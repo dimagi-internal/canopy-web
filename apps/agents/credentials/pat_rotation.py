@@ -174,7 +174,8 @@ def _expire_strays(agent, *, keep, now) -> int:
     their own lifetime — apps/harness/turn_agent_tokens.py) and OAuth grants' tokens."""
     end = now + OVERLAP
     qs = (PersonalToken.objects.filter(user_id=agent.user_id, revoked_at__isnull=True,
-                                       oauth_grant__isnull=True, turn_grant__isnull=True)
+                                       oauth_grant__isnull=True, turn_grant__isnull=True,
+                                       machine_grant__isnull=True)
           .exclude(pk=keep.pk)
           .filter(models.Q(expires_at__isnull=True) | models.Q(expires_at__gt=end)))
     return qs.update(expires_at=end)

@@ -30,3 +30,12 @@ class StoredLoginUseOut(StrictModel):
     last_seen: dt.datetime
     count: int
     last_status: int = 0
+
+
+class MachineLoginOut(StrictModel):
+    """A short-lived login as the agent, for the machine whose device key signed for it."""
+
+    token: str
+    expires_at: dt.datetime
+    agent_slug: str
+    machine: str

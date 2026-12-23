@@ -8,8 +8,8 @@ it lapses every call the agent makes with it fails. So within `WARN_WITHIN` of t
 newest stored login token, with rotation off, its admins are told how to re-mint it.
 
 Resolves when a token that lives past the window exists (re-minted), or rotation is
-turned on. Turn-scoped logins (`TurnAgentToken`, hours long) are not stored logins and
-never count.
+turned on. Logins issued for hours (a turn's `TurnAgentToken`, a machine's
+`MachineAgentToken`) are not stored logins and never count.
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def settings_path(workspace: str, slug: str) -> str:
 
 def _stored_tokens(agent, now):
     return (PersonalToken.objects.filter(user_id=agent.user_id, revoked_at__isnull=True,
-                                         turn_grant__isnull=True)
+                                         turn_grant__isnull=True, machine_grant__isnull=True)
             .exclude(expires_at__lte=now))
 
 

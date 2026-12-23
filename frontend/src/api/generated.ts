@@ -8482,6 +8482,31 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/agents/{slug}/machine-login": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Trade an agent's stored login and this machine's signature for a short-lived login
+         * @description A login as the agent for the machine that signed this request, valid for 12 hours.
+         *     Send the agent's stored canopy login as the bearer and a device proof for this URL
+         *     (`DPoP`, or `X-Canopy-Aws-Proof` on an EC2 box). 404 unless the bearer is this agent's
+         *     stored login: a person's token, or a login issued for a turn, gets none. 401 without a
+         *     proof from an approved key of a machine that may hold the agent. It ends early when
+         *     that key is revoked.
+         */
+        readonly post: operations["create_machine_login"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/agents/{slug}/vault/zk": {
         readonly parameters: {
             readonly query?: never;
@@ -42365,6 +42390,23 @@ export interface components {
              * Format: date-time
              */
             readonly last_seen_at: string;
+        };
+        /**
+         * MachineLoginOut
+         * @description A short-lived login as the agent, for the machine whose device key signed for it.
+         */
+        readonly MachineLoginOut: {
+            /** Token */
+            readonly token: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            readonly expires_at: string;
+            /** Agent Slug */
+            readonly agent_slug: string;
+            /** Machine */
+            readonly machine: string;
         };
         /**
          * VaultKeeperPinsOut
@@ -83822,6 +83864,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["AgentCredentialAlertOut"][];
+                };
+            };
+        };
+    };
+    readonly create_machine_login: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MachineLoginOut"];
                 };
             };
         };
