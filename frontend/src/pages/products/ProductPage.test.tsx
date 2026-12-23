@@ -20,7 +20,7 @@ const PROBLEM: ProductProblemOut = {
   with_person: false, asked_for: '',
 }
 const PAGE: ProductProblemsOut = {
-  product: 'shop', name: 'Shop', workspace: 'acme', may_manage: true, state: 'reporting', parts: [],
+  product: 'shop', name: 'Shop', workspace: 'acme', may_manage: true, state: 'reporting', built_in: false, parts: [],
   last_report_at: '2026-12-22T00:00:00Z', last_test_at: null, release: 'r2', responder: { slug: 'keeper', name: 'Keeper' },
   responder_chosen: true, open: 1, fixed: 2, ignored: 0, problems: [PROBLEM],
 }
@@ -82,6 +82,12 @@ describe('ProductPage', () => {
     expect(screen.getByTestId('product-state').textContent).toContain('never reported')
     expect(screen.getByTestId('product-connect').hasAttribute('open')).toBe(true)
     expect(screen.getByTestId('product-connect').textContent).toContain('canopy_test_error')
+  })
+
+  it('has nothing to connect for Canopy itself', async () => {
+    show({ built_in: true })
+    await screen.findByTestId('problem-4')
+    expect(screen.queryByTestId('product-connect')).toBeNull()
   })
 
   it('shows a member the problems and no way to change them', async () => {

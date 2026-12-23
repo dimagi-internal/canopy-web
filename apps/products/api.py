@@ -15,7 +15,7 @@ from typing import Literal
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db.models import Count
+from django.db.models import Count, Max
 from django.http import HttpRequest
 from django.utils import timezone
 from ninja import Router, Status
@@ -32,7 +32,8 @@ from apps.workspaces import services as wsvc
 
 from . import manifest as mf
 from . import page_routes, problem_work, problems, services, usage
-from .models import AreaChange, ErrorFeed, Product, ProductArea, ProductKey, ProductProblem
+from .canopy_usage import CANOPY
+from .models import AreaChange, AreaWeek, ErrorFeed, Product, ProductArea, ProductKey, ProductProblem
 from .schemas import (AreaChangeOut, AreaUsageIn, AreaUsageStoredOut,
                       ManifestImportIn, ManifestImportOut, PageViewsIn, PageViewsOut, ProductAreaIn, ProductAreaOut,
                       ProductAreaPatchIn, ProductConnectionOut, ProductIn, ProductKeyIn, ProductKeyMintedOut,
@@ -147,14 +148,20 @@ def update_product(request: HttpRequest, slug: str, payload: ProductPatchIn) -> 
             summary="How a product reports to canopy: its host site, its keys, its last report")
 @gate("brain.manage")
 def get_product_connection(request: HttpRequest, slug: str) -> dict:
-    """Owners and admins of the product's workspace only."""
+    """Owners and admins of the product's workspace only. `built_in` is canopy itself: it counts its own use every hour
+    and `last_report_at` is the latest count."""
     p = _product(request, slug)
     _manager(request, p)
     site = p.site if p.site_id and p.site.revoked_at is None else None
-    return {"product": p.slug, "site": site.name if site else "",
+    built_in = p.slug == CANOPY
+    last, via = p.last_report_at, p.last_report_via
+    if built_in:
+        last = p.reports.filter(source=AreaWeek.CANOPY).aggregate(at=Max("received_at"))["at"]
+        via = "built_in" if last else ""
+    return {"product": p.slug, "built_in": built_in, "site": site.name if site else "",
             "sites": sorted(services.sites_of(p.workspace_id).values_list("name", flat=True)),
             "keys": p.keys.filter(revoked_at__isnull=True).count(),
-            "last_report_at": p.last_report_at, "last_report_via": p.last_report_via}
+            "last_report_at": last, "last_report_via": via}
 
 
 @router.get("/products/{slug}", response={200: ProductOut, **refusals(404)}, summary="One product and its areas")
@@ -327,7 +334,7 @@ def list_product_problems(request: HttpRequest, slug: str,
     shown = list(rows.filter(status=status).select_related("investigation__agent")[:200])
     agent = problem_work.responder(p)
     return {"product": p.slug, "name": p.name, "workspace": p.workspace_id, "may_manage": _may_manage(request, p),
-            "state": problems.state_of(feed), "parts": problems.parts_of(feed),
+            "state": problems.state_of(feed), "built_in": p.slug == CANOPY, "parts": problems.parts_of(feed),
             "last_report_at": feed.last_report_at if feed else None,
             "last_test_at": feed.last_test_at if feed else None, "release": feed.release if feed else "",
             "responder": _agent_ref(agent), "responder_chosen": bool(agent and p.responder_id == agent.pk),

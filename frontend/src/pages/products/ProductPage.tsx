@@ -113,7 +113,7 @@ function Nothing({ d, tab }: { d: ProductProblemsOut; tab: ProblemStatus }): JSX
   if (d.state === 'reporting') return <EmptyState title="No open problems." />
   return (
     <EmptyState title={d.state === 'never' ? 'Not connected yet.' : 'Nothing listed, but the product has stopped reporting.'}>
-      {d.state === 'never' ? 'Follow the steps below, and its errors appear here.' : null}
+      {d.state === 'never' && !d.built_in ? 'Follow the steps below, and its errors appear here.' : null}
     </EmptyState>
   )
 }
@@ -273,7 +273,7 @@ from canopy_sdk.django import errors
 errors.install("${slug}", release=settings.APP_RELEASE)`
 
 function ConnectSteps({ d }: { d: ProductProblemsOut }): JSX.Element | null {
-  if (!d.may_manage) return null
+  if (!d.may_manage || d.built_in) return null
   return (
     <details open={d.state === 'never'} className="rounded-lg border border-border bg-card p-4 text-[13px]"
              data-testid="product-connect">
