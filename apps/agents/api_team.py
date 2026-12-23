@@ -1,6 +1,7 @@
 """`/api/workspaces/{team}/team`: one team as its members see it.
 
-    GET    /api/workspaces/{team}/team     its people, agents and the machines they run on
+    GET    /api/workspaces/{team}/team          its purpose, people, agents and the machines they run on
+    PUT    /api/workspaces/{team}/team/purpose  what it is for (its owners and admins)
 
 A team (`apps/workspaces/teams.py`) is closed: a non-member gets 404, the parent workspace's owners
 included. An account its agents use is a connection lent to them (`apps/connections`).
@@ -13,12 +14,13 @@ from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
 from apps.api.route_gates import gate
+from apps.events import audit
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.gates import membership_or_404, require
 
 from .models import Agent
-from .schemas.credentials import TeamAgentOut, TeamMachineOut, TeamPageOut, TeamPersonOut
+from .schemas.credentials import TeamAgentOut, TeamMachineOut, TeamPageOut, TeamPersonOut, TeamPurposeIn
 
 router = Router(auth=session_auth, tags=["workspaces"])
 
@@ -73,8 +75,26 @@ def _machines(agents) -> list[TeamMachineOut]:
             summary="A team you are in: its people, agents and the machines they run on")
 @gate("member")  # a team member only: membership_or_404 refuses everyone else, the parent's owners included
 def get_team(request: HttpRequest, slug: str) -> TeamPageOut:
-    """Who is in the team (people and agents, with their roles) and the machines its agents run on."""
-    m = _team_membership(request.user, slug)
+    """What the team is for, who is in it (people and agents, with their roles) and the machines its
+    agents run on."""
+    return _page(_team_membership(request.user, slug))
+
+
+@router.put("/{slug}/team/purpose", response=TeamPageOut, summary="Say what a team is for (its admins and owners)")
+@gate("members.manage", setting=True)
+def set_team_purpose(request: HttpRequest, slug: str, payload: TeamPurposeIn) -> TeamPageOut:
+    """The team's agents are given this, with who else is in the team, at the start of every turn."""
+    m = _team_membership(request.user, slug, perms.MEMBERS_MANAGE)
+    team, before = m.workspace, m.workspace.purpose
+    team.purpose = payload.purpose.strip()
+    if team.purpose != before:
+        team.save(update_fields=["purpose", "updated_at"])
+        audit.note_change(scope=f"team:{team.slug}", before={"purpose": before}, after={"purpose": team.purpose},
+                          workspace=team, summary=f"{request.user.email} changed what the team is for")
+    return _page(m)
+
+
+def _page(m) -> TeamPageOut:
     team = m.workspace
     rows = wsvc.effective_memberships(team)
     agent_of = wsvc.agent_slugs_of([r.user_id for r in rows])
@@ -85,17 +105,19 @@ def get_team(request: HttpRequest, slug: str) -> TeamPageOut:
         if r.user_id in agent_of:
             a = by_slug.get(agent_of[r.user_id])
             agent_rows.append(TeamAgentOut(slug=agent_of[r.user_id], name=a.name if a else agent_of[r.user_id],
-                                           role=r.role, email=(a.email or "") if a else ""))
+                                           role=r.role, email=(a.email or "") if a else "",
+                                           description=a.description if a else ""))
         else:
             people.append(TeamPersonOut(user_id=r.user_id, email=r.user.email, name=r.user.get_full_name().strip(),
                                         role=r.role))
     seated = {a.slug for a in agent_rows}
     # An agent that lives in the team is in it even without a seat (it acts under its own login's seat).
-    agent_rows += [TeamAgentOut(slug=a.slug, name=a.name, role="", email=a.email or "")
+    agent_rows += [TeamAgentOut(slug=a.slug, name=a.name, role="", email=a.email or "",
+                                description=a.description)
                    for a in agents if a.slug not in seated]
     return TeamPageOut(
         slug=team.slug, name=team.display_name, workspace=team.parent_id or "", role=m.role,
         can_manage=perms.role_allows(m.role, perms.MEMBERS_MANAGE),
-        people=sorted(people, key=lambda p: p.email), agents=sorted(agent_rows, key=lambda a: a.slug),
+        purpose=team.purpose, people=sorted(people, key=lambda p: p.email), agents=sorted(agent_rows, key=lambda a: a.slug),
         machines=_machines(agents))
 

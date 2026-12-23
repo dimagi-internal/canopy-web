@@ -73,6 +73,10 @@ class Workspace(models.Model):
     slug = models.CharField(primary_key=True, max_length=64, validators=[validate_slug])
     display_name = models.CharField(max_length=200)
     kind = models.CharField(max_length=12, choices=KIND_CHOICES, default=WORKSPACE)
+    #: What a TEAM is for, in its people's words. Its agents are given it, with who else is in the
+    #: team, on every turn (`apps/agents/team_context.py`). Blank for a workspace.
+    PURPOSE_MAX = 600
+    purpose = models.CharField(max_length=PURPOSE_MAX, blank=True, default="", db_default="")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
