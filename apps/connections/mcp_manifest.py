@@ -44,6 +44,15 @@ def _client_takes_mcp(cls, app) -> bool:
     return True
 
 
+def classes_for(agent, conn) -> tuple[str, ...]:
+    """The tool classes `agent` is given on `conn`: every one on its own, the lend's on one lent to it. For canopy's
+    own tools too (`agent_calls`)."""
+    if conn.agent_id == agent.pk:
+        return mcp_catalog.CLASSES
+    grant = ConnectionGrant.objects.filter(connection=conn, agent=agent).first()
+    return tuple(grant.tool_classes or ()) if grant is not None else ()
+
+
 def _source(agent, provider: str, turn) -> tuple[object, list[str], tuple[str, ...], str] | None:
     """(app, granted scopes, classes, account label) of the agent's own or lent connection for `provider`, else
     None. A turn's temporary lend is offered no MCP server: the box stages it in the same per-agent file as the
@@ -55,12 +64,7 @@ def _source(agent, provider: str, turn) -> tuple[object, list[str], tuple[str, .
         conn = services.connection_for_agent(agent, provider, turn=turn)
     except services.ConnectionError:
         return None
-    if conn.agent_id == agent.pk:
-        classes = mcp_catalog.CLASSES
-    else:
-        grant = ConnectionGrant.objects.filter(connection=conn, agent=agent).first()
-        classes = tuple(grant.tool_classes or ()) if grant is not None else ()
-    return conn.app, conn.scopes.split(), classes, conn.account_label
+    return conn.app, conn.scopes.split(), classes_for(agent, conn), conn.account_label
 
 
 def for_turn(agent, turn) -> list[ServerEntry]:

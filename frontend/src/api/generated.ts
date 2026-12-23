@@ -819,6 +819,240 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/salesforce/account": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * My Salesforce account and what I may do
+         * @description Which Salesforce account this agent's calls are made as, and whether it may read, change or delete. Calls
+         *     nothing at Salesforce. 409 `not_connected` when the agent has none.
+         */
+        readonly get: operations["salesforce_account"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/salesforce/query": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Run a SOQL query in Salesforce
+         * @description Send `soql`, or `next_page` from the answer before. Reports and dashboards are records too: find one with
+         *     `SELECT Id, Name, FolderName FROM Report WHERE Name LIKE '%Pipeline%'` (`Dashboard` has `Title`).
+         */
+        readonly get: operations["salesforce_query"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/salesforce/search": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Search Salesforce text (SOSL)
+         * @description Search across objects, as in `FIND {Acme} IN NAME FIELDS RETURNING Account(Id, Name), Contact(Id, Name)`.
+         */
+        readonly get: operations["salesforce_search"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/salesforce/objects/{object_name}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A Salesforce object's fields and relationships
+         * @description Each field's name, label, type, picklist values and whether it can be set, and the child relationships. With
+         *     `everything`, Salesforce's whole description, which is very large.
+         */
+        readonly get: operations["salesforce_describe"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/salesforce/reports/{report_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Run a Salesforce report
+         * @description The report's results. `describe_only` gives its columns, filters and groupings instead.
+         */
+        readonly get: operations["salesforce_report"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/salesforce/dashboards/{dashboard_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A Salesforce dashboard's data
+         * @description Each component's data as of the dashboard's last refresh. `describe_only` gives its layout and filters.
+         */
+        readonly get: operations["salesforce_dashboard"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/salesforce/records/{object_name}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Create a Salesforce record
+         * @description Create one record, such as an Account with `{"Name": "Acme"}`. For a meeting use `salesforce_log_meeting`.
+         *     Salesforce's own validation message comes back when it refuses.
+         */
+        readonly post: operations["salesforce_create_record"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/salesforce/records/{object_name}/{record_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /**
+         * Delete a Salesforce record
+         * @description Move it to Salesforce's Recycle Bin, which empties after about 15 days. Only for a duplicate, a test or junk;
+         *     to retire a real contact, update them instead.
+         */
+        readonly delete: operations["salesforce_delete_record"];
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Update a Salesforce record
+         * @description Change only the fields you send. To retire a real contact who left, set `Contact_Status_Reason__c` to
+         *     `Left the organization` here rather than deleting them: their history stays.
+         */
+        readonly patch: operations["salesforce_update_record"];
+        readonly trace?: never;
+    };
+    readonly "/api/salesforce/meetings": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Log a meeting in Salesforce
+         * @description Log a calendar meeting once, on the right record. One that has started is an Event (`held`); one to come is a
+         *     Task (`booked`). It goes on the person's open Lead when they have one. Running it again over the same calendar
+         *     is safe: `already_logged`, or `marked_held` when a booked meeting has since happened.
+         */
+        readonly post: operations["salesforce_log_meeting"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/salesforce/leads/{lead_id}/convert": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Convert a Salesforce Lead
+         * @description Convert a Lead the way Dimagi's Salesforce does it (its own `convert-lead` service sets the fields), into a new
+         *     or an existing Account and Contact.
+         */
+        readonly post: operations["salesforce_convert_lead"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/salesforce/contacts/{contact_id}/lead": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Create a Lead from a Salesforce Contact
+         * @description Run Dimagi's own "Create Lead from Contact" flow. When it finds a duplicate it makes nothing: the answer has an
+         *     empty `NewLeadID` and `isDuplicate` true.
+         */
+        readonly post: operations["salesforce_create_lead_from_contact"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/me/connections/{provider}/material": {
         readonly parameters: {
             readonly query?: never;
@@ -28120,6 +28354,192 @@ export interface components {
              * @default false
              */
             readonly machine_revokes: boolean;
+        };
+        /** SalesforceAccountOut */
+        readonly SalesforceAccountOut: {
+            /**
+             * Account
+             * @description The Salesforce username calls are made as.
+             */
+            readonly account: string;
+            /**
+             * Whose
+             * @description `own`: this agent's. `lent`: another's, lent to it. `person`: lent for now by whoever started this run.
+             * @enum {string}
+             */
+            readonly whose: "own" | "lent" | "person";
+            /**
+             * Held By
+             * @description The agent (or person) whose connection it is.
+             */
+            readonly held_by: string;
+            /**
+             * May
+             * @description What it may be used for here: `read`, `change`, `delete`.
+             */
+            readonly may: readonly string[];
+        };
+        /** SalesforceRowsOut */
+        readonly SalesforceRowsOut: {
+            /**
+             * Total
+             * @description How many records match, on every page.
+             */
+            readonly total: number;
+            /** Records */
+            readonly records: readonly {
+                readonly [key: string]: unknown;
+            }[];
+            /**
+             * Next Page
+             * @description Send as `next_page` for more. Empty on the last page.
+             */
+            readonly next_page: string;
+        };
+        /** SalesforceAnswerOut */
+        readonly SalesforceAnswerOut: {
+            /**
+             * Answer
+             * @description Salesforce's own JSON answer.
+             */
+            readonly answer: unknown;
+        };
+        /** SalesforceSavedOut */
+        readonly SalesforceSavedOut: {
+            /** Object */
+            readonly object: string;
+            /** Id */
+            readonly id: string;
+            /**
+             * Done
+             * @enum {string}
+             */
+            readonly done: "created" | "updated" | "deleted";
+        };
+        /** SalesforceRecordIn */
+        readonly SalesforceRecordIn: {
+            /**
+             * Fields
+             * @description Field API names to values.
+             */
+            readonly fields: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Allow Duplicates
+             * @description Save even when the org's duplicate rules would stop it.
+             * @default false
+             */
+            readonly allow_duplicates: boolean;
+        };
+        /** SalesforceMeetingOut */
+        readonly SalesforceMeetingOut: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            readonly outcome: "held" | "booked" | "marked_held" | "already_logged";
+            /** Object */
+            readonly object: string;
+            /** Id */
+            readonly id: string;
+            /** Person Id */
+            readonly person_id: string;
+            /** Note */
+            readonly note: string;
+        };
+        /** SalesforceMeetingIn */
+        readonly SalesforceMeetingIn: {
+            /**
+             * Subject
+             * @description The calendar event's title.
+             */
+            readonly subject: string;
+            /**
+             * Start
+             * Format: date-time
+             * @description With its time zone: 2026-08-19T14:00:00-06:00.
+             */
+            readonly start: string;
+            /**
+             * End
+             * Format: date-time
+             */
+            readonly end: string;
+            /**
+             * Attendee Email
+             * @description The other person's address. Best: their open Lead is found for you.
+             * @default
+             */
+            readonly attendee_email: string;
+            /**
+             * Person Id
+             * @description Their Lead (or Contact) id, instead of attendee_email.
+             * @default
+             */
+            readonly person_id: string;
+            /**
+             * Related To Id
+             * @description An Account or Opportunity id to relate it to.
+             * @default
+             */
+            readonly related_to_id: string;
+            /**
+             * Description
+             * @default
+             */
+            readonly description: string;
+            /**
+             * Location
+             * @description Kept only for a meeting already held.
+             * @default
+             */
+            readonly location: string;
+            /**
+             * Owner Id
+             * @description The User whose meeting it was. Without it the activity belongs to the account the call is made as.
+             * @default
+             */
+            readonly owner_id: string;
+            /**
+             * Even If Logged
+             * @description Log it again although it is already there.
+             * @default false
+             */
+            readonly even_if_logged: boolean;
+        };
+        /** SalesforceConvertIn */
+        readonly SalesforceConvertIn: {
+            /**
+             * Conversion Outcome
+             * @description As set up in Salesforce, such as `Converted`.
+             */
+            readonly conversion_outcome: string;
+            /** Opportunity Name */
+            readonly opportunity_name?: string | null;
+            /** Existing Account Id */
+            readonly existing_account_id?: string | null;
+            /** Existing Contact Id */
+            readonly existing_contact_id?: string | null;
+            /** Contact Status */
+            readonly contact_status?: string | null;
+            /** Gsp Primary Contact */
+            readonly gsp_primary_contact?: boolean | null;
+            /** Disposition Notes */
+            readonly disposition_notes?: string | null;
+            /** Re Engagement Pathway */
+            readonly re_engagement_pathway?: string | null;
+            /** Re Engage Date */
+            readonly re_engage_date?: string | null;
+        };
+        /** SalesforceLeadFromContactIn */
+        readonly SalesforceLeadFromContactIn: {
+            /**
+             * Allow Duplicates
+             * @description Make it even when the flow finds a duplicate.
+             * @default false
+             */
+            readonly allow_duplicates: boolean;
         };
         /** ConnectionMaterialOut */
         readonly ConnectionMaterialOut: {
@@ -71781,6 +72201,621 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["DisconnectOut"];
+                };
+            };
+        };
+    };
+    readonly salesforce_account: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceAccountOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_query: {
+        readonly parameters: {
+            readonly query?: {
+                readonly soql?: string;
+                readonly next_page?: string;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceRowsOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_search: {
+        readonly parameters: {
+            readonly query: {
+                readonly sosl: string;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceAnswerOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_describe: {
+        readonly parameters: {
+            readonly query?: {
+                readonly everything?: boolean;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly object_name: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceAnswerOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_report: {
+        readonly parameters: {
+            readonly query?: {
+                readonly describe_only?: boolean;
+                /** @description `COLUMN=value`, each replacing the report's own filters. */
+                readonly where?: readonly string[];
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly report_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceAnswerOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_dashboard: {
+        readonly parameters: {
+            readonly query?: {
+                readonly describe_only?: boolean;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly dashboard_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceAnswerOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_create_record: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly object_name: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SalesforceRecordIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceSavedOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_delete_record: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly object_name: string;
+                readonly record_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceSavedOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_update_record: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly object_name: string;
+                readonly record_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SalesforceRecordIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceSavedOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_log_meeting: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SalesforceMeetingIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceMeetingOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_convert_lead: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly lead_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SalesforceConvertIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceAnswerOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_create_lead_from_contact: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly contact_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SalesforceLeadFromContactIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceAnswerOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
