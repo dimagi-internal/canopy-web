@@ -13,7 +13,7 @@ import {
   agentCantUse, CANT_USE, confirmPrompt, confirmWarning, shareAgainPrompt, vaultSetUpWarning,
   type UnreachableReason,
 } from '@/connections/reachWords'
-import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
+import { presetOf, presetsFor, TOOLS_LIMIT } from '@/connections/toolPresets'
 import { fingerprint } from '@/vault/zk'
 import type { ConnectionShare } from './useConnectionShare'
 
@@ -97,17 +97,18 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
   const { state, busy } = share
   if (!state) return null
   const toolSelect = (label: string, classes: readonly string[], change: (classes: string[]) => Promise<unknown>) => {
-    const at = presetOf(classes)
+    const presets = presetsFor(state.provider)
+    const at = presetOf(state.provider, classes)
     return (
       <select
         aria-label={`What ${label} may do`}
         className="rounded border border-border bg-background px-1 py-0.5 text-[12px]"
         value={at}
         disabled={busy}
-        onChange={(e) => void share.changeTools(() => change([...TOOL_PRESETS[Number(e.target.value)].classes]))}
+        onChange={(e) => void share.changeTools(() => change([...presets[Number(e.target.value)].classes]))}
       >
         {at < 0 && <option value={-1} disabled>{classes.join(', ') || 'Nothing'}</option>}
-        {TOOL_PRESETS.map((p, i) => <option key={p.label} value={i}>{p.label}</option>)}
+        {presets.map((p, i) => <option key={p.label} value={i}>{p.label}</option>)}
       </select>
     )
   }
@@ -164,6 +165,8 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
             </div>
           )}
         <SharedWithList rows={rows} onRemove={remove} disabled={busy} empty="No agent can use it yet." />
+        {rows.some((r) => r.control) && <p className="text-[12px] text-muted-foreground">{TOOLS_LIMIT}</p>}
+        {busy && <p role="status" className="text-[12px] text-muted-foreground">Saving…</p>}
         <ShareWithPicker
           choices={shareChoices(state)}
           onAdd={add}

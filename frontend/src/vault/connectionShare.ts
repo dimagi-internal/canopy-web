@@ -34,6 +34,7 @@
  * to that cannot read it yet blocks nothing: it stays sealed to and allowed, and reads the same
  * statement once its canopy is updated (canopy-web's `needs_update`).
  */
+import { breather } from './breathe'
 import type { ShareIn, ShareStateOut } from '@/api/connections'
 import type { ZkRecipientsOut } from '@/api/vault'
 import {
@@ -679,7 +680,9 @@ export async function trustFor(state: ShareStateOut, me: Unlocked, opts: { pins?
   const owner = await ownerOf(state, me)
   const keys = new Map<string, Jwk>()
   const byAgent = new Map<string, ZkRecipientsOut['recipients'][number][]>()
+  const breathe = breather()
   for (const c of state.candidates) {
+    await breathe()
     if (c.kind !== 'device' || !(await keyMatches(c.target, c.public_jwk as Jwk))) continue
     keys.set(c.target, c.public_jwk as Jwk)
     if (!c.agent_id) continue
@@ -698,7 +701,7 @@ export async function trustFor(state: ShareStateOut, me: Unlocked, opts: { pins?
     const data = { agent: a.slug, agent_id: a.id, kv: KV, recipients: byAgent.get(a.id) ?? [],
                    endorsements: (state.endorsements ?? []).filter((e) => e.agent_id === a.id), declared: [], stored: [] }
     assessments.set(a.id, await assess(data as unknown as ZkRecipientsOut,
-      { self: { userId: owner.userId, publicJwk: owner.publicJwk }, pins, accept: opts.accept }))
+      { self: { userId: owner.userId, publicJwk: owner.publicJwk }, pins, accept: opts.accept, breathe }))
   }
   const charters = new Map<string, StatementCharter[]>()
   if (state.statement_v !== 3) {
@@ -713,7 +716,7 @@ export async function trustFor(state: ShareStateOut, me: Unlocked, opts: { pins?
       charters.set(c.ecdh_jkt, [...(charters.get(c.ecdh_jkt) ?? []), c])
     }
   }
-  return { owner, keys, assessments, v3: await trustV3(state, me, owner, assessments), charters }
+  return { owner, keys, assessments, v3: await trustV3(state, me, owner, assessments, breathe), charters }
 }
 
 async function rsaMatches(target: string, jwk: unknown): Promise<RsaJwk | null> {
@@ -727,7 +730,7 @@ async function rsaMatches(target: string, jwk: unknown): Promise<RsaJwk | null> 
 
 /** The v3 half of `trustFor`: every key a v3 share would seal or sign by, checked here. */
 async function trustV3(state: ShareStateOut, me: Unlocked, owner: OwnerKey,
-                       assessments: Map<string, Assessment>): Promise<TrustV3> {
+                       assessments: Map<string, Assessment>, breathe: () => Promise<void>): Promise<TrustV3> {
   let ownerRsa: TrustV3['owner']
   const named = state.owner_rsa
   const member = state.candidates.find((c) => c.kind === 'member' && c.target === owner.userId)
@@ -767,6 +770,7 @@ async function trustV3(state: ShareStateOut, me: Unlocked, owner: OwnerKey,
   const vouches: TrustV3['vouches'] = []
   for (const e of state.endorsements ?? []) {
     if (e.v !== 3) continue
+    await breathe()
     const agentId = String(e.agent_id)
     const signer = await v3EndorserJkt(e, agentId)
     if (!signer) continue

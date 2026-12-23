@@ -18,7 +18,7 @@ import { Badge, Button } from 'canopy-ui/ui'
 import { scopedPath } from '@/lib/scopedLinks'
 import { agentCantUse } from '@/connections/reachWords'
 import { NeedsUpdate } from './NeedsUpdate'
-import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
+import { presetOf, presetsFor, TOOLS_LIMIT } from '@/connections/toolPresets'
 
 /**
  * Connect the services canopy acts on for you: one section per provider the API
@@ -451,7 +451,7 @@ function sharedWith(c: ConnectionOut, owner?: string): string[] {
   const viaTeam = new Set(teamShares.flatMap((t) => t.agents ?? []))
   const tools = new Map((c.agent_tools ?? []).map((t) => [t.agent, t.tool_classes ?? []] as const))
   const may = (sets: readonly (readonly string[])[]) => {
-    const words = new Set(sets.map(presetWords))
+    const words = new Set(sets.map((s) => presetWords(c.provider, s)))
     return words.size === 0 ? '' : words.size === 1 ? `: ${[...words][0]}` : ': access differs by agent'
   }
   const ofAgents = (slugs: readonly string[]) => slugs.flatMap((a) => (tools.has(a) ? [tools.get(a)!] : []))
@@ -464,9 +464,9 @@ function sharedWith(c: ConnectionOut, owner?: string): string[] {
   ]
 }
 
-function presetWords(classes: readonly string[]): string {
-  const at = presetOf(classes)
-  return (at < 0 ? classes.join(', ') || 'nothing' : TOOL_PRESETS[at].label).toLowerCase()
+function presetWords(provider: string, classes: readonly string[]): string {
+  const at = presetOf(provider, classes)
+  return (at < 0 ? classes.join(', ') || 'nothing' : presetsFor(provider)[at].label).toLowerCase()
 }
 
 /** Everything about a connection nobody needs at a glance, folded: each agent's own access, the runners that
@@ -524,7 +524,7 @@ function LentTools({ c, onChanged }: { c: ConnectionOut; onChanged?: () => void 
     setBusy(agent)
     setError('')
     try {
-      await setGrantTools(c.id, agent, [...TOOL_PRESETS[index].classes])
+      await setGrantTools(c.id, agent, [...presetsFor(c.provider)[index].classes])
       onChanged?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not change what this agent may do.')
@@ -535,7 +535,7 @@ function LentTools({ c, onChanged }: { c: ConnectionOut; onChanged?: () => void 
   return (
     <Fact label="Each agent may">
       {rows.map((r) => {
-        const at = presetOf(r.tool_classes)
+        const at = presetOf(c.provider, r.tool_classes)
         const id = `lent-tools-${c.id}-${r.agent}`
         return (
           <p key={r.agent} className="flex flex-wrap items-center gap-2">
@@ -548,11 +548,12 @@ function LentTools({ c, onChanged }: { c: ConnectionOut; onChanged?: () => void 
               onChange={(e) => void change(r.agent, Number(e.target.value))}
             >
               {at < 0 && <option value={-1} disabled>{r.tool_classes.join(', ') || 'Nothing'}</option>}
-              {TOOL_PRESETS.map((p, i) => <option key={p.label} value={i}>{p.label}</option>)}
+              {presetsFor(c.provider).map((p, i) => <option key={p.label} value={i}>{p.label}</option>)}
             </select>
           </p>
         )
       })}
+      <p>{TOOLS_LIMIT}</p>
       {error && <p role="alert" className="text-warning">{error}</p>}
     </Fact>
   )
