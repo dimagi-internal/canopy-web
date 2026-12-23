@@ -461,6 +461,9 @@ def record_session(
             logger.info("runner %s recorded session %s it is transferring away; left on %s",
                         runner.name, binding.session_id, binding.runner_id)
             return binding
+        if binding.runner_id != runner.id:
+            # The previous box's reading, not this one's (see `transfer_session`).
+            binding.last_interacted_at = None
         binding.thread_key = thread_key
         binding.runner = runner
         binding.host = runner.host

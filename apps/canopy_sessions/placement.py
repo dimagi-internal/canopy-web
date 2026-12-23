@@ -417,7 +417,12 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
         binding.agent_status = ""
         binding.agent_status_stale = False
         binding.tail = []
+        # `last_activity_at` reads this before the newest message, and only a laptop
+        # restamps it: kept, a session moved to a cloud box shows the day the laptop
+        # last reported it for as long as it lives there.
+        binding.last_interacted_at = None
         binding.save(update_fields=[
+            "last_interacted_at",
             "runner", "transferred_from", "transferred_at",
             "session_key", "host", "pending_question",
             "pending_answer", "close_requested", "agent_status",
