@@ -7,7 +7,8 @@ out), then lists and objects inside a row become a count, and only then are rows
 and how to read the rest. An answer that fits is untouched.
 
 A session's default tail (`SESSION_TOOL` with no `view` and not `full`) is shortened too
-(`shorten_session`): it is a window with a cursor already, so it starts later and says so.
+(`shorten_session`): it is a window with a cursor already, so it starts later and says so. So are
+a turn's events (`shorten_events`, which stops earlier) and a session's info (`shorten_info`).
 Any other tool that reads one thing, or the words of a conversation, answers in full.
 """
 from __future__ import annotations
@@ -27,6 +28,8 @@ WHOLE = frozenset({"list_messages", "list_steps"})
 SESSION_TOOL = "canopy_sessions_get_session"
 #: How long a tool call's or result's string may be in a tail that does not fit.
 TOOL_ROW_CHARS = 1000
+#: A turn's ledger, read forward from `after`; and everything stored about a session.
+EVENTS_TOOL, INFO_TOOL = "read_turn_events", "get_session_info"
 _TOOL_ROLES = ("tool_use", "tool_result")
 
 _LIST_NAME = re.compile(r"(?:^|_)list_")
@@ -126,3 +129,53 @@ def shorten_session(answer: dict) -> dict | None:
             f"with `before` {oldest}. Only what people typed: `view` \"userinput\".")
     return {**answer, "messages": kept, "oldest_loaded_turn_index": oldest,
             "has_more_before": bool(cut) or bool(answer.get("has_more_before")), "shortened": note}
+
+
+def _leading(rows: list, room: int) -> list:
+    """The rows from the start that fit in `room`; always at least the first."""
+    kept, used = [], 2
+    for row in rows:
+        used += _size(row) + 2
+        if used > room and kept:
+            break
+        kept.append(row)
+    return kept
+
+
+def shorten_events(answer: dict) -> dict | None:
+    """A turn's events made to fit, or None when they already do: long payload text is clipped,
+    then the page stops early and says which `after` reads on, so none is lost."""
+    rows = answer.get("events")
+    if not isinstance(rows, list) or not rows or _size(answer) <= MAX_LIST_CHARS:
+        return None
+    room = MAX_LIST_CHARS - _size({**answer, "events": []}) - 500  # the note
+    kept = _leading([_clip(r, TOOL_ROW_CHARS) for r in rows], room)
+    cut = len(rows) - len(kept)
+    note = (f"These events were too long for one answer: text over {TOOL_ROW_CHARS} characters is clipped"
+            f"{f', and {cut} later events are left out: read on with `after` ' + str(kept[-1]['seq']) if cut else ''}. "
+            "What was said in the turn: `read_turn_messages`.")
+    return {**answer, "events": kept, "shortened": note}
+
+
+def shorten_info(answer: dict) -> dict | None:
+    """A session's info made to fit, or None when it already does: empty fields of its turns go,
+    long text is clipped, then the oldest turns are left out (they come newest first)."""
+    turns = answer.get("turns")
+    if not isinstance(turns, list) or _size(answer) <= MAX_LIST_CHARS:
+        return None
+    whole = {**answer, "turns": [_without_empty(t) for t in turns]}
+    for keep in (1000, 300, 120):
+        short = _clip(whole, keep)
+        if _size(short) <= MAX_LIST_CHARS - 500:  # the note
+            break
+    else:
+        room = MAX_LIST_CHARS - 500 - _size({**short, "turns": []})
+        short["turns"] = _leading(short["turns"], room)
+    cut = len(turns) - len(short["turns"])
+    note = (f"This was too long for one answer: text over {keep} characters is clipped and a turn's empty fields are "
+            f"left out{f', and the {cut} oldest turns are not here' if cut else ''}. One turn in full: `get_turn`.")
+    return {**short, "shortened": note}
+
+
+#: What reads one thing and is still shortened, by tool.
+ONE_THING = {EVENTS_TOOL: shorten_events, INFO_TOOL: shorten_info}

@@ -665,6 +665,8 @@ class CanopyAPITool(OpenAPITool):
                 short = list_answers.shorten(result.structured_content)
             elif list_answers.is_session_tail(self.name, args):
                 short = list_answers.shorten_session(result.structured_content)
+            elif self.name in list_answers.ONE_THING:
+                short = list_answers.ONE_THING[self.name](result.structured_content)
             if short is not None:
                 return ToolResult(structured_content=short, meta=result.meta)
         return result

@@ -634,6 +634,15 @@ def task_held_by(turn):
     return agent_ask.task_of(turn, turn.acting_agent)
 
 
+def last_agent_reply(session: Session) -> str:
+    """The session's last reply when an agent wrote it and it can be read, else ""."""
+    if sensitivity.is_sensitive(session):
+        return ""
+    rows = transcript_read.with_last_reply(Session.objects.filter(pk=session.pk))
+    text, agent_last = transcript_read.last_reply_of(rows.first() or session, getattr(session, "runner_binding", None))
+    return (text or "") if agent_last else ""
+
+
 def classify(session: Session, *, empty_is_inert: bool = True) -> tuple[str, str]:
     """`(verdict, why)` for a session nobody is driving. INERT: nothing running or queued,
     no dialog waiting, its last turn finished cleanly, and its last reply (an agent's)

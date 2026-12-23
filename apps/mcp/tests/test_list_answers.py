@@ -86,3 +86,56 @@ def test_only_the_default_session_read_is_a_tail():
     for name, args in (("canopy_sessions_get_session", {"view": "conversation"}),
                        ("canopy_sessions_get_session", {"full": True}), ("get_task", {})):
         assert not list_answers.is_session_tail(name, args)
+
+
+def _events(n, text="word " * 600):
+    return {"events": [{"seq": i, "kind": "tool_end", "payload": {"text": text}} for i in range(1, n + 1)]}
+
+
+def test_a_turn_s_events_that_fit_are_untouched():
+    assert list_answers.shorten_events(_events(3)) is None
+
+
+def test_long_turn_events_stop_early_and_say_where_to_read_on():
+    got = list_answers.shorten_events(_events(200))
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    kept = [e["seq"] for e in got["events"]]
+    assert kept == list(range(1, kept[-1] + 1)) and kept[-1] < 200
+    assert f"`after` {kept[-1]}" in got["shortened"] and f"{200 - kept[-1]} later events" in got["shortened"]
+
+
+def test_turn_events_that_fit_once_clipped_are_all_there():
+    got = list_answers.shorten_events(_events(20))
+    assert len(got["events"]) == 20 and "left out" not in got["shortened"]
+
+
+def _info(n, text="word " * 600):
+    return {"session": {"id": "s", "title": "T"}, "turn_count": n, "children": [],
+            "turns": [{"id": f"t{i}", "prompt": text, "error": ""} for i in range(n)]}
+
+
+def test_a_session_s_info_is_clipped_before_any_turn_is_left_out():
+    assert list_answers.shorten_info(_info(3)) is None
+    got = list_answers.shorten_info(_info(50))
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    assert [t["id"] for t in got["turns"]] == [f"t{i}" for i in range(50)]
+    assert got["session"]["id"] == "s" and "not here" not in got["shortened"]
+
+
+def test_a_session_s_info_too_long_even_clipped_keeps_the_newest_turns():
+    info = _info(50)
+    for t in info["turns"]:
+        t.update({f"field_{i}": "x" * 110 for i in range(12)})
+    got = list_answers.shorten_info(info)
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    assert got["turns"][0]["id"] == "t0" and 0 < len(got["turns"]) < 50
+    assert f"the {50 - len(got['turns'])} oldest turns" in got["shortened"]
+
+
+@pytest.mark.parametrize("name", ["read_turn_events", "get_session_info"])
+def test_the_shortened_single_reads_are_real_tools(name):
+    from apps.api.api import api
+
+    ids = {op.operation_id or op.view_func.__name__ for _, router in api._routers
+           for view in router.path_operations.values() for op in view.operations}
+    assert name in list_answers.ONE_THING and name in ids
