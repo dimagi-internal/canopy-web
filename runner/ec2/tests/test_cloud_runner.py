@@ -2628,6 +2628,59 @@ def test_a_runner_that_starts_on_the_clone_before_reports_once_its_clone_is_curr
             monkeypatch.delitem(sys.modules, name)
 
 
+def test_a_deploy_closing_the_control_socket_is_a_reconnect_and_not_an_error(cloud_runner, monkeypatch, capsys):
+    """`run_over_ws` itself, on a socket the server closes."""
+    from canopy_sdk import errors
+
+    class Closed(Exception):
+        """`websocket.WebSocketConnectionClosedException`: not an OSError."""
+
+    class Socket:
+        def settimeout(self, seconds): pass
+        def close(self): pass
+
+        def recv(self):
+            raise Closed("Connection to remote host was lost.")
+
+    connects = []
+
+    def connect(*a, **kw):
+        connects.append(1)
+        if len(connects) == 2:
+            cloud_runner._stop = True
+        return Socket()
+
+    class Chores:
+        def __init__(self, runner_id): pass
+        def start(self): pass
+        def stop(self): pass
+
+    monkeypatch.setitem(sys.modules, "websocket", SimpleNamespace(
+        create_connection=connect, WebSocketConnectionClosedException=Closed,
+        WebSocketTimeoutException=type("Timeout", (Exception,), {})))
+    monkeypatch.setattr(errors.Reporter, "start", lambda self: None)
+    monkeypatch.setattr(cloud_runner, "_stop", False)
+    monkeypatch.setattr(cloud_runner, "_count_error", cloud_runner._count_error)
+    monkeypatch.setattr(cloud_runner, "_REPORTS_ERRORS", False)
+    monkeypatch.setattr(cloud_runner, "_WsChores", Chores)
+    monkeypatch.setattr(cloud_runner, "_bearer", lambda: "t")
+    monkeypatch.setattr(cloud_runner, "_drain", lambda *a: 0)
+    monkeypatch.setattr(cloud_runner, "_ws_request", lambda *a, **kw: {})
+    monkeypatch.setattr(cloud_runner, "_heartbeat_body", lambda ids: {})
+    for name in ("sync_refresh", "_observe_beat", "honour_stops", "maybe_retry_pending_finishes", "maybe_self_refresh",
+                 "maybe_sweep_disk", "maybe_keep_vaults", "maybe_sweep_kept"):
+        monkeypatch.setattr(cloud_runner, name, lambda *a, **kw: None)
+    monkeypatch.setattr(cloud_runner.time, "sleep", lambda seconds: None)
+    try:
+        cloud_runner._report_errors("r-1")
+        assert cloud_runner.run_over_ws("r-1") is True
+        counted = dict(errors._installed._groups)
+    finally:
+        errors.uninstall()
+    assert len(connects) == 2 and "ws loop error: Connection to remote host was lost." in capsys.readouterr().out
+    assert counted == {}
+
+
 def test_a_clone_without_the_sdk_costs_the_reports_and_nothing_else(cloud_runner, monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "canopy_sdk", None)
     cloud_runner._report_errors("r-1")

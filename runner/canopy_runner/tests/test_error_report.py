@@ -4,6 +4,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import sys
 
 import pytest
 from canopy_sdk import errors
@@ -69,6 +70,25 @@ def test_what_a_laptop_meets_every_day_is_not_an_error_of_the_runners(sent):
         except Exception:
             errors.capture()
     assert errors._installed.send() and sent == []                # and no errors means no report at all
+
+
+def test_a_control_socket_that_drops_is_not_an_error_but_a_broken_protocol_is(sent):
+    websocket = pytest.importorskip("websocket")
+    drops = error_report._socket_drops()
+    assert {cls.__name__ for cls in drops} == set(error_report.SOCKET_DROPS)
+    for cls in (*drops, websocket.WebSocketProtocolException):
+        try:
+            raise cls.__new__(cls)
+        except Exception:
+            errors.capture()
+    assert errors._installed.send()
+    [(_, _, body)] = sent
+    assert [p["type"].rsplit(".", 1)[-1] for p in body["problems"]] == ["WebSocketProtocolException"]
+
+
+def test_a_runner_without_websocket_client_still_reports(monkeypatch):
+    monkeypatch.setitem(sys.modules, "websocket", None)
+    assert error_report._socket_drops() == ()
 
 
 @pytest.mark.parametrize("answer", [ClientError("down", transient=True), ClientError("no route", status=404)])

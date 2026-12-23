@@ -17,6 +17,11 @@ logger = logging.getLogger(__name__)
 PACKAGES = ("canopy_runner", "canopy_acp", "canopy_transcript", "canopy_cron")
 #: What a laptop meets every day and nobody can fix here: no network, a file somebody holds, a program that failed.
 NOT_OURS = (OSError, http.client.HTTPException, subprocess.SubprocessError)
+#: The same on the control socket: it closed, or could not be opened. Every canopy-web deploy closes it, and both
+#: runners reconnect. `websocket-client` gives these classes of its own, not `OSError`s. Its protocol and payload
+#: errors are not here: those say one side sent something wrong.
+SOCKET_DROPS = ("WebSocketConnectionClosedException", "WebSocketTimeoutException", "WebSocketBadStatusException",
+                "WebSocketAddressException", "WebSocketProxyException")
 
 #: canopy's name for this part of it (`.canopy/product-areas.yaml`).
 AREA = "runners"
@@ -41,6 +46,15 @@ class _Runner:
         return answer or {}
 
 
+def _socket_drops() -> tuple[type, ...]:
+    """`SOCKET_DROPS` as classes; none where `websocket-client` is not installed (such a runner has no socket)."""
+    try:
+        import websocket
+    except ImportError:
+        return ()
+    return tuple(cls for cls in (getattr(websocket, name, None) for name in SOCKET_DROPS) if cls is not None)
+
+
 def install(post: Post, *, release: str, root: str = "", ignore: Iterable[type] = ()) -> bool:
     """Start counting this process's errors. False, and nothing else happens, when the SDK is not here."""
     try:
@@ -49,5 +63,5 @@ def install(post: Post, *, release: str, root: str = "", ignore: Iterable[type] 
         logger.warning("canopy_sdk is not installed: this runner's own errors are not reported")
         return False
     errors.install(_Runner(post), release=release, root=root, packages=PACKAGES, source=errors.INSTALLED,
-                   area=lambda: AREA, ignore=(*NOT_OURS, *ignore))
+                   area=lambda: AREA, ignore=(*NOT_OURS, *_socket_drops(), *ignore))
     return True
