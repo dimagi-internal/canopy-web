@@ -16,6 +16,7 @@ import json
 import subprocess
 
 import pytest
+from canopy_sdk import agent_definition as sdk
 
 from apps.agent_definitions import services
 from apps.agents import definition_git as git
@@ -49,7 +50,7 @@ def test_files_are_laid_over_the_scaffold_as_revision_1(w):
     assert store.read_file(rev, "skills/patrol/SKILL.md") == SKILL.encode()
     assert "persona.md" in rev.tree and "skills/turn/SKILL.md" in rev.tree  # the scaffold is under them
     plugin = json.loads(store.read_file(rev, ".claude-plugin/plugin.json"))
-    assert "hooks" not in plugin and plugin["version"] == "0.1.0"  # canopy's own, not the upload
+    assert plugin["hooks"] == {"x": 1} and plugin["version"] == "0.1.0"  # its own, under canopy's version
     assert AgentSkill.objects.filter(agent=agent, name="patrol").exists()
 
 
@@ -68,28 +69,29 @@ def test_a_files_text_is_kept_byte_for_byte_in_a_create_and_a_draft(w, agent):
 
 def test_a_refused_file_refuses_the_whole_create(w):
     r = _create(_browser(w["editor"]), files=[{"path": "CLAUDE.md", "content": "x\n"},
-                                              {"path": "hooks/hooks.json", "content": "{}"}])
+                                              {"path": ".gitmodules", "content": "{}"}])
     assert r.status_code == 422, r.content
-    assert [p["path"] for p in r.json()["problems"]] == ["hooks/hooks.json"]
+    assert [p["path"] for p in r.json()["problems"]] == [".gitmodules"]
     assert not Agent.objects.filter(slug="guide").exists()
 
 
 def test_drop_refused_leaves_them_out_and_names_them(w):
     r = _create(_browser(w["editor"]), drop_refused=True, files=[
         {"path": "CLAUDE.md", "content": "# Guide\n"},
-        {"path": "hooks/hooks.json", "content": "{}"},
-        {"path": "scripts/x.py", "content": "print()"},
+        {"path": ".gitmodules", "content": "{}"},
+        {"path": "scripts/x.py", "content": "key = 'ghp_" + "b" * 36},
         {"path": "persona.md", "content": "token: ghp_" + "a" * 36},
     ])
     assert r.status_code == 201, r.content
-    assert r.json()["dropped"] == ["hooks/hooks.json", "persona.md", "scripts/x.py"]
+    assert r.json()["dropped"] == [".gitmodules", "persona.md", "scripts/x.py"]
     rev = Agent.objects.get(slug="guide").live_revision
     assert store.read_file(rev, "CLAUDE.md") == b"# Guide\n"
-    assert "hooks/hooks.json" not in rev.tree and "scripts/x.py" not in rev.tree
+    assert ".gitmodules" not in rev.tree and "scripts/x.py" not in rev.tree
     assert b"ghp_" not in store.read_file(rev, "persona.md")  # the scaffold's persona stays
 
 
-def test_a_cap_on_the_whole_tree_is_never_dropped_around(w):
+def test_a_cap_on_the_whole_tree_is_never_dropped_around(w, monkeypatch):
+    monkeypatch.setattr(sdk, "MAX_FILES", 200)
     r = _create(_browser(w["editor"]), drop_refused=True,
                 files=[{"path": f"docs/d{i}.md", "content": "y\n"} for i in range(201)])
     assert r.status_code == 422 and "too_many_files" in [p["code"] for p in r.json()["problems"]]

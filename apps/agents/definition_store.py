@@ -91,11 +91,35 @@ def _description(agent: Agent) -> str:
     return text[:300]
 
 
-def generated_files(agent: Agent, number: int) -> dict[str, tuple[bytes, bool]]:
-    """The server-generated files of revision `number`, rewritten on every publish.
+def _object_at(files: dict[str, tuple[bytes, bool]], path: str) -> dict:
+    """The JSON object the agent wrote at `path`, or {} (the policy refused anything else)."""
+    if path not in files:
+        return {}
+    value = json.loads(files[path][0].decode("utf-8"))
+    return value if isinstance(value, dict) else {}
 
-    The plugin manifest declares no hooks and no MCP servers, whatever a tree held before:
-    a stored agent runs only its skills, under canopy's own plugin."""
+
+_GITIGNORE = (".env", "__pycache__/", "*.pyc", ".DS_Store", "node_modules/")
+
+
+def _gitignore(files: dict[str, tuple[bytes, bool]]) -> bytes:
+    text = files[".gitignore"][0].decode("utf-8", errors="replace") if ".gitignore" in files else ""
+    missing = [line for line in _GITIGNORE if line not in text.splitlines()]
+    if text and not text.endswith("\n"):
+        text += "\n"
+    return (text + "".join(f"{line}\n" for line in missing)).encode("utf-8")
+
+
+def generated_files(agent: Agent, number: int, files: dict[str, tuple[bytes, bool]] | None = None,
+                    ) -> dict[str, tuple[bytes, bool]]:
+    """The files canopy writes into revision `number`, whose other files are `files`:
+    written again on every publish.
+
+    Two are canopy's alone (`policy.generated_paths`). Three are the agent's, completed
+    (`policy.merged_paths`): the plugin manifest keeps what the agent declares (hooks, MCP
+    servers, …) under canopy's name, version and description; the Claude Code settings keep
+    the agent's, with its `CANOPY_AGENT`; `.gitignore` gains the lines canopy needs."""
+    files = files or {}
     version = f"0.{number}.0"
     description = _description(agent)
     plugin = {"name": agent.slug, "version": version, "description": description,
@@ -106,15 +130,17 @@ def generated_files(agent: Agent, number: int) -> dict[str, tuple[bytes, bool]]:
                    "metadata": {"version": version},
                    "plugins": [{"name": agent.slug, "source": "./", "version": version,
                                 "description": description}]}
-    settings_json = {"env": {"CANOPY_AGENT": agent.slug}}
+    plugin = {**_object_at(files, ".claude-plugin/plugin.json"), **plugin}
+    settings_json = _object_at(files, ".claude/settings.json")
+    settings_json["env"] = {**(settings_json.get("env") or {}), "CANOPY_AGENT": agent.slug}
     out = {
         ".claude-plugin/plugin.json": (_json(plugin), False),
         ".claude-plugin/marketplace.json": (_json(marketplace), False),
         ".claude/settings.json": (_json(settings_json), False),
-        ".gitignore": (b".env\n__pycache__/\n*.pyc\n.DS_Store\n", False),
+        ".gitignore": (_gitignore(files), False),
         f"bin/{agent.slug}-email": (_email_shim(agent), True),
     }
-    assert set(out) == policy.generated_paths(agent.slug)
+    assert set(out) == policy.generated_paths(agent.slug) | policy.merged_paths()
     return out
 
 

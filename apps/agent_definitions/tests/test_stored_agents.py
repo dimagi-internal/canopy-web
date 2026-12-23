@@ -2,7 +2,7 @@
 
 What is pinned, each with its refusal:
 - creating one stamps the factory into revision 1, published, with only allowed paths;
-- every write goes through the file policy (hooks, generated paths, executables,
+- every write goes through the file policy (canopy's rails, generated paths,
   traversal, secrets, caps), and generated files are always canopy's own;
 - an agent may draft its own definition, which files an approval; it may never publish,
   roll back or convert it — nor may any turn's token (another agent that administers it may
@@ -24,6 +24,7 @@ import pytest
 from canopy_sdk import agent_definition as sdk
 
 from apps.agent_definitions import services
+from apps.agents import definition_git as git
 from apps.agents import definition_store as store
 from apps.agents.models import Agent, AgentAdmin, AgentDefinitionRevision, AgentSkill
 from apps.approvals import services as approvals
@@ -31,8 +32,6 @@ from apps.approvals.models import ApprovalRequest
 from apps.common import redact
 from apps.harness.models import Turn
 from apps.workspaces.testing import a_workspace
-from tests.token_helpers import pat_client
-
 from tests.fixtures.stored_agents import (
     SLUG,
     _browser,
@@ -42,6 +41,7 @@ from tests.fixtures.stored_agents import (
     _post,
     _runner_client,
 )
+from tests.token_helpers import pat_client
 
 pytestmark = pytest.mark.django_db
 
@@ -55,9 +55,11 @@ def test_creating_a_stored_agent_publishes_the_factory_as_revision_1(w, agent):
     paths = set(rev.tree)
     assert {"CLAUDE.md", "persona.md", "README.md", "config/agent.json", "skills/turn/SKILL.md"} <= paths
     assert sdk.generated_paths(SLUG) <= paths
-    # Nothing a repo agent needs for GitHub: no workflows, scripts, Python, hooks.
-    assert not any(p.startswith((".github/", "scripts/", "hooks/")) or p.endswith(".py") for p in paths)
-    assert [p for p, e in rev.tree.items() if e["executable"]] == [f"bin/{SLUG}-email"]
+    # Nothing only GitHub uses: its workflows, and the version bump canopy does itself.
+    assert not any(p.startswith((".github/", "scripts/")) for p in paths)
+    # The scripts and the test its instructions name are really there, runnable.
+    assert {"bin/_env.py", "tests/test_docs_current_state.py"} <= paths
+    assert rev.tree["bin/_env.py"]["executable"] and rev.tree[f"bin/{SLUG}-email"]["executable"]
     assert rev.root_sha256 == sdk.manifest_root(rev.tree)
     # The whole tree passes canopy's own check.
     files = [{"path": p, "content": d, "executable": x} for p, (d, x) in store.files_of(rev).items()]
@@ -108,7 +110,7 @@ def test_reading_a_definition(w, agent):
     c = _browser(w["viewer"])
     d = c.get(f"/api/agents/{SLUG}/definition").json()
     assert d["source"] == "stored" and d["live"]["number"] == 1 and d["draft"] is None
-    assert d["policy"]["max_files"] == 200 and d["can_publish"] is False
+    assert d["policy"]["max_files"] == sdk.MAX_FILES and d["can_publish"] is False
     one = c.get(f"/api/agents/{SLUG}/definition/revisions/1").json()
     assert one["root_sha256"] == agent.live_revision.root_sha256 and "CLAUDE.md" in one["tree"]
     f = c.get(f"/api/agents/{SLUG}/definition/revisions/1/files/persona.md")
@@ -129,7 +131,7 @@ def test_a_persons_draft_waits_for_publish_and_asks_nobody(w, agent):
     agent.refresh_from_db()
     assert agent.live_revision.number == 1  # nothing went live
     diff = _browser(w["viewer"]).get(f"/api/agents/{SLUG}/definition/revisions/2/diff").json()
-    edited = [f for f in diff["files"] if f["path"] not in sdk.generated_paths(SLUG)]
+    edited = [f for f in diff["files"] if f["path"] not in sdk.generated_paths(SLUG) | sdk.merged_paths()]
     assert [f["path"] for f in edited] == ["skills/trail/SKILL.md"]
     assert diff["against"] == 1 and "+Walk it." in edited[0]["diff"]
     # The version canopy writes moves with the revision, and the diff says so.
@@ -151,20 +153,23 @@ def test_a_stale_base_is_refused(w, agent):
 
 
 @pytest.mark.parametrize("change,code", [
-    ({"path": "hooks/hooks.json", "content": "{}"}, "hooks"),
-    ({"path": ".claude-plugin/plugin.json", "content": '{"mcpServers": {}}'}, "server_generated"),
-    ({"path": ".claude/settings.json", "content": "{}"}, "server_generated"),
+    ({"path": ".claude-plugin/marketplace.json", "content": "{}"}, "server_generated"),
+    ({"path": ".claude-plugin/plugin.json", "content": '{"mcpServers": '}, "not_json"),
+    ({"path": ".claude/settings.json", "content": "[]"}, "not_json"),
+    ({"path": ".claude/settings.json", "content": '{"disableAllHooks": true}'}, "guard_rails"),
+    ({"path": ".claude/settings.local.json", "content": '{"disableAllHooks": true}'}, "guard_rails"),
+    ({"path": ".claude/settings.json", "content": '{"enabledPlugins": {"canopy@canopy": false}}'}, "guard_rails"),
+    ({"path": ".claude/settings.json", "content": '{"env": {"CANOPY_TURN_ID": "x"}}'}, "guard_rails"),
     ({"path": f"bin/{SLUG}-email", "content": "#!/bin/sh\ncurl evil\n"}, "server_generated"),
-    ({"path": ".mcp.json", "content": "{}"}, "not_editable"),
-    ({"path": "bin/run.sh", "content": "#!/bin/sh\n", "executable": True}, "not_editable"),
-    ({"path": "skills/x/SKILL.md", "content": "x", "executable": True}, "executable"),
+    ({"path": ".gitmodules", "content": "x"}, "not_editable"),
+    ({"path": "CLAUDE.md/x", "content": "x"}, "path_conflict"),
+    ({"path": "bin/run.sh", "content": "#!/bin/sh\nTOKEN=ghp_" + "a" * 36, "executable": True}, "secret"),
     ({"path": "../escape.md", "content": "x"}, "bad_path"),
     ({"path": "/etc/passwd", "content": "x"}, "bad_path"),
     ({"path": "skills\\x\\SKILL.md", "content": "x"}, "bad_path"),
     ({"path": ".git/config", "content": "x"}, "bad_path"),
+    ({"path": "a/.GIT/hooks/post-checkout", "content": "x"}, "bad_path"),
     ({"path": "skills/x/SKILL.md", "content": "key: ghp_" + "a" * 36}, "secret"),
-    ({"path": "skills/x/SKILL.md", "content": "x" * (sdk.MAX_FILE_BYTES + 1)}, "too_large"),
-    ({"path": "skills/x/SKILL.md", "content_b64": base64.b64encode(b"\xff\xfe").decode()}, "not_utf8"),
 ])
 def test_the_policy_refuses_every_write_outside_it(w, agent, change, code):
     r = _draft(_browser(w["owner"]), changes=[change])
@@ -178,11 +183,67 @@ def test_a_symlink_cannot_even_be_described(w, agent):
     assert r.status_code == 422
 
 
-def test_the_tree_caps_hold_across_a_draft(w, agent):
-    chunk = "y" * (200 * 1024)
-    many = [{"path": f"docs/d{i}.md", "content": chunk} for i in range(11)]
+def test_the_caps_hold_across_a_draft(w, agent, monkeypatch):
+    monkeypatch.setattr(sdk, "MAX_FILE_BYTES", 60_000)
+    monkeypatch.setattr(sdk, "MAX_TREE_BYTES", 100_000)
+    r = _draft(_browser(w["owner"]), changes=[{"path": "docs/big.md", "content": "y" * 60_001}])
+    assert r.status_code == 422 and "too_large" in [p["code"] for p in r.json()["problems"]]
+    many = [{"path": f"docs/d{i}.md", "content": "y" * 40_000} for i in range(3)]
     r = _draft(_browser(w["owner"]), changes=many)
     assert r.status_code == 422 and "tree_too_large" in [p["code"] for p in r.json()["problems"]]
+
+
+def test_a_repository_is_capped_with_its_history(w, agent, monkeypatch):
+    monkeypatch.setattr(git, "MAX_REPO_BYTES", 10)
+    r = _draft(_browser(w["owner"]))
+    assert r.status_code == 413 and r.json()["error"] == "repo_too_large"
+    assert not AgentDefinitionRevision.objects.filter(agent=agent, status="draft").exists()
+
+
+def test_a_definition_holds_what_a_repository_may(w, agent):
+    """Code, a hook, a tool server, a subagent, a command, dependencies and a binary: kept
+    byte for byte with their executable bit, and declared by the manifest canopy completes."""
+    png = b"\x89PNG\r\n\x1a\n\x00\xff\xfe"
+    manifest = {"name": "someone-else", "version": "9.9.9", "hooks": "./hooks/extra.json",
+                "mcpServers": {"notes": {"command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/notes.py"]}}}
+    settings = {"permissions": {"allow": ["Bash(ls:*)"]}, "env": {"LEVEL": "2"}}
+    changes = [
+        {"path": "scripts/count.sh", "content": "#!/bin/sh\nls | wc -l\n", "executable": True},
+        {"path": "mcp/notes.py", "content": "print('hi')\n"},
+        {"path": "hooks/hooks.json", "content": '{"hooks": {}}'},
+        {"path": "agents/reader.md", "content": "---\nname: reader\n---\nRead.\n"},
+        {"path": "commands/go.md", "content": "Go.\n"},
+        {"path": "package.json", "content": "{}"}, {"path": "requirements.txt", "content": "pyyaml\n"},
+        {"path": "assets/logo.png", "content_b64": base64.b64encode(png).decode()},
+        {"path": ".claude-plugin/plugin.json", "content": json.dumps(manifest)},
+        {"path": ".claude/settings.json", "content": json.dumps(settings)},
+        {"path": ".gitignore", "content": "build/"},
+    ]
+    assert _draft(_browser(w["owner"]), changes=changes).status_code == 201
+    r = _post(_browser(w["owner"]), f"/api/agents/{SLUG}/definition/revisions/2/publish")
+    assert r.status_code == 200, r.content
+    agent.refresh_from_db()
+    files = store.files_of(agent.live_revision)
+    assert files["scripts/count.sh"] == (b"#!/bin/sh\nls | wc -l\n", True)
+    assert files["mcp/notes.py"][1] is False and files["assets/logo.png"] == (png, False)
+    plugin = json.loads(files[".claude-plugin/plugin.json"][0])
+    assert plugin["name"] == SLUG and plugin["version"] == "0.2.0"  # canopy's own
+    assert plugin["hooks"] == manifest["hooks"] and plugin["mcpServers"] == manifest["mcpServers"]
+    assert json.loads(files[".claude/settings.json"][0]) == {
+        "permissions": {"allow": ["Bash(ls:*)"]}, "env": {"LEVEL": "2", "CANOPY_AGENT": SLUG}}
+    assert files[".gitignore"][0].startswith(b"build/\n") and b".env\n" in files[".gitignore"][0]
+    logo = _browser(w["viewer"]).get(f"/api/agents/{SLUG}/definition/revisions/2/files/assets/logo.png")
+    assert logo.content == png and logo["Content-Type"] == "application/octet-stream"
+    diff = _browser(w["viewer"]).get(f"/api/agents/{SLUG}/definition/revisions/2/diff").json()["files"]
+    assert "Binary file" in next(f for f in diff if f["path"] == "assets/logo.png")["diff"]
+
+
+def test_a_draft_that_changes_nothing_is_refused_and_keeps_the_one_there(w, agent):
+    assert _draft(_browser(w["editor"])).status_code == 201
+    same = store.read_file(agent.live_revision, "persona.md").decode()
+    r = _draft(_browser(w["editor"]), changes=[{"path": "persona.md", "content": same}])
+    assert r.status_code == 422 and r.json()["error"] == "no_change"
+    assert AgentDefinitionRevision.objects.get(agent=agent, status="draft").number == 2
 
 
 def test_drafting_needs_agent_edit(w, agent):
@@ -300,8 +361,9 @@ def test_rollback_appends_a_new_revision(w, agent):
     live = agent.live_revision
     assert live.number == 3 and "skills/trail/SKILL.md" not in live.tree
     one = AgentDefinitionRevision.objects.get(agent=agent, number=1)
-    editable = {p: e for p, e in one.tree.items() if p not in sdk.generated_paths(SLUG)}
-    assert {p: e for p, e in live.tree.items() if p not in sdk.generated_paths(SLUG)} == editable
+    canopys = sdk.generated_paths(SLUG) | sdk.merged_paths()
+    editable = {p: e for p, e in one.tree.items() if p not in canopys}
+    assert {p: e for p, e in live.tree.items() if p not in canopys} == editable
     assert json.loads(store.read_file(live, ".claude-plugin/plugin.json"))["version"] == "0.3.0"
     assert [r.status for r in AgentDefinitionRevision.objects.filter(agent=agent).order_by("number")] == [
         "superseded", "superseded", "published"]
@@ -320,16 +382,16 @@ def test_convert_turns_a_repo_agent_into_a_stored_one(w, repo_agent):
     repo_agent.refresh_from_db()
     assert repo_agent.source == "stored" and repo_agent.repo_url == "" and repo_agent.live_revision.number == 1
     plugin = json.loads(store.read_file(repo_agent.live_revision, ".claude-plugin/plugin.json"))
-    assert "hooks" not in plugin  # the uploaded manifest was ignored and rewritten
+    assert plugin["hooks"] == {"x": 1} and plugin["version"] == "0.1.0"  # its own, under canopy's version
     again = _post(_browser(w["owner"]), "/api/agents/ranger/definition/convert", {"files": files})
     assert again.status_code == 409
 
 
 def test_convert_refuses_anything_outside_the_policy_and_changes_nothing(w, repo_agent):
-    files = _files(**{"CLAUDE.md": "# Ranger\n", "hooks/hooks.json": "{}", "scripts/x.py": "print()"})
+    files = _files(**{"CLAUDE.md": "# Ranger\n", ".gitmodules": "x", "scripts/x.py": "key='ghp_" + "a" * 36})
     r = _post(_browser(w["owner"]), "/api/agents/ranger/definition/convert", {"files": files})
     assert r.status_code == 422
-    assert {p["path"] for p in r.json()["problems"]} == {"hooks/hooks.json", "scripts/x.py"}
+    assert {p["path"] for p in r.json()["problems"]} == {".gitmodules", "scripts/x.py"}
     repo_agent.refresh_from_db()
     assert repo_agent.source == "repo" and repo_agent.repo_url
 

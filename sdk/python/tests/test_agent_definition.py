@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 
 import pytest
-
 from canopy_sdk import agent_definition as ad
 
 SLUG = "connect-helper"
@@ -40,6 +40,9 @@ def test_the_executable_bit_is_part_of_the_identity():
     "skills/worker-chat/refs/notes.md", "skills/worker-chat/data/x.json", "skills/a/b/c.yaml",
     "config/agent.json", "config/gating.json", "config/allowlist.txt",
     "tests/scenarios/agree.json", "tests/x.yml", "docs/design.md", "docs/deep/er.md",
+    "hooks/hooks.json", "hooks/pre.sh", "bin/_env.py", "scripts/x.py", "tests/test_x.py", "agents/a.md",
+    "commands/go.md", ".mcp.json", "package-lock.json", ".github/workflows/test.yml", ".gitignore",
+    "assets/A photo (1).png", "skills/X/SKILL.md", ".gitattributes",
 ])
 def test_editable_paths(path):
     assert ad.editable(path)
@@ -54,22 +57,15 @@ def test_editable_paths(path):
     ("skills//SKILL.md", "bad_path"),
     (".git/config", "bad_path"),
     ("skills/x/.git/HEAD", "bad_path"),
-    ("hooks/hooks.json", "hooks"),
-    ("hooks/pre.sh", "hooks"),
-    (".claude-plugin/plugin.json", "server_generated"),
-    (".claude/settings.json", "server_generated"),
+    ("skills/x/.GIT/HEAD", "bad_path"),
+    ("a/.git./HEAD", "bad_path"),
+    ("a/git~1/HEAD", "bad_path"),
+    ("a/.g\u200cit/HEAD", "bad_path"),
+    ("a/.git::$INDEX_ALLOCATION/x", "bad_path"),
+    ("a\nb.md", "bad_path"),
+    (".gitmodules", "not_editable"),
+    (".claude-plugin/marketplace.json", "server_generated"),
     (f"bin/{SLUG}-email", "server_generated"),
-    (".gitignore", "server_generated"),
-    ("bin/_env.py", "not_editable"),
-    ("scripts/x.py", "not_editable"),
-    (".github/workflows/test.yml", "not_editable"),
-    ("tests/test_x.py", "not_editable"),
-    ("skills/x/run.sh", "not_editable"),
-    ("docs/x.txt", "not_editable"),
-    ("config/other.json", "not_editable"),
-    (".mcp.json", "not_editable"),
-    ("skills/x/.hidden.md", "not_editable"),
-    ("skills/X/SKILL.md", "not_editable"),
 ])
 def test_refused_paths(path, code):
     problems = ad.check_tree([_f(path)], slug=SLUG)
@@ -77,15 +73,48 @@ def test_refused_paths(path, code):
 
 
 def test_generated_paths_are_allowed_only_in_canopys_own_check():
-    files = [_f(".claude-plugin/plugin.json", "{}"), _f(f"bin/{SLUG}-email", "#!/usr/bin/env python3\n", True)]
+    files = [_f(".claude-plugin/marketplace.json", "{}"), _f(f"bin/{SLUG}-email", "#!/usr/bin/env python3\n", True)]
     assert ad.check_tree(files, slug=SLUG, allow_generated=True) == []
     assert {p.code for p in ad.check_tree(files, slug=SLUG)} == {"server_generated"}
 
 
-def test_only_the_email_shim_is_executable():
-    assert [p.code for p in ad.check_tree([_f("CLAUDE.md", executable=True)], slug=SLUG)] == ["executable"]
-    other = ad.check_tree([_f("bin/other-email", executable=True)], slug=SLUG, allow_generated=True)
-    assert "not_editable" in [p.code for p in other]
+def test_code_binaries_and_executables_are_allowed():
+    assert ad.check_tree([_f("scripts/run.sh", "#!/bin/sh\n", True), _f("a.png", b"\x89PNG\x00\xff")], slug=SLUG) == []
+
+
+@pytest.mark.parametrize("settings", [
+    '{"disableAllHooks": true}', '{"enabledPlugins": {"canopy@canopy": false}}',
+    '{"enabledPlugins": {"canopy@canopy": null}}', '{"env": {"CANOPY_CALLER": "x"}}',
+    '{"env": {"canopy_turn_id": "x"}}', '{"env": {"CANOPY_AGENT": "someone-else"}}',
+])
+@pytest.mark.parametrize("path", [".claude/settings.json", ".claude/settings.local.json"])
+def test_settings_may_not_switch_off_canopys_rails(path, settings):
+    assert [p.code for p in ad.check_tree([_f(path, settings)], slug=SLUG)] == ["guard_rails"]
+
+
+def test_settings_may_declare_the_agents_own():
+    own = ('{"hooks": {"Stop": []}, "permissions": {}, "enabledPlugins": {"canopy@canopy": true, "x@y": false}, '
+           '"env": {"LEVEL": "2", "CANOPY_AGENT": "%s"}}' % SLUG)
+    assert ad.check_tree([_f(".claude/settings.json", own)], slug=SLUG) == []
+
+
+def test_a_file_cannot_also_be_a_directory():
+    problems = ad.check_tree([_f("a"), _f("a/b")], slug=SLUG)
+    assert [(p.path, p.code) for p in problems] == [("a/b", "path_conflict")]
+
+
+@pytest.mark.parametrize("text", ["a." * 200_000, "eyJ-" * 100_000, "SECRET" * 70_000, 'TOKEN="' * 60_000,
+                                  "a://b:cc" * 50_000])
+def test_a_long_file_is_searched_in_linear_time(text):
+    started = time.process_time()
+    ad.secret_kinds(text)
+    assert time.process_time() - started < 5  # a pattern that rescans takes minutes
+
+
+def test_scanned_paths_skip_only_the_secret_scan():
+    leaky = _f("a.md", "ghp_" + "a" * 36)
+    assert ad.check_tree([leaky], slug=SLUG, scanned={"a.md"}) == []
+    assert [p.code for p in ad.check_tree([leaky], slug=SLUG)] == ["secret"]
 
 
 def test_symlinks_and_duplicates_are_refused():
@@ -93,18 +122,14 @@ def test_symlinks_and_duplicates_are_refused():
     assert [p.code for p in ad.check_tree([_f("CLAUDE.md"), _f("CLAUDE.md")], slug=SLUG)] == ["duplicate"]
 
 
-def test_caps():
-    big = "x" * (ad.MAX_FILE_BYTES + 1)
-    assert [p.code for p in ad.check_tree([_f("CLAUDE.md", big)], slug=SLUG)] == ["too_large"]
-    many = [_f(f"docs/d{i}.md") for i in range(ad.MAX_FILES + 1)]
-    assert [p.code for p in ad.check_tree(many, slug=SLUG)] == ["too_many_files"]
-    chunk = "y" * (200 * 1024)
-    heavy = [_f(f"docs/d{i}.md", chunk) for i in range(11)]
+def test_caps(monkeypatch):
+    monkeypatch.setattr(ad, "MAX_FILE_BYTES", 100)
+    monkeypatch.setattr(ad, "MAX_FILES", 5)
+    monkeypatch.setattr(ad, "MAX_TREE_BYTES", 250)
+    assert [p.code for p in ad.check_tree([_f("CLAUDE.md", "x" * 101)], slug=SLUG)] == ["too_large"]
+    assert [p.code for p in ad.check_tree([_f(f"d{i}.md") for i in range(6)], slug=SLUG)] == ["too_many_files"]
+    heavy = [_f(f"d{i}.md", "y" * 90) for i in range(3)]
     assert [p.code for p in ad.check_tree(heavy, slug=SLUG)] == ["tree_too_large"]
-
-
-def test_content_must_be_utf8_text():
-    assert [p.code for p in ad.check_tree([_f("CLAUDE.md", b"\xff\xfe")], slug=SLUG)] == ["not_utf8"]
 
 
 @pytest.mark.parametrize("text", [
@@ -132,6 +157,7 @@ def test_secret_shaped_content_is_refused(text):
     "the TOKEN: required field",
     "PASSWORD = {{ vault.password }}",
     "a link https://example.com/path and bearer tokens in general",
+    "token = hashlib.sha256(raw).hexdigest()", "TOKEN_NAME = process.argv[2]", "TOKEN_RE = /[A-Z0-9]{12,40}/g",
 ])
 def test_placeholders_and_prose_are_not_secrets(text):
     assert ad.secret_kinds(text) == []
@@ -139,9 +165,10 @@ def test_placeholders_and_prose_are_not_secrets(text):
 
 def test_policy_is_data():
     p = ad.policy()
-    assert p["max_files"] == 200 and p["max_file_bytes"] == 256 * 1024 and p["max_tree_bytes"] == 2 * 1024 * 1024
-    assert "skills/<name>/SKILL.md" in p["editable"]
-    assert "bin/<slug>-email" in p["generated"]
+    assert (p["max_files"], p["max_file_bytes"], p["max_tree_bytes"]) == (
+        ad.MAX_FILES, ad.MAX_FILE_BYTES, ad.MAX_TREE_BYTES)
+    assert p["editable"] == ["**"] and "bin/<slug>-email" in p["generated"]
+    assert set(p["merged"]) == ad.merged_paths()
 
 
 def test_the_shared_vector_the_cli_pins():

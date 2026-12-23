@@ -8,10 +8,11 @@ and tags it `r<N>`. Editing a stored definition changes what runs with the agent
 and credentials, so:
 
 * every write goes through the file policy (`canopy_sdk.agent_definition.check_tree`): a
-  tree never holds hooks, MCP servers, another executable, a symlink, a path outside the
-  editable set, or a secret-shaped string;
-* the files canopy writes itself (`definition_store.generated_files`) are rewritten on
-  every revision and never taken from an upload;
+  tree holds any file a repository may (code, hooks, MCP servers, binaries), never a
+  symlink, a path outside it, a settings file that switches off canopy's rails, or a
+  secret-shaped string;
+* the files canopy writes itself or completes (`definition_store.generated_files`) are
+  written again on every revision;
 * a draft goes live only by a PERSON who administers the agent, or by ANOTHER agent that
   administers it: `publish` and `rollback` are refused to the agent's own login, to every
   turn token and to an agent that is not its admin (the routes ask
@@ -46,9 +47,9 @@ from apps.agents import definition_git as git
 from apps.agents import definition_store as store
 from apps.agents import skill_history
 from apps.agents.creation import render
-from apps.approvals import services as approvals
 from apps.agents.credentials.delegations import repo_full_name
 from apps.agents.models import Agent, AgentDefinitionRevision, AgentGitRef
+from apps.approvals import services as approvals
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,9 @@ DRAFT, PUBLISHED, SUPERSEDED, DISCARDED = (AgentDefinitionRevision.DRAFT, AgentD
                                            AgentDefinitionRevision.SUPERSEDED, AgentDefinitionRevision.DISCARDED)
 #: The diff of one file is cut here; a reviewer is told it was.
 MAX_DIFF_LINES_PER_FILE = 2000
+#: A file larger than this (before and after together) is not compared: difflib's time
+#: grows with the square of the length.
+MAX_DIFF_BYTES_PER_FILE = 1024 * 1024
 #: The most a convert may carry, files and history together, in raw bytes: what fits
 #: in one request body (`DATA_UPLOAD_MAX_MEMORY_SIZE`) once base64'd.
 MAX_CONVERT_BYTES = 1_800_000
@@ -86,23 +90,25 @@ def _editable_only(files: dict[str, tuple[bytes, bool]], slug: str) -> dict[str,
     return {p: f for p, f in files.items() if p not in policy.generated_paths(slug)}
 
 
-def _check_edits(files: dict[str, tuple[bytes, bool]], slug: str) -> None:
-    problems = policy.check_tree(
-        [{"path": p, "content": data, "executable": ex} for p, (data, ex) in files.items()], slug=slug)
+def _rows(files: dict[str, tuple[bytes, bool]]) -> list[dict]:
+    return [{"path": p, "content": data, "executable": ex} for p, (data, ex) in files.items()]
+
+
+def _full_tree(agent: Agent, number: int, editable: dict[str, tuple[bytes, bool]],
+               base: AgentDefinitionRevision | None = None) -> tuple[dict[str, tuple[bytes, bool]], dict, str]:
+    """The whole tree of revision `number`: the agent's files (checked) plus the ones canopy
+    writes or completes, checked again as one tree for the caps. A file `base` holds with
+    the same bytes was scanned for secrets when `base` was written. Returns the files,
+    their manifest (`tree`) and its root."""
+    held = {(p, e["sha256"]) for p, e in ((base.tree if base is not None else None) or {}).items()}
+    known = {p for p, (data, _) in editable.items() if (p, policy.sha256_hex(data)) in held}
+    problems = policy.check_tree(_rows(editable), slug=agent.slug, scanned=known)
     if problems:
         raise _policy_refusal(problems)
-
-
-def _full_tree(agent: Agent, number: int, editable: dict[str, tuple[bytes, bool]]
-               ) -> tuple[dict[str, tuple[bytes, bool]], dict, str]:
-    """The whole tree of revision `number`: the editable files (checked) plus the files
-    canopy generates (rewritten), checked again as one tree for the caps. Returns the
-    files, their manifest (`tree`) and its root."""
-    _check_edits(editable, agent.slug)
-    full = {**editable, **store.generated_files(agent, number)}
-    problems = policy.check_tree(
-        [{"path": p, "content": data, "executable": ex} for p, (data, ex) in full.items()],
-        slug=agent.slug, allow_generated=True)
+    written = store.generated_files(agent, number, editable)
+    full = {**editable, **written}
+    problems = policy.check_tree(_rows(full), slug=agent.slug, allow_generated=True,
+                                 scanned=editable.keys() - written.keys())
     if problems:
         raise _policy_refusal(problems)
     tree = store.tree_of(full)
@@ -126,7 +132,10 @@ def _commit(agent: Agent, files: dict[str, tuple[bytes, bool]], *, parent: str, 
     objects = objects or store.object_store(agent)
     sha = git.make_commit(objects, tree=git.write_tree(objects, files), parents=[parent] if parent else [],
                           author=author, message=message)
-    objects.flush()
+    try:
+        objects.flush()
+    except git.GitError as exc:
+        raise Refused(str(exc), exc.status, code=exc.code) from None
     return sha
 
 
@@ -209,7 +218,7 @@ def _new_revision(agent: Agent, *, editable: dict[str, tuple[bytes, bool]], mess
     revision with history behind it): live at once when `status` is published, else the
     agent's draft (`refs/heads/draft`)."""
     number = _next_number(agent)
-    files, tree, root = _full_tree(agent, number, editable)
+    files, tree, root = _full_tree(agent, number, editable, parent)
     message = (message or "").strip()[:4000]
     commit = _commit(agent, files, parent=parent.commit if parent is not None else parent_commit,
                      author=_author(agent, by, by_agent), message=message or f"Revision {number}")
@@ -227,17 +236,22 @@ def _new_revision(agent: Agent, *, editable: dict[str, tuple[bytes, bool]], mess
 # --- creating a stored agent, and converting a repo agent -----------------
 
 
+#: What the factory writes for GitHub alone: its workflows, and the version bump canopy
+#: does itself on every publish.
+_GITHUB_ONLY = (".github/", "scripts/bump-plugin-version.py")
+
+
 def factory_files(agent: Agent, *, mandate: str, stakeholders: str = "", author) -> dict[str, tuple[bytes, bool]]:
-    """The agent factory's scaffold, kept to what a stored agent may hold: the files a
-    repo agent needs for GitHub (workflows, the version-bump script, the Python test,
-    `bin/_env.py`) are dropped, and canopy writes its own generated files."""
+    """The agent factory's scaffold, less what only GitHub uses (`_GITHUB_ONLY`) and what
+    canopy generates itself."""
     with contextlib.redirect_stderr(io.StringIO()):  # the factory warns when there is no mailbox
         rendered = render(AgentSpec(
             slug=agent.slug, display_name=agent.name, mandate=mandate, mailbox=agent.email or "",
             stakeholders=stakeholders, author_name=(author.get_full_name() or author.email) if author else "canopy",
             author_email=(author.email if author else store.CANOPY_EMAIL)))
-    return {path: (content.encode("utf-8"), False) for path, (content, _) in rendered.items()
-            if policy.editable(path)}
+    return {path: (content.encode("utf-8"), path.endswith(".py") or path.startswith("bin/"))
+            for path, (content, _) in rendered.items()
+            if path not in policy.generated_paths(agent.slug) and not path.startswith(_GITHUB_ONLY)}
 
 
 def _without_refused(files: dict[str, tuple[bytes, bool]], slug: str
@@ -245,8 +259,7 @@ def _without_refused(files: dict[str, tuple[bytes, bool]], slug: str
     """`files` less each one the file policy refuses, and the paths left out. A refusal
     of the tree as a whole (a cap) still refuses: dropping files one by one cannot be
     the answer to it."""
-    problems = policy.check_tree(
-        [{"path": p, "content": data, "executable": ex} for p, (data, ex) in files.items()], slug=slug)
+    problems = policy.check_tree(_rows(files), slug=slug)
     if any(not p.path for p in problems):
         raise _policy_refusal([p for p in problems if not p.path])
     refused = sorted({p.path for p in problems})
@@ -311,7 +324,10 @@ def _import_history(agent: Agent, history) -> str:
     objects = store.object_store(agent)
     for obj in history.objects:
         objects.add_object(obj)
-    objects.flush()
+    try:
+        objects.flush()
+    except git.GitError as exc:
+        raise Refused(str(exc), exc.status, code=exc.code) from None
     git.set_ref(agent.pk, git.IMPORTED, history.tip)
     return history.tip
 
@@ -406,11 +422,12 @@ def create_draft(agent: Agent, *, base: int, changes: list[dict], message: str, 
         old = draft(agent)
         if old is not None:
             _discard(old, by)
-        rev = _new_revision(agent, editable=_apply(live_rev, changes), message=message, status=DRAFT,
-                            parent=live_rev, by=by, by_agent=by_agent, turn=turn)
-        if rev.root_sha256 == live_rev.root_sha256:
-            # The transaction is undone, the draft ref with it.
+        editable = _apply(live_rev, changes)
+        if editable == _editable_only(store.files_of(live_rev), agent.slug):
+            # The transaction is undone, and the draft this one would have replaced stays.
             raise Refused("these changes leave the definition exactly as it is live", 422, code="no_change")
+        rev = _new_revision(agent, editable=editable, message=message, status=DRAFT,
+                            parent=live_rev, by=by, by_agent=by_agent, turn=turn)
         if by_agent if asks_approval is None else asks_approval:
             from . import publish_kind  # noqa: PLC0415 — publish_kind imports this module
 
@@ -443,7 +460,7 @@ def publish(agent: Agent, number: int, *, by, expect_root: str = "", act_as=None
         # on, its author the draft's.
         objects = store.object_store(agent)
         editable = _editable_only(store.files_of(rev, objects), agent.slug)
-        files, tree, root = _full_tree(agent, rev.number, editable)
+        files, tree, root = _full_tree(agent, rev.number, editable, rev)
         if root != rev.root_sha256 or not rev.commit:
             drafted = objects[rev.commit.encode("ascii")] if rev.commit else None
             live_commit = agent.live_revision.commit if agent.live_revision_id else ""
@@ -604,17 +621,26 @@ def diff(a: AgentDefinitionRevision, b: AgentDefinitionRevision) -> list[dict]:
     (`added`, `deleted`, `modified`, `mode`) and a unified diff of its text."""
     before, after = b.tree or {}, a.tree or {}
     objects = store.object_store(a.agent_id)
-    old_files = store.files_of(b, objects) if b.commit else {}
-    new_files = store.files_of(a, objects) if a.commit else {}
+    changed = [p for p in sorted(set(before) | set(after)) if before.get(p) != after.get(p)]
+    old_files = git.read_paths(objects, b.commit, [p for p in changed if p in before]) if b.commit else {}
+    new_files = git.read_paths(objects, a.commit, [p for p in changed if p in after]) if a.commit else {}
     out = []
-    for path in sorted(set(before) | set(after)):
+    for path in changed:
         old, new = before.get(path), after.get(path)
-        if old == new:
-            continue
         status = "added" if old is None else "deleted" if new is None else (
             "modified" if old["sha256"] != new["sha256"] else "mode")
-        old_text = old_files.get(path, (b"", False))[0].decode("utf-8", errors="replace") if old else ""
-        new_text = new_files.get(path, (b"", False))[0].decode("utf-8", errors="replace") if new else ""
+        old_data, new_data = old_files.get(path, b""), new_files.get(path, b"")
+        if b"\0" in old_data or b"\0" in new_data:
+            out.append({"path": path, "status": status, "truncated": False,
+                        "diff": f"Binary file {path}: {len(old_data)} bytes before, {len(new_data)} after\n"})
+            continue
+        if len(old_data) + len(new_data) > MAX_DIFF_BYTES_PER_FILE:
+            out.append({"path": path, "status": status, "truncated": True,
+                        "diff": f"{path} is too large to compare here: {len(old_data)} bytes before, "
+                                f"{len(new_data)} after\n"})
+            continue
+        old_text = old_data.decode("utf-8", errors="replace")
+        new_text = new_data.decode("utf-8", errors="replace")
         lines = list(difflib.unified_diff(
             old_text.splitlines(keepends=True), new_text.splitlines(keepends=True),
             fromfile=f"a/{path}" if old else "/dev/null", tofile=f"b/{path}" if new else "/dev/null"))

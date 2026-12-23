@@ -242,13 +242,17 @@ def serve(request: HttpRequest, ws: str, slug: str, rest: str) -> HttpResponse:
     agent = _agent(ws, slug)
     if agent is None or not _may_read(reader, agent):
         return _not_found()
-    repo = git.serving_repo(store.object_store(agent).preload(), _served_refs(agent, reader))
-
+    objects = store.object_store(agent)
+    refs = _served_refs(agent, reader)
     if rest == "info/refs":
+        # Naming the refs needs only the objects they name; a fetch that finds nothing new ends here.
+        objects.fetch(sha.encode("ascii") for sha in refs.values())
+        repo = git.serving_repo(objects.closed(), refs)
         return _stream(request, repo, b"", advertise=True,
                        content_type=f"application/x-{UPLOAD_PACK}-advertisement")
     body = _body(request)
     if body is None:
         return HttpResponse("the request is too large or not valid gzip\n", status=413,
                             content_type="text/plain; charset=utf-8")
+    repo = git.serving_repo(objects.preload(), refs)
     return _stream(request, repo, body, advertise=False, content_type=f"application/x-{UPLOAD_PACK}-result")
