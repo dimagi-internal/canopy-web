@@ -3,7 +3,15 @@ import type { PlacementRunner, TurnStatus } from 'canopy-ui/chat'
 
 import { getSession, placeTurn, transferSession, type ChatSessionDetail } from '@/api/chat'
 import { listRunners, recentRunners, unpauseRunner, type RunnerOut } from '@/api/harness'
-import { findBoundRunner, onlineSessionCapableRunners } from '@/components/chat/runnerEligibility'
+import {
+  FLEET_VALUE_PREFIX,
+  fleetMemberInService,
+  fleetOptionLabel,
+  findBoundRunner,
+  groupFleets,
+  onlineSessionCapableRunners,
+  parseRunnerChoice,
+} from '@/components/chat/runnerEligibility'
 import { withFreshLiveness } from '../chatPageLogic'
 import { ApiError } from '@/api/problem'
 
@@ -17,6 +25,25 @@ export const FLEET_REUSE_MS = 60_000
  *  socket — nothing here guesses from a runner list. */
 export function heldByAbsentRunner(status: TurnStatus | null | undefined): boolean {
   return status?.state === 'waiting_runner' || status?.state === 'paused'
+}
+
+/** How long a message waits on a runner that is up before the page offers to move it. */
+export const OFFER_TRANSFER_AFTER_MS = 60_000
+
+/** Whether a message is only waiting its turn on a runner that is up, long enough to
+ *  offer moving it: at once when the runner is full, else after OFFER_TRANSFER_AFTER_MS. */
+function useQueuedOnRunner(status: TurnStatus | null | undefined): 'full' | 'waiting' | null {
+  const queuedAt = status?.state === 'picking_up' && status.queued_at ? Date.parse(status.queued_at) : NaN
+  // The wait (by when it was queued) that has already gone on long enough.
+  const [longSince, setLongSince] = useState<number | null>(null)
+  useEffect(() => {
+    if (Number.isNaN(queuedAt)) return
+    const t = setTimeout(() => setLongSince(queuedAt), Math.max(0, queuedAt + OFFER_TRANSFER_AFTER_MS - Date.now()))
+    return () => clearTimeout(t)
+  }, [queuedAt])
+  if (status?.state !== 'picking_up') return null
+  if (status.full) return 'full'
+  return longSince === queuedAt ? 'waiting' : null
 }
 
 /** The offline-runner placement banner: whether the turn is held by a runner
@@ -65,6 +92,7 @@ export function useRunnerPlacement(
   }, [])
 
   const boundOffline = heldByAbsentRunner(turnStatus)
+  const queued = useQueuedOnRunner(turnStatus)
   // The box the turn waits on: the one holding it, else the one it is queued
   // for, else the session's binding.
   const runnerName = turnStatus?.claimed_by ?? turnStatus?.runners?.[0] ?? meta?.runner_name ?? null
@@ -91,6 +119,17 @@ export function useRunnerPlacement(
     [continueOptions],
   )
 
+  // "Transfer to…": every other runner, a fleet once (the server picks its machine).
+  const transferChoices: PlacementRunner[] = useMemo(
+    () =>
+      groupFleets(continueOptions.filter((r) => r.name !== runnerName), fleetMemberInService).map((e) =>
+        e.kind === 'runner'
+          ? { id: e.runner.id, name: e.runner.name, online: true }
+          : { id: `${FLEET_VALUE_PREFIX}${e.fleet.id}`, name: fleetOptionLabel(e.fleet.name), online: true },
+      ),
+    [continueOptions, runnerName],
+  )
+
   // Best-effort fleet resync after a successful placement — non-fatal on
   // failure (the banner just keeps showing the last-known snapshot).
   const refreshFleet = useCallback(() => {
@@ -107,7 +146,7 @@ export function useRunnerPlacement(
   // timers are throttled while a machine sleeps. Whether the banner shows at
   // all follows the turn status on the socket, not this poll.
   useEffect(() => {
-    if (!boundOffline) return
+    if (!boundOffline && !queued) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let inFlight = false
@@ -141,7 +180,7 @@ export function useRunnerPlacement(
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', tick)
     }
-  }, [boundOffline])
+  }, [boundOffline, queued])
 
   const placementFail = useCallback((err: unknown) => {
     if (err instanceof ApiError && err.status === 404) {
@@ -194,8 +233,9 @@ export function useRunnerPlacement(
   // and 404s, so move the whole session instead (`transfer`), then re-read it
   // so the banner and composer follow it to the new runner.
   const transferTo = useCallback(
-    (runnerId: string) =>
-      transferSession(sessionId, runnerId).then((res) => {
+    (choice: string) => {
+      const { fleetId } = parseRunnerChoice(choice)
+      return transferSession(sessionId, fleetId ? { fleet: fleetId } : choice).then((res) => {
         if (res.status === 'pending') {
           const who = res.approvers?.length ? ` — waiting for ${res.approvers.join(', ')} to approve` : ''
           setPlaceInfo(`Asked to move this session${who}.`)
@@ -204,7 +244,8 @@ export function useRunnerPlacement(
         setPlaceInfo(`Moved to ${res.runner}.`)
         refreshFleet()
         return getSession(sessionId).then((m) => setMeta((prev) => withFreshLiveness(prev, m)))
-      }),
+      })
+    },
     [sessionId, refreshFleet, setMeta],
   )
 
@@ -227,7 +268,31 @@ export function useRunnerPlacement(
     [sessionId, begin, placementFail, refreshFleet, transferTo],
   )
 
+  // The runner is up, so its work can come along: move the whole session, waiting
+  // message included. A new chat no machine has started has no session to move (404):
+  // its message is placed instead.
+  const transferQueued = useCallback(
+    (choice: string) => {
+      if (!choice) return
+      begin()
+      transferTo(choice)
+        .catch((err) => {
+          if (!(err instanceof ApiError && err.status === 404)) throw err
+          return placeTurn(sessionId, choice).then(() => {
+            setPlaceInfo('Placed — the new runner will pick it up shortly.')
+            refreshFleet()
+          })
+        })
+        .catch(placementFail)
+        .finally(() => setPlacing(false))
+    },
+    [sessionId, begin, placementFail, refreshFleet, transferTo],
+  )
+
   return {
+    queued,
+    transferChoices,
+    transferQueued,
     fleetRunners,
     runnerName,
     boundOffline,

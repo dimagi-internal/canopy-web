@@ -722,6 +722,16 @@ function ChatPageInner({
                 // runner refusing to come back.
                 onResume={boundPaused && boundRunner?.can_manage ? placement.resumeBoundRunner : undefined}
               />
+            ) : placement.queued && (meta?.can_transfer || placement.placeInfo) ? (
+              <PlacementBanner
+                runnerName={placement.runnerName ?? 'its runner'}
+                queued={placement.queued}
+                eligibleRunners={placement.transferChoices}
+                busy={placement.placing}
+                error={placement.placeError}
+                info={placement.placeInfo}
+                onPlace={placement.transferQueued}
+              />
             ) : undefined
           }
         />

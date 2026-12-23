@@ -26,6 +26,20 @@ describe("PlacementBanner", () => {
     expect(screen.getByText("Laptop is unavailable")).toBeTruthy();
   });
 
+  it("offers a transfer, not a wait, when the message is only queued", () => {
+    const onPlace = vi.fn();
+    const { rerender } = render(
+      <PlacementBanner runnerName="box" queued="full" eligibleRunners={[runner("r1")]} onPlace={onPlace} />,
+    );
+    expect(screen.getByText("box is full")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Wait for it" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Transfer to…" }));
+    fireEvent.change(screen.getByLabelText("Transfer to"), { target: { value: "r1" } });
+    expect(onPlace).toHaveBeenCalledWith("r1");
+    rerender(<PlacementBanner runnerName="box" queued="waiting" eligibleRunners={[]} onPlace={onPlace} />);
+    expect(screen.getByText("Queued on box")).toBeTruthy();
+  });
+
   it("fires onPlace with the picked runner id", () => {
     const onPlace = vi.fn();
     render(

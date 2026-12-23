@@ -20,14 +20,18 @@ export interface PlacementBannerProps {
   /** A non-failure status message (e.g. "Placed — the new runner will pick it
    *  up shortly."). Rendered muted, visually distinct from `error`. */
   info?: string | null;
-  /** Keep the turn queued for the bound runner to come back online. */
-  onWait: () => void;
+  /** Keep the turn queued for the bound runner to come back online. Omit when
+   *  waiting is what happens anyway (`queued`). */
+  onWait?: () => void;
   /** Re-place the turn onto the given runner id. */
   onPlace: (runnerId: string) => void;
   /** True when the runner is PARKED rather than gone — a decision someone made,
    *  which someone can therefore undo. Changes the headline and, with `onResume`,
    *  puts the one-tap fix first. */
   paused?: boolean;
+  /** The runner is up and the message is only waiting its turn there: `full` when it
+   *  has no room. Says so calmly, and offers "Transfer to…" instead. */
+  queued?: "waiting" | "full";
   /** The reason recorded at pause time, shown so the reader can judge whether
    *  resuming is safe (e.g. "token limit on this account" usually is not). */
   pausedNote?: string;
@@ -60,6 +64,7 @@ export function PlacementBanner({
   onWait,
   onPlace,
   paused = false,
+  queued,
   pausedNote,
   onResume,
 }: PlacementBannerProps) {
@@ -72,10 +77,13 @@ export function PlacementBanner({
     <div
       data-testid="placement-banner"
       data-paused={paused ? "true" : "false"}
+      data-queued={queued}
       className="flex flex-wrap items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-[12px] text-warning"
     >
       <span className="font-medium">
-        {runnerName} is {paused ? "paused" : "unavailable"}
+        {queued === "waiting"
+          ? `Queued on ${runnerName}`
+          : `${runnerName} is ${queued ? "full" : paused ? "paused" : "unavailable"}`}
       </span>
       {paused && pausedNote && (
         <span className="text-warning/80">— {pausedNote}</span>
@@ -96,7 +104,7 @@ export function PlacementBanner({
         disabled={busy}
         className="rounded-md border border-warning/40 px-2 py-0.5 text-warning hover:bg-warning/20 disabled:opacity-50"
       >
-        Continue on…
+        {queued ? "Transfer to…" : "Continue on…"}
       </button>
       {showPicker && (
         <select
@@ -104,7 +112,7 @@ export function PlacementBanner({
           disabled={busy}
           onChange={(e) => onPlace(e.target.value)}
           className="rounded-md border border-warning/40 bg-card px-1.5 py-0.5 text-[12px] text-foreground disabled:opacity-50"
-          aria-label="Continue on"
+          aria-label={queued ? "Transfer to" : "Continue on"}
         >
           <option value="" disabled>
             Choose a runner…
@@ -118,14 +126,16 @@ export function PlacementBanner({
       )}
       {/* Demoted, not removed — see the component doc. Still a <button> so it
           keeps its role, its disabled state and its accessible name. */}
-      <button
-        type="button"
-        onClick={onWait}
-        disabled={busy}
-        className="ml-auto text-warning/70 underline underline-offset-2 hover:text-warning disabled:opacity-50"
-      >
-        Wait for it
-      </button>
+      {onWait && (
+        <button
+          type="button"
+          onClick={onWait}
+          disabled={busy}
+          className="ml-auto text-warning/70 underline underline-offset-2 hover:text-warning disabled:opacity-50"
+        >
+          Wait for it
+        </button>
+      )}
       {error && <span className="text-destructive">{error}</span>}
       {info && <span className="text-muted-foreground">{info}</span>}
     </div>
