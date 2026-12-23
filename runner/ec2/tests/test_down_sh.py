@@ -186,8 +186,8 @@ def _deleted(state):
 
 
 def test_a_renamed_runner_finds_its_own_stack_and_every_runner_on_it(tmp_path):
-    """cloud-ec2-2 was renamed cloud-ec2-live and shared its box with a second runner:
-    its name gave a stack that never existed (2026-12-23)."""
+    """A renamed runner's name derives a stack that does not exist, and one box can
+    host several runners: the machine its row names settles both."""
     state = _setup(tmp_path)
     (state / "stacks").write_text("canopy-cloud-runner-2 canopy-cloud-runner-2-ecdh "
                                   "canopy-cloud-runner-2-observe-grant canopy-cloud-runner")

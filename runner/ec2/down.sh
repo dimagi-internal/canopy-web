@@ -132,8 +132,8 @@ print(json.dumps(list(seen.values())))
 }
 
 # ── 0. which stack ───────────────────────────────────────────────────────────────
-# A runner can be RENAMED in canopy-web after its stack was made (cloud-ec2-2 became
-# cloud-ec2-live), so its name today need not give its stack. Its row says which
+# A runner can be RENAMED in canopy-web after its stack is made, so its name need not
+# give its stack. Its row says which
 # machine it is on (`machine`, the stack's name), and what it was first called
 # (`paired_as`). Two boxes answering to one name (a recycle) is not ours to guess.
 if [[ -z "$STACK" ]]; then
