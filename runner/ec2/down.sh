@@ -31,8 +31,9 @@ usage() {
 usage: ./down.sh [options]
 
   --name <runner-name>   the runner to tear down (default cloud-ec2-1, the live box)
-  --stack <stack>        its stack (default derived from --name, as up.sh does)
-  --runner-id <uuid>     retire exactly this runner row instead of finding it by name
+  --stack <stack>        its stack (default: the machine canopy-web says the runner is on, so a
+                         renamed runner finds its own box; derived from --name if it has no row)
+  --runner-id <uuid>     retire exactly this runner row instead of every row on the box
   --keep-runner          delete the stack but leave the runner row and its routing — for a
                          recycle, where ./wire.sh swaps the NEW box into the old one's slots.
                          (Retiring first would delete the rows wire.sh has to copy.)
@@ -57,8 +58,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 runner_name_ok "$NAME" || { echo "!! invalid runner name '$NAME'" >&2; exit 1; }
-STACK="${STACK_ARG:-${STACK:-$(stack_for_name "$NAME")}}"
-echo ">> runner '$NAME' / stack '$STACK'"
+STACK="${STACK_ARG:-${STACK:-}}"   # settled below, once canopy-web can be asked
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -69,8 +69,8 @@ if [[ "$KEEP_RUNNER" != "1" ]]; then
     echo "   Mint one (/canopy:canopy-web-pat-mint), or pass --keep-runner to leave the row." >&2
     exit 1
   }
-  CANOPY_TOKEN="$(cat "$TOKEN_FILE")"
 fi
+CANOPY_TOKEN="$(cat "$TOKEN_FILE" 2>/dev/null || true)"
 
 api() {  # METHOD PATH -> body on stdout
   curl -sS -X "$1" "${BASE_URL}$2" -H "Authorization: Bearer ${CANOPY_TOKEN}"
@@ -104,6 +104,67 @@ print(json.dumps({"items": list(seen.values())}))
 '
 }
 
+# Every runner the token can see, as a JSON list — the flat list, or (a token that
+# spans tenant trees gets a 422 there) each workspace's, merged. Fails if canopy-web
+# gave no list at all: "could not ask" must never read as "no such runner".
+runners_json() {
+  local ws
+  {
+    api GET /api/harness/runners/; echo
+    for ws in $(api GET "/api/workspaces/" | python3 -c '
+import json, sys
+try: print(" ".join(w["slug"] for w in json.load(sys.stdin)))
+except Exception: pass'); do
+      api GET "/api/w/${ws}/harness/runners/"; echo
+    done
+  } | python3 -c '
+import json, sys
+seen, answered = {}, False
+for line in sys.stdin:
+    try: rows = json.loads(line)
+    except Exception: continue
+    if isinstance(rows, list):
+        answered = True
+        for r in rows: seen.setdefault(r["id"], r)
+if not answered: sys.exit("!! canopy-web gave no list of runners")
+print(json.dumps(list(seen.values())))
+'
+}
+
+# ── 0. which stack ───────────────────────────────────────────────────────────────
+# A runner can be RENAMED in canopy-web after its stack is made, so its name need not
+# give its stack. Its row says which
+# machine it is on (`machine`, the stack's name), and what it was first called
+# (`paired_as`). Two boxes answering to one name (a recycle) is not ours to guess.
+if [[ -z "$STACK" ]]; then
+  STACK="$(stack_for_name "$NAME")"
+  if [[ -n "$CANOPY_TOKEN" ]]; then
+    runners_json > "$TMP/all.json" || { echo "   Pass --stack to name it yourself. Nothing was changed." >&2; exit 1; }
+    FOUND="$(NAME="$NAME" RID="$RUNNER_ID" DERIVED="$STACK" PREFIX="$DEFAULT_STACK" python3 - "$TMP/all.json" <<'PY'
+import json, os, sys
+E = os.environ
+rows = [r for r in json.load(open(sys.argv[1])) if r.get("kind") == "cloud" and r.get("status") != "retired"]
+if E["RID"]:
+    mine = [r for r in rows if r["id"] == E["RID"]]
+else:
+    mine = [r for r in rows if r.get("name") == E["NAME"]] or [r for r in rows if r.get("paired_as") == E["NAME"]]
+stacks = {r.get("machine") or "" for r in mine} - {""}
+foreign = {m for m in stacks if m != E["PREFIX"] and not m.startswith(E["PREFIX"] + "-")}
+if foreign:
+    sys.exit(f"!! {E['NAME']} is on {', '.join(sorted(foreign))}, not a standalone runner stack (a fleet's machine: fleet.sh)")
+if len(stacks) > 1:
+    sys.exit(f"!! {E['NAME']} names runners on several boxes: {', '.join(sorted(stacks))}. Pass --stack with the one to delete.")
+if stacks:
+    print(stacks.pop())
+elif any((r.get("paired_as") or r.get("name")) != r.get("name") for r in mine):
+    sys.exit(f"!! {E['NAME']} was renamed and canopy-web does not know its machine. Pass --stack.")
+PY
+)" || { echo "   Nothing was changed." >&2; exit 1; }
+    [[ -z "$FOUND" ]] || STACK="$FOUND"
+  fi
+fi
+echo ">> runner '$NAME' / stack '$STACK'"
+
 # Purge guard FIRST, before anything is deleted: the secrets are shared, and the
 # live box re-reads canopy-pat on every service start.
 if [[ "$PURGE" == "1" ]]; then
@@ -111,7 +172,7 @@ if [[ "$PURGE" == "1" ]]; then
     --stack-status-filter CREATE_COMPLETE UPDATE_COMPLETE UPDATE_ROLLBACK_COMPLETE ROLLBACK_COMPLETE \
       CREATE_IN_PROGRESS UPDATE_IN_PROGRESS \
     --query "StackSummaries[?starts_with(StackName, '${DEFAULT_STACK}')].StackName" --output text \
-    | tr '\t' '\n' | grep -vx "$STACK" | grep -v '^$' || true)
+    | tr '\t' '\n' | grep -vxE "${STACK}(-ecdh|-observe-grant)?" | grep -v '^$' || true)
   if [[ -n "$OTHERS" ]]; then
     echo "!! --purge-secrets refused: these runner stacks still read canopy/cloud-runner/*:" >&2
     echo "$OTHERS" | sed 's/^/     /' >&2
@@ -121,10 +182,19 @@ if [[ "$PURGE" == "1" ]]; then
 fi
 
 # ── 1. the stack ─────────────────────────────────────────────────────────────────
-# Its ECDH key stack first (up.sh made it; it names the runner's role). The KMS key is
-# scheduled for deletion by CloudFormation — vault keys wrapped to it die with the box,
-# which is right: a new box gets a new key and is approved (and re-granted) afresh.
+# The stacks beside it first: the observe grant (a policy on the runner's role, which
+# CloudFormation cannot delete while it is attached), then the ECDH key stack (up.sh
+# made it; it names the role). The KMS keys themselves are RETAINED by that stack, so
+# they are listed at the end for a person to schedule.
+if "${AWS[@]}" cloudformation describe-stacks --stack-name "${STACK}-observe-grant" >/dev/null 2>&1; then
+  echo ">> deleting observe grant stack ${STACK}-observe-grant"
+  "${AWS[@]}" cloudformation delete-stack --stack-name "${STACK}-observe-grant"
+  "${AWS[@]}" cloudformation wait stack-delete-complete --stack-name "${STACK}-observe-grant"
+fi
+KEYS=""
 if "${AWS[@]}" cloudformation describe-stacks --stack-name "${STACK}-ecdh" >/dev/null 2>&1; then
+  KEYS="$("${AWS[@]}" cloudformation describe-stack-resources --stack-name "${STACK}-ecdh" \
+    --query "StackResources[?ResourceType=='AWS::KMS::Key'].PhysicalResourceId" --output text)"
   echo ">> deleting ECDH key stack ${STACK}-ecdh"
   "${AWS[@]}" cloudformation delete-stack --stack-name "${STACK}-ecdh"
   "${AWS[@]}" cloudformation wait stack-delete-complete --stack-name "${STACK}-ecdh"
@@ -143,8 +213,9 @@ rm -f "./${STACK}-key.pem"
 # After the stack, never before: a retired runner 404s its own box, and a box
 # that is still running would re-pair as a fresh row.
 #
-# Found by NAME, but only rows that have gone SILENT: the stack's box is gone, so
-# its row stops heartbeating. A row with this name that is still heartbeating
+# Every row ON THIS MACHINE (one box can host several runners), and any with this name
+# whose machine is unknown — but only rows that have gone SILENT: the stack's box is
+# gone, so its rows stop heartbeating. A row with this name that is still heartbeating
 # belongs to some other box (a replacement wire.sh already swapped in) and is
 # left alone — retiring it would take a live runner out of the fleet.
 if [[ "$KEEP_RUNNER" == "1" ]]; then
@@ -153,16 +224,20 @@ else
   if [[ -n "$RUNNER_ID" ]]; then
     printf '%s\n' "$RUNNER_ID" > "$TMP/retire.txt"
   else
-    echo ">> finding '$NAME' runner rows that stopped heartbeating"
+    echo ">> finding runner rows on '$STACK' (or named '$NAME') that stopped heartbeating"
     for _ in $(seq 1 36); do
-      api GET /api/harness/runners/ > "$TMP/runners.json"
-      WAITING=$(NAME="$NAME" STALE="$STALE_SECONDS" python3 - "$TMP/runners.json" "$TMP/retire.txt" <<'PY'
+      runners_json > "$TMP/runners.json"
+      WAITING=$(NAME="$NAME" STACK="$STACK" STALE="$STALE_SECONDS" python3 - "$TMP/runners.json" "$TMP/retire.txt" <<'PY'
 import datetime as dt, json, os, sys
 rows = json.load(open(sys.argv[1]))
 now = dt.datetime.now(dt.timezone.utc)
 stale, fresh = [], []
 for r in rows if isinstance(rows, list) else []:
-    if r.get("kind") != "cloud" or r.get("name") != os.environ["NAME"] or r.get("status") == "retired":
+    if r.get("kind") != "cloud" or r.get("status") == "retired":
+        continue
+    machine = r.get("machine") or ""
+    named = os.environ["NAME"] in (r.get("name"), r.get("paired_as"))
+    if machine != os.environ["STACK"] and not (named and not machine):
         continue
     hb = r.get("last_heartbeat_at")
     age = (now - dt.datetime.fromisoformat(hb.replace("Z", "+00:00"))).total_seconds() if hb else 1e9
@@ -217,6 +292,14 @@ PY
   else
     echo "   no silent '$NAME' runner row to retire"
   fi
+fi
+
+if [[ -n "$KEYS" ]]; then
+  echo "   KMS keys kept (the key stack retains them; no box can use them now). Once every vault"
+  echo "   has another holder, schedule each (cancellable for 30 days):"
+  for k in $KEYS; do
+    echo "     aws --profile $PROFILE --region $REGION kms schedule-key-deletion --key-id $k --pending-window-in-days 30"
+  done
 fi
 
 # ── 3. secrets (optional) ────────────────────────────────────────────────────────

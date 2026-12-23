@@ -106,10 +106,14 @@ so the chat "Run on" picker offers it ("directed only"): start a chat on it and 
 chat binds to it. `--test` refuses the live name and needs `--workspace`;
 `--workspace <slug>` (→ `RunnerWorkspace`) also works on any other `up.sh` run.
 
-**Tear down** (it bills hourly): `./down.sh [--name X]`. It deletes the stack, then
-retires the runner row — only a row that has STOPPED heartbeating, so a same-name
+**Tear down** (it bills hourly): `./down.sh [--name X]`. It finds the stack from the
+machine canopy-web says the runner is on (a renamed runner's name no longer gives its
+stack), deletes it with its key and observe-grant stacks, then retires every runner row
+on that machine — only a row that has STOPPED heartbeating, so a same-name
 replacement that is still alive is never touched — then checks no agent's list or
-rules still name it. Secrets stay (they are shared by every runner stack).
+rules still name it. Secrets stay (they are shared by every runner stack), and so do the
+box's KMS keys: it prints the command that schedules each. It does not back up the disk —
+the runner's `scratch` health check lists git work that exists nowhere else.
 
 **Which Claude credentials a new box gets: none, until its owner signs it in.** A
 box's tokens and API keys live only in a vault its own device key opens (see
