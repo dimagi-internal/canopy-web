@@ -30,7 +30,9 @@ RUNNER_SCALER_TICK_S (default 30 s), per active fleet:
 2. **fail over**: a chat bound to a member that is gone, with a turn waiting, is
    moved to a live member (`placement.move_queued_turns`, carrying its work when the
    old member still answers, else from its history) — before demand is measured,
-   so a moved turn counts against the member it moved to;
+   so a moved turn counts against the member it moved to. A chat that has waited
+   RUNNER_FULL_MOVE_S (3 min) on a live member that is FULL moves to one with room
+   (`relieve_full`);
 3. **grow** when turns the fleet could take have waited past RUNNER_WAKE_AFTER_S
    (60 s), not counting a turn queued only behind its own agent's or session's
    current turn: `ceil(starving / member_turns)` more members, up to `max_members`;
@@ -78,6 +80,7 @@ from apps.events import activity
 from apps.workspaces import permissions as perms
 
 from . import (
+    capacity,
     aws_iam_proof,
     account_lists,
     device_keys,
@@ -135,6 +138,14 @@ def tree_grace() -> dt.timedelta:
 def failover_after() -> dt.timedelta:
     return _seconds("RUNNER_FAILOVER_AFTER_S", 3 * 60)
 
+
+def full_move_after() -> dt.timedelta:
+    """How long a chat waits on a full member before it moves to one with room; 0 = never."""
+    return _seconds("RUNNER_FULL_MOVE_S", 3 * 60)
+
+
+#: A chat that just moved stays put this long, so it never bounces between busy machines.
+MOVE_AGAIN_AFTER = dt.timedelta(minutes=15)
 
 #: How many times a turn whose member died is queued again before it is left lost.
 MAX_REQUEUES = 2
@@ -1527,6 +1538,7 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     did += fail_over(fleet, now)
     if fleet.status != RunnerFleet.ACTIVE:
         return did  # retired: canopy-web no longer sizes its group
+    did += relieve_full(live, now)
     f = facts(live, now)
 
     # 3. grow — by machines: one more member is one more runner for every tree
@@ -1605,7 +1617,7 @@ def _gone(r: Runner, now: dt.datetime) -> bool:
     Never one that still answers. Its chats would then be moved WITH a handoff
     still being packed, and their waiting turns could reach the new member before
     the work does. A member in service with work waiting is not drained (that
-    work undrains it), so a live member never needs moving off."""
+    work undrains it). A live member that is FULL is `relieve_full`'s, not this."""
     if r.status == Runner.RETIRED:
         return True
     if r.is_reachable:
@@ -1716,6 +1728,87 @@ def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
             continue
         load[target.pk] += len(moved)
         did.append(f"moved {len(moved)} turn(s) of session {str(session.pk)[:8]} to {target.name}")
+    return did
+
+
+def _waiting_on_full(full: dict, now: dt.datetime) -> list[Turn]:
+    """The oldest waiting message of each chat stuck on one of these full members for
+    `full_move_after`, longest wait first: one bound there, or started "on the fleet" and
+    pinned there before any machine took it. Left alone: a sensitive conversation (its own
+    people move it), a message that waits for something other than room, one a person pinned
+    to that machine, and a chat that moved within `MOVE_AGAIN_AFTER`."""
+    from . import sensitivity  # noqa: PLC0415 — initiator's stack, as fail_over
+
+    queued = (Turn.objects.filter(status=Turn.QUEUED, chat_session__isnull=False)
+              .filter(Q(chat_session__runner_binding__runner_id__in=full)
+                      | Q(chat_session__runner_binding__isnull=True, pinned_runner_id__in=full))
+              .select_related("agent", "chat_session", "chat_session__runner_binding")
+              .order_by("created_at"))
+    out, seen = [], set()
+    for t in queued:
+        session = t.chat_session
+        if session.pk in seen:
+            continue
+        seen.add(session.pk)
+        if now - t.created_at < full_move_after():
+            continue
+        binding = getattr(session, "runner_binding", None)
+        if binding is None:
+            chosen = not (session.metadata or {}).get("requested_fleet_id")
+        else:
+            moved = binding.transferred_at
+            if moved is not None and now - moved < MOVE_AGAIN_AFTER:
+                continue
+            # A pin older than the last move is that move's own.
+            chosen = t.pinned_runner_id is not None and (moved is None or moved < t.created_at)
+        if chosen or sensitivity.is_sensitive(session) or blocking_turn(t) is not None:
+            continue
+        out.append(t)
+    return out
+
+
+def relieve_full(live: list[Runner], now: dt.datetime) -> list[str]:
+    """Move a chat that has waited `full_move_after` on a full member (`capacity.full`) to
+    one of the same tree and owner that says it has room. Without this it waits for as long
+    as the turns ahead of it run, and a machine added for it is one it cannot use.
+
+    `placement.move_queued_turns` moves it, as in `fail_over`, but the full member still
+    answers, so its work is packed and restored first. At most one chat per target each
+    tick: what a moved chat takes shows in the target's next sample, not this one."""
+    from apps.canopy_sessions import placement as session_placement  # noqa: PLC0415 — canopy_sessions imports harness
+
+    from . import initiator as who  # noqa: PLC0415 — initiator imports the agents stack
+
+    if not full_move_after() or FleetHold.is_held():
+        return []
+    full = {m.pk: m for m in live if m.power == Runner.POWER_ON and capacity.full(m, now)}
+    if not full:
+        return []
+    waiting = _waiting_on_full(full, now)
+    if not waiting:
+        return []
+    targets = [m for m in in_service(live) if m.pk not in full and capacity.has_room(m, now)]
+    load = loads(targets)
+    did = []
+    for t in waiting:
+        session = t.chat_session
+        binding = getattr(session, "runner_binding", None)
+        source = full[binding.runner_id if binding else t.pinned_runner_id]
+        mine = [m for m in targets if m.fleet_tree_id == source.fleet_tree_id
+                and m.owner_id == source.owner_id]
+        if not mine:
+            continue
+        target = min(mine, key=lambda m: load[m.pk])
+        try:
+            moved = session_placement.move_queued_turns(
+                session=session, placement=str(target.id), user=source.owner, why="was full",
+                initiator=who.for_user(source.owner, via="fleet", assurance=""))
+        except (LookupError, ValueError, RuntimeError) as exc:
+            logger.info("fleet: could not move session %s off full %s: %s", session.pk, source.name, exc)
+            continue
+        targets.remove(target)
+        did.append(f"moved {len(moved)} turn(s) of session {str(session.pk)[:8]} "
+                   f"off full {source.name} to {target.name}")
     return did
 
 

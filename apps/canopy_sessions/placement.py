@@ -11,7 +11,7 @@ from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
-from apps.harness import clis, fleets, routing, runner_sync, sensitivity
+from apps.harness import capacity, clis, fleets, routing, runner_sync, sensitivity
 from apps.harness.models import Runner, RunnerFleet, RunnerLeave, Turn
 
 from . import access as session_access
@@ -166,7 +166,7 @@ def fleet_member_for(session: Session, fleet_id, *, user=None, exclude=None):
     None when no machine of it can take the chat now.
 
     The fleet's own rules pick it, as fail-over does (`harness.fleets.in_service`,
-    then the fewest executing turns): only a machine in service, never a spare, one
+    then one that is not full, then the fewest executing turns): only a machine in service, never a spare, one
     being deleted or one leaving. Of those, only the runner that serves the chat's
     workspace tree (a machine runs one runner per tree, `RunnerFleetTree`), that can
     take this chat at all (`_placeable_runner`), and, with `user`, that they may
@@ -193,7 +193,7 @@ def fleet_member_for(session: Session, fleet_id, *, user=None, exclude=None):
     if not members:
         return None
     load = fleets.loads(members)
-    return min(members, key=lambda m: (load[m.pk], m.name))
+    return min(members, key=lambda m: (capacity.full(m) is not None, load[m.pk], m.name))
 
 
 def _placement_forbidden(session: Session, runner) -> ValueError:
@@ -426,6 +426,12 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
         # The source owes a pack (`/handoffs`) and the target holds a new binding.
         runner_sync.bump(source, target)
 
+        # A waiting message someone pinned to the source follows the session: no other
+        # box could claim it, and the source no longer holds the conversation.
+        if source is not None:
+            Turn.objects.filter(chat_session=session, status=Turn.QUEUED,
+                                pinned_runner=source).update(pinned_runner=target)
+
         # So a LATER send on a still-unbound session re-pins here too, instead of
         # falling back to open routing and landing on whichever box polls first.
         services._merge_metadata(session, {"requested_runner_id": str(target.id)})
@@ -440,11 +446,16 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
     return binding, h.turn
 
 
+#: `place`'s spelling of "any machine of this fleet" (the pickers' own value).
+FLEET_PREFIX = "fleet:"
+
+
 def place_queued_turn(*, session: Session, placement: str, user=None) -> Turn:
     """Re-pin a session's oldest QUEUED turn — the chat banner's after-the-fact
     directed-placement decision (vs `_resolve_placement`, which only applies to
     a turn being newly enqueued). `placement` is "wait" (pin to the session's
-    currently bound runner) or a runner UUID string.
+    currently bound runner), a runner UUID string, or `fleet:<id>`: another machine of
+    that fleet (`fleet_member_for`), never the one it waits on now.
 
     Raises LookupError if there is no queued turn to place (-> 404), or
     ValueError for an unresolvable placement (-> 422): "wait" with no bound
@@ -465,6 +476,12 @@ def place_queued_turn(*, session: Session, placement: str, user=None) -> Turn:
         # A leaving box: the turn follows the session wherever it moves (as above).
         turn.pinned_runner_id = None if is_leaving(binding.runner) else binding.runner_id
     else:
+        if placement.startswith(FLEET_PREFIX):
+            member = fleet_member_for(session, placement.removeprefix(FLEET_PREFIX), user=user,
+                                      exclude=turn.pinned_runner_id)
+            if member is None:
+                raise ValueError("no other machine of that runner fleet can take this right now")
+            placement = str(member.pk)
         runner = _placeable_runner(session, placement)
         if runner is None:
             raise _placement_refused(session, placement, "unknown runner")
@@ -494,15 +511,17 @@ def available_cloud_runner(session: Session, user=None):
 
 
 MOVE_BRIEF = (
-    "{source} was offline with {n} message(s) waiting in this conversation, so it was "
+    "{source} {why} with {n} message(s) waiting in this conversation, so it was "
     "moved here. Those messages arrive as the next turn(s) — answer them once you have "
     "checked the state above."
 )
 
 
-def move_queued_turns(*, session: Session, placement: str, user=None, initiator=None) -> list[Turn]:
-    """Send a session's QUEUED turns to another runner — the "its box is offline,
-    run it somewhere else" move. Returns the turns moved.
+def move_queued_turns(*, session: Session, placement: str, user=None, initiator=None,
+                      why: str = "was offline") -> list[Turn]:
+    """Send a session's QUEUED turns to another runner — the "its box is offline
+    (or full: `why`, as the moved agent is told), run it somewhere else" move. Returns
+    the turns moved.
 
     Two cases, because a session that already lives on a box cannot simply have
     its next turn pinned elsewhere (that is `place_queued_turn`, and the
@@ -532,7 +551,7 @@ def move_queued_turns(*, session: Session, placement: str, user=None, initiator=
     if binding is not None and binding.runner_id and binding.runner_id != target.id:
         transfer_session(
             session=session, placement=str(target.id),
-            brief=MOVE_BRIEF.format(source=binding.runner.name, n=len(queued)),
+            brief=MOVE_BRIEF.format(source=binding.runner.name, why=why, n=len(queued)),
             user=user, initiator=initiator,
         )
     else:

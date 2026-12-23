@@ -49,6 +49,15 @@ def full(runner: Runner, now: dt.datetime | None = None) -> Full | None:
     return None
 
 
+def has_room(runner: Runner, now: dt.datetime | None = None) -> bool:
+    """This box SAYS it is taking work, and is under its cap. Not the opposite of `full`:
+    a box that has said nothing lately is neither."""
+    now = now or timezone.now()
+    last = (MachineSample.objects.filter(runner=runner, at__gte=now - FRESH)
+            .order_by("-at").values_list("not_claiming", flat=True).first())
+    return last == "" and full(runner, now) is None
+
+
 def all_full(runners) -> Full | None:
     """The first runner's reason when EVERY one of these is full, else None: while one
     has room, nobody is waiting on the others."""

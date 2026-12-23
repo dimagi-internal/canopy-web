@@ -879,3 +879,114 @@ def test_a_laptop_or_standalone_box_behind_its_code_is_unchanged(world, settings
                                    code_sha=STALE_SHA, capabilities={"sessions": True})
     assert not fleets.yields_to_current(laptop)
     assert not fleets.yields_to_current(Runner.objects.get(pk=world["one"].pk))
+
+
+# ---- a chat waiting on a full member ---------------------------------------------------
+
+def _sample(runner, *, cap=10, why="", at=None):
+    from apps.harness.models import MachineSample
+    MachineSample.objects.create(runner=runner, at=at or timezone.now(), turn_cap=cap, not_claiming=why)
+
+
+@pytest.fixture
+def full_one(world, aws):
+    """`one` has no memory left; `two` is up and says it has room."""
+    aws.add(I2)
+    aws.desired = 2
+    two = _member(world["fleet"], I2)
+    RunnerAssignment.objects.create(agent=world["agent"], runner=two, rank=1)
+    _sample(world["one"], why="memory")
+    _sample(two)
+    return {**world, "two": two}
+
+
+def _waiting_chat(world, key="c1", *, age=200, bound=True, metadata=None, **turn):
+    org = world["org"]
+    session = Session.objects.create(workspace=org["ws"], created_by=org["user"], agent=world["agent"],
+                                     metadata=metadata or {})
+    if bound:
+        RunnerBinding.objects.create(session=session, runner=world["one"], session_key=key, host="h")
+    t = Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, idempotency_key=key,
+                            prompt="hello", enqueued_by=org["user"], turn_mode="manual", **turn)
+    Turn.objects.filter(pk=t.pk).update(created_at=timezone.now() - dt.timedelta(seconds=age))
+    return session, t
+
+
+def _on(session):
+    return RunnerBinding.objects.get(session=session).runner_id
+
+
+def test_a_chat_waiting_on_a_full_member_moves_with_its_work_to_one_with_room(full_one):
+    session, turn = _waiting_chat(full_one)
+    fleets.tick()
+    assert _on(session) == full_one["two"].pk
+    turn.refresh_from_db()
+    assert turn.status == Turn.QUEUED and turn.pinned_runner_id == full_one["two"].pk
+    handoff = session.handoffs.get()
+    assert "was full with 1 message(s) waiting" in handoff.brief
+    assert handoff.capture_status == "pending"  # the full machine still answers: it packs the work
+
+
+@pytest.mark.parametrize("case", ["fresh", "not_full", "no_room", "silent", "pinned", "off"])
+def test_a_chat_stays_on_its_member_when(full_one, settings, case):
+    from apps.harness.models import MachineSample
+    one, two = full_one["one"], full_one["two"]
+    if case == "not_full":
+        MachineSample.objects.filter(runner=one).update(not_claiming="")
+    elif case == "no_room":
+        MachineSample.objects.filter(runner=two).update(not_claiming="disk")
+    elif case == "silent":
+        MachineSample.objects.filter(runner=two).delete()
+    elif case == "off":
+        settings.RUNNER_FULL_MOVE_S = 0
+    session, _ = _waiting_chat(full_one, age=60 if case == "fresh" else 200,
+                               **({"pinned_runner": one} if case == "pinned" else {}))
+    fleets.tick()
+    assert _on(session) == one.pk
+
+
+def test_one_chat_moves_to_a_target_each_tick_and_a_moved_chat_stays_put(full_one):
+    from apps.harness.models import MachineSample
+    first, _ = _waiting_chat(full_one, "c1", age=400)
+    second, _ = _waiting_chat(full_one, "c2", age=300)
+    fleets.tick()
+    assert (_on(first), _on(second)) == (full_one["two"].pk, full_one["one"].pk)
+    # Now `two` is the full one: the chat that just moved is not sent straight back.
+    MachineSample.objects.filter(runner=full_one["two"]).update(not_claiming="memory")
+    MachineSample.objects.filter(runner=full_one["one"]).update(not_claiming="")
+    fleets.tick()
+    assert _on(first) == full_one["two"].pk
+
+
+def test_a_new_chat_on_the_fleet_is_placed_again_but_a_chosen_machine_is_kept(full_one):
+    one, two = full_one["one"], full_one["two"]
+    _, fleet_turn = _waiting_chat(full_one, "c1", bound=False, pinned_runner=one,
+                                  metadata={"requested_fleet_id": str(full_one["fleet"].pk)})
+    _, chosen = _waiting_chat(full_one, "c2", bound=False, pinned_runner=one)
+    fleets.tick()
+    fleets.tick()
+    fleet_turn.refresh_from_db()
+    chosen.refresh_from_db()
+    assert (fleet_turn.pinned_runner_id, chosen.pinned_runner_id) == (two.pk, one.pk)
+
+
+def test_choosing_the_fleet_avoids_a_full_member_and_place_takes_a_fleet(full_one):
+    from apps.canopy_sessions import placement
+    one, two = full_one["one"], full_one["two"]
+    Turn.objects.create(agent=full_one["agent"], origin=Turn.ORIGIN_API, idempotency_key="busy",
+                        status=Turn.RUNNING, claimed_by=two)  # fewer turns on `one`, which is full
+    session, turn = _waiting_chat(full_one, bound=False, pinned_runner=one)
+    assert placement.fleet_member_for(session, full_one["fleet"].pk).pk == two.pk
+    placement.place_queued_turn(session=session, placement=f"fleet:{full_one['fleet'].pk}",
+                                user=full_one["org"]["user"])
+    turn.refresh_from_db()
+    assert turn.pinned_runner_id == two.pk
+
+
+def test_a_transfer_takes_a_message_pinned_to_the_old_machine_along(full_one):
+    from apps.canopy_sessions import placement
+    session, turn = _waiting_chat(full_one, pinned_runner=full_one["one"])
+    placement.transfer_session(session=session, placement=str(full_one["two"].pk),
+                               user=full_one["org"]["user"])
+    turn.refresh_from_db()
+    assert turn.pinned_runner_id == full_one["two"].pk

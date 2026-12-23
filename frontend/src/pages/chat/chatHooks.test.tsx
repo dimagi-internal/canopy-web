@@ -317,6 +317,49 @@ describe('useRunnerPlacement', () => {
     expect(result.current.placing).toBe(false)
   })
 
+  it('offers a transfer at once when the runner is full, else after a minute', () => {
+    vi.useFakeTimers()
+    try {
+      const at = new Date().toISOString()
+      const { result, rerender } = renderHook(({ s }) => useRunnerPlacement('s1', meta(), vi.fn(), s), {
+        initialProps: { s: turnStatus({ state: 'picking_up', stuck: false, queued_at: at }) },
+      })
+      expect(result.current.queued).toBeNull()
+      act(() => { vi.advanceTimersByTime(61_000) })
+      expect(result.current.queued).toBe('waiting')
+      rerender({ s: turnStatus({ state: 'picking_up', stuck: false, queued_at: new Date().toISOString(), full: 'memory' }) })
+      expect(result.current.queued).toBe('full')
+      rerender({ s: turnStatus({ state: 'working', stuck: false }) })
+      expect(result.current.queued).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('transfers a queued chat to a fleet, or places a message no machine has started', async () => {
+    const box = { status: 'online', capabilities: { sessions: true }, fleet_id: 'f1', fleet_name: 'fleet-1', power: 'on' }
+    harness.listRunners.mockResolvedValue([
+      runner({ ...box } as Partial<RunnerOut>),
+      runner({ ...box, id: 'r2', name: 'other' } as Partial<RunnerOut>),
+    ])
+    chat.transferSession.mockResolvedValueOnce({ status: 'moved', runner: 'other' })
+    chat.getSession.mockResolvedValue(meta({ runner_name: 'other' }))
+    const { result } = renderHook(() =>
+      useRunnerPlacement('s1', meta(), vi.fn(), turnStatus({ state: 'picking_up', stuck: false, full: 'turns' })))
+    await waitFor(() => expect(result.current.transferChoices).toEqual([
+      { id: 'fleet:f1', name: 'fleet-1 · fleet', online: true }]))
+    act(() => result.current.transferQueued('fleet:f1'))
+    await waitFor(() => expect(result.current.placeInfo).toBe('Moved to other.'))
+    expect(chat.transferSession).toHaveBeenCalledWith('s1', { fleet: 'f1' })
+    expect(chat.placeTurn).not.toHaveBeenCalled()
+
+    chat.transferSession.mockRejectedValueOnce(new ApiError(404, 'session has no runner binding to transfer'))
+    chat.placeTurn.mockResolvedValue({})
+    act(() => result.current.transferQueued('fleet:f1'))
+    await waitFor(() => expect(result.current.placeInfo).toMatch(/Placed/))
+    expect(chat.placeTurn).toHaveBeenCalledWith('s1', 'fleet:f1')
+  })
+
   it('says who must approve a move onto someone else\'s runner', async () => {
     chat.placeTurn.mockRejectedValue(new ApiError(404, 'no queued turn to place'))
     chat.transferSession.mockResolvedValue({ status: 'pending', approvers: ['a@x.org'] })
