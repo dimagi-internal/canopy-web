@@ -140,14 +140,15 @@ describe('AgentConnectionsPanel', () => {
     submit.mockRestore()
   })
 
-  it('shows what the grant allows, own and shared', async () => {
+  it('says what it can reach, own and lent', async () => {
     m.listAgentConnections.mockResolvedValue({
       providers: [PROVIDER],
-      connections: [conn({ scopes: ['api', 'refresh_token'] }), conn({ id: 9, granted_from: 'hal', scopes: ['api'] })],
+      connections: [conn({ scopes: ['api', 'refresh_token'], reaches: ['Everything'] }), conn({ id: 9, granted_from: 'hal', scopes: ['api'], reaches: ['Everything'] })],
     })
     show()
-    expect(await screen.findByText('Scopes: api, refresh_token')).toBeTruthy()
-    expect(screen.getByText('Scopes: api')).toBeTruthy()
+    expect(await screen.findAllByText('Everything')).toHaveLength(2)
+    expect(screen.getByText('api, refresh_token').closest('details')?.open).toBe(false)
+    expect(screen.getByText('api').closest('details')?.open).toBe(false)
   })
 
   it('disconnects an own connection', async () => {
@@ -215,8 +216,8 @@ describe('AgentConnectionsPanel', () => {
       connections: [conn({ statement: { version: 2, agents: ['eva'], my_computers: [], endorsers: [] }, holders: ['cloud-ec2-live'] })],
     })
     show()
-    expect(await screen.findByText('Held by: cloud-ec2-live')).toBeTruthy()
-    expect(screen.queryByText(/Lent to/)).toBeNull()
+    expect(await screen.findByText('cloud-ec2-live')).toBeTruthy()
+    expect(screen.getByTestId('shared-with').textContent).toBe('Shared withNobody · Change')
   })
 
   it('shows who it is lent to read-only, with one link to change it and waiting machines named', async () => {
@@ -228,12 +229,11 @@ describe('AgentConnectionsPanel', () => {
       })],
     })
     show()
-    expect(await screen.findByText('Lent to: echo')).toBeTruthy()
-    expect(screen.getByText('Waiting for a machine that holds it: echo box (echo)')).toBeTruthy()
+    expect((await screen.findByTestId('shared-with')).textContent).toBe('Shared withecho · Change')
+    expect(screen.getByText(/^Waiting for a machine that holds it: echo box \(echo\)/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Stop sharing/ })).toBeNull()
     expect(screen.getByRole('link', { name: 'Change who can use it' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Give waiting machines a copy' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Open to check its machines' })).toBeTruthy()
   })
 
   it('hides the share links from an admin who did not connect it, and says who can change it', async () => {
@@ -246,7 +246,7 @@ describe('AgentConnectionsPanel', () => {
     show()
     expect((await screen.findAllByText('Connected by jj@dimagi.com; only they can change who uses it.'))).toHaveLength(2)
     expect(screen.queryByRole('link', { name: /Share|Change who|Give waiting|check its machines/ })).toBeNull()
-    expect(screen.getByText('Lent to: echo')).toBeTruthy()
+    expect(screen.getByTestId('shared-with').textContent).toBe('Shared withecho')
   })
 
   it('shows a connection lent by another agent as lent, with nothing to change', async () => {
@@ -376,10 +376,9 @@ describe('AgentConnectionsPanel', () => {
       m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [c] })
       m.role.current = 'admin'
       show()
-      return screen.findByText('Project screens that may use eva’s account')
+      return screen.findByText('Project screens')
     }
-    const named = { slug: 'eva', name: 'Eva' }
-    void named
+    const add = async () => fireEvent.click(await screen.findByRole('button', { name: 'Add a screen' }))
 
     it('lists the shared screens with what they may read and change, and the one sentence', async () => {
       m.listSurfaceShares.mockResolvedValue([share({ approved_writes: [line('POST', 'actions/custom/flow/Create_Lead_From_Contact')] })])
@@ -387,7 +386,7 @@ describe('AgentConnectionsPanel', () => {
       expect(await screen.findByText('Lead intake')).toBeTruthy()
       expect(screen.getByText('Read Leads')).toBeTruthy()
       expect(screen.getByText('Run the flow Create_Lead_From_Contact')).toBeTruthy()
-      expect(screen.getByText('Anyone who can open that screen acts as eva in Salesforce.')).toBeTruthy()
+      expect(screen.getByText('Anyone who can open one of these acts as eva in Salesforce.')).toBeTruthy()
       expect(screen.queryByRole('button', { name: 'Approve changes' })).toBeNull()
     })
 
@@ -397,6 +396,7 @@ describe('AgentConnectionsPanel', () => {
       })
       m.approveSurfaceShare.mockResolvedValue(share())
       await open()
+      await add()
       fireEvent.change(await screen.findByLabelText('Screen to add'), { target: { value: 'project:7' } })
       fireEvent.click(screen.getByRole('button', { name: 'Look at what it asks for' }))
       expect(await screen.findByText('Read Leads')).toBeTruthy()
@@ -412,6 +412,7 @@ describe('AgentConnectionsPanel', () => {
       m.previewSurfaceShare.mockResolvedValue({ kind: 'app', ref: 'w/crm', title: 'CRM', reads: [line('GET', 'query')], writes: [] })
       m.approveSurfaceShare.mockResolvedValue(share({ kind: 'app', ref: 'w/crm', title: 'CRM' }))
       await open()
+      await add()
       fireEvent.change(await screen.findByLabelText('Screen to add'), { target: { value: 'app:w/crm' } })
       fireEvent.click(screen.getByRole('button', { name: 'Look at what it asks for' }))
       fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
@@ -425,6 +426,7 @@ describe('AgentConnectionsPanel', () => {
         .mockResolvedValueOnce({ kind: 'project', ref: '7', title: 'Lead intake', reads: [line('GET', 'sobjects/Lead/*')], writes: [line('DELETE', 'sobjects/Lead/*')] })
       m.approveSurfaceShare.mockRejectedValue(new ApiError(409, 'changed', { error: 'declaration_changed', detail: 'changed' }))
       await open()
+      await add()
       fireEvent.change(await screen.findByLabelText('Screen to add'), { target: { value: 'project:7' } })
       fireEvent.click(screen.getByRole('button', { name: 'Look at what it asks for' }))
       fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
@@ -454,9 +456,11 @@ describe('AgentConnectionsPanel', () => {
       await waitFor(() => expect(m.stopSurfaceShare).toHaveBeenCalledWith(3, 5))
     })
 
-    it('with the switch off there is no add control, only the reason', async () => {
+    it('with the switch off there is only Turn on', async () => {
       await open(calls({ server_use: false }))
-      expect(screen.getByText('Turn on Used by canopy-web first.')).toBeTruthy()
+      expect(screen.getByRole('link', { name: 'Turn on Project screens' })).toBeTruthy()
+      await waitFor(() => expect(m.listSurfaceShares).toHaveBeenCalled())
+      expect(screen.queryByRole('button', { name: 'Add a screen' })).toBeNull()
       expect(screen.queryByLabelText('Screen to add')).toBeNull()
     })
 
@@ -465,7 +469,7 @@ describe('AgentConnectionsPanel', () => {
       m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [calls()] })
       m.role.current = role
       show()
-      await screen.findByText('Project screens that may use eva’s account')
+      await add()
       expect(await screen.findByLabelText('Screen to add')).toBeTruthy()
       expect(await screen.findByRole('button', { name: 'Stop' })).toBeTruthy()
       expect(screen.getByRole('button', { name: 'Approve changes' })).toBeTruthy()
@@ -480,7 +484,7 @@ describe('AgentConnectionsPanel', () => {
       await screen.findByTestId('agent-connection-3')
       await waitFor(() => expect(screen.queryByTestId('screen-shares-3')).toBeNull())
       expect(screen.queryByText(/Could not read/)).toBeNull()
-      expect(screen.queryByText('Project screens that may use eva’s account')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Add a screen' })).toBeNull()
     })
 
     it('another failure to read the shares says so', async () => {
@@ -498,6 +502,7 @@ describe('AgentConnectionsPanel', () => {
         { id: 9, handle: 'away', name: 'Elsewhere', workspace: 'other' },
       ])
       await open()
+      await add()
       expect(await screen.findByRole('option', { name: 'Project: KPI board' })).toBeTruthy()
       expect(m.listWorkspaceProjects).toHaveBeenCalledWith('open', 'w')
       expect(m.listAgentProjects).not.toHaveBeenCalled()
@@ -509,7 +514,8 @@ describe('AgentConnectionsPanel', () => {
         approved_reads: [line('GET', 'query')], approved_writes: [line('DELETE', 'sobjects/Lead/*'), line('POST', 'apexrest/Thing')],
       })])
       await open()
-      const items = (await screen.findAllByRole('listitem')).filter((li) => !li.hasAttribute('data-testid')).map((li) => li.textContent)
+      await screen.findByText('Delete Leads')
+      const items = screen.getAllByRole('listitem').filter((li) => !li.hasAttribute('data-testid')).map((li) => li.textContent)
       expect(items).toEqual(['Delete Leads', 'Run the Salesforce action Thing', 'Search any record eva can see'])
     })
 

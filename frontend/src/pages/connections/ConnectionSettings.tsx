@@ -23,7 +23,7 @@ const CANOPY_WEB_UNREACHABLE = "Sharing now turns off project screens and apps, 
 const RECONNECTED = 'This connection was reconnected. If you did not just do that, stop and tell an admin.'
 const RSA_SHARE = 'This share is sealed with RSA-4096 keys (connections v3).'
 const CLASSICAL_SHARE = 'This share is sealed with classical P-256 keys'
-export const TURN_ON_STEPS = 'To turn on Used by canopy-web, tick Project screens and apps below and confirm with your passkey.'
+export const TURN_ON_STEPS = 'To turn this on, tick Project screens and apps below and confirm with your passkey.'
 
 /** Connect this account again, keeping the limits it was made with: reconnecting must not quietly lift them. */
 export function reconnectHref(state: ShareStateOut, workspace: string, returnTo: string): string {

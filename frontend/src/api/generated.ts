@@ -27087,6 +27087,11 @@ export interface components {
              */
             readonly scopes?: readonly string[];
             /**
+             * Reaches
+             * @description The same in a few words for a person (e.g. `Gmail`, `Drive (read only)`). Empty when the provider's scopes have no such names.
+             */
+            readonly reaches?: readonly string[];
+            /**
              * Needs Reconnect
              * @description The stored grant can no longer mint a token; connect again.
              */
@@ -27163,7 +27168,7 @@ export interface components {
             readonly server_reachable: boolean | null;
             /**
              * Provider Calls
-             * @description canopy-web can be used for this connection, so it has a "Used by canopy-web" switch: canopy-web makes calls for the provider (Salesforce; not Google), it is not lent with limits (`expires_at`, `owner_turns_only`), and canopy-web has a key set up or the switch is already on.
+             * @description canopy-web can be used for this connection, so it has a "Project screens" switch: canopy-web makes calls for the provider (Salesforce; not Google), it is not lent with limits (`expires_at`, `owner_turns_only`), and canopy-web has a key set up or the switch is already on.
              * @default false
              */
             readonly provider_calls: boolean;

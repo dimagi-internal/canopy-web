@@ -27,7 +27,7 @@ export function AccountRow({
   return (
     <div id={id} role="listitem" data-testid={testId} className="scroll-mt-6 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="w-36 shrink-0 text-[13px] text-foreground">{name}</div>
+        <div className="w-full shrink-0 sm:w-36 text-[13px] text-foreground">{name}</div>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-[12px]">
           {pill ? <StatusBadge tone={pill.tone}>{pill.label}</StatusBadge> : <span className="text-muted-foreground">…</span>}
           {detail ? <span className="text-foreground-secondary">{detail}</span> : null}

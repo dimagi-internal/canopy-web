@@ -86,6 +86,7 @@ from django.http import (
     HttpResponseRedirect,
 )
 from django.urls import reverse
+from django.utils.html import escape
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods
 from ninja.errors import HttpError
@@ -241,10 +242,43 @@ def connections_start(request: HttpRequest, provider: str, workspace: str) -> Ht
     return HttpResponseRedirect(url)
 
 
+def _finishing(request: HttpRequest, provider: str) -> HttpResponse:
+    """A page that shows at once and reloads this same callback with `go=1`, which does the work.
+
+    Finishing calls the provider (twice, up to 15 seconds each) before it can redirect; until then the browser
+    would sit on the provider's own page as if nothing had happened. Nothing is checked or spent here: the reload
+    does all of it. A meta refresh of 0 replaces this page in the tab's history."""
+    title = escape(providers.get_class(provider).title)
+    url = escape(f"{request.path}?{request.GET.urlencode()}&go=1")
+    response = HttpResponse(f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="0;url={url}">
+<title>Connecting {title}</title>
+<style>
+:root {{ color-scheme: light dark }}
+body {{ margin: 0; min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 12px;
+  font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText }}
+p {{ margin: 0 }}
+.wheel {{ width: 24px; height: 24px; border-radius: 50%; border: 3px solid GrayText; border-top-color: transparent;
+  animation: turn 1s linear infinite }}
+@keyframes turn {{ to {{ transform: rotate(360deg) }} }}
+@media (prefers-reduced-motion: reduce) {{ .wheel {{ animation-duration: 4s }} }}
+</style></head>
+<body><div class="wheel" aria-hidden="true"></div>
+<p role="status">Connecting {title}…</p></body></html>""")
+    response["Cache-Control"] = "no-store"
+    response["Referrer-Policy"] = "no-referrer"  # the address carries the sign-in code
+    return response
+
+
 @login_required
 @require_http_methods(["GET"])
 def connections_callback(request: HttpRequest, provider: str, workspace: str) -> HttpResponse:
     _check_provider(provider)
+    # A browser's own page load gets something to look at first; anything else goes straight on.
+    if request.headers.get("Sec-Fetch-Mode") == "navigate" and request.GET.get("code") and "go" not in request.GET:
+        return _finishing(request, provider)
     state = request.GET.get("state") or ""
     parked = services.pending_for(request.session, state) if state else None
     return_to = (parked or {}).get("return_to") or DEFAULT_RETURN
