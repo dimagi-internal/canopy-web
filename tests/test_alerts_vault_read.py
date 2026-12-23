@@ -93,6 +93,12 @@ def test_actions_per_viewer(box):
     assert src.actions(a, box["other"]) == []  # neither the box's nor the agent's admin
 
 
+def test_pause_is_never_offered_for_a_box_the_newest_read_did_not_name(box):
+    _read(box, "device-proof")  # an earlier refusal that named a box
+    vault_alerts.raise_alert(box["agent"], "device-proof", detail="refused, no box named")
+    assert [x.id for x in src.actions(_alert("device-proof"), box["jj"])] == ["hold_agent", "dismiss"]
+
+
 def test_pausing_the_box_closes_it(box):
     _read(box)
     a = alerts.act(_alert(), box["jj"], "pause_runner")

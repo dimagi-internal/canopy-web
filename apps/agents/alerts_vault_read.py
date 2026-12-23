@@ -162,8 +162,9 @@ def raise_one(agent, anomaly: str, now=None) -> Raise | None:
 
 
 def _newest_runner(agent, anomaly):
-    row = (AgentCredentialAlert.objects.filter(agent=agent, kind=anomaly, runner__isnull=False)
-           .select_related("runner").order_by("-last_seen_at").first())
+    """The box the alert is about: its newest read's. None when that read named no box, never
+    a box from an older alert, or "Pause" would stop a machine that did nothing."""
+    row = _rows(timezone.now(), agent_ids=[agent.pk], anomaly=anomaly).first()
     return row.runner if row is not None else None
 
 
