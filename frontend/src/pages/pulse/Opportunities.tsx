@@ -36,7 +36,7 @@ export function Opportunities({ ws, repo, onRepo, onAny }: {
   const here = repo === null ? data.open : data.places.find((p) => p.repo === repo)?.open ?? 0
   const change = (o: BrainOutput) => setData((d) => d && {
     ...d, opportunities: d.opportunities.map((x) => (x.finding.id === o.id ? { ...x, finding: o } : x)) })
-  const asks = data.opportunities.some((o) => o.finding.may_request_fix)
+  const asks = data.opportunities.some((o) => o.finding.may_request_fix && o.finding.fixer)
   return (
     <section aria-label="Worth doing next" id={NEXT} className="space-y-3" data-testid="pulse-opportunities">
       <header className="flex flex-wrap items-end justify-between gap-2">
@@ -100,7 +100,7 @@ function Card({ ws, o, onChange }: {
       {fix && <Clamped label="Fix" words={fix} />}
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
         {status === 'open' ? <>
-          {f.may_request_fix && (
+          {f.may_request_fix && f.fixer && (
             <Button size="sm" disabled={busy} onClick={() => void run(async () => (await askFix(ws, f.id)).output as BrainOutput)}>
               Ask {fixer} to fix this
             </Button>
@@ -112,7 +112,7 @@ function Card({ ws, o, onChange }: {
           )}
         </> : status === 'accepted' ? (
           <p className="text-foreground" role="status">
-            {fixer} is fixing this{f.fix_session ? <>: <Link className="underline" to={f.fix_session}>the conversation</Link></> : null}.
+            {f.fix_agent?.name ?? 'Someone'} is fixing this{f.fix_session ? <>: <Link className="underline" to={f.fix_session}>the conversation</Link></> : null}.
           </p>
         ) : (
           <p className="text-muted-foreground" role="status">

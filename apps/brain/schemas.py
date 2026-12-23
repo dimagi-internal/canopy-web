@@ -147,12 +147,35 @@ class BrainOutputAgent(StrictModel):
     name: str
 
 
+class BrainOutputAskable(BrainOutputAgent):
+    workspace: str
+
+
+class BrainOutputCheckPlan(StrictModel):
+    label: str = Field(description="The words on the button.")
+    what_happens: str = Field(description="Exactly what asking does.")
+    brief: str = Field(description="The message the agent gets, word for word.")
+
+
 class BrainOutputFixPlanOut(StrictModel):
-    agent: BrainOutputAgent | None = Field(None, description="Who is asked: the learner's operator, if it has one.")
+    agents: list[BrainOutputAskable] = Field(
+        default_factory=list, description="The agents you may ask: the learner's operator first, then every agent of "
+        "the finding's organisation that would answer you whole.")
+    agent: BrainOutputAgent | None = Field(None, description="Who this plan asks: the agent you named, else the "
+                                           "learner's operator, if it has one.")
+    check: BrainOutputCheckPlan | None = Field(None, description="Asking the same agent only whether it is already "
+                                               "fixed: it changes nothing but the finding, when it is.")
     label: str = Field("", description="The words on the button.")
     what_happens: str = Field(description="Exactly what asking does, in one or two sentences.")
     brief: str = Field("", description="The message the agent gets, word for word.")
-    continues: bool = Field(False, description="You already have a conversation fixing it: asking continues it.")
+    continues: bool = Field(False, description="You already have a conversation with this agent about it: "
+                            "asking continues it.")
+
+
+class BrainOutputFixIn(StrictModel):
+    agent: str = Field("", description="The slug of the agent to ask, one of the plan's `agents`. Left out, the "
+                       "learner's operator.")
+    ask: Literal["fix", "check"] = Field("fix", description="`fix` it, or only `check` whether it is already fixed.")
 
 
 class BrainFixRef(StrictModel):
@@ -200,7 +223,11 @@ class BrainOutputOut(StrictModel):
     status_by: str = Field("", description="Who set its status.")
     key: str = Field("", description="What makes a repeat the same thing: a repeat folds into an open or accepted one.")
     seen: int = Field(1, description="How many emits folded into it, the first included.")
-    last_seen_at: dt.datetime | None = None
+    last_seen_at: dt.datetime | None = Field(None, description="When a learning run last read of it, which may be long "
+                                             "after it happened (`happened_at`).")
+    happened_at: dt.datetime | None = Field(None, description="When it last happened: the time of the message its "
+                                            "evidence quotes (the first quoted in a session, the latest across "
+                                            "sessions). Null when it quotes none still stored.")
     faded: bool = Field(False, description="Open or accepted, but no run re-saw it within its target's fade window: "
                         "listed below the fresh ones and not shown to runs; setting it open or accepted keeps it.")
     merged_into: int | None = Field(None, description="For a `duplicate`: the output it was merged into.")
@@ -217,11 +244,13 @@ class BrainOutputOut(StrictModel):
                            "prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, "
                            "at}], link}.")
     may_set_status: bool = Field(False, description="Whether you may change its status, or restate it.")
-    fixer: BrainOutputAgent | None = Field(None, description="The agent a fix is asked of: its learner's operator.")
-    may_request_fix: bool = Field(False, description="Whether you may ask its operator to fix it (`/fix`): the person "
-                              "themselves, who may set its status, of a learner with an operator.")
-    fix_session: str | None = Field(None, description="The address of a conversation fixing it that you read (`/fix`), "
-                                     "if any.")
+    fixer: BrainOutputAgent | None = Field(None, description="The agent asked unless you choose another: its "
+                                           "learner's operator.")
+    may_request_fix: bool = Field(False, description="Whether you may ask an agent to fix or check it (`/fix`): the "
+                              "person themselves, who may set its status.")
+    fix_session: str | None = Field(None, description="The address of the newest conversation asking an agent about it "
+                                     "(`/fix`) that you read, if any.")
+    fix_agent: BrainOutputAgent | None = Field(None, description="The agent that conversation is with.")
     fix_refs: list[BrainFixRef] = Field(default_factory=list, description="What fixed it, as given when it was marked "
                                         "done or added after (`/refs`): pull requests, commits, tasks, regression "
                                         "tests, links.")

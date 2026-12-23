@@ -51,7 +51,7 @@ const NEXT = {
   opportunities: [{ finding: finding(), measure: 'runs_failed', because: 'About Hal, which had 6 of the 9 failed runs.' }],
 }
 const getPulseOpportunities = vi.fn<(slug: string, q: object) => Promise<unknown>>(async () => NEXT)
-const askFix = vi.fn(async () => ({ output: finding({ status: 'accepted', fix_session: '/w/dimagi/sessions/s1' }) }))
+const askFix = vi.fn(async () => ({ output: finding({ status: 'accepted', fix_agent: { slug: 'ada', name: 'Ada' }, fix_session: '/w/dimagi/sessions/s1' }) }))
 const setOutputStatus = vi.fn(async (_ws: string, _id: number, status: string) => finding({ status }))
 vi.mock('@/api/brain', async (orig) => ({
   ...(await orig<typeof import('@/api/brain')>()),

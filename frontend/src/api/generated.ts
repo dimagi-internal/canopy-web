@@ -24525,19 +24525,20 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * What asking for a finding's fix would do
-         * @description Before the button is pressed: which agent is asked (the operator whose run found it, or the learner's operator
-         *     placed nearest the finding's workspace), the words on the button, exactly
-         *     what happens, and the brief it sends word for word. Changes nothing.
+         * What asking an agent about a finding would do
+         * @description Before the button is pressed: the agents you may ask, the one this is about (`agent`, else the operator whose
+         *     run found it, or the learner's operator placed nearest the finding's workspace), and for a fix and for a check
+         *     (`check`) the words on the button, exactly what happens, and the brief it sends word for word. Changes nothing.
          */
         readonly get: operations["get_output_fix_plan"];
         readonly put?: never;
         /**
-         * Ask a learner's operator agent to fix a finding
-         * @description Starts your conversation with its fixer, an operator of its learner in the finding's own organisation (or
-         *     continues the one you have about this finding)
-         *     with the brief `GET …/fix` shows; the agent fixes it, opens a pull request and sets the finding done once it ships.
-         *     The finding becomes `accepted` (Fixing). Only a person asks: an agent would be starting itself.
+         * Ask an agent to fix a finding, or to check whether it is already fixed
+         * @description Starts your conversation about this finding with `agent` (one of the plan's `agents`; left out, its learner's
+         *     operator), or continues the one you have with it, with the brief `GET …/fix` shows. To `fix`: the agent fixes it
+         *     and opens a pull request, and the finding becomes `accepted` (Fixing). To `check`: it looks whether it is already
+         *     fixed and changes nothing, and the finding stays as it is. An agent that manages learning there sets the finding
+         *     done itself; any other tells you, and you do. Only a person asks: an agent would be starting itself.
          */
         readonly post: operations["ask_output_fix"];
         readonly delete?: never;
@@ -52011,8 +52012,16 @@ export interface components {
              * @default 1
              */
             readonly seen: number;
-            /** Last Seen At */
+            /**
+             * Last Seen At
+             * @description When a learning run last read of it, which may be long after it happened (`happened_at`).
+             */
             readonly last_seen_at?: string | null;
+            /**
+             * Happened At
+             * @description When it last happened: the time of the message its evidence quotes (the first quoted in a session, the latest across sessions). Null when it quotes none still stored.
+             */
+            readonly happened_at?: string | null;
             /**
              * Faded
              * @description Open or accepted, but no run re-saw it within its target's fade window: listed below the fresh ones and not shown to runs; setting it open or accepted keeps it.
@@ -52071,19 +52080,21 @@ export interface components {
              * @default false
              */
             readonly may_set_status: boolean;
-            /** @description The agent a fix is asked of: its learner's operator. */
+            /** @description The agent asked unless you choose another: its learner's operator. */
             readonly fixer?: components["schemas"]["BrainOutputAgent"] | null;
             /**
              * May Request Fix
-             * @description Whether you may ask its operator to fix it (`/fix`): the person themselves, who may set its status, of a learner with an operator.
+             * @description Whether you may ask an agent to fix or check it (`/fix`): the person themselves, who may set its status.
              * @default false
              */
             readonly may_request_fix: boolean;
             /**
              * Fix Session
-             * @description The address of a conversation fixing it that you read (`/fix`), if any.
+             * @description The address of the newest conversation asking an agent about it (`/fix`) that you read, if any.
              */
             readonly fix_session?: string | null;
+            /** @description The agent that conversation is with. */
+            readonly fix_agent?: components["schemas"]["BrainOutputAgent"] | null;
             /**
              * Fix Refs
              * @description What fixed it, as given when it was marked done or added after (`/refs`): pull requests, commits, tasks, regression tests, links.
@@ -68122,10 +68133,44 @@ export interface components {
              */
             readonly outcome_signal?: string | null;
         };
+        /** BrainOutputAskable */
+        readonly BrainOutputAskable: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+        };
+        /** BrainOutputCheckPlan */
+        readonly BrainOutputCheckPlan: {
+            /**
+             * Label
+             * @description The words on the button.
+             */
+            readonly label: string;
+            /**
+             * What Happens
+             * @description Exactly what asking does.
+             */
+            readonly what_happens: string;
+            /**
+             * Brief
+             * @description The message the agent gets, word for word.
+             */
+            readonly brief: string;
+        };
         /** BrainOutputFixPlanOut */
         readonly BrainOutputFixPlanOut: {
-            /** @description Who is asked: the learner's operator, if it has one. */
+            /**
+             * Agents
+             * @description The agents you may ask: the learner's operator first, then every agent of the finding's organisation that would answer you whole.
+             */
+            readonly agents?: readonly components["schemas"]["BrainOutputAskable"][];
+            /** @description Who this plan asks: the agent you named, else the learner's operator, if it has one. */
             readonly agent?: components["schemas"]["BrainOutputAgent"] | null;
+            /** @description Asking the same agent only whether it is already fixed: it changes nothing but the finding, when it is. */
+            readonly check?: components["schemas"]["BrainOutputCheckPlan"] | null;
             /**
              * Label
              * @description The words on the button.
@@ -68145,7 +68190,7 @@ export interface components {
             readonly brief: string;
             /**
              * Continues
-             * @description You already have a conversation fixing it: asking continues it.
+             * @description You already have a conversation with this agent about it: asking continues it.
              * @default false
              */
             readonly continues: boolean;
@@ -68159,6 +68204,22 @@ export interface components {
             readonly session_url: string;
             /** Turn Id */
             readonly turn_id?: string | null;
+        };
+        /** BrainOutputFixIn */
+        readonly BrainOutputFixIn: {
+            /**
+             * Agent
+             * @description The slug of the agent to ask, one of the plan's `agents`. Left out, the learner's operator.
+             * @default
+             */
+            readonly agent: string;
+            /**
+             * Ask
+             * @description `fix` it, or only `check` whether it is already fixed.
+             * @default fix
+             * @enum {string}
+             */
+            readonly ask: "fix" | "check";
         };
         /** BrainOutputMergeIn */
         readonly BrainOutputMergeIn: {
@@ -104257,7 +104318,9 @@ export interface operations {
     };
     readonly get_output_fix_plan: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly agent?: string;
+            };
             readonly header?: never;
             readonly path: {
                 readonly output_id: number;
@@ -104293,6 +104356,15 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly ask_output_fix: {
@@ -104304,7 +104376,11 @@ export interface operations {
             };
             readonly cookie?: never;
         };
-        readonly requestBody?: never;
+        readonly requestBody?: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainOutputFixIn"] | null;
+            };
+        };
         readonly responses: {
             /** @description OK */
             readonly 200: {

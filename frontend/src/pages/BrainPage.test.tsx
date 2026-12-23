@@ -209,7 +209,7 @@ describe('BrainPage', () => {
       came_back: true, recurs_of: 99, sightings: [ago(20), ago(6), ago(1)] }])
     setup(true, '/w/dimagi/brain?tab=findings')
     const card = await openFinding('The runner idles without a delegation')
-    expect(within(card).getByText(/canopy · 3 sessions · 2 people · last seen/)).toBeTruthy()
+    expect(within(card).getByText(/canopy · 3 sessions · 2 people · read/)).toBeTruthy()
     expect(within(card).getByText('Came back')).toBeTruthy()
     expect(within(card).getByRole('group', { name: 'Seen in 3 sessions with 2 people' })).toBeTruthy()
     expect(within(card).getByRole('img', { name: /^Seen 3 times, first / })).toBeTruthy()
@@ -218,29 +218,60 @@ describe('BrainPage', () => {
     expect(within(card).getByText('fourth quote')).toBeTruthy()
   })
 
-  it('asks the operator to fix a finding, saying first exactly what that starts and the message it sends', async () => {
+  it('asks an agent to fix a finding, saying first exactly what that starts and the message it sends', async () => {
     listBrainOutputs.mockResolvedValueOnce([{ ...OUTPUTS[0], fixer: { slug: 'ada', name: 'Ada' }, may_request_fix: true },
       ...OUTPUTS.slice(1)])
     getFixPlan.mockResolvedValue({ agent: { slug: 'ada', name: 'Ada' }, label: 'Ask Ada to fix this', continues: false,
+      agents: [{ slug: 'ada', name: 'Ada', workspace: 'dimagi' }, { slug: 'otto', name: 'Otto', workspace: 'connect' }],
+      check: { label: 'Check if this was fixed', what_happens: 'Ada changes neither.', brief: 'Only check.' },
       what_happens: 'Starts a conversation between you and Ada, with this finding as the brief.',
       brief: 'Jonathan asked you to fix finding 1.' })
     setup(true, '/w/dimagi/brain?tab=findings')
     const card = await openFinding('The runner idles without a delegation')
     expect(within(card).queryByRole('button', { name: 'Accept' })).toBeNull()
     const ask = await within(card).findByRole('button', { name: 'Ask Ada to fix this' })
-    expect(getFixPlan).toHaveBeenCalledWith('dimagi', 1)
+    expect(getFixPlan).toHaveBeenCalledWith('dimagi', 1, '')
     expect(await within(card).findByText(/Starts a conversation between you and Ada/)).toBeTruthy()
     expect(within(card).getByText('Jonathan asked you to fix finding 1.')).toBeTruthy()
-    askFix.mockResolvedValue({ output: { ...OUTPUTS[0], status: 'accepted', fixer: { slug: 'ada', name: 'Ada' },
+    askFix.mockResolvedValue({ output: { ...OUTPUTS[0], status: 'accepted', fix_agent: { slug: 'ada', name: 'Ada' },
       fix_session: '/w/dimagi/sessions/f1' }, session_id: 'f1', session_url: 'https://x/w/dimagi/sessions/f1' })
     fireEvent.click(ask)
-    await waitFor(() => expect(askFix).toHaveBeenCalledWith('dimagi', 1))
+    await waitFor(() => expect(askFix).toHaveBeenCalledWith('dimagi', 1, { agent: 'ada', ask: 'fix' }))
     expect(await within(card).findByText(/Ada is fixing this/)).toBeTruthy()
     expect(within(card).getByRole('link', { name: 'the conversation' }).getAttribute('href')).toBe('/w/dimagi/sessions/f1')
     expect(within(card).getByText('Fixing')).toBeTruthy()
     setOutputStatus.mockResolvedValue({ ...OUTPUTS[0], status: 'done' })
     fireEvent.click(within(card).getByRole('button', { name: 'Mark done' }))
     await waitFor(() => expect(setOutputStatus).toHaveBeenCalledWith('dimagi', 1, 'done'))
+  })
+
+  it('asks another agent, and asks only for a check, which leaves the finding open with the conversation linked', async () => {
+    listBrainOutputs.mockResolvedValueOnce([{ ...OUTPUTS[0], may_request_fix: true }, ...OUTPUTS.slice(1)])
+    const agents = [{ slug: 'ada', name: 'Ada', workspace: 'dimagi' }, { slug: 'otto', name: 'Otto', workspace: 'connect' }]
+    getFixPlan.mockImplementation(async (_ws: string, _id: number, slug: string) => {
+      const name = slug === 'otto' ? 'Otto' : 'Ada'
+      return { agents, agent: { slug: name.toLowerCase(), name }, label: `Ask ${name} to fix this`, continues: false,
+        what_happens: `Starts with ${name}.`, brief: 'Fix it.',
+        check: { label: 'Check if this was fixed', what_happens: `${name} looks and changes nothing.`, brief: 'Only check.' } }
+    })
+    setup(true, '/w/dimagi/brain?tab=findings')
+    const card = await openFinding('The runner idles without a delegation')
+    fireEvent.change(await within(card).findByLabelText('Agent to ask'), { target: { value: 'otto' } })
+    expect(await within(card).findByText('Otto looks and changes nothing.')).toBeTruthy()
+    askFix.mockResolvedValue({ output: { ...OUTPUTS[0], may_request_fix: true, fix_agent: { slug: 'otto', name: 'Otto' },
+      fix_session: '/w/connect/sessions/c1' }, session_id: 'c1', session_url: 'https://x/w/connect/sessions/c1' })
+    fireEvent.click(within(card).getByRole('button', { name: 'Check if this was fixed' }))
+    await waitFor(() => expect(askFix).toHaveBeenCalledWith('dimagi', 1, { agent: 'otto', ask: 'check' }))
+    expect(await within(card).findByText(/Otto was asked about this/)).toBeTruthy()
+    expect(within(card).queryByText('Fixing')).toBeNull()
+  })
+
+  it('says when a finding happened, apart from when learning read of it', async () => {
+    listBrainOutputs.mockResolvedValueOnce([{ ...OUTPUTS[0], happened_at: ago(3) }, ...OUTPUTS.slice(1)])
+    setup(true, '/w/dimagi/brain?tab=findings')
+    const card = await openFinding('The runner idles without a delegation')
+    expect(within(card).getByText(/happened 3d ago/)).toBeTruthy()
+    expect(within(card).getByText(/last read by learning 1d ago/)).toBeTruthy()
   })
 
   it('says a finding is already fixed or not worth fixing, each choice saying what it does', async () => {

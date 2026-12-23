@@ -29,6 +29,7 @@ from . import (
     evidence,
     findings,
     fixes,
+    happened,
     judgment,
     outcomes,
     outputs,
@@ -44,6 +45,7 @@ from .schemas import (
     BrainAuditLabelIn,
     BrainAuditOut,
     BrainAuditsOut,
+    BrainOutputFixIn,
     BrainOutputFixOut,
     BrainOutputRefsIn,
     BrainOutputFixPlanOut,
@@ -341,7 +343,8 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     fades: dict = {}
     reach = findings.breadth(rows)
     moved = outcomes.checks(rows)
-    fixing = fixes.sessions_of(user, rows)
+    asked = fixes.sessions_of(user, rows)
+    happened_at = happened.times(rows)
     memo_fixer: dict = {}
     fixer = {}
     for o in rows:                       # one placement per learner, workspace and finding run's agent, not per row
@@ -359,7 +362,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "subject_type": o.subject_type, "subject": o.subject, "title": o.title, "body": o.body,
              "state": o.state, "status": o.status, "status_at": o.status_at,
              "status_by": getattr(o.status_by, "email", "") or "", "key": o.key, "seen": o.seen,
-             "last_seen_at": o.last_seen_at, "created_at": o.created_at,
+             "last_seen_at": o.last_seen_at, "happened_at": happened_at.get(o.pk), "created_at": o.created_at,
              "faded": findings.faded(o, findings.fade_days_of(o, fades)), "merged_into": o.merged_into_id,
              "recurs_of": o.recurs_of_id, "came_back": o.recurs_of_id is not None,
              "sessions_seen": reach[o.pk]["sessions"], "people_seen": reach[o.pk]["people"],
@@ -368,10 +371,10 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "judgment": o.judgment or {},
              "may_set_status": may_set(o),
              "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),
-             "fix_session": fixing.get(o.pk),
+             "fix_session": asked.get(o.pk, {}).get("url"), "fix_agent": asked.get(o.pk, {}).get("agent"),
              "fix_refs": [r for r in (o.fix_refs or []) if isinstance(r, dict)],
              "outcome": moved.get(o.pk),
-             "may_request_fix": as_person and acting is None and fixer[o.pk] is not None and may_set(o),
+             "may_request_fix": as_person and acting is None and may_set(o),
              "sessions": [named[s] for s in cited.get(str(o.pk), []) if s in named],
              "hidden_sessions": sum(1 for s in cited.get(str(o.pk), []) if s not in named),
              "source_sessions": [{"source": src, **named[s]} for src, s in by_source.get(str(o.pk), []) if s in named]}
@@ -381,7 +384,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
 
 #: What an `aggregate` pattern never shows, whoever reads it: which sessions it came from, when each sighting was (a
 #: time can name the session), and how many of the sessions the reader may not open (`apps/brain/aggregate.py`).
-_UNTRACEABLE = {"sessions": [], "hidden_sessions": 0, "source_sessions": [], "sightings": []}
+_UNTRACEABLE = {"sessions": [], "hidden_sessions": 0, "source_sessions": [], "sightings": [], "happened_at": None}
 
 
 def _settable_or_refuse(request: HttpRequest, actor, output_id: int) -> BrainOutput:
@@ -459,28 +462,34 @@ def _fixable_or_404(request: HttpRequest, output_id: int) -> BrainOutput:
     return out
 
 
-@router.get("/brain/outputs/{output_id}/fix", response={200: BrainOutputFixPlanOut, **refusals(403, 404)},
-            summary="What asking for a finding's fix would do")
+@router.get("/brain/outputs/{output_id}/fix", response={200: BrainOutputFixPlanOut, **refusals(403, 404, 422)},
+            summary="What asking an agent about a finding would do")
 @gate("brain.manage", "self")  # the person themselves, who acts for its audience (findings.acts_for)
-def get_output_fix_plan(request: HttpRequest, output_id: int) -> dict:
-    """Before the button is pressed: which agent is asked (the operator whose run found it, or the learner's operator
-    placed nearest the finding's workspace), the words on the button, exactly
-    what happens, and the brief it sends word for word. Changes nothing."""
+def get_output_fix_plan(request: HttpRequest, output_id: int, agent: str = "") -> dict:
+    """Before the button is pressed: the agents you may ask, the one this is about (`agent`, else the operator whose
+    run found it, or the learner's operator placed nearest the finding's workspace), and for a fix and for a check
+    (`check`) the words on the button, exactly what happens, and the brief it sends word for word. Changes nothing."""
     out = _fixable_or_404(request, output_id)
-    return fixes.plan(out, request.user)
+    try:
+        return fixes.plan(out, request.user, agent)
+    except fixes.FixRefusedError as e:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
 
 
 @router.post("/brain/outputs/{output_id}/fix", response={200: BrainOutputFixOut, **refusals(403, 404, 422)},
-             summary="Ask a learner's operator agent to fix a finding")
+             summary="Ask an agent to fix a finding, or to check whether it is already fixed")
 @gate("brain.manage", "self", kind="action")  # the person themselves, who acts for its audience (findings.acts_for)
-def ask_output_fix(request: HttpRequest, output_id: int) -> dict:
-    """Starts your conversation with its fixer, an operator of its learner in the finding's own organisation (or
-    continues the one you have about this finding)
-    with the brief `GET …/fix` shows; the agent fixes it, opens a pull request and sets the finding done once it ships.
-    The finding becomes `accepted` (Fixing). Only a person asks: an agent would be starting itself."""
+def ask_output_fix(request: HttpRequest, output_id: int, payload: BrainOutputFixIn | None = None) -> dict:
+    """Starts your conversation about this finding with `agent` (one of the plan's `agents`; left out, its learner's
+    operator), or continues the one you have with it, with the brief `GET …/fix` shows. To `fix`: the agent fixes it
+    and opens a pull request, and the finding becomes `accepted` (Fixing). To `check`: it looks whether it is already
+    fixed and changes nothing, and the finding stays as it is. An agent that manages learning there sets the finding
+    done itself; any other tells you, and you do. Only a person asks: an agent would be starting itself."""
+    payload = payload or BrainOutputFixIn()
     out = _fixable_or_404(request, output_id)
     try:
-        session, turn = fixes.start(out, user=request.user, initiator=who.for_request(request, via="brain-fix"))
+        session, turn = fixes.start(out, user=request.user, slug=payload.agent, ask=payload.ask,
+                                    initiator=who.for_request(request, via="brain-fix"))
     except fixes.FixRefusedError as e:
         kind = TYPE_FORBIDDEN if e.status == 403 else TYPE_VALIDATION
         raise ProblemError(e.status, "Refused" if e.status == 403 else "Invalid request", type_=kind,

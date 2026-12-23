@@ -6,15 +6,16 @@ import type { StatusTone } from 'canopy-ui/lib'
 import {
   askFix, getFixPlan, listBrainOutputs, OUTPUTS_READ, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
 } from '@/api/brain'
+import { AgentPicker } from '@/components/agents/AgentPicker'
 import { relativeAge } from '@/lib/relativeAge'
 import { sessionHref } from './brain/parts'
 import { LineageStrip, Sightings } from './BrainFindingViz'
 
 // The Findings tab of the brain page: what learning found, as a list to scan and a finding to act on. Each finding is
 // one row (severity, title, where the fix belongs, how widely it was seen); opening it shows what is wrong, the fix,
-// how to tell it is fixed and the quoted evidence, beside the one thing to do with it: ask the learner's operator agent
-// to fix it (`brain.fixes`, the button saying exactly what that starts and the brief it sends), or say it is already
-// fixed or not worth fixing. Everything else a run wrote is behind "More about this finding". The filters are
+// how to tell it is fixed and the quoted evidence, beside what to do with it: ask an agent, the learner's operator or
+// another of yours, to fix it or to check whether it is already fixed (`brain.fixes`, each button saying exactly what
+// that starts and the brief it sends), or say yourself it is already fixed or not worth fixing. Everything else a run wrote is behind "More about this finding". The filters are
 // dropdowns over status, severity and where the fix belongs, plus a text search.
 
 /** "over_claim" → "Over claim": a key or enum value in plain words. */
@@ -71,7 +72,11 @@ const sure = (o: BrainOutput) => {
   const c = judgmentOf(o).confidence
   return typeof c === 'number' ? `${Math.round(c * 100)}% sure` : ''
 }
-const lastSeen = (o: BrainOutput) => o.last_seen_at || o.created_at
+/** When a run last read of it, which may be a day or more after it happened. */
+const lastRead = (o: BrainOutput) => o.last_seen_at || o.created_at
+/** When it last happened: the time of what its evidence quotes, or when it was read if it quotes nothing. */
+const lastHappened = (o: BrainOutput) => o.happened_at || lastRead(o)
+const age = (at: string) => relativeAge(at, undefined, { seconds: false })
 
 // A faded finding is open or accepted but no run re-saw it within its target's fade window (the server's `faded`); it
 // drops into its own collapsed group below the rest, and Keep holds it open. A merged duplicate (status `duplicate`,
@@ -79,10 +84,10 @@ const lastSeen = (o: BrainOutput) => o.last_seen_at || o.created_at
 const isFaded = (o: BrainOutput) => Boolean(o.faded)
 const isDuplicate = (o: BrainOutput) => o.status === 'duplicate' || o.merged_into != null
 
-/** Most severe first, then the most recently seen. */
+/** Most severe first, then the most recent to happen. */
 function compare(a: BrainOutput, b: BrainOutput): number {
   const s = (SEVERITY_RANK[severityOf(a)] ?? 3) - (SEVERITY_RANK[severityOf(b)] ?? 3)
-  return s || Date.parse(lastSeen(b)) - Date.parse(lastSeen(a))
+  return s || Date.parse(lastHappened(b)) - Date.parse(lastHappened(a))
 }
 
 type Filters = { status: string; severity: string; repo: string; route: string; q: string }
@@ -134,8 +139,8 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
   return (
     <section className="space-y-3" aria-label="Findings">
       <p className="text-xs text-muted-foreground">
-        What learning found that you may see. Open one to read it and decide: ask for it to be fixed, or say it is
-        already fixed or not worth fixing.
+        What learning found that you may see. Open one to read it and decide: ask an agent to fix it or to check
+        whether it was fixed, or say it is already fixed or not worth fixing.
       </p>
       {error && <p className="text-xs text-destructive" role="alert">{error}</p>}
       {!rows ? (
@@ -165,7 +170,7 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
                       ...repos.map((r): [string, string] => [r, `${r || 'Not named'} (${count('repo', (o) => repoOf(o) === r)})`])]} />
           </div>
           <p className="text-xs text-muted-foreground" role="status">
-            {shown.length} of {all.length} shown, most severe first, then the most recently seen.
+            {shown.length} of {all.length} shown, most severe first, then the most recent.
             {(rows?.length ?? 0) >= OUTPUTS_READ && ` Only the newest ${OUTPUTS_READ} are read; older ones are not in this list.`}
             {asked > 0 && !rows?.some((o) => o.id === asked) && ' The finding this link names is not in it.'}
           </p>
@@ -220,7 +225,7 @@ export function FindingRow({ ws, o, open, onToggle, onChange, onError }: {
     sure(o),
     sessions > 0 ? `${sessions} session${sessions === 1 ? '' : 's'}` : '',
     people > 0 ? `${people} ${people === 1 ? 'person' : 'people'}` : '',
-    `last seen ${relativeAge(lastSeen(o), undefined, { seconds: false })}`,
+    o.happened_at ? `happened ${age(o.happened_at)}` : `read ${age(lastRead(o))}`,
   ].filter(Boolean).join(' · ')
   const detailId = `finding-${o.id}`
   return (
@@ -328,6 +333,7 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
           )}
           <p>
             {(o.seen ?? 1) > 1 ? `Seen ${o.seen} times` : 'Seen once'}
+            {`, last read by learning ${age(lastRead(o))}`}
             {str(body.type) && ` · ${plain(str(body.type))}`}
             {str(body.signal) && ` · ${plain(str(body.signal))}`}
             {o.kind !== 'finding' && ` · ${plain(o.kind)}`}
@@ -401,18 +407,21 @@ function Decide({ ws, o, onChange, onError }: {
   const status = statusOf(o)
   const [plan, setPlan] = useState<BrainFixPlan | null>(null)
   const [planError, setPlanError] = useState('')
+  const [agent, setAgent] = useState('')                  // '' asks the learner's operator, the plan's own choice
   const [busy, setBusy] = useState(false)
   const may = Boolean(o.may_set_status)
-  const fixer = o.fixer?.name ?? ''
   const mayAsk = Boolean(o.may_request_fix)
   useEffect(() => {
     if (!mayAsk || status !== 'open') return
     let live = true
-    getFixPlan(ws, o.id).then(
+    setPlanError('')
+    getFixPlan(ws, o.id, agent).then(
       (p) => { if (live) setPlan(p) },
       (e: unknown) => { if (live) setPlanError(e instanceof Error ? e.message : 'Could not load what it starts') })
     return () => { live = false }
-  }, [ws, o.id, mayAsk, status])
+  }, [ws, o.id, mayAsk, status, agent])
+  // A plan for the agent chosen before this one says what THAT one would do: nothing is asked until the new one is in.
+  const current = plan && (agent === '' || plan.agent?.slug === agent) ? plan : null
   const run = async (work: () => Promise<BrainOutput>) => {
     setBusy(true)
     onError('')
@@ -425,14 +434,16 @@ function Decide({ ws, o, onChange, onError }: {
     }
   }
   const move = (to: BrainOutputStatus) => void run(() => setOutputStatus(ws, o.id, to))
-  const fix = () => void run(async () => (await askFix(ws, o.id)).output as BrainOutput)
+  const ask = (what: 'fix' | 'check') => void run(async () =>
+    (await askFix(ws, o.id, { agent: current?.agent?.slug ?? '', ask: what })).output as BrainOutput)
+  const askedAgent = o.fix_agent?.name ?? ''
   const conversation = o.fix_session ? <Link className="underline" to={o.fix_session}>the conversation</Link> : null
 
   return (
     <aside aria-label="What to do with it" className="space-y-3 md:border-l md:border-border md:pl-5">
       {status === 'accepted' && (
         <p className="text-foreground">
-          {fixer ? `${fixer} is fixing this` : 'Someone is fixing this'}{conversation ? <>: {conversation}.</> : '.'}
+          {askedAgent ? `${askedAgent} is fixing this` : 'Someone is fixing this'}{conversation ? <>: {conversation}.</> : '.'}
         </p>
       )}
       {status === 'done' && <p className="text-foreground">Done{o.status_by ? `, marked by ${o.status_by}` : ''}.</p>}
@@ -442,23 +453,38 @@ function Decide({ ws, o, onChange, onError }: {
         status === 'open' && <p className="text-xs text-muted-foreground">Its workspace's owners and admins decide what happens to it.</p>
       ) : status === 'open' ? (
         <>
-          {o.fixer && !mayAsk && (
+          {conversation && (
+            <p className="text-foreground">{askedAgent || 'An agent'} was asked about this: {conversation}.</p>
+          )}
+          {!mayAsk && (
             <p className="text-xs text-muted-foreground">
-              Asking {fixer} to fix it is for a person who decides on it, signed in as themselves.
+              Asking an agent about it is for a person who decides on it, signed in as themselves.
             </p>
           )}
           {mayAsk && (
-            <Choice label={plan?.label || `Ask ${fixer} to fix this`} primary disabled={busy || !plan} onClick={fix}
-                    note={plan?.what_happens ?? (planError || 'Loading what this starts…')}>
-              {plan?.brief && (
-                <details className="text-xs text-muted-foreground">
-                  <summary className="cursor-pointer">Read the message {fixer} gets</summary>
-                  <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background p-2 text-[11px] text-foreground">
-                    {plan.brief}
-                  </pre>
-                </details>
+            <>
+              {plan && (
+                <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                  Agent to ask
+                  <AgentPicker agents={plan.agents ?? []} value={agent || plan.agent?.slug || ''} onChange={setAgent}
+                               disabled={busy} empty="No agent here answers you." label="Agent to ask"
+                               className="h-8 w-full rounded-md border border-input bg-background px-2 text-[13px] text-foreground" />
+                </label>
               )}
-            </Choice>
+              {current && !current.agent ? <p className="text-xs text-muted-foreground">{current.what_happens}</p> : (
+                <>
+                  <Choice label={current?.label || 'Ask an agent to fix this'} primary disabled={busy || !current}
+                          onClick={() => ask('fix')}
+                          note={planError || (current?.what_happens ?? 'Loading what this starts…')}>
+                    <Brief text={current?.brief} name={current?.agent?.name} />
+                  </Choice>
+                  <Choice label={current?.check?.label || 'Check if this was fixed'} disabled={busy || !current}
+                          onClick={() => ask('check')} note={current?.check?.what_happens ?? ''}>
+                    <Brief text={current?.check?.brief} name={current?.agent?.name} />
+                  </Choice>
+                </>
+              )}
+            </>
           )}
           <Choice label="Already fixed" disabled={busy} onClick={() => move('done')}
                   note="Marks it done. If learning sees it again, it comes back flagged as a repeat." />
@@ -472,7 +498,7 @@ function Decide({ ws, o, onChange, onError }: {
       ) : status === 'accepted' ? (
         <>
           <Choice label="Mark done" disabled={busy} onClick={() => move('done')}
-                  note={`Once the fix has shipped. ${fixer || 'The agent'} is asked to do this itself when it does.`} />
+                  note="Once the fix has shipped. An agent that manages learning here does this itself; any other tells you." />
           <Choice label="Stop fixing" disabled={busy} onClick={() => move('open')}
                   note="Back to open. It does not stop the conversation: tell the agent there." />
         </>
@@ -480,6 +506,19 @@ function Decide({ ws, o, onChange, onError }: {
         <Choice label="Reopen" disabled={busy} onClick={() => move('open')} note="Back to open, to decide again." />
       )}
     </aside>
+  )
+}
+
+/** The message an agent is sent, word for word, behind a disclosure. */
+function Brief({ text, name }: { text?: string; name?: string }): JSX.Element | null {
+  if (!text) return null
+  return (
+    <details className="text-xs text-muted-foreground">
+      <summary className="cursor-pointer">Read the message {name} gets</summary>
+      <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background p-2 text-[11px] text-foreground">
+        {text}
+      </pre>
+    </details>
   )
 }
 
@@ -545,12 +584,12 @@ function Sources({ o }: { o: BrainOutput }): JSX.Element {
   const sessions = o.sessions ?? []
   const hidden = o.hidden_sessions ?? 0
   const total = sessions.length + hidden
-  const age = <>{' · first seen '}{relativeAge(o.created_at, undefined, { seconds: false })}</>
-  if (total === 0) return <p>Found by {o.learner}{age}</p>
+  const since = <>{' · first seen '}{age(o.created_at)}</>
+  if (total === 0) return <p>Found by {o.learner}{since}</p>
   return (
     <details>
       <summary className="cursor-pointer">
-        Found by {o.learner} in {total} session{total === 1 ? '' : 's'}{age}
+        Found by {o.learner} in {total} session{total === 1 ? '' : 's'}{since}
       </summary>
       <p className="mt-1">
         {sessions.map((s, i) => (
