@@ -110,9 +110,12 @@ def test_running_is_read_from_the_runner_the_turn_is_on(world):
 def test_a_session_read_builds_each_answer_once(world):
     """GET /api/canopy-sessions/<id> asks the caller's read legs, the learning-reads switch
     and the session's audience from several places (role, window, audience, status): each
-    is built once for the request."""
+    is built once for the request. The built-in learner exists, as on any migrated database:
+    without it the read stops before it asks which workspaces are on."""
+    from apps.brain import registry
     from apps.brain.models import WorkspaceLearningReads
 
+    registry.ensure_builtin()
     WorkspaceLearningReads.objects.create(workspace=world["ws"], on=True)
     s = _session(world, 0, world["live"])
     path = f"/api/canopy-sessions/{s.pk}"
@@ -123,7 +126,9 @@ def test_a_session_read_builds_each_answer_once(world):
     with CaptureQueriesContext(connection) as ctx:
         assert c.get(path).status_code == 200
     sqls = [q["sql"] for q in ctx.captured_queries]
-    assert sum('FROM "brain_workspacelearningreads"' in q and '"on"' in q for q in sqls) <= 1
+    switch = [q for q in sqls if 'FROM "brain_workspacelearningreads"' in q and '"on"' in q]
+    # Two questions, each asked once: is any workspace on (`any_on`), and which are (`on_slugs`).
+    assert len(switch) == len(set(switch)) == 2, switch
     assert sum('FROM "brain_learningconsent"' in q for q in sqls) <= 2
 
 

@@ -10,6 +10,7 @@ itself can only report as "no copy".
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 
 import pytest
 from django.apps import apps as django_apps
@@ -69,7 +70,7 @@ def w():
 
 
 def _key(runner, *, used=None, kind=RunnerDeviceKey.SOFTWARE, jkt=None) -> RunnerDeviceKey:
-    return RunnerDeviceKey.objects.create(runner=runner, kind=kind, jkt=jkt or f"j-{runner.pk}-{kind}-{used}",
+    return RunnerDeviceKey.objects.create(runner=runner, kind=kind, jkt=jkt or uuid.uuid4().hex,
                                           status=RunnerDeviceKey.ACTIVE, last_used_at=used)
 
 
