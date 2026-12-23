@@ -1,8 +1,9 @@
 import { useMemo, useState, type JSX } from 'react'
-import { Link, useParams } from 'react-router-dom'
-import { Segmented, StatusBadge } from 'canopy-ui/ui'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Button, Segmented, StatusBadge } from 'canopy-ui/ui'
 
 import { listMachines, type MachineFleetOut, type MachineOut } from '@/api/machines'
+import { listInstalledApps } from '@/api/workspaceApps'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { TimeChart, type ChartSeries } from '@/components/timeChart/TimeChart'
 import { createChartSync, type TimeSelection } from '@/components/timeChart/timeRangeSelection'
@@ -11,7 +12,7 @@ import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
 import { HealthViews } from '../HealthViews'
 import { MachineRangeBar, useMachineRange } from './MachineRangeBar'
-import { chartPoints, machineState, MEMORY_LINES, memoryTop, most, percent, PROCESSOR_LINES, recorded, size } from './machineWords'
+import { chartPoints, isGone, machineState, MEMORY_LINES, memoryTop, most, percent, PROCESSOR_LINES, recorded, size } from './machineWords'
 
 // THE CLOUD MACHINES: each one now, and over time, on the same axes so they compare.
 // Drawn from the minute samples every cloud runner sends (`GET /api/harness/machines/`).
@@ -26,10 +27,25 @@ export function MachinesPage(): JSX.Element {
     <div>
       <HealthViews title="Machines" />
       <MachineRangeBar />
+      <CostLink workspace={workspace} />
       {data ? <Fleet fleet={data} workspace={workspace} search={search} onZoom={zoom} />
         : error ? <p className="text-[13px] text-destructive">{error.message}</p>
           : <p className="text-[13px] text-muted-foreground">Loading…</p>}
     </div>
+  )
+}
+
+/** The workspace app with the AWS bill, the machines in it. */
+const COST_APP = 'aws-billing'
+
+/** To the AWS bill, in a workspace that has that app and for a reader who is shown it. */
+function CostLink({ workspace }: { workspace: string }): JSX.Element | null {
+  const { data } = usePolled(() => listInstalledApps(workspace), { ms: null, deps: [workspace] })
+  if (!data?.some((a) => a.key === COST_APP && a.enabled)) return null
+  return (
+    <p className="mb-4 text-[13px]">
+      <Link to={scopedPath(workspace, `/apps/${COST_APP}`)} className="text-primary hover:underline">See the AWS bill</Link>
+    </p>
   )
 }
 
@@ -62,10 +78,14 @@ function Fleet({ fleet, workspace, search, onZoom }: {
 }): JSX.Element {
   const [metric, setMetric] = useState<Metric>('memory')
   const [sync] = useState(createChartSync)
-  const machines = fleet.machines
+  // Kept in the address, like the range, so a view can be sent to someone.
+  const [params, setParams] = useSearchParams()
+  const showGone = params.has('gone')
+  const gone = fleet.machines.filter(isGone).length
+  const machines = useMemo(() => (showGone ? fleet.machines : fleet.machines.filter((m) => !isGone(m))), [fleet.machines, showGone])
   const drawn = useMemo(() => machines.filter((m) => m.points.length)
     .map((m) => ({ m, points: chartPoints(m.points) })), [machines])
-  if (!machines.length) return <p className="text-[13px] text-muted-foreground">No cloud machine serves this workspace.</p>
+  if (!fleet.machines.length) return <p className="text-[13px] text-muted-foreground">No cloud machine serves this workspace.</p>
   const to = (m: MachineOut) => `${scopedPath(workspace, `/machines/${m.key}`)}${search}`
   const start = Date.parse(fleet.since), end = Date.parse(fleet.until)
   return (
@@ -108,6 +128,13 @@ function Fleet({ fleet, workspace, search, onZoom }: {
             })}
           </tbody>
         </table>
+        {!machines.length && <p className="mt-2 text-[12px] text-muted-foreground">No machine is here now.</p>}
+        {gone > 0 && (
+          <Button size="sm" variant="ghost" className="mt-2"
+                  onClick={() => setParams((p) => { if (showGone) p.delete('gone'); else p.set('gone', '1'); return p }, { replace: true })}>
+            {showGone ? 'Hide' : 'Show'} {gone} deleted {gone === 1 ? 'machine' : 'machines'}
+          </Button>
+        )}
       </section>
 
       <section aria-label="Over time">
@@ -130,7 +157,7 @@ function Fleet({ fleet, workspace, search, onZoom }: {
       <PluginServers servers={fleet.servers} />
       <p className="text-[12px] text-muted-foreground">
         Each cloud machine records itself once a minute; a shaded stretch is time nothing was recorded.
-        History is kept {fleet.keep_days} days. {firstWords(machines)}
+        History is kept {fleet.keep_days} days. {firstWords(fleet.machines)}
       </p>
     </div>
   )

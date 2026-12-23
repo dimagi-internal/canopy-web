@@ -33,10 +33,13 @@ const WHY: Record<string, string> = {
   token_refused: 'its login was refused', data_mode: 'its data mode is not known',
 }
 
+/** Deleted: it only has a history now. */
+export const isGone = (m: MachineOut): boolean => m.runners.every((r) => r.status === 'retired')
+
 /** What the machine is doing now, in a few words. */
 export function machineState(m: MachineOut): { text: string; tone: 'success' | 'warning' | 'destructive' | 'neutral' } {
   const states = m.runners.map((r) => r.status)
-  if (states.every((s) => s === 'retired')) return { text: 'gone', tone: 'neutral' }
+  if (isGone(m)) return { text: 'gone', tone: 'neutral' }
   if (m.state === 'spare') return { text: 'spare, stopped', tone: 'neutral' }
   if (m.state === 'starting') return { text: 'starting', tone: 'neutral' }
   if (!states.some((s) => s === 'online' || s === 'paused' || s === 'degraded')) return { text: 'not answering', tone: 'destructive' }

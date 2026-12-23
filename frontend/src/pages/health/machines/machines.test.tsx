@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MachineDetailOut, MachineOut, MachineTurnOut } from '@/api/machines'
 import { MachinePage } from './MachinePage'
@@ -10,6 +10,9 @@ import { chartPoints, lanes, machineState, memoryTop, rangeOf, recorded, size } 
 
 const api = vi.hoisted(() => ({ listMachines: vi.fn(), getMachine: vi.fn() }))
 vi.mock('@/api/machines', () => api)
+const apps = vi.hoisted(() => ({ listInstalledApps: vi.fn() }))
+vi.mock('@/api/workspaceApps', () => apps)
+beforeEach(() => { apps.listInstalledApps.mockResolvedValue([]) })
 afterEach(() => cleanup())
 
 const T0 = Date.parse('2026-12-22T10:00:00Z')
@@ -87,6 +90,38 @@ describe('the pages', () => {
     expect(screen.getByTestId('machine-agents').textContent).toContain('1.8 GB')
     expect(screen.getByText(/holds 650 MB for servers it never calls/)).toBeTruthy()
     expect(screen.getByTestId('plugin-servers').textContent).toContain('aceace-gdrive31171 MB')
+  })
+
+  it('leaves deleted machines out of the table and the charts until asked', async () => {
+    api.listMachines.mockResolvedValue({
+      since: iso(0), until: iso(60), step_seconds: 60, keep_days: 30, agents: [],
+      machines: [machine(), machine({ key: 'i-0', name: 'old one', runners: [{ ...machine().runners[0], status: 'retired' }] })],
+      servers: { turns: 0, median_unused_mb: 0, servers: [] },
+    })
+    show('/w/dimagi/machines')
+    await screen.findByRole('link', { name: 'fleet · machine 07fce6' })
+    expect(screen.queryByText('old one')).toBeNull()
+    expect(screen.getAllByRole('img')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Show 1 deleted machine' }))
+    expect(screen.getByRole('link', { name: 'old one' })).toBeTruthy()
+    expect(screen.getAllByRole('img')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Hide 1 deleted machine' }))
+    expect(screen.queryByText('old one')).toBeNull()
+  })
+
+  it('links to the AWS bill only where the reader has that app', async () => {
+    api.listMachines.mockResolvedValue({
+      since: iso(0), until: iso(60), step_seconds: 60, keep_days: 30, agents: [], machines: [machine()],
+      servers: { turns: 0, median_unused_mb: 0, servers: [] },
+    })
+    show('/w/connect/machines')
+    await screen.findByRole('link', { name: 'fleet · machine 07fce6' })
+    expect(screen.queryByRole('link', { name: 'See the AWS bill' })).toBeNull()
+    cleanup()
+    apps.listInstalledApps.mockResolvedValue([{ key: 'aws-billing', enabled: true }])
+    show('/w/dimagi/machines')
+    const link = await screen.findByRole('link', { name: 'See the AWS bill' })
+    expect(link.getAttribute('href')).toBe('/w/dimagi/apps/aws-billing')
   })
 
   it('opens a turn to what it held and the session it was, and names no private one', async () => {
