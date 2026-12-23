@@ -26,10 +26,10 @@ with the sdist and wheel attached):
 
 ```
 # requirements.txt / pyproject — from the tag
-dimagi-canopy @ git+https://github.com/dimagi-internal/canopy-web@dimagi-canopy-v0.46.1#subdirectory=sdk/python
+dimagi-canopy @ git+https://github.com/dimagi-internal/canopy-web@dimagi-canopy-v0.47.0#subdirectory=sdk/python
 
 # or from the Release's wheel
-dimagi-canopy @ https://github.com/dimagi-internal/canopy-web/releases/download/dimagi-canopy-v0.46.1/dimagi_canopy-0.46.1-py3-none-any.whl
+dimagi-canopy @ https://github.com/dimagi-internal/canopy-web/releases/download/dimagi-canopy-v0.47.0/dimagi_canopy-0.47.0-py3-none-any.whl
 ```
 
 Add the `django` extra (`dimagi-canopy[django] @ ...`) for `canopy_sdk.django`,
@@ -805,7 +805,8 @@ host site. Counts only, never a person. Steps and the wire: `docs/architecture/c
 
 `canopy_sdk.errors.install(client, release=…, root=…)` (in Django, `canopy_sdk.django.errors.install("my-product",
 release=…)`) also tells canopy which kinds of error the product has, in web requests and background jobs: the class, where
-in the code, how often. Never the message, the data or a person. It cannot raise into your code or slow it.
+in the code, how often, and whether the website or the background worker had it. Never the message, the data or a person. It
+cannot raise into your code or slow it.
 
 ## The live probe (optional, recommended)
 

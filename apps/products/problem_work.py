@@ -41,6 +41,9 @@ FORGOTTEN = dt.timedelta(hours=24)
 #: A problem that stayed fixed this long starts over: its agent looks first again.
 HELD_FIXED = dt.timedelta(days=30)
 
+#: What a part of a product is called to a reader.
+PARTS = {"web": "website", "worker": "background worker"}
+
 Inv = FailureInvestigation
 
 
@@ -70,7 +73,7 @@ def where(row: ProductProblem) -> str:
 def summary(row: ProductProblem) -> str:
     """The problem in a line: the investigation's note and its alert's title. Only words the report's contract allows."""
     if row.kind == ProductProblem.SILENCE:
-        return f"{row.product.name} stopped reporting its errors"
+        return f"{row.product.name}{f': its {PARTS[row.source]}' if row.source else ''} stopped reporting its errors"
     said = f"{row.product.name}: {row.type} in {where(row)}"
     return said + {ProductProblem.RETURNED: ", back after it was fixed",
                    ProductProblem.JUMPED: ", far more than usual"}.get(row.why, "")
@@ -211,12 +214,16 @@ def _lines(row: ProductProblem) -> list[str]:
     if row.kind == ProductProblem.SILENCE:
         out += [f"- Its last report came at {auto_debug._iso(row.last_seen_at)}, from release {row.last_release or '-'}. "
                 "It normally sends one every few minutes, errors or not.",
-                "- Find out whether the product is down, no longer starts its error reporting, or is being refused by "
-                "canopy. canopy closes this by itself when the next report arrives."]
+                f"- Find out whether the {PARTS.get(row.source, 'product')} is down, no longer starts its error reporting, "
+                "or is being refused by canopy. canopy closes this by itself when its next report arrives."]
+        if row.source:
+            out.append("- The rest of the product is still reporting, so its site may look healthy. If this part was "
+                       "taken away on purpose, say so when you resolve it.")
     else:
         out += [f"- Seen {row.count} times, first {auto_debug._iso(row.first_seen_at)}, last "
                 f"{auto_debug._iso(row.last_seen_at)}",
                 f"- Release: {row.last_release or '-'} (first seen in {row.first_release or '-'})",
+                f"- Happened in: {PARTS.get(row.source, 'not said')}",
                 f"- Product area: {row.area_key or '-'}; request id of the latest: {row.request_id or '-'}",
                 "- Code path of the latest, outermost first:",
                 *[f"    {f['file']}:{f['line']} {f['function']}" for f in row.frames]]

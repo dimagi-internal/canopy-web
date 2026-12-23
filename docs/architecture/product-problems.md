@@ -10,7 +10,8 @@ both sides check).
 
 Every five minutes, errors or not: per kind of error its class, the product's own file and function it happened in, how
 often, first and last seen, the code path of the latest time (file, function, line), the release, a request id, and a
-product area when the product names one. `canopy_sdk.errors.check_report` is the whole contract. Any other field, or a
+product area when the product names one; and whether the process serves the site or works in the background (`source`:
+`web`, `worker`, or left out). `canopy_sdk.errors.check_report` is the whole contract. Any other field, or a
 value that does not look like a class, a path or a name, refuses the report.
 
 **Never:** the exception's message, the log line, local variables, the request, who made it. Code outside the product, its
@@ -55,8 +56,13 @@ its own, given to the agent like any other and closed by the next report. canopy
 up for 30 minutes. A test error (`canopy_test_error`) sets `last_test_at` only: it neither makes a problem nor counts as
 the product being alive.
 
-A report does not say which of a product's processes sent it. A worker that dies while the web servers report is not
-seen as silence.
+A part can stop alone. `ErrorFeed.parts` holds when each `source` last reported, and one that has been quiet as long while
+the product still reports is a problem of its own ("its background worker stopped reporting"), closed by that part's next
+report (`problems.parts_of`). When everything is quiet, only the product is. After that ends, each part has 30 minutes to be
+heard from (`resumed_at`). A part taken away on purpose is ignored on the page once.
+
+Not seen: a worker process that is up but whose jobs hang, one of several workers dying, and a separate scheduler
+(`celery beat`), which sends no `source`.
 
 ## canopy's own
 

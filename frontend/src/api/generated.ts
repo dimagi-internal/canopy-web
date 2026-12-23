@@ -24664,7 +24664,8 @@ export interface paths {
          * A product's problems: the errors it reports, one row each, and whether it is reporting
          * @description What is wrong with the product now: each kind of error it reported (its class, where in the code, how often, the
          *     trend, the code path of the latest time), who has it, and its state. `state` says whether canopy is hearing from the
-         *     product at all: `never`, `reporting`, or `stopped`, which is not healthy however short the list. canopy holds no
+         *     product at all: `never`, `reporting`, or `stopped`, which is not healthy however short the list; `parts` says it for
+         *     its website and its background worker apart. canopy holds no
          *     error's message. The latest 200, most recent first.
          */
         readonly get: operations["list_product_problems"];
@@ -69218,6 +69219,24 @@ export interface components {
             /** Name */
             readonly name: string;
         };
+        /** ProductPartOut */
+        readonly ProductPartOut: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            readonly source: "web" | "worker";
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "reporting" | "stopped";
+            /**
+             * Last Report At
+             * Format: date-time
+             */
+            readonly last_report_at: string;
+        };
         /** ProductProblemOut */
         readonly ProductProblemOut: {
             /** Id */
@@ -69227,6 +69246,11 @@ export interface components {
              * @enum {string}
              */
             readonly kind: "error" | "silence";
+            /**
+             * Source
+             * @enum {string}
+             */
+            readonly source: "" | "web" | "worker";
             /** Type */
             readonly type: string;
             /** File */
@@ -69307,6 +69331,8 @@ export interface components {
              * @enum {string}
              */
             readonly state: "never" | "reporting" | "stopped";
+            /** Parts */
+            readonly parts: readonly components["schemas"]["ProductPartOut"][];
             /** Last Report At */
             readonly last_report_at: string | null;
             /** Last Test At */
@@ -69488,6 +69514,13 @@ export interface components {
              * @default
              */
             readonly release: string;
+            /**
+             * Source
+             * @description What sent it: a process serving the site, or one working in the background.
+             * @default
+             * @enum {string}
+             */
+            readonly source: "" | "web" | "worker";
             /** Problems */
             readonly problems: readonly components["schemas"]["ErrorProblemIn"][];
         };

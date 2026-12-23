@@ -27,6 +27,13 @@ const WHY: Record<ProductProblemOut['why'], string> = {
   new: '', returned: 'Came back after it was fixed', jumped: 'Ignored, but now far more than usual',
 }
 
+const PART: Record<'web' | 'worker', string> = { web: 'website', worker: 'background worker' }
+
+/** The parts that stopped while the rest of the product still reports. */
+function stoppedParts(d: ProductProblemsOut): ProductProblemsOut['parts'][number][] {
+  return d.state === 'reporting' ? Array.from(d.parts).filter((p) => p.state === 'stopped') : []
+}
+
 const when = (at?: string | null): string => (at ? new Date(at).toLocaleString() : EMPTY_VALUE)
 
 /** How often it happened on each of the last `n` days (UTC), oldest first. */
@@ -80,6 +87,8 @@ function ProblemsOf({ slug }: { slug: string }): JSX.Element {
 }
 
 function Reporting({ d }: { d: ProductProblemsOut }): JSX.Element {
+  const [gone] = stoppedParts(d)
+  if (gone) return <StatusBadge tone="destructive">{`The ${PART[gone.source]} stopped reporting`}</StatusBadge>
   if (d.state === 'reporting') return <StatusBadge tone="success">Reporting</StatusBadge>
   if (d.state === 'stopped') return <StatusBadge tone="destructive">Stopped reporting</StatusBadge>
   return <StatusBadge tone="neutral">Not connected</StatusBadge>
@@ -92,12 +101,15 @@ function StateLine({ d }: { d: ProductProblemsOut }): JSX.Element {
       {d.state === 'never' && `This product has never reported its errors, so an empty list says nothing about it.${test}`}
       {d.state === 'stopped' && `Canopy has heard nothing since ${when(d.last_report_at)}. What is listed may be out of date.`}
       {d.state === 'reporting' && `Last report ${when(d.last_report_at)}${d.release ? `, from release ${d.release.slice(0, 12)}` : ''}.`}
+      {stoppedParts(d).map((p) => ` Canopy has heard nothing from the ${PART[p.source]} since ${when(p.last_report_at)}.`)}
     </p>
   )
 }
 
 function Nothing({ d, tab }: { d: ProductProblemsOut; tab: ProblemStatus }): JSX.Element {
   if (tab !== 'open') return <EmptyState title={tab === 'fixed' ? 'Nothing has been fixed yet.' : 'Nothing is ignored.'} />
+  const [gone] = stoppedParts(d)
+  if (gone) return <EmptyState title={`Nothing listed, but the ${PART[gone.source]} has stopped reporting.`} />
   if (d.state === 'reporting') return <EmptyState title="No open problems." />
   return (
     <EmptyState title={d.state === 'never' ? 'Not connected yet.' : 'Nothing listed, but the product has stopped reporting.'}>
@@ -137,7 +149,8 @@ function ProblemRow({ d, p, onChanged }: { d: ProductProblemsOut; p: ProductProb
     catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
   const silence = p.kind === 'silence'
-  const name = silence ? 'Stopped reporting' : shortType(p.type)
+  const part = p.source ? PART[p.source] : ''
+  const name = !silence ? shortType(p.type) : part ? `The ${part} stopped reporting` : 'Stopped reporting'
   return (
     <Fragment>
       <tr data-testid={`problem-${p.id}`}>
@@ -145,7 +158,7 @@ function ProblemRow({ d, p, onChanged }: { d: ProductProblemsOut; p: ProductProb
           <button type="button" className="text-left font-medium hover:underline" aria-expanded={open}
                   onClick={() => setOpen(!open)}>{name}</button>
           <div className="break-all text-[11px] text-muted-foreground">
-            {silence ? 'No report has arrived for half an hour or more' : `${p.file}, ${p.function}`}{p.area ? ` · ${p.area}` : ''}
+            {silence ? 'No report has arrived for half an hour or more' : `${p.file}, ${p.function}`}{p.area ? ` · ${p.area}` : ''}{!silence && part ? ` · ${part}` : ''}
           </div>
           {p.status === 'open' && WHY[p.why] && <div className="text-[11px] text-warning">{WHY[p.why]}</div>}
           {err && <div role="alert" className="text-[11px] text-destructive">{err}</div>}
@@ -268,15 +281,15 @@ function ConnectSteps({ d }: { d: ProductProblemsOut }): JSX.Element | null {
       <ol className="mt-3 list-decimal space-y-3 pl-5 text-muted-foreground">
         <li>Choose how it proves who it is: its host site, or a product key.
           <ProductConnection product={d.product} workspace={d.workspace} /></li>
-        <li>Install <code>dimagi-canopy</code> 0.46 or newer and start it with the product. It covers web requests and
+        <li>Install <code>dimagi-canopy</code> 0.47 or newer and start it with the product. It covers web requests and
           background jobs, and errors your code catches and logs.
           <pre className="mt-1 overflow-x-auto rounded-md bg-muted p-2 text-[12px] text-foreground">{INSTALL(d.product)}</pre></li>
         <li>Send a test error: <code>python manage.py canopy_test_error</code>. This page then says when it arrived. It does
           not count as a problem.{d.last_test_at ? ` Last one: ${when(d.last_test_at)}.` : ''}</li>
       </ol>
       <p className="mt-3 text-[12px] text-muted-foreground">
-        It sends the kind of each error, where in the code it happened, how often, the release and a request id. Never the
-        message, the data, or who was using it.</p>
+        It sends the kind of each error, where in the code it happened, how often, the release, a request id and
+        whether the website or the background worker had it. Never the message, the data, or who was using it.</p>
     </details>
   )
 }

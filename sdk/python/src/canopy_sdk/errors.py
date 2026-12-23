@@ -22,14 +22,15 @@ Being refused is not a problem: Django's 404, 403 and bad requests are left out,
 
 WHAT IS SENT, and nothing else (``check_report`` is the contract, on both sides): the exception's
 class, where in the code it happened, how often, when first and last, the code path of the latest
-time (file, function, line), the release, a request id, and an area of the product when you name one.
+time (file, function, line), the release, a request id, an area of the product when you name one, and
+whether the process serves the site or works in the background (``source``).
 Never the message, the log line, local variables, the request or who made it. A file that is not the
 product's, a library's or Python's own is only ever ``other``.
 
 It cannot break or slow the product: capturing only counts, in memory; a daemon thread sends; every
 failure in here is swallowed; and canopy being away, or not having this route yet, means a slower
 retry. A report goes out even when there were no errors, which is how canopy knows the product is
-alive rather than silent.
+alive rather than silent; with a ``source``, that its website and its worker each are.
 """
 from __future__ import annotations
 
@@ -63,6 +64,9 @@ MAX_COUNT = 10**9
 LOGGED_ERROR = "LoggedError"
 #: The class of a test error: canopy notes that it arrived and makes no problem of it.
 TEST_ERROR = "CanopyTestError"
+#: What kind of process a report may come from: one that serves the site, or one that works in the background.
+WEB, WORKER = "web", "worker"
+SOURCES = (WEB, WORKER)
 #: Where a frame is when it is not in the product, a library or Python: named no further.
 OTHER = "other"
 
@@ -76,7 +80,7 @@ REPORT_ID = re.compile(r"^[a-f0-9]{32}$")
 AREA = re.compile(r"^(?=.{1,64}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 _DIGITS = re.compile(r"\d{6,}")
 
-REPORT_FIELDS = frozenset({"product", "report_id", "release", "problems"})
+REPORT_FIELDS = frozenset({"product", "report_id", "release", "source", "problems"})
 PROBLEM_FIELDS = frozenset({"type", "file", "function", "line", "count", "first_at", "last_at", "area",
                             "request_id", "frames"})
 PROBLEM_REQUIRED = PROBLEM_FIELDS - {"area", "request_id"}
@@ -137,6 +141,10 @@ def check_report(raw) -> dict:
     out = {"product": _word(body, "product", AREA, "a report"),
            "report_id": _word(body, "report_id", REPORT_ID, "a report"),
            "release": _word(body, "release", RELEASE, "a report", optional=True), "problems": []}
+    source = body.get("source") or ""
+    if source and source not in SOURCES:
+        raise ValueError(f"a report: source is {' or '.join(SOURCES)}, or left out")
+    out["source"] = source
     problems = body["problems"]
     if not isinstance(problems, list) or len(problems) > MAX_PROBLEMS:
         raise ValueError(f"problems is a list of at most {MAX_PROBLEMS}")
@@ -235,14 +243,17 @@ class Reporter:
 
     ``client`` is a ``ProductClient``, or a callable returning one (or None while the product is not
     connected), asked each time something is sent. ``request_id`` and ``area`` are callables giving the
-    current request's id and the product area the current code belongs to ("" when there is none)."""
+    current request's id and the product area the current code belongs to ("" when there is none).
+    ``source`` is what this process is, ``"web"`` or ``"worker"``: canopy then notices when one of them stops while
+    the other still reports. Leave it out for anything else (a command, a scheduler)."""
 
-    def __init__(self, client, *, release: str = "", root: str = "", ignore: Iterable[type] = (),
+    def __init__(self, client, *, release: str = "", root: str = "", source: str = "", ignore: Iterable[type] = (),
                  request_id: Callable[[], str] | None = None, area: Callable[[], str] | None = None,
                  interval: float = INTERVAL_SECONDS, heartbeat: bool = True,
                  clock: Callable[[], float] = time.monotonic):
         self._client = client
         self.release = release if RELEASE.match(release or "") else ""
+        self.source = source if source in SOURCES else ""
         self._places = _Places(root)
         self._ignore = tuple(ignore)
         self._request_id, self._area = request_id, area
@@ -453,7 +464,8 @@ class Reporter:
             logger.warning("%s", said)
 
     def _report(self, problems: list[dict]) -> dict:
-        return {"report_id": uuid.uuid4().hex, "release": self.release, "problems": problems}
+        source = {"source": self.source} if self.source else {}
+        return {"report_id": uuid.uuid4().hex, "release": self.release, **source, "problems": problems}
 
     def flush(self, timeout: float = 3.0) -> None:
         """Send what is counted before the process ends, giving up after ``timeout`` seconds."""

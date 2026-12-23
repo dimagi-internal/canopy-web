@@ -358,6 +358,8 @@ class ErrorReportIn(StrictModel):
     product: str = Field(max_length=64)
     report_id: str = Field(max_length=32, description="32 hex characters, new for each report and kept for a retry.")
     release: str = Field("", max_length=64)
+    source: Literal["", "web", "worker"] = Field(
+        "", description="What sent it: a process serving the site, or one working in the background.")
     problems: list[ErrorProblemIn] = Field(max_length=100)
 
 
@@ -377,8 +379,10 @@ class ProblemAgentOut(StrictModel):
 
 class ProductProblemOut(StrictModel):
     id: int
-    # `silence` is the product having stopped reporting.
+    # `silence` is the product, or the part of it `source` names, having stopped reporting.
     kind: Literal["error", "silence"]
+    # Where the latest one happened: the website, the background worker, or "" when the product did not say.
+    source: Literal["", "web", "worker"]
     type: str
     file: str
     function: str
@@ -411,6 +415,12 @@ class ProductProblemOut(StrictModel):
     asked_for: str
 
 
+class ProductPartOut(StrictModel):
+    source: Literal["web", "worker"]
+    state: Literal["reporting", "stopped"]
+    last_report_at: dt.datetime
+
+
 class ProductProblemsOut(StrictModel):
     product: str
     name: str
@@ -418,6 +428,8 @@ class ProductProblemsOut(StrictModel):
     may_manage: bool
     # Whether canopy hears from the product: `stopped` is not healthy, whatever the list holds.
     state: Literal["never", "reporting", "stopped"]
+    # The parts that say which they are. One can be `stopped` while the product is `reporting`: that is not healthy.
+    parts: list[ProductPartOut]
     last_report_at: dt.datetime | None
     last_test_at: dt.datetime | None
     release: str
