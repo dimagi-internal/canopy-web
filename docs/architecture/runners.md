@@ -192,14 +192,18 @@ fleet's key, needs no new vouch; deleting a vouch in canopy-web does not stop th
 taking the runner off the machine or giving it a new key. The AWS side agrees separately: the role's trust
 names only the instance roles allowed (`RunnerRoleNamePattern`). So no long-lived key is on the box
 or in canopy-web, and neither canopy-web nor another agent's runner can get the role this way.
-**It never vends a write role** (`labs-readwrite`, `labs-config`): those need the live grant a person approved
+**It never makes a session of a write role** (`labs-readwrite`, `labs-config`): those need the live grant a person approved
 (`apps/agents/api_aws.py`, `apps/agents/aws_grants.py`). The canopy CLI asks `canopy aws credentials --role`,
 which tries this broker first; for a fenced role the agent does not stand for it
 first asks `canopy aws request --role <name> --reason "..."`, and a workspace owner approves it with a passkey.
 **A sealed grant never passes through canopy-web usable** (`apps/agents/aws_sealed.py`): the approver's browser
 makes the session with the role's own key and seals it to the machines that run the agent, and `canopy aws
 credentials` opens it with the box's key (`POST /api/agents/{slug}/aws-credentials/sealed`); a standing agent's
-box holds the role key sealed to it and asks STS itself. Set up and migration: `docs/runbooks/aws-sealed-keys.md`.
+box holds the role key sealed to it and asks STS itself. **A turn user cannot open one itself** (the KMS broker is
+hidden from it, because it would derive for everything sealed to the runner), so the AWS broker does, on
+`{"op": "open_session"}`: only a value sealed as an approved grant's AWS session, and only once AWS
+(`GetCallerIdentity`) says it is a session of that role named for the caller's own agent
+(`aws_broker.answer_open_session`). Set up and migration: `docs/runbooks/aws-sealed-keys.md`.
 
 ### The job broker (`canopy-job-broker`)
 

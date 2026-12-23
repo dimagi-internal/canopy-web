@@ -62,6 +62,10 @@ printed and never sent unsealed.
 - Watch CloudTrail: a sealed session's `AssumeRole` is made by `user/canopy-sealed/…`, a custodial
   one by `role/canopy-web-task-role`. Each carries the session tag `delivery=sealed` or no tag.
 
+- A turn that runs as its agent's own user (`docs/architecture/runners.md` § The turn broker) cannot use the
+  machine's key; the machine's AWS broker opens its approved session (§ The AWS broker). On a box whose broker
+  predates that, `canopy aws request` refuses instead of asking a person for a grant the turn could not open.
+
 ## 4. Retire the custodial path (a week later)
 
 Done for the write roles (`labs-readwrite`, `labs-config`): `settings.CANOPY_AWS_SEALED_ONLY_ROLES`

@@ -44,7 +44,27 @@ named beside each:
 
 No long-lived key is on the box or in canopy-web, and canopy-web has no part in it. Only
 read-only roles belong in `ROLES`: a write role needs a person's approval, which this
-broker cannot check.
+broker cannot check, so it never makes a session of one.
+
+**It opens an approved one, though, for a turn user.** An approver's browser makes the session
+of a fenced role itself and seals it to the runner's key (canopy-web `apps/agents/aws_sealed.py`).
+A turn user cannot open it: the KMS broker, which would derive for everything sealed to that
+key, is hidden from it on purpose. So:
+
+      {"op": "open_session", "agent": "eva", "role": "labs-readwrite",
+       "binding": "aws-grant:87", "value_zk": "zks1:… | zks3:…"}   -> the session, same shape
+      the same without `value_zk`  -> {"ready": true}: a session could be opened here
+
+* the caller must be `agent`'s own turn user on a tree runner (its uid's name is
+  `turn_user(<runner>, <agent>)`); a runner's user has the KMS broker and is refused;
+* only a value named `AWS_SESSION` under a binding `aws-grant:<id>` opens. Name and binding are
+  authenticated by the seal, so no vault value, role key or other secret can be passed off as one;
+* **and AWS itself says whose session it is**: the broker calls `sts:GetCallerIdentity` with the
+  opened keys, and hands them over only when they are a session of `SEALED_ROLES[role]` in this
+  machine's account, named `canopy-<agent>` (the name the approver's browser gave it). Another
+  agent's session is refused even to a caller who somehow holds its ciphertext.
+
+The opened keys are never kept or logged.
 
 Every session is stamped: `SourceIdentity` = `canopy-agent-<slug>`, session tags `agent`,
 `runner` and `delivery=box`, and `RoleSessionName` `<runner>.<agent>`, all from
@@ -67,6 +87,7 @@ from __future__ import annotations
 
 import calendar
 import hashlib
+import hmac
 import json
 import os
 import pathlib
@@ -115,6 +136,21 @@ VOUCHERS: dict[str, dict] = {
 }
 #: canopy-web's id of each agent in `ROLES`: a vouch is signed over the agent's id, not its slug.
 AGENT_IDS: dict[str, str] = {"hal": "3", "ada": "5"}
+#: The roles whose approved sealed sessions a turn user may have opened: name -> role NAME in
+#: this machine's account (canopy-web's settings.CANOPY_AWS_ROLES; tests/test_aws_broker_agents.py).
+SEALED_ROLES: dict[str, str] = {
+    "labs-read": "labs-jj-observe-readonly",
+    "labs-observe": "labs-jj-observe-readonly",
+    "labs-readwrite": "labs-jj-agent-readwrite",
+    "labs-config": "labs-jj-agent-config",
+}
+#: What an approver's session is sealed as (canopy-web `aws_sealed.SESSION_NAME`, `session_binding`).
+SESSION_NAME = "AWS_SESSION"
+_GRANT = re.compile(r"aws-grant:[0-9]{1,18}")
+_SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,99}")
+_SESSION_KEYS = ("AccessKeyId", "SecretAccessKey", "SessionToken", "Expiration")
+#: One request line, at most: a session sealed to several machines carries an entry for each.
+MAX_REQUEST = 256 * 1024
 CHARTER_PREFIX = "canopy-vault/v1/charter|"
 MAX_VOUCHES = 64
 SESSION_SECONDS = 3600
@@ -247,6 +283,30 @@ class Sts:
                 "RoleArn": role_arn}
 
 
+    def caller_arn(self, session: dict) -> str:
+        """Whose session these keys are, from AWS (`GetCallerIdentity`, which no policy can deny)."""
+        region = os.environ.get("CANOPY_AWS_STS_REGION", "us-east-1")
+        host = os.environ.get("CANOPY_AWS_STS_HOST", "") or f"sts.{region}.amazonaws.com"
+        body = "Action=GetCallerIdentity&Version=2011-06-15"
+        headers = sigv4_headers(
+            {"access_key": session["AccessKeyId"], "secret_key": session["SecretAccessKey"],
+             "token": session["SessionToken"]}, region=region, service="sts", host=host, body=body,
+            amz_date=time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()),
+            headers={"Content-Type": "application/x-www-form-urlencoded; charset=utf-8", "Host": host})
+        req = urllib.request.Request(f"https://{host}/", data=body.encode(), method="POST")
+        for k, v in headers.items():
+            req.add_header(k, v)
+        try:
+            with self._opener(req, timeout=TIMEOUT) as resp:
+                doc = ET.fromstring(resp.read())
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"AWS does not accept the session (GetCallerIdentity answered {exc.code}): "
+                               "it has expired or was revoked") from None
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"STS unreachable ({exc.reason})") from None
+        return doc.findtext(".//sts:Arn", default="", namespaces=_NS)
+
+
 def _expires_at(expiration: str) -> float:
     try:
         return float(calendar.timegm(time.strptime(expiration[:19], "%Y-%m-%dT%H:%M:%S")))
@@ -371,9 +431,169 @@ def _refuse(why: str) -> dict:
     return {"error": why, "refused": True}
 
 
+# ── an approved session, sealed to this runner's key (zk-v1 §6, zk-v3 §6) ─────────────────
+
+class NotOpenedError(Exception):
+    """The value is not a session sealed to this runner. Never carries any of it."""
+
+
+def _aesgcm():
+    """AES-256-GCM. Not in the stdlib, and not written by hand: the system python's own
+    `python3-cryptography`, which Ubuntu's image has (cloud-init needs it). Only this op needs it."""
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: PLC0415
+    except ImportError:
+        raise RuntimeError("this machine's python3 has no cryptography package") from None
+    return AESGCM
+
+
+def hkdf(ikm: bytes, salt: bytes, info: str) -> bytes:
+    """HKDF-SHA256, 32 bytes (one block)."""
+    prk = hmac.new(salt or bytes(32), ikm, hashlib.sha256).digest()
+    return hmac.new(prk, info.encode() + b"\x01", hashlib.sha256).digest()
+
+
+def rsa_kid(jwk: dict) -> str:
+    canon = json.dumps({"e": jwk["e"], "kty": "RSA", "n": jwk["n"]}, separators=(",", ":"), sort_keys=True)
+    return b64u(hashlib.sha256(canon.encode()).digest())
+
+
+def _ec_point(jwk: dict) -> bytes:
+    x, y = b64u_decode(str(jwk.get("x") or "")), b64u_decode(str(jwk.get("y") or ""))
+    if len(x) != 32 or len(y) != 32:
+        raise NotOpenedError("the sealed session names no P-256 key")
+    return b"\x04" + x + y
+
+
+def _entry(value: str, prefix: str, kids) -> tuple[dict, object]:
+    """(this machine's entry, kv) of a sealed value."""
+    try:
+        body = json.loads(b64u_decode(value[len(prefix):]))
+        rows = [e for e in body["r"] if isinstance(e, dict) and e.get("kind") == "device" and e.get("target") in kids]
+        kv = body["kv"]
+    except (ValueError, KeyError, TypeError):
+        raise NotOpenedError("the sealed session is not readable") from None
+    if not rows:
+        raise NotOpenedError("it is not sealed to this machine: it was sealed to the machines that ran the agent then")
+    return rows[0], kv
+
+
+def open_session(value: str, binding: str, runner: dict, kms) -> dict:
+    """The session an approver's browser sealed to `runner`'s own key (canopy's
+    `cred_resolve.open_sealed_for_device`, for this one name and binding shape only)."""
+    aesgcm = _aesgcm()
+    ec_jwk = kms.public_key(runner["kms_key"])
+    jkt = thumbprint(ec_jwk)
+    aad = lambda kv: f"canopy-vault/v1/value|{binding}|{SESSION_NAME}|{kv}".encode()  # noqa: E731
+    what = lambda kv, target: f"seal-value|{binding}|{SESSION_NAME}|{kv}|device:{target}"  # noqa: E731
+    try:
+        if value.startswith("zks1:"):
+            entry, kv = _entry(value, "zks1:", {jkt})
+            epk = entry.get("epk")
+            _ec_point(epk if isinstance(epk, dict) else {})
+            kek = hkdf(kms.derive(runner["kms_key"], epk), b"", f"canopy-vault/v1/{what(kv, jkt)}")
+            blob = b64u_decode(str(entry.get("ct") or ""))
+            nonce, ct = blob[:12], blob[12:]
+        elif value.startswith("zks3:"):
+            kids = {jkt}
+            rsa_key = str(runner.get("rsa_kms_key") or "")
+            own_rsa = ""
+            if rsa_key:
+                try:
+                    own_rsa = rsa_kid(kms.rsa_public_key(rsa_key))
+                    kids.add(own_rsa)
+                except RuntimeError:
+                    pass   # no RSA key made yet: only an entry for the P-256 key can be ours
+            entry, kv = _entry(value, "zks3:", kids)
+            alg, target = entry.get("alg"), entry["target"]
+            info = f"canopy-vault/v3/{what(kv, target)}|{alg}"
+            if alg == "ecdh-es" and target == jkt:
+                epk = b64u_decode(str(entry.get("epk") or ""))
+                if len(epk) != 65 or epk[0] != 4:
+                    raise NotOpenedError("the sealed session names no P-256 key")
+                peer = {"kty": "EC", "crv": "P-256", "x": b64u(epk[1:33]), "y": b64u(epk[33:])}
+                kek = hkdf(kms.derive(runner["kms_key"], peer), epk + _ec_point(ec_jwk), info)
+            elif alg == "rsa-oaep-4096" and own_rsa and target == own_rsa:
+                wk = b64u_decode(str(entry.get("wk") or ""))
+                if len(wk) != 512:
+                    raise NotOpenedError("the sealed session's wrapped key is not one RSA-4096 block")
+                secret = kms.decrypt(rsa_key, wk)
+                if len(secret) != 32:
+                    raise NotOpenedError("the sealed session's wrapped key is not 32 bytes")
+                kek = hkdf(secret, hashlib.sha256(wk).digest() + b64u_decode(own_rsa), info)
+            else:
+                raise NotOpenedError(f"it is sealed with {alg!r}, which this broker does not open")
+            nonce, ct = b64u_decode(str(entry.get("n") or "")), b64u_decode(str(entry.get("ct") or ""))
+        else:
+            raise NotOpenedError("it is not a sealed value")
+    except ValueError:
+        raise NotOpenedError("the sealed session is not readable") from None
+    try:
+        doc = json.loads(aesgcm(kek).decrypt(nonce, ct, aad(kv)))
+    except Exception:  # noqa: BLE001 — InvalidTag, a bad nonce, not JSON: nothing of it in the message
+        raise NotOpenedError("it did not open: altered, or sealed under another name or grant") from None
+    if not isinstance(doc, dict) or not all(isinstance(doc.get(k), str) and doc[k] for k in _SESSION_KEYS):
+        raise NotOpenedError("it opened to something that is not an AWS session")
+    return {"Version": 1, **{k: doc[k] for k in _SESSION_KEYS}}
+
+
+def session_caller(uid: int, agent: str, runners: dict[int, dict], user_of=user_name) -> dict | None:
+    """The tree runner here whose turn user for `agent` is `uid`, else None. The request only says
+    which agent to check: the uid's name, which only root gives out, must be that agent's."""
+    if uid <= 0 or uid in runners or not _SLUG.fullmatch(agent):
+        return None
+    name = user_of(uid)
+    if not name.startswith("ct-"):
+        return None
+    for runner in runners.values():
+        rid = str(runner.get("id") or "")
+        if rid and runner.get("kind") == "tree" and turn_user(rid, agent) == name:
+            return runner
+    return None
+
+
+def answer_open_session(req: dict, uid: int, runners: dict[int, dict], sts, kms, user_of=user_name) -> dict:
+    """`open_session`: an approved session, only to the turn user of the agent AWS says it is for."""
+    agent, role = str(req.get("agent") or ""), str(req.get("role") or "")
+    runner = session_caller(uid, agent, runners, user_of)
+    if runner is None:
+        return _refuse(f"uid {uid} is not the turn user of the agent it names on this machine")
+    if role not in SEALED_ROLES:
+        return _refuse(f"this broker opens no sessions of a role named {role[:40]!r}")
+    if not runner.get("kms_key"):
+        return _refuse("the runner here has no key of its own, so nothing can be sealed to it")
+    try:
+        _aesgcm()
+        if not req.get("value_zk"):
+            return {"ready": True}
+        binding, value = req.get("binding"), req["value_zk"]
+        if not isinstance(binding, str) or not _GRANT.fullmatch(binding) or not isinstance(value, str):
+            return _refuse("only a grant's session is opened here")
+        session = open_session(value, binding, runner, kms)
+        arn = sts.caller_arn(session)
+        want = (f"arn:aws:sts::{sts.account()}:assumed-role/{SEALED_ROLES[role]}/"
+                f"{sts_name(f'canopy-{agent}')}")
+    except NotOpenedError as exc:
+        return _refuse(f"the approved session could not be opened: {exc}")
+    except Exception as exc:  # noqa: BLE001 — every failure is an answer, never a crash
+        return {"error": f"could not open the approved session: {str(exc)[:200]}"}
+    if arn != want:
+        _log(f"uid {uid}: REFUSED a session of {arn} asked for as {agent}'s {role} ({binding})")
+        return _refuse(f"AWS says this is not {agent}'s session of {role}")
+    _log(f"uid {uid} ({runner.get('name') or runner.get('id')}): opened {role} ({binding}) for agent {agent}, "
+         f"until {session['Expiration']}")
+    return {**session, "RoleArn": sts.role_arn(SEALED_ROLES[role])}
+
+
 def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, kms,
            now: float | None = None, user_of=user_name) -> dict:
     """The reply to ONE request line from `uid`. Never raises."""
+    try:
+        first = json.loads(line.decode() or "{}")
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        first = None   # answered below, after who is asking
+    if isinstance(first, dict) and first.get("op") == "open_session":
+        return answer_open_session(first, uid, runners, sts, kms, user_of)
     runner = runners.get(uid)
     turn_agent = ""
     if runner is None:
@@ -471,7 +691,7 @@ class _Handler(socketserver.BaseRequestHandler):
         except OSError:
             uid = -1
         try:
-            line = read_request(self.request, deadline)
+            line = read_request(self.request, deadline, MAX_REQUEST)
         except ConnectionDeadline:
             return
         reply = ({"error": "request too long"} if line is None
@@ -495,11 +715,12 @@ def serve(path: str = SOCKET_PATH) -> None:
     creds = Credentials()
     server = Broker(path, Sts(creds), Kms(creds))
     os.chmod(path, 0o666)   # any local process may CONNECT; only a runner uid is answered
-    _log(f"listening on {path}; vends {', '.join(sorted(ROLES))}")
+    _log(f"listening on {path}; vends {', '.join(sorted(ROLES))}; opens approved {', '.join(sorted(SEALED_ROLES))}")
     server.serve_forever()
 
 
-UNIT = """[Unit]
+UNIT = """# code {code}
+[Unit]
 Description=Canopy AWS broker: one hour of a read-only AWS role, for an agent's own runner or turn user
 After=canopy-runners.service network-online.target
 Wants=network-online.target
@@ -518,9 +739,12 @@ WantedBy=multi-user.target
 
 def install(*, run=subprocess.run, unit_path: pathlib.Path | None = None) -> bool:
     """ROOT: write canopy-aws-broker.service for this file and start it. Idempotent;
-    restarts the broker only when its unit changed. Returns whether it changed."""
+    restarts the broker only when its unit changed, and the unit names the code's hash, so
+    a running broker is replaced by a newer one. Returns whether it changed."""
     unit_path = unit_path or UNIT_PATH
-    text = UNIT.format(path=os.path.abspath(__file__))
+    here = pathlib.Path(__file__).resolve().parent
+    code = hashlib.sha256(b"".join((here / n).read_bytes() for n in ("aws_broker.py", "kms_broker.py"))).hexdigest()
+    text = UNIT.format(path=os.path.abspath(__file__), code=code[:16])
     try:
         changed = unit_path.read_text() != text
     except OSError:
