@@ -417,20 +417,15 @@ describe('SessionFeed names a session the way /ide does', () => {
 describe('a team email', () => {
   const bundle = { key: 'k1', address: 'virtual-board@dimagi.ai', team: 'Virtual board' }
 
-  it('is one card with each agent\'s reply, which opens to a card per agent', async () => {
+  it('has no card once answered, and an agent of it that needs you has its own', async () => {
     listSessions.mockResolvedValue([
-      s('ben', { bundle, agent_slug: 'ben', title: 'Fwd: Q3' }),
-      s('eric', { bundle, agent_slug: 'eric', title: 'Fwd: Q3' }),
-      s('other'),
+      s('ben', { bundle, agent_slug: 'ben', title: 'Fwd: Q3', feed_status: '',
+        attention: { move: 'done', why: 'answered by email' } as ChatSession['attention'] }),
+      s('eric', { bundle, agent_slug: 'eric', title: 'Fwd: Q3', waiting_on_you: true }),
     ])
     renderFeed()
-    const card = await screen.findByTestId('feed-bundle:k1')
-    expect(card.textContent).toContain('Virtual board · Fwd: Q3')
-    expect(screen.getByTestId('feed-bundled-ben').textContent).toContain('Reply from ben')
+    expect(await screen.findByTestId('feed-card-eric')).toBeTruthy()
     expect(screen.queryByTestId('feed-card-ben')).toBeNull()
-    expect(screen.getByTestId('feed-card-other')).toBeTruthy()
-    fireEvent.click(screen.getByTestId('session-bundle:k1'))
-    expect(card.contains(screen.getByTestId('feed-card-ben'))).toBe(true)
-    expect(card.contains(screen.getByTestId('feed-card-eric'))).toBe(true)
+    expect(screen.queryByTestId('feed-bundle:k1')).toBeNull()
   })
 })

@@ -95,6 +95,11 @@ def fault(**facts):
     ({"agent_spoke_last": True}, ("yours", "", "", False)),
     # ...on a paused box with nothing held up there: still just yours
     ({"agent_spoke_last": True, "runner_status": Runner.PAUSED}, ("yours", "", "", False)),
+    # ...unless what it did was answer its team's mail: said by email, nothing to do here
+    ({"agent_spoke_last": True, "answered_team_mail": True}, ("done", feed.ANSWERED_BY_EMAIL, "", False)),
+    ({"agent_spoke_last": True, "answered_team_mail": True, "handback": "asks", "handback_at": AGO(minutes=1)},
+     ("yours", "", "asks", False)),
+    ({"waiting_on_you": True, "answered_team_mail": True}, ("yours", "waiting on your answer", "asks", True)),
     # 11. nothing said yet
     ({}, ("done", "nothing said yet", "", False)),
 ])
@@ -367,6 +372,8 @@ def test_the_ide_reads_the_same_nothing_said_why_the_verdict_gives():
     ts = (Path(__file__).resolve().parents[1] / "frontend/src/pages/ide/ideTree.ts").read_text()
     assert feed.move_of(Facts())["why"] == feed.NOTHING_SAID
     assert f"export const NOTHING_SAID = '{feed.NOTHING_SAID}'" in ts
+    # ...and the answered team email it keeps there too.
+    assert f"export const ANSWERED_BY_EMAIL = '{feed.ANSWERED_BY_EMAIL}'" in ts
 
 
 # --- a parent waiting on its managed children (`feed.move_of` step 11) ---------------
