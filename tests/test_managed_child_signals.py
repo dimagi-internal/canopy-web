@@ -199,6 +199,17 @@ def test_a_blocked_report_says_so_and_leaves_the_work_open(w):
     assert lineage_api.report_kind("", final=False) == "progress" and lineage_api.report_kind("") == "final"
 
 
+@pytest.mark.parametrize("kind", ["progress", "final", "blocked"])
+def test_a_report_tells_the_relaying_agent_to_settle_its_own_asks(w, kind):
+    """Told only to keep every open question, an agent put its own work to the person as decisions."""
+    prompt = lineage_api.report_back(_managed_child(w), asker=w["jj"], summary="Two asks", kind=kind).prompt
+    told = prompt.split("<report ")[0]
+    assert "within your own work and authority you answer or do yourself" in told
+    assert "only what is theirs to decide" in told
+    assert "open question" not in told
+    assert "do not redo it or take it over here" in told  # the reported work itself stays with the child
+
+
 def test_the_route_takes_a_kind(w):
     child = _managed_child(w)
     r = _as(w["jj"]).post("/api/canopy-sessions/lineage/report-back",

@@ -421,6 +421,12 @@ _STATE = {
               "decided, by whom, and what it changes. The work carries on."),
 }
 
+#: What the parent's agent does with what a report asks for, whatever its kind. An agent told only to keep every
+#: open question forwards them all as decisions, its own work among them.
+_ASKS = ("Before you pass on anything the report asks for, check whether it needs the person. What is within your "
+         "own work and authority you answer or do yourself, tell that session, and say here that you did. Put to "
+         "the person only what is theirs to decide, in plain words: what it changes for them, and what you recommend.")
+
 
 def report_kind(kind: str = "", *, final: bool = True) -> str:
     """The kind a report is: `kind` when given, else `final` or `progress` from `final`."""
@@ -446,8 +452,9 @@ def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, age
     head = "REPORT BACK" if kind in (FINAL, PROGRESS) else f"REPORT BACK ({kind.upper()})"
     return (
         f"{head}. {who_said} {state} Reply in this conversation with the report "
-        "below, as its outcome: you may tighten the wording, but keep every result, decision, link "
-        "and open question, and do not pick the work up here unless someone asks you to.\n\n"
+        "below, as its outcome: you may tighten the wording, but keep every result, decision and link. "
+        "The work stays with that session: do not redo it or take it over here unless someone asks you to. "
+        f"{_ASKS}\n\n"
         f"<report from_session=\"{child.pk}\">\n{summary.strip()}\n</report>"
     )
 
