@@ -1,8 +1,9 @@
 import type { MachineOut, MachinePointOut, MachineRange, MachineTurnOut } from '@/api/machines'
 import type { ChartPoint, ChartSeries } from '@/components/timeChart/TimeChart'
 
-/** The same floors the box itself uses before it stops taking turns (`cloud_runner.claim_gate`). */
-export const MEMORY_FLOOR_MB = 1024
+/** What the box itself wants free before it takes a turn (`cloud_runner.claim_gate`): for memory,
+ *  the turn's own 1 GB and 1 GB beside it. */
+export const MEMORY_FLOOR_MB = 2048
 export const DISK_FLOOR_MB = 2048
 
 export const RANGES = [

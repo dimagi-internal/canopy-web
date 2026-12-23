@@ -2368,19 +2368,20 @@ def test_the_background_switch_reaches_a_confined_turn(cloud_runner, monkeypatch
 _MEMINFO = "MemTotal:        3923968 kB\nMemFree:          666624 kB\nMemAvailable:    {avail} kB\n"
 
 
-def test_the_default_cap_follows_the_boxs_memory(cloud_runner):
-    assert cloud_runner._default_max_concurrent(_MEMINFO.format(avail=2_000_000)) == 2
+def test_the_default_ceiling_follows_the_boxs_memory(cloud_runner):
+    """Only a guard against a runaway: more than its memory holds (`claim_gate`)."""
+    assert cloud_runner._default_max_concurrent(_MEMINFO.format(avail=2_000_000)) == 7
     eight_gb = "MemTotal:        8000000 kB\nMemAvailable:    6000000 kB\n"
-    assert cloud_runner._default_max_concurrent(eight_gb) == 5
+    assert cloud_runner._default_max_concurrent(eight_gb) == 15
     tiny = "MemTotal:        1000000 kB\nMemAvailable:     500000 kB\n"
     assert cloud_runner._default_max_concurrent(tiny) == 1
-    assert cloud_runner._default_max_concurrent("") == 4  # unreadable: the old default
+    assert cloud_runner._default_max_concurrent("") == 4  # unreadable: nothing else holds it back
 
 
 def test_no_claim_while_memory_is_short(cloud_runner, monkeypatch):
     monkeypatch.setattr(cloud_runner, "_read_meminfo", lambda: _MEMINFO.format(avail=600_000))
     assert cloud_runner._memory_headroom_ok() is False
-    monkeypatch.setattr(cloud_runner, "_read_meminfo", lambda: _MEMINFO.format(avail=2_000_000))
+    monkeypatch.setattr(cloud_runner, "_read_meminfo", lambda: _MEMINFO.format(avail=2_200_000))
     assert cloud_runner._memory_headroom_ok() is True
     monkeypatch.setattr(cloud_runner, "_read_meminfo", lambda: "")
     assert cloud_runner._memory_headroom_ok() is True  # unknown never blocks

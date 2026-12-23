@@ -69,6 +69,7 @@ def test_the_relay_unit_hides_the_brokers_and_has_no_privileges(tb):
     assert argv[0] == "systemd-run" and "--uid=ct-dimagi-ada" in argv and "--gid=ct-dimagi-ada" in argv
     props = [a.split("=", 1)[1] for a in argv if a.startswith("--property=")]
     assert "NoNewPrivileges=yes" in props and "ProtectHome=tmpfs" in props
+    assert "OOMPolicy=continue" in props, "the kernel ending one process would stop the whole turn"
     hidden = next(p for p in props if p.startswith("InaccessiblePaths="))
     for path in ("/run/canopy-kms", "/run/canopy-jobs", "/run/canopy-turns", "/etc/canopy-runner"):
         assert path in hidden

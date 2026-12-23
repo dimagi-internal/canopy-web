@@ -135,6 +135,13 @@ def _legacy_secret_files_by_default(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_memory_pressure_of_the_test_box(monkeypatch):
+    """The claim gate reads this machine's own memory pressure, which a busy one has. Out of
+    reach by default here; tests/test_claim_gate.py sets it and fakes the reading."""
+    monkeypatch.setenv("CLAIM_MAX_MEMORY_WAIT_PCT", "1000")
+
+
+@pytest.fixture(autouse=True)
 def _no_credential_probe(monkeypatch):
     """Staging a credential probes it with a real `claude -p` (one short turn).
     Off by default here, so no test spends usage or waits on a CLI;
