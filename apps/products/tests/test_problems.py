@@ -22,6 +22,7 @@ from apps.attention.models import Alert
 from apps.harness import auto_debug
 from apps.harness.models import FailureInvestigation, Turn
 from apps.products import own_errors, problem_work, problems
+from apps.products import canopy_usage
 from apps.products.models import ErrorFeed, Product, ProductArea, ProductKey, ProductProblem
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
@@ -531,6 +532,22 @@ def test_canopy_reports_its_own_errors_the_same_way(world, settings, monkeypatch
         sdk.uninstall()
     row = ProductProblem.objects.get(product=canopy)
     assert (row.count, row.file, row.last_release) == (3, "apps/products/tests/test_problems.py", "abc123")
+
+
+def test_canopys_own_page_says_it_is_built_in_and_when_it_last_counted(world):
+    now = timezone.now()
+    Product.objects.filter(slug="canopy").delete()
+    canopy = Product.objects.create(slug="canopy", name="Canopy", workspace=world["acme"])
+    c = as_user(world["owner"])
+    got = c.get("/api/products/canopy/connection").json()
+    assert (got["built_in"], got["last_report_at"], got["last_report_via"]) == (True, None, "")
+    ProductArea.objects.create(product=canopy, key="board", name="Board", status="confirmed", matchers={"events": ["task.*"]})
+    canopy_usage.refresh(now=now, weeks=1)
+    got = c.get("/api/products/canopy/connection").json()
+    assert got["last_report_at"] and got["last_report_via"] == "built_in"
+    assert c.get("/api/products/canopy/problems").json()["built_in"] is True
+    assert c.get("/api/products/shop/problems").json()["built_in"] is False
+    assert c.get("/api/products/shop/connection").json()["built_in"] is False
 
 
 def test_a_gap_in_reporting_marks_its_days_as_not_whole(world):

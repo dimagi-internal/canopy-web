@@ -51,7 +51,7 @@ vi.mock('@/api/products', async (orig) => ({
   ...(await orig<typeof import('@/api/products')>()),
   getPulseProducts: () => getPulseProducts(),
   createProduct: (b: object) => createProduct(b),
-  getProductConnection: async () => ({ product: 'connect-labs', site: '', sites: ['labs-site'], keys: 1,
+  getProductConnection: async () => ({ product: 'connect-labs', built_in: false, site: '', sites: ['labs-site'], keys: 1,
     last_report_at: null, last_report_via: '' }),
   linkProductSite: (p: string, s: string) => linkProductSite(p, s),
   listProductKeys: async () => [KEY],

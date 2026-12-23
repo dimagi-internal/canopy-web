@@ -40,6 +40,13 @@ function Connection({ product, workspace }: { product: string; workspace: string
   const failed = error && <p className="text-[12px] text-destructive">{error.message}</p>
   if (!data) return failed || <p className="text-[12px] text-muted-foreground">Loading…</p>
   const [c, keys] = data
+  if (c.built_in) {
+    return (
+      <p className="mt-2 rounded-md border border-border p-3 text-[12px] text-muted-foreground" data-testid={`product-connection-${product}`}>
+        Built in: Canopy counts its own use every hour, so there is nothing to connect. Last counted: {when(c.last_report_at)}.
+      </p>
+    )
+  }
   const live = keys.filter((k) => !k.revoked_at)
   return (
     <div className="mt-2 space-y-3 rounded-md border border-border p-3 text-[12px]" data-testid={`product-connection-${product}`}>

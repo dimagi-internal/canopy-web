@@ -67,7 +67,8 @@ Not seen: a worker process that is up but whose jobs hang, one of several worker
 ## canopy's own
 
 On in production (`CANOPY_REPORT_ERRORS`), release `CANOPY_RELEASE` (the commit, set when the image is built). The report
-is handed to `problems.ingest` in the process rather than over HTTP, and checked the same. An MCP call canopy refuses
+is handed to `problems.ingest` in the process rather than over HTTP, and checked the same. So its page is
+marked `built_in` and offers nothing to connect. The runner on each machine and the CLI do not report their errors. An MCP call canopy refuses
 (a 4xx, a scope, a rate limit) raises `apps/mcp/refusals.py::Refusal`, logged as a warning, so it is not counted; a plain
 `ToolError` is.
 

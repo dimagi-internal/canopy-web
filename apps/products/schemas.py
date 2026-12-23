@@ -78,7 +78,9 @@ class ProductConnectionOut(StrictModel):
     keys: int
     last_report_at: dt.datetime | None
     # How the last report proved itself; "" when it never reported.
-    last_report_via: Literal["", "site", "key"]
+    # `built_in`: canopy itself, which counts its own use and errors and has nothing to connect.
+    last_report_via: Literal["", "site", "key", "built_in"]
+    built_in: bool
 
 
 class ProductAreaIn(StrictModel):
@@ -428,6 +430,8 @@ class ProductProblemsOut(StrictModel):
     may_manage: bool
     # Whether canopy hears from the product: `stopped` is not healthy, whatever the list holds.
     state: Literal["never", "reporting", "stopped"]
+    # canopy itself, which reports from inside: there is nothing to connect.
+    built_in: bool
     # The parts that say which they are. One can be `stopped` while the product is `reporting`: that is not healthy.
     parts: list[ProductPartOut]
     last_report_at: dt.datetime | None

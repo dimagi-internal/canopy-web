@@ -24760,7 +24760,8 @@ export interface paths {
         };
         /**
          * How a product reports to canopy: its host site, its keys, its last report
-         * @description Owners and admins of the product's workspace only.
+         * @description Owners and admins of the product's workspace only. `built_in` is canopy itself: it counts its own use every hour
+         *     and `last_report_at` is the latest count.
          */
         readonly get: operations["get_product_connection"];
         readonly put?: never;
@@ -69418,7 +69419,9 @@ export interface components {
              * Last Report Via
              * @enum {string}
              */
-            readonly last_report_via: "" | "site" | "key";
+            readonly last_report_via: "" | "site" | "key" | "built_in";
+            /** Built In */
+            readonly built_in: boolean;
         };
         /** AreaChangeOut */
         readonly AreaChangeOut: {
@@ -69811,6 +69814,8 @@ export interface components {
              * @enum {string}
              */
             readonly state: "never" | "reporting" | "stopped";
+            /** Built In */
+            readonly built_in: boolean;
             /** Parts */
             readonly parts: readonly components["schemas"]["ProductPartOut"][];
             /** Last Report At */
