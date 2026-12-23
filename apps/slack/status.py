@@ -147,7 +147,8 @@ def render(turn: Turn, *, reach=None, cloud=None) -> tuple[str, list | None]:
 
     from .services import session_url
 
-    st = ts.derive(turn, reach=reach, cloud=cloud, progress_at=ts.progress_at(turn))
+    st = ts.derive(turn, reach=reach, cloud=cloud, progress_at=ts.progress_at(turn),
+                   full=ts.fullness(turn, reach))
     session = turn.chat_session
     agent = f"`{st.agent_slug}`" if st.agent_slug else "the agent"
     runner = f"*{st.claimed_by}*" if st.claimed_by else "a runner"
@@ -163,6 +164,11 @@ def render(turn: Turn, *, reach=None, cloud=None) -> tuple[str, list | None]:
     elif st.state == ts.PICKING_UP and st.setting_up:
         line = (f":hourglass_flowing_sand: {_runner_names(st.runners)} is restarting — "
                 f"{agent} picks this up as soon as it is back.")
+    elif st.state == ts.PICKING_UP and st.full:
+        why = (f"is full ({st.full_cap} of {st.full_cap} turns running)" if st.full_cap
+               else f"is short of {'disk space' if st.full == 'disk' else st.full}")
+        line = (f":hourglass: Queued — {_runner_names(st.runners)} {why}. "
+                f"{agent} starts this when there is room.")
     elif st.state == ts.PICKING_UP and st.pinned:
         line = f":hourglass_flowing_sand: Sent to *{st.runners[0]}* — {agent} will pick this up there."
     elif st.state == ts.PICKING_UP:

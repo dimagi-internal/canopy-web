@@ -86,6 +86,17 @@ describe("pendingLabel", () => {
     );
   });
 
+  it("says the runner is full, and of what, rather than that it is picking this up", () => {
+    const s = status({ state: "picking_up", pinned: true, full: "turns", full_cap: 10 });
+    expect(pendingLabel({ status: s })).toBe(
+      "jj-mbp is full (10 of 10 turns running); this starts when there's room…",
+    );
+    expect(pendingLabel({ status: { ...s, full: "memory", full_cap: null } })).toBe(
+      "jj-mbp is short of memory; this starts when there's room…",
+    );
+    expect(agentHasFloor({ status: s })).toBe(true);
+  });
+
   it("says a follow-up is queued behind the turn ahead, not being picked up (#1147)", () => {
     const s = status({ state: "queued_behind", behind: "session", claimed_by: null });
     expect(agentHasFloor({ status: s })).toBe(true);

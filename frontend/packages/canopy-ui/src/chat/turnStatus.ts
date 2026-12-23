@@ -112,6 +112,12 @@ export function pendingLabel({
   if (status?.state === "picking_up") {
     const [first] = status.runners;
     if (status.setting_up && first) return `${first} is restarting; this starts when it's back…`;
+    if (status.full && first) {
+      const why = status.full_cap
+        ? `is full (${status.full_cap} of ${status.full_cap} turns running)`
+        : `is short of ${status.full === "disk" ? "disk space" : status.full}`;
+      return `${first} ${why}; this starts when there's room…`;
+    }
     if (status.pinned && first) return `Sent to ${first}…`;
     return first ? `Picking this up on ${first}…` : "Queued…";
   }
