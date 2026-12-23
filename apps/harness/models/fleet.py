@@ -213,7 +213,7 @@ class RunnerFleet(models.Model):
     drain_minutes = models.PositiveIntegerField(default=30, db_default=30)
     #: What each of the fleet's own runners has switched on (`box_features.py`) unless its own
     #: `Runner.box_features` is set, so a machine that joins tomorrow comes up like the others.
-    #: Not a tree's runners: their settings are their own administrators'.
+    #: Not another tree's runners: those read their tree's (`RunnerFleetTree.box_features`).
     box_features = models.JSONField(default=dict, blank=True, db_default={})
     #: {instance id: iso time} — when the scaler first saw each machine in service, which
     #: its age counts from: a spare waits in the warm pool for days without ageing.
@@ -345,6 +345,9 @@ class RunnerFleetTree(models.Model):
     rsa_approved_at = models.DateTimeField(null=True, blank=True)
     rsa_approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
                                         null=True, blank=True, related_name="+")
+    #: As `RunnerFleet.box_features`, for this tree's runners on every member: set by the tree's
+    #: owner or an admin of its root, never taken from the fleet.
+    box_features = models.JSONField(default=dict, blank=True, db_default={})
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING)
     #: The person of THIS tree who approved it: the owner of its runners, as a
     #: fleet's creator is of its own tree's.

@@ -43,6 +43,8 @@ More workspace trees (`RunnerFleetTree`, a multi-tree fleet; `fleets.request_tre
   tree's, or any admin of its root: its runners are retired at once.
 * `PUT /api/harness/runner-fleets/trees/{tree_id}/name` — the fleet's owner: what the
   tree's people call the fleet (`fleets.rename_tree`). Display only.
+* `PUT /api/harness/runner-fleets/trees/{tree_id}/box-features` — the tree's owner or an
+  admin of its root: the shared toolchain and turn users for its runners.
 """
 from __future__ import annotations
 
@@ -104,6 +106,20 @@ def _own_fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
     if fleet is None:  # someone else's is "not found", as an invitation is
         raise HttpError(404, "fleet not found")
     return fleet
+
+
+def _save_box_features(row: RunnerFleet | RunnerFleetTree, payload: RunnerBoxFeaturesIn) -> dict:
+    """Keep what `payload` switches on for a fleet's or a tree's runners; what it was before."""
+    try:
+        after = box_features.normalize(shared_env=payload.shared_env, turn_users=payload.turn_users,
+                                       turn_users_agents=payload.turn_users_agents)
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
+    before = dict(row.box_features or {})
+    if before != after:
+        row.box_features = after
+        row.save(update_fields=["box_features", "updated_at"])
+    return before
 
 
 @router.post("/", response={201: RunnerInvitationOut},
@@ -272,6 +288,25 @@ def rename_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID, payload: 
     return fleet_tree_out(_tree_or_404(request, tree_id))
 
 
+@router.put("/trees/{tree_id}/box-features", response=RunnerFleetTreeOut,
+            summary="Switch on the shared toolchain or turn users for one more tree's runners on a fleet")
+# the tree's owner or an admin (runners.route) of the tree's root (else 404/403), never the
+# fleet's owner as such: the runners are the tree's
+@gate("self", "runners.route", setting=True)
+def set_runner_fleet_tree_box_features(request: HttpRequest, tree_id: uuid.UUID, payload: RunnerBoxFeaturesIn):
+    """What `PUT /runner-fleets/{id}/box-features` is for the fleet's own runners, for this tree's
+    runner on every machine of the fleet, the ones that join later included. A runner with a setting
+    of its own keeps that one; `turn_users_agents` [] is every agent. The tree's owner, or an admin
+    of the tree's root workspace."""
+    tree = _tree_or_404(request, tree_id)
+    if request.user.pk != tree.owner_id and not fleets.is_tree_admin(request.user, tree):
+        raise HttpError(403, "only the tree's owner or an admin of the tree's root sets this for its runners")
+    before = _save_box_features(tree, payload)
+    events_audit.note_change(scope=f"runner-fleet-tree:{tree.pk}", before={"box_features": before},
+                             after={"box_features": tree.box_features}, workspace=tree.workspace)
+    return fleet_tree_out(_tree_or_404(request, tree_id))
+
+
 @router.post("/trees/{tree_id}/rsa-key/approve", response=RunnerFleetTreeOut,
              summary="Approve the RSA key a fleet's workspace tree added (browser session + passkey step-up)")
 # an admin (runners.route) of the TREE's root, as for approving the tree, from a browser
@@ -411,17 +446,9 @@ def set_runner_fleet_box_features(request: HttpRequest, fleet_id: uuid.UUID, pay
     own keeps that one. Each box applies it within a minute and checks itself; `turn_users_agents`
     [] is every agent."""
     fleet = _own_fleet_or_404(request, fleet_id)
-    try:
-        after = box_features.normalize(shared_env=payload.shared_env, turn_users=payload.turn_users,
-                                       turn_users_agents=payload.turn_users_agents)
-    except ValueError as exc:
-        raise HttpError(422, str(exc)) from exc
-    before = dict(fleet.box_features or {})
-    if before != after:
-        fleet.box_features = after
-        fleet.save(update_fields=["box_features", "updated_at"])
+    before = _save_box_features(fleet, payload)
     events_audit.note_change(scope=f"runner-fleet:{fleet.name}", before={"box_features": before},
-                             after={"box_features": after}, workspace=fleet.workspace)
+                             after={"box_features": fleet.box_features}, workspace=fleet.workspace)
     return fleet_out(fleet)
 
 

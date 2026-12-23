@@ -31,6 +31,7 @@ function tree(over: Partial<RunnerFleetTreeOut> = {}): RunnerFleetTreeOut {
     has_rsa_key: false,
     rsa_fingerprint: '',
     rsa_waiting: false,
+    box_features: {},
     owner_email: '',
     approved_at: null,
     held_since: null,

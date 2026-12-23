@@ -10,7 +10,8 @@ Root on the box reads them with the egress answer (`POST /api/harness/runners/bo
 applies them to that runner alone, the box checks itself, and the runner reports what it found
 as its `shared_env` / `turn_users` checks. A fleet has the same setting for all its own runners
 (`RunnerFleet.box_features`, `PUT …/runner-fleets/{id}/box-features`), so a machine that joins comes
-up with it; a runner's own setting, once made, is what counts for that runner. They only ever switch a piece on: what the box's own
+up with it; each other tree the fleet serves has its own (`RunnerFleetTree.box_features`,
+`PUT …/runner-fleets/trees/{id}/box-features`). A runner's own setting, once made, is what counts for that runner. They only ever switch a piece on: what the box's own
 box.env says stands. A sensitive-data box is told none of them.
 """
 from __future__ import annotations
@@ -44,8 +45,9 @@ def effective(runner) -> dict:
     if is_sensitive_data_box(runner):
         return {}
     stored = runner.box_features if isinstance(runner.box_features, dict) else {}
-    if not stored and runner.fleet_id and not runner.fleet_tree_id:
-        stored = runner.fleet.box_features if isinstance(runner.fleet.box_features, dict) else {}
+    if not stored and runner.fleet_id:
+        shared = runner.fleet_tree if runner.fleet_tree_id else runner.fleet
+        stored = shared.box_features if isinstance(shared.box_features, dict) else {}
     if not stored.get("shared_env") and not stored.get("turn_users"):
         return {}
     return {"shared_env": bool(stored.get("shared_env")), "turn_users": bool(stored.get("turn_users")),

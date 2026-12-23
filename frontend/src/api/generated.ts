@@ -14779,6 +14779,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/trees/{tree_id}/box-features": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Switch on the shared toolchain or turn users for one more tree's runners on a fleet
+         * @description What `PUT /runner-fleets/{id}/box-features` is for the fleet's own runners, for this tree's
+         *     runner on every machine of the fleet, the ones that join later included. A runner with a setting
+         *     of its own keeps that one; `turn_users_agents` [] is every agent. The tree's owner, or an admin
+         *     of the tree's root workspace.
+         */
+        readonly put: operations["set_runner_fleet_tree_box_features"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/trees/{tree_id}/rsa-key/approve": {
         readonly parameters: {
             readonly query?: never;
@@ -52968,6 +52991,13 @@ export interface components {
              */
             readonly rsa_waiting: boolean;
             /**
+             * Box Features
+             * @default {}
+             */
+            readonly box_features: {
+                readonly [key: string]: unknown;
+            };
+            /**
              * Owner Email
              * @default
              */
@@ -53225,6 +53255,24 @@ export interface components {
             /** Name */
             readonly name: string;
         };
+        /** RunnerBoxFeaturesIn */
+        readonly RunnerBoxFeaturesIn: {
+            /**
+             * Shared Env
+             * @default false
+             */
+            readonly shared_env: boolean;
+            /**
+             * Turn Users
+             * @default false
+             */
+            readonly turn_users: boolean;
+            /**
+             * Turn Users Agents
+             * @default []
+             */
+            readonly turn_users_agents: readonly string[];
+        };
         /**
          * RunnerFleetTreeIn
          * @description `fleet.sh up --runners`: offer the fleet's machines to one more workspace tree.
@@ -53278,24 +53326,6 @@ export interface components {
              * @default 30
              */
             readonly drain_minutes: number;
-        };
-        /** RunnerBoxFeaturesIn */
-        readonly RunnerBoxFeaturesIn: {
-            /**
-             * Shared Env
-             * @default false
-             */
-            readonly shared_env: boolean;
-            /**
-             * Turn Users
-             * @default false
-             */
-            readonly turn_users: boolean;
-            /**
-             * Turn Users Agents
-             * @default []
-             */
-            readonly turn_users_agents: readonly string[];
         };
         /**
          * RunnerFleetMachineOut
@@ -92328,6 +92358,32 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["RunnerFleetTreeNameIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetTreeOut"];
+                };
+            };
+        };
+    };
+    readonly set_runner_fleet_tree_box_features: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly tree_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RunnerBoxFeaturesIn"];
             };
         };
         readonly responses: {
