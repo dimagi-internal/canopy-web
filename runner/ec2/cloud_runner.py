@@ -4097,7 +4097,7 @@ def _install_unit_file(name: str, *, run, systemd: pathlib.Path | None = None) -
 def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.run, chown=os.chown,
                  etc: pathlib.Path | None = None, systemd: pathlib.Path | None = None,
                  fetch=None, idle=None, hand_off=None, kill=os.kill, broker_stale=None,
-                shared_stale=None) -> dict:
+                 shared_stale=None, aws_stale=None) -> dict:
     """ROOT: bring the box to its egress plan (`--setup-runners` at boot, `--egress-sync`
     every minute). Allowlists apply at once; a runner's lock turning on or off rewrites
     its env and restarts it, only while it carries no turn (at boot nothing is
@@ -4180,6 +4180,10 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
         # broker restart does not touch, and a spawn it refuses meanwhile runs as the runner.
         _log("egress-sync: the turn broker is older than this box's code; reinstalling it")
         install_turn_broker(wide, run=run)
+    if not boot and (aws_stale or (lambda: aws_broker_stale(run=run)))():
+        # The same for the AWS broker, on every box. A restart costs only the request it interrupts.
+        _log("egress-sync: the AWS broker is older than this box's code; reinstalling it")
+        install_aws_broker(run=run)
     if (not boot and installed == (state.get("installed") or {}) and shared_env_on(wide)
             and (shared_stale or (lambda: shared_env_stale(run=run)))()):
         # The same for the shared toolchain. It builds a new generation beside the current one,
@@ -5180,6 +5184,26 @@ def install_aws_broker(*, run=subprocess.run) -> bool:
                 return res.returncode == 0
     except Exception as exc:  # noqa: BLE001 — never block a box's setup on the broker
         _log(f"aws broker: not installed ({exc})")
+    return False
+
+
+def aws_broker_stale(*, run=subprocess.run) -> bool:
+    """Is the AWS broker RUNNING here other than the one at this box's code (`_broker_refs`)? Its
+    unit names the code it was started from (`aws_broker.install`), so a copy written but never
+    restarted counts as old too. For the reason in `turn_broker_stale`: root's setup waits for a
+    box with every runner idle. False when it is not installed or nothing can be read."""
+    try:
+        unit = (SYSTEMD_DIR / "canopy-aws-broker.service").read_text()
+    except OSError:
+        return False
+    try:
+        for ref in _broker_refs(run):
+            files = [_git_root("show", f"{ref}:runner/ec2/{n}", run=run) for n in ("aws_broker.py", "kms_broker.py")]
+            if all(r.returncode == 0 and r.stdout.strip() for r in files):
+                code = hashlib.sha256("".join(r.stdout for r in files).encode()).hexdigest()[:16]
+                return unit.splitlines()[:1] != [f"# code {code}"]
+    except Exception:  # noqa: BLE001 — unknown: leave it as it is
+        pass
     return False
 
 #: sysstat's switches. Ubuntu ships the package with collection OFF and 7 days kept, so
