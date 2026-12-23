@@ -126,3 +126,13 @@ def test_mail_to_one_agent_is_unchanged(client, w):
     s = _mail(ws, a["ben"], "<one@x>", via="")
     _said(s)
     assert _verdict(client, owner, s) == ("", feed.WAITING, True)
+
+
+def test_a_reply_all_that_names_the_agent_too_is_still_team_mail(client, w):
+    """The copy to the agent's own address lands first and carries no `via`."""
+    owner, ws, a = w
+    s = _mail(ws, a["ben"], "<one@x>")
+    _said(s)
+    _mail(ws, a["ben"], "<reply-all@x>", via="", session=s)
+    _said(s, "I stayed silent.")
+    assert _verdict(client, owner, s) == (feed.ANSWERED_BY_EMAIL, "", False)

@@ -206,7 +206,7 @@ class Facts:
     #: Its open managed children with a turn queued or in flight
     #: (`session_state.prime_children_working`, once per page).
     children_working: int = 0
-    #: The newest turn answered mail to its team's address in auto mode (`transcript_read.with_prompt_blocked`).
+    #: A team email's session (`transcript_read.with_team_mail`) whose newest turn answered mail in auto mode.
     answered_team_mail: bool = False
 
 
@@ -442,7 +442,8 @@ def facts_of(session, binding, *, waiting_on_you: bool, agent_spoke_last: bool, 
         runner_name=runner.name if runner is not None else "",
         investigation=getattr(session, "_investigation", None),
         children_working=int(getattr(session, "_children_working", 0) or 0),
-        answered_team_mail=bool(getattr(session, "_newest_turn_team_mail", False)),
+        answered_team_mail=bool(getattr(session, "_team_mail_via", None)
+                                and getattr(session, "_newest_turn_auto_mail", False)),
     )
 
 

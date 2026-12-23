@@ -506,10 +506,10 @@ def with_prompt_blocked(sessions):
         # status event naming who (`by`) on a queued one (`harness.services.stopped_by`).
         _newest_turn_stopped=Exists(TurnEvent.objects.filter(turn_id=OuterRef("_newest_turn")).filter(
             Q(kind="cancel_requested") | Q(kind="status", payload__has_key="by"))),
-        # It answered mail to its team's address, on its own (`feed.ANSWERED_BY_EMAIL`).
-        _newest_turn_team_mail=Exists(Turn.objects.filter(
-            pk=OuterRef("_newest_turn"), origin=Turn.ORIGIN_EMAIL, origin_ref__has_key="via",
-            turn_mode="auto", status=Turn.DONE)),
+        # It answered mail, on its own. In a team email's session that is `feed.ANSWERED_BY_EMAIL`:
+        # not asked of `via`, since a reply-all names each agent too, and that copy has none.
+        _newest_turn_auto_mail=Exists(Turn.objects.filter(
+            pk=OuterRef("_newest_turn"), origin=Turn.ORIGIN_EMAIL, turn_mode="auto", status=Turn.DONE)),
     )
 
 
@@ -527,7 +527,7 @@ def prime_page(rows, *, reply: bool, viewer=None) -> list:
     if reply:
         qs = with_prompt_blocked(with_last_reply(qs))
         names += ["_last_speaker", "_last_reply", "_newest_turn", "_newest_turn_status", "_newest_turn_at",
-                  "_prompt_collision", "_newest_turn_stopped", "_newest_turn_team_mail"]
+                  "_prompt_collision", "_newest_turn_stopped", "_newest_turn_auto_mail"]
         if getattr(viewer, "pk", None) is not None:
             qs = with_seen_by(qs, viewer)
             names.append("_seen_at")
