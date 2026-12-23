@@ -454,6 +454,7 @@ def _personal_blockers(project: AgentProject) -> list[str]:
         "people have been added to it": project.people.exists(),
         "it has check-ins": project.checkins.exists(),
         "a vault serves it": project.vault_attachments.exists(),
+        "it is a specialty other agents work from": project.is_specialty,
         "it has dynamic views": project.dynamic_views.exists(),
         "run documents are filed under it": project.runs.exists(),
         "its tasks are related to tasks outside it": outside,
@@ -521,7 +522,8 @@ def next_project_ext_id(agent: Agent) -> str:
 
 
 _PROJECT_FIELDS = ("name", "outcome", "status", "owner_note", "drive_folder_id",
-                   "drive_folder_url", "repo_slug", "notes", "priority", "start_date", "target_date", "meeting_instructions")
+                   "drive_folder_url", "repo_slug", "notes", "priority", "start_date", "target_date", "meeting_instructions",
+                   "kind", "use_when")
 
 
 _PROJECT_STATUS = {s for s, _ in AgentProject.STATUS_CHOICES}
@@ -529,6 +531,11 @@ _PROJECT_STATUS = {s for s, _ in AgentProject.STATUS_CHOICES}
 
 def _norm_project_status(value: str) -> str:
     return value if value in _PROJECT_STATUS else AgentProject.ACTIVE
+
+
+def _one_line(value) -> str:
+    """`use_when` as stored: one line, since it is printed into other agents' turns."""
+    return " ".join(str(value or "").split())
 
 
 def new_project(*, workspace: str, name: str, agent: Agent | None = None, by_agent: Agent | None = None,
@@ -561,6 +568,7 @@ def create_project(agent: Agent | None, data, *, workspace: str = "", by_user=No
     led by `agent` if one is named."""
     payload = {f: getattr(data, f) for f in _PROJECT_FIELDS if getattr(data, f, None) is not None}
     payload["status"] = _norm_project_status(payload.get("status", AgentProject.ACTIVE))
+    payload["use_when"] = _one_line(payload.get("use_when"))
     if getattr(data, "links", None):
         payload["links"] = [link.model_dump() for link in data.links]
     via_agent = agent is not None and not workspace
@@ -629,6 +637,10 @@ def patch_project(project: AgentProject, data: dict) -> AgentProject:
             value = data[f]
             if f == "status":
                 value = _norm_project_status(value)
+            elif f == "kind":
+                value = value or project.kind
+            elif f == "use_when":
+                value = _one_line(value)
             elif f == "priority":
                 value = int(value or 0)
                 if not 0 <= value <= 4:

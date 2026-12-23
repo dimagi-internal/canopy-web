@@ -570,8 +570,8 @@ def latest_update(project: AgentProject) -> ProjectUpdate | None:
 def update_missing(project: AgentProject, latest: ProjectUpdate | None = None, *, cadence_days: int | None = None) -> bool:
     """An active project that has had no published update within its
     workspace's cadence (counted from when it started, if it never had one)."""
-    if project.status != AgentProject.ACTIVE:
-        return False
+    if project.status != AgentProject.ACTIVE or project.is_specialty:
+        return False  # a specialty has no end to report progress towards
     if cadence_days is None:
         cadence_days = settings_for(project.workspace_id).update_cadence_days
     if latest is None and not hasattr(project, "_health"):

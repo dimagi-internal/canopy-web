@@ -189,8 +189,11 @@ def _card(user, project) -> str:
     from apps.workspaces.links import base_url  # noqa: PLC0415 — models: imported before apps load
 
     lines = [f"{project.address} — {project.name}"]
+    if project.is_specialty:
+        lines.append(f"A specialty: a way of working, not a piece of work. Use it when: {project.use_when}")
     if (project.outcome or "").strip():
-        lines.append(f"Done looks like: {project.outcome.strip()}")
+        heading = "What good looks like" if project.is_specialty else "Done looks like"
+        lines.append(f"{heading}: {project.outcome.strip()}")
     rows = work.services_of(project, origin=base_url())
     kb = next((r for r in rows if r["kind"] == "kb"), None)
     if kb and _kb_readable(user, project):
@@ -203,6 +206,9 @@ def _card(user, project) -> str:
 
     live = project_files.live(project)
     stored = project_files.skills(live)
+    guide = project_files.read(live, "README.md") if project.is_specialty and live is not None else None
+    if guide:
+        lines.append(f"\nIts guide (README.md):\n\n{guide.decode('utf-8', errors='replace').strip()}")
     skills = [r for r in rows if r["kind"] == "skill"]
     listed = {r["name"] for r in skills}
     skills += [{"name": n, "description": e["description"]} for n, e in sorted(stored.items()) if n not in listed]

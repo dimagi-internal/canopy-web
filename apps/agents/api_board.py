@@ -24,7 +24,7 @@ from apps.harness.models import Turn, agent_turns_q
 from apps.workspaces import permissions as perms
 from apps.workspaces.links import base_url
 
-from . import engagement, ideas, participants, proposals, services, work
+from . import engagement, ideas, participants, proposals, services, specialties, work
 from .services import freshness
 from .api_proposals import resolve_task_ref
 from .credentials import workspace_vaults
@@ -90,7 +90,11 @@ def create_project(request: HttpRequest, slug: str, payload: AgentProjectIn) -> 
     """422 for an owner canopy does not know, or a primary screen that is not a page of the workspace."""
     agent = agent_for_work(request, slug)
     try:
-        project = services.create_project(agent, payload)
+        with transaction.atomic():
+            project = services.create_project(agent, payload)
+            specialties.settle(request.user, project)
+    except services.ProjectScopeError as exc:
+        raise HttpError(exc.status, str(exc)) from exc
     except (services.UnknownPersonError, ValueError) as exc:
         raise HttpError(422, str(exc)) from exc
     return Status(201, AgentProjectOut.model_validate(project))
@@ -224,6 +228,7 @@ def apply_project_patch(request: HttpRequest, project, data: dict):
     caller must be able to write the new steward too. `visibility` is its lead's."""
     if project.is_personal and data.keys() & _PERSONAL_ACCESS_FIELDS and project.owner_user_id != request.user.pk:
         raise HttpError(403, "only a personal project's lead may change its lead or its agents, or move it")
+    body = dict(data)
     visibility = data.pop("visibility", None)
     if "spawned_from" in data:
 
@@ -238,6 +243,7 @@ def apply_project_patch(request: HttpRequest, project, data: dict):
         require_workspace_editor(request, workspace)
     try:
         with transaction.atomic():
+            adopted = specialties.before_patch(request.user, project, body)
             if visibility is not None:
                 project = services.set_visibility(project, visibility, by=request.user)
             if handle is not None:
@@ -249,6 +255,7 @@ def apply_project_patch(request: HttpRequest, project, data: dict):
                 project = services.set_member_agents(
                     project, [agent_in_project_tree(project, m.strip()) for m in members if m.strip()])
             project = services.patch_project(project, data)
+            specialties.settle(request.user, project, adopted)
     except services.UnknownPersonError as exc:
         raise HttpError(422, str(exc)) from exc
     except services.ProjectScopeError as exc:

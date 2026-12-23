@@ -14,7 +14,7 @@ import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
 
 import { PROJECT_STATUSES } from './meta'
-import { AgentList, AgentName, HealthBadge, PersonalBadge, PersonName, ProgressBar, ProjectStatusBadge } from './projectBits'
+import { AgentList, AgentName, HealthBadge, PersonalBadge, PersonName, ProgressBar, ProjectStatusBadge, SpecialtyBadge } from './projectBits'
 import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
 import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 import { EmptyState, EmptyValue } from '@/components/EmptyState'
@@ -59,7 +59,7 @@ export function filterProjects(
     .filter(
       (p) =>
         !needle ||
-        `${p.name} ${p.outcome} ${p.handle} ${p.agent_slug ?? ''} ${p.owner_email ?? ''} ${(p.member_agents ?? []).join(' ')}`
+        `${p.name} ${p.outcome} ${p.use_when ?? ''} ${p.handle} ${p.agent_slug ?? ''} ${p.owner_email ?? ''} ${(p.member_agents ?? []).join(' ')}`
           .toLowerCase()
           .includes(needle),
     )
@@ -209,9 +209,14 @@ export function ProjectTable({
                       {p.name}
                     </Link>
                     <PersonalBadge project={p} />
+                    <SpecialtyBadge project={p} />
                     <WorkspaceBadge workspace={p.workspace} />
                   </div>
-                  {p.outcome && <div className="truncate text-[12px] text-muted-foreground">{p.outcome}</div>}
+                  {(p.use_when || p.outcome) && (
+                    <div className="truncate text-[12px] text-muted-foreground">
+                      {p.use_when ? `Use when ${p.use_when}` : p.outcome}
+                    </div>
+                  )}
                   {/* A phone's card: status, health, progress and what waits, the columns
                       hidden below sm. */}
                   <PhoneLine data-testid={`phone-line-${p.address || p.id}`}>

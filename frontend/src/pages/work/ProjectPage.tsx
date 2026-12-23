@@ -151,13 +151,13 @@ export function ProjectPage(): JSX.Element {
     milestones: (detail.milestones ?? []).length > 0,
     scope: (detail.progress?.total ?? 0) > 0,
     tasks: true,
-    toolbox: (detail.services ?? []).length > 0 || (detail.vaults ?? []).length > 0,
+    toolbox: detail.kind === 'specialty' || (detail.services ?? []).length > 0 || (detail.vaults ?? []).length > 0,
     turns: turns.length > 0,
   }
   const visible = (id: SlotId) => Boolean(known[id] ?? reported[id as ReportedId]) || opened.has(id)
   // Mostly tasks (no update, no milestones yet): the tasks come first.
   const tasksFirst = !known.update && !known.milestones
-  const order = sectionOrder(tasksFirst)
+  const order = sectionOrder(tasksFirst, detail.kind === 'specialty')
   const firstShown = order.find(visible) ?? null
   const slot = (id: SlotId, node: ReactNode) => (
     <div
@@ -241,7 +241,7 @@ export function ProjectPage(): JSX.Element {
     toolbox: (
       <>
         <ProjectServices detail={detail} workspace={workspace} handle={handle} onChanged={reload} />
-        <ProjectFiles workspace={workspace} handle={handle} />
+        <ProjectFiles workspace={workspace} handle={handle} specialty={detail.kind === 'specialty'} />
       </>
     ),
     members: detail.visibility !== 'personal' && (
@@ -352,8 +352,10 @@ type ReportedId = 'views' | 'meetings' | 'members' | 'shares' | 'standing' | 'id
 
 const REST: SlotId[] = ['meetings', 'toolbox', 'members', 'shares', 'standing', 'ideas', 'people', 'checkins', 'timeline', 'turns']
 
-/** The page's order. A project that is mostly tasks shows them right under its decisions. */
-export function sectionOrder(tasksFirst: boolean): SlotId[] {
+/** The page's order. A project that is mostly tasks shows them right under its decisions;
+ *  a specialty is its guide and skills, so those lead. */
+export function sectionOrder(tasksFirst: boolean, specialty = false): SlotId[] {
+  if (specialty) return ['proposal', 'proposed', 'toolbox', 'tasks', 'views', 'update', 'milestones', 'scope', ...REST.filter((id) => id !== 'toolbox')]
   return tasksFirst
     ? ['proposal', 'proposed', 'tasks', 'views', 'update', 'milestones', 'scope', ...REST]
     : ['proposal', 'proposed', 'views', 'update', 'milestones', 'scope', 'tasks', ...REST]

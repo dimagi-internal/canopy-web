@@ -101,6 +101,9 @@ def attachment(vault: Vault, *, agent: Agent | None = None, workspace=None, runn
     elif project is not None:
         if project.is_personal:
             raise ZkError(422, "vault_bad_attachment", "a personal project cannot have a vault yet")
+        if project.is_specialty:
+            raise ZkError(422, "vault_bad_attachment", "a specialty holds no vault: adopting one never gives an agent "
+                                                       "a secret. Attach the vault to the agent or to a project")
         where = project.workspace_id
     else:
         where = agent.workspace_id if agent is not None else workspace.slug

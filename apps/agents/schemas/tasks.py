@@ -95,6 +95,11 @@ class AgentProjectIn(StrictModel):
     handle: str = Field(default="", max_length=60)
     outcome: str = ""
     status: str = "active"
+    #: `specialty`: a way of working its member agents adopt, rather than a piece of work
+    #: with an end. Each reads `use_when` in its turns.
+    kind: Literal["project", "specialty"] = "project"
+    #: When an agent should use it, in one line. A specialty must have it.
+    use_when: str = Field(default="", max_length=300)
     owner_note: str = Field(default="", max_length=200)
     # The lead as a real person — a member of the project's workspace — so an
     # idea added on the team view can email them. Unknown → 422.
@@ -114,6 +119,11 @@ class AgentProjectPatch(StrictModel):
     name: str | None = Field(default=None, max_length=200)
     outcome: str | None = None
     status: str | None = None
+    #: `specialty` makes it a way of working its member agents adopt: its people, a workspace
+    #: owner or its lead agent only, who must also be able to change every agent on it.
+    kind: Literal["project", "specialty"] | None = None
+    #: When an agent should use it, in one line, read by its adopters every turn.
+    use_when: str | None = Field(default=None, max_length=300)
     owner_note: str | None = Field(default=None, max_length=200)
     # Present-and-empty clears the linked owner; absent leaves it.
     owner_email: str | None = Field(default=None, max_length=254)
@@ -415,6 +425,10 @@ class AgentProjectOut(StrictModel):
     status: Literal["proposed", "planned", "active", "paused", "done", "canceled", "archived"]
     #: `personal`: only its lead and its agents' logins read it.
     visibility: Literal["workspace", "personal"] = "workspace"
+    #: `specialty`: a way of working its member agents adopt, rather than a piece of work
+    #: with an end. Each reads `use_when` in its turns.
+    kind: Literal["project", "specialty"] = "project"
+    use_when: str = ""
     #: triage | unstarted | started | paused | completed | canceled.
     category: str = ""
     priority: int = 0

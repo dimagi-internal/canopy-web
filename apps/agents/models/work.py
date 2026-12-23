@@ -58,6 +58,11 @@ class AgentProject(models.Model):
     WORKSPACE, PERSONAL = "workspace", "personal"
     VISIBILITY_CHOICES = [(WORKSPACE, "Workspace"), (PERSONAL, "Personal")]
 
+    #: A piece of work with an end, or a way of working several agents adopt by being on it
+    #: (`apps/agents/specialties.py`).
+    PROJECT, SPECIALTY = "project", "specialty"
+    KIND_CHOICES = [(PROJECT, "Project"), (SPECIALTY, "Specialty")]
+
     #: The workspace that owns it. The lead agent's workspace or one below it
     #: (`services.may_hold_workspace_project`).
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE,
@@ -86,6 +91,9 @@ class AgentProject(models.Model):
     outcome = models.TextField(blank=True, default="", help_text="What done looks like.")
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=ACTIVE)
     visibility = models.CharField(max_length=16, choices=VISIBILITY_CHOICES, default=WORKSPACE)
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=PROJECT, db_default=PROJECT)
+    #: When an agent should use it: the line its adopters read every turn. A specialty has one.
+    use_when = models.CharField(max_length=300, blank=True, default="", db_default="")
     #: 0 none, 1 urgent, 2 high, 3 medium, 4 low — the same scale as a task's.
     priority = models.PositiveSmallIntegerField(default=0)
     start_date = models.DateField(null=True, blank=True)
@@ -213,6 +221,10 @@ class AgentProject(models.Model):
     @property
     def is_personal(self) -> bool:
         return self.visibility == self.PERSONAL
+
+    @property
+    def is_specialty(self) -> bool:
+        return self.kind == self.SPECIALTY
 
     @property
     def member_slugs(self) -> list[str]:

@@ -25,7 +25,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.links import base_url
 from apps.workspaces.models import Workspace
 
-from . import proposals, services, work
+from . import proposals, services, specialties, work
 from .services import recurrence
 from .api_board import act_and_record, apply_task_patch
 from .gates import (
@@ -615,6 +615,16 @@ def set_project_update_settings(request: HttpRequest, workspace: str, handle: st
 # ---- what a project serves to the workspace ----------------------------------
 
 
+def _require_service_edit(request: HttpRequest, project) -> None:
+    """What a project serves is its editors' to change; a specialty's skills instruct the
+    agents that adopted it, so there it takes `specialties.may_define`."""
+    require_project_edit(request, project)
+    try:
+        specialties.require_define(request.user, project, "changing what it serves")
+    except services.ProjectScopeError as exc:
+        raise HttpError(exc.status, str(exc)) from exc
+
+
 @router.get("/workspace-projects/{workspace}/{handle}/services/", response=list[ProjectServiceOut],
             summary="What a project serves to its workspace: its knowledge base, shared MCP servers, skills, plugins")
 @gate("member")
@@ -632,7 +642,7 @@ def add_project_service(request: HttpRequest, workspace: str, handle: str, paylo
     directory (`GET /api/mcp-servers/`). canopy does not proxy or vet a remote
     server: its URL is what members add to their own Claude Code."""
     project = project_ws_or_404(request, workspace, handle)
-    require_project_edit(request, project)
+    _require_service_edit(request, project)
     try:
         svc = work.save_service(project, payload.model_dump(), by_user=request.user)
     except ValueError as exc:
@@ -655,7 +665,7 @@ def _service_or_404(project, service_id: int):
 def update_project_service(request: HttpRequest, workspace: str, handle: str, service_id: int,
                            payload: ProjectServicePatch) -> ProjectServiceOut:
     project = project_ws_or_404(request, workspace, handle)
-    require_project_edit(request, project)
+    _require_service_edit(request, project)
     try:
         svc = work.save_service(project, payload.model_dump(exclude_unset=True), _service_or_404(project, service_id))
     except ValueError as exc:
@@ -670,7 +680,7 @@ def update_project_service(request: HttpRequest, workspace: str, handle: str, se
 def remove_project_service(request: HttpRequest, workspace: str, handle: str, service_id: int):
     """A knowledge base is not removed here: it has its own version log."""
     project = project_ws_or_404(request, workspace, handle)
-    require_project_edit(request, project)
+    _require_service_edit(request, project)
     svc = _service_or_404(project, service_id)
     if svc.kind == "kb":
         raise HttpError(422, "a knowledge base is not removed here")

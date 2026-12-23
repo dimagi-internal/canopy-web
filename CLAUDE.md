@@ -167,5 +167,5 @@ Topic docs state current behaviour, and only what the code cannot say. Read the 
 - Meetings → `docs/architecture/meetings.md`; the listen relay (ciphertext only) → `listen-relay.md`
 - **Canopy Brain** → `docs/architecture/brain.md` (findings → `brain-findings.md`; session–project links → `brain-links.md`; aggregate learning and the commons → `brain-aggregate.md`): consent is person-only, never an MCP tool (`harness.acting_person.refusal`); `eligible` caches nothing and fails closed; a workspace is read for learning only with "Learning reads" on (`brain.learning_reads`, inherited down the tree).
 - Mail domains → `docs/architecture/mail.md` (setup: `docs/runbooks/mail-domain-onboarding.md`); connecting a system → `docs/runbooks/connecting-a-system.md`; Gmail push → `docs/runbooks/gmail-push-provisioning.md`; the mobile loop → `docs/runbooks/mobile-loop-real-emdash.md`
-- Pages → `docs/architecture/pages.md`; API by area → `api-surface.md`; the plugin marketplace → `plugin-marketplace.md`; a project's files → `project-files.md`
+- Pages → `docs/architecture/pages.md`; API by area → `api-surface.md`; the plugin marketplace → `plugin-marketplace.md`; a project's files → `project-files.md`; a specialty (a project agents adopt) → `specialties.md`
 - Tasks, projects, triage, views, milestones → `docs/architecture/work.md`; deferred work → `TODOS.md`

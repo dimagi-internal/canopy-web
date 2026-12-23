@@ -538,6 +538,11 @@ def build(turn, *, reader_user=None) -> dict:
         # prompt hook prints them beside every prompt, because the client defers canopy's
         # tools and an agent never reads a description it did not search for. Additive.
         "situational_tools": _situational_tools(turn, cs),
+        # THE SPECIALTIES THE TURN'S AGENT HOLDS (`apps/agents/specialties.py`): [{address, name,
+        # use_when}], the projects of kind `specialty` it adopted. The plugin's prompt hook prints
+        # one line for each; the guide is `open_project`. Empty on a confined turn, which has no
+        # use for them. They grant nothing. Additive: no VERSION bump.
+        "specialties": [] if context.stamped else _specialties(turn, agent),
     }
 
 
@@ -575,6 +580,16 @@ def _managed_children(turn) -> dict | None:
                "it to the person here. One that went silent: read where it stands, then close it, send it "
                "what it needs, or tell the person what is waiting on them."),
     }
+
+
+def _specialties(turn, agent) -> list[dict]:
+    from apps.agents import specialties  # noqa: PLC0415 — as its neighbours
+
+    try:
+        return specialties.held_by(agent)
+    except Exception:  # noqa: BLE001 — a hint never costs a turn its envelope
+        logger.warning("specialties for turn %s could not be read", turn.pk, exc_info=True)
+        return []
 
 
 def _situational_tools(turn, cs) -> dict:

@@ -52,3 +52,12 @@ describe('ProjectFiles: who publishes', () => {
     await waitFor(() => expect(m.setProjectFilesPersonPublishes).toHaveBeenCalledWith('dimagi', 'intacct', false))
   })
 })
+
+describe('ProjectFiles: a specialty', () => {
+  it('says its lead agent or its people publish', async () => {
+    m.getProjectFiles.mockResolvedValue(files({ person_publishes: false }))
+    render(<ProjectFiles workspace="dimagi" handle="programmer" specialty />)
+    expect(await screen.findByText('Waiting for its lead agent or one of its people to publish it.')).toBeTruthy()
+    expect(screen.getByText('Its lead agent or its people publish these files.')).toBeTruthy()
+  })
+})

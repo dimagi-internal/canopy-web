@@ -33,7 +33,7 @@ from apps.workspaces import teams
 from apps.workspaces.links import scoped_path
 from apps.workspaces.models import Workspace
 
-from . import kb_store, kb_vectors, kb_versions, project_members, services, work
+from . import kb_store, kb_vectors, kb_versions, project_members, services, specialties, work
 from .services import freshness, recurrence
 from .api import list_agents
 from .api_board import apply_project_patch, project_detail, require_workspace_editor
@@ -405,6 +405,7 @@ def create_workspace_project(request: HttpRequest, payload: WorkspaceProjectIn):
             if payload.member_agents:
                 services.set_member_agents(project, [agent_in_project_tree(project, m.strip())
                                                      for m in payload.member_agents if m.strip()])
+            specialties.settle(request.user, project)
     except services.UnknownPersonError as exc:
         raise HttpError(422, str(exc)) from exc
     except services.ProjectScopeError as exc:

@@ -40463,6 +40463,17 @@ export interface components {
              */
             readonly visibility: "workspace" | "personal";
             /**
+             * Kind
+             * @default project
+             * @enum {string}
+             */
+            readonly kind: "project" | "specialty";
+            /**
+             * Use When
+             * @default
+             */
+            readonly use_when: string;
+            /**
              * Category
              * @default
              */
@@ -40568,6 +40579,17 @@ export interface components {
              * @default active
              */
             readonly status: string;
+            /**
+             * Kind
+             * @default project
+             * @enum {string}
+             */
+            readonly kind: "project" | "specialty";
+            /**
+             * Use When
+             * @default
+             */
+            readonly use_when: string;
             /**
              * Owner Note
              * @default
@@ -40683,6 +40705,17 @@ export interface components {
              * @enum {string}
              */
             readonly visibility: "workspace" | "personal";
+            /**
+             * Kind
+             * @default project
+             * @enum {string}
+             */
+            readonly kind: "project" | "specialty";
+            /**
+             * Use When
+             * @default
+             */
+            readonly use_when: string;
             /**
              * Category
              * @default
@@ -41022,6 +41055,10 @@ export interface components {
             readonly outcome?: string | null;
             /** Status */
             readonly status?: string | null;
+            /** Kind */
+            readonly kind?: ("project" | "specialty") | null;
+            /** Use When */
+            readonly use_when?: string | null;
             /** Owner Note */
             readonly owner_note?: string | null;
             /** Owner Email */
@@ -47526,6 +47563,17 @@ export interface components {
              * @default active
              */
             readonly status: string;
+            /**
+             * Kind
+             * @default project
+             * @enum {string}
+             */
+            readonly kind: "project" | "specialty";
+            /**
+             * Use When
+             * @default
+             */
+            readonly use_when: string;
             /**
              * Owner Note
              * @default

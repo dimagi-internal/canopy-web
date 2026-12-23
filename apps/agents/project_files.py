@@ -157,6 +157,14 @@ def person_publishes(project: AgentProject) -> bool:
     return bool(project.files_person_publishes)
 
 
+def agent_may_publish(project: AgentProject, agent) -> bool:
+    """Whether `agent`'s own login may publish: its lead or a member agent, unless only a person
+    does. A specialty's files instruct every agent that adopted it, so there only its lead agent."""
+    if person_publishes(project) or not is_working_agent(project, agent):
+        return False
+    return agent.pk == project.agent_id or not project.is_specialty
+
+
 def is_working_agent(project: AgentProject, agent) -> bool:
     """The project's lead agent, or one of its member agents: the agents whose turns already
     receive the project's vault, and so the only agents its files may be written by."""
