@@ -18,28 +18,19 @@ from apps.harness import caller_context
 from apps.harness.models import Turn
 from tests.token_helpers import pat_client
 
-from .fixtures.session_ownership import _managed_child, w  # noqa: F401 — the fixture
+from .fixtures.session_ownership import (  # noqa: F401 — the fixture
+    _dispatched_turn,
+    _managed_child,
+    _reports_in_parent,
+    w,
+)
 
 pytestmark = pytest.mark.django_db
 _WORLD = w
 
 
-def _dispatched_turn(child, w, **fields):
-    """The live turn a runner runs in a dispatched child: it names the session it made. The
-    turn that dispatched it is over: a managed child outlives it."""
-    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
-    return Turn.objects.create(**{"canopy_session": child, "agent": w["hal"], "origin": Turn.ORIGIN_API,
-                                  "prompt": "build it", "status": Turn.RUNNING, "ownership": "managed",
-                                  "idempotency_key": uuid.uuid4().hex, "initiator_kind": "user",
-                                  "initiator_user": w["ada_login"], **fields})
-
-
 def _report(client, body):
     return client.post("/api/canopy-sessions/lineage/report-back", body, content_type="application/json")
-
-
-def _reports_in_parent(w):
-    return Turn.objects.filter(chat_session=w["parent"], prompt__startswith="REPORT BACK")
 
 
 def test_the_child_s_own_agent_reports_back_as_itself(w):

@@ -203,7 +203,9 @@ box holds the role key sealed to it and asks STS itself. **A turn user cannot op
 hidden from it, because it would derive for everything sealed to the runner), so the AWS broker does, on
 `{"op": "open_session"}`: only a value sealed as an approved grant's AWS session, and only once AWS
 (`GetCallerIdentity`) says it is a session of that role named for the caller's own agent
-(`aws_broker.answer_open_session`). Set up and migration: `docs/runbooks/aws-sealed-keys.md`.
+(`aws_broker.answer_open_session`). It opens only the sealed value it is handed and keeps nothing, and canopy-web
+hands that value only to the conversation the grant belongs to; the CLI never writes a grant's keys to its cache
+(only a standing role's). Set up and migration: `docs/runbooks/aws-sealed-keys.md`.
 
 ### The job broker (`canopy-job-broker`)
 
@@ -247,7 +249,7 @@ worktree's gitdir and a transcript's cwd read the same to both.
   key: `turn_login_paths`), copied in as the runner and taken over by root.
   A farm no running turn has mounted is removed by the broker's own minute loop, one a pass (`_prune_farms`).
   `/run/canopy` is an empty tmpfs; the runner's token, state and gog secret stay out of sight.
-- **Its own download caches** are trimmed hourly, as the agent's own user, while it has no process (`trim_caches`).
+- **Its own download caches** are trimmed, and its old work folders swept in a sandbox (`sweep_home`), at most hourly, as the agent's own user, while it has no process (`trim_caches`).
 - **Egress:** on a locked runner (root's `egress.state.json`; no record counts as locked) the turn user may
   reach only its runner's proxy, in the broker's own chain (`CANOPY-TURN-EGRESS`), set at each spawn and
   every minute. A rule that will not go in refuses the turn user.

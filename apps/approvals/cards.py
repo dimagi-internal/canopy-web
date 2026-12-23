@@ -6,7 +6,8 @@ params; the requester's own words (`reason`, `evidence`) are kept apart and labe
 """
 from __future__ import annotations
 
-from apps.workspaces.links import base_url, scoped_path, scoped_url
+from apps.canopy_sessions.access import can_read
+from apps.workspaces.links import base_url, scoped_path, scoped_path_or_none, scoped_url
 
 from . import kinds
 from .authority import may_approve
@@ -47,6 +48,13 @@ def requested_by(req: ApprovalRequest) -> str:
     return who(req.requested_by_user) if req.requested_by_user_id else ""
 
 
+def session_url(req: ApprovalRequest, viewer) -> str:
+    """The session `req` was filed from, for a viewer who may read it; "" otherwise."""
+    if viewer is None or req.session_id is None or not can_read(viewer, req.session):
+        return ""
+    return scoped_path_or_none(req.session.workspace_id, f"/sessions/{req.session_id}") or ""
+
+
 def outcome_line(req: ApprovalRequest) -> str:
     """One plain sentence for a request that is no longer pending."""
     by, via = who(req.decided_by), _VIA.get(req.via, req.via)
@@ -61,7 +69,8 @@ def outcome_line(req: ApprovalRequest) -> str:
 
 
 def build(req: ApprovalRequest, *, viewer=None) -> dict:
-    """The card as a dict matching `ApprovalCardOut`. `viewer` fills `can_decide`.
+    """The card as a dict matching `ApprovalCardOut`. `viewer` fills `can_decide` and
+    `session_url`.
 
     `step_up` says approving needs a passkey in a browser: every channel then offers a link to the
     request's page (`STEP_UP_APPROVE`) where it would offer Approve, and keeps Decline, which needs none."""
@@ -84,7 +93,7 @@ def build(req: ApprovalRequest, *, viewer=None) -> dict:
         "title": req.title, "summary": req.summary, "status": req.status, "workspace": req.workspace_id,
         "url": url(req), "page_url": page_url(req), "step_up": step_up, "choices": choices,
         "client_step": client_step,
-        "requested_by": requested_by(req), "reason": req.reason, "evidence": req.evidence,
+        "requested_by": requested_by(req), "session_url": session_url(req, viewer), "reason": req.reason, "evidence": req.evidence,
         "plan": req.plan, "if_declined": req.if_declined, "source_url": req.source_url,
         "created_at": req.created_at, "expires_at": req.expires_at,
         "sent_to": [f"{name} ({', '.join(sorted(ch))})" for name, ch in sorted(sent.items())],

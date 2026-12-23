@@ -64,6 +64,8 @@ RULES: dict[str, str] = {
     "harness.RunnerAccessToken.runner": DELETE,
     "harness.RunnerAccessToken.device_key": DELETE,
     "harness.TurnAgentToken.runner": DELETE,
+    "harness.MachineAgentToken.runner": DELETE,
+    "harness.MachineAgentToken.device_key": DELETE,
     # Work: a turn pinned to it is cancelled, as is a transfer waiting to move a session onto
     # it (kept, as the record of the request).
     "canopy_sessions.TransferRequest.to_runner": WORK,
@@ -142,6 +144,7 @@ def _remove(runner_ids=None) -> dict[str, int]:
     """Remove the leftovers (`_leftovers`) and revoke the turns' logins. -> {name: rows}."""
     from apps.canopy_sessions.models import TransferRequest  # noqa: PLC0415 — sessions import harness
 
+    from . import machine_logins  # noqa: PLC0415 — as below
     from .turn_agent_tokens import _revoke  # noqa: PLC0415 — imports the turn stack
 
     done = {}
@@ -154,6 +157,9 @@ def _remove(runner_ids=None) -> dict[str, int]:
     revoked = _revoke(logins)
     if revoked:
         done["turn_logins"] = revoked
+    machine = machine_logins.revoke_for_runners(runner_ids)
+    if machine:
+        done["machine_logins"] = machine
     waiting = TransferRequest.objects.filter(status=TransferRequest.PENDING)
     waiting = (waiting.filter(to_runner__status=Runner.RETIRED) if runner_ids is None
                else waiting.filter(to_runner_id__in=list(runner_ids)))

@@ -14,6 +14,12 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   plan and scopes from the same typed params the handler will run. The requester's own words
   (`reason`, `evidence`) are stored and shown apart, labelled as theirs. A request cannot say one
   thing and do another.
+- **The page leads with what is asked this time, then the buttons, then the standing explanation.** A kind's
+  plan stays above the buttons, because it is what is being approved; only a kind whose plan reads the same
+  every time (`STANDARD_PLAN` in `ApprovalPage.tsx`: `agent.act_as`) leads with its `summary` instead.
+- **It links to the session asking** (`ApprovalRequest.session`, card `session_url`), set at filing from
+  the act-as grant's conversation or the request's own provenance, and shown only to a viewer who may
+  read that session (`cards.session_url`).
 - **The authority is the approver's own.** Each kind's `may_approve(user, params, described)` is the
   same rule the real route enforces, and `execute` runs as the approver. The person a request is
   about never approves it (`Described.about_email`). `services.create` refuses a request nobody could
@@ -70,7 +76,9 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   owner of the agent's workspace or a canopy superuser may approve it, never an agent's login and never
   an agent's admin as such (`apps/approvals/kinds/agent_aws_role.py::AgentAwsRole.may_approve`). Approving makes a grant
   that `aws-credentials` vends under until it ends or is revoked; the rules are
-  `apps/agents/api_aws.py`'s module docstring. A request filed with `delivery: sealed` (`aws_sealed.py`)
+  `apps/agents/api_aws.py`'s module docstring. **A request and its grant belong to the one conversation that
+  asked**, read from its login (`apps/agents/aws_askers.py`), or to the person whose own token asked outside any;
+  the preview names that conversation, links it and says who or what started it. A request filed with `delivery: sealed` (`aws_sealed.py`)
   may be approved only by someone who also holds the role's sealed key (`may_approve` asks
   `aws_sealed.may_mint`); its card's `client_step` (`Kind.client_step`, `aws.sealed_session`) has
   the page make the session in the approver's browser on the approval's one passkey touch, which

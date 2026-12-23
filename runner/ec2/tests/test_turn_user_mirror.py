@@ -542,6 +542,43 @@ def test_an_idle_agents_caches_are_trimmed_as_its_own_user(tb, tmp_path, monkeyp
     assert argv[argv.index("--home") + 1] == home and "--idle" in argv
 
 
+def test_a_busy_agent_is_looked_after_at_its_next_idle_minute_and_then_not_for_an_hour(tb, tmp_path, monkeypatch):
+    root, script, busy, swept = tmp_path / "turns", tmp_path / "prune_caches.py", {"now": True}, []
+    (tb.runner_root(root, "dimagi") / "home" / "ada").mkdir(parents=True)
+    script.write_text("")
+    monkeypatch.setattr(tb, "_CARED_FOR", {})
+    monkeypatch.setattr(tb.pwd, "getpwnam", lambda n: type("P", (), {"pw_uid": 901, "pw_gid": 901}))
+    care = lambda now: tb.trim_caches(root, lambda: {1: {"id": "dimagi", "home": "/home/r"}}, now=now,  # noqa: E731
+                                      script=script, running=lambda uid: busy["now"], run=lambda *a, **k: None,
+                                      sweep=lambda _r, _runner, slug, run: swept.append(slug))
+    assert care(10_000) == []
+    busy["now"] = False
+    assert care(10_060) == ["ada"] and care(10_120) == [] and swept == ["ada"]
+    assert care(10_060 + tb.CACHES_EVERY) == ["ada"]
+
+
+def test_an_agents_folders_are_swept_as_that_agent_in_a_sandbox(tb, tmp_path):
+    runner = {"id": "dimagi", "home": "/home/cu-dimagi"}
+    home = tb.runner_root(tmp_path, "dimagi") / "home" / "ada"
+    home.mkdir(parents=True)
+    seen = []
+
+    def run(argv, **_k):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, '{"freed": 5, "kept": ["x: uncommitted changes"]}\n', "")
+    assert tb.sweep_home(tmp_path, runner, "ada", run=run)["freed"] == 5
+    argv = seen[0]
+    assert "--uid=ct-dimagi-ada" in argv and argv[-1] == "--sweep-home" and "--wait" in argv
+    for prop in ("NoNewPrivileges=yes", "PrivateNetwork=yes", "ProtectHome=tmpfs", "ProtectSystem=strict",
+                 f"BindPaths={home}:/home/cu-dimagi"):
+        assert f"--property={prop}" in argv
+    record = json.loads((tmp_path / "dimagi" / "sweeps.json").read_text())
+    assert record["ada"]["kept"] == 1 and "error" not in record["ada"]
+    failed = tb.sweep_home(tmp_path, runner, "ada",
+                           run=lambda a, **_k: subprocess.CompletedProcess(a, 1, "", "no such unit"))
+    assert failed["error"] == "no such unit"
+
+
 def test_the_trimmer_takes_the_brokers_limits(tb, tmp_path):
     old = tmp_path / ".npm" / "_npx" / "x"
     old.mkdir(parents=True)

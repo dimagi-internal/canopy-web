@@ -4,7 +4,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("harness", "0176_runner_fleet_box_features"),
+        ("harness", "0177_machineagenttoken"),
     ]
 
     operations = [

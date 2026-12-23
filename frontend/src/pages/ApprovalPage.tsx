@@ -17,6 +17,11 @@ const OUTCOME: Record<ApprovalCard['status'], string> = {
   expired: 'Expired',
 }
 
+/** Kinds whose plan reads the same every time: it goes under the buttons, and the server's one-line
+ *  summary (what is asked this time) leads. Any other kind's plan is what is being approved, so it stays
+ *  above them. */
+const STANDARD_PLAN: ReadonlySet<string> = new Set(['agent.act_as'])
+
 function sameOrigin(url: string): boolean {
   try {
     return new URL(url).origin === window.location.origin
@@ -46,8 +51,9 @@ function PlanStep({ text }: { text: string }): JSX.Element {
 
 /**
  * One approval request (`/w/:workspace/approvals/:id`) — the page a push, a Slack message, an email and
- * an alert all open. What approving WILL DO is the server's rendering of the request's typed params
- * and sits first; the requester's own words are kept apart and labelled as theirs. `?do=approve|decline`
+ * an alert all open. Top to bottom: what is asked this time, with a link to the session asking; the
+ * buttons; then what is the same for every request. What approving WILL DO is the server's rendering of
+ * the request's typed params; the requester's own words are kept apart and labelled as theirs. `?do=approve|decline`
  * (the email's buttons) pre-selects the choice and asks for one more tap — a link never decides by itself.
  * A kind whose approval needs a passkey (`step_up`) is approved here and nowhere else: every other channel
  * links to this page instead of offering Approve, and approving asks for a passkey touch made for this
@@ -111,40 +117,48 @@ export function ApprovalPage(): JSX.Element | null {
     }
   }
 
+  const standardPlan = STANDARD_PLAN.has(card.kind)
+  const plan = (
+    <div className={standardPlan ? '' : 'mt-4'} data-testid="approval-plan">
+      <h2 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+        If you approve, this happens
+      </h2>
+      <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-[13px] text-foreground [overflow-wrap:anywhere]">
+        {card.plan.map((s, i) => (
+          <li key={i}><PlanStep text={s} /></li>
+        ))}
+      </ol>
+    </div>
+  )
+
   return (
     <div className="max-w-2xl space-y-4" data-testid="approval-card">
       <section className="rounded-lg border border-border bg-card p-5" aria-label="The request">
         <p className="text-[12px] text-muted-foreground" data-testid="approval-kind">
           {card.kind_label} · asked by {card.requested_by || (newKeyStep ? 'canopy' : 'someone')}
+          {card.session_url && (
+            <>
+              {' · '}
+              <Link to={card.session_url} className="text-primary hover:underline" data-testid="approval-session">
+                Open the session
+              </Link>
+            </>
+          )}
         </p>
         <h1 className="mt-1 text-lg font-semibold text-foreground">{card.title}</h1>
 
-        <div className="mt-4" data-testid="approval-plan">
-          <h2 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
-            If you approve, this happens
-          </h2>
-          <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-[13px] text-foreground [overflow-wrap:anywhere]">
-            {card.plan.map((s, i) => (
-              <li key={i}><PlanStep text={s} /></li>
-            ))}
-          </ol>
-          <p className="mt-2 text-[12px] text-muted-foreground">
-            This is exactly what runs — canopy does it as you, with no agent involved
-            {card.kind === 'agent.run_turns' ? ', except this kind, which starts the runs listed' : ''}.
+        {standardPlan ? (
+          <p className="mt-1 text-[13px] text-foreground [overflow-wrap:anywhere]" data-testid="approval-summary">
+            {card.summary}
           </p>
-        </div>
-
-        <div className="mt-3" data-testid="approval-if-decline">
-          <h2 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
-            If you decline
-          </h2>
-          <p className="mt-1 text-[13px] text-foreground">{card.if_declined}</p>
-        </div>
+        ) : (
+          plan
+        )}
 
         {(card.reason || card.evidence.length > 0) && (
           <div className="mt-5 rounded-md border border-border bg-muted/40 p-3" data-testid="approval-theirs">
             <h2 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
-              In {card.requested_by || 'their'} own words
+              In {card.requested_by ? `${card.requested_by}’s` : 'their'} own words
             </h2>
             {card.reason && <p className="mt-1 text-[13px] text-foreground whitespace-pre-wrap">{card.reason}</p>}
             {card.evidence.map((e, i) => (
@@ -165,11 +179,6 @@ export function ApprovalPage(): JSX.Element | null {
             ))}
           </div>
         )}
-
-        <p className="mt-3 text-[11px] text-muted-foreground">
-          Needs {card.needs}.
-          {card.sent_to.length > 0 && <> Sent to {card.sent_to.join(', ')}.</>}
-        </p>
       </section>
 
       {card.status === 'pending' ? (
@@ -283,6 +292,24 @@ export function ApprovalPage(): JSX.Element | null {
           </ol>
         </section>
       )}
+
+      <section className="rounded-lg border border-border bg-card p-5" aria-label="How this works" data-testid="approval-how">
+        {standardPlan && plan}
+        <p className="mt-2 text-[12px] text-muted-foreground">
+          {standardPlan ? 'This' : 'The list above'} is exactly what runs — canopy does it as you, with no agent involved
+          {card.kind === 'agent.run_turns' ? ', except this kind, which starts the runs listed' : ''}.
+        </p>
+        <div className="mt-3" data-testid="approval-if-decline">
+          <h2 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+            If you decline
+          </h2>
+          <p className="mt-1 text-[13px] text-foreground">{card.if_declined}</p>
+        </div>
+        <p className="mt-3 text-[11px] text-muted-foreground">
+          Needs {card.needs}.
+          {card.sent_to.length > 0 && <> Sent to {card.sent_to.join(', ')}.</>}
+        </p>
+      </section>
     </div>
   )
 }

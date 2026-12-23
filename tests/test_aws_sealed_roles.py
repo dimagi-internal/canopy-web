@@ -37,7 +37,7 @@ from tests.fixtures.connections_v3 import p1363
 from tests.fixtures.crypto_agility import RSA_DEVICE_JWK, I
 from tests.fixtures.passkey_confirm import approve_approval
 from tests.fixtures.vault_zk import ref
-from tests.token_helpers import pat_client
+from tests.token_helpers import agent_client, pat_client
 
 pytestmark = pytest.mark.django_db
 
@@ -189,7 +189,7 @@ def test_a_standing_agents_machine_gets_its_key_sealed_to_it_and_what_to_ask_sts
     binding = aws_sealed.key_binding("labs-read", w.hal)
     _register(_browser(w.owner), "labs-read", _seal_to_device(w, w.hal, KEY, binding=binding, name=aws_sealed.KEY_NAME),
               agent="hal")
-    body = _sealed_creds(pat_client(w.hal_login), "hal", "labs-read").json()
+    body = _sealed_creds(agent_client(w.hal), "hal", "labs-read").json()
     assert body["kind"] == "key" and body["binding"] == binding
     assert body["sts"]["role_arn"] == READ_ARN and body["sts"]["source_identity"] == "canopy-agent-hal"
     row, priv = w.devices[w.hal.pk]
@@ -197,7 +197,7 @@ def test_a_standing_agents_machine_gets_its_key_sealed_to_it_and_what_to_ask_sts
                               target=row.ecdh_jkt, derive=_derive(priv))
     assert json.loads(opened)["AccessKeyId"] == "AKIAEXAMPLEEXAMPLE12"
     # No sealed source for another role: the agent is sent to the custodial route.
-    none = _sealed_creds(pat_client(w.hal_login), "hal", "labs-readwrite")
+    none = _sealed_creds(agent_client(w.hal), "hal", "labs-readwrite")
     assert none.status_code == 404 and none.json()["error"] == "no_sealed_source"
     # A browser never gets it.
     assert _sealed_creds(_browser(w.owner), "hal", "labs-read").status_code == 403
@@ -207,7 +207,7 @@ def test_a_standing_agents_machine_gets_its_key_sealed_to_it_and_what_to_ask_sts
 
 
 def _ask(w, delivery="sealed", minutes=60):
-    return pat_client(w.ace_login).post(
+    return agent_client(w.ace).post(
         "/api/agents/ace/aws-role-requests",
         json.dumps({"role": "labs-readwrite", "reason": "resize the labs RDS", "minutes": minutes,
                     "delivery": delivery}), content_type=J)
@@ -355,7 +355,7 @@ def test_the_machine_opens_the_session_and_the_approver_renews_it_sealed_to_its_
     monkeypatch.setattr(api_aws, "sts_client", lambda: custodial.append(1))
     row = _approved_sealed_grant(w)
     binding = aws_sealed.session_binding(row)
-    body = _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite").json()
+    body = _sealed_creds(agent_client(w.ace), "ace", "labs-readwrite").json()
     assert body["kind"] == "session" and body["grant"] == row.pk
     dev, priv = w.devices[w.ace.pk]
     opened = zk_seal.open_for(body["value_zk"], agent_id=binding, name=aws_sealed.SESSION_NAME, kv=0,
@@ -370,7 +370,7 @@ def test_the_machine_opens_the_session_and_the_approver_renews_it_sealed_to_its_
     assert _hand_over(_browser(w.other_owner), w, row, good, ends).status_code == 404
     assert _hand_over(_browser(w.owner), w, row, good, ends).status_code == 200
     # canopy-web's own role never vends a sealed grant.
-    refused = pat_client(w.ace_login).post("/api/agents/ace/aws-credentials", json.dumps({"role": "labs-readwrite"}),
+    refused = agent_client(w.ace).post("/api/agents/ace/aws-credentials", json.dumps({"role": "labs-readwrite"}),
                                            content_type=J)
     assert refused.status_code == 403 and refused.json()["error"] == "approval_required"
     assert custodial == []
@@ -379,15 +379,15 @@ def test_the_machine_opens_the_session_and_the_approver_renews_it_sealed_to_its_
 def test_an_expired_session_waits_for_the_approver_to_renew_it(w):
     row = _approved_sealed_grant(w)
     AgentAwsRoleRequest.objects.filter(pk=row.pk).update(sealed_session_expires_at=timezone.now())
-    pending = _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite")
+    pending = _sealed_creds(agent_client(w.ace), "ace", "labs-readwrite")
     assert pending.status_code == 409 and pending.json()["error"] == "session_pending"
 
 
 def test_a_revoked_sealed_grant_hands_out_nothing(w):
     row = _approved_sealed_grant(w)
-    assert _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite").status_code == 200
+    assert _sealed_creds(agent_client(w.ace), "ace", "labs-readwrite").status_code == 200
     assert _browser(w.owner).delete(f"/api/agents/ace/aws-role-requests/{row.pk}").status_code == 200
-    assert _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite").status_code == 404
+    assert _sealed_creds(agent_client(w.ace), "ace", "labs-readwrite").status_code == 404
 
 
 def test_a_custodial_request_is_unchanged(w, monkeypatch):
@@ -476,7 +476,7 @@ def test_the_agents_machine_reads_the_vouches_the_box_broker_accepts(w, monkeypa
         agent=w.hal, kind="device", target=row.ecdh_jkt, key_jkt=row.ecdh_jkt, endorser=w.owner,
         endorser_jkt=device_keys.thumbprint(jj_jwk), sig=ref.b64u(r.to_bytes(32, "big") + s.to_bytes(32, "big")))
 
-    res = pat_client(w.hal_login).get("/api/agents/hal/aws-credentials/vouches")
+    res = agent_client(w.hal).get("/api/agents/hal/aws-credentials/vouches")
     assert res.status_code == 200, res.content
     body = res.json()
     assert body["agent_id"] == str(w.hal.pk) and [v["key_jkt"] for v in body["vouches"]] == [row.ecdh_jkt]
@@ -490,4 +490,4 @@ def test_the_agents_machine_reads_the_vouches_the_box_broker_accepts(w, monkeypa
     assert not broker.vouched("hal", other.ecdh_jkt, body["vouches"])
 
     # Another agent's login reads nobody's vouches but its own.
-    assert pat_client(w.ace_login).get("/api/agents/hal/aws-credentials/vouches").status_code in (403, 404)
+    assert agent_client(w.ace).get("/api/agents/hal/aws-credentials/vouches").status_code in (403, 404)

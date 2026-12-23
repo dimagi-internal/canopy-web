@@ -16,7 +16,7 @@ from ninja import Router, Status
 from ninja.errors import HttpError
 from pydantic import Field
 
-from apps.agents import aws_grants, aws_sealed
+from apps.agents import aws_askers, aws_grants, aws_sealed
 from apps.agents.gates import agent_for_read, agent_for_work
 from apps.agents.models import AgentAwsRoleRequest
 from apps.api.auth import session_auth
@@ -27,7 +27,7 @@ from apps.passkeys import stepup
 from apps.workspaces import permissions as perms
 
 from . import cards, services
-from .kinds.agent_aws_role import SLUG, is_agent_login
+from .kinds.agent_aws_role import SLUG, is_agent_login, session_url
 
 router = Router(auth=session_auth, tags=["agents"])
 
@@ -69,6 +69,11 @@ class AwsRoleRequestOut(StrictModel):
     revoked_by: str = ""
     revoked_at: dt.datetime | None = None
     created_at: dt.datetime
+    #: Whose the request is: `conversation` (`session_id`, once its runner recorded one), `person` (their own token,
+    #: outside any conversation), or "" for one filed before canopy recorded it, which nobody can use.
+    asked_from: str = ""
+    session_id: str | None = None
+    session_url: str = ""
 
 
 def _email(user) -> str:
@@ -77,7 +82,10 @@ def _email(user) -> str:
 
 def _out(row: AgentAwsRoleRequest) -> AwsRoleRequestOut:
     aws_grants.settle(row)
+    session = aws_askers.session_of(row)
     return AwsRoleRequestOut(
+        asked_from=row.asked_from, session_id=str(session.pk) if session is not None else None,
+        session_url=session_url(session),
         id=row.pk, agent=row.agent.slug, role=row.role, reason=row.reason, minutes=row.minutes, status=row.status,
         delivery=row.delivery,
         sealed_session_expires_at=row.sealed_session_expires_at if aws_sealed.session_ok(row) else None,
@@ -102,9 +110,12 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
     """File a request for a role in `settings.CANOPY_AWS_ROLE_AGENTS` (a fenced role), with the
     reason and how long it should last. It files an approval (kind `agent.aws_role`) that an owner of
     the agent's workspace or a canopy superuser approves on its page (`approval_url`) with a passkey;
-    then `POST aws-credentials` vends the role to this agent until the grant ends. 404 for a role
+    then `POST aws-credentials` vends the role to this conversation of the agent until the grant ends. 404 for a role
     canopy-web does not vend; 422 for a role vended on ask (none today: every role is fenced) or one
-    this agent already gets with no approval. While a request for the same role is pending, asking again returns it (200)."""
+    this agent already gets with no approval. The
+    request and its grant belong to the conversation that asks, read from its login, or to the person whose own token
+    asks; 422 for a login that proves neither. While this asker's request for the same role is pending, asking again
+    returns it (200)."""
     agent = agent_for_work(request, slug, allow_own_login=True,
                            forbidden=f"asking for an AWS role for {slug} needs the editor role or above, "
                                      "or the agent's own login")
@@ -126,7 +137,12 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
     if payload.delivery == AgentAwsRoleRequest.SEALED and aws_sealed.holders_key(payload.role) is None:
         raise HttpError(422, f"{payload.role} has no sealed key yet, so it can only be delivered by canopy-web "
                              "(delivery custodial); a superuser registers one on the System page")
-    pending = (AgentAwsRoleRequest.objects.filter(agent=agent, role=payload.role, status=AgentAwsRoleRequest.PENDING,
+    asker = aws_askers.of_request(request)
+    mine = asker.rows()
+    if mine is None:
+        raise HttpError(422, aws_askers.NO_CONVERSATION)
+    pending = (AgentAwsRoleRequest.objects.filter(mine, agent=agent, role=payload.role,
+                                                  status=AgentAwsRoleRequest.PENDING,
                                                   delivery=payload.delivery)
                .select_related("approval", "agent").first())
     if pending is not None and aws_grants.settle(pending).status == AgentAwsRoleRequest.PENDING:
@@ -136,7 +152,7 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
         with transaction.atomic():
             row = AgentAwsRoleRequest.objects.create(
                 agent=agent, role=payload.role, reason=payload.reason.strip(), minutes=payload.minutes,
-                delivery=payload.delivery, requested_by=None if own else request.user)
+                delivery=payload.delivery, requested_by=None if own else request.user, **asker.fields())
             approval, _ = services.create(
                 kind=SLUG, params={"request": row.pk}, requested_by_agent=agent if own else None,
                 requested_by_user=None if own else request.user, reason=row.reason,
@@ -158,7 +174,7 @@ def list_aws_role_requests(request: HttpRequest, slug: str, role: str = "") -> l
                            forbidden=f"{slug}'s AWS role requests need the editor role or above, "
                                      "or the agent's own login")
     qs = AgentAwsRoleRequest.objects.filter(agent=agent).select_related(
-        "agent", "approval", "requested_by", "approved_by", "revoked_by")
+        "agent", "approval", "requested_by", "approved_by", "revoked_by", "session", "turn__canopy_session")
     if role:
         qs = qs.filter(role=role)
     return [_out(row) for row in qs[:LIST_MAX]]

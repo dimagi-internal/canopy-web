@@ -885,3 +885,44 @@ def test_under_pressure_dependency_dirs_go_after_the_floor(box, monkeypatch):
     monkeypatch.setattr(cr, "_disk_pct", lambda: 95.0)
     cr.sweep_scratch()
     assert co.exists() and not (co / "node_modules").exists()  # ... but not its install
+
+
+# ── an agent's own home (`--sweep-home`) ─────────────────────────────────────
+
+@pytest.fixture
+def agent_home(box, cloud_runner, monkeypatch, tmp_path):
+    """The sweep as an agent's own user, in its home, with nothing else of that user's running."""
+    monkeypatch.setattr(cloud_runner, "_HOME_SWEEP", {"on": False})
+    monkeypatch.setattr(cloud_runner, "_another_process_of_mine", lambda: False)
+    work = tmp_path / "work"
+    for name in ("old", "fresh", "unsaved", "sessions/chat"):
+        (work / name).mkdir(parents=True)
+        (work / name / "f").write_text("x")
+    _git("init", "-q", cwd=work / "unsaved")
+    for name in ("old", "unsaved", "sessions/chat"):
+        _age(work / name)
+    return work
+
+
+def test_an_agents_own_old_folders_go_and_its_unsaved_work_and_chats_stay(agent_home, cloud_runner, capsys):
+    assert cloud_runner.sweep_home_main() == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert out["freed"] == 1 and len(out["kept"]) == 1 and "uncommitted" in out["kept"][0]
+    assert sorted(p.name for p in agent_home.iterdir()) == ["fresh", "sessions", "unsaved"]
+    assert (agent_home / "sessions" / "chat" / "f").exists()
+
+
+def test_an_agents_sweep_stops_while_that_user_runs_anything(agent_home, cloud_runner, monkeypatch):
+    monkeypatch.setattr(cloud_runner, "_another_process_of_mine", lambda: True)
+    monkeypatch.setattr(cloud_runner, "_disk_pct", lambda: 95.0)      # not even on a full disk
+    cloud_runner.sweep_home_main()
+    assert (agent_home / "old").exists()
+
+
+def test_another_process_of_mine(cloud_runner, tmp_path):
+    ask = cloud_runner._another_process_of_mine
+    assert ask(tmp_path / "none") and ask(tmp_path)                   # cannot tell: busy
+    (tmp_path / str(os.getpid())).mkdir()
+    assert not ask(tmp_path)
+    (tmp_path / "1").mkdir()                                          # owned by this test's user
+    assert ask(tmp_path)

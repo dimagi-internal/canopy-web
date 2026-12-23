@@ -94,6 +94,9 @@ class ApprovalCardOut(StrictModel):
         "Work the request's page does in the approver's browser as they approve (`name`, plus the kind's "
         "ids), e.g. `aws.sealed_session`: make a sealed AWS session. Null for most kinds."))
     requested_by: str
+    session_url: str = Field(default="", description=(
+        "The session it was asked from, app-relative: open it to redirect the agent. Empty when canopy does "
+        "not know the session, or you may not read it."))
     reason: str
     evidence: list[ApprovalEvidenceOut]
     plan: list[str]

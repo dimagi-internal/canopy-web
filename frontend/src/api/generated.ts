@@ -8482,6 +8482,31 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/agents/{slug}/machine-login": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Trade an agent's stored login and this machine's signature for a short-lived login
+         * @description A login as the agent for the machine that signed this request, valid for 12 hours.
+         *     Send the agent's stored canopy login as the bearer and a device proof for this URL
+         *     (`DPoP`, or `X-Canopy-Aws-Proof` on an EC2 box). 404 unless the bearer is this agent's
+         *     stored login: a person's token, or a login issued for a turn, gets none. 401 without a
+         *     proof from an approved key of a machine that may hold the agent. It ends early when
+         *     that key is revoked.
+         */
+        readonly post: operations["create_machine_login"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/agents/{slug}/vault/zk": {
         readonly parameters: {
             readonly query?: never;
@@ -9537,7 +9562,7 @@ export interface paths {
          *     `labs-readwrite` = admin minus guardrails, `labs-config` = app secrets; all fenced), with
          *     the agent stamped on the session (`SourceIdentity=canopy-agent-<slug>`). A fenced role goes to
          *     the agents listed for it, and to another agent only while it holds a live grant a person
-         *     approved (`POST /api/agents/{slug}/aws-role-requests`), for at most the grant's remaining time.
+         *     approved for THIS conversation (`POST /api/agents/{slug}/aws-role-requests`), for at most the grant's remaining time.
          *     404 for a role name canopy-web does not vend; 403 for a browser session, or `approval_required`
          *     (with `request_with`) for a fenced role and no live grant; 502 when AWS refused.
          */
@@ -9561,7 +9586,8 @@ export interface paths {
          * This agent's sealed AWS credentials for a role, for its machine to open
          * @description What this agent's machine can open for `role`: its standing key (`kind: key`, with what to
          *     ask STS), or the session an approver sealed to it for its live sealed grant (`kind: session`).
-         *     404 `no_sealed_source` when neither exists (use `POST aws-credentials`); 409 `session_pending`
+         *     A grant answers only the conversation that asked for it. With neither: 403 `approval_required` for a role
+         *     delivered sealed only, else 404 `no_sealed_source` (use `POST aws-credentials`); 409 `session_pending`
          *     while a sealed grant waits for its approver's browser to hand the session over.
          */
         readonly post: operations["agent_aws_sealed_credentials"];
@@ -9705,9 +9731,12 @@ export interface paths {
          * @description File a request for a role in `settings.CANOPY_AWS_ROLE_AGENTS` (a fenced role), with the
          *     reason and how long it should last. It files an approval (kind `agent.aws_role`) that an owner of
          *     the agent's workspace or a canopy superuser approves on its page (`approval_url`) with a passkey;
-         *     then `POST aws-credentials` vends the role to this agent until the grant ends. 404 for a role
+         *     then `POST aws-credentials` vends the role to this conversation of the agent until the grant ends. 404 for a role
          *     canopy-web does not vend; 422 for a role vended on ask (none today: every role is fenced) or one
-         *     this agent already gets with no approval. While a request for the same role is pending, asking again returns it (200).
+         *     this agent already gets with no approval. The
+         *     request and its grant belong to the conversation that asks, read from its login, or to the person whose own token
+         *     asks; 422 for a login that proves neither. While this asker's request for the same role is pending, asking again
+         *     returns it (200).
          */
         readonly post: operations["request_aws_role"];
         readonly delete?: never;
@@ -42386,6 +42415,23 @@ export interface components {
             readonly last_seen_at: string;
         };
         /**
+         * MachineLoginOut
+         * @description A short-lived login as the agent, for the machine whose device key signed for it.
+         */
+        readonly MachineLoginOut: {
+            /** Token */
+            readonly token: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            readonly expires_at: string;
+            /** Agent Slug */
+            readonly agent_slug: string;
+            /** Machine */
+            readonly machine: string;
+        };
+        /**
          * VaultKeeperPinsOut
          * @description The keepers' shared record of whose key they trusted: a `zk1` value under the
          *     vault key at `kv`, bound to the name `~keeper-pins`. Empty `value` until a keeper
@@ -44178,6 +44224,8 @@ export interface components {
             readonly Expiration: string;
             /** Rolearn */
             readonly RoleArn: string;
+            /** Grant */
+            readonly grant?: number | null;
         };
         /** AwsCredentialsIn */
         readonly AwsCredentialsIn: {
@@ -44432,6 +44480,18 @@ export interface components {
              * Format: date-time
              */
             readonly created_at: string;
+            /**
+             * Asked From
+             * @default
+             */
+            readonly asked_from: string;
+            /** Session Id */
+            readonly session_id?: string | null;
+            /**
+             * Session Url
+             * @default
+             */
+            readonly session_url: string;
         };
         /** AwsRoleRequestIn */
         readonly AwsRoleRequestIn: {
@@ -61803,6 +61863,12 @@ export interface components {
             } | null;
             /** Requested By */
             readonly requested_by: string;
+            /**
+             * Session Url
+             * @description The session it was asked from, app-relative: open it to redirect the agent. Empty when canopy does not know the session, or you may not read it.
+             * @default
+             */
+            readonly session_url: string;
             /** Reason */
             readonly reason: string;
             /** Evidence */
@@ -83828,6 +83894,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["AgentCredentialAlertOut"][];
+                };
+            };
+        };
+    };
+    readonly create_machine_login: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MachineLoginOut"];
                 };
             };
         };

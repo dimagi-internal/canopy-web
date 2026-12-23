@@ -9,6 +9,9 @@ from __future__ import annotations
 from django.conf import settings
 from django.utils import timezone
 
+from apps.api.errors import ProblemError
+
+from .aws_askers import Asker
 from .models import AgentAwsRoleRequest
 
 #: The approval's statuses, as the request's own once the approval closed without a yes.
@@ -57,11 +60,28 @@ def settle(row: AgentAwsRoleRequest, now=None) -> AgentAwsRoleRequest:
     return row
 
 
-def live_grant(agent, role: str, now=None) -> AgentAwsRoleRequest | None:
-    """The agent's approved, unrevoked CUSTODIAL grant for `role` that ends last, if one is live
-    now. A sealed grant is never vended by canopy-web's task role (`aws_sealed.live_sealed_grant`)."""
-    now = now or timezone.now()
-    return (AgentAwsRoleRequest.objects.filter(agent=agent, role=role, status=AgentAwsRoleRequest.APPROVED,
-                                               delivery=AgentAwsRoleRequest.CUSTODIAL,
-                                               revoked_at__isnull=True, expires_at__gt=now)
+def live_grant(agent, role: str, asker: Asker, delivery: str = AgentAwsRoleRequest.CUSTODIAL,
+               now=None) -> AgentAwsRoleRequest | None:
+    """The approved, unrevoked grant for `role` that ends last, live now, among those that are `asker`'s
+    (`aws_askers`): never another conversation's of the same agent. Of one `delivery`: a sealed grant is never
+    vended by canopy-web's task role."""
+    mine = asker.rows()
+    if mine is None:
+        return None
+    return (AgentAwsRoleRequest.objects.filter(mine, agent=agent, role=role, status=AgentAwsRoleRequest.APPROVED,
+                                               delivery=delivery, revoked_at__isnull=True,
+                                               expires_at__gt=now or timezone.now())
             .order_by("-expires_at").first())
+
+
+def needs_approval(agent, role: str, *, ending: bool = False) -> ProblemError:
+    """The 403 for a fenced role this caller holds no live grant for, saying how to ask."""
+    request_with = f"POST /api/agents/{agent.slug}/aws-role-requests"
+    return ProblemError(
+        403, "This AWS role needs a person's approval",
+        detail=(f"{agent.slug} holds no live grant for {role} in this conversation"
+                + (" (the grant ends in under 15 minutes)" if ending else "")
+                + f". A grant answers only the conversation that asked for it. Ask with {request_with} "
+                f"{{role, reason, minutes}} (canopy aws request --role {role} --reason ...); an owner of "
+                f"{agent.workspace_id} approves it with a passkey."),
+        members={"error": "approval_required", "request_with": request_with})

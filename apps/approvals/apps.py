@@ -12,6 +12,8 @@ class ApprovalsConfig(AppConfig):
     def ready(self) -> None:
         from apps.common import ticks  # noqa: PLC0415 — ready(): the app registry is loaded
 
+        from . import signals  # noqa: F401, PLC0415 — ready(): connects the receivers
+
         # Delivery happens on commit of the filing; this is the backstop for one that was lost (a
         # restart between the commit and the send), and the clock that expires what nobody decided.
         ticks.register("approvals.backstop", _backstop, 60)

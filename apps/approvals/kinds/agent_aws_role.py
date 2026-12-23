@@ -5,21 +5,24 @@ hand: its one param is the server-made `AgentAwsRoleRequest`, which holds the ag
 duration and the reason. These are AWS account rights, so the bar is a workspace owner of the
 agent's workspace or a canopy superuser, with a passkey; never an agent, and never the agent's own
 admins as such. Approving makes the request a grant that lasts its minutes from now; `aws-credentials`
-then vends the role to the agent until the grant ends or is revoked (`apps/agents/api_aws.py`).
+then vends the role to the conversation that asked (`apps/agents/aws_askers.py`) until the grant ends or is revoked (`apps/agents/api_aws.py`).
 """
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 from django.utils import timezone
 from pydantic import Field, ValidationError
 
-from apps.agents import aws_grants, aws_sealed
+from apps.agents import aws_askers, aws_grants, aws_sealed
 from apps.agents.credentials import zk_endorse
 from apps.agents.models import Agent, AgentAwsRoleRequest
 from apps.agents.schemas.vault import ZkEndorsementIn
 from apps.common.schemas import StrictModel
+from apps.harness import sensitivity, turn_asker
 from apps.workspaces import permissions as perms
+from apps.workspaces.links import scoped_url
 
 from . import Described, ExecError, Kind, KindError, register
 
@@ -50,10 +53,51 @@ def duration_words(minutes: int) -> str:
 
 
 def _row(pk: int) -> AgentAwsRoleRequest:
-    row = AgentAwsRoleRequest.objects.select_related("agent", "agent__user").filter(pk=pk).first()
+    row = (AgentAwsRoleRequest.objects.select_related("agent", "agent__user", "session", "turn__canopy_session")
+           .filter(pk=pk).first())
     if row is None:
         raise KindError(f"there is no AWS role request {pk}")
     return row
+
+
+def session_url(session) -> str:
+    return scoped_url(session.workspace_id, f"/sessions/{session.pk}") if session is not None else ""
+
+
+def _titled(session) -> str:
+    """The conversation's name, plainly a quotation: its people and its agent choose it, so it can neither close
+    its own quotes nor bring a link into canopy's words. None for a sensitive one, which canopy never names."""
+    if sensitivity.is_sensitive(session):
+        return ""
+    words = " ".join(re.sub(r"[“”\"]|https?://\S*", " ", session.title or "").split())
+    return f" “{words[:80]}”" if words else ""
+
+
+def started_by(turn) -> str:
+    """Who set the turn that asked going, in words."""
+    person = turn_asker.asking_person(turn)
+    if person is not None:
+        return f"started by {person.email}"
+    accountable = turn_asker.accountable_person(turn)
+    whose = f" set up by {accountable.email}" if accountable is not None else ""
+    if turn.initiator_via == "schedule" or turn.origin == turn.ORIGIN_CANOPY_SCHEDULER:
+        return f"started by a schedule{whose}"
+    if turn.initiator_kind == "system":
+        return f"started by canopy ({turn.initiator_via or 'no person asked'}){whose}"
+    return "with no person canopy can vouch for behind it"
+
+
+def asked_by(row: AgentAwsRoleRequest) -> str:
+    """The plan's line on whose the grant will be."""
+    if row.asked_from == AgentAwsRoleRequest.PERSON:
+        who = getattr(row.requested_by, "email", "") or "someone"
+        return (f"Asked by {who} with their own token, in no conversation: only their own token can use it, and "
+                f"none of {row.agent.display_name}'s conversations can")
+    session = aws_askers.session_of(row)
+    how = started_by(row.turn) if row.turn is not None else "whose run is gone"
+    where = (f"the conversation{_titled(session)} ({how}): {session_url(session)}" if session is not None
+             else f"one run ({how}) whose conversation canopy has not recorded yet")
+    return f"Only the conversation that asked can use it, no other of {row.agent.display_name}'s. It is {where}"
 
 
 def is_agent_login(user) -> bool:
@@ -67,7 +111,8 @@ class AgentAwsRole(Kind):
     params_model = Params
     needs = ("an owner or superuser of the agent's workspace, or a canopy superuser who is a member of it, "
              "with a passkey confirmation")
-    does = ("Lets the agent take the named AWS role from canopy-web for the minutes asked, from the moment "
+    does = ("Lets the one conversation of the agent that asked take the named AWS role for the minutes asked, "
+            "from the moment "
             "it is approved. Each set of keys lasts at most an hour and never past the grant, and AWS "
             "names the agent on every call. The approver or a workspace owner can revoke it.")
     step_up = True
@@ -86,9 +131,10 @@ class AgentAwsRole(Kind):
         return Described(
             workspace=agent.workspace_id,
             title=f"Let {name} take the AWS role {row.role} for {lasts}",
-            summary=f"{name} could use the AWS role {row.role} for {lasts} from your approval. {what}",
+            summary=f"One conversation of {name} could use the AWS role {row.role} for {lasts} from your approval. {what}",
             plan=[f"The agent {name} ({agent.workspace_id}) may take the AWS role {row.role}"
                   + (f" ({arn})" if arn else ""),
+                  asked_by(row),
                   f"What {row.role} can do: {what}",
                   (f"For {lasts} from your approval; each set of keys your browser makes lasts at most an hour "
                    "(a longer grant gets new keys from this page) and never past that"
@@ -125,6 +171,9 @@ class AgentAwsRole(Kind):
         """A sealed grant is approved together with its session, so it is never approved and left
         without keys: required for one, refused for a custodial one. Checked before anything runs."""
         row = _row(p.request)
+        if not row.asked_from:
+            raise KindError("this was asked before canopy recorded which conversation asks, so no conversation could "
+                            "use it; the agent can ask again")
         if row.delivery != AgentAwsRoleRequest.SEALED:
             return super().attachment(p, raw)
         if not raw:

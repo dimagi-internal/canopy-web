@@ -1041,10 +1041,73 @@ def uid_running(uid: int, *, proc: pathlib.Path = pathlib.Path("/proc")) -> bool
     return not pids
 
 
+#: When each turn user's home was last looked after. One that is busy is asked again a minute later,
+#: not an hour later: an agent at work most of the day has few idle moments.
+_CARED_FOR: dict[str, float] = {}
+CARE_LOOP_SECONDS = 60
+SWEEP_HOME_SECONDS = 900
+
+
+def sweep_home_argv(user: str, home: pathlib.Path, runner_home: str, unit: str) -> list:
+    """The `systemd-run` for a sweep of an agent's own work folders (`cloud_runner.py --sweep-home`).
+    It runs git in the agent's clones, and git runs what a clone's config names: so it is the
+    agent's user, in a sandbox like its turns' and with no network. The home is mounted where its
+    turns see it, because a worktree names its clone by that path."""
+    props = [
+        "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=tmpfs", "PrivateTmp=yes",
+        "PrivateNetwork=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes",
+        "ProtectControlGroups=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes", "UMask=0007",
+        "KillMode=control-group", f"RuntimeMaxSec={SWEEP_HOME_SECONDS}", "Nice=19", "IOSchedulingClass=idle",
+        f"ReadWritePaths={home} -{runner_home}",
+        "InaccessiblePaths=" + " ".join(f"-{p}" for p in HIDDEN),
+        "TemporaryFileSystem=/run/canopy", f"BindPaths={home}:{runner_home}",
+    ]
+    env = {"HOME": runner_home, "WORK_DIR": f"{runner_home}/work", "AGENT_ROOT": "/nonexistent",
+           "SCRATCH_ROOT": "/tmp", "LANG": "C.UTF-8",
+           "PATH": f"{SHARED_PREFIX}/current/bin:/usr/local/bin:/usr/bin:/bin"}
+    return ["systemd-run", "--quiet", "--collect", "--wait", "--pipe", f"--unit={unit}", f"--uid={user}",
+            f"--gid={user}", "--working-directory=/", *(f"--setenv={k}={v}" for k, v in env.items()),
+            *(f"--property={p}" for p in props), "--", "/usr/bin/python3", RELAY, "--sweep-home"]
+
+
+def sweep_home(root: pathlib.Path, runner: dict, slug: str, *, run=subprocess.run) -> dict:
+    """Sweep one idle agent's work folders. -> {at, freed, kept, error?}, also left for the
+    runner's `turn_users` check in `<runner>/sweeps.json`."""
+    user, home = turn_user(runner["id"], slug), turn_home(root, runner["id"], slug)
+    row = {"at": int(time.time()), "freed": 0, "kept": 0}
+    try:
+        res = run(sweep_home_argv(user, home, runner["home"], f"canopy-sweep-{user}"),
+                  capture_output=True, text=True, timeout=SWEEP_HOME_SECONDS + 60)
+        if res.returncode != 0:
+            raise ValueError((res.stderr or "").strip()[-200:] or f"exit {res.returncode}")
+        out = json.loads((res.stdout or "").strip().splitlines()[-1])
+        row.update(freed=int(out["freed"]), kept=len(out["kept"]))
+        for why in out["kept"]:
+            _log(f"runner {runner['id']}: {slug}'s old folder kept: {str(why)[:200]!r}")
+    except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError) as exc:
+        row["error"] = str(exc)[:200]
+        _log(f"runner {runner['id']}: {slug}'s work folders not swept: {exc}")
+    record = runner_root(root, runner["id"]) / "sweeps.json"
+    try:
+        rows = json.loads(record.read_text())
+    except (OSError, ValueError):
+        rows = {}
+    rows = rows if isinstance(rows, dict) else {}
+    rows[slug] = row
+    with contextlib.suppress(OSError):
+        tmp = record.with_suffix(".new")
+        tmp.write_text(json.dumps(rows))
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, record)
+    return row
+
+
 def trim_caches(root: pathlib.Path, runners, *, run=subprocess.run, running=uid_running,
-                script: pathlib.Path | None = None) -> list[str]:
+                script: pathlib.Path | None = None, now: float | None = None, sweep=sweep_home) -> list[str]:
     """Trim each idle agent's caches (prune_caches.py, installed beside this file) AS ITS TURN
-    USER: the home is that user's to write, so root follows nothing in it. -> whose were trimmed."""
+    USER: the home is that user's to write, so root follows nothing in it. Then sweep its work
+    folders (`sweep_home`). Each home at most every CACHES_EVERY. -> whose were trimmed."""
+    now = time.time() if now is None else now
     script = script or pathlib.Path(os.path.abspath(__file__)).with_name("prune_caches.py")
     if not script.is_file():
         return []
@@ -1057,8 +1120,9 @@ def trim_caches(root: pathlib.Path, runners, *, run=subprocess.run, running=uid_
                 pw = pwd.getpwnam(turn_user(runner["id"], home.name))
             except KeyError:
                 continue
-            if running(pw.pw_uid):
+            if now - _CARED_FOR.get(home.name + "@" + runner["id"], 0) < CACHES_EVERY or running(pw.pw_uid):
                 continue
+            _CARED_FOR[home.name + "@" + runner["id"]] = now
             try:
                 run(["/usr/bin/python3", "-I", str(script), "--home", str(home), "--idle", *CACHE_LIMITS],
                     user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], cwd="/", capture_output=True, timeout=900,
@@ -1066,6 +1130,8 @@ def trim_caches(root: pathlib.Path, runners, *, run=subprocess.run, running=uid_
                 done.append(home.name)
             except (OSError, subprocess.SubprocessError) as exc:
                 _log(f"runner {runner['id']}: {home.name}'s caches not trimmed: {exc}")
+            if runner.get("home") and not running(pw.pw_uid):
+                sweep(root, runner, home.name, run=run)
     return done
 
 
@@ -1673,7 +1739,7 @@ def serve(path: str = SOCKET_PATH) -> None:
                 trim_caches(server.root, server.runners, run=server.run)
             except Exception as exc:  # noqa: BLE001
                 _log(f"caches: {type(exc).__name__}: {exc}")
-            time.sleep(CACHES_EVERY)
+            time.sleep(CARE_LOOP_SECONDS)
     threading.Thread(target=_trim, daemon=True, name="caches").start()
     server.serve_forever()
 

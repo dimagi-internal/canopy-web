@@ -328,6 +328,9 @@ def revoke(key: RunnerDeviceKey, *, by) -> RunnerDeviceKey:
         key.revoked_by = by
         key.revoked_at = timezone.now()
         key.save(update_fields=["status", "revoked_by", "revoked_at"])
+        from . import machine_logins  # noqa: PLC0415 — only a revocation pays for it
+
+        machine_logins.revoke_for_key(key)
     audit.note_change(scope=f"runner-device-key:{key.runner.name}/{key.jkt[:12]}",
                       before=before, after=key.status)
     return key

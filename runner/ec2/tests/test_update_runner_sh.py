@@ -1093,16 +1093,21 @@ def test_at_warn_root_records_where_the_space_is_for_the_runners(runners_box):
     runners_box.disk_pct.write_text("89")
     (runners_box.root / "home" / "ubuntu").mkdir(parents=True, exist_ok=True)
     (runners_box.root / "tmp").mkdir(exist_ok=True)
-    (runners_box.root / "var" / "lib" / "canopy-turns").mkdir(parents=True, exist_ok=True)
+    agent = runners_box.root / "var" / "lib" / "canopy-turns" / "dimagi" / "home" / "ada"
+    slow = runners_box.root / "var" / "lib" / "canopy-turns" / "dimagi" / "agents" / "ada"
+    agent.mkdir(parents=True)
+    slow.mkdir(parents=True)
     runners_box._write_stub("du", 'for p in "$@"; do case "$p" in -*) ;; '
                                 '*ubuntu) printf "37580963840\\t%s\\n" "$p";; '
+                                '*agents/ada) exit 124;; '
                                 '*) printf "1024\\t%s\\n" "$p";; esac; done\n')
     assert runners_box.run().returncode == 0
     doc = json.loads((runners_box.home / "disk-usage.json").read_text())
     assert doc["pct"] == 89
     assert doc["largest"][0] == [str(runners_box.root / "home" / "ubuntu"), 37580963840]
     assert str(runners_box.root / "tmp") in [p for p, _ in doc["largest"]]
-    assert str(runners_box.root / "var" / "lib" / "canopy-turns") in [p for p, _ in doc["largest"]]
+    assert str(agent) in [p for p, _ in doc["largest"]]
+    assert doc["missed"] == [str(slow)]                      # said, not left out
     # Below warn the record goes away, so a runner never quotes a stale one.
     runners_box.disk_pct.write_text("40")
     assert runners_box.run().returncode == 0

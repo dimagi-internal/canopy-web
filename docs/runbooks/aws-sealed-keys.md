@@ -52,6 +52,7 @@ printed and never sent unsealed.
 - The canopy CLI asks `canopy aws request --delivery auto` by default: sealed when the role has an
   approvers' key, custodial otherwise. `canopy aws credentials` tries the sealed source first
   (`POST /api/agents/{slug}/aws-credentials/sealed`) and falls back to canopy-web's own route.
+  A grant answers only the conversation that asked (`apps/agents/aws_askers.py`): another one asks for its own.
   Update the CLI on every runner (`canopy update`).
 - Approving a sealed grant: the approval page makes the keys in your browser, with ONE passkey
   touch that both approves and opens your vault key; the approval carries the sealed keys, so a

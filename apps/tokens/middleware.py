@@ -104,7 +104,13 @@ class BearerTokenAuthMiddleware:
 
         kinds = P.ALL_KINDS - {P.PAT} if already_signed_in else P.ALL_KINDS
         found = P.resolve_bearer(raw, accept=kinds, client=client_label(
-            request.META.get("HTTP_USER_AGENT", ""), request.META.get("HTTP_X_CANOPY_CLIENT", "")))
+            request.META.get("HTTP_USER_AGENT", ""), request.META.get("HTTP_X_CANOPY_CLIENT", "")),
+            stored_login_may_trade=True)
+        if (found is not None and found.kind == P.PAT and stored_login.must_trade(found.token.pk)
+                and not stored_login.is_trade(request)):
+            from apps.api.errors import problem_response  # noqa: PLC0415 — only a refusal pays for it, like the file's others
+
+            return problem_response(403, title="Machine signature required", detail=stored_login.REFUSED)
 
         # A runner's own credential (apps/harness/models.RunnerAccessToken), bought
         # with its device key: it signs in as the runner's owner but opens only the

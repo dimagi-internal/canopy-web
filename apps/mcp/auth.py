@@ -133,7 +133,8 @@ class CanopyPATVerifier(TokenVerifier):
                         "token_id": grant.token_id, "token_label": f"turn:{grant.turn.pk}",
                         "turn_ids": sorted(grant.turn_ids), "tool_globs": grant.tool_globs,
                         "all_tools": grant.all_tools, "sensitive": grant.sensitive,
-                        "read_only": grant.read_only, "agent_task": grant.agent_task},
+                        "read_only": grant.read_only, "agent_task": grant.agent_task,
+                        "managed_child": grant.managed_child},
             )
         user, pat = await database_sync_to_async(_lookup_user)(token)
         if user is None:
