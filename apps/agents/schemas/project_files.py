@@ -18,6 +18,9 @@ class ProjectFileChangeIn(StrictModel):
 class ProjectFilesDraftIn(StrictModel):
     #: The live revision these changes are made on: 0 while nothing is live yet.
     base: int = Field(ge=0)
+    #: The draft already waiting, to add these changes to it. Without it a waiting draft is
+    #: 409 `draft_waiting`: add to it, or discard it first.
+    onto: int | None = Field(default=None, ge=1)
     changes: list[ProjectFileChangeIn] = Field(min_length=1, max_length=200)
     message: str = Field(default="", max_length=4000)
 
@@ -65,6 +68,25 @@ class ProjectFilesRevisionOut(StrictModel):
     changes: list[ProjectFileChangeOut]
 
 
+class SpecialtyAgentUseOut(StrictModel):
+    slug: str
+    opened: int
+    loaded: int
+
+
+class SpecialtyUseOut(StrictModel):
+    """How often a specialty was opened, and its skills loaded, over the last `days`
+    (`apps/agents/specialty_upkeep.py`)."""
+
+    days: int
+    opened: int
+    loaded: int
+    #: Loads by skill name; a skill nobody loaded is absent.
+    skills: dict[str, int]
+    #: The agents on it. Anyone else is counted in the totals only.
+    agents: list[SpecialtyAgentUseOut]
+
+
 class ProjectFilesOut(StrictModel):
     project: str
     live: ProjectFilesRevisionOut | None
@@ -80,6 +102,8 @@ class ProjectFilesOut(StrictModel):
     person_publishes_set: bool | None = None
     #: May the caller change `person_publishes` (the project's lead, an admin on it, a workspace owner).
     may_set_person_publishes: bool = False
+    #: Whether its agents use it. Null on an ordinary project.
+    use: SpecialtyUseOut | None = None
 
 
 class ProjectFilesSettingsIn(StrictModel):

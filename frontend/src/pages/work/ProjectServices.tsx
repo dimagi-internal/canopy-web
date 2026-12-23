@@ -17,7 +17,7 @@ import {
 import { Link } from 'react-router-dom'
 import { Section } from '@/components/objectPage/settingsLayout'
 import { vaultHref } from '@/lib/scopedLinks'
-import { Td, Th, Tr } from '@/components/DataTable'
+import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
 
 const KIND_LABEL: Record<string, string> = {
   kb: 'Knowledge',
@@ -131,6 +131,52 @@ export function ProjectServices({
     }
   }
 
+  const addForm = (
+    <form onSubmit={add} className="space-y-2" data-testid="add-service">
+      <div className="flex flex-wrap items-center gap-2">
+        <select value={kind} onChange={(e) => setKind(e.target.value as ProjectServiceKind)} aria-label="Kind" className={FIELD}>
+          <option value="skill">Skill</option>
+          <option value="mcp">MCP server</option>
+          <option value="plugin">Plugin</option>
+        </select>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder={isSkill ? 'Name, e.g. cite-givewell' : 'Name, e.g. salesforce'}
+          aria-label="Name"
+          className={`${FIELD} w-44`}
+        />
+        <input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder={isSkill ? 'Where it came from (optional)' : 'https://…'}
+          aria-label="URL"
+          className={`${FIELD} min-w-56 flex-1`}
+        />
+        <input
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder={isSkill ? 'When to use it' : 'What it is for (optional)'}
+          aria-label="Description"
+          className={`${FIELD} min-w-48 flex-1`}
+        />
+      </div>
+      {isSkill && (
+        <textarea
+          value={instructions}
+          onChange={(e) => setInstructions(e.target.value)}
+          placeholder="The instructions an agent follows when it uses this skill"
+          aria-label="Instructions"
+          rows={4}
+          className={`${FIELD} w-full font-mono`}
+        />
+      )}
+      <Button size="sm" type="submit" disabled={busy || !ready}>
+        Add to toolbox
+      </Button>
+    </form>
+  )
+
   return (
     <Section
       id="project-services"
@@ -145,7 +191,7 @@ export function ProjectServices({
               <Tr rule="bottom" head="label">
                 <Th density="snug">Kind</Th>
                 <Th density="snug">Name</Th>
-                <Th density="snug">How it reaches Claude</Th>
+                <Th density="snug" hideBelow="sm">How it reaches Claude</Th>
                 <Th density="snug" weight="inherit" />
               </Tr>
             </thead>
@@ -155,6 +201,7 @@ export function ProjectServices({
                   <Td density="roomy" tone="muted" nowrap>{KIND_LABEL[s.kind] ?? s.kind}</Td>
                   <Td density="roomy">
                     <div className="font-medium text-foreground">{s.name}</div>
+                    <PhoneLine><HowItLoads s={s} /></PhoneLine>
                     {s.description && <div className="text-[12px] text-muted-foreground">{s.description}</div>}
                     {s.url && s.kind !== 'kb' && (
                       <a href={s.url} target="_blank" rel="noreferrer" className="break-all text-[12px] text-primary hover:underline">
@@ -170,7 +217,7 @@ export function ProjectServices({
                       </details>
                     )}
                   </Td>
-                  <Td density="roomy">
+                  <Td density="roomy" hideBelow="sm">
                     <HowItLoads s={s} />
                   </Td>
                   <Td density="roomy" align="right">
@@ -220,51 +267,13 @@ export function ProjectServices({
           </ul>
         </div>
       )}
-      {detail.may_edit && (
-        <form onSubmit={add} className="space-y-2" data-testid="add-service">
-          <div className="flex flex-wrap items-center gap-2">
-            <select value={kind} onChange={(e) => setKind(e.target.value as ProjectServiceKind)} aria-label="Kind" className={FIELD}>
-              <option value="skill">Skill</option>
-              <option value="mcp">MCP server</option>
-              <option value="plugin">Plugin</option>
-            </select>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={isSkill ? 'Name, e.g. cite-givewell' : 'Name, e.g. salesforce'}
-              aria-label="Name"
-              className={`${FIELD} w-44`}
-            />
-            <input
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder={isSkill ? 'Where it came from (optional)' : 'https://…'}
-              aria-label="URL"
-              className={`${FIELD} min-w-56 flex-1`}
-            />
-            <input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={isSkill ? 'When to use it' : 'What it is for (optional)'}
-              aria-label="Description"
-              className={`${FIELD} min-w-48 flex-1`}
-            />
-          </div>
-          {isSkill && (
-            <textarea
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-              placeholder="The instructions an agent follows when it uses this skill"
-              aria-label="Instructions"
-              rows={4}
-              className={`${FIELD} w-full font-mono`}
-            />
-          )}
-          <Button size="sm" type="submit" disabled={busy || !ready}>
-            Add to toolbox
-          </Button>
-        </form>
-      )}
+      {detail.may_edit && (detail.kind === 'specialty' ? (
+        <details>
+          {/* Its own skills are its files; this is for the odd server or plugin. */}
+          <summary className="mb-2 cursor-pointer text-[13px] text-muted-foreground">Add to toolbox</summary>
+          {addForm}
+        </details>
+      ) : addForm)}
       {error && <p role="alert" className="mt-2 text-[12px] text-destructive">{error}</p>}
     </Section>
   )

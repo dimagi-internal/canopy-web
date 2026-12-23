@@ -13,12 +13,11 @@ secrets of every vault attached to the project. So:
 * every tree canopy writes is held to the file policy (`check_tree`): text files on the
   editable paths only, no executable bit, no symlink, and nothing shaped like a secret
   (secrets go in the project's vault);
-* anyone who may change the project drafts (`gates.may_edit_project`: an editor, a person
-  on it, its agents' logins), and a draft replaces the one before it;
-* only a PERSON who may change who is on the project — its lead, an admin on it, or an
-  owner of its workspace (`project_members.may_manage`), acting as themselves — publishes,
-  discards someone else's draft or rolls back. Those are the people the project's vaults
-  already open to, so publishing gives nobody a secret they could not read;
+* the people and agents its vaults already open to draft (`api_project_files._writer`), so
+  writing gives nobody a secret they could not read. One draft waits at a time, and a second
+  writer adds to it (`onto`) or discards it first: none is replaced unseen;
+* the same set publishes and rolls back, an agent only where a person does not
+  (`person_publishes`), and on a specialty only its lead agent (`agent_may_publish`);
 * revisions are append-only: nothing here deletes or edits a published tree.
 
 The repository is read through the projects connection (`apps/mcp/project_gateway.py`:
@@ -315,9 +314,29 @@ def _apply(base: ProjectFilesRevision | None, changes: list[dict]) -> dict[str, 
     return dict(sorted(files.items()))
 
 
-def create_draft(project: AgentProject, *, base: int, changes: list[dict], message: str, by) -> ProjectFilesRevision:
-    """The project's one draft, made or replaced: `changes` (`[{path, content | None}]`,
-    None deletes) applied to the LIVE revision `base` (0 when nothing is live yet)."""
+def _who(rev: ProjectFilesRevision) -> str:
+    if rev.author_agent is not None:
+        return rev.author_agent.slug
+    return getattr(rev.author_user, "email", "") or "someone"
+
+
+def _onto(old: ProjectFilesRevision | None, onto: int | None) -> None:
+    """Refuse a draft that would drop the one waiting, or that adds to one that is gone.
+    Its author is refused too: an agent's sessions share one login."""
+    if onto is not None and (old is None or old.number != onto):
+        raise Refused(f"revision {onto} is not a waiting draft; "
+                      + (f"draft {old.number} is" if old is not None else "none is waiting, so leave `onto` out"),
+                      409, code="stale_onto")
+    if old is not None and onto is None:
+        raise Refused(f"draft {old.number} by {_who(old)} is waiting ({' '.join(old.message.split())[:200]}): send "
+                      f"onto={old.number} to add your changes to it, or discard it first", 409, code="draft_waiting")
+
+
+def create_draft(project: AgentProject, *, base: int, changes: list[dict], message: str, by,
+                 onto: int | None = None) -> ProjectFilesRevision:
+    """The project's one draft: `changes` (`[{path, content | None}]`, None deletes) applied
+    to the LIVE revision `base` (0 when nothing is live yet), or to the waiting draft `onto`,
+    which the new one then carries whole and takes the place of."""
     if not changes:
         raise Refused("a draft needs at least one change", 422, code="empty")
     with transaction.atomic():
@@ -327,9 +346,12 @@ def create_draft(project: AgentProject, *, base: int, changes: list[dict], messa
             raise Refused(f"revision {base} is not live; the live revision is "
                           f"{live_rev.number if live_rev is not None else 'none (use 0)'}", 409, code="stale_base")
         old = draft(project)
+        _onto(old, onto)
+        files = _apply(old or live_rev, changes)
         if old is not None:
+            message = f"{message.strip()}\n\nAdded to draft {old.number} by {_who(old)}: {old.message}".strip()
             _discard(old)
-        rev = _new_revision(project, _apply(live_rev, changes), message=message, parent=live_rev, by=by)
+        rev = _new_revision(project, files, message=message, parent=live_rev, by=by)
         if live_rev is not None and rev.root_sha256 == live_rev.root_sha256:
             raise Refused("these changes leave the files exactly as they are live", 422, code="no_change")
     return rev
