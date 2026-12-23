@@ -77,6 +77,7 @@ import glob
 import hashlib
 import hmac
 import http.client
+import importlib
 import inspect
 import io
 import json
@@ -318,22 +319,31 @@ def _count_error() -> None:
     """Counts the exception being handled, if any. Nothing until `_report_errors` replaces it."""
 
 
+_REPORTS_ERRORS = False
+
+
 def _report_errors(runner_id: str) -> None:
     """Report this daemon's own errors to canopy: their kind, where in this code and how often, never what they said
     (`canopy_runner/error_report.py`, off the clone; without it this box runs the same and reports none). The classes
-    this file raises to say no, or to give up on purpose, are answers and not errors."""
-    global _count_error
+    this file raises to say no, or to give up on purpose, are answers and not errors.
+
+    Called at the start, and again once the clone is current: until then a new box has none, and an updated one still
+    has the clone of the version before."""
+    global _count_error, _REPORTS_ERRORS
+    if _REPORTS_ERRORS or not runner_id:
+        return
+    importlib.invalidate_caches()       # the clone may have changed under a folder Python has already listed
     try:
         from canopy_runner import error_report  # noqa: PLC0415
         from canopy_sdk import errors  # noqa: PLC0415
     except ImportError as exc:
-        _log(f"error reports: off, {exc.name or 'a package'} is not in this box's clone")
+        _log(f"error reports: off, {exc.name or 'a package'} is not in this box's clone ({exc})")
         return
     if error_report.install(
             lambda report: _api("POST", f"/runners/{runner_id}/errors", report, quiet=True),
             release=build_info()["sha"], root=str(pathlib.Path(__file__).resolve().parent),
             ignore=(JobRefused, StoredAgentError, MintTimeout, ForkError, ConfineError)):
-        _count_error = errors.capture
+        _count_error, _REPORTS_ERRORS = errors.capture, True
 
 
 # ── keyless: the box signs in as itself ─────────────────────────────────────
@@ -12242,6 +12252,7 @@ def _run_bootstrap() -> None:
         synced = sync_runner_src()
     finally:
         _release_claims("code")
+    _report_errors(_RUNNER_ID)
     if not synced:
         _set_check("bootstrap", "fail", f"no runner clone at {RUNNER_SRC_DIR}; agent bootstrap skipped")
         return

@@ -2595,6 +2595,39 @@ def test_a_failure_it_logs_and_survives_is_reported_without_its_words(cloud_runn
     assert [p["type"] for p in body["problems"]] == ["KeyError"] and "pat@" not in str(body)
 
 
+def test_a_runner_that_starts_on_the_clone_before_reports_once_its_clone_is_current(cloud_runner, monkeypatch, tmp_path):
+    """Its first start after an update, and a new box's: the packages arrive with the sync, not before it."""
+    from canopy_sdk import errors
+    packages = tmp_path / "clone"
+    (packages / "canopy_runner").mkdir(parents=True)
+    (packages / "canopy_runner" / "__init__.py").write_text("")
+    for name in [n for n in sys.modules if n.split(".")[0] == "canopy_runner"]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.syspath_prepend(str(packages))
+    monkeypatch.setattr(errors.Reporter, "start", lambda self: None)
+    monkeypatch.setattr(cloud_runner, "_RUNNER_ID", "r-1")
+    monkeypatch.setattr(cloud_runner, "ensure_updater_clone", lambda: None)
+    monkeypatch.setattr(cloud_runner, "RUNNER_SRC_DIR", str(tmp_path / "none"))
+    real = pathlib.Path(__file__).resolve().parents[2] / "canopy_runner" / "canopy_runner" / "error_report.py"
+
+    def sync():
+        (packages / "canopy_runner" / "error_report.py").write_text(real.read_text())
+        return True
+    monkeypatch.setattr(cloud_runner, "sync_runner_src", sync)
+    try:
+        cloud_runner._report_errors("r-1")
+        assert errors._installed is None
+        cloud_runner._run_bootstrap()
+        reporter = errors._installed
+        assert reporter is not None
+        cloud_runner._report_errors("r-1")
+        assert errors._installed is reporter      # once: what it has counted is kept
+    finally:
+        errors.uninstall()
+        for name in [n for n in sys.modules if n.split(".")[0] == "canopy_runner"]:
+            monkeypatch.delitem(sys.modules, name)
+
+
 def test_a_clone_without_the_sdk_costs_the_reports_and_nothing_else(cloud_runner, monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "canopy_sdk", None)
     cloud_runner._report_errors("r-1")
