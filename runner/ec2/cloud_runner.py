@@ -322,15 +322,32 @@ def _count_error() -> None:
 _REPORTS_ERRORS = False
 
 
+def _clone_is_this_version() -> bool:
+    """Is the clone at the commit this daemon was installed from? Yes when no stamp says which commit that is."""
+    sha = build_info()["sha"]
+    if not sha:
+        return True
+    try:
+        head = subprocess.run(["git", "-C", RUNNER_SRC_DIR, "rev-parse", "HEAD"], timeout=10,
+                              capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return head.returncode == 0 and head.stdout.strip() == sha
+
+
 def _report_errors(runner_id: str) -> None:
     """Report this daemon's own errors to canopy: their kind, where in this code and how often, never what they said
     (`canopy_runner/error_report.py`, off the clone; without it this box runs the same and reports none). The classes
     this file raises to say no, or to give up on purpose, are answers and not errors.
 
     Called at the start, and again once the clone is current: until then a new box has none, and an updated one still
-    has the clone of the version before."""
+    has the clone of the version before. That one's reporter is not used: what it leaves out is what THAT version left
+    out, and its reports would carry this version's name."""
     global _count_error, _REPORTS_ERRORS
     if _REPORTS_ERRORS or not runner_id:
+        return
+    if not _clone_is_this_version():
+        _log("error reports: not yet, this box's clone is not at the version it runs")
         return
     importlib.invalidate_caches()       # the clone may have changed under a folder Python has already listed
     try:
