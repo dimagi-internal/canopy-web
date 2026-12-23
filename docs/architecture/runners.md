@@ -245,8 +245,9 @@ worktree's gitdir and a transcript's cwd read the same to both.
   as its manifest and installed plugins (`_farm_manifests`); and the turn's own files
   (`CANOPY_AGENT_ENV_FILE`, `CANOPY_CALLER`, `--mcp-config`, its canopy login, a colleague's, its chat's
   key: `turn_login_paths`), copied in as the runner and taken over by root.
-  A farm unused for a day is removed by the broker's own minute loop, one a pass, never while a turn waits.
+  A farm no running turn has mounted is removed by the broker's own minute loop, one a pass (`_prune_farms`).
   `/run/canopy` is an empty tmpfs; the runner's token, state and gog secret stay out of sight.
+- **Its own download caches** are trimmed hourly, as the agent's own user, while it has no process (`trim_caches`).
 - **Egress:** on a locked runner (root's `egress.state.json`; no record counts as locked) the turn user may
   reach only its runner's proxy, in the broker's own chain (`CANOPY-TURN-EGRESS`), set at each spawn and
   every minute. A rule that will not go in refuses the turn user.

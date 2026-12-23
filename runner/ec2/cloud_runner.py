@@ -5016,11 +5016,13 @@ def install_turn_broker(box: dict, *, run=subprocess.run) -> bool:
                 TURN_BROKER_DIR.mkdir(mode=0o755, exist_ok=True)
                 (TURN_BROKER_DIR / "turn_broker.py").write_text(got.stdout)
                 os.chmod(TURN_BROKER_DIR / "turn_broker.py", 0o755)
-                # What it reads the box's shared toolchain with, from the same sha (or none).
-                se = _git_root("show", f"{ref}:runner/ec2/shared_env.py", run=run)
-                if se.returncode == 0 and se.stdout.strip():
-                    (TURN_BROKER_DIR / "shared_env.py").write_text(se.stdout)
-                    os.chmod(TURN_BROKER_DIR / "shared_env.py", 0o644)
+                # What it reads the box's shared toolchain with, and trims a turn user's caches
+                # with, from the same sha (or none).
+                for name in ("shared_env.py", "prune_caches.py"):
+                    part = _git_root("show", f"{ref}:runner/ec2/{name}", run=run)
+                    if part.returncode == 0 and part.stdout.strip():
+                        (TURN_BROKER_DIR / name).write_text(part.stdout)
+                        os.chmod(TURN_BROKER_DIR / name, 0o644)
                 res = run(["/usr/bin/python3", str(TURN_BROKER_DIR / "turn_broker.py"), "--install"],
                           capture_output=True, text=True, timeout=120)
                 return res.returncode == 0
