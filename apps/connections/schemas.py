@@ -14,6 +14,8 @@ from pydantic import Field, model_serializer
 from apps.agents.schemas import ZkEndorsementOut
 from apps.common.schemas import StrictModel
 
+from .choices import APP_REF
+
 
 class ProviderOut(StrictModel):
     name: str = Field(description="The provider's stable key, e.g. `salesforce`: the `{provider}` in every "
@@ -303,7 +305,8 @@ class ConnectionChoicesIn(StrictModel):
     signin_path: Literal["extension", "canopy_web"] | None = None
     gmail_mode: dict[str, Literal["local", "server"] | None] | None = Field(
         default=None, description="Apps to change, keyed `<workspace>/<app key>`; null puts one back to `server`. "
-                                  "Apps not named keep their mode.")
+                                  "Apps not named keep their mode.",
+        json_schema_extra={"propertyNames": {"pattern": f"^{APP_REF}$"}})
 
 
 class TemporaryEndedOut(StrictModel):

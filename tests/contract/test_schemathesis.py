@@ -122,6 +122,7 @@ _PER_ENDPOINT_EXCLUSIONS: dict[tuple[str, str], tuple[list, str]] = {
         [positive_data_acceptance], "`since` is an ISO-8601 time. " + _HCP_MALFORMED),
     ("POST", "/api/sites/contacts"): ([positive_data_acceptance], _OPAQUE_CREDENTIAL),
     ("POST", "/api/sites/contacts/erase"): ([positive_data_acceptance], _OPAQUE_CREDENTIAL),
+    ("POST", "/api/sites/capability-leases"): ([positive_data_acceptance], _OPAQUE_CREDENTIAL),
     ("POST", "/api/brain/flags/{flag_id}/acknowledge"): (
         [positive_data_acceptance], _FLAT_PATH_NAMES_NO_WORKSPACE),
     ("DELETE", "/api/brain/targets/{target_id}"): ([positive_data_acceptance], _FLAT_PATH_NAMES_NO_WORKSPACE),

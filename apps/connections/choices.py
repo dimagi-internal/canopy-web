@@ -27,7 +27,8 @@ MODES = ("local", "server")
 DEFAULT_MODE = "server"
 #: A workspace app, as `declarations.Surface.full_ref` spells it: a workspace slug and an app key
 #: (`workspace_apps.manifest.KEY`). Checked for shape only: a mode names no data and grants nothing.
-_APP_REF = re.compile(r"[a-z0-9][a-z0-9_-]{0,99}/[a-z][a-z0-9-]{0,39}")
+APP_REF = r"[a-z0-9][a-z0-9_-]{0,99}/[a-z][a-z0-9-]{0,39}"
+_APP_REF = re.compile(APP_REF)
 #: The most apps one person keeps a mode for: a mode for an app is one short entry, so this is never reached in
 #: use, and only bounds what a script could store.
 MAX_APPS = 200

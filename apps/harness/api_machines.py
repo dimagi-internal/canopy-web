@@ -6,6 +6,7 @@ import uuid
 
 from django.http import HttpRequest
 from django.utils import timezone
+from ninja import Query
 from ninja.errors import HttpError
 
 from apps.api.route_gates import gate
@@ -14,6 +15,9 @@ from . import machine_samples
 from .api import router
 from .runner_queries import machine_runners, runner_or_404
 from .schemas import MachineDetailOut, MachineFleetOut, MachineSamplesIn, MachineSamplesOut
+
+#: The longest range a caller may ask for: as far back as samples are kept.
+MAX_HOURS = machine_samples.KEEP_DAYS * 24
 
 
 @router.post("/runners/{runner_id}/machine-samples", response=MachineSamplesOut)
@@ -30,14 +34,12 @@ def _range(hours: float, until: dt.datetime | None) -> tuple[dt.datetime, dt.dat
     if until is not None and timezone.is_naive(until):
         until = until.replace(tzinfo=dt.UTC)
     end = min(until, now) if until is not None else now
-    if not 0 < hours <= machine_samples.KEEP_DAYS * 24:
-        raise HttpError(422, f"hours must be above 0 and at most {machine_samples.KEEP_DAYS * 24}")
     return end - dt.timedelta(hours=hours), end
 
 
 @router.get("/machines/", response=MachineFleetOut, summary="Every cloud machine I can see, now and over time")
 @gate("member")  # runner_queries.machine_runners: the tenant's fleet; turns by visible_turns_qs
-def list_machines(request: HttpRequest, hours: float = 24, until: dt.datetime | None = None):
+def list_machines(request: HttpRequest, hours: float = Query(24, gt=0, le=MAX_HOURS), until: dt.datetime | None = None):
     """Each cloud machine: its runners, how it is now, and its memory, processor, disk and
     turns over the last `hours` (up to 720), ending `until` (default now). `agents` says what
     each agent's turns held at their peak. `recorded_minutes` of `expected_minutes` says how
@@ -48,7 +50,7 @@ def list_machines(request: HttpRequest, hours: float = 24, until: dt.datetime | 
 
 @router.get("/machines/{key}/", response=MachineDetailOut, summary="One cloud machine, and the turns that ran on it")
 @gate("member")  # as the list; each turn's words by turn_access.redact
-def get_machine(request: HttpRequest, key: str, hours: float = 24, until: dt.datetime | None = None):
+def get_machine(request: HttpRequest, key: str, hours: float = Query(24, gt=0, le=MAX_HOURS), until: dt.datetime | None = None):
     """One machine by its `key` from `GET /machines/`: the same history, and every turn that
     ran on it in the range with its memory over time and the session it belongs to (named
     only to a caller who may read it)."""
