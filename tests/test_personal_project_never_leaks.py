@@ -213,6 +213,7 @@ def test_django_admin_shows_staff_no_more_than_the_api(world):
 #: A new entry is a claim that what it reads goes no further than the people who may
 #: read the row; if that is not so, filter it instead.
 QUERY_ALLOWLIST = {
+    ("apps/workspace_apps/jobs.py", "_vaults"): "resolves the handle an app's job names to its locked vaults; the approver sees the vaults' secret names, and nothing of the project is shown",
     ("apps/brain/knowledge/project.py", "_origins"): "projects every project's record into the graph; each fact rests on the project and is read only by project_read_q (knowledge.visibility), and its name only through read.names",
     ("apps/brain/knowledge/project.py", "check_stated"): "a learner may state only a workspace project of its run's workspaces, never a personal one",
     ("apps/agents/project_files.py", "_locked"): "re-reads, locked, the project the route already resolved through project_ws_or_404 (may_read_project)",

@@ -263,6 +263,8 @@ class WorkspaceVaultOut(StrictModel):
     name: str
     #: Its key version; 0 = no key yet.
     kv: int
+    #: Locked: no agent's turn reads it; it opens only for an app's job while an approval is live.
+    approved_jobs_only: bool = False
     #: Names only — never a value.
     secrets: list[str]
     #: The same secrets with when each changed and was last read.
@@ -277,6 +279,8 @@ class WorkspaceVaultOut(StrictModel):
 
 class VaultCreateIn(StrictModel):
     name: str
+    #: Locked: no agent's turn reads it; it opens only for an app's job while an approval is live.
+    approved_jobs_only: bool = False
 
 
 class VaultRenameIn(StrictModel):

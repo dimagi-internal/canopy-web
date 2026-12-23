@@ -3,7 +3,7 @@
 // A workspace's vaults, one row each, each linking to its own page (VaultTabs.test.tsx
 // covers what is on it). Values never appear: only names and counts.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, screen } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
 
@@ -36,6 +36,20 @@ describe('WorkspaceVaultsSection', () => {
     expect(screen.getByTestId('ws-vault-v1').textContent).toContain('every agent in dimagi and below')
     expect(screen.getByTestId('ws-vault-v2').textContent).toContain('runner cloud-ec2-2')
     expect(screen.getByTestId('ws-vault-v2').textContent).toContain('none yet')
+  })
+
+  it('makes a locked vault when asked, and says which vaults are locked', async () => {
+    api.listWorkspaceVaults.mockResolvedValue([
+      { vault_id: 'v1', workspace: 'dimagi', name: 'CI tokens', kv: 1, secrets: [], attachments: [], you: 'owner',
+        members: [], approved_jobs_only: true },
+    ])
+    api.createWorkspaceVault.mockResolvedValue({ vault_id: 'v2', workspace: 'dimagi' })
+    renderSection()
+    expect((await screen.findByTestId('ws-vault-v1')).textContent).toContain('locked')
+    fireEvent.change(screen.getByLabelText('New vault name'), { target: { value: 'More tokens' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'New vault' }))
+    await waitFor(() => expect(api.createWorkspaceVault).toHaveBeenCalledWith('dimagi', 'More tokens', true))
   })
 
   it('offers New vault only to an owner, who is the only one the server lets make one', async () => {

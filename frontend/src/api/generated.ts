@@ -5056,6 +5056,46 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/app-jobs/record": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The record a running app job works for
+         * @description With the run's token in `X-Canopy-App-Job`. 404 once the run or its turn is over.
+         */
+        readonly get: operations["get_app_job_record"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/app-jobs/record/actions/{action}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A running app job acts on its one record
+         * @description Only an update the app's manifest gives the job's role, on its own record.
+         */
+        readonly post: operations["act_app_job_record"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/embed/app-token": {
         readonly parameters: {
             readonly query?: never;
@@ -5751,6 +5791,28 @@ export interface paths {
          *     an app handles them; they never become anything more than that.
          */
         readonly post: operations["call_canopy_for_local_app"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runners/{runner_id}/turns/{turn_id}/app-job": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * What an approved app job may use, for the machine running it
+         * @description AWS keys and a record token for the ONE app job turn this runner is executing, only while
+         *     the run a person approved is live. A role given for the approved time is left out once that
+         *     time is up. Only with this runner's own runner token. 404 for any other turn.
+         */
+        readonly post: operations["turn_app_job"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -15688,7 +15750,7 @@ export interface paths {
         readonly put?: never;
         /**
          * Make a workspace vault
-         * @description `{name}`. Starts with no key (kv 0) and two links: the workspace's owners
+         * @description `{name, approved_jobs_only}`. Starts with no key (kv 0) and two links: the workspace's owners
          *     own it, and everyone with full access to an agent it is attached to is a member.
          */
         readonly post: operations["create_workspace_vault"];
@@ -35190,6 +35252,27 @@ export interface components {
             /** Draft */
             readonly draft: boolean;
         };
+        /** AppJobRecordOut */
+        readonly AppJobRecordOut: {
+            /** Id */
+            readonly id: number;
+            /** Data */
+            readonly data: {
+                readonly [key: string]: unknown;
+            };
+            /** Access Until */
+            readonly access_until: string;
+        };
+        /** AppJobActIn */
+        readonly AppJobActIn: {
+            /**
+             * Input
+             * @default {}
+             */
+            readonly input: {
+                readonly [key: string]: unknown;
+            };
+        };
         /** EmbedAppTokenOut */
         readonly EmbedAppTokenOut: {
             /** Token */
@@ -36162,6 +36245,23 @@ export interface components {
              */
             readonly args: {
                 readonly [key: string]: unknown;
+            };
+        };
+        /** AppJobAccessOut */
+        readonly AppJobAccessOut: {
+            /** Record Url */
+            readonly record_url: string;
+            /** Token */
+            readonly token: string;
+            /** Vaults */
+            readonly vaults: readonly string[];
+            /** Access Until */
+            readonly access_until: string;
+            /** Aws */
+            readonly aws: {
+                readonly [key: string]: {
+                    readonly [key: string]: string;
+                };
             };
         };
         /**
@@ -54869,6 +54969,11 @@ export interface components {
             readonly name: string;
             /** Kv */
             readonly kv: number;
+            /**
+             * Approved Jobs Only
+             * @default false
+             */
+            readonly approved_jobs_only: boolean;
             /** Secrets */
             readonly secrets: readonly string[];
             /**
@@ -54900,6 +55005,11 @@ export interface components {
         readonly VaultCreateIn: {
             /** Name */
             readonly name: string;
+            /**
+             * Approved Jobs Only
+             * @default false
+             */
+            readonly approved_jobs_only: boolean;
         };
         /** VaultRenameIn */
         readonly VaultRenameIn: {
@@ -78903,6 +79013,52 @@ export interface operations {
             };
         };
     };
+    readonly get_app_job_record: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppJobRecordOut"];
+                };
+            };
+        };
+    };
+    readonly act_app_job_record: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly action: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AppJobActIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppJobRecordOut"];
+                };
+            };
+        };
+    };
     readonly embed_app_token: {
         readonly parameters: {
             readonly query?: never;
@@ -79952,6 +80108,29 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["LocalAppCanopyCallOut"];
+                };
+            };
+        };
+    };
+    readonly turn_app_job: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+                readonly turn_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppJobAccessOut"];
                 };
             };
         };

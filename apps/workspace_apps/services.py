@@ -971,6 +971,12 @@ def render_text(text: str, rec: AppRecord, m: dict, inst: AppInstallation, *, pa
     return _PLACEHOLDER.sub(one, text or "")
 
 
+def fill(text: str, data: dict) -> str:
+    """`text` with each `{{field}}` as the record holds it, on one line."""
+    out = _PLACEHOLDER.sub(lambda m: str(data.get(m.group(1), "")), text or "")
+    return " ".join(out.split())[:300]
+
+
 def _recipients(e: dict, rec: AppRecord, inst: AppInstallation, params: dict) -> list[str]:
     if e.get("to_param"):
         raw = params.get(e["to_param"]) or ""
@@ -1127,6 +1133,19 @@ def _then(inst: AppInstallation, m: dict, action: str, spec: dict, rec: AppRecor
         )
 
 
+def _ask_for_job(jobs, inst: AppInstallation, m: dict, name: str, rec: AppRecord, user, space: str) -> dict:
+    if space != LIVE:
+        return {"type": "job", "job": name, "status": "test copy — not asked for"}
+    if not getattr(user, "is_authenticated", False):
+        raise Refused("sign in to start this")
+    try:
+        run = jobs.request(inst, name, m["jobs"][name], rec, user)
+    except jobs.JobRefused as exc:
+        raise Refused(str(exc), status=409) from exc
+    return {"type": "job", "job": name, "status": "waiting for approval",
+            "url": rec.data.get(run.spec["approval_field"]) or ""}
+
+
 @transaction.atomic
 def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int | None, input: dict,
         user, client_ip: str | None = None, public: bool = False, space: str = LIVE,
@@ -1250,6 +1269,13 @@ def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int |
         rec.delete()
         return {"id": record_id}
     _then(inst, m, action, spec, rec, pvals, user, label, space)
+    if m.get("jobs"):
+        from . import jobs  # noqa: PLC0415 — jobs reads this module
+
+        if spec.get("job"):
+            effects = [*effects, _ask_for_job(jobs, inst, m, spec["job"], rec, user, space)]
+        else:
+            jobs.record_changed(rec)
     if public or link is not None:
         return {"id": rec.pk}
     rec.refresh_from_db()

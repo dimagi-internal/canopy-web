@@ -848,6 +848,11 @@ is gone and the broker empties the jobs root. A non-zero exit, a timeout or a st
 again, and nor is a job a restart cut short: its runner going away stops it, and it finishes
 FAILED, "This machine restarted during the job."
 
+**An app's approved job** (`origin_ref.app_job`) also gets `canopy-run.json`: the runner asks
+canopy-web for it (`POST …/turns/<id>/app-job`), opens the job's locked vaults with its device
+key, and hands the file to the broker without writing it to its own disk. A first fetch that
+fails means the job doesn't start; later ones run every 15 minutes, and a 404 removes the file.
+
 **A stored agent's draft is tested as a job** (`job_repo` `canopy:<id>`, `_is_definition_check`): the
 files come from canopy-web instead of GitHub, the command is the draft's own `check` job or pytest
 over `tests/` with `uv`, and no token is staged or copied. The box reports `definition_checks`

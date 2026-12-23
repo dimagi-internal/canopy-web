@@ -34,6 +34,10 @@ AWSTemplateFormatVersion: '2010-09-09'
 #                                      The write roles (labs-readwrite, labs-config)
 #                                      are never assumed by canopy-web: they reach an
 #                                      agent sealed (apps/agents/aws_sealed.py)
+#   apps/workspace_apps/api_jobs.py    sts AssumeRole on the roles in
+#                                      CANOPY_APP_JOB_AWS_ROLES (config/settings/base.py),
+#                                      for an app job a person approved -> each role's TRUST
+#                                      policy names this role; nothing is granted here
 #   apps/connections/server_key.py     kms DeriveSharedSecret + GetPublicKey on
 #                                      canopy-web's connection key -> the KEY POLICY in
 #                                      canopy-web-connections-key.cfn.yaml names this role

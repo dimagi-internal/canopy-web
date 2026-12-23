@@ -122,6 +122,7 @@ PUBLIC_PATH_PREFIXES = (
     "/api/system/public-stats",  # auth=None — aggregates only, no names/ids (public explainer)
     "/api/beta-requests",        # auth=None — the public site's request-access form; grants nothing
     "/api/public-apps/",         # auth=None — an enabled AND public workspace app's public pages, projections and create-only forms (apps/workspace_apps)
+    "/api/app-jobs/",            # auth=None — self-enforces: a signed token for one running, approved app job, on its one record (apps/workspace_apps/api_jobs.py)
     # A stored agent's git repository (apps/agent_definitions/git_http.py): git asks
     # with HTTP Basic, which this middleware cannot see, and needs the view's own 401
     # with `WWW-Authenticate: Basic` to prompt — never a 302 to Google sign-in. The view

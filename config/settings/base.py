@@ -1036,6 +1036,18 @@ CANOPY_AWS_ROLE_AGENTS = env.json("CANOPY_AWS_ROLE_AGENTS", default={
 # names canopy-web's task role (connect-labs infra/labs-agent-readwrite.yml, labs-agent-config.yml),
 # so a custodial request or vend for one is refused here rather than failing at AWS.
 CANOPY_AWS_SEALED_ONLY_ROLES = env.list("CANOPY_AWS_SEALED_ONLY_ROLES", default=["labs-readwrite", "labs-config"])
+# AWS roles an app's approved job may use (apps/workspace_apps/jobs.py): name -> its ARN, the ONE app
+# (`<workspace>/<key>`), repo and job it is for, and the line the approver reads. Never vended to an
+# agent, and never without a live approval. Each role's trust policy names canopy-web's task role.
+CANOPY_APP_JOB_AWS_ROLES = env.json("CANOPY_APP_JOB_AWS_ROLES", default={
+    "ci-burst": {"arn": "arn:aws:iam::858923557655:role/ci-burst", "app": "dimagi/github-ci", "repo": "hal",
+                 "job": "ci-burst",
+                 "summary": "Start single-use CI machines of four small sizes from one fixed template, only in their "
+                            "own network, which reaches nothing else in AWS."},
+    "ci-burst-destroy": {"arn": "arn:aws:iam::858923557655:role/ci-burst-destroy", "app": "dimagi/github-ci",
+                         "repo": "hal", "job": "ci-burst",
+                         "summary": "List machines, and destroy the ones a CI burst started. Nothing else."},
+})
 CANOPY_AWS_STS_REGION = env("CANOPY_AWS_STS_REGION", default="us-east-1")
 MAIL_INBOUND_BUCKET = env("MAIL_INBOUND_BUCKET", default="")
 MAIL_INBOUND_TOPIC_ARN = env("MAIL_INBOUND_TOPIC_ARN", default="")

@@ -1593,6 +1593,108 @@ def test_readme_says_what_a_job_cannot_be_kept_from():
         assert needle in section, needle
 
 
+# ---- an app's approved job ---------------------------------------------------------------------
+
+ACCESS = {"record_url": "https://canopy.test/api/app-jobs/record", "token": "record-token-value",
+          "vaults": ["CI tokens"], "access_until": "2030-01-01T00:00:00+00:00",
+          "aws": {"start-role": {"AccessKeyId": "ASIAEXAMPLE", "SecretAccessKey": "aws-secret-value",
+                                 "SessionToken": "aws-session-value", "Expiration": "2030-01-01T00:00:00Z"}}}
+OPENED = {"values": {"GITHUB_TOKEN": "github-token-value\nsecond-line"},
+          "vault_layers": [{"vault": "CI tokens", "opened": True, "names": ["GITHUB_TOKEN"]}]}
+
+
+@pytest.fixture
+def app_job(jobs, monkeypatch):
+    """canopy-web's answers (the last one repeats) and the vault read, both recorded."""
+    jobs.answers, jobs.asked, jobs.read = [(200, ACCESS)], [], []
+
+    def api(method, path, body=None, **kw):
+        jobs.asked.append((method, path))
+        return jobs.answers.pop(0) if len(jobs.answers) > 1 else jobs.answers[0]
+
+    def doc(slug, turn_id, **kw):
+        jobs.read.append((slug, turn_id))
+        return OPENED
+
+    monkeypatch.setattr(jobs, "_api", api)
+    monkeypatch.setattr(jobs, "_cred_env_doc", doc)
+    return jobs
+
+
+def _go_app(mod, ref={"app_job": 7}):
+    out = []
+    ok, text = mod._run_job("r1", {"id": T1, "agent_slug": "eva", "job": "sync", "job_repo": "tools", "origin_ref": ref},
+                            out.extend)
+    return ok, text, out
+
+
+PRINT_ACCESS = ("import json, os\np = os.environ['CANOPY_JOB_TOKENS'] + '/canopy-run.json'\n"
+                "d = json.load(open(p))\nprint(sorted(d), sorted(d['secrets']), sorted(d['aws']))\n"
+                "print(d['token'], *d['secrets'].values(), *d['aws']['start-role'].values())\nprint(open(p).read())\n")
+
+
+def test_an_app_job_gets_its_access_and_none_of_it_reaches_the_output(app_job):
+    _define(app_job, ["python3", "x.py"], files={"x.py": PRINT_ACCESS})
+    ok, note, out = _go_app(app_job)
+    said = _text(out)
+    assert ok is True, note
+    assert "['access_until', 'aws', 'secrets', 'token', 'url'] ['GITHUB_TOKEN'] ['start-role']" in said
+    assert "[token] [token] ASIAEXAMPLE [token] [token]" in said
+    for value in ("record-token-value", "github-token-value", "aws-secret-value", "aws-session-value"):
+        assert value not in said + note
+    assert app_job.asked[0] == ("POST", f"/runners/r1/turns/{T1}/app-job") and app_job.read == [("eva", T1)]
+
+
+def test_an_app_jobs_turn_is_never_named_in_the_shared_read(runner, monkeypatch):
+    """`_turn_values` is kept per agent for its later turns, so it must not open this one's locked vault."""
+    asked = []
+    monkeypatch.setattr(runner, "_cred_env_doc",
+                        lambda slug, turn, outside_turn=False: asked.append(outside_turn) or {"values": {}})
+    monkeypatch.setattr(runner, "_TURN_VALUES", {})
+    for app_job in (True, False):
+        monkeypatch.setattr(runner._TURN_ENV, "app_job", app_job, raising=False)
+        runner._TURN_VALUES.clear()
+        runner._turn_values("eva")
+    assert asked == [True, False]
+
+
+def test_an_ordinary_job_asks_for_no_access(app_job):
+    _define(app_job, ["ls"])
+    assert _go_app(app_job, ref={})[0] is True and app_job.asked == []
+
+
+@pytest.mark.parametrize("answer, opened, says", [
+    ((404, None), OPENED, "approval has ended"),
+    ((502, None), OPENED, "didn't give this job its access"),
+    ((200, ACCESS), {"values": {}, "vault_layers": [{"vault": "CI tokens", "opened": False, "why": "no copy"}]},
+     "couldn't open the job's vault (CI tokens): no copy"),
+    ((200, ACCESS), {"values": {"GITHUB_TOKEN": "x" * 9}, "vault_layers": []}, "did not hand it over"),
+    ((200, ACCESS), {"values": {}, "vault_layers": [{"vault": "another", "opened": True, "names": []}]},
+     "did not hand it over"),
+])
+def test_an_app_job_never_starts_without_its_access(app_job, monkeypatch, tmp_path, answer, opened, says):
+    app_job.answers = [answer]
+    monkeypatch.setattr(app_job, "_cred_env_doc", lambda *a, **k: opened)
+    _define(app_job, ["touch", str(tmp_path / "ran")])
+    ok, note, _ = _go_app(app_job)
+    assert ok is False and says in note and not (tmp_path / "ran").exists()
+
+
+def test_an_app_jobs_access_is_refreshed_and_taken_away_when_it_ends(app_job, monkeypatch):
+    monkeypatch.setattr(app_job, "APP_JOB_REFRESH_SECONDS", 0.05)
+    newer = {**ACCESS, "token": "newer-token-value"}
+    app_job.answers = [(200, ACCESS), (502, None), (200, newer), (200, newer), (200, newer), (404, None)]
+    body = ("import json, os, time\np = os.environ['CANOPY_JOB_TOKENS'] + '/canopy-run.json'\nseen = []\n"
+            "for _ in range(1000):\n"
+            "    try:\n        t = json.load(open(p))['token'][:5]\n"
+            "    except FileNotFoundError:\n        t = 'gone'\n"
+            "    if t not in seen: seen.append(t)\n"
+            "    if t == 'gone': break\n    time.sleep(0.005)\nprint(seen)\n")
+    _define(app_job, ["python3", "x.py"], files={"x.py": body})
+    ok, _, out = _go_app(app_job)
+    assert ok is True and "['recor', 'newer', 'gone']" in _text(out)
+
+
 # ── a stored agent's draft, tested before it goes live ───────────────────────
 
 CHECK_TURN = {"id": T1, "agent_slug": "eva", "job": "check", "job_repo": "canopy:41", "prompt": "",

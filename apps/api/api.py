@@ -493,6 +493,8 @@ from apps.workspace_apps.api import public_router as public_apps_router  # noqa:
 from apps.workspace_apps.api import router as workspace_apps_router  # noqa: E402
 from apps.workspace_apps.api_browser import router as browser_apps_router  # noqa: E402
 from apps.workspace_apps.api_embed import router as embed_app_router  # noqa: E402
+from apps.workspace_apps.api_jobs import job_router as app_jobs_router  # noqa: E402
+from apps.workspace_apps.api_jobs import runner_router as app_jobs_runner_router  # noqa: E402
 from apps.slack.api import router as slack_config_router  # noqa: E402
 from apps.slack.ingest_api import router as slack_ingests_router  # noqa: E402
 from apps.slack.session_api import router as slack_session_router  # noqa: E402
@@ -553,6 +555,7 @@ api.add_router("/shareouts", shareouts_router)
 api.add_router("/dynamic-views", dynamic_views_router)
 api.add_router("", workspace_apps_router)
 api.add_router("", public_apps_router)
+api.add_router("", app_jobs_router)
 api.add_router("", embed_app_router)  # /api/embed/app-token: an app page framed on a host site
 api.add_router("/browser", browser_apps_router)  # the browser extension's panel: apps for a tab
 api.add_router("/local-apps", local_apps_router)
@@ -561,6 +564,7 @@ api.add_router("/meetings", meetings_router)
 api.add_router("/listen", listen_router)
 api.add_router("/runner", listen_runner_router)  # /api/runner/listen-sessions/pending, a runner key's read
 api.add_router("/harness/runners", local_apps_runner_router)
+api.add_router("/harness/runners", app_jobs_runner_router)
 api.add_router("/sessions", sessions_router)
 # Agents are workspace-scoped. Mounted flat (single, clean schema); the canonical
 # tenant URL /api/w/{ws}/agents/... is gated + stripped to this flat path by

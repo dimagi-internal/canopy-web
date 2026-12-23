@@ -278,6 +278,34 @@ says what exists (the data model's `_tasks`). A row is `tasks.task_out`; a query
 `comments` (the newest `ROW_COMMENTS`, oldest first), read for the whole page in two queries
 (`tasks.annotate_activity`). An action's response leaves them null / empty.
 
+## Jobs: work outside canopy, started from an app (`jobs.py`)
+
+A manifest's `jobs` names a **plain job** (a command from a repo's `main`, run on a cloud machine with no model:
+[runner-flags-and-schedules.md](runner-flags-and-schedules.md) § Plain jobs), the record it works for and what it may use.
+An action with `"job": name` makes the record and asks for the approval in one step. TEMPLATE-ONLY, and a version that
+adds or changes a job is an admin's to publish.
+
+- **A person approves each run.** An owner of the workspace, with a passkey (`jobs_kind.AppJob`, `app.job`), never an
+  agent. The page says the command, the hours, the AWS roles and the vaults' secret names, rendered from
+  `AppJobRun.spec`: a copy, taken when it was asked, of the manifest's entry, what the person filled in and which
+  vaults open. A later version of the app, an edit of the record or a vault attached afterwards changes nothing: the job
+  reads the approved values, and an edit before the yes makes it fail. One run of a job is open at a time.
+- **What the yes unlocks**, for the one turn running that run, on the machine holding it: the **locked vaults**
+  (`Vault.approved_jobs_only`, [vault.md](vault.md) § Workspace vaults) attached to the project in `vault_project`, and
+  AWS roles by name. `settings.CANOPY_APP_JOB_AWS_ROLES` binds each role to one app and one repo's job; an app cannot
+  name its way to another's, and each role's own trust policy names canopy-web's task role.
+- **It ends twice.** Roles in `aws.while_approved` stop at the approved time (AWS's shortest session is 15 minutes, so the
+  last keys can outlast it by up to that). The vaults and `aws.until_done`, which should only be able to clean up, last until the
+  record stops matching `running`, at most `CLEANUP_HOURS` more. Then everything locks at once, though the turn may still
+  be finishing. Keys already handed out live to their own expiry, an hour at most.
+- **The job's file.** The runner writes `$CANOPY_JOB_TOKENS/canopy-run.json` before the job starts and again every 15
+  minutes: `{url, token, secrets, aws, access_until}`. With `X-Canopy-App-Job: <token>`, `GET url` is the record and
+  `POST url/actions/<name>` runs an update the manifest gives the job's own `role`, on that record and no other
+  (`api_jobs.py`). The file goes away when the run is over.
+- **`tick` keeps it going.** While the record says the work is on and no turn is on it, the job is started again, with a
+  growing wait if it keeps ending quickly. So **a job must be safe to start twice** and find its own work again.
+- A **test copy** of the app asks for nothing.
+
 ## The overlay (`overlay.py`)
 
 The module docstring holds the rules. The ones to keep: the workspace **adds** only in

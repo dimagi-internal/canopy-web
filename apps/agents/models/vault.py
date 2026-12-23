@@ -363,6 +363,11 @@ class Vault(models.Model):
     #: read that asks "is a rotation due here?" costs nothing when none is.
     rotation_item = models.ForeignKey("agents.RotationItem", on_delete=models.SET_NULL, null=True, blank=True,
                                       related_name="+")
+    #: A locked vault: no ordinary turn of an agent it serves ever reads it
+    #: (`workspace_vaults.layers_for`). It opens only for a job a person approved, while that job
+    #: runs (`workspace_vaults.on_job_vaults`). Chosen when the vault is made and never changed, so
+    #: nothing saved under the promise can be read without it.
+    approved_jobs_only = models.BooleanField(default=False, db_default=False)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)

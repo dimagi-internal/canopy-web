@@ -132,6 +132,9 @@ def changes(old: dict, new: dict) -> list[str]:
     # canopy's model: what the pages show leaves canopy for it (dropping it widens nothing).
     if new.get("ai") and not old.get("ai"):
         out.append("lets the app's pages send what they show to canopy's AI model")
+    # Jobs: work outside canopy, with AWS roles and a locked vault once approved. Any change is an admin's.
+    if (old.get("jobs") or {}) != (new.get("jobs") or {}):
+        out.append("changes the jobs the app can ask to run, or what they may use once approved")
     # Host events: what a page sends to a site that frames it leaves canopy for that site.
     added_events = sorted({e["name"] for e in new.get("host_events") or []}
                           - {e["name"] for e in old.get("host_events") or []})

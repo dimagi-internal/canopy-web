@@ -116,7 +116,9 @@ export function VaultPage(): JSX.Element {
     <ObjectPage
       title={managesVault(vault) ? <VaultName vault={vault} onChange={setVault} /> : vault.name}
       context="Vault"
-      subtitle={`A workspace vault in ${vault.workspace}: only its members, and the machines they work for, can open it — canopy-web never can.`}
+      subtitle={vault.approved_jobs_only
+        ? `A locked vault in ${vault.workspace}: no agent reads it. It opens only for an app’s job a workspace owner approved, while that job runs — canopy-web never can.`
+        : `A workspace vault in ${vault.workspace}: only its members, and the machines they work for, can open it — canopy-web never can.`}
       actions={back}
     >
       <VaultView

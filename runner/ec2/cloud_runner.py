@@ -5778,6 +5778,25 @@ def note_off_disk_success(slug: str) -> None:
     remove_legacy_secret_files([slug])
 
 
+def _cred_env_doc(slug: str, turn_id: str, *, outside_turn: bool = False) -> dict:
+    """What `canopy cred env --runner --print-json` answers for `slug`, read for `turn_id`:
+    its `values`, and which vaults opened. Raises when it has no values. Never cached."""
+    env = _child_safe_env()
+    env.update(CANOPY_TOKEN=_bearer(min_life=300), **_cli_base_env(), AGENT_ROOT=AGENT_ROOT)
+    if outside_turn:
+        turn_id = ""
+        env.pop("CANOPY_TURN_ID", None)
+    if turn_id:
+        env["CANOPY_TURN_ID"] = turn_id
+    res = subprocess.run([_canopy_cli(), "cred", "env", "--slug", slug, "--runner",
+                          "--agent-root", AGENT_ROOT, "--print-json"], env=env,
+                         capture_output=True, text=True, timeout=_AGENT_ENV_TIMEOUT_SECONDS + 200)
+    doc = json.loads((res.stdout or "").strip().splitlines()[-1]) if res.returncode == 0 else None
+    if not isinstance(doc, dict) or not isinstance(doc.get("values"), dict):
+        raise RuntimeError(" ".join((res.stderr or "").split())[-300:] or f"exit {res.returncode}")
+    return doc
+
+
 def _turn_values(slug: str, *, now: float | None = None, outside_turn: bool = False) -> dict | None:
     """`slug`'s env values, resolved in memory by the canopy CLI as this runner, cached
     for `_AGENT_ENV_TTL_SECONDS`. On a failed refresh the last good values are kept
@@ -5794,22 +5813,12 @@ def _turn_values(slug: str, *, now: float | None = None, outside_turn: bool = Fa
         hit = _TURN_VALUES.get(slug)
         if hit and now - hit[0] < _AGENT_ENV_TTL_SECONDS:
             return hit[1]
-    env = _child_safe_env()
-    env.update(CANOPY_TOKEN=_bearer(min_life=300), **_cli_base_env(), AGENT_ROOT=AGENT_ROOT)
     turn_id = str((getattr(_TURN_ENV, "extra", None) or {}).get("CANOPY_TURN_ID") or "")
-    if outside_turn:
-        turn_id = ""
-        env.pop("CANOPY_TURN_ID", None)
-    if turn_id:
-        env["CANOPY_TURN_ID"] = turn_id
     try:
-        res = subprocess.run([_canopy_cli(), "cred", "env", "--slug", slug, "--runner",
-                              "--agent-root", AGENT_ROOT, "--print-json"], env=env,
-                             capture_output=True, text=True, timeout=_AGENT_ENV_TIMEOUT_SECONDS + 200)
-        doc = json.loads((res.stdout or "").strip().splitlines()[-1]) if res.returncode == 0 else None
-        values = doc.get("values") if isinstance(doc, dict) else None
-        if not isinstance(values, dict):
-            raise RuntimeError(" ".join((res.stderr or "").split())[-300:] or f"exit {res.returncode}")
+        # An app job's turn opens locked vaults, which this per-agent cache must never hold:
+        # only `_AppJobAccess` reads in its name.
+        doc = _cred_env_doc(slug, turn_id, outside_turn=outside_turn or getattr(_TURN_ENV, "app_job", False))
+        values = doc["values"]
     except Exception as exc:  # noqa: BLE001
         _TURN_ENV_ERRORS[slug] = " ".join(str(exc).split())[:300]
         _set_check(f"env.{slug}", "warn", f"could not resolve {slug}'s env in memory: {exc}")
@@ -9829,6 +9838,8 @@ JOB_DEADLINE_SLACK_SECONDS = 60
 JOB_POLL_SECONDS = 0.5
 JOB_BATCH_SECONDS = 5.0
 JOB_TOKEN_TICK_SECONDS = 60.0
+#: How often an app job's access is fetched again: its AWS keys last an hour at most.
+APP_JOB_REFRESH_SECONDS = 15 * 60.0
 JOB_OUTPUT_CAP_BYTES = 1024 * 1024
 #: One POST's worth of a job's output, well under the events route's request limit.
 JOB_EVENT_CHUNK = 128 * 1024
@@ -10440,6 +10451,81 @@ def _job_copy_tokens(turn_id: str, slug: str, copied: dict, output: _JobOutput) 
             copied.pop(provider, None)
 
 
+class _AppJobAccess:
+    """What an approved APP job may use (canopy-web `apps/workspace_apps/jobs.py`), kept in the
+    job's `canopy-run.json` while canopy-web still gives it: a token for the app's record, the
+    values of its locked vaults, its AWS keys. None of it touches the runner's own disk.
+
+    The first fetch must work or the job doesn't start. Later ones run beside the job every
+    `APP_JOB_REFRESH_SECONDS`, because AWS keys last an hour at most: a failed one leaves the
+    copy it has and is tried again, and a 404 (the run is over) takes the copy away."""
+
+    PROVIDER = "canopy-run"
+
+    def __init__(self, runner_id: str, turn_id: str, slug: str, output: _JobOutput):
+        self._path = f"/runners/{runner_id}/turns/{turn_id}/app-job"
+        self._turn_id, self._slug, self._output = turn_id, slug, output
+        self._due = 0.0
+        self._thread: threading.Thread | None = None
+
+    def _secrets(self, vaults: list) -> dict:
+        """The values of the vaults named: canopy-web answers a read in this turn's name with those alone."""
+        if not vaults:
+            return {}
+        try:
+            doc = _cred_env_doc(self._slug, self._turn_id)
+        except Exception as exc:  # noqa: BLE001
+            raise JobRefused(f"This machine couldn't open the job's vault: {str(exc)[:300]}") from None
+        layers = doc.get("vault_layers") or []
+        if sorted(str(la.get("vault")) for la in layers if la.get("opened")) != sorted(vaults):
+            why = "; ".join(str(la.get("why") or la.get("fix")) for la in layers if not la.get("opened"))
+            raise JobRefused(f"This machine couldn't open the job's vault ({', '.join(vaults)}): "
+                             f"{why or 'canopy did not hand it over'}")
+        return {str(k): str(v) for k, v in doc["values"].items()}
+
+    def _fetch(self) -> bytes:
+        """The file's bytes, their secrets already on the scrub list; empty once the run is over."""
+        status, got = _api("POST", self._path, {})
+        if status == 404:
+            return b""
+        if status != 200 or not isinstance(got, dict):
+            raise JobRefused(f"canopy didn't give this job its access (error {status}).")
+        secrets = self._secrets(got.get("vaults") or [])
+        aws = got.get("aws") or {}
+        held = (got["token"], *secrets.values(),
+                *(keys[k] for keys in aws.values() for k in ("SecretAccessKey", "SessionToken")))
+        # As the value, and as the file spells it (a key of several lines).
+        self._output.add_tokens(s.encode() for v in held if len(v) >= 8 for s in {v, json.dumps(v)[1:-1]})
+        return json.dumps({"url": got["record_url"], "token": got["token"], "secrets": secrets, "aws": aws,
+                           "access_until": got["access_until"]}).encode()
+
+    def refresh(self) -> bool:
+        """Bring the job's copy up to date; False once there is nothing more to give."""
+        data = self._fetch()
+        _job_broker("write_token", data, turn=self._turn_id, provider=self.PROVIDER, size=len(data))
+        self._due = time.monotonic() + APP_JOB_REFRESH_SECONDS
+        return bool(data)
+
+    def start(self) -> None:
+        if not self.refresh():
+            raise JobRefused("This job's approval has ended, so it didn't run.")
+
+    def tick(self) -> None:
+        """Refresh beside the job when it is due: a slow read never holds up its output or its stop."""
+        if time.monotonic() < self._due or (self._thread is not None and self._thread.is_alive()):
+            return
+        self._due = time.monotonic() + JOB_TOKEN_TICK_SECONDS   # a failure is tried again then
+
+        def run() -> None:
+            try:
+                self.refresh()
+            except Exception as exc:  # noqa: BLE001 — no sentence here holds a value
+                _log(f"warn: job {self._turn_id[:8]}: its access was not refreshed: {exc}")
+
+        self._thread = threading.Thread(target=run, daemon=True, name=f"app-job-{self._turn_id[:8]}")
+        self._thread.start()
+
+
 def _job_low_disk() -> bool:
     try:
         return shutil.disk_usage(JOBS_ROOT).free < JOB_MIN_FREE_BYTES
@@ -10491,12 +10577,15 @@ def _job_read_frames(conn, output: _JobOutput, result: dict, done: threading.Eve
         done.set()
 
 
-def _job_supervise(turn_id: str, slug: str, spec: JobSpec, output: _JobOutput) -> tuple[bool, str]:
+def _job_supervise(turn_id: str, slug: str, spec: JobSpec, output: _JobOutput,
+                   access: _AppJobAccess | None = None) -> tuple[bool, str]:
     """Start the unit, stream it, refresh its tokens, and end it. Closing the connection, any
     way this ends, is itself a stop: the broker stops a job whose runner has gone."""
     copied: dict = {}
     _job_copy_tokens(turn_id, slug, copied, output)
-    seconds = spec.timeout_minutes * JOB_SECONDS_PER_MINUTE
+    if access is not None:
+        access.start()
+    seconds =spec.timeout_minutes * JOB_SECONDS_PER_MINUTE
     try:
         conn = _job_broker_connect("start", turn=turn_id, slug=slug, run=spec.run, timeout_seconds=seconds)
     except OSError:
@@ -10524,6 +10613,8 @@ def _job_supervise(turn_id: str, slug: str, spec: JobSpec, output: _JobOutput) -
             if now >= next_tick and reason is None:
                 _job_copy_tokens(turn_id, slug, copied, output)
                 next_tick = now + JOB_TOKEN_TICK_SECONDS
+            if access is not None and reason is None:
+                access.tick()
     finally:
         with contextlib.suppress(OSError):
             conn.shutdown(socket.SHUT_WR)   # if a raise brought us here: the broker stops the job
@@ -10577,7 +10668,10 @@ def _run_job(runner_id: str, turn: dict, emit) -> tuple[bool, str]:
                 spec = _job_spec_from_archive(data, str(turn.get("job") or ""))
             holder = _job_broker_hold(data, turn_id)
             del data
-            return _job_supervise(turn_id, slug, spec, _JobOutput(emit))
+            output = _JobOutput(emit)
+            approved = bool((turn.get("origin_ref") or {}).get("app_job"))
+            access = _AppJobAccess(runner_id, turn_id, slug, output) if approved else None
+            return _job_supervise(turn_id, slug, spec, output, access)
         except JobWedged as exc:
             _job_drop_capability(str(exc))
             return False, str(exc)
@@ -18849,6 +18943,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                         **(SENSITIVE_DATA_ENV if SENSITIVE_DATA_MODE else {})}
         _clear_canopy_needs_auth()
         _TURN_ENV.extra = dict(per_turn)
+        _TURN_ENV.app_job = bool((turn.get("origin_ref") or {}).get("app_job"))
         _TURN_ENV.settings = None
         # The chat a person is watching, whose agent may ask them (run_acp). Not a
         # confined turn's: it is never recorded, so there is no binding to show on.

@@ -188,9 +188,9 @@ export async function listWorkspaceVaults(slug: string): Promise<WorkspaceVaultO
     'Could not load this workspace’s vaults')
 }
 
-export async function createWorkspaceVault(slug: string, name: string): Promise<WorkspaceVaultOut> {
+export async function createWorkspaceVault(slug: string, name: string, approvedJobsOnly = false): Promise<WorkspaceVaultOut> {
   return need<WorkspaceVaultOut>(await apiV2.POST('/api/workspaces/{slug}/vaults', {
-    params: { path: { slug } }, body: { name } }), 'Could not make the vault')
+    params: { path: { slug } }, body: { name, approved_jobs_only: approvedJobsOnly } }), 'Could not make the vault')
 }
 
 /** One workspace vault: its members (and why), what it serves, its secrets' names. */

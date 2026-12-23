@@ -114,6 +114,9 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   link to the request's page (`cards.STEP_UP_APPROVE`), the push opens that page, and the page asks
   for the passkey. Decline needs none and stays on every channel.
 
+- **A kind may be the platform's to file** (`own_route`): `app.job` is made only by an app's action
+  ([workspace-apps.md](workspace-apps.md) § Jobs), never through `POST /api/approvals/`.
+
 ## Delivery (`delivery.deliver`)
 
 Who is told is `Kind.recipients`: the people accountable, not everyone who could approve (by

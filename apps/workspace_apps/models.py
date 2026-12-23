@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 LIVE = "live"
 
@@ -338,3 +339,45 @@ class AppAiCall(models.Model):
     class Meta:
         indexes = [models.Index(fields=["user", "-created_at"]),
                    models.Index(fields=["installation", "-created_at"])]
+
+
+class AppJobRun(models.Model):
+    """One run of a job an app declares, for one record: asked for by a person, approved by an
+    owner with a passkey, and live until the record says the work is over or `hard_end` (`jobs.py`)."""
+
+    WAITING, LIVE, ENDED, CLOSED = "waiting", "live", "ended", "closed"
+    STATUSES = [(WAITING, "waiting for approval"), (LIVE, "live"), (ENDED, "ended"), (CLOSED, "never approved")]
+    OPEN = (WAITING, LIVE)
+
+    installation = models.ForeignKey(AppInstallation, on_delete=models.CASCADE, related_name="job_runs")
+    #: The job's name in the manifest's `jobs`.
+    name = models.CharField(max_length=40)
+    record = models.ForeignKey(AppRecord, null=True, on_delete=models.SET_NULL, related_name="job_runs")
+    #: The manifest's entry as it stood when this was asked for: what was approved is what runs.
+    spec = models.JSONField()
+    minutes = models.PositiveIntegerField()
+    status = models.CharField(max_length=10, choices=STATUSES, default=WAITING)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    approval = models.ForeignKey("approvals.ApprovalRequest", null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name="+")
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name="+")
+    approved_at = models.DateTimeField(null=True, blank=True)
+    #: When the approved time is up, and when the clean-up that may follow it is cut off.
+    access_until = models.DateTimeField(null=True, blank=True)
+    hard_end = models.DateTimeField(null=True, blank=True)
+    #: The latest turn that ran (or runs) the job; only this one is given anything.
+    turn = models.ForeignKey("harness.Turn", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    starts = models.PositiveIntegerField(default=0)
+    short_ends = models.PositiveIntegerField(default=0)
+    next_start_at = models.DateTimeField(null=True, blank=True)
+    note = models.CharField(max_length=300, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["installation", "name"], name="one_open_app_job_run",
+                                               condition=models.Q(status__in=("waiting", "live")))]
+
+    def over(self, now=None) -> bool:
+        return self.hard_end is None or (now or timezone.now()) >= self.hard_end

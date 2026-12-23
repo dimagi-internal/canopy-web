@@ -80,6 +80,10 @@ docs/architecture/embedding-app-pages.md). They carry no authority: the host re-
 What they carry leaves canopy for that site, so a version that adds one is an admin's to publish
 (`template_diff`). TEMPLATE-ONLY, like ``ai``: no overlay op reaches it.
 
+``jobs`` name plain jobs an action may ask a workspace owner to approve (``"job": name`` on a ``create``): the
+agent and repo command that runs, the record it works for, the role it acts on that record with, the hours, and the
+locked vaults and AWS roles the approval unlocks (`jobs.py`). TEMPLATE-ONLY.
+
 A template's manifest is the base; a workspace's changes are an overlay on it
 (`overlay.py`), and what runs is the two composed — validated here again, so a
 composition that breaks a rule is refused like a hand-written one.
@@ -606,6 +610,10 @@ def _validate_actions(raw, roles: set[str], collections: dict, settings: dict, l
                  "params": params, "then": _validate_then(f"{where}.then", spec.get("then"), coll, collections,
                                                           params),
                  "bulk": bool(spec.get("bulk", False)) and op != "create" and role not in ("public", "link")}
+        if spec.get("job") is not None:  # checked against the app's `jobs` in `_validate_jobs`
+            if op != "create" or role in ("public", "link"):
+                _fail(f"{where}.job", "is asked for by an action that creates the record, for a signed-in person")
+            entry["job"] = spec["job"]
         if when is not None:
             entry["when"] = _validate_where(f"{where}.when", when, fields, lists=True)
         if actor_field is not None:
@@ -1219,6 +1227,87 @@ def _validate_ai(raw) -> dict | None:
     return {"purpose": purpose}
 
 
+#: A plain job's name in a repo's `.canopy/jobs.yaml`, and a repo's bare name.
+_JOB = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+_ROLE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+MAX_JOB_HOURS = 8
+_JOB_KEYS = {"agent", "repo", "job", "collection", "role", "hours_field", "max_hours", "vault_project", "aws", "running",
+             "approved", "declined", "lost", "approval_field", "summary"}
+
+
+def _validate_jobs(raw, roles: dict, collections: dict, actions: dict) -> dict:
+    """Work outside canopy an action asks for and an owner approves (`jobs.py`): {name: {agent, repo, job (in
+    that repo's .canopy/jobs.yaml), collection, role (the job's own, on its one record), hours_field, max_hours,
+    vault_project?, aws? {while_approved: [role], until_done: [role]}, running (the record while the work is on),
+    approved / declined / lost (what canopy sets then), approval_field, summary}}."""
+    asked = {a["job"] for a in actions.values() if a.get("job") is not None}
+    if raw in (None, {}):
+        if asked:
+            _fail("jobs", f"must declare the jobs its actions ask for: {', '.join(sorted(map(str, asked)))}")
+        return {}
+    if not isinstance(raw, dict) or len(raw) > 5:
+        _fail("jobs", "must be an object of at most 5 {name: {agent, repo, job, collection, role, …}}")
+    out = {}
+    for name, spec in raw.items():
+        where = f"jobs.{name}"
+        if not IDENT.match(name) or not isinstance(spec, dict):
+            _fail(where, "must be an object, under an identifier")
+        if set(spec) - _JOB_KEYS:
+            _fail(where, f"unknown: {', '.join(sorted(set(spec) - _JOB_KEYS))}")
+        for k, rx, words in (("agent", KEY, "an agent's slug"), ("job", _JOB, "a job's name in the repo's .canopy/jobs.yaml"),
+                             ("repo", _REPO, "a repo's bare name")):
+            if not isinstance(spec.get(k), str) or not rx.fullmatch(spec[k]):
+                _fail(f"{where}.{k}", f"must be {words}")
+        coll = spec.get("collection")
+        if coll not in collections:
+            _fail(f"{where}.collection", "must name a collection of this app")
+        fields = collections[coll]["fields"]
+        if spec.get("role") not in roles:
+            _fail(f"{where}.role", "must name one of the app's own roles")
+        if fields.get(spec.get("hours_field"), {}).get("type") != "number":
+            _fail(f"{where}.hours_field", "must name a number field of the collection")
+        if fields.get(spec.get("approval_field"), {}).get("type") != "url":
+            _fail(f"{where}.approval_field", "must name a url field of the collection")
+        hours = spec.get("max_hours", MAX_JOB_HOURS)
+        if type(hours) is not int or not 1 <= hours <= MAX_JOB_HOURS:
+            _fail(f"{where}.max_hours", f"must be 1 to {MAX_JOB_HOURS}")
+        summary = str(spec.get("summary") or "").strip()
+        if not summary or len(summary) > 200:
+            _fail(f"{where}.summary", "say what it starts, in at most 200 characters ({{field}} is the record's)")
+        project = spec.get("vault_project") or ""
+        if project and (not isinstance(project, str) or len(project) > 100):
+            _fail(f"{where}.vault_project", "must be a project's handle")
+        aws_raw = spec.get("aws") or {}
+        if not isinstance(aws_raw, dict) or set(aws_raw) - {"while_approved", "until_done"}:
+            _fail(f"{where}.aws", "must be {while_approved: [role], until_done: [role]}")
+        aws = {k: list(aws_raw.get(k) or []) for k in ("while_approved", "until_done")}
+        if any(not isinstance(r, str) or not _ROLE_NAME.fullmatch(r) for v in aws.values() for r in v) \
+                or sum(map(len, aws.values())) > 4:
+            _fail(f"{where}.aws", "names at most 4 AWS roles")
+        running = _validate_where(f"{where}.running", spec.get("running"), fields, lists=True)
+        sets = {k: _validate_where(f"{where}.{k}", spec.get(k), fields) for k in ("approved", "declined", "lost")}
+        if not running or not all(sets.values()):
+            _fail(where, "says `running`, `approved`, `declined` and `lost` as {field: value}")
+
+        def still(values: dict) -> bool:
+            return all((values.get(k) in v if isinstance(v, list) else values.get(k) == v)
+                       for k, v in running.items() if k in values)
+
+        if not still(sets["approved"]) or still(sets["declined"]) or still(sets["lost"]):
+            _fail(f"{where}.running", "holds once approved, and no longer once declined or lost")
+        starters = [a for a in actions.values() if a.get("job") == name]
+        if not starters or any(a["collection"] != coll or not still(a["set"]) for a in starters):
+            _fail(where, "needs an action with this `job` that creates its record, already matching `running`")
+        out[name] = {"agent": spec["agent"], "repo": spec["repo"], "job": spec["job"], "collection": coll,
+                     "role": spec["role"], "hours_field": spec["hours_field"], "max_hours": hours,
+                     "vault_project": project, "aws": aws, "running": running, **sets,
+                     "approval_field": spec["approval_field"], "summary": summary}
+    if asked - set(out):
+        _fail("jobs", f"does not declare {', '.join(sorted(map(str, asked - set(out))))}")
+    return out
+
+
 def _validate_host_events(raw) -> list | None:
     """The messages a member page may send to a site that frames it (`canopy.host.emit`). Only the
     declared names are sent; the shell checks each against this list, and the host re-checks what it
@@ -1368,4 +1457,7 @@ def validate(raw) -> dict:
     host_events = _validate_host_events(raw.get("host_events"))
     if host_events:  # likewise: only when declared (an empty list is none)
         out["host_events"] = host_events
+    jobs = _validate_jobs(raw.get("jobs"), roles, collections, actions)
+    if jobs:  # likewise
+        out["jobs"] = jobs
     return out
