@@ -1,0 +1,310 @@
+# A server that sleeps when nobody is using it and wakes when somebody opens it.
+#
+# This stack is the WAKER for one server that already exists: a stoppable EC2 instance, or an ECS service that runs
+# 0 or 1 tasks. It changes nothing in the server's own stack, and deleting it leaves the server on its old route.
+# What it does and how to choose the parameters: the SDK README, "Wake on visit".
+#
+# `python -m canopy_sdk.ondemand wake-on-visit > waker.yaml` writes the template to deploy, with waker.py inside.
+#
+#   aws cloudformation deploy --stack-name <name>-waker --template-file waker.yaml \
+#     --capabilities CAPABILITY_IAM --parameter-overrides Name=<name> Owner=<owner> ...
+#
+# Start with SleepEnabled=false: it wakes and measures, and logs "would_sleep" where it would have stopped the server.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Wakes one server when somebody visits it, and puts it to sleep when nobody does.
+
+Parameters:
+  Name:
+    Type: String
+    AllowedPattern: "[a-z0-9][a-z0-9-]{1,40}"
+    Description: Short name of the server. The function is called <Name>-waker.
+  Owner:
+    Type: String
+    Description: Who answers for it. Becomes the owner tag.
+  Title:
+    Type: String
+    Description: What people call the server, as the waiting page says it.
+  InstanceId:
+    Type: String
+    Default: ""
+    Description: The EC2 instance (or leave empty and give EcsCluster and EcsService).
+  EcsCluster:
+    Type: String
+    Default: ""
+  EcsService:
+    Type: String
+    Default: ""
+    Description: An ECS service that runs 0 or 1 tasks. Without a load balancer its container needs a health check.
+  ListenerArn:
+    Type: String
+    Default: ""
+    Description: The load balancer's listener. Empty for a server only other programs call.
+  TargetGroupArn:
+    Type: String
+    Default: ""
+    Description: The server's own target group. Its health check must say "ready for people", not "the machine is up".
+  RulePriority:
+    Type: Number
+    Default: 1
+    Description: A free priority BEFORE (a lower number than) the server's own rule on that listener.
+  Paths:
+    Type: CommaDelimitedList
+    Default: "/*"
+    Description: The same paths as the server's own rule.
+  Host:
+    Type: String
+    Default: ""
+    Description: The server's host name, if its own rule has one.
+  MetricNamespace:
+    Type: String
+    Default: ""
+    Description: Without a load balancer, the metric that counts real requests (for example a log metric filter).
+  MetricName:
+    Type: String
+    Default: ""
+  IdleMinutes:
+    Type: Number
+    Default: 60
+    MinValue: 10
+    Description: It sleeps after this long with fewer than MinRequests requests.
+  MinRequests:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    Description: Fewer requests than this in the idle time do not count as use, so a stray crawler can't keep it awake.
+  TypicalStartSeconds:
+    Type: Number
+    Default: 300
+    Description: What the page says until the first start is measured.
+  StartTimeoutMinutes:
+    Type: Number
+    Default: 20
+    Description: Not ready this long after starting is a failure, and the alarm says so.
+  SleepEnabled:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+  CallerRoleNames:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: Roles of programs that may wake it, hold it awake and ask its state.
+  AlarmTopicArn:
+    Type: String
+    Default: ""
+    Description: Told when the waker fails, or the server does not start.
+
+Rules:
+  OneServer:
+    Assertions:
+      - Assert: !Or
+          - !And [!Not [!Equals [!Ref InstanceId, ""]], !Equals [!Ref EcsService, ""], !Equals [!Ref EcsCluster, ""]]
+          - !And [!Equals [!Ref InstanceId, ""], !Not [!Equals [!Ref EcsService, ""]], !Not [!Equals [!Ref EcsCluster, ""]]]
+        AssertDescription: Give InstanceId, or EcsCluster and EcsService.
+  CanSeeItIsUsed:
+    Assertions:
+      - Assert: !Or
+          - !And [!Not [!Equals [!Ref ListenerArn, ""]], !Not [!Equals [!Ref TargetGroupArn, ""]]]
+          - !And
+            - !Equals [!Ref InstanceId, ""]
+            - !Not [!Equals [!Ref MetricNamespace, ""]]
+            - !Not [!Equals [!Ref MetricName, ""]]
+            - !Equals [!Ref ListenerArn, ""]
+            - !Equals [!Ref TargetGroupArn, ""]
+        AssertDescription: >-
+          Give ListenerArn and TargetGroupArn, or (for an ECS service without a load balancer) MetricNamespace and
+          MetricName.
+
+Conditions:
+  IsInstance: !Not [!Equals [!Ref InstanceId, ""]]
+  HasListener: !Not [!Equals [!Ref ListenerArn, ""]]
+  HasHost: !Not [!Equals [!Ref Host, ""]]
+  HasCallers: !Not [!Equals [!Join ["", !Ref CallerRoleNames], ""]]
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, ""]]
+
+Resources:
+  State:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: k, AttributeType: S}]
+      KeySchema: [{AttributeName: k, KeyType: HASH}]
+      TimeToLiveSpecification: {AttributeName: expires, Enabled: true}
+      Tags: [{Key: owner, Value: !Ref Owner}]
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]
+      Tags: [{Key: owner, Value: !Ref Owner}]
+
+  Log:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${Name}-waker"
+      RetentionInDays: 30
+
+  Function:
+    Type: AWS::Lambda::Function
+    DependsOn: Log
+    Properties:
+      FunctionName: !Sub "${Name}-waker"
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt Role.Arn
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          NAME: !Ref Name
+          TITLE: !Ref Title
+          TABLE: !Ref State
+          INSTANCE_ID: !Ref InstanceId
+          ECS_CLUSTER: !Ref EcsCluster
+          ECS_SERVICE: !Ref EcsService
+          LISTENER_ARN: !Ref ListenerArn
+          RULE_PRIORITY: !Ref RulePriority
+          TARGET_GROUP_ARN: !Ref TargetGroupArn
+          PATHS: !Join [",", !Ref Paths]
+          HOST: !Ref Host
+          METRIC_NAMESPACE: !Ref MetricNamespace
+          METRIC_NAME: !Ref MetricName
+          IDLE_MINUTES: !Ref IdleMinutes
+          MIN_REQUESTS: !Ref MinRequests
+          TYPICAL_START_SECONDS: !Ref TypicalStartSeconds
+          START_TIMEOUT_MINUTES: !Ref StartTimeoutMinutes
+          SLEEP_ENABLED: !Ref SleepEnabled
+      Tags: [{Key: owner, Value: !Ref Owner}]
+      Code:
+        ZipFile: "@waker.py@"
+
+  # Beside the role, not in it: it names the rule, which names the function, which needs the role.
+  Permissions:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: waker
+      Roles: [!Ref Role]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+            Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${Name}-waker:*"
+          - Effect: Allow
+            Action: ["dynamodb:Scan", "dynamodb:UpdateItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+            Resource: !GetAtt State.Arn
+          - Effect: Allow  # reads that AWS does not offer for a single resource
+            Action:
+              - ec2:DescribeInstances
+              - ecs:DescribeTasks
+              - ecs:ListTasks
+              - elasticloadbalancing:DescribeRules
+              - elasticloadbalancing:DescribeTargetHealth
+              - cloudwatch:GetMetricStatistics
+            Resource: "*"
+          - !If
+            - IsInstance
+            - Effect: Allow
+              Action: ["ec2:StartInstances", "ec2:StopInstances"]
+              Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}"
+            - Effect: Allow
+              Action: ["ecs:DescribeServices", "ecs:UpdateService"]
+              Resource: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/${EcsCluster}/${EcsService}"
+          - !If
+            - HasListener
+            - Effect: Allow
+              Action: elasticloadbalancing:ModifyRule
+              Resource: !Ref Rule
+            - !Ref AWS::NoValue
+
+  Tick:
+    Type: AWS::Events::Rule
+    DependsOn: Permissions
+    Properties:
+      Description: !Sub "Moves ${Name} towards awake or asleep"
+      ScheduleExpression: rate(1 minute)
+      Targets: [{Id: waker, Arn: !GetAtt Function.Arn, Input: '{"action": "tick"}'}]
+  TickMayCall:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt Tick.Arn
+  # The next minute's tick is the retry.
+  NoRetries:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref Function
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 0
+
+  LoadBalancerMayCall:
+    Type: AWS::Lambda::Permission
+    Condition: HasListener
+    Properties:
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunction
+      Principal: elasticloadbalancing.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+  Page:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Condition: HasListener
+    DependsOn: LoadBalancerMayCall
+    Properties:
+      TargetType: lambda
+      Targets: [{Id: !GetAtt Function.Arn}]
+      Tags: [{Key: owner, Value: !Ref Owner}]
+  # Made dormant: the extra condition matches no request. The waker takes it off while the server sleeps.
+  Rule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Condition: HasListener
+    Properties:
+      ListenerArn: !Ref ListenerArn
+      Priority: !Ref RulePriority
+      Actions: [{Type: forward, TargetGroupArn: !Ref Page}]
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig: {Values: !Ref Paths}
+        - !If
+          - HasHost
+          - Field: host-header
+            HostHeaderConfig: {Values: [!Ref Host]}
+          - !Ref AWS::NoValue
+        - Field: http-header
+          HttpHeaderConfig: {HttpHeaderName: X-Ondemand-Dormant, Values: [the-server-is-awake]}
+
+  CallersMayUse:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: HasCallers
+    Properties:
+      Description: !Sub "Wake ${Name}, hold it awake, ask its state"
+      Roles: !Ref CallerRoleNames
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Action: "lambda:InvokeFunction", Resource: !GetAtt Function.Arn}]
+
+  Failing:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${Name}-waker-failing"
+      AlarmDescription: !Sub >-
+        ${Title} did not start in time, or its waker can't do its work. The reason is in /aws/lambda/${Name}-waker.
+        Until it is fixed the server may stay asleep or stay awake.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref Function}]
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 10
+      DatapointsToAlarm: 5
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref "AWS::NoValue"]
+
+Outputs:
+  FunctionName:
+    Description: What WakeOnVisit(...) and `aws lambda invoke` are given.
+    Value: !Ref Function

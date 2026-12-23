@@ -53,7 +53,7 @@ library, address-pinned.
 | `canopy_sdk.fetch` | a host | SSRF-safe `get_json` / `get_text` / `post_form` (https only, vetted + pinned addresses, no redirects, bounded) |
 | `canopy_sdk.django` | a Django host | settings (`CANOPY_HOST`), views, models + migrations, the DPoP ASGI gate, `execution.verify_execution(request)`, `execution.verify_view(request, uri=, subject=)`, `execution.verify_subject(request, rpc=)`, `site_agents.current()` / `last_error()` / `refresh()`, `canopy/site.json`, `{% canopy_panel %}` |
 | `canopy_sdk.agent_tasks` | anything that calls an agent | `AgentTasks` (`create`, `get(id, wait_s=)`, `wait`, `cancel`, `run` → the result), `AgentTaskError` (`status`, `detail`, `errors`), `AgentTaskFailed`, `AgentTaskTimeout`; see [Agent tasks](#agent-tasks-call-an-agent-get-a-structured-result) |
-| `canopy_sdk.ondemand` | a site that runs a dedicated capability | `OnDemandInstance`, `EphemeralInstance`, `run_command`, `send_command`, `Lease`, `JobStore`, `Job`, `assets.asset_path`; see [On-demand capabilities](#on-demand-capabilities) |
+| `canopy_sdk.ondemand` | a site that runs a dedicated capability | `OnDemandInstance`, `EphemeralInstance`, `run_command`, `send_command`, `Lease`, `JobStore`, `Job`, `assets.asset_path`; see [On-demand capabilities](#on-demand-capabilities). A server that sleeps until somebody opens it: `WakeOnVisit`; see [Wake on visit](#wake-on-visit) |
 | `canopy_sdk.conformance` | anyone | `check_metadata`, `check_jwks`, `check_client`, `check_grant`, `check_mcp`, `run`; the live grant: `request_probe`, `check_live_grant`, `check_probe_tool`, `check_out_of_scope_refused`, `check_requires_dpop`, `run_live`; pytest fixtures |
 
 ## A Django host in five steps
@@ -405,6 +405,59 @@ else:
 
 `box.status()` reports the EC2 state and, while running, seconds since the last
 touch; `box.stop()` stops it now rather than waiting for the watchdog.
+
+### Wake on visit
+
+For a server **people open**, or one another service calls, that is idle most of the day. One stack per server (the
+**waker**: a Lambda function, a small table, an alarm; under $1 a month) stops it when nobody is using it and starts
+it when somebody comes. The server can be a stoppable EC2 instance or an ECS service of 0 or 1 tasks. Its own stack
+stays as it is, and deleting the waker's stack leaves it on its old route.
+
+```bash
+python -m canopy_sdk.ondemand wake-on-visit > waker.yaml
+aws cloudformation deploy --stack-name demo-waker --template-file waker.yaml --capabilities CAPABILITY_IAM \
+  --parameter-overrides Name=demo Owner=me Title="The demo" InstanceId=i-... \
+    ListenerArn=... TargetGroupArn=... RulePriority=24 Paths='/demo,/demo/*'   # its own rule is 25
+```
+
+- **While it is awake** the waker's listener rule matches nothing, and requests go to the server as before.
+- **While it sleeps** the rule takes the path. A person gets a page that starts the server, says how long that takes
+  (measured at each start) and takes them on once the server is healthy. If they were sending a form, it offers to
+  send it again. A program gets a `503` in JSON.
+- **It sleeps** after `IdleMinutes` with fewer than `MinRequests` requests. The meter is the load balancer's own
+  count, which leaves out health checks. Without a load balancer, name a metric that counts real requests
+  (`MetricNamespace`, `MetricName`), such as a log metric filter.
+- **Crawlers don't wake it.** Fetching any URL, as a crawler or a link preview does, only returns the page. The wake
+  is a separate `POST` that the page's script sends once the page is visible, and named bots are refused that too.
+- **It fails awake.** If the waker can't read the meter or change the rule, it does not stop the server. The alarm
+  (`AlarmTopicArn`) fires then, and when a server is not ready `StartTimeoutMinutes` after starting.
+
+Before turning it on, in this order:
+
+1. **The server must come back by itself** after a stop and start, every service and every mount. Try it on a copy.
+2. **The target group's health check must mean "ready for people"**, not "nginx is up": it decides when visitors are
+   let through. For an ECS service without a load balancer that is the container's health check.
+3. **Deploy with `SleepEnabled=false`** (the default). It then stops nothing, and logs `would_sleep` in each minute
+   it would have been asleep. Check that against real use: a wrong metric name reads as "nobody is here".
+4. Set `SleepEnabled=true`.
+
+Programs that need the server hold it awake. Give their role in `CallerRoleNames`:
+
+```python
+from canopy_sdk.ondemand import WakeOnVisit
+
+demo = WakeOnVisit("demo-waker", "us-east-1")
+with demo.held("nightly-check", minutes=60):   # starts it, waits until ready, lets go at the end
+    check()
+demo.wake(by="labs")                           # or only start it: returns at once, with state and usual_s
+```
+
+A shell script does the same with `aws lambda invoke --function-name demo-waker --payload
+'{"action": "hold", "by": "deploy-123", "minutes": 60}'`, then `{"action": "status"}` until `ready`, then `release`.
+A hold ends by itself after its minutes, so a script that dies can't keep the server on.
+
+To know: somebody saving from a page left open past the idle time gets an error, and must reload. Stopping an
+instance empties its memory and `/tmp`, and a public address that is not an Elastic IP changes.
 
 ## Conformance
 
