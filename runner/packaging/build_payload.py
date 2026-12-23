@@ -54,9 +54,12 @@ PY_MINOR = ".".join(json.loads((HERE / "versions.json").read_text(encoding="utf-
                     ["python"]["version"].split(".")[:2])
 REPO = HERE.parent.parent
 PLATFORMS = ("macos-arm64", "macos-x86_64", "windows-x86_64")
-# The four in-repo packages the runner is built from, in dependency order (as
+# The in-repo packages the runner is built from, in dependency order (as
 # install-runner.sh builds them).
-PACKAGES = ("packages/canopy_cron", "packages/canopy_transcript", "runner/canopy_acp", "runner/canopy_runner")
+PACKAGES = ("packages/canopy_cron", "packages/canopy_transcript", "sdk/python", "runner/canopy_acp",
+            "runner/canopy_runner")
+#: The wheels they build, the runner's own apart.
+LIBRARIES = ("canopy_cron", "canopy_transcript", "dimagi_canopy", "canopy_acp")
 RUNNER_SRC = "runner/canopy_runner/canopy_runner"
 # Never copied into the temp build tree: a developer's local sidecar deps, build
 # dirs and caches would otherwise be vacuumed into a wheel.
@@ -120,7 +123,7 @@ def build_wheels(src: Path, dist: Path) -> dict[str, Path]:
     for pkg in PACKAGES:
         run(["uv", "build", "--quiet", "--wheel", "-o", dist, src / pkg])
     wheels = {}
-    for name in ("canopy_cron", "canopy_transcript", "canopy_acp", "canopy_runner"):
+    for name in (*LIBRARIES, "canopy_runner"):
         found = sorted(dist.glob(f"{name}-*.whl"))
         if len(found) != 1:
             raise SystemExit(f"expected one {name} wheel in {dist}, found {found}")
@@ -227,7 +230,7 @@ def install_packages(out: Path, plat: str, wheels: dict[str, Path], native: bool
     extras = wheel_extras(wheels["canopy_runner"])
     wanted = [e for e in ("realtime", "keys") if e in extras]
     reqs = [f"canopy-runner[{','.join(wanted)}] @ {wheels['canopy_runner'].as_uri()}",
-            *(str(wheels[n]) for n in ("canopy_cron", "canopy_transcript", "canopy_acp"))]
+            *(str(wheels[n]) for n in LIBRARIES)]
     if "keys" not in extras:
         # The runner's native device key (software / TPM) needs `cryptography`; the
         # `keys` extra is how the package declares that. A runner predating the extra

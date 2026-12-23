@@ -37,6 +37,12 @@ def test_canopys_manifest_parses_and_every_canopy_web_glob_matches_a_file():
     assert missing == []
 
 
+def test_the_area_the_runners_report_their_errors_in_is_in_the_manifest():
+    src = (ROOT / "runner" / "canopy_runner" / "canopy_runner" / "error_report.py").read_text()
+    [area] = re.findall(r'^AREA = "(.+)"$', src, re.M)
+    assert area in {a.key for a in mf.parse(OWN.read_text()).areas}
+
+
 def test_every_page_route_in_canopys_manifest_is_a_page():
     m = mf.parse(OWN.read_text())
     unserved = [(a.key, r) for a in m.areas for r in a.matchers.get("routes", [])

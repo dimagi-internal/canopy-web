@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import functools
 import json
 import logging
 import sys
@@ -39,7 +40,7 @@ from pathlib import Path
 
 from . import chat_bridge, chat_pump, close, desktop, emdash, hooks, inbox_due, mailbox_probe, sessions
 from . import activity, private_runner, refresh, session_interrupt, slash_commands, streams, usage_report
-from . import add_project, cred_sync, transfer
+from . import add_project, cred_sync, error_report, transfer
 from . import __version__, provenance
 from .cancel import CANCELLED_TURNS
 from .client import Client, ClientError
@@ -1723,6 +1724,10 @@ def main() -> None:
     # Signs in with this machine's device key; the PAT is only the fallback.
     credential = RunnerCredential.for_config(cfg)
     client = Client(cfg.base_url, credential)
+    if cfg.report_errors:
+        # ClientError is canopy's answer or a network fault: the server counts its own.
+        error_report.install(functools.partial(client.post_errors, cfg.runner_id), release=provenance.code_sha(),
+                             ignore=(ClientError,))
     if getattr(args, "drain_one", False):
         print(drain_one(cfg, client))
         return

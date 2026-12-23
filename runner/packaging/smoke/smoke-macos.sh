@@ -80,7 +80,7 @@ SHIM_PATH="$RT/node/bin:$RT/acp/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 check "canopy-runner --version names the stamped sha" \
   sh -c "'$RT/bin/canopy-runner' --version | tee /dev/stderr | grep -q 'rev ${SHA:0:12}'"
 check "bundled python imports the runner and its deps" \
-  "$RT/python/bin/python3" -I -B -c "import canopy_runner, canopy_acp, canopy_cron, canopy_transcript, cryptography, websocket; from canopy_runner import _build_info as b; assert b.SHA == '$SHA', b.SHA; print('ok', getattr(b, 'PLATFORM', '<no PLATFORM>'))"
+  "$RT/python/bin/python3" -I -B -c "import canopy_runner, canopy_acp, canopy_cron, canopy_transcript, canopy_sdk.errors, cryptography, websocket; from canopy_runner import _build_info as b; assert b.SHA == '$SHA', b.SHA; print('ok', getattr(b, 'PLATFORM', '<no PLATFORM>'))"
 check "_build_info.PLATFORM is $PLATFORM" \
   "$RT/python/bin/python3" -I -B -c "from canopy_runner import _build_info as b; assert getattr(b, 'PLATFORM', None) == '$PLATFORM'"
 NODE_WANT="$(/usr/bin/plutil -extract node.version raw -o - "$VERSIONS")"

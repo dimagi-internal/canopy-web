@@ -230,7 +230,7 @@ jobs:
           # RUNNER_CODE_PATHS (tests/test_runner_code_paths.py): the menu-bar app and
           # its icons ship through the same auto-update as the package.
           # RUNNER_CODE, not *PATHS: the cloud step below owns `PATHS=` and its tests find it by that text.
-          RUNNER_CODE="runner/canopy_runner/canopy_runner runner/canopy_runner/scripts runner/menubar runner/device-key assets/brand packages/canopy_cron packages/canopy_transcript runner/canopy_acp runner/packaging"
+          RUNNER_CODE="runner/canopy_runner/canopy_runner runner/canopy_runner/scripts runner/menubar runner/device-key assets/brand packages/canopy_cron packages/canopy_transcript runner/canopy_acp runner/packaging sdk/python/src/canopy_sdk/errors.py sdk/python/src/canopy_sdk/products.py"
           SHA="$(git log -1 --format=%H -- $RUNNER_CODE)"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           # Committer epoch of the SAME commit, from the same command. A sha is an
@@ -250,13 +250,13 @@ jobs:
       # ships only when a human happens to restart the box. Including it here is
       # what makes the auto-updater supply that missing event. So are the in-repo
       # packages the box imports from its clone (canopy_transcript, canopy_acp,
-      # canopy_runner): it re-syncs them only on a restart, and only a sha change
+      # canopy_runner, the SDK): it re-syncs them only on a restart, and only a sha change
       # restarts it. The box checks its clone out AT this sha (sync_runner_src), so
       # a package missing from this list would ship neither forward nor back.
       - name: Resolve cloud runner code sha
         id: cloud_sha
         run: |
-          PATHS="runner/ec2/cloud_runner.py runner/ec2/bootstrap_agents.sh runner/ec2/update_runner.sh runner/ec2/kms_broker.py runner/ec2/aws_broker.py runner/ec2/job_broker.py runner/ec2/turn_broker.py runner/ec2/job_self_check.sh packages/canopy_transcript runner/canopy_acp runner/canopy_runner/canopy_runner"
+          PATHS="runner/ec2/cloud_runner.py runner/ec2/bootstrap_agents.sh runner/ec2/update_runner.sh runner/ec2/kms_broker.py runner/ec2/aws_broker.py runner/ec2/job_broker.py runner/ec2/turn_broker.py runner/ec2/job_self_check.sh packages/canopy_transcript runner/canopy_acp runner/canopy_runner/canopy_runner sdk/python/src/canopy_sdk/errors.py sdk/python/src/canopy_sdk/products.py"
           SHA="$(git log -1 --format=%H -- $PATHS)"
           TS="$(git log -1 --format=%ct -- $PATHS)"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"

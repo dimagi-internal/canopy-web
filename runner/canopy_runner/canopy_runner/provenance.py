@@ -36,11 +36,13 @@ def version() -> str:
 #: through the same auto-update, and a change to any of them that did not mark the
 #: box stale would never reach it.
 #: The in-repo packages it installs (canopy_cron, canopy_transcript) count too: a
-#: change to the shared transcript core is a runner change.
+#: change to the shared transcript core is a runner change. So do the two files of the
+#: SDK it runs (error_report.py), and not the rest of the SDK: a change to what only
+#: other products use must not restart every laptop.
 #: The SAME list is in .github/workflows/deploy-labs.yml (what the server expects)
 #: and install-runner.sh (what an install stamps); tests/test_runner_code_paths.py
 #: fails if the three drift, because a mismatch is a box marked stale forever.
-CODE_PATHS = ('runner/canopy_runner/canopy_runner', 'runner/canopy_runner/scripts', 'runner/menubar', 'runner/device-key', 'assets/brand', 'packages/canopy_cron', 'packages/canopy_transcript', 'runner/canopy_acp', 'runner/packaging')
+CODE_PATHS = ('runner/canopy_runner/canopy_runner', 'runner/canopy_runner/scripts', 'runner/menubar', 'runner/device-key', 'assets/brand', 'packages/canopy_cron', 'packages/canopy_transcript', 'runner/canopy_acp', 'runner/packaging', 'sdk/python/src/canopy_sdk/errors.py', 'sdk/python/src/canopy_sdk/products.py')
 
 
 def runner_src_dir() -> Path:

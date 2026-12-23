@@ -327,6 +327,13 @@ What `pair` automates, for reference or a non-macOS box:
   — DB columns, worktree layout, DOM contracts, version (run after an emdash
   update; see below).
 
+## What it tells canopy about its own errors
+
+When the runner's own code fails, it tells canopy the kind of error, where in this code it happened, how often, and which
+build it is (`error_report.py`, over the SDK's `canopy_sdk.errors`). It never sends what the error said, a message, a file's
+contents, a path on this machine, or which machine it is, and it sends nothing while nothing fails. Set
+`"report_errors": false` in `~/.canopy/runner.json` to send none.
+
 ## E2E check
 
 ```bash

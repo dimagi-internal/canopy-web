@@ -308,7 +308,32 @@ _SHUTTING_DOWN = False
 
 
 def _log(msg: str) -> None:
+    """Every line this daemon says. One said while an exception is being handled counts that exception in the error
+    report (`_report_errors`): here the log line IS where a failure that was survived shows."""
     print(f"[cloud-runner] {msg}", flush=True)
+    _count_error()
+
+
+def _count_error() -> None:
+    """Counts the exception being handled, if any. Nothing until `_report_errors` replaces it."""
+
+
+def _report_errors(runner_id: str) -> None:
+    """Report this daemon's own errors to canopy: their kind, where in this code and how often, never what they said
+    (`canopy_runner/error_report.py`, off the clone; without it this box runs the same and reports none). The classes
+    this file raises to say no, or to give up on purpose, are answers and not errors."""
+    global _count_error
+    try:
+        from canopy_runner import error_report  # noqa: PLC0415
+        from canopy_sdk import errors  # noqa: PLC0415
+    except ImportError as exc:
+        _log(f"error reports: off, {exc.name or 'a package'} is not in this box's clone")
+        return
+    if error_report.install(
+            lambda report: _api("POST", f"/runners/{runner_id}/errors", report, quiet=True),
+            release=build_info()["sha"], root=str(pathlib.Path(__file__).resolve().parent),
+            ignore=(JobRefused, StoredAgentError, MintTimeout, ForkError, ConfineError)):
+        _count_error = errors.capture
 
 
 # ── keyless: the box signs in as itself ─────────────────────────────────────
@@ -11256,9 +11281,10 @@ def sync_runner_src() -> bool:
 
 
 def _expose_repo_package(
-    repo_dir: pathlib.Path, name: str, purpose: str, *, parent: str = "packages"
+    repo_dir: pathlib.Path, name: str, purpose: str, *, parent: str = "packages", folder: str = ""
 ) -> None:
-    """Put one in-repo package on `sys.path`, straight from the freshly-cloned repo.
+    """Put one in-repo package on `sys.path`, straight from the freshly-cloned repo. `folder` is where the package
+    sits, when that is not `<parent>/<name>`.
 
     Taken from the clone rather than an index so it is always the same commit as
     the rest of this deploy.
@@ -11289,7 +11315,7 @@ def _expose_repo_package(
     the import later fails, and the turn still runs and still finishes. A
     bootstrap step that could brick execution is worse than a missing feature.
     """
-    pkg = repo_dir / parent / name
+    pkg = repo_dir / (folder or f"{parent}/{name}")
     if not (pkg / name).is_dir():
         _log(f"warn: {pkg} not in the clone; {purpose} disabled")
         return
@@ -11326,6 +11352,9 @@ def _expose_repo_packages(repo_dir: pathlib.Path) -> None:
     # `encode_project_dir` already has (three files, "keep the two in step").
     _expose_repo_package(repo_dir, "canopy_runner", "the shared inbox reader",
                          parent="runner")
+    # Its error reports only: what it imports of the SDK needs nothing but the stdlib
+    # (sdk/python/tests/test_stdlib_only.py), though the SDK as a whole has dependencies.
+    _expose_repo_package(repo_dir, "canopy_sdk", "error reports", folder="sdk/python/src")
 
 
 #: Turn id -> the live AcpAgent driving it, for the WS thread to reach into.
@@ -19634,6 +19663,7 @@ def main() -> None:
     # The clone's packages go on sys.path for them (canopy_acp, canopy_transcript).
     if (pathlib.Path(RUNNER_SRC_DIR) / ".git").is_dir():
         _expose_repo_packages(pathlib.Path(RUNNER_SRC_DIR))
+    _report_errors(runner_id)
     try:
         _job_restart_sweep()
     except Exception as exc:  # noqa: BLE001 — a job's next start clears the same again

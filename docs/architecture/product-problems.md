@@ -12,8 +12,8 @@ in: a report, a decision, the timer, and who works on it), `problems.py` (the st
 Every five minutes, errors or not: per kind of error its class, the product's own file and function it happened in, how
 often, first and last seen, the code path of the latest time (file, function, line), the release, a request id, and a
 product area when the product names one; and what the process is (`source`: `web` serves the site, `worker` works in the
-background, `installed` is a copy on somebody's own machine, or left out). `canopy_sdk.errors.check_report` is the whole contract. Any other field, or a
-value that does not look like a class, a path or a name, refuses the report.
+background, `installed` is a copy on somebody's own machine, or left out). `canopy_sdk.errors.check_report` is the whole
+contract. Any other field, or a value that does not look like a class, a path or a name, refuses the report.
 
 **Never:** the exception's message, the log line, local variables, the request, who made it. Code outside the product, its
 libraries and Python (rules a customer uploaded, say) is `other`, unnamed.
