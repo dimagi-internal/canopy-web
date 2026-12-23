@@ -1,8 +1,9 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { getCsrfToken } from '@/api/base'
-import { connectionStartAction, listMyConnections } from '@/api/connections'
+import { connectionStartAction, listMyConnections, type OwnAgentOut } from '@/api/connections'
 import { getInstalledApp } from '@/api/workspaceApps'
+import { scopedPath } from '@/lib/scopedLinks'
 import { safeReturnTo } from './connectionWords'
 
 /**
@@ -89,15 +90,21 @@ export function AllowAccessPage(): JSX.Element {
   const askerWorkspace = asker?.workspace ?? ''
   const askerKey = asker?.key ?? ''
   const [app, setApp] = useState<{ name: string; uses: string[] } | null>(null)
+  // Set by canopy's start for an agent's own login, which gets no grant: its pages use the agent's
+  // connection (apps/connections/agent_logins.py). Believed only when the server says that agent is me.
+  const ownAgentSlug = params.get('own_agent') ?? ''
+  const [ownAgent, setOwnAgent] = useState<OwnAgentOut | null | undefined>(undefined)
 
   useEffect(() => {
     let cancelled = false
     listMyConnections()
       .then((v) => {
         const known = v.providers.find((p) => p.name === provider)
-        if (!cancelled && known) setTitle(known.title)
+        if (cancelled) return
+        if (known) setTitle(known.title)
+        setOwnAgent(v.own_agent ?? null)
       })
-      .catch(() => { /* the name from the address will do */ })
+      .catch(() => { if (!cancelled) setOwnAgent(null) /* the name from the address will do */ })
     return () => { cancelled = true }
   }, [provider])
 
@@ -109,6 +116,11 @@ export function AllowAccessPage(): JSX.Element {
       .catch(() => { /* not an app this person can see: the page speaks for canopy, as before */ })
     return () => { cancelled = true }
   }, [askerWorkspace, askerKey, provider, title])
+
+  if (ownAgentSlug && ownAgent === undefined) return <p className="text-sm text-muted-foreground">Loading…</p>
+  if (ownAgentSlug && ownAgent?.slug === ownAgentSlug) {
+    return <UseTheAgentsConnection agent={ownAgent} title={title} returnTo={returnTo} />
+  }
 
   return (
     // pb-28: room under the page for the site-wide floating "Canopy AI" button, so it never covers the form
@@ -175,6 +187,27 @@ export function AllowAccessPage(): JSX.Element {
           You can end it sooner in Settings → Connections.
         </p>
       </details>
+    </div>
+  )
+}
+
+/** For an agent's own login: there is nothing to allow here, because the agent has one connection for its
+ *  runs and its pages, and an admin of the agent makes it on the agent's accounts page. */
+function UseTheAgentsConnection({ agent, title, returnTo }: { agent: OwnAgentOut; title: string; returnTo: string }): JSX.Element {
+  const accounts = scopedPath(agent.workspace, `/agents/${encodeURIComponent(agent.slug)}/settings/accounts`)
+  return (
+    <div className="mx-auto max-w-md space-y-5 pb-28" data-testid="use-the-agents-connection">
+      <h1 className="text-xl font-semibold text-foreground">{agent.name}&apos;s {title} is connected in one place</h1>
+      <p className="text-sm text-foreground-secondary">
+        You are signed in to canopy as {agent.name}. Pages you open use the {title} account connected on {agent.name}&apos;s
+        accounts page, the same one {agent.name}&apos;s runs use, so there is nothing to allow here.
+      </p>
+      <p className="text-sm text-foreground-secondary">
+        If it isn&apos;t connected yet, an admin of {agent.name} signs in to canopy as themselves, opens{' '}
+        <Link to={accounts} className="text-primary hover:underline">{agent.name}&apos;s accounts page</Link> and
+        connects {title} there, leaving &quot;canopy-web can use this&quot; on.
+      </p>
+      <Link to={returnTo} className="block text-sm text-muted-foreground hover:text-foreground">Go back</Link>
     </div>
   )
 }

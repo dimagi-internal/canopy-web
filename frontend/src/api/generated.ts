@@ -27254,6 +27254,8 @@ export interface components {
              * @description Access that ends by itself, while it lasts: lent to an agent for turns I start, or allowed for one app's pages or my screens in no app.
              */
             readonly temporary?: readonly components["schemas"]["TemporaryAccessOut"][];
+            /** @description The agent whose own login I am. Pages I open use that agent's connections, made on its accounts page, not ones of mine. Null for a person. */
+            readonly own_agent?: components["schemas"]["OwnAgentOut"] | null;
         };
         /** MyMachineOut */
         readonly MyMachineOut: {
@@ -27300,6 +27302,15 @@ export interface components {
              * @description Not heard from within a runner's online window.
              */
             readonly offline: boolean;
+        };
+        /** OwnAgentOut */
+        readonly OwnAgentOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
         };
         /** ProviderOut */
         readonly ProviderOut: {
