@@ -82,6 +82,8 @@ stacks = [s for s in (S / "stacks").read_text().split() if s]
 if "describe-stacks" in a:
     name = a[a.index("--stack-name") + 1]
     sys.exit(0 if name in stacks else 255)
+if "describe-stack-resources" in a:
+    print("key-1" + chr(9) + "key-2")
 if "list-stacks" in a:
     print(chr(9).join(stacks))
 if "list-secrets" in a:
@@ -158,6 +160,13 @@ def test_purge_is_refused_while_another_runner_stack_reads_the_secrets(tmp_path)
     assert not any("delete-stack" in c or "delete-secret" in c for c in calls), calls
 
 
+def test_a_stacks_own_companions_do_not_refuse_its_purge(tmp_path):
+    state = _setup(tmp_path, other_stacks=["canopy-cloud-runner-test-ecdh", "canopy-cloud-runner-test-observe-grant"])
+    res = _down(tmp_path, "--name", "cloud-ec2-test", "--purge-secrets")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert any("delete-secret" in c for c in _calls(state))
+
+
 def test_purge_deletes_the_seed_parts_by_prefix(tmp_path):
     state = _setup(tmp_path)
     res = _down(tmp_path, "--name", "cloud-ec2-test", "--purge-secrets")
@@ -167,10 +176,72 @@ def test_purge_deletes_the_seed_parts_by_prefix(tmp_path):
     assert any("canopy/cloud-runner/runner-seed " in c + " " for c in deleted), deleted
 
 
+def _rows(state, *rows):
+    (state / "runners.json").write_text(json.dumps([
+        {"kind": "cloud", "status": "online", "last_heartbeat_at": _iso(600), **r} for r in rows]))
+
+
+def _deleted(state):
+    return [c.rsplit(" ", 1)[-1] for c in _calls(state) if "delete-stack" in c]
+
+
+def test_a_renamed_runner_finds_its_own_stack_and_every_runner_on_it(tmp_path):
+    """cloud-ec2-2 was renamed cloud-ec2-live and shared its box with a second runner:
+    its name gave a stack that never existed (2026-12-23)."""
+    state = _setup(tmp_path)
+    (state / "stacks").write_text("canopy-cloud-runner-2 canopy-cloud-runner-2-ecdh "
+                                  "canopy-cloud-runner-2-observe-grant canopy-cloud-runner")
+    _rows(state,
+          {"id": GONE, "name": "cloud-ec2-live", "paired_as": "cloud-ec2-2", "machine": "canopy-cloud-runner-2"},
+          {"id": FRESH, "name": "cloud-ec2-2-fam", "machine": "canopy-cloud-runner-2"},
+          {"id": OTHER, "name": "cloud-ec2-1", "machine": "canopy-cloud-runner"})
+    res = _down(tmp_path, "--name", "cloud-ec2-live")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert _deleted(state) == ["canopy-cloud-runner-2-observe-grant", "canopy-cloud-runner-2-ecdh",
+                               "canopy-cloud-runner-2"]
+    assert sorted((state / "retired").read_text().split()) == sorted([GONE, FRESH])
+    assert "schedule-key-deletion --key-id key-2" in res.stdout, "retained keys must be named"
+    assert not any("schedule-key-deletion" in c for c in _calls(state)), "never scheduled by the script"
+
+
+def test_the_name_it_was_paired_as_still_finds_it(tmp_path):
+    state = _setup(tmp_path)
+    _rows(state, {"id": GONE, "name": "renamed", "paired_as": "cloud-ec2-9", "machine": "canopy-cloud-runner-test"})
+    res = _down(tmp_path, "--name", "cloud-ec2-9")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert _deleted(state) == ["canopy-cloud-runner-test"]
+
+
+def test_what_it_cannot_settle_changes_nothing(tmp_path):
+    cases = {
+        "several boxes": [{"id": GONE, "name": "cloud-ec2-test", "machine": "canopy-cloud-runner-a"},
+                          {"id": FRESH, "name": "cloud-ec2-test", "machine": "canopy-cloud-runner-b"}],
+        "Pass --stack": [{"id": GONE, "name": "cloud-ec2-test", "paired_as": "cloud-ec2-old", "machine": ""}],
+        "fleet": [{"id": GONE, "name": "cloud-ec2-test", "machine": "dimagi-fleet-1"}],
+    }
+    for i, (says, rows) in enumerate(cases.items()):
+        (tmp := tmp_path / str(i)).mkdir()
+        state = _setup(tmp)
+        _rows(state, *rows)
+        res = _down(tmp, "--name", "cloud-ec2-test")
+        assert res.returncode != 0 and says in res.stderr, res.stdout + res.stderr
+        assert not _deleted(state)
+
+
+def test_no_answer_from_canopy_web_is_not_no_such_runner(tmp_path):
+    state = _setup(tmp_path)
+    (state / "runners.json").write_text("{}")
+    curl = tmp_path / "bin" / "curl"
+    curl.write_text("#!/bin/sh\necho '{\"status\": 401}'\n")
+    res = _down(tmp_path, "--name", "cloud-ec2-test")
+    assert res.returncode != 0 and "no list of runners" in res.stderr, res.stdout + res.stderr
+    assert not _deleted(state)
+
+
 def test_no_args_still_means_the_live_stack(tmp_path):
     state = _setup(tmp_path)
     _down(tmp_path, "--keep-runner", token=False)
     deletes = [c for c in _calls(state) if "describe-stacks" in c]
-    # The runner stack and its ECDH key stack (<stack>-ecdh), nothing else.
-    assert deletes and all(re.search(r"--stack-name canopy-cloud-runner(-ecdh)?( |$)", c)
+    # The runner stack and the two beside it (-ecdh, -observe-grant), nothing else.
+    assert deletes and all(re.search(r"--stack-name canopy-cloud-runner(-ecdh|-observe-grant)?( |$)", c)
                            for c in deletes), deletes
