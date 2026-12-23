@@ -19,6 +19,7 @@ vi.mock('@/api/agentDefinitions', () => ({
   rollbackTo: vi.fn(),
 }))
 
+import { ApiError } from '@/api/problem'
 import * as api from '@/api/agentDefinitions'
 import { AgentDefinitionSection } from './AgentDefinitionSection'
 
@@ -78,6 +79,27 @@ describe('AgentDefinitionSection', () => {
     expect(screen.getByTestId('definition-draft-draft').textContent).toContain('Revision 3')
     fireEvent.click(within(row).getByRole('button', { name: 'Publish' }))
     await waitFor(() => expect(m.publishRevision).toHaveBeenCalledWith('scout', 4))
+  })
+
+  it('says a draft is being tested, or why it did not pass, and offers to go without', async () => {
+    setup(true, undefined, [
+      rev(4, 'draft', { branch: 'a', check: { status: 'running', turn_id: 't', note: '' } }),
+      rev(3, 'draft', { branch: 'b', check: { status: 'failed', turn_id: 't', note: 'assert 1 == 2' } })])
+    expect((await screen.findByTestId('definition-draft-a')).parentElement?.textContent).toContain('goes live when they pass')
+    const failed = screen.getByTestId('definition-draft-b')
+    expect(failed.parentElement?.textContent).toContain('assert 1 == 2')
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.click(within(failed).getByRole('button', { name: 'Publish without tests' }))
+    await waitFor(() => expect(m.publishRevision).toHaveBeenCalledWith('scout', 3, true))
+  })
+
+  it('offers to go without tests when no runner can run them', async () => {
+    setup(true)
+    m.publishRevision.mockRejectedValueOnce(new ApiError(409, 'no runner can run them', { error: 'no_checker' }))
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Publish without tests' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    expect(await screen.findByRole('button', { name: 'Publish without tests' })).toBeTruthy()
   })
 
   it('names the agent that published a revision as its person', async () => {

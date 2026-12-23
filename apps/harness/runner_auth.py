@@ -52,6 +52,9 @@ _RULES: tuple[tuple[frozenset[str], str], ...] = (
     # for an agent the box may hold, published revisions only, and no credential in it
     # (`apps/agent_definitions/api.get_agent_definition_archive`).
     (frozenset({"GET"}), rf"/api/agents/{_SLUG}/definition/archive"),
+    # … and the draft whose tests it is running, for that turn only
+    # (`apps/agent_definitions/api.get_definition_check_archive`).
+    (frozenset({"GET"}), rf"/api/agents/{_SLUG}/definition/checks/[^/]+/archive"),
     # … or clones and fetches its repository, read-only (`apps/agent_definitions/git_http`,
     # which asks the same of the box). Never `git-receive-pack`.
     (frozenset({"GET"}), rf"/git/[^/]+/{_SLUG}\.git/info/refs"),

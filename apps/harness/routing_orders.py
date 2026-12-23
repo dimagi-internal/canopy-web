@@ -373,6 +373,18 @@ def runs_jobs(runner: Runner) -> bool:
             and rr.SENSITIVE_DATA not in rr.in_force(runner))
 
 
+#: A job whose files are a stored agent's draft, not a GitHub repository's: its `job_repo` is
+#: this and the revision's id. Only `agent_definitions.checks` queues one.
+DEFINITION_JOB_PREFIX = "canopy:"
+
+
+def runs_definition_checks(runner: Runner) -> bool:
+    """Whether this box runs the tests of a stored agent's draft: one that runs jobs and
+    said it can fetch a draft (`capabilities.definition_checks`). An older box would look for a
+    repository by that name."""
+    return runs_jobs(runner) and (runner.capabilities or {}).get("definition_checks") is True
+
+
 def is_job_gated(turn: Turn) -> bool:
     """Whether only a box that runs jobs may take this turn: a job, or any `cloud_only`
     turn (whose box must read the new fields to be trusted with it)."""
@@ -393,6 +405,8 @@ def job_refusal(runner: Runner, turn: Turn) -> str | None:
         return "a job belongs to an agent's schedule, not to a conversation or a repo"
     if not runs_jobs(runner):
         return "only a cloud machine set up to run jobs takes a job"
+    if turn.job_repo.startswith(DEFINITION_JOB_PREFIX) and not runs_definition_checks(runner):
+        return "this machine's runner is too old to test a stored agent's definition"
     return None
 
 

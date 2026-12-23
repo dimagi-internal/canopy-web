@@ -6468,6 +6468,12 @@ export interface paths {
          *     administers this one, signed in as itself (named in `published_by_agent`). 403 for the
          *     agent's own login, a caller token, or an agent that is not its admin. An approval the
          *     draft waited on is closed as superseded.
+         *
+         *     A definition with tests (`tests/test_*.py`, or a `check` job in `.canopy/jobs.yaml`) is tested
+         *     first, on a cloud runner with no credentials: the answer is then still a `draft` whose `check` is
+         *     `running`, it goes live by itself when they pass, and stays a draft with `check.note` when they
+         *     fail. When no runner can test it, 409 `no_checker` unless `tested` names the draft's
+         *     `root_sha256`: the publisher ran them. `skip_checks` publishes without them.
          */
         readonly post: operations["publish_agent_definition"];
         readonly delete?: never;
@@ -6534,6 +6540,28 @@ export interface paths {
          *     agent they can see. It holds no credential.
          */
         readonly get: operations["get_agent_definition_archive"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/agents/{slug}/definition/checks/{turn_id}/archive": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The draft a runner is testing, as a gzip'd tar
+         * @description `application/gzip`: the files of the draft whose tests turn `turn_id` runs, as they would
+         *     go live. Only for the runner executing that turn, with its own token; 404 for anyone else, and
+         *     once the draft was replaced, discarded or published.
+         */
+        readonly get: operations["get_definition_check_archive"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -37541,6 +37569,25 @@ export interface components {
             /** Turn Id */
             readonly turn_id?: string | null;
         };
+        /**
+         * DefinitionCheckOut
+         * @description The definition's own tests, run before it goes live. While `running` the revision
+         *     stays a draft, and it publishes itself when they pass.
+         */
+        readonly DefinitionCheckOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "running" | "passed" | "failed" | "skipped";
+            /** Turn Id */
+            readonly turn_id?: string | null;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
+        };
         /** DefinitionRevisionSummaryOut */
         readonly DefinitionRevisionSummaryOut: {
             /** Number */
@@ -37589,6 +37636,7 @@ export interface components {
             readonly published_by_agent?: string | null;
             /** Approval Id */
             readonly approval_id?: number | null;
+            readonly check?: components["schemas"]["DefinitionCheckOut"] | null;
             readonly acted_by?: components["schemas"]["DefinitionActedByOut"] | null;
         };
         /** DefinitionConvertIn */
@@ -37752,6 +37800,7 @@ export interface components {
             readonly published_by_agent?: string | null;
             /** Approval Id */
             readonly approval_id?: number | null;
+            readonly check?: components["schemas"]["DefinitionCheckOut"] | null;
             readonly acted_by?: components["schemas"]["DefinitionActedByOut"] | null;
             /** Tree */
             readonly tree: {
@@ -37820,6 +37869,19 @@ export interface components {
              * @default
              */
             readonly message: string;
+        };
+        /** DefinitionPublishIn */
+        readonly DefinitionPublishIn: {
+            /**
+             * Skip Checks
+             * @default false
+             */
+            readonly skip_checks: boolean;
+            /**
+             * Tested
+             * @default
+             */
+            readonly tested: string;
         };
         /** DefinitionRollbackIn */
         readonly DefinitionRollbackIn: {
@@ -80999,7 +81061,11 @@ export interface operations {
             };
             readonly cookie?: never;
         };
-        readonly requestBody?: never;
+        readonly requestBody?: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["DefinitionPublishIn"] | null;
+            };
+        };
         readonly responses: {
             /** @description OK */
             readonly 200: {
@@ -81114,6 +81180,27 @@ export interface operations {
             readonly header?: never;
             readonly path: {
                 readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    readonly get_definition_check_archive: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly turn_id: string;
             };
             readonly cookie?: never;
         };

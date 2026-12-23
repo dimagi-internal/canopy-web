@@ -74,6 +74,7 @@ import fcntl
 import fnmatch
 import functools
 import glob
+import gzip
 import hashlib
 import hmac
 import http.client
@@ -106,6 +107,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zlib
 
 #: A box's address when it differs from its stack parameter. Moving a box is
 #: manual: write the new https address here and restart the service. Not
@@ -9853,6 +9855,19 @@ class JobSpec(typing.NamedTuple):
     timeout_minutes: int
 
 
+#: `job_repo` of a job whose files are a stored agent's draft: canopy-web's, not GitHub's
+#: (canopy-web `apps/agent_definitions/checks.py`). Its tests run before it goes live, so its
+#: code is nobody's word yet: it gets no token at all.
+DEFINITION_JOB_PREFIX = "canopy:"
+#: The job a definition names as its check, and what runs when it names none.
+DEFINITION_CHECK_JOB = "check"
+DEFINITION_CHECK_MINUTES = 15
+
+
+def _is_definition_check(turn: dict) -> bool:
+    return str(turn.get("job_repo") or "").startswith(DEFINITION_JOB_PREFIX)
+
+
 def _job_spec(text: str, name: str) -> JobSpec:
     """The job `name` from the text of `.canopy/jobs.yaml`, or `JobRefused`.
 
@@ -10038,15 +10053,23 @@ _JOB_CAP_TICK_AT = 0.0
 _JOB_CAP_REPORTED: bool | None = None
 
 
+def _set_job_cap(can: bool) -> None:
+    """`definition_checks`: this box's code also knows how to test a stored agent's draft
+    (`_is_definition_check`), which it can exactly while it can run a job."""
+    RUNNER_CAPS["jobs"] = RUNNER_CAPS["definition_checks"] = can
+
+
 def _apply_job_cap() -> None:
     """Set `RUNNER_CAPS["jobs"]` for this start. Reported only through the box's own
     device-key token (canopy-web drops `jobs` from any other credential), so this runs
     before the capabilities PATCH in `pair_or_load`. Absent while `JOBS_ENABLED` is off."""
     global _JOB_CAP_REPORTED, _JOB_CAP_TICK_AT
     if JOBS_ENABLED:
-        RUNNER_CAPS["jobs"] = _JOB_CAP_REPORTED = _job_can_run()
+        _set_job_cap(_job_can_run())
+        _JOB_CAP_REPORTED = RUNNER_CAPS["jobs"]
     else:
         RUNNER_CAPS.pop("jobs", None)
+        RUNNER_CAPS.pop("definition_checks", None)
     _JOB_CAP_TICK_AT = time.monotonic()
 
 
@@ -10069,7 +10092,7 @@ def _job_cap_refresh() -> None:
         return
     if can != RUNNER_CAPS.get("jobs"):
         _log(f"jobs: this box {'can run them now' if can else 'stops reporting them'}")
-    RUNNER_CAPS["jobs"] = can
+    _set_job_cap(can)
     if not _RUNNER_ID or not _RUNNER_TOKEN["raw"] or _bearer() != _RUNNER_TOKEN["raw"]:
         _job_cap_say("token", "jobs: can't say so without this box's own token; trying again each tick")
         return
@@ -10189,6 +10212,44 @@ def _job_spec_from_archive(data: bytes, name: str) -> JobSpec:
     return _job_spec(text, name)
 
 
+def _definition_check_archive(slug: str, turn_id: str) -> bytes:
+    """The draft this turn tests, from canopy-web, which gives it only to the runner holding
+    the turn, as the same plain tar `_job_fetch_archive` returns."""
+    url = f"{BASE_URL}/api/agents/{slug}/definition/checks/{turn_id}/archive"
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("Authorization", f"Bearer {_bearer()}")
+    req.add_header("X-Canopy-Client", "canopy-cloud-runner")
+    req.add_header("User-Agent", f"canopy-cloud-runner host={socket.gethostname()}")
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp, gzip.GzipFile(fileobj=resp) as gz:
+            data = gz.read(JOB_EXPORT_MAX_BYTES + 1)
+    except (OSError, EOFError, zlib.error) as exc:   # URLError and HTTPError are OSErrors
+        raise JobRefused(f"The draft couldn't be read from canopy ({exc}), so its tests didn't run.") from None
+    if len(data) > JOB_EXPORT_MAX_BYTES:
+        raise JobRefused("The draft is too large to test.")
+    _check_job_archive(data)
+    return data
+
+
+def _definition_check_spec(data: bytes) -> JobSpec:
+    """The draft's own `check` job, or pytest over its `tests/` when it names none."""
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+        names = set(tar.getnames())
+        raw = tar.extractfile(".canopy/jobs.yaml").read() if ".canopy/jobs.yaml" in names else b""
+    import yaml  # noqa: PLC0415 — `_job_can_run` asked for it
+
+    try:
+        doc = yaml.safe_load(raw)
+    except (yaml.YAMLError, UnicodeDecodeError, ValueError):
+        doc = {"jobs": {DEFINITION_CHECK_JOB: None}}   # broken: `_job_spec` says how
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    if isinstance(jobs, dict) and DEFINITION_CHECK_JOB in jobs:
+        return _job_spec_from_archive(data, DEFINITION_CHECK_JOB)
+    needs = ["--with-requirements", "requirements.txt"] if "requirements.txt" in names else []
+    return JobSpec(["uv", "run", "--no-project", "--with", "pytest", "--with", "pyyaml", *needs,
+                    "python", "-m", "pytest", "-q", "tests"], DEFINITION_CHECK_MINUTES)
+
+
 def _job_lock() -> int | None:
     """Take "a job is running on this box": a held file descriptor, or None if another job
     holds it. A missing lock file is a box its setup hasn't reached: JobRefused."""
@@ -10221,7 +10282,7 @@ def _job_drop_capability(why: str) -> None:
     if RUNNER_CAPS.get("jobs") is False:
         return
     _log(f"jobs: this box stops reporting them: {why}")
-    RUNNER_CAPS["jobs"] = False
+    _set_job_cap(False)
     if _RUNNER_ID:
         with contextlib.suppress(Exception):
             _send_job_cap()
@@ -10508,8 +10569,12 @@ def _run_job(runner_id: str, turn: dict, emit) -> tuple[bool, str]:
             _job_broker("cleanup")
             # Agentless: this turn's GitHub identity and no more. The agent's own env would
             # resolve and stage credentials that only this fetch would ever see.
-            data = _job_fetch_archive(str(turn.get("job_repo") or ""), turn_id, _agent_env(None))
-            spec = _job_spec_from_archive(data, str(turn.get("job") or ""))
+            if _is_definition_check(turn):
+                data = _definition_check_archive(slug, turn_id)
+                spec = _definition_check_spec(data)
+            else:
+                data = _job_fetch_archive(str(turn.get("job_repo") or ""), turn_id, _agent_env(None))
+                spec = _job_spec_from_archive(data, str(turn.get("job") or ""))
             holder = _job_broker_hold(data, turn_id)
             del data
             return _job_supervise(turn_id, slug, spec, _JobOutput(emit))
@@ -18987,8 +19052,9 @@ def _run_turn(runner_id: str, turn: dict) -> None:
         # exit leaves a file behind.
         lease_stop = _start_lease_renewal(runner_id, turn_id)
         try:
-            if not confined and not _TURN_ENV.lean:
-                # A lean page turn loads no agent plugin to use them: nothing to stage.
+            if not confined and not _TURN_ENV.lean and not _is_definition_check(turn):
+                # A lean page turn loads no agent plugin to use them, and a draft's tests get
+                # no token (`DEFINITION_JOB_PREFIX`): nothing to stage.
                 staged = _stage_connections(runner_id, turn_id, slug or "")
                 _TURN_ENV.connection_mcp = _connection_mcp(runner_id, turn_id, slug or "", staged)
                 if _relay_turn_id() == turn_id:

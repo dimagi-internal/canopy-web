@@ -848,6 +848,11 @@ is gone and the broker empties the jobs root. A non-zero exit, a timeout or a st
 again, and nor is a job a restart cut short: its runner going away stops it, and it finishes
 FAILED, "This machine restarted during the job."
 
+**A stored agent's draft is tested as a job** (`job_repo` `canopy:<id>`, `_is_definition_check`): the
+files come from canopy-web instead of GitHub, the command is the draft's own `check` job or pytest
+over `tests/` with `uv`, and no token is staged or copied. The box reports `definition_checks`
+exactly while it reports `jobs`.
+
 **One job at a time per box**, by a flock on `/run/canopy/job.lock`: canopy-web checks per runner
 and not atomically, and a box of several runners has several runner processes. A second job
 finishes FAILED, "Another job is running on this machine.", and touches nothing.

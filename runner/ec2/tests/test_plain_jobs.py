@@ -5,6 +5,7 @@ with what it does as root stubbed.
 """
 from __future__ import annotations
 
+import gzip
 import importlib.util
 import io
 import json
@@ -18,6 +19,7 @@ import sys
 import tarfile
 import threading
 import time
+import urllib.error
 from types import SimpleNamespace
 
 import pytest
@@ -1589,3 +1591,79 @@ def test_readme_says_what_a_job_cannot_be_kept_from():
     for needle in ("job_self_check.sh", "Base64", "NoNewPrivileges", "Manual check", "job_broker.py",
                    "isn't a boundary", "their own runner", "/nonexistent"):
         assert needle in section, needle
+
+
+# ── a stored agent's draft, tested before it goes live ───────────────────────
+
+CHECK_TURN = {"id": T1, "agent_slug": "eva", "job": "check", "job_repo": "canopy:41", "prompt": "",
+              "caller_context": {"profile": "full", "capability": None}}
+
+
+def _draft_tar(files):
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        for name, text in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(text.encode())
+            tar.addfile(info, io.BytesIO(text.encode()))
+    return raw.getvalue()
+
+
+def _serve(mod, monkeypatch, files, *, status=200):
+    asked = []
+
+    def urlopen(req, timeout=None):
+        asked.append((req.full_url, req.get_header("Authorization")))
+        if status != 200:
+            raise urllib.error.HTTPError(req.full_url, status, "Not Found", {}, None)
+        return io.BytesIO(gzip.compress(_draft_tar(files)))
+    monkeypatch.setattr(mod, "BASE_URL", "https://canopy.test")
+    monkeypatch.setattr(mod, "_bearer", lambda: "crt_box")
+    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mod, "_job_fetch_archive", lambda *a, **k: pytest.fail("a draft is not on GitHub"))
+    return asked
+
+
+CHECK_JOB = "version: 1\njobs:\n  check: {run: [python3, tests/run.py]}\n"
+
+
+@pytest.mark.parametrize("code,ok", [(0, True), (3, False)])
+def test_a_drafts_own_check_job_decides(jobs, monkeypatch, code, ok):
+    asked = _serve(jobs, monkeypatch, {".canopy/jobs.yaml": CHECK_JOB,
+                                       "tests/run.py": f"print('ran'); raise SystemExit({code})\n"})
+    got, text = jobs._run_job("r1", CHECK_TURN, lambda events: None)
+    assert got is ok and "ran" in text and f"exit code {code}" in text
+    assert asked == [(f"https://canopy.test/api/agents/eva/definition/checks/{T1}/archive", "Bearer crt_box")]
+
+
+def test_a_draft_that_cannot_be_read_does_not_pass(jobs, monkeypatch):
+    _serve(jobs, monkeypatch, {}, status=404)
+    ok, text = jobs._run_job("r1", CHECK_TURN, lambda events: None)
+    assert not ok and "couldn't be read" in text
+
+
+def test_a_draft_with_no_check_job_runs_pytest(runner):
+    spec = runner._definition_check_spec(_draft_tar({"tests/test_a.py": "", ".canopy/jobs.yaml": GOOD}))
+    assert spec.run[:2] == ["uv", "run"] and spec.run[-3:] == ["pytest", "-q", "tests"]
+    assert "requirements.txt" not in spec.run
+    assert "requirements.txt" in runner._definition_check_spec(_draft_tar({"requirements.txt": "x"})).run
+
+
+def test_a_drafts_broken_jobs_file_is_refused_not_ignored(runner):
+    with pytest.raises(runner.JobRefused):
+        runner._definition_check_spec(_draft_tar({".canopy/jobs.yaml": "a: [", "tests/test_a.py": ""}))
+
+
+def test_a_draft_under_test_is_given_no_token(seam, monkeypatch):
+    mod, calls = seam
+    monkeypatch.setattr(mod, "_run_job", lambda rid, turn, emit: calls["order"].append("job") or (True, "ok"))
+    mod._run_turn("r-1", dict(CHECK_TURN))
+    assert "job" in calls["order"] and "stage" not in calls["order"]
+    assert _finish(calls)[0]["status"] == "done"
+
+
+def test_a_box_says_it_tests_drafts_exactly_while_it_runs_jobs(can, monkeypatch):
+    can._apply_job_cap()
+    assert can.RUNNER_CAPS["definition_checks"] is True
+    can._job_drop_capability("wedged")
+    assert can.RUNNER_CAPS["definition_checks"] is False

@@ -15,6 +15,7 @@ import {
   type DefinitionRevisionOut,
   type DefinitionRevisionSummaryOut,
 } from '@/api/agentDefinitions'
+import { ApiError } from '@/api/problem'
 import { Td, Th, Tr } from '@/components/DataTable'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -35,6 +36,8 @@ export function AgentDefinitionSection(): JSX.Element {
   const [revisions, setRevisions] = useState<DefinitionRevisionSummaryOut[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState('')
+  // The publish that was refused because no runner can run the draft's tests.
+  const [untestable, setUntestable] = useState('')
 
   const load = useCallback(async () => {
     try {
@@ -62,10 +65,12 @@ export function AgentDefinitionSection(): JSX.Element {
 
   const act = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(label)
+    setUntestable('')
     try {
       await fn()
       await load()
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'no_checker') setUntestable(label)
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy('')
@@ -136,6 +141,16 @@ export function AgentDefinitionSection(): JSX.Element {
                         {busy === `publish-${draft.number}` ? 'Publishing…' : 'Publish'}
                       </Button>
                     )}
+                    {def.can_publish && (draft.check || untestable === `publish-${draft.number}`) && (
+                      <Button size="sm" variant="outline" disabled={Boolean(busy)}
+                        onClick={() => {
+                          if (window.confirm(`Publish draft ${draft.number} without running its tests?`)) {
+                            void act(`publish-${draft.number}`, () => publishRevision(agent.slug, draft.number, true))
+                          }
+                        }}>
+                        Publish without tests
+                      </Button>
+                    )}
                     {def.can_draft && (
                       <Button size="sm" variant="outline" disabled={Boolean(busy)}
                         onClick={() => void act(`discard-${draft.number}`, () => discardRevision(agent.slug, draft.number))}>
@@ -143,6 +158,7 @@ export function AgentDefinitionSection(): JSX.Element {
                       </Button>
                     )}
                   </div>
+                  {draft.check && <CheckLine check={draft.check} />}
                 </Td>
               </Tr>
             ))}
@@ -227,6 +243,22 @@ function RevisionLine({ rev }: { rev: DefinitionRevisionSummaryOut }): JSX.Eleme
       Revision {rev.number} · {rev.files} files · <code className="text-[11px]">{rev.root_sha256.slice(0, 12)}</code>
       {rev.message ? ` · ${rev.message}` : ''}
     </span>
+  )
+}
+
+const CHECK_SAYS = {
+  running: 'Its tests are running. It goes live when they pass.',
+  passed: 'Its tests passed.',
+  failed: 'Its tests did not pass, so it is not live.',
+  skipped: '',
+}
+
+function CheckLine({ check }: { check: NonNullable<DefinitionRevisionSummaryOut['check']> }): JSX.Element {
+  return (
+    <div className="mt-1 text-[12px] text-muted-foreground" data-testid="definition-check">
+      {CHECK_SAYS[check.status]}
+      {check.note && <pre className="mt-1 whitespace-pre-wrap">{check.note}</pre>}
+    </div>
   )
 }
 
