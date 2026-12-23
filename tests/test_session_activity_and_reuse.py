@@ -187,3 +187,63 @@ def test_record_session_never_clobbers_a_human_chat_title():
                    session_key="some-emdash-task")
     s.refresh_from_db()
     assert s.title == "labs chat smoke"
+
+
+# --- 4. a session that changed machines keeps its real age ----------------
+
+def _cloud(ws, user):
+    return Runner.objects.create(
+        name="cloud-1", workspace=ws, kind=Runner.CLOUD, owner=user, host="cloud-1",
+        status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
+        capabilities={"sessions": True, "canopy_sessions": True},
+    )
+
+
+def _worked_on_a_laptop_days_ago(ws, runner, user):
+    s = _discovered(ws, runner, last=timezone.now() - dt.timedelta(days=4))
+    s.created_by = user
+    s.save(update_fields=["created_by"])
+    Message.objects.create(session=s, turn_index=0, role=Message.USER, plaintext="today")
+    return s
+
+
+def _age(c, s):
+    row = next(r for r in c.get("/api/canopy-sessions/").json() if r["id"] == str(s.id))
+    return timezone.now() - dt.datetime.fromisoformat(row["last_activity_at"])
+
+
+def test_a_transfer_drops_the_old_boxs_activity_time():
+    from apps.canopy_sessions import placement
+    user, ws, runner, c = _ctx()
+    s = _worked_on_a_laptop_days_ago(ws, runner, user)
+    assert _age(c, s) > dt.timedelta(days=3)
+    placement.transfer_session(session=s, placement=str(_cloud(ws, user).id), user=user)
+    assert _age(c, s) < dt.timedelta(minutes=5)
+
+
+def test_another_box_recording_the_thread_drops_it_and_the_same_box_keeps_it():
+    from apps.harness import session_sync
+    user, ws, runner, c = _ctx()
+    s = _worked_on_a_laptop_days_ago(ws, runner, user)
+    record = dict(project="ace", workspace=ws, session_key="ace-demo")
+    session_sync.record_session(None, "emdash:ace-demo", runner=runner, **record)
+    assert _age(c, s) > dt.timedelta(days=3)
+    session_sync.record_session(None, "emdash:ace-demo", runner=_cloud(ws, user), **record)
+    assert _age(c, s) < dt.timedelta(minutes=5)
+
+
+def test_the_repair_clears_only_runners_that_never_report():
+    import importlib
+
+    from django.apps import apps as registry
+    user, ws, runner, _c = _ctx()
+    Runner.objects.filter(pk=runner.pk).update(sessions_reported_at=timezone.now())
+    when = timezone.now() - dt.timedelta(days=4)
+    laptop = _discovered(ws, runner, key="on-laptop", last=when)
+    moved = _discovered(ws, _cloud(ws, user), key="moved", last=when)
+    importlib.import_module(
+        "apps.canopy_sessions.migrations.0087_clear_moved_last_interacted").clear(registry, None)
+    laptop.runner_binding.refresh_from_db()
+    moved.runner_binding.refresh_from_db()
+    assert laptop.runner_binding.last_interacted_at == when
+    assert moved.runner_binding.last_interacted_at is None

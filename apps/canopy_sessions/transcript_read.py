@@ -896,7 +896,8 @@ def last_activity_at(session, binding):
     session in that sweep. Rendering it made a long-dead repo and a live one both
     read "4h ago". The real signal is the binding's `last_interacted_at` (the runner
     reports it every tick); web sessions fall back to their newest message, then to
-    creation. `_last_msg_at` is annotated by the callers so this stays N+1-free.
+    creation. Only a box that reports its sessions stamps it, so whatever moves a
+    binding to another runner clears it. `_last_msg_at` is annotated by the callers so this stays N+1-free.
     """
     if binding is not None and binding.last_interacted_at:
         return binding.last_interacted_at
