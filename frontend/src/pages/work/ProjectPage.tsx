@@ -240,8 +240,9 @@ export function ProjectPage(): JSX.Element {
     ),
     toolbox: (
       <>
+        {detail.kind === 'specialty' && <ProjectFiles workspace={workspace} handle={handle} specialty />}
         <ProjectServices detail={detail} workspace={workspace} handle={handle} onChanged={reload} />
-        <ProjectFiles workspace={workspace} handle={handle} specialty={detail.kind === 'specialty'} />
+        {detail.kind !== 'specialty' && <ProjectFiles workspace={workspace} handle={handle} />}
       </>
     ),
     members: detail.visibility !== 'personal' && (

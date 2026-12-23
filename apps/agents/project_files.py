@@ -36,6 +36,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from . import definition_git as git
+from . import specialties
 from .models import Agent, AgentProject, ProjectFilesRevision, ProjectGitObject, ProjectGitRef
 
 DRAFT = ProjectFilesRevision.DRAFT
@@ -157,12 +158,13 @@ def person_publishes(project: AgentProject) -> bool:
     return bool(project.files_person_publishes)
 
 
-def agent_may_publish(project: AgentProject, agent) -> bool:
-    """Whether `agent`'s own login may publish: its lead or a member agent, unless only a person
-    does. A specialty's files instruct every agent that adopted it, so there only its lead agent."""
+def agent_may_publish(project: AgentProject, agent, user) -> bool:
+    """Whether `agent`'s own login (`user`) may publish: its lead or a member agent, unless only a
+    person does. A specialty's files instruct every agent that adopted it, so there only its lead
+    agent, and only for someone who may say what adopters are told (`specialties.may_define`)."""
     if person_publishes(project) or not is_working_agent(project, agent):
         return False
-    return agent.pk == project.agent_id or not project.is_specialty
+    return not project.is_specialty or (agent.pk == project.agent_id and specialties.may_define(user, project))
 
 
 def is_working_agent(project: AgentProject, agent) -> bool:

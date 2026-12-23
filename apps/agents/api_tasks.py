@@ -25,7 +25,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.links import base_url
 from apps.workspaces.models import Workspace
 
-from . import proposals, services, specialties, work
+from . import proposals, services, work
 from .services import recurrence
 from .api_board import act_and_record, apply_task_patch
 from .gates import (
@@ -36,6 +36,7 @@ from .gates import (
     project_agent_login,
     project_ws_or_404,
     require_project_edit,
+    require_specialty_define,
     task_in_reach,
     task_or_404,
     visible_agent_workspaces,
@@ -619,10 +620,7 @@ def _require_service_edit(request: HttpRequest, project) -> None:
     """What a project serves is its editors' to change; a specialty's skills instruct the
     agents that adopted it, so there it takes `specialties.may_define`."""
     require_project_edit(request, project)
-    try:
-        specialties.require_define(request.user, project, "changing what it serves")
-    except services.ProjectScopeError as exc:
-        raise HttpError(exc.status, str(exc)) from exc
+    require_specialty_define(request, project, "changing what it serves")
 
 
 @router.get("/workspace-projects/{workspace}/{handle}/services/", response=list[ProjectServiceOut],

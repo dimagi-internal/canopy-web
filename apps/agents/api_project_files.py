@@ -87,7 +87,7 @@ def _may_write(request: HttpRequest, project) -> bool:
 
 def _may_publish(request: HttpRequest, project) -> bool:
     w = _writer(request, project)
-    return not isinstance(w, str) and (w[0] == PERSON or pf.agent_may_publish(project, w[1]))
+    return not isinstance(w, str) and (w[0] == PERSON or pf.agent_may_publish(project, w[1], request.user))
 
 
 def _publisher(request: HttpRequest, workspace: str, handle: str):
@@ -108,7 +108,7 @@ def _publisher(request: HttpRequest, workspace: str, handle: str):
         raise ProblemError(403, f"only a person publishes {project.address}'s files: its people chose to review "
                            "each change (they can change that on the project page)",
                            type_=TYPE_FORBIDDEN, members={"error": "not_a_publisher", "reason": "person_publishes"})
-    if kind == AGENT and not pf.agent_may_publish(project, who):
+    if kind == AGENT and not pf.agent_may_publish(project, who, request.user):
         raise ProblemError(403, f"{project.address} is a specialty other agents work from, so its lead agent or its "
                            "people publish its files; your draft waits for them",
                            type_=TYPE_FORBIDDEN, members={"error": "not_a_publisher", "reason": "lead_publishes"})

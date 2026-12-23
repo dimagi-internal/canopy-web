@@ -44,6 +44,39 @@ export function PropertyHeader({
   const links = (detail.links ?? []).filter((l) => l.kind !== 'primary')
   // On a phone the property grid folds behind one button; from sm up it is always open.
   const [details, setDetails] = useState(false)
+  const agents = (
+    <Prop label={specialty ? 'Used by' : 'Agents'}>
+      <AgentsPicker
+        slugs={members}
+        lead={lead}
+        directory={directory}
+        disabled={!editable}
+        onChange={(member_agents) => void onSave({ member_agents })}
+      />
+    </Prop>
+  )
+  const outcome = (
+    <div className="mt-3">
+      {specialty && (editable || detail.outcome) && <h2 className="text-[13px] font-medium text-foreground">What good looks like</h2>}
+      {editable ? (
+        <EditableText
+          value={detail.outcome}
+          multiline
+          disabled={false}
+          label="Outcome"
+          placeholder={specialty ? 'What good looks like' : 'What done looks like'}
+          onSave={(outcome) => void onSave({ outcome })}
+          className="text-[14px] leading-relaxed text-foreground-secondary"
+        />
+      ) : (
+        detail.outcome && (
+          <p className="text-[14px] leading-relaxed text-foreground-secondary" data-testid="project-outcome">
+            {detail.outcome}
+          </p>
+        )
+      )}
+    </div>
+  )
   return (
     <header className="mb-8 mt-3 border-b border-border pb-5" data-testid="project-header">
       <EditableText
@@ -63,7 +96,7 @@ export function PropertyHeader({
         <div className="mt-1 text-[13px] text-muted-foreground" data-testid="specialty-when">
           <p className="flex items-center gap-2">
             <SpecialtyBadge project={detail} />
-            A way of working. Each agent on it is told in every run when to use it, and opens it then.
+            A way of working that agents share, not a piece of work with an end.
           </p>
           <label className="mt-1.5 flex items-start gap-2">
             <span className="shrink-0 py-0.5">Use when</span>
@@ -85,6 +118,7 @@ export function PropertyHeader({
           </label>
         </div>
       )}
+      {specialty && outcome}
       {actions}
       <button
         type="button"
@@ -93,51 +127,52 @@ export function PropertyHeader({
         className="mt-3 text-[12px] text-muted-foreground hover:text-foreground sm:hidden"
         data-testid="project-details-toggle"
       >
-        {details ? 'Hide details' : 'Status, lead and dates'}
+        {details ? 'Hide details' : specialty ? 'Who uses and leads it' : 'Status, lead and dates'}
       </button>
       <dl
         className={`mt-3 ${details ? 'grid' : 'hidden'} grid-cols-[7rem_1fr] gap-x-3 gap-y-1.5 text-[13px] sm:grid sm:grid-cols-[7rem_1fr_7rem_1fr]`}
         data-testid="project-properties"
       >
-        <Prop label="Status">
-          <StatusControl detail={detail} onChange={(status) => void onSave({ status })} />
-        </Prop>
-        <Prop label="Health">
-          <HealthBadge project={detail} />
-          {!detail.health && !detail.update_missing && <span className="text-foreground-subtle">No update yet</span>}
-        </Prop>
+        {specialty && agents}
+        {(!specialty || editable || detail.status !== 'active') && (
+          <Prop label="Status">
+            <StatusControl detail={detail} onChange={(status) => void onSave({ status })} />
+          </Prop>
+        )}
+        {!specialty && (
+          <Prop label="Health">
+            <HealthBadge project={detail} />
+            {!detail.health && !detail.update_missing && <span className="text-foreground-subtle">No update yet</span>}
+          </Prop>
+        )}
         <Prop label="Lead">
           <PersonPicker email={detail.owner_email} directory={directory} disabled={!editable} onChange={(owner_email) => void onSave({ owner_email })} />
         </Prop>
         <Prop label="Lead agent">
           <AgentPicker slug={lead} directory={directory} disabled={!editable} onChange={(steward) => void onSave({ steward })} />
         </Prop>
-        <Prop label={specialty ? 'Used by' : 'Agents'}>
-          <AgentsPicker
-            slugs={members}
-            lead={lead}
-            directory={directory}
-            disabled={!editable}
-            onChange={(member_agents) => void onSave({ member_agents })}
-          />
-        </Prop>
-        <Prop label="Priority">
-          <PriorityPicker priority={detail.priority ?? 0} disabled={!editable} onChange={(priority) => void onSave({ priority })}>
-            <span>{priorityLabel(detail.priority ?? 0)}</span>
-          </PriorityPicker>
-        </Prop>
-        <Prop label="Start">
-          <DateField label="Start date" value={detail.start_date} disabled={!editable} onChange={(start_date) => void onSave({ start_date })} />
-        </Prop>
-        <Prop label="Target">
-          <DateField label="Target date" value={detail.target_date} disabled={!editable} onChange={(target_date) => void onSave({ target_date })} />
-        </Prop>
+        {!specialty && agents}
+        {!specialty && (
+          <>
+            <Prop label="Priority">
+              <PriorityPicker priority={detail.priority ?? 0} disabled={!editable} onChange={(priority) => void onSave({ priority })}>
+                <span>{priorityLabel(detail.priority ?? 0)}</span>
+              </PriorityPicker>
+            </Prop>
+            <Prop label="Start">
+              <DateField label="Start date" value={detail.start_date} disabled={!editable} onChange={(start_date) => void onSave({ start_date })} />
+            </Prop>
+            <Prop label="Target">
+              <DateField label="Target date" value={detail.target_date} disabled={!editable} onChange={(target_date) => void onSave({ target_date })} />
+            </Prop>
+          </>
+        )}
         {editable && detail.visibility !== 'personal' && detail.status !== 'proposed' && (
           <Prop label="Kind">
             <KindControl detail={detail} onSave={onSave} />
           </Prop>
         )}
-        {editable && (
+        {editable && !specialty && (
           <Prop label="Main screen">
             <PrimaryScreenField
               workspace={workspace}
@@ -149,25 +184,7 @@ export function PropertyHeader({
           </Prop>
         )}
       </dl>
-      <div className="mt-3">
-        {editable ? (
-          <EditableText
-            value={detail.outcome}
-            multiline
-            disabled={false}
-            label="Outcome"
-            placeholder={specialty ? 'What good looks like' : 'What done looks like'}
-            onSave={(outcome) => void onSave({ outcome })}
-            className="text-[14px] leading-relaxed text-foreground-secondary"
-          />
-        ) : (
-          detail.outcome && (
-            <p className="text-[14px] leading-relaxed text-foreground-secondary" data-testid="project-outcome">
-              {detail.outcome}
-            </p>
-          )
-        )}
-      </div>
+      {!specialty && outcome}
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted-foreground" data-testid="project-where">
         <span className="font-mono">{detail.address}</span>
         {detail.ext_id && lead && (

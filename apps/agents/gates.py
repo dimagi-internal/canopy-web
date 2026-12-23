@@ -28,7 +28,7 @@ from ninja.errors import HttpError
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import project_members, services
+from . import project_members, services, specialties
 from .models import Agent
 
 
@@ -295,3 +295,13 @@ def may_edit_project(request: HttpRequest, project) -> bool:
 def require_project_edit(request: HttpRequest, project) -> None:
     if not may_edit_project(request, project):
         raise HttpError(403, "changing a project requires the editor role, being on it, or being its agent")
+
+
+def require_specialty_define(request: HttpRequest, project, what: str) -> None:
+    """On a specialty, `what` instructs the agents that adopted it, so it takes
+    `specialties.may_define`; on an ordinary project this asks nothing. Every route that writes
+    something adopters read (a service, a knowledge base) calls it after its own gate."""
+    try:
+        specialties.require_define(request.user, project, what)
+    except services.ProjectScopeError as exc:
+        raise HttpError(exc.status, str(exc)) from exc

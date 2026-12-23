@@ -15,8 +15,11 @@ That line, and the skills behind it, are instructions to somebody else's agent, 
 
 * `require_adoptable`: an agent is made to adopt only by someone who may change that
   agent (`access.may_edit_agent`), not by any editor of the project;
-* `require_define`: what the line says, what the skills say and who leads are changed only
-  by the specialty's own people, a workspace owner or its lead agent's login;
+* `require_define`: what the line says, what its services and knowledge base say and who
+  leads are changed only by the specialty's own people, a workspace owner or its lead
+  agent's login. A route that writes any of it asks `gates.require_specialty_define`;
+* the lead agent speaks for whoever its turn acts for: for a person who may change neither
+  that agent nor the specialty, its login defines and publishes nothing;
 * `project_files.agent_may_publish`: its files are published by its lead agent or its
   people; another member agent drafts;
 * it holds no vault, so adopting never carries a secret, and it is never personal.
@@ -27,12 +30,14 @@ from __future__ import annotations
 
 from django.db.models import Q
 
+from apps.harness import turn_asker
+
 from . import access, project_members
 from .models import Agent, AgentProject
 from .services import ProjectScopeError, project_read_q
 
 USE_WHEN_MAX = 300
-#: Adopters read these every turn, so one agent is told of at most this many.
+#: Adopters read these every turn, so one agent adopts at most this many.
 HELD_MAX = 8
 
 #: What a patch may change on a specialty only for `may_define`: what its adopters are
@@ -44,7 +49,12 @@ _DEFINING = frozenset({"kind", "use_when", "name", "outcome", "handle", "workspa
 def may_define(user, project: AgentProject) -> bool:
     """Its people, an owner of its workspace, or its lead agent's own login."""
     if project.agent_id is not None and project.agent.is_own_login(user):
-        return True
+        asker = turn_asker.of(user)
+        return asker is None or _one_of_its_people(asker.user, project) or access.may_edit_agent(user, project.agent)
+    return _one_of_its_people(user, project)
+
+
+def _one_of_its_people(user, project: AgentProject) -> bool:
     return project_members.is_member(project, user) or project_members.may_manage(project, user)
 
 
@@ -57,11 +67,12 @@ def require_define(user, project: AgentProject, what: str = "changing it") -> No
 
 
 def _differs(project: AgentProject, key: str, value) -> bool:
+    """A null counts as empty: on `owner_email` it clears the lead."""
     now = {"steward": project.agent_slug or "", "workspace": project.workspace_id,
            "owner_email": (project.owner_user.email if project.owner_user_id else ""),
            "lead_email": (project.owner_user.email if project.owner_user_id else "")}.get(
                key, getattr(project, key, None))
-    return value is not None and str(value).strip() != str(now or "").strip()
+    return str(value or "").strip() != str(now or "").strip()
 
 
 def before_patch(user, project: AgentProject, data: dict) -> set[int]:
@@ -94,7 +105,13 @@ def settle(user, project: AgentProject, adopted_before: set[int] = frozenset()) 
 
 
 def require_adoptable(user, agents) -> None:
+    """`agents` have just been put on a specialty by `user`."""
     for agent in agents:
+        held = AgentProject.objects.filter(project_read_q(None), kind=AgentProject.SPECIALTY,
+                                           status=AgentProject.ACTIVE, member_agents=agent).count()
+        if held > HELD_MAX:
+            raise ProjectScopeError(f"{agent.slug} already works from {held - 1} specialties, the most one agent may: "
+                                    "take it off one first", 409)
         if not access.may_edit_agent(user, agent):
             raise ProjectScopeError(f"adopting a specialty changes how {agent.slug} works: "
                                     f"{access.edit_refusal(agent)}", 403)
