@@ -90,7 +90,7 @@ def _title(agent, anomaly: str, runner) -> str:
         AgentCredentialAlert.NO_TURN: f"{box} read {name}'s secrets outside a turn",
         AgentCredentialAlert.NO_TURN_CHECK: f"{box} read {name}'s secrets outside a turn (labelled a check)",
         AgentCredentialAlert.BURST: f"Burst of reads of {name}'s secrets",
-        AgentCredentialAlert.DEVICE_PROOF: f"A request for {name}'s secrets was refused (no machine proof)",
+        AgentCredentialAlert.DEVICE_PROOF: f"A request for {name}'s secrets from an unproven machine was refused",
     }[anomaly]
 
 
@@ -98,7 +98,8 @@ def _body(rows) -> str:
     newest = rows[0]
     count = sum(r.occurrences for r in rows)
     boxes = sorted({r.runner.name for r in rows if r.runner_id})
-    lines = [newest.detail]
+    # What to do comes first: it is read on a phone, by someone who did not cause it.
+    lines = [vault_alerts.what_to_do(newest), newest.detail]
     lines += vault_alerts.context_lines(newest.context or {})
     why = vault_alerts.why(newest)
     if why:

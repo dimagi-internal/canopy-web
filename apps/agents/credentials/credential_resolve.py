@@ -182,6 +182,7 @@ def device_key_from_proof(request: HttpRequest, agent):
             role = aws_iam_proof.verify_caller(aws, request)
         except aws_iam_proof.AwsProofError as exc:
             logger.info("aws iam proof refused for %s: %s", agent.slug, exc)
+            setattr(request, vault_alerts.REFUSAL_ATTR, "bad-proof")
             return None, f"AWS IAM proof refused: {exc}", None
         key = aws_iam_proof.active_key_for_agent(agent, role)
         if key is not None:
@@ -189,6 +190,7 @@ def device_key_from_proof(request: HttpRequest, agent):
         known = aws_iam_proof.known_key(role)
         if known is not None:
             return None, f"{known.runner.name} does not run {agent.slug}", known.runner
+        setattr(request, vault_alerts.REFUSAL_ATTR, "unknown-key")
         return None, f"no approved device key for {aws_iam_proof.canonical_role_arn(role)}", None
     if not request.META.get("HTTP_DPOP"):
         return None, "no device proof", None
@@ -196,6 +198,7 @@ def device_key_from_proof(request: HttpRequest, agent):
         jkt = device_keys.verify_proof(request)
     except device_keys.ProofError as exc:
         logger.info("device proof refused for %s: %s", agent.slug, exc)
+        setattr(request, vault_alerts.REFUSAL_ATTR, "bad-proof")
         reason = f"DPoP proof refused: {exc}"
         signer = device_keys.known_key(exc.jkt) if exc.jkt else None
         if signer is not None:
@@ -208,6 +211,7 @@ def device_key_from_proof(request: HttpRequest, agent):
     known = device_keys.known_key(jkt)
     if known is not None:
         return None, f"{known.runner.name} does not run {agent.slug}", known.runner
+    setattr(request, vault_alerts.REFUSAL_ATTR, "unknown-key")
     pending = device_keys.pending_key(jkt)
     if pending is not None:
         # Registered, not yet approved: usually a person's first session on a new
