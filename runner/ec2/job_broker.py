@@ -339,8 +339,14 @@ def stop_unit(turn: str) -> bool:
         return False
 
 
+#: Every unit this broker starts: a job (its turn's uuid) and a helper. Never `canopy-job-*`: that
+#: is this broker's own unit too, so the sweep at its start stopped it, and systemd does not restart
+#: what was asked to stop. The box then reported no jobs until its next setup did the same again.
+JOB_UNIT_GLOBS = (f"canopy-job-{'-'.join('?' * n for n in (8, 4, 4, 4, 12))}.service", "canopy-job-helper-*.service")
+
+
 def stop_all_units() -> None:
-    subprocess.run(["systemctl", "stop", "canopy-job-*.service"], capture_output=True, timeout=60)
+    subprocess.run(["systemctl", "stop", *JOB_UNIT_GLOBS], capture_output=True, timeout=60)
 
 
 def unit_state_of(unit: str) -> str:
