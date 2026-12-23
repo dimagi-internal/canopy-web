@@ -24,7 +24,7 @@ from apps.agents.models import Agent
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import clis, schedule_turns, triggers
+from . import clis, schedule_turns, triggers, turn_asker
 from .models import AgentSchedule, Turn
 from .schedule_turns import fire_after_of
 
@@ -381,6 +381,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
                           if latest and latest.job and latest.status == Turn.MISSED
                           and latest.result_note == schedule_turns.JOB_NOT_TAKEN_NOTE else ""),
         "created_by_email": schedule.created_by.email if schedule.created_by_id else None,
+        "created_via_agent": schedule.created_via_agent.slug if schedule.created_via_agent_id else None,
         "created_at": schedule.created_at,
         "updated_at": schedule.updated_at,
     }
@@ -406,7 +407,8 @@ def list_schedules(user, agent_slug: str, *, workspace_slug: str | None = None,
     """The agent's triggers — cron only by default (the /schedules/ routes); the
     /triggers/ routes pass `kind=None` for every kind."""
     agent = _resolve_agent(user, agent_slug, workspace_slug=workspace_slug)
-    qs = agent.schedules.select_related("agent", "agent__owner", "created_by", "updated_by")
+    qs = agent.schedules.select_related("agent", "agent__owner", "created_by", "updated_by",
+                                       "created_via_agent")
     return list(qs.filter(kind=kind) if kind else qs.all())
 
 
@@ -414,23 +416,47 @@ def create_schedule(
     user, agent_slug: str, fields: dict, *, workspace_slug: str | None = None
 ) -> AgentSchedule:
     """Create a trigger (`fields["kind"]`, default cron). Gated by
-    `triggers.may_set_up`; the caller becomes its creator, whose authority it fires with."""
+    `triggers.may_set_up`; its creator, whose authority it fires with, is the person who
+    asked for it (`_creator`)."""
     agent = _resolve_agent(user, agent_slug, workspace_slug=workspace_slug)
-    creator = user if getattr(user, "is_authenticated", False) else None
     fields = _apply_kind(fields)
     _check_may_set_up(user, agent, kind=fields["kind"], turn_mode=fields.get("turn_mode") or "",
                       job=bool(fields.get("job")))
     _check_cli(agent, fields)
+    creator, asked = _creator(user, agent, fields)
     try:
         # Own savepoint: an IntegrityError from uniq_agent_schedule_name must not
         # poison the request transaction (SESSION_SAVE_EVERY_REQUEST would then
         # 400 instead of surfacing the 409). Mirrors apps/projects/api.py.
         with transaction.atomic():
-            return AgentSchedule.objects.create(
-                agent=agent, created_by=creator, updated_by=creator, **fields
+            schedule = AgentSchedule.objects.create(
+                agent=agent, created_by=creator,
+                updated_by=user if getattr(user, "is_authenticated", False) else None,
+                created_via_agent=asked.agent if asked is not None else None, **fields
             )
     except IntegrityError:
         raise DuplicateScheduleName(fields["name"]) from None
+    if asked is not None:
+        turn_asker.note(asked, f"set up {agent.slug}'s trigger {schedule.name!r}, which fires for them")
+    return schedule
+
+
+def _creator(user, agent: Agent, fields: dict):
+    """Whose authority a new trigger fires with: `(creator, OnBehalf | None)`.
+
+    An agent that sets one up in a person's turn does that person's work, so it is
+    theirs, as if they had set it up on the page: it is bounded by them, stops when they
+    lose the right to it, and has a person to answer for what it does. Only when they
+    could have set it up themselves (`triggers.may_set_up`): a trigger recorded to anyone
+    else would never fire (`triggers.refusal`). Otherwise the caller, as before. The caller
+    has already passed the same gate, so this never lets an agent set up more than it may."""
+    asked = turn_asker.asked_by(user)
+    if (asked is not None and wsvc.is_member(asked.user, agent.workspace_id)
+            and triggers.may_set_up(asked.user, agent, kind=fields["kind"],
+                                    turn_mode=fields.get("turn_mode") or "",
+                                    job=bool(fields.get("job"))) is None):
+        return asked.user, asked
+    return (user if getattr(user, "is_authenticated", False) else None), None
 
 
 def update_schedule(

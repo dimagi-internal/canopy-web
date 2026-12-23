@@ -84,6 +84,11 @@ def before_patch(user, project: AgentProject, data: dict) -> set[int]:
                                 "lead agent", 403)
     if project.is_specialty and any(_differs(project, k, v) for k, v in data.items() if k in _DEFINING):
         require_define(user, project)
+    if (project.is_specialty and project.status != AgentProject.ACTIVE
+            and str(data.get("status") or "").strip().lower() == AgentProject.ACTIVE):
+        # Its agents may have adopted others while it was off.
+        for agent in project.member_agents.all():
+            _refuse_past_cap(agent, _held(agent))
     return set(project.member_agents.values_list("pk", flat=True)) if project.is_specialty else set()
 
 
@@ -104,14 +109,22 @@ def settle(user, project: AgentProject, adopted_before: set[int] = frozenset()) 
     require_adoptable(user, project.member_agents.exclude(pk__in=adopted_before).select_related("workspace", "owner"))
 
 
+def _held(agent: Agent) -> int:
+    return AgentProject.objects.filter(project_read_q(None), kind=AgentProject.SPECIALTY,
+                                       status=AgentProject.ACTIVE, member_agents=agent).count()
+
+
+def _refuse_past_cap(agent: Agent, others: int) -> None:
+    """`others`: how many specialties `agent` holds beside the one it is getting."""
+    if others >= HELD_MAX:
+        raise ProjectScopeError(f"{agent.slug} already works from {others} specialties, the most one agent may: "
+                                "take it off one first", 409)
+
+
 def require_adoptable(user, agents) -> None:
     """`agents` have just been put on a specialty by `user`."""
     for agent in agents:
-        held = AgentProject.objects.filter(project_read_q(None), kind=AgentProject.SPECIALTY,
-                                           status=AgentProject.ACTIVE, member_agents=agent).count()
-        if held > HELD_MAX:
-            raise ProjectScopeError(f"{agent.slug} already works from {held - 1} specialties, the most one agent may: "
-                                    "take it off one first", 409)
+        _refuse_past_cap(agent, _held(agent) - 1)
         if not access.may_edit_agent(user, agent):
             raise ProjectScopeError(f"adopting a specialty changes how {agent.slug} works: "
                                     f"{access.edit_refusal(agent)}", 403)

@@ -60,4 +60,39 @@ describe('ProjectFiles: a specialty', () => {
     expect(await screen.findByText('Waiting for its lead agent or one of its people to publish it.')).toBeTruthy()
     expect(screen.getByText('Its lead agent or its people publish these files.')).toBeTruthy()
   })
+
+  it('shows the guide and each skill as text, with how often each was loaded', async () => {
+    m.getProjectFiles.mockResolvedValue(files({
+      draft: null,
+      live: { ...REV, status: 'published', files: [{ path: 'README.md', size: 9, sha256: 'a' }, { path: 'skills/review/SKILL.md', size: 9, sha256: 'b' }] },
+      skills: [{ name: 'review', description: 'Review a change', files: [] }, { name: 'testing', description: 'Test it', files: [] }],
+      use: { days: 30, opened: 6, loaded: 1, skills: { review: 1 }, agents: [{ slug: 'hal', opened: 6, loaded: 1 }, { slug: 'eva', opened: 0, loaded: 0 }] },
+    }))
+    m.getProjectFile.mockImplementation((_w: string, _h: string, path: string) =>
+      Promise.resolve(path === 'README.md' ? '# Programmer\n\nStart with the **failing test**.\n' : '---\nname: review\n---\n# Reviewing\n\nRead the\ndiff.\n'))
+    render(<ProjectFiles workspace="dimagi" handle="programmer" specialty />)
+    expect((await screen.findByText('failing test')).tagName).toBe('STRONG')
+    expect(screen.getByTestId('specialty-guide').textContent).not.toContain('# Programmer')
+    expect(screen.getByTestId('specialty-use').textContent).toBe(
+      'In the last 30 days the guide was opened 6 times and a skill was loaded once. Not opened by eva.')
+    const list = screen.getByTestId('specialty-skills')
+    expect(list.textContent).toContain('review · loaded once')
+    expect(list.textContent).toContain('testing · not loaded yet')
+    expect(m.getProjectFile).toHaveBeenCalledTimes(1) // a skill is read when it is opened
+    const review = list.querySelector('details') as HTMLDetailsElement
+    review.open = true
+    fireEvent(review, new Event('toggle'))
+    expect(await screen.findByText('Read the diff.')).toBeTruthy()
+    expect(list.textContent).not.toContain('name: review')
+    expect(list.querySelector('br')).toBeNull() // a file's wrapped lines are one paragraph
+  })
+
+  it('says so when agents open the guide and load nothing', async () => {
+    m.getProjectFiles.mockResolvedValue(files({
+      draft: null, live: { ...REV, status: 'published' },
+      use: { days: 30, opened: 6, loaded: 0, skills: {}, agents: [{ slug: 'hal', opened: 6, loaded: 0 }] },
+    }))
+    render(<ProjectFiles workspace="dimagi" handle="programmer" specialty />)
+    expect((await screen.findByTestId('specialty-use')).textContent).toContain('skip its skills')
+  })
 })

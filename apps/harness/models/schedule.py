@@ -64,6 +64,13 @@ class AgentSchedule(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name="schedules_updated",
     )
+    # The agent that set it up FOR `created_by`, in that person's own turn
+    # (`schedule_services.create_schedule`). Null: `created_by` set it up themselves,
+    # or an agent set it up for itself (then `created_by` is its own login).
+    created_via_agent = models.ForeignKey(
+        "agents.Agent", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="schedules_set_up_for_people",
+    )
     CRON, INBOUND_MAIL = "cron", "inbound_mail"
     KIND_CHOICES = [(CRON, "Schedule"), (INBOUND_MAIL, "Inbound mail")]
     kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=CRON, db_default=CRON)

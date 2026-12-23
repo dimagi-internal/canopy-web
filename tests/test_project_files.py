@@ -63,10 +63,10 @@ def w():
     return w
 
 
-def _draft(client, *, base=0, files=None, headers=None, message="first"):
+def _draft(client, *, base=0, files=None, headers=None, message="first", **body):
     changes = [{"path": p, "content": c} for p, c in (files or {"skills/intacct-login/SKILL.md": SKILL,
                                                                  "skills/intacct-login/login.py": SCRIPT}).items()]
-    return client.put(f"{BASE}/draft", data={"base": base, "changes": changes, "message": message},
+    return client.put(f"{BASE}/draft", data={"base": base, "changes": changes, "message": message, **body},
                       content_type="application/json", **(headers or {}))
 
 
@@ -257,13 +257,13 @@ def test_a_draft_on_files_no_longer_live_is_refused(w):
     assert stale.status_code == 409 and stale.json()["error"] == "stale_base"
 
 
-def test_a_new_draft_replaces_the_old_and_a_refused_file_refuses_the_draft(w):
+def test_a_draft_added_to_the_old_takes_its_place_and_a_refused_file_refuses_the_draft(w):
     lead = _client(w.lead)
     one = _draft(lead).json()
-    two = _draft(lead, files={"README.md": "x\n"}).json()
+    two = _draft(lead, files={"README.md": "x\n"}, onto=one["number"]).json()
     assert ProjectFilesRevision.objects.get(project=w.project, number=one["number"]).status == "discarded"
     assert two["status"] == "draft"
-    bad = _draft(lead, files={"skills/x/creds.py": "KEY = 'AKIA" + "A" * 16 + "'\n"})
+    bad = _draft(lead, files={"skills/x/creds.py": "KEY = 'AKIA" + "A" * 16 + "'\n"}, onto=two["number"])
     assert bad.status_code == 422 and bad.json()["problems"][0]["code"] == "secret"
     # The refused draft changed nothing: the earlier draft is still the draft.
     assert pf.draft(w.project).number == two["number"]

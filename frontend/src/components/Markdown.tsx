@@ -113,16 +113,19 @@ export function Markdown({
   children,
   className = '',
   linksInNewTab = false,
+  wrapped = false,
 }: {
   children: string
   className?: string
   /** Open every link in a new tab: for surfaces in someone else's page (the embed). */
   linksInNewTab?: boolean
+  /** A file, whose lines may be wrapped at a column: a single newline is a space. */
+  wrapped?: boolean
 }): JSX.Element {
   return (
     <div className={`${PROSE} ${className}`}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
+        remarkPlugins={wrapped ? [remarkGfm] : [remarkGfm, remarkBreaks]}
         components={linksInNewTab ? newTabComponents : components}
       >
         {children}

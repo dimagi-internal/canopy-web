@@ -137,6 +137,7 @@ class ScheduleOut(Schema):
     # Why a job's last slot didn't run, when that's known ("" otherwise).
     missed_reason: str = ""
     created_by_email: str | None = None  # who set it up (null for pre-attribution rows)
+    created_via_agent: str | None = None  # the agent that set it up for them, in their turn
     created_at: dt.datetime
     updated_at: dt.datetime
 

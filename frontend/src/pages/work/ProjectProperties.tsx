@@ -51,6 +51,9 @@ export function PropertyHeader({
         lead={lead}
         directory={directory}
         disabled={!editable}
+        label={specialty ? 'Used by' : undefined}
+        menuLabel={specialty ? 'Agents that use it' : undefined}
+        empty={specialty ? 'Only its lead agent' : undefined}
         onChange={(member_agents) => void onSave({ member_agents })}
       />
     </Prop>
@@ -365,7 +368,7 @@ function EditableText({
         maxLength={maxLength}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
-        className={`${field} resize-y placeholder:text-placeholder ${className}`}
+        className={`${field} field-sizing-content resize-y placeholder:text-placeholder ${className}`}
       />
     )
   }
