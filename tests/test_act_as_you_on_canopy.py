@@ -42,6 +42,7 @@ from apps.mcp import api_tools
 from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.models import MCPAuditLog
 from apps.mcp.server import mcp
+from apps.approvals import cards
 from apps.approvals.models import ApprovalDelivery, ApprovalRequest
 from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
@@ -173,6 +174,17 @@ def test_the_agent_asks_and_canopy_works_out_the_person_from_its_turn(
     listed = _browser(w["jj"]).get(REQUESTS).json()
     assert [row["id"] for row in listed] == [body["id"]]
     assert listed[0]["reason"] == "Move my three stale tasks to Done"
+
+
+def test_the_approval_links_the_person_to_the_session_asking(w):
+    chat = Session.objects.create(workspace=w["ws"], agent=w["hal"], created_by=w["jj"])
+    asked = _ask(_login(w, _turn(w, chat_session=chat)))
+    assert asked.status_code == 201, asked.content
+    approval = _approval(asked.json()["id"])
+    card = _browser(w["jj"]).get(f"{APPROVALS}{approval.pk}").json()
+    assert card["session_url"] == f"/w/{w['ws'].slug}/sessions/{chat.pk}"
+    assert cards.build(approval, viewer=w["col"])["session_url"] == ""  # may not read that session
+    assert cards.build(approval)["session_url"] == ""
 
 
 def test_the_person_is_always_the_turns_asker_never_one_the_agent_names(w):

@@ -198,7 +198,8 @@ def create_act_as_request(request: HttpRequest, payload: ActAsRequestIn):
                 kind=agent_act_as.SLUG, params={"request": str(grant.pk)}, requested_by_agent=grant.agent,
                 reason=grant.reason, for_email=grant.person.email,
                 expires_in_hours=act_as.REQUEST_TTL.total_seconds() / 3600,
-                idempotency_key=agent_act_as.idempotency_key(grant))
+                idempotency_key=agent_act_as.idempotency_key(grant),
+                session=grant.login_session or grant.turn.chat_session)
     except act_as.Refused as exc:
         raise _problem(exc) from exc
     except services.ApprovalError as exc:

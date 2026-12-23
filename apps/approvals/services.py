@@ -14,6 +14,8 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.canopy_sessions.child_signals import caller_session
+
 from . import cards, delivery, kinds
 from .authority import approvers_of, may_approve  # noqa: F401 — re-exported: the one place callers ask
 from .models import ApprovalEvent, ApprovalRequest
@@ -52,8 +54,9 @@ def _evidence(items) -> list[dict]:
 
 def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_user=None, reason: str = "",
            evidence=None, source_url: str = "", for_email: str = "", expires_in_hours: int | None = None,
-           idempotency_key: str | None = None) -> tuple[ApprovalRequest, bool]:
-    """File a request. The kind validates the params and renders the preview; nothing is filed that
+           idempotency_key: str | None = None, session=None) -> tuple[ApprovalRequest, bool]:
+    """File a request. `session` is the conversation it is asked from; left out, the one the request in
+    flight says it was made from (`caller_session`). The kind validates the params and renders the preview; nothing is filed that
     nobody could approve. Returns (request, created) — a replayed idempotency key returns the original."""
     if idempotency_key:
         existing = ApprovalRequest.objects.filter(idempotency_key=idempotency_key).first()
@@ -72,6 +75,7 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
             raise ApprovalError(f"{for_email} cannot approve this kind of request ({k.needs})", 422)
     if not approvers:
         raise ApprovalError(f"nobody can approve this: {k.label.lower()} needs {k.needs}", 422)
+    session = session or caller_session()
     ttl = min(dt.timedelta(hours=expires_in_hours), MAX_TTL) if expires_in_hours else DEFAULT_TTL
     try:
         with transaction.atomic():
@@ -80,7 +84,7 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
                 summary=described.summary, plan=described.plan, if_declined=IF_DECLINED, scopes=described.scopes,
                 reason=(reason or "").strip()[:REASON_MAX], evidence=_evidence(evidence),
                 source_url=(source_url or "")[:500], requested_by_agent=requested_by_agent,
-                requested_by_user=requested_by_user, for_user=for_user, expires_at=timezone.now() + ttl,
+                requested_by_user=requested_by_user, for_user=for_user, session=session, expires_at=timezone.now() + ttl,
                 idempotency_key=idempotency_key or None)
             _event(req, ApprovalEvent.CREATED, requested_by_user,
                    request_kind=k.slug, by_agent=getattr(requested_by_agent, "slug", None))

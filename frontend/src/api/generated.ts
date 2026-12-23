@@ -61773,6 +61773,12 @@ export interface components {
             } | null;
             /** Requested By */
             readonly requested_by: string;
+            /**
+             * Session Url
+             * @description The session it was asked from, app-relative: open it to redirect the agent. Empty when canopy does not know the session, or you may not read it.
+             * @default
+             */
+            readonly session_url: string;
             /** Reason */
             readonly reason: string;
             /** Evidence */

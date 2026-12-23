@@ -48,7 +48,7 @@ const CARD = {
   needs: 'an admin or owner of the workspace', title: 'Add wouter@dimagi.com to Connect as editor',
   summary: 'wouter@dimagi.com would become editor of Connect (connect).', status: 'pending', workspace: 'connect',
   url: '/w/connect/approvals/7', page_url: 'https://canopy.example/w/connect/approvals/7', step_up: false,
-  requested_by: 'Trellis', reason: 'He asked in #canopy-support',
+  requested_by: 'Trellis', session_url: '', reason: 'He asked in #canopy-support',
   evidence: [{ quote: 'can you add me to connect?', who: 'Wouter', source_url: 'https://slack.example/p1' }],
   plan: ['wouter@dimagi.com becomes editor of Connect', 'If they already have an account they are added now'],
   if_declined: 'Nothing happens. The request is closed.', source_url: '', created_at: '2026-10-30T10:00:00Z',
@@ -73,6 +73,43 @@ describe('ApprovalPage', () => {
     expect(theirs.textContent).toContain('He asked in #canopy-support')
     expect(theirs.textContent).toContain('can you add me to connect?')
     expect(screen.getByTestId('approval-plan').textContent).not.toContain('He asked in')
+  })
+
+  /** Whether `a` comes before `b` on the page. */
+  const before = (a: HTMLElement, b: HTMLElement) =>
+    Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+  it('act-as-you: what is asked and the buttons come first, the standard explanation last', async () => {
+    get.mockResolvedValue({
+      ...CARD, kind: 'agent.act_as', step_up: true, summary: 'Ada asks to use canopy as you (read-only) for 30 minutes.',
+      choices: [{ value: 'read', label: 'Allow read-only (30 min)' }],
+    })
+    open('/approvals/7', '/approvals/:approvalId')
+    const allow = await screen.findByTestId('approval-choose-read')
+    expect(before(screen.getByTestId('approval-summary'), allow)).toBe(true)
+    expect(screen.getByTestId('approval-summary').textContent).toContain('read-only')
+    expect(before(screen.getByTestId('approval-theirs'), allow)).toBe(true)
+    expect(before(allow, screen.getByTestId('approval-plan'))).toBe(true)
+    expect(before(allow, screen.getByTestId('approval-if-decline'))).toBe(true)
+  })
+
+  it('any other kind keeps what approving does above the buttons, and only the standard text below', async () => {
+    get.mockResolvedValue(CARD)
+    open()
+    const approve = await screen.findByTestId('approval-approve')
+    expect(before(screen.getByTestId('approval-plan'), approve)).toBe(true)
+    expect(before(approve, screen.getByTestId('approval-if-decline'))).toBe(true)
+  })
+
+  it('links to the session asking, when there is one this person may open', async () => {
+    get.mockResolvedValue({ ...CARD, session_url: '/w/connect/sessions/s1' })
+    open()
+    expect((await screen.findByRole('link', { name: 'Open the session' })).getAttribute('href')).toBe('/w/connect/sessions/s1')
+    cleanup()
+    get.mockResolvedValue(CARD)
+    open()
+    await screen.findByTestId('approval-approve')
+    expect(screen.queryByTestId('approval-session')).toBeNull()
   })
 
   it("links this Canopy's own address in a plan, and never one a submitter wrote", async () => {

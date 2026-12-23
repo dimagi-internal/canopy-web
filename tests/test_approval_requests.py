@@ -19,6 +19,8 @@ from apps.agents.models import Agent, AgentAdmin
 from apps.approvals import alerts_approval, cards, channel_email, delivery, kinds, services
 from apps.approvals.models import ApprovalDelivery, ApprovalEvent, ApprovalRequest
 from apps.attention import alerts
+from apps.canopy_sessions import content_deletion
+from apps.canopy_sessions.models import Session
 from apps.attention.models import Alert
 from apps.workspaces.links import base_url
 from apps.harness.models import Turn
@@ -81,6 +83,32 @@ def file(world, body=None, *, as_user=None, expect=201):
 def pushes():
     with mock.patch("apps.approvals.channel_push.send_to_user", return_value=1) as m:
         yield m
+
+
+# ---- the session asking ---------------------------------------------------------------------
+
+def test_a_request_filed_from_a_session_links_to_it_for_whoever_may_read_it(world, pushes):
+    chat = Session.objects.create(workspace=world["connect"], agent=world["hal"], created_by=world["alice"])
+    r = _client(world["hal_login"]).post("/api/approvals/", ADD, content_type="application/json",
+                                         headers={"X-Canopy-Parent-Session": str(chat.pk)})
+    assert r.status_code == 201, r.content
+    path = f"/api/approvals/{r.json()['id']}"
+    assert _client(world["alice"]).get(path).json()["session_url"] == f"/w/connect/sessions/{chat.pk}"
+    assert _client(world["viewer"]).get(path).json()["session_url"] == ""
+
+
+def test_deleting_a_sessions_words_clears_what_its_requests_quote_and_keeps_the_decision(world, pushes):
+    chat = Session.objects.create(workspace=world["connect"], agent=world["hal"], created_by=world["alice"])
+    req, _ = services.create(kind=ADD["kind"], params=ADD["params"], requested_by_agent=world["hal"],
+                             reason=ADD["reason"], evidence=ADD["evidence"], session=chat)
+    content_deletion.delete_content(chat, by=world["alice"])
+    req.refresh_from_db()
+    assert (req.reason, req.evidence) == ("", [])
+    assert req.plan and req.title
+
+
+def test_a_request_filed_from_no_session_links_to_none(world, pushes):
+    assert file(world)["session_url"] == ""
 
 
 # ---- the closed set of kinds ----------------------------------------------------------------

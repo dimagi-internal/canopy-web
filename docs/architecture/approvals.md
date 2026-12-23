@@ -14,6 +14,12 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   plan and scopes from the same typed params the handler will run. The requester's own words
   (`reason`, `evidence`) are stored and shown apart, labelled as theirs. A request cannot say one
   thing and do another.
+- **The page leads with what is asked this time, then the buttons, then the standing explanation.** A kind's
+  plan stays above the buttons, because it is what is being approved; only a kind whose plan reads the same
+  every time (`STANDARD_PLAN` in `ApprovalPage.tsx`: `agent.act_as`) leads with its `summary` instead.
+- **It links to the session asking** (`ApprovalRequest.session`, card `session_url`), set at filing from
+  the act-as grant's conversation or the request's own provenance, and shown only to a viewer who may
+  read that session (`cards.session_url`).
 - **The authority is the approver's own.** Each kind's `may_approve(user, params, described)` is the
   same rule the real route enforces, and `execute` runs as the approver. The person a request is
   about never approves it (`Described.about_email`). `services.create` refuses a request nobody could

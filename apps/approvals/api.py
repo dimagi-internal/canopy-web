@@ -34,7 +34,7 @@ def _visible(request: HttpRequest, pk: int) -> ApprovalRequest:
     """A workspace's request, to its members; a personal kind's, to its one person only — whatever
     their workspaces, and to nobody else in that workspace."""
     req = (ApprovalRequest.objects.select_related("workspace", "requested_by_agent", "requested_by_user",
-                                                  "decided_by").filter(pk=pk).first())
+                                                  "decided_by", "session").filter(pk=pk).first())
     if req is None:
         raise HttpError(404, f"approval request {pk} not found")
     if kinds.is_personal(req.kind):
@@ -84,7 +84,7 @@ def list_approvals(request: HttpRequest, status: str = "pending", scope: str = "
     qs = (ApprovalRequest.objects.filter(
               (Q(workspace_id__in=visible_agent_workspaces(request)) & ~Q(kind__in=personal))
               | Q(kind__in=personal, for_user=request.user))
-          .select_related("workspace", "requested_by_agent", "requested_by_user", "decided_by")
+          .select_related("workspace", "requested_by_agent", "requested_by_user", "decided_by", "session")
           .order_by("-created_at")[:400])
     out = []
     for req in qs:
