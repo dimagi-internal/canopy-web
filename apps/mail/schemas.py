@@ -190,6 +190,9 @@ class MailThreadOut(Schema):
     reply_from: str = ""
     """The address a reply goes out from; "" when this caller cannot reply here."""
     messages: list[MailMessageOut] = []
+    earlier: list[MailMessageOut] = []
+    """An agent in a team only: the team's mail in this conversation from before this mailbox was
+    on it, from its teammates' copies, oldest first. Not counted in `message_count`."""
 
 
 class MailThreadListOut(Schema):

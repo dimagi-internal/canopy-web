@@ -35,7 +35,7 @@ from apps.workspaces import teams
 from apps.workspaces.gates import workspace_for
 from apps.workspaces.models import Workspace
 
-from . import agent_mail, auto_addresses, caller_thread, domains, inbound, parse, reputation, ses, sns, storage
+from . import agent_mail, auto_addresses, caller_thread, domains, earlier, inbound, parse, reputation, ses, sns, storage
 from .models import (
     MailAttachment,
     MailDomain,
@@ -684,6 +684,8 @@ def get_mail_thread(request: HttpRequest, workspace: str, uuid: str) -> dict:
     t = _thread(workspace_for(request.user, workspace), uuid, request.user)
     caller_thread.confine(request, t)
     out = _thread_out(t, messages=True)
+    # A confined caller token reads its one thread, never a teammate's copy.
+    out["earlier"] = [] if caller_thread.confined(request) else [_msg_out(m) for m in earlier.messages(t)]
     newest = t.messages.order_by("-created_at", "-pk").values("direction", "from_addr", "to").first()
     out["counterpart"] = _counterpart(newest["direction"], newest["from_addr"], newest["to"]) if newest else ""
     out["default_reply_to"] = _reply_recipients(t)

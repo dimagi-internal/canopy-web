@@ -29992,6 +29992,11 @@ export interface components {
              * @default []
              */
             readonly messages: readonly components["schemas"]["MailMessageOut"][];
+            /**
+             * Earlier
+             * @default []
+             */
+            readonly earlier: readonly components["schemas"]["MailMessageOut"][];
         };
         /** MailUploadOut */
         readonly MailUploadOut: {
