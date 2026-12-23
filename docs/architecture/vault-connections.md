@@ -61,6 +61,7 @@ Salesforce's hosted MCP servers take another kind of app than the one a workspac
 - **Which account.** The one whoever started the run lent it for a while, else the agent's own connection, else the one lent to it. `salesforce_account` says which, and what it may do.
 - **What.** The same allowlist as screens (`calls.SALESFORCE_RULES`; people, permissions and code are never written), and the lend's tool classes, checked by canopy-web on each call: `read`, `change`, `delete`. A lend starts at `read`. "canopy-web can use this" must be on.
 - **Record.** Every write is an Event naming the run; what was asked and answered is not kept. A refusal by Salesforce is a tool error in its own words.
+- **How recently.** `salesforce_relationship` says whether an organisation is new, dormant or active from every matching account and its activity and opportunities, so nobody judges it from one account's date.
 - **Meetings.** `salesforce_log_meeting` holds Dimagi's rule: held is an Event, booked is a Task, on the open Lead first, once.
 
 A box still stages the connection's token for scripts, so the classes bind these tools, not the account.

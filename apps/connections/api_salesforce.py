@@ -44,6 +44,20 @@ class SalesforceRowsOut(StrictModel):
     next_page: str = Field(description="Send as `next_page` for more. Empty on the last page.")
 
 
+class SalesforceRelationshipOut(StrictModel):
+    verdict: Literal["net_new", "dormant", "active"] = Field(
+        description="`net_new`: no account matches. `active`: an open opportunity, or activity within `months`. "
+                    "`dormant`: neither.")
+    last_activity: str | None = Field(description="The newest activity or closed opportunity on any of the accounts.")
+    accounts: list[dict[str, Any]] = Field(description="Every account whose name holds one of the names. Check them: "
+                                                       "another organisation's name can hold it too.")
+    won: int
+    lost: int
+    open: int
+    opportunities: list[dict[str, Any]]
+    activities: list[dict[str, Any]] = Field(description="The latest five Tasks and five Events.")
+
+
 class SalesforceRecordIn(StrictModel):
     fields: dict[str, Any] = Field(min_length=1, description="Field API names to values.")
     allow_duplicates: bool = Field(default=False, description="Save even when the org's duplicate rules would stop it.")
@@ -135,6 +149,19 @@ def salesforce_query(request: HttpRequest, soql: str = Query("", max_length=2000
 def salesforce_search(request: HttpRequest, sosl: str = Query(..., min_length=1, max_length=20000)) -> dict:
     """Search across objects, as in `FIND {Acme} IN NAME FIELDS RETURNING Account(Id, Name), Contact(Id, Name)`."""
     return _said(lambda who: {"answer": tools.plain(agent_calls.call(who, "GET", "search", {"q": sosl}))})(request)
+
+
+@router.get("/relationship", response={200: SalesforceRelationshipOut, **_REFUSED},
+            summary="How recently an organisation was dealt with")
+@gate("agent-login")
+def salesforce_relationship(request: HttpRequest,
+                            name: list[str] = Query(..., min_length=1, max_length=6, description="Its names: send both "
+                                                    "the acronym and the full name."),
+                            months: int = Query(24, ge=1, le=120)) -> dict:
+    """Whether an organisation is new to us, dormant or active, with its accounts, opportunities and latest activity.
+    It looks across every matching account, and at Tasks, Events and Opportunities: one account's `LastActivityDate`
+    misses those."""
+    return _said(lambda who: tools.relationship(who, name, months))(request)
 
 
 @router.get("/objects/{object_name}", response={200: SalesforceAnswerOut, **_REFUSED},

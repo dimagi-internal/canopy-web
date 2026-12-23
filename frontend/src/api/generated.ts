@@ -881,6 +881,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/salesforce/relationship": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * How recently an organisation was dealt with
+         * @description Whether an organisation is new to us, dormant or active, with its accounts, opportunities and latest activity.
+         *     It looks across every matching account, and at Tasks, Events and Opportunities: one account's `LastActivityDate`
+         *     misses those.
+         */
+        readonly get: operations["salesforce_relationship"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/salesforce/objects/{object_name}": {
         readonly parameters: {
             readonly query?: never;
@@ -28403,6 +28425,44 @@ export interface components {
              * @description Salesforce's own JSON answer.
              */
             readonly answer: unknown;
+        };
+        /** SalesforceRelationshipOut */
+        readonly SalesforceRelationshipOut: {
+            /**
+             * Verdict
+             * @description `net_new`: no account matches. `active`: an open opportunity, or activity within `months`. `dormant`: neither.
+             * @enum {string}
+             */
+            readonly verdict: "net_new" | "dormant" | "active";
+            /**
+             * Last Activity
+             * @description The newest activity or closed opportunity on any of the accounts.
+             */
+            readonly last_activity: string | null;
+            /**
+             * Accounts
+             * @description Every account whose name holds one of the names. Check them: another organisation's name can hold it too.
+             */
+            readonly accounts: readonly {
+                readonly [key: string]: unknown;
+            }[];
+            /** Won */
+            readonly won: number;
+            /** Lost */
+            readonly lost: number;
+            /** Open */
+            readonly open: number;
+            /** Opportunities */
+            readonly opportunities: readonly {
+                readonly [key: string]: unknown;
+            }[];
+            /**
+             * Activities
+             * @description The latest five Tasks and five Events.
+             */
+            readonly activities: readonly {
+                readonly [key: string]: unknown;
+            }[];
         };
         /** SalesforceSavedOut */
         readonly SalesforceSavedOut: {
@@ -72320,6 +72380,57 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["SalesforceAnswerOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly salesforce_relationship: {
+        readonly parameters: {
+            readonly query: {
+                /** @description Its names: send both the acronym and the full name. */
+                readonly name: readonly string[];
+                readonly months?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SalesforceRelationshipOut"];
                 };
             };
             /** @description Forbidden */

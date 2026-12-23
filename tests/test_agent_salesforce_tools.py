@@ -182,6 +182,40 @@ def test_describe_is_trimmed_and_a_report_takes_filters(w):
         {"column": "STATUS", "operator": "equals", "value": "New"}]
 
 
+def _hits(*records):
+    return Answer(body={"searchRecords": list(records)})
+
+
+def _ago(days):
+    return (timezone.now() - timedelta(days=days)).date().isoformat()
+
+
+def test_an_organisation_is_active_when_any_of_its_accounts_was_touched(w):
+    hq = {"Id": ACCOUNT, "Name": "IDRC", "LastActivityDate": _ago(1500)}
+    full = {"Id": ACCOUNT[:-1] + "J", "Name": "Int'l Research (IDRC Africa)", "LastActivityDate": None}
+    other = {"Id": ACCOUNT[:-1] + "K", "Name": "IRC"}
+    lost = {"Name": "Old", "IsClosed": True, "IsWon": False, "CloseDate": _ago(1400)}
+    with Salesforce(_rows(hq), _hits(full, other), _rows(lost), _rows({"Id": "t", "ActivityDate": _ago(30)}),
+                    _rows()) as sf:
+        r = w.client(w.eva).get("relationship", name=["IDRC"]).json()
+    assert (r["verdict"], r["last_activity"], r["won"], r["lost"], r["open"]) == ("active", _ago(30), 0, 1, 0)
+    assert [a["Name"] for a in r["accounts"]] == [hq["Name"], full["Name"]]
+    assert full["Id"] in _soql(sf.calls[2]) and other["Id"] not in _soql(sf.calls[2])
+
+
+def test_an_organisation_is_dormant_new_or_kept_active_by_an_open_opportunity(w):
+    eva = w.client(w.eva)
+    old = {"Id": ACCOUNT, "Name": "O'Neil_Fund", "LastActivityDate": _ago(900)}
+    with Salesforce(_rows(old), _hits(), _rows(), _rows(), _rows()) as sf:
+        assert eva.get("relationship", name=["O'Neil_Fund"]).json()["verdict"] == "dormant"
+    assert "LIKE '%O\\'Neil\\_Fund%'" in _soql(sf.calls[0]) and "FIND {O\\'Neil_Fund}" in _soql(sf.calls[1])
+    with Salesforce(_rows(old), _hits(), _rows({"IsClosed": False, "CloseDate": _ago(800)}), _rows(), _rows()):
+        assert eva.get("relationship", name=["O'Neil_Fund"]).json()["verdict"] == "active"
+    with Salesforce(_rows(), _hits()):
+        r = eva.get("relationship", name=["Nobody"]).json()
+    assert (r["verdict"], r["accounts"]) == ("net_new", [])
+
+
 # ---- logging a meeting -------------------------------------------------------------------------------------------------
 
 def _meeting(hours, **kw):
@@ -234,5 +268,5 @@ def test_every_route_is_a_tool_agents_have():
     names = {op["operationId"] for item in tool_spec(api_schema())["paths"].values() for op in item.values()
              if "salesforce" in op.get("tags", [])}
     assert names == {f"salesforce_{n}" for n in (
-        "account", "query", "search", "describe", "report", "dashboard", "create_record", "update_record",
+        "account", "query", "search", "relationship", "describe", "report", "dashboard", "create_record", "update_record",
         "delete_record", "log_meeting", "convert_lead", "create_lead_from_contact")}

@@ -1,5 +1,9 @@
-"""What canopy's Salesforce tools do beyond passing one call on: answers trimmed for a model to read, and Dimagi's
-rule for logging a meeting (ported from the chrome-sales plugin, whose tools these replace).
+"""What canopy's Salesforce tools do beyond passing one call on: answers trimmed for a model to read, how recently an
+organisation was dealt with, and Dimagi's rule for logging a meeting (ported from the chrome-sales plugin, whose
+tools these replace).
+
+HOW RECENTLY. One account's `LastActivityDate` is not it: an organisation has several accounts under several names,
+and a Task, Event or open Opportunity can be newer. `relationship` reads all of them.
 
 LOGGING A MEETING. A meeting that has started is an Event (held); one still to come is a Task of Type Meeting
 (booked). It belongs on the person's open Lead, never on a Contact beside one: `Lead.Status` is where the funnel is.
@@ -66,6 +70,50 @@ def describe(who, object_name: str, *, everything: bool) -> dict:
     return {"name": body.get("name"), "label": body.get("label"), "fields": fields,
             "child_relationships": [{"name": c["relationshipName"], "object": c["childSObject"], "field": c["field"]}
                                     for c in body.get("childRelationships") or [] if c.get("relationshipName")]}
+
+
+def relationship(who, names: list[str], months: int) -> dict:
+    names = [n.strip() for n in names if n.strip()]
+    if not names:
+        raise bad("Give at least one name.")
+    found = {}
+    fields = "Id, Name, Owner.Name, CreatedDate, LastActivityDate"
+    for name in names:
+        like = quoted(f"%{name}%").replace("_", "\\_")
+        for row in query(who, f"SELECT {fields} FROM Account WHERE Name LIKE {like} LIMIT 200")["records"]:
+            found[row["Id"]] = row
+        if len(name) < 2:
+            continue  # the text search takes no single letter
+        text = re.sub(r"""([?&|!{}\[\]()^~*:\\"'+-])""", r"\\\1", name)
+        hits = plain(agent_calls.call(who, "GET", "search", {
+            "q": f"FIND {{{text}}} IN NAME FIELDS RETURNING Account({fields} LIMIT 200)"}))
+        for row in hits.get("searchRecords") or []:
+            if any(n.lower() in (row.get("Name") or "").lower() for n in names):  # it matches loosely: IDRC finds IRC
+                found[row["Id"]] = row
+    out = {"verdict": "net_new", "last_activity": None, "accounts": [], "won": 0, "lost": 0, "open": 0,
+           "opportunities": [], "activities": []}
+    if not found:
+        return out
+    if len(found) > 200:
+        raise bad(f"{len(found)} accounts match. Use longer names.")
+    ids = ", ".join(quoted(i) for i in found)
+    opps = query(who, "SELECT Id, Name, StageName, Amount, CloseDate, IsWon, IsClosed, Owner.Name, Account.Name FROM "
+                      f"Opportunity WHERE AccountId IN ({ids}) ORDER BY CloseDate DESC NULLS LAST LIMIT 200")["records"]
+    done = []
+    for kind in ("Task", "Event"):
+        done += [{"object": kind, **r} for r in query(
+            who, f"SELECT Id, Subject, ActivityDate, Owner.Name, Who.Name FROM {kind} WHERE AccountId IN ({ids}) "
+                 "AND ActivityDate != null ORDER BY ActivityDate DESC LIMIT 5")["records"]]
+    done.sort(key=lambda r: r["ActivityDate"], reverse=True)
+    dates = [a.get("LastActivityDate") for a in found.values()] + [r["ActivityDate"] for r in done]
+    dates += [o.get("CloseDate") for o in opps if o.get("IsClosed")]
+    last = max((d for d in dates if d), default=None)
+    still_open = sum(not o.get("IsClosed") for o in opps)
+    cutoff = (timezone.now() - timedelta(days=round(months * 365.25 / 12))).date().isoformat()
+    won = sum(bool(o.get("IsWon")) for o in opps)
+    return {"verdict": "active" if still_open or (last and last >= cutoff) else "dormant", "last_activity": last,
+            "accounts": list(found.values()), "won": won, "lost": len(opps) - still_open - won, "open": still_open,
+            "opportunities": opps, "activities": done}
 
 
 def _lead_first(who, email: str) -> tuple[str, str] | None:

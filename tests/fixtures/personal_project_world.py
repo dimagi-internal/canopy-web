@@ -249,6 +249,9 @@ NOT_ABOUT_A_PROJECT = {
         "thread_id", "approval_id", "contact_id", "entry_id", "campaign_id")},
     "token": ["guard-token"],
     "provider": ["salesforce"],
+    "object_name": ["Account"],  # Salesforce's own names, for an agent inside its run
+    "report_id": ["00O5g00000AbCdEFGH"],
+    "dashboard_id": ["01Z5g00000AbCdEFGH"],
     "tool_call_id": ["guard-call"],
     "collection": ["guard-collection"],
     "repo_slug": ["guard-repo"],
