@@ -1,12 +1,31 @@
+// A project's updates: the latest one, the drafts its agents wrote that wait for a person, and
+// posting one. An update is a health and a few words; a page shows one, never a pile of them.
 import { errorText } from '@/api/problem'
 import { useState, type FormEvent, type JSX } from 'react'
-import { Button, StatusBadge } from 'canopy-ui/ui'
+import { Link } from 'react-router-dom'
+import {
+  Button,
+  Clamp,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Field,
+  Segmented,
+  StatusBadge,
+  Switch,
+  Textarea,
+} from 'canopy-ui/ui'
 import { postUpdate, publishUpdate, setUpdateSettings, type Health, type ProjectDetail, type ProjectUpdate } from '@/api/work'
 import { Markdown } from '@/components/Markdown'
+import { SettingRow } from '@/components/objectPage/SettingRow'
 import { Section } from '@/components/objectPage/settingsLayout'
 import { useAgentName } from '@/components/people/ActorChip'
 import { HEALTHS, displayPerson, healthMeta } from '@/components/work/meta'
 import { relativeAge } from '@/lib/relativeAge'
+import { projectPath } from './projectContext'
 
 /** An agent's display name by slug (`useAgentName`). */
 type NameOf = (slug: string) => string
@@ -49,29 +68,38 @@ function HealthChip({ health }: { health: string }): JSX.Element | null {
   ) : null
 }
 
+/** The latest update, and the newest draft waiting under it. The page leaves the section out
+ *  while the project has neither. */
 export function UpdatesSection({
   detail,
   workspace,
   handle,
   onChanged,
+  onPost,
 }: {
   detail: ProjectDetail
   workspace: string
   handle: string
   onChanged: () => void
+  /** Open the "Post an update" dialog. */
+  onPost: () => void
 }): JSX.Element {
   const nameOf = useAgentName(workspace)
   const latest = detail.latest_update ?? null
-  const drafts = detail.draft_updates ?? []
+  // Newest first: an older draft describes a past the newer one already covers.
+  const drafts = [...(detail.draft_updates ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))
+  const [newest, ...older] = drafts
+  const [showOlder, setShowOlder] = useState(false)
   const diff = diffSummary(latest?.diff)
+  const row = (d: ProjectUpdate) => (
+    <DraftRow key={d.id} draft={d} canPublish={detail.may_edit} workspace={workspace} handle={handle} onChanged={onChanged} />
+  )
   return (
-    <Section id="project-update" title="Latest update" description="How it is going, in a line.">
-      {detail.update_missing && (
-        <p className="mb-3 rounded border border-warning/30 bg-warning/10 px-3 py-2 text-[12px] text-warning" data-testid="update-missing">
-          Update missing — this project has had no update for longer than the workspace expects.
-          {detail.may_edit ? ' Post one below.' : ''}
-        </p>
-      )}
+    <Section
+      id="project-update"
+      title="Latest update"
+      action={detail.may_edit && <Button size="sm" variant="outline" onClick={onPost}>Post an update</Button>}
+    >
       {latest ? (
         <article className="rounded-lg border border-border bg-card px-4 py-3" data-testid="latest-update">
           <div className="mb-2 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
@@ -83,8 +111,13 @@ export function UpdatesSection({
             <span title={latest.published_at ?? latest.created_at}>
               {relativeAge(latest.published_at ?? latest.created_at, new Date(), { seconds: false })}
             </span>
+            {detail.update_missing && <span data-testid="update-missing">· a new one is due</span>}
           </div>
-          {latest.body ? <Markdown className="text-[13px]">{latest.body}</Markdown> : <p className="text-[13px] text-muted-foreground">No words, just the health.</p>}
+          {latest.body ? (
+            <Clamp lines={10} className="text-[13px]"><Markdown className="text-[13px]">{latest.body}</Markdown></Clamp>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">No words, just the health.</p>
+          )}
           {diff.length > 0 && (
             <p className="mt-2 text-[12px] text-muted-foreground" data-testid="update-diff">
               Since the last update: {diff.join(' · ')}
@@ -92,28 +125,42 @@ export function UpdatesSection({
           )}
         </article>
       ) : (
-        <p className="text-[13px] text-muted-foreground">No update yet.</p>
+        <p className="text-[13px] text-muted-foreground">Nothing published yet.</p>
       )}
 
-      {drafts.length > 0 && (
+      {newest && (
         <div className="mt-4" data-testid="draft-updates">
-          <h3 className="mb-1 text-[12px] font-medium text-muted-foreground">Drafts waiting to be published ({drafts.length})</h3>
+          <h3 className="mb-1.5 text-[13px] font-medium text-foreground">
+            {drafts.length === 1 ? 'A draft is waiting to be published' : `${drafts.length} drafts are waiting to be published`}
+          </h3>
           <ul className="divide-y divide-border rounded-lg border border-border bg-card">
-            {drafts.map((d) => (
-              <DraftRow key={d.id} draft={d} canPublish={detail.may_edit} workspace={workspace} handle={handle} onChanged={onChanged} />
-            ))}
+            {row(newest)}
+            {showOlder && older.map(row)}
           </ul>
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
+            {older.length > 0 && (
+              <Button size="xs" variant="ghost" aria-expanded={showOlder} onClick={() => setShowOlder((on) => !on)}>
+                {showOlder ? 'Hide older drafts' : `Show ${older.length} older ${older.length === 1 ? 'draft' : 'drafts'}`}
+              </Button>
+            )}
+            {older.length > 1 && detail.may_decide && detail.agent_slug && !detail.lead_agent_may_publish && (
+              <span>
+                Drafts piling up?{' '}
+                <Link to={`${projectPath(workspace, handle, 'settings')}#project-publishing`} className="text-primary hover:underline">
+                  Let {nameOf(detail.agent_slug)} publish its own
+                </Link>
+              </span>
+            )}
+          </div>
         </div>
       )}
-
-      {detail.may_edit && <PostUpdate workspace={workspace} handle={handle} onPosted={onChanged} />}
-      <LeadAgentPublishes detail={detail} workspace={workspace} handle={handle} onChanged={onChanged} />
     </Section>
   )
 }
 
-/** Whether the lead agent publishes its own updates: an admin's switch, everyone else sees the state. */
-function LeadAgentPublishes({
+/** Whether the lead agent publishes its own updates: a switch for whoever may decide it, words
+ *  for everyone else. */
+export function LeadAgentPublishes({
   detail,
   workspace,
   handle,
@@ -131,51 +178,38 @@ function LeadAgentPublishes({
   if (!lead) return null
   const on = Boolean(detail.lead_agent_may_publish)
   const name = nameOf(lead)
-  if (!detail.may_decide) {
-    return on ? (
-      <p className="mt-3 text-[12px] text-muted-foreground" data-testid="lead-agent-publishes">
-        {name} publishes its own updates on this project.
-      </p>
-    ) : null
+  const set = (next: boolean) => {
+    setBusy(true)
+    setError(null)
+    setUpdateSettings(workspace, handle, { lead_agent_may_publish: next })
+      .then(onChanged)
+      .catch((err: unknown) => setError(errorText(err, 'Could not change it')))
+      .finally(() => setBusy(false))
   }
   return (
-    <div className="mt-3 text-[12px]" data-testid="lead-agent-publishes">
-      <label className="inline-flex items-center gap-1.5 text-foreground-secondary">
-        <input
-          type="checkbox"
-          checked={on}
-          disabled={busy}
-          className="accent-primary"
-          onChange={(e) => {
-            setBusy(true)
-            setError(null)
-            setUpdateSettings(workspace, handle, { lead_agent_may_publish: e.target.checked })
-              .then(onChanged)
-              .catch((err: unknown) => setError(errorText(err, 'Could not change it')))
-              .finally(() => setBusy(false))
-          }}
-        />
-        Let {name} publish its own updates (otherwise a person publishes its drafts)
-      </label>
-      {error && <p className="mt-1 text-destructive">{error}</p>}
-    </div>
+    <SettingRow
+      testId="lead-agent-publishes"
+      label={`${name} publishes its own updates`}
+      help={on ? 'Its updates appear as soon as it writes them.' : 'It writes drafts, and a person publishes them.'}
+      control={detail.may_decide
+        ? <Switch label={`${name} publishes its own updates`} checked={on} disabled={busy} onCheckedChange={set} />
+        : <span className="text-[13px] text-muted-foreground">{on ? 'On' : 'Off'}</span>}
+    >
+      {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
+    </SettingRow>
   )
 }
 
-function HealthRadios({ value, onChange, name }: { value: Health; onChange: (h: Health) => void; name: string }): JSX.Element {
-  return (
-    <span role="radiogroup" aria-label="Health" className="inline-flex flex-wrap gap-3 text-[12px]">
-      {HEALTHS.map((h) => (
-        <label key={h.value} className="inline-flex items-center gap-1 text-foreground-secondary">
-          <input type="radio" name={name} value={h.value} checked={value === h.value} onChange={() => onChange(h.value)} className="accent-primary" />
-          {h.label}
-        </label>
-      ))}
-    </span>
-  )
-}
+const HEALTH_OPTIONS = HEALTHS.map((h) => ({ value: h.value, label: h.label }))
 
-function PostUpdate({ workspace, handle, onPosted }: { workspace: string; handle: string; onPosted: () => void }): JSX.Element {
+/** Write an update: its health and a few words. */
+export function PostUpdateDialog({ open, onOpenChange, workspace, handle, onPosted }: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  workspace: string
+  handle: string
+  onPosted: () => void
+}): JSX.Element {
   const [health, setHealth] = useState<Health>('on_track')
   const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
@@ -188,32 +222,31 @@ function PostUpdate({ workspace, handle, onPosted }: { workspace: string; handle
     postUpdate(workspace, handle, { health, body: body.trim() })
       .then(() => {
         setBody('')
+        onOpenChange(false)
         onPosted()
       })
       .catch((err: unknown) => setError(errorText(err, 'Could not post the update')))
       .finally(() => setBusy(false))
   }
   return (
-    <form onSubmit={submit} className="mt-4 flex flex-col gap-2" data-testid="post-update">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="text-[12px] font-medium text-foreground">Post an update</span>
-        <HealthRadios value={health} onChange={setHealth} name="post-update-health" />
-      </div>
-      <textarea
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        aria-label="Update"
-        rows={3}
-        placeholder="What moved, what is next, what is in the way (Markdown)"
-        className="rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder"
-      />
-      {error && <p className="text-[12px] text-destructive">{error}</p>}
-      <div>
-        <Button type="submit" size="sm" disabled={busy}>
-          Post update
-        </Button>
-      </div>
-    </form>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <form onSubmit={submit} className="flex flex-col gap-4" data-testid="post-update">
+          <DialogHeader>
+            <DialogTitle>Post an update</DialogTitle>
+            <DialogDescription>How it is going, for everyone who can see this project.</DialogDescription>
+          </DialogHeader>
+          <Segmented label="Health" value={health} options={HEALTH_OPTIONS} onChange={setHealth} className="self-start" />
+          <Field label="Update" optional error={error} hint="What moved, what is next, what is in the way. Markdown works.">
+            <Textarea value={body} onChange={(e) => setBody(e.target.value)} className="min-h-28" />
+          </Field>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="submit" disabled={busy}>{busy ? 'Posting…' : 'Post update'}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -235,34 +268,30 @@ function DraftRow({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const nameOf = useAgentName(workspace)
+  const publish = () => {
+    setBusy(true)
+    setError(null)
+    publishUpdate(workspace, handle, draft.id, { health })
+      .then(onChanged)
+      .catch((err: unknown) => setError(errorText(err, 'Could not publish')))
+      .finally(() => setBusy(false))
+  }
   return (
-    <li className="px-3 py-2 text-[13px]" data-testid={`draft-${draft.id}`}>
+    <li className="px-4 py-3 text-[13px]" data-testid={`draft-${draft.id}`}>
       <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
         <span>Draft by {authorOf(draft, nameOf)}</span>
         <span>{relativeAge(draft.created_at, new Date(), { seconds: false })}</span>
       </div>
-      {draft.body && <Markdown className="text-[13px]">{draft.body}</Markdown>}
+      {draft.body && <Clamp lines={5} className="text-[13px]"><Markdown className="text-[13px]">{draft.body}</Markdown></Clamp>}
       {canPublish && (
-        <div className="mt-2 flex flex-wrap items-center gap-3">
-          <HealthRadios value={health} onChange={setHealth} name={`draft-${draft.id}-health`} />
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true)
-              setError(null)
-              publishUpdate(workspace, handle, draft.id, { health })
-                .then(onChanged)
-                .catch((err: unknown) => setError(errorText(err, 'Could not publish')))
-                .finally(() => setBusy(false))
-            }}
-          >
-            Publish
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <Segmented label="Health" value={health} options={HEALTH_OPTIONS} onChange={setHealth} />
+          <Button size="sm" disabled={busy} onClick={publish}>
+            {busy ? 'Publishing…' : 'Publish'}
           </Button>
         </div>
       )}
-      {error && <p className="mt-1 text-[12px] text-destructive">{error}</p>}
+      {error && <p role="alert" className="mt-1 text-[12px] text-destructive">{error}</p>}
     </li>
   )
 }

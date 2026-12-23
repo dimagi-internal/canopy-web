@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, Navigate, Outlet, useLocation, useParams } from 'react-router-dom'
+import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom'
+import { BackLink } from '@/components/BackLink'
 import { getAgent, getAgentHold, type AgentDetailOut, type AgentHold } from '@/api/agents'
 import { countTasks } from '@/api/work'
 import { AgentHoldBanner } from '@/components/agents/AgentHold'
@@ -115,9 +116,7 @@ export function AgentWorkspacePage() {
   if (error || !agent) {
     return (
       <div className="px-6 py-8 max-w-4xl">
-        <Link to="/agents" className="text-[12px] text-muted-foreground hover:text-primary transition-colors">
-          ← Agents
-        </Link>
+        <BackLink to="/agents">Agents</BackLink>
         <div className="flex items-center justify-center h-48 text-destructive text-sm">
           {error ?? 'Agent not found'}
         </div>

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState, type JSX, type ReactNode } from 'react'
-import { Segmented } from 'canopy-ui/ui'
+import { Button, Segmented } from 'canopy-ui/ui'
 import { Link } from 'react-router-dom'
 
 import { getWorkspaceGraph, type GraphEdgeOut, type GraphNodeOut, type WorkspaceGraphOut } from '@/api/workspaces'
@@ -199,7 +199,7 @@ function Search({ nodes, onPick }: { nodes: GraphNodeOut[]; onPick: (id: string)
       <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a person, agent, session, project or task"
              aria-label="Find a node"
              onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) { onPick(hits[0].id); setQ('') } }}
-             className="min-h-9 w-full rounded-md border border-border bg-card px-2.5 text-[13px] text-foreground placeholder:text-placeholder" />
+             className="w-full" />
       {hits.length > 0 && (
         <ul className="absolute z-20 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover text-[13px] text-popover-foreground shadow" role="listbox">
           {hits.map((n) => (
@@ -246,7 +246,7 @@ function Detail({ node, edges, byId, here, depth, setDepth, onSelect }: {
     <aside className="min-w-0 overflow-y-auto rounded-lg border border-border bg-card p-3 text-[13px]" style={{ maxHeight: HEIGHT + 50 }} aria-label="Selected">
       <div className="mb-1 flex items-start justify-between gap-2">
         <h2 className="line-clamp-3 font-semibold text-foreground" title={node.label}>{node.label}</h2>
-        <button type="button" onClick={() => onSelect(null)} className="text-[12px] text-muted-foreground hover:text-foreground">Clear</button>
+        <Button onClick={() => onSelect(null)} variant="link-muted" size="inline" className="text-[12px]">Clear</Button>
       </div>
       <p className="mb-2 text-[12px] text-muted-foreground">
         {NODE_STYLE[node.type].label.replace(/s$/, '')}
@@ -257,12 +257,8 @@ function Detail({ node, edges, byId, here, depth, setDepth, onSelect }: {
       {href && <Link to={href} className="mb-3 inline-block text-[12px] text-primary hover:underline">{OPEN[node.type]} →</Link>}
       <div className="mb-2 flex items-center gap-1.5 text-[12px] text-muted-foreground">
         Focus
-        {[1, 2].map((d) => (
-          <button key={d} type="button" onClick={() => setDepth(d)} aria-pressed={depth === d}
-                  className={`min-h-7 rounded-md px-2 ${depth === d ? 'bg-muted font-medium text-foreground' : ''}`}>
-            {d === 1 ? 'neighbours' : 'two steps'}
-          </button>
-        ))}
+        <Segmented size="xs" label="Focus" value={String(depth)} onChange={(d) => setDepth(Number(d))}
+          options={[{ value: '1', label: 'neighbours' }, { value: '2', label: 'two steps' }]} />
       </div>
       <table className="w-full table-fixed text-[12px]">
         <thead><Tr rule="bottom" head="plain"><Th weight="normal">Connected to ({rows.length})</Th></Tr></thead>

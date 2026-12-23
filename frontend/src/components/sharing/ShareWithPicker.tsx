@@ -92,7 +92,7 @@ export function ShareWithPicker({
           onClick={() => nav.setOpen(true)}
           onBlur={() => nav.setOpen(false)}
           onKeyDown={nav.onKeyDown}
-          className="block w-full cursor-pointer rounded-md border border-input bg-background py-1 pr-8 pl-2 text-sm text-foreground focus:cursor-text"
+          className="block w-full cursor-pointer pr-8 pl-2 focus:cursor-text"
         />
         <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-2 size-4 -translate-y-1/2 text-muted-foreground" />
         {open && (

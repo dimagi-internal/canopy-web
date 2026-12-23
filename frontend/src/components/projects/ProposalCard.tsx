@@ -1,6 +1,7 @@
 import { useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
 
+import { Button } from 'canopy-ui/ui'
 import {
   actOnProposal,
   actOnTaskProposal,
@@ -148,23 +149,21 @@ function Decision({ v, onChanged }: { v: View; onChanged: () => void }): JSX.Ele
   return (
     <div className="space-y-2" data-decision>
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
+        <Button
           disabled={busy}
           onClick={() => decide('approve')}
-          className="min-h-11 rounded bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 sm:min-h-0"
+          size="sm"
         >
           Start this {v.noun}
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
           disabled={busy}
           aria-pressed={declining}
           onClick={() => setDeclining((d) => !d)}
-          className="min-h-11 rounded border border-border px-3 py-1 text-[12px] text-foreground-secondary hover:bg-muted disabled:opacity-50 sm:min-h-0"
+          variant="outline" size="sm"
         >
           Decline
-        </button>
+        </Button>
         {v.expiresAt && (
           <span className="text-[11px] text-muted-foreground">Lapses {when(v.expiresAt)} if nobody decides.</span>
         )}
@@ -182,15 +181,15 @@ function Decision({ v, onChanged }: { v: View; onChanged: () => void }): JSX.Ele
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Why — the agent keeps the reason"
-            className="min-h-11 flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground sm:min-h-0 sm:min-w-64"
+            className="flex-1 sm:min-w-64"
           />
-          <button
+          <Button
             type="submit"
             disabled={busy}
-            className="min-h-11 rounded bg-destructive px-2 py-1 text-[12px] text-destructive-foreground disabled:opacity-50 sm:min-h-0"
+            variant="destructive" size="sm"
           >
             Decline it
-          </button>
+          </Button>
         </form>
       )}
       {error && <p className="text-[12px] text-destructive">{error}</p>}
@@ -238,15 +237,15 @@ function Comments({ v, onChanged }: { v: View; onChanged: () => void }): JSX.Ele
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={`Reply to ${v.agent} — a question, a change, a concern`}
-          className="min-h-11 flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground sm:min-h-0 sm:min-w-64"
+          className="flex-1 sm:min-w-64"
         />
-        <button
+        <Button
           type="submit"
           disabled={busy || !text.trim()}
-          className="min-h-11 rounded border border-border px-2 py-1 text-[12px] text-foreground hover:bg-muted disabled:opacity-50 sm:min-h-0"
+          variant="outline" size="sm"
         >
           Reply
-        </button>
+        </Button>
       </form>
       {error && <p className="text-[12px] text-destructive">{error}</p>}
     </div>

@@ -175,7 +175,7 @@ export function AgentAccountsPanel({
             {elsewhere && (
               <div className="mt-1 flex flex-wrap items-center gap-2" data-testid="google-mint-elsewhere">
                 <input readOnly value={elsewhere.url} aria-label="Sign-in link"
-                       className="w-full min-w-0 flex-1 rounded border border-border bg-muted px-2 py-1 font-mono text-[11px]"
+                       className="w-full min-w-0 flex-1 bg-muted font-mono"
                        onFocus={(e) => e.currentTarget.select()} />
                 <a href="#copy" className="text-[12px] font-medium text-primary hover:underline"
                    onClick={(e) => {

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { PASTED_SECRET } from '@/lib/pastedSecret'
 
 /** A token's or key's name, edited in place. Neither can say whose it is, so a
@@ -46,16 +47,13 @@ export function CredentialName({ entryKey, name, disabled, onSave }: {
       placeholder="e.g. ZDR org key"
       maxLength={200}
       data-testid={`cred-name-input-${entryKey}`}
-      className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-0.5 text-[12px] text-foreground placeholder:text-muted-foreground"
+      className="min-w-0 flex-1"
     />
   )
 }
 
 export const inputClass =
-  'min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 font-mono text-[12px] text-foreground placeholder:text-muted-foreground'
-
-export const saveClass =
-  'rounded-md bg-primary px-2.5 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40'
+  'min-w-0 flex-1 font-mono'
 
 /** Paste a new value over an API key — or its first value in this runner's vault, for
  *  an entry of a shared list that has none in this workspace tree. Hidden until asked for. */
@@ -69,24 +67,24 @@ export function ReplaceKey({ entryKey, disabled, isSet = true, onSave }: {
   const [value, setValue] = useState('')
   if (!open) {
     return (
-      <button type="button" onClick={() => setOpen(true)} data-testid={`cred-replace-${entryKey}`}
-        className="w-fit rounded-md border border-border px-2 py-1 text-xs hover:bg-muted">
+      <Button onClick={() => setOpen(true)} data-testid={`cred-replace-${entryKey}`}
+        variant="outline" size="sm">
         {isSet ? 'Replace key' : 'Add its key'}
-      </button>
+      </Button>
     )
   }
   return (
     <div className="flex gap-2">
       <input {...PASTED_SECRET} autoFocus value={value} onChange={(e) => setValue(e.target.value)}
         placeholder="paste the new key" aria-label="New API key" className={inputClass} />
-      <button type="button" disabled={disabled || !value.trim()} className={saveClass}
+      <Button disabled={disabled || !value.trim()} size="sm"
         onClick={async () => {
           // Never keep a secret in component state after it lands.
           if (await onSave(value.trim())) { setValue(''); setOpen(false) }
         }}>
         Save
-      </button>
-      <button type="button" onClick={() => { setValue(''); setOpen(false) }} className={smallButton}>Cancel</button>
+      </Button>
+      <Button onClick={() => { setValue(''); setOpen(false) }} variant="ghost" size="xs" className="text-muted-foreground">Cancel</Button>
     </div>
   )
 }
@@ -102,21 +100,18 @@ export function NewApiKey({ disabled, onSave, onCancel }: {
   return (
     <div className="flex flex-col gap-1.5 rounded-md border border-dashed border-border p-2" data-testid="cred-new-api-key">
       <input value={name} onChange={(e) => setName(e.target.value)} placeholder="name (optional), e.g. ZDR org key"
-        maxLength={200} aria-label="Name" className={inputClass.replace('font-mono ', '')} />
+        maxLength={200} aria-label="Name" className={inputClass.replace('font-mono', '')} />
       <div className="flex gap-2">
         <input {...PASTED_SECRET} autoFocus value={value} onChange={(e) => setValue(e.target.value)}
           placeholder="paste the API key" aria-label="API key" className={inputClass} />
-        <button type="button" disabled={disabled || !value.trim()} data-testid="cred-new-api-key-save" className={saveClass}
+        <Button disabled={disabled || !value.trim()} data-testid="cred-new-api-key-save" size="sm"
           onClick={async () => {
             if (await onSave(value.trim(), name.trim())) { setValue(''); setName('') }
           }}>
           Add
-        </button>
-        <button type="button" onClick={onCancel} className={smallButton}>Cancel</button>
+        </Button>
+        <Button onClick={onCancel} variant="ghost" size="xs" className="text-muted-foreground">Cancel</Button>
       </div>
     </div>
   )
 }
-
-export const smallButton =
-  'rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30'

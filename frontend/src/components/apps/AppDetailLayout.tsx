@@ -1,19 +1,17 @@
 import type { JSX, ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { StatusBadge } from 'canopy-ui/ui'
+import { BackLink } from '@/components/BackLink'
 
 /**
  * One app, as someone learning about it reads it, whatever kind of app it is: who made it and what
  * it says it is, then what it does on the left and the facts beside it.
  */
 
-const BACK_CLASS = 'text-sm text-primary hover:underline'
-
 /** The page before there's an app to draw: still loading, or the API's reason there isn't one. */
 export function AppDetailPending({ back, error }: { back: string; error: string | null }): JSX.Element {
   return (
     <div className="mx-auto max-w-5xl p-6">
-      <Link to={back} className={BACK_CLASS}>← Apps</Link>
+      <BackLink to={back}>Apps</BackLink>
       {error
         ? <p className="mt-4 text-sm text-destructive">{error}</p>
         : <p className="mt-4 text-sm text-muted-foreground">Loading…</p>}
@@ -48,7 +46,7 @@ export function AppDetailLayout({
 }): JSX.Element {
   return (
     <div className="mx-auto max-w-5xl p-6" data-testid="app-detail">
-      <Link to={back} className={BACK_CLASS}>← Apps</Link>
+      <BackLink to={back}>Apps</BackLink>
       <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 max-w-prose">
           <div className="flex flex-wrap items-center gap-2">

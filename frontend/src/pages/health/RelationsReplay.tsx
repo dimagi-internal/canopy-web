@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import { countsAt, NODE_STYLE, NODE_TYPES, type NodeType, type Timeline, type View } from './relationGraph'
 
 // REPLAY: the relations graph as it grew over the window. Play runs the whole window in a few seconds whatever its
@@ -35,10 +36,10 @@ export function RelationsReplay({ view, time, at, onAt }: {
   }
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-card px-3 py-2 text-[12px]" data-testid="graph-replay">
-      <button type="button" onClick={toggle}
-              className="min-h-8 rounded-md border border-border bg-card px-3 font-medium text-foreground hover:bg-muted">
+      <Button onClick={toggle}
+              variant="outline" size="sm">
         {playing ? 'Pause' : at === null ? 'Replay' : 'Play'}
-      </button>
+      </Button>
       <input type="range" aria-label="Show the graph as it was" min={0} max={STEPS} step={1}
              value={Math.round((now - time.start) / step)}
              aria-valuetext={at === null ? 'Now' : day(at)}

@@ -1,6 +1,7 @@
 import { useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { setRunnerName, type RunnerOut } from '@/api/harness'
-import { SettingRow } from '@/components/supervisor/SettingRow'
+import { SettingRow } from '@/components/objectPage/SettingRow'
 
 // The runner's one name (`Runner.name`): what people see for it everywhere; a cloud
 // box's host is the same string, so renaming moves both. A runner administrator's
@@ -65,35 +66,32 @@ export function RunnerName({
               }}
               aria-label="Runner name"
               data-testid="runner-name-input"
-              className="w-56 rounded-md border border-input bg-background px-2 py-0.5 text-[12px] text-foreground placeholder:text-muted-foreground"
+              className="w-56"
             />
-            <button
-              type="button"
+            <Button
               onClick={save}
               disabled={saving}
               data-testid="runner-name-save"
-              className="rounded-md bg-primary px-2 py-0.5 text-[12px] text-primary-foreground disabled:opacity-50"
+              size="xs"
             >
               Save
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               onClick={() => setEditing(false)}
               disabled={saving}
-              className="rounded-md px-2 py-0.5 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground"
+              variant="ghost" size="xs" className="text-muted-foreground"
             >
               Cancel
-            </button>
+            </Button>
           </div>
         ) : (
-          <button
-            type="button"
+          <Button
             onClick={start}
             data-testid="runner-name-edit"
-            className="rounded-md border border-border px-2 py-0.5 text-[12px] text-foreground hover:bg-muted"
+            variant="outline" size="xs"
           >
             Rename
-          </button>
+          </Button>
         )
       }
     >

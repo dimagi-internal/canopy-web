@@ -1,5 +1,6 @@
 import { useState, type JSX } from 'react'
 
+import { Button, Chip } from 'canopy-ui/ui'
 import { type BackingStance, type ProjectBackingOut } from '@/api/agents'
 
 import { STANCE_WORDS } from './stance'
@@ -59,31 +60,23 @@ export function BackingControl({
           <span className="mr-1 text-[12px] text-muted-foreground">You {STANCE_WORDS[mine.stance]}.</span>
         )}
         {CHOICES.map((c) => (
-          <button
+          <Chip
             key={c.stance}
-            type="button"
             disabled={busy}
-            aria-pressed={picked === c.stance}
-            onClick={() => (c.stance === 'backs' ? send('backs') : setPicked(c.stance))}
-            className={
-              'min-h-11 rounded border px-2 py-1 text-[12px] disabled:opacity-50 sm:min-h-0 ' +
-              (picked === c.stance
-                ? 'border-primary bg-primary/10 text-foreground'
-                : 'border-border text-foreground-secondary hover:bg-muted')
-            }
+            pressed={picked === c.stance}
+            onPressedChange={() => (c.stance === 'backs' ? send('backs') : setPicked(c.stance))}
           >
             {c.label}
-          </button>
+          </Chip>
         ))}
         {mine && (
-          <button
-            type="button"
+          <Button
             disabled={busy}
             onClick={() => run(withdraw())}
-            className="min-h-11 px-1 text-[12px] text-muted-foreground hover:text-foreground disabled:opacity-50 sm:min-h-0"
+            variant="link-muted" size="inline" className="text-[12px] px-1"
           >
             Withdraw
-          </button>
+          </Button>
         )}
       </div>
       {picked && picked !== 'backs' && (
@@ -100,15 +93,15 @@ export function BackingControl({
             maxLength={280}
             onChange={(e) => setLine(e.target.value)}
             placeholder={picked === 'passes' ? 'Why you pass, in one line' : 'What you would change, in one line'}
-            className="min-h-11 flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground sm:min-h-0 sm:min-w-64"
+            className="flex-1 sm:min-w-64"
           />
-          <button
+          <Button
             type="submit"
             disabled={busy || !line.trim()}
-            className="min-h-11 rounded bg-primary px-2 py-1 text-[12px] text-primary-foreground hover:bg-primary/90 disabled:opacity-50 sm:min-h-0"
+            size="sm"
           >
             Save
-          </button>
+          </Button>
         </form>
       )}
       {error && <p className="text-[12px] text-destructive">{error}</p>}

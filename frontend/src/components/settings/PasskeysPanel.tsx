@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Input } from 'canopy-ui/ui'
+import { Button, confirmAction, Input } from 'canopy-ui/ui'
 import { deletePasskey, listPasskeys, registerThisDevice, type PasskeyOut } from '@/api/passkeys'
 import { getKeyset } from '@/api/vault'
 import { defaultLabel, webauthnSupported } from '@/auth/webauthn'
@@ -66,7 +66,7 @@ export function PasskeysPanel() {
   }
 
   async function onDelete(k: PasskeyOut) {
-    if (!window.confirm(`Delete the passkey "${k.label || 'passkey'}"? You will not be able to confirm with it again.`)) return
+    if (!(await confirmAction({ title: `Delete the passkey "${k.label || 'passkey'}"?`, body: 'You will not be able to confirm with it again.', action: 'Delete', destructive: true }))) return
     setBusy(true)
     setError('')
     try {
@@ -113,14 +113,13 @@ export function PasskeysPanel() {
                   {k.created_at.slice(0, 10)} · {k.last_used_at ? `last used ${relativeAge(k.last_used_at)}` : 'never used'}
                 </p>
               </div>
-              <button
-                type="button"
+              <Button
                 onClick={() => void onDelete(k)}
                 disabled={busy}
-                className="shrink-0 text-[12px] text-destructive hover:underline disabled:opacity-40"
+                variant="link-danger" size="inline" className="shrink-0 text-[12px]"
               >
                 Delete
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
@@ -132,10 +131,10 @@ export function PasskeysPanel() {
       )}
 
       {!supported ? null : keys !== null && keys.length > 0 && !adding ? (
-        <button type="button" onClick={() => setAdding(true)} className="text-xs text-primary hover:underline"
+        <Button onClick={() => setAdding(true)} variant="link" size="inline" className="text-xs"
                 data-testid="passkey-add-another">
           Add another passkey
-        </button>
+        </Button>
       ) : keys === null ? null : (
         <form onSubmit={onRegister} className="flex flex-wrap items-end gap-2">
           <div className="min-w-[200px] flex-1">

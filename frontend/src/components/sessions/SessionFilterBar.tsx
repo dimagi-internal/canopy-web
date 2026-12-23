@@ -2,6 +2,7 @@ import { type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } f
 import { clsx } from 'clsx'
 import { ChevronDown, SlidersHorizontal } from 'lucide-react'
 import {
+  Button,
   buttonVariants,
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -131,7 +132,7 @@ export function SessionFilterBar({
         placeholder={placeholder}
         ref={searchRef}
         data-testid={`${testIdPrefix}-search`}
-        className="h-11 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-base text-foreground placeholder:text-placeholder sm:h-7 sm:rounded-[min(var(--radius-md),12px)] sm:px-2 sm:text-[12px]"
+        className="h-11 min-w-0 flex-1 sm:h-7 sm:rounded-[min(var(--radius-md),12px)] sm:px-2 sm:text-[12px]"
       />
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -305,15 +306,14 @@ function FacetItem({ testId, checked, onToggle, title, dot, label, count, indent
       )}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       <span className="ml-2 text-[11px] tabular-nums text-muted-foreground">{count}</span>
-      <button
-        type="button"
+      <Button
         onClick={only}
         data-testid={`${testId}-only`}
         aria-label={`Show only ${label}`}
-        className="ml-2 rounded px-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground md:invisible md:group-hover:visible md:group-data-[highlighted]:visible"
+        variant="ghost" size="xs" className="ml-2 text-muted-foreground"
       >
         only
-      </button>
+      </Button>
     </DropdownMenuCheckboxItem>
   )
 }

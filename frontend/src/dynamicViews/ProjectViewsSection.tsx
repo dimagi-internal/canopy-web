@@ -24,13 +24,10 @@ export function ProjectViewsSection({
   workspace,
   handle,
   projectName,
-  onContent,
 }: {
   workspace: string
   handle: string
   projectName: string
-  /** Whether the project has a view (the page hides an empty section). */
-  onContent?: (has: boolean) => void
 }) {
   const canEdit = useCanEditViews(workspace)
   const workspaceName = useWorkspaceList().find((w) => w.slug === workspace)?.display_name ?? workspace
@@ -53,11 +50,6 @@ export function ProjectViewsSection({
       cancelled = true
     }
   }, [workspace, handle])
-
-  const has = views === null ? null : views.length > 0
-  useEffect(() => {
-    if (has !== null) onContent?.(has)
-  }, [has, onContent])
 
   if (views === null || (views.length === 0 && !canEdit)) return null
   const newHref = scopedPath(workspace, `/views?project=${encodeURIComponent(handle)}&new=1`)

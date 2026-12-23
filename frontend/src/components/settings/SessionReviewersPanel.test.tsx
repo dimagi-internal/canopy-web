@@ -25,8 +25,8 @@ describe('SessionReviewersPanel', () => {
     addMySessionReviewer.mockResolvedValue({ ...off, on: true, since: at })
     removeMySessionReviewer.mockResolvedValue(off)
     render(<SessionReviewersPanel />)
-    const box = (await screen.findByRole('checkbox', { name: /Opt in to coaching/ })) as HTMLInputElement
-    expect(box.checked).toBe(false)
+    const box = (await screen.findByRole('switch', { name: /Opt in to coaching/ })) as HTMLInputElement
+    expect(box.getAttribute('aria-checked')).toBe('false')
     // Says who coaches now, what it does on the person's own machine, who else can read it.
     expect(screen.getByText('Who coaches you now')).toBeTruthy()
     expect(screen.getAllByText(/Ada/).length).toBeGreaterThan(0)
@@ -35,10 +35,10 @@ describe('SessionReviewersPanel', () => {
     expect(screen.getByText(/stay on canopy until you delete them/)).toBeTruthy()
     fireEvent.click(box)
     await waitFor(() => expect(addMySessionReviewer).toHaveBeenCalledWith())
-    await waitFor(() => expect(box.checked).toBe(true))
+    await waitFor(() => expect(box.getAttribute('aria-checked')).toBe('true'))
     fireEvent.click(box)
     await waitFor(() => expect(removeMySessionReviewer).toHaveBeenCalledWith())
-    await waitFor(() => expect(box.checked).toBe(false))
+    await waitFor(() => expect(box.getAttribute('aria-checked')).toBe('false'))
   })
 
   it('makes no claims about coaches the detailed copy was not checked for', async () => {
@@ -46,7 +46,7 @@ describe('SessionReviewersPanel', () => {
       ...off, coaches: [{ kind: 'agent', slug: 'bailey', name: 'Bailey', workspace: 'division' }],
     })
     render(<SessionReviewersPanel />)
-    await screen.findByRole('checkbox', { name: /Opt in to coaching: Bailey/ })
+    await screen.findByRole('switch', { name: /Opt in to coaching: Bailey/ })
     expect(screen.queryByText('What does this mean?')).toBeNull()
     expect(screen.queryByText(/emails me/)).toBeNull()
     expect(screen.getByText(/an agent designated for division/)).toBeTruthy()
@@ -55,8 +55,8 @@ describe('SessionReviewersPanel', () => {
   it('stays on screen, with the list, while opted in even if no coach is listed', async () => {
     listMySessionReviewers.mockResolvedValue({ ...off, on: true, since: at, coaches: [] })
     render(<SessionReviewersPanel />)
-    const box = (await screen.findByRole('checkbox', { name: /Opt in to coaching/ })) as HTMLInputElement
-    expect(box.checked).toBe(true)
+    const box = (await screen.findByRole('switch', { name: /Opt in to coaching/ })) as HTMLInputElement
+    expect(box.getAttribute('aria-checked')).toBe('true')
   })
 
   it('shows nothing when nobody coaches you and you are not opted in', async () => {

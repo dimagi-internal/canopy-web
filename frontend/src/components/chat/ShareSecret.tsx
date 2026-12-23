@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Button } from 'canopy-ui/ui';
 import {
   deleteSecret,
   getSecretRecipients,
@@ -177,13 +178,12 @@ export function ShareSecretForm({ sessionId, agentSlug, onDone }: {
               <span className="ml-auto text-[12px] text-muted-foreground">
                 {s.last_used_at ? "used" : "not used yet"} · {expiresIn(s.expires_at)}
               </span>
-              <button
-                type="button"
+              <Button
                 onClick={() => void forget(s.name)}
-                className="text-[12px] text-destructive hover:underline"
+                variant="link-danger" size="inline" className="text-[12px]"
               >
                 Forget
-              </button>
+              </Button>
             </div>
           ))
         )}
@@ -237,7 +237,7 @@ export function ShareSecretForm({ sessionId, agentSlug, onDone }: {
             onChange={(e) => setName(e.target.value)}
             placeholder="GH_TOKEN"
             data-testid="secret-name"
-            className="w-full rounded-md border border-input bg-background px-2 py-1.5 font-mono text-foreground"
+            className="w-full font-mono"
           />
         </label>
         {toVault && agentSlug ? (
@@ -256,23 +256,23 @@ export function ShareSecretForm({ sessionId, agentSlug, onDone }: {
               value={value}
               onChange={(e) => setValue(e.target.value)}
               data-testid="secret-value"
-              className="w-full rounded-md border border-input bg-background px-2 py-1.5 font-mono text-foreground"
+              className="w-full font-mono"
             />
           </label>
         )}
         {error && <p className="text-destructive">{error}</p>}
         <div className="flex justify-end gap-2">
-          <button type="button" onClick={onDone} className="rounded-md px-3 py-1.5 text-muted-foreground hover:bg-muted">
+          <Button onClick={onDone} variant="ghost" className="text-muted-foreground">
             Done
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
             disabled={busy || !name.trim() || !value.trim() || !sealTo?.recipients.length}
             data-testid="secret-share"
-            className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-50"
+            
           >
             {busy ? "Adding…" : "Add"}
-          </button>
+          </Button>
         </div>
       </form>
       )}

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
+import { Button, Chip, Segmented } from 'canopy-ui/ui'
 import {
   getWorkspaceHealth, type AgentHealthOut, type AgentSetupHealthOut, type TopologyRunnerOut, type WorkspaceHealthOut,
 } from '@/api/workspaces'
@@ -129,22 +130,16 @@ function Health({ health, failed }: { health: WorkspaceHealthOut; failed: Readon
       <section aria-label="Agents" id="health-agents" className="scroll-mt-4">
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h2 className="mr-2 text-[13px] font-semibold text-foreground">Agents</h2>
-          {(['all', 'setup', 'missing'] as const).map((f) => (
-            <button key={f} type="button" onClick={() => setFilter(f)}
-                    className={clsx('min-h-8 rounded-md border px-2.5 text-[12px]',
-                      filter === f ? 'border-foreground/30 bg-muted text-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>
-              {FILTER_LABEL[f]}
-            </button>
-          ))}
+          <Segmented label="Show" value={filter in FILTER_LABEL ? filter : null} onChange={setFilter}
+            options={(['all', 'setup', 'missing'] as const).map((f) => ({ value: f, label: FILTER_LABEL[f] }))} />
           {!(filter in FILTER_LABEL) && (
-            <button type="button" onClick={() => setFilter('all')} data-testid="tile-filter"
-                    className="min-h-8 rounded-md border border-foreground/30 bg-muted px-2.5 text-[12px] text-foreground">
+            <Chip pressed onPressedChange={() => setFilter('all')} data-testid="tile-filter">
               {filter === 'done' ? 'Fully set up' : filter === 'used' ? 'Used, 30 days' : `Vault: ${VAULT_LABEL[filter as AgentVault['state']].text}`} ×
-            </button>
+            </Chip>
           )}
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by name, owner, workspace"
                  aria-label="Filter agents"
-                 className="ml-auto min-h-8 w-full rounded-md border border-border bg-card px-2.5 text-[12px] sm:w-64" />
+                 className="ml-auto w-full sm:w-64" />
         </div>
         <p className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
           {order && <span>Setup, in order: {order.map((st) => st.title).join(' · ')}.</span>}
@@ -321,11 +316,11 @@ function Pending({ failed }: { failed: boolean }): JSX.Element {
 
 function Tile({ label, value, hint, onClick }: { label: string; value: number | null | undefined; hint?: string; onClick: () => void }): JSX.Element {
   return (
-    <button type="button" onClick={onClick}
-            className="rounded-lg border border-border bg-card px-3 py-2 text-left hover:border-foreground/30">
+    <Button onClick={onClick}
+            variant="outline" className="text-left">
       <div className="text-[11px] text-muted-foreground">{label}{hint && <span> · {hint}</span>}</div>
       <div className="text-lg font-semibold tabular-nums text-foreground">{value ?? <span className="text-muted-foreground" aria-label="loading">…</span>}</div>
-    </button>
+    </Button>
   )
 }
 

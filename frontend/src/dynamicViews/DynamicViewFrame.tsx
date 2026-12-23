@@ -15,6 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { confirmAction } from 'canopy-ui/ui'
 import { cancelAgentTask, createAgentTask, getAgentTask, type AgentTask } from '@/api/agentTasks'
 import { apiUrl } from '@/api/base'
 import { actOnDynamicViewTask, getDynamicViewGuide, type DynamicViewSource } from '@/api/dynamicViews'
@@ -595,9 +596,9 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
             to.url.searchParams.set('return_to', connectReturnTo(window.location.pathname, window.location.search, base))
             leavePage(to.url.toString())
           }
-          else if (to.kind === 'external' && window.confirm(to.url.toLowerCase().startsWith('mailto:')
-            ? `Open your email app to write to ${to.url.slice(7).split('?')[0]}?`
-            : `Open ${new URL(to.url).host} in a new tab?\n\n${to.url}`)) {
+          else if (to.kind === 'external' && (await confirmAction(to.url.toLowerCase().startsWith('mailto:')
+            ? { title: `Open your email app to write to ${to.url.slice(7).split('?')[0]}?`, action: 'Open' }
+            : { title: `Open ${new URL(to.url).host} in a new tab?`, body: to.url, action: 'Open' }))) {
             window.open(to.url, '_blank', 'noopener,noreferrer')
           }
           return

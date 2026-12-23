@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 
+import { Button } from 'canopy-ui/ui'
 import { previewMySearch } from '../../api/people'
 import type { SearchPreview as Preview, SearchPreviewEntry } from '../../api/people'
 
@@ -64,15 +65,15 @@ export function SearchPreview() {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="e.g. how does Jonathan like updates?"
           maxLength={500}
-          className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
+          className="min-w-0 flex-1"
         />
-        <button
+        <Button
           type="submit"
           disabled={busy || !query.trim()}
-          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
+          
         >
           <Search className="h-3.5 w-3.5" /> {busy ? 'Scoring…' : 'Try it'}
-        </button>
+        </Button>
       </form>
       {error && (
         <p role="alert" className="mt-2 text-sm text-destructive">
@@ -113,9 +114,9 @@ export function SearchPreview() {
                   <span className="text-warning">
                     Preview only — agents still use {live!.toFixed(2)} (HCP_SEMANTIC_FLOOR)
                   </span>
-                  <button type="button" className="text-primary hover:underline" onClick={() => slide(live!)}>
+                  <Button variant="link" size="inline" onClick={() => slide(live!)}>
                     Reset
-                  </button>
+                  </Button>
                 </>
               ) : (
                 <span>the live setting</span>

@@ -1,5 +1,6 @@
 import { useRef, useState, type JSX } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import { uploadMailAttachment, type MailUploadOut } from '@/api/mail'
 import { invalidAddresses, parseAddresses } from '@/components/mail/addresses'
 import { fileSize } from '@/components/mail/MessageView'
@@ -17,12 +18,6 @@ export type Draft = {
   text: string
   uploads: MailUploadOut[]
 }
-
-export const mailButton =
-  'min-h-11 rounded-md border border-border px-2.5 py-1 text-[12px] text-foreground hover:bg-muted disabled:opacity-40 sm:min-h-0'
-export const mailPrimary =
-  'min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40 sm:min-h-0'
-export const mailInput = 'rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground'
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
@@ -89,7 +84,7 @@ export function Composer({ workspace, draft, addresses, replyFrom, busy, saved, 
       {isNew ? (
         <label className={row}>
           <span className="w-12">From</span>
-          <select aria-label="From" className={`${mailInput} min-w-0 flex-1`} value={draft.from} onChange={(e) => set({ from: e.target.value })}>
+          <select aria-label="From" className="min-w-0 flex-1" value={draft.from} onChange={(e) => set({ from: e.target.value })}>
             <option value="">Choose an address</option>
             {addresses.map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
@@ -99,36 +94,36 @@ export function Composer({ workspace, draft, addresses, replyFrom, busy, saved, 
       )}
       <label className={row}>
         <span className="w-12">To</span>
-        <input aria-label="To" className={`${mailInput} min-w-0 flex-1`} value={draft.to} onChange={(e) => set({ to: e.target.value })}
+        <input aria-label="To" className="min-w-0 flex-1" value={draft.to} onChange={(e) => set({ to: e.target.value })}
           placeholder="name@example.com, another@example.com" />
       </label>
       <label className={row}>
         <span className="w-12">Cc</span>
-        <input aria-label="Cc" className={`${mailInput} min-w-0 flex-1`} value={draft.cc} onChange={(e) => set({ cc: e.target.value })} />
-        {!draft.showBcc && <button type="button" className="text-[12px] text-primary hover:underline" onClick={() => set({ showBcc: true })}>Bcc</button>}
+        <input aria-label="Cc" className="min-w-0 flex-1" value={draft.cc} onChange={(e) => set({ cc: e.target.value })} />
+        {!draft.showBcc && <Button variant="link" size="inline" className="text-[12px]" onClick={() => set({ showBcc: true })}>Bcc</Button>}
       </label>
       {draft.showBcc && (
         <label className={row}>
           <span className="w-12">Bcc</span>
-          <input aria-label="Bcc" className={`${mailInput} min-w-0 flex-1`} value={draft.bcc} onChange={(e) => set({ bcc: e.target.value })} />
+          <input aria-label="Bcc" className="min-w-0 flex-1" value={draft.bcc} onChange={(e) => set({ bcc: e.target.value })} />
         </label>
       )}
       {bad.length > 0 && <p role="alert" className="text-[12px] text-destructive">Not an email address: {bad.join(', ')}</p>}
       {isNew && (
         <label className={row}>
           <span className="w-12">Subject</span>
-          <input aria-label="Subject" className={`${mailInput} min-w-0 flex-1`} value={draft.subject} onChange={(e) => set({ subject: e.target.value })} />
+          <input aria-label="Subject" className="min-w-0 flex-1" value={draft.subject} onChange={(e) => set({ subject: e.target.value })} />
         </label>
       )}
-      <textarea aria-label="Message" rows={isNew ? 12 : 8} className={`${mailInput} w-full font-sans`} value={draft.text}
+      <textarea aria-label="Message" rows={isNew ? 12 : 8} className="w-full font-sans" value={draft.text}
         onChange={(e) => set({ text: e.target.value })} autoFocus />
       {(draft.uploads.length > 0 || uploading > 0) && (
         <ul aria-label="Attachments" className="flex flex-wrap gap-2 text-[12px]">
           {draft.uploads.map((u) => (
             <li key={u.id} className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-foreground">
               {u.filename} <span className="text-muted-foreground">{fileSize(u.size)}</span>
-              <button type="button" aria-label={`Remove ${u.filename}`} className="ml-1 text-muted-foreground hover:text-foreground"
-                onClick={() => set({ uploads: draft.uploads.filter((x) => x.id !== u.id) })}>×</button>
+              <Button aria-label={`Remove ${u.filename}`} variant="link-muted" size="inline" className="ml-1"
+                onClick={() => set({ uploads: draft.uploads.filter((x) => x.id !== u.id) })}>×</Button>
             </li>
           ))}
           {uploading > 0 && <li className="px-2 py-1 text-muted-foreground">Attaching…</li>}
@@ -137,11 +132,11 @@ export function Composer({ workspace, draft, addresses, replyFrom, busy, saved, 
       {saveFailed && <p role="alert" className="text-[12px] text-destructive">This draft could not be saved. Copy your words before leaving this page.</p>}
       {(error || uploadError) && <p role="alert" className="text-[12px] text-destructive">{error || uploadError}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" className={mailPrimary} disabled={!ready || busy}>{busy ? 'Sending…' : 'Send'}</button>
-        <button type="button" className={mailButton} onClick={() => fileRef.current?.click()} disabled={busy}>Attach</button>
+        <Button type="submit" size="sm" disabled={!ready || busy}>{busy ? 'Sending…' : 'Send'}</Button>
+        <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={busy}>Attach</Button>
         <input ref={fileRef} type="file" multiple hidden aria-label="Attach files" onChange={(e) => void attach(e.target.files)} />
-        <button type="button" className={mailButton} onClick={onClose} disabled={busy}>Close</button>
-        <button type="button" className={mailButton} onClick={onDiscard} disabled={busy}>Discard</button>
+        <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>Close</Button>
+        <Button variant="outline" size="sm" onClick={onDiscard} disabled={busy}>Discard</Button>
         <span className="text-[11px] text-muted-foreground">
           {saved ? 'Draft saved. ' : ''}{note}<span className="hidden lg:inline"> Ctrl/⌘+Enter sends.</span>
         </span>

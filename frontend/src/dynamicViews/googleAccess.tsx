@@ -11,7 +11,7 @@
  * Nothing is left in Settings afterwards. Backend: apps/agents/credentials/google_mint.py.
  */
 import { useRef, useState } from 'react'
-import { Dialog, DialogContent, DialogTitle } from 'canopy-ui/ui'
+import { Button, Dialog, DialogContent, DialogTitle } from 'canopy-ui/ui'
 import { getGoogleDelegation, startGoogleDelegation } from '@/api/agents'
 import { apiV2 } from '@/api/client.v2'
 import { withdrawMyDelegatedCredential } from '@/api/delegatedCredentials'
@@ -165,17 +165,17 @@ export function GoogleAccessDialog({ ask, onDone }: {
           Your Google account
           <input type="email" value={account} onChange={(e) => setAccount(e.target.value)} placeholder="you@gmail.com"
             disabled={!!busy}
-            className="mt-1 block w-full rounded-md border border-border bg-background px-2 py-1 text-foreground" />
+            className="mt-1 block w-full" />
         </label>
         {busy && <p className="text-muted-foreground" data-testid="google-access-progress">{busy}</p>}
         {error && <p className="text-destructive" data-testid="google-access-error">{error}</p>}
         <div className="flex justify-end gap-2">
-          <button type="button" className="rounded-md border border-border px-3 py-1.5 hover:bg-muted"
-            onClick={cancel}>Cancel</button>
-          <button type="button" disabled={!!busy || !account.trim()} onClick={go}
-            className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-50">
+          <Button variant="outline"
+            onClick={cancel}>Cancel</Button>
+          <Button disabled={!!busy || !account.trim()} onClick={go}
+            >
             Continue to Google
-          </button>
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

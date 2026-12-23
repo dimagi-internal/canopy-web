@@ -125,8 +125,8 @@ export function AwsSealedKeysPage(): JSX.Element {
                   </Td>
                   <Td density="cozy" tone="muted">
                     {approvers && (
-                      <button type="button" className="text-destructive hover:underline"
-                              onClick={() => void deleteSealedKey(r.role).then(load)}>Forget</button>
+                      <Button variant="link-danger" size="inline"
+                              onClick={() => void deleteSealedKey(r.role).then(load)}>Forget</Button>
                     )}
                   </Td>
                 </Tr>
@@ -140,23 +140,21 @@ export function AwsSealedKeysPage(): JSX.Element {
         <h2 className="text-sm font-semibold text-foreground">Seal a key</h2>
         <div className="mt-2 grid gap-2 sm:grid-cols-[8rem_1fr]">
           <label htmlFor="aws-role" className="text-muted-foreground">Role</label>
-          <select id="aws-role" value={role} onChange={(e) => { setRole(e.target.value); setAgent('') }}
-                  className="rounded-md border border-input bg-background px-2 py-1">
+          <select id="aws-role" value={role} onChange={(e) => { setRole(e.target.value); setAgent('') }}>
             <option value="">Choose…</option>
             {roles.map((r) => <option key={r.role} value={r.role}>{r.role}</option>)}
           </select>
           <label htmlFor="aws-for" className="text-muted-foreground">Sealed to</label>
-          <select id="aws-for" value={agent} onChange={(e) => setAgent(e.target.value)}
-                  className="rounded-md border border-input bg-background px-2 py-1">
+          <select id="aws-for" value={agent} onChange={(e) => setAgent(e.target.value)}>
             <option value="">The people who approve grants</option>
             {(current?.standing ?? []).map((a) => <option key={a} value={a}>{a}&rsquo;s machines (standing)</option>)}
           </select>
           <label htmlFor="aws-akid" className="text-muted-foreground">Access key id</label>
           <input id="aws-akid" value={akid} onChange={(e) => setAkid(e.target.value)} autoComplete="off"
-                 className="rounded-md border border-input bg-background px-2 py-1 font-mono" />
+                 className="font-mono" />
           <label htmlFor="aws-secret" className="text-muted-foreground">Secret access key</label>
           <input id="aws-secret" {...PASTED_SECRET} value={secret} onChange={(e) => setSecret(e.target.value)}
-                 className="rounded-md border border-input bg-background px-2 py-1 font-mono" />
+                 className="font-mono" />
         </div>
         {!agent && (
           <div className="mt-3" data-testid="aws-sealed-holders">

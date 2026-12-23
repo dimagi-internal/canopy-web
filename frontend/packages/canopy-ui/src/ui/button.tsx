@@ -3,7 +3,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "../lib/cn"
 
-const buttonVariants = cva(
+const variants = cva(
   // Every size variant sets a fixed height (default h-8, sm h-7, xs h-6), all of
   // them below the 44px touch minimum. Rather than teach each variant about
   // touch, the floor lives here once and lifts off at `sm`, where a pointer is
@@ -13,7 +13,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground [a]:hover:bg-primary/80",
+        default: "bg-primary text-primary-foreground hover:bg-primary/85",
         outline:
           "border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
         secondary:
@@ -22,7 +22,11 @@ const buttonVariants = cva(
           "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
         destructive:
           "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
+        // Words that act, in a line or a table cell: with `size="inline"` they take the text's
+        // own size and no height. Muted for a minor one (Cancel, Hide); danger for a removal.
         link: "text-primary underline-offset-4 hover:underline",
+        "link-muted": "text-muted-foreground underline-offset-4 hover:text-foreground hover:underline",
+        "link-danger": "text-destructive underline-offset-4 hover:underline",
       },
       size: {
         default:
@@ -30,6 +34,7 @@ const buttonVariants = cva(
         xs: "h-6 gap-1 rounded-[min(var(--radius-md),10px)] px-2 text-xs in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
         sm: "h-7 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
         lg: "h-9 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-3 has-data-[icon=inline-start]:pl-3",
+        inline: "h-auto min-h-0 min-w-0 gap-1 rounded-sm text-[length:inherit] [&_svg:not([class*='size-'])]:size-3.5",
         icon: "size-8",
         "icon-xs":
           "size-6 rounded-[min(var(--radius-md),10px)] in-data-[slot=button-group]:rounded-lg [&_svg:not([class*='size-'])]:size-3",
@@ -45,16 +50,22 @@ const buttonVariants = cva(
   }
 )
 
+/** A button's classes, for a link that looks like one. Merged, so a variant's border or
+ *  background wins over the base's whatever order the stylesheet puts them in. */
+function buttonVariants(props?: Parameters<typeof variants>[0]): string {
+  return cn(variants(props))
+}
+
 function Button({
   className,
   variant = "default",
   size = "default",
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonPrimitive.Props & VariantProps<typeof variants>) {
   return (
     <ButtonPrimitive
       data-slot="button"
-      className={cn(buttonVariants({ variant, size, className }))}
+      className={buttonVariants({ variant, size, className })}
       {...props}
     />
   )

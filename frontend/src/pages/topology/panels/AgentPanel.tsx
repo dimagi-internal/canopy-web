@@ -1,6 +1,7 @@
 import { type JSX } from 'react'
 import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
+import { Button } from 'canopy-ui/ui'
 import { type TurnMode } from '@/api/agents'
 import { AgentRouting } from '@/components/agents/AgentRouting'
 import { AgentTurnModeRules } from '@/components/agents/AgentTurnModeRules'
@@ -111,29 +112,27 @@ export function AgentPanel({
                 )}
                 {e.can_grant && e.access !== 'full' && (
                   <>
-                    <button
-                      type="button"
+                    <Button
                       disabled={busy}
                       onClick={() => onGrant(e)}
-                      className="min-h-9 self-start rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40"
+                      size="sm" className="self-start"
                       data-testid={`map-grant-${a.slug}`}
                     >
                       Make {agent.name} an admin of {a.name}
-                    </button>
+                    </Button>
                     <span className="text-[11px] text-muted-foreground">
                       Then {agent.fullPeople.length} {agent.fullPeople.length === 1 ? 'person' : 'people'} who get all of {agent.name} can steer {a.name} through it.
                     </span>
                   </>
                 )}
                 {e.can_revoke && (
-                  <button
-                    type="button"
+                  <Button
                     disabled={busy}
                     onClick={() => onRevoke(e)}
-                    className="self-start text-[12px] text-destructive hover:underline disabled:opacity-40"
+                    variant="link-danger" size="inline" className="self-start text-[12px]"
                   >
                     Revoke admin
-                  </button>
+                  </Button>
                 )}
               </div>
             )

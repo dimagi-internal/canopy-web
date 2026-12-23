@@ -68,7 +68,7 @@ describe('NarrativeReviewPage', () => {
   })
 
   const showChanges = async () => {
-    fireEvent.click(await screen.findByRole('button', { name: /Show changes/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Changes since/ }))
   }
 
   it('reads clean until you ask what changed', async () => {
@@ -90,7 +90,7 @@ describe('NarrativeReviewPage', () => {
     renderPage()
     await showChanges()
     await screen.findByText('Old one.')
-    fireEvent.click(screen.getByRole('button', { name: /Hide changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Changes since/ }))
     expect(screen.queryByText('Old one.')).toBeNull()
   })
 
@@ -98,7 +98,7 @@ describe('NarrativeReviewPage', () => {
     getBoardNarrative.mockResolvedValue(payload({ previous_version: null, previous_narration: [] }))
     renderPage()
     await screen.findByText('New one.')
-    expect(screen.queryByRole('button', { name: /Show changes/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Changes since/ })).toBeNull()
   })
 
   it('shows the before/after only on the scene that changed', async () => {

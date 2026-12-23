@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 
+import { Button, confirmAction } from 'canopy-ui/ui'
 import { grantAgentAdmin, revokeAgentAdmin } from '@/api/agents'
 import {
   getAgentTopology,
@@ -96,13 +97,9 @@ function AgentAccess({ slug }: { slug: string }): JSX.Element {
   const fixable = grantable(topo.edges)
   const pickedEdge = picked ? edges.get(picked) : undefined
 
-  function grantAll() {
+  async function grantAll() {
     const exposed = new Set(fixable.flatMap((e) => agents.get(e.source)?.full_people ?? []))
-    const ok = window.confirm(
-      `Make ${fixable.length} agent login${fixable.length === 1 ? '' : 's'} admins of the agents they cannot fully reach?\n\n` +
-        `Anyone with a sender's whole profile can then steer the receiver through it — ${exposed.size} ` +
-        `${exposed.size === 1 ? 'person' : 'people'}: ${[...exposed].join(', ') || 'nobody beyond the owners'}.`,
-    )
+    const ok = (await confirmAction({ title: `Make ${fixable.length} agent login${fixable.length === 1 ? '' : 's'} admins of the agents they cannot fully reach?`, body: `Anyone with a sender's whole profile can then steer the receiver through it — ${exposed.size} ${exposed.size === 1 ? 'person' : 'people'}: ${[...exposed].join(', ') || 'nobody beyond the owners'}.`, action: 'Make them admins' }))
     if (!ok) return
     void act(async () => {
       for (const e of fixable) {
@@ -141,15 +138,14 @@ function AgentAccess({ slug }: { slug: string }): JSX.Element {
               </span>
             ))}
             {fixable.length > 0 && (
-              <button
-                type="button"
+              <Button
                 disabled={busy}
                 onClick={grantAll}
                 data-testid="grant-all"
-                className="ml-auto min-h-11 rounded-md border border-border px-3 py-1 text-[12px] text-foreground hover:bg-muted disabled:opacity-40 sm:min-h-0"
+                variant="outline" size="sm" className="ml-auto"
               >
                 Make agents admins of each other ({fixable.length})
-              </button>
+              </Button>
             )}
           </div>
           <div className="overflow-x-auto">
@@ -262,27 +258,25 @@ function EdgeDetail({
             {src.name} could then steer {dst.name} through it:{' '}
             <span className="text-foreground-secondary">{src.full_people.join(', ') || 'nobody beyond its owners'}</span>.
           </p>
-          <button
-            type="button"
+          <Button
             disabled={busy}
             onClick={() => onGrant(edge, src)}
             data-testid="grant-edge"
-            className="min-h-11 self-start rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0"
+            size="sm" className="self-start"
           >
             Make {src.name} an admin of {dst.name}
-          </button>
+          </Button>
         </div>
       )}
       {edge.can_revoke && src.login_user_id != null && (
-        <button
-          type="button"
+        <Button
           disabled={busy}
           onClick={() => onRevoke(edge, src)}
           data-testid="revoke-edge"
-          className="mt-3 min-h-11 rounded-md border border-border px-3 py-1 text-[12px] text-destructive hover:bg-muted disabled:opacity-40 sm:min-h-0"
+          variant="destructive" size="sm" className="mt-3"
         >
           Revoke {src.name}&rsquo;s admin on {dst.name}
-        </button>
+        </Button>
       )}
       {!edge.can_grant && !edge.can_revoke && edge.basis !== 'not-member' && edge.basis !== 'no-login' && edge.access !== 'full' && (
         <p className="mt-2 text-[12px] text-muted-foreground">

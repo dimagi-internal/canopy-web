@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from '
 import { Link, useParams } from 'react-router-dom'
 import { StatusBadge } from 'canopy-ui/ui'
 
+import { BackLink } from '@/components/BackLink'
 import { getMachine, type MachineDetailOut, type MachineTurnOut } from '@/api/machines'
 import { ApiError } from '@/api/problem'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -27,7 +28,7 @@ export function MachinePage(): JSX.Element {
     <div>
       <HealthViews title="Machines" />
       <p className="mb-3 text-[12px]">
-        <Link to={`${scopedPath(workspace, '/machines')}${search}`} className="text-primary hover:underline">← All machines</Link>
+        <BackLink to={`${scopedPath(workspace, '/machines')}${search}`}>All machines</BackLink>
       </p>
       <MachineRangeBar />
       {data ? <Machine d={data} onZoom={zoom} />

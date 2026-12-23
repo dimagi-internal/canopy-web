@@ -1,6 +1,7 @@
 import { useState, type JSX } from 'react'
 import { Segmented } from 'canopy-ui/ui'
 
+import { PageHeader } from '@/components/PageHeader'
 import { getSystemPulse, type SystemPulseOut } from '@/api/pulse'
 import { ApiError } from '@/api/problem'
 import { useLoad } from '@/hooks/useLoad'
@@ -22,13 +23,11 @@ export function SystemPulsePage(): JSX.Element {
   const forbidden = error instanceof ApiError && error.status === 403
   return (
     <div className="space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold text-foreground">Every organisation’s pulse</h1>
-          <p className="text-[12px] text-muted-foreground">Adoption and the platform for each organisation on Canopy, totals only.</p>
-        </div>
-        <Segmented label="Weeks shown" value={weeks} onChange={setWeeks} options={RANGES} />
-      </header>
+      <PageHeader
+        title="Every organisation’s pulse"
+        subtitle="Adoption and the platform for each organisation on Canopy, totals only."
+        actions={<Segmented label="Weeks shown" value={weeks} onChange={setWeeks} options={RANGES} />}
+      />
       {forbidden ? <p className="text-[13px] text-muted-foreground" data-testid="pulse-forbidden">Only a Canopy superuser can see every organisation.</p>
         : error ? <p className="text-[13px] text-destructive">{error.message}</p>
           : !data ? <p className="text-[13px] text-muted-foreground">Loading…</p>

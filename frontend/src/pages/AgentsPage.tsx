@@ -7,7 +7,7 @@ import { approvalModeHelp, approvalModeLabel } from '@/lib/vocabulary'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { useOperatorCheck } from '@/workspace/useOperatorCheck'
-import { Input } from 'canopy-ui/ui'
+import { buttonVariants, Input } from 'canopy-ui/ui'
 import { scopedPath } from '../lib/scopedLinks'
 import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
 import { ActorAvatar, ActorChip } from '@/components/people/ActorChip'
@@ -102,7 +102,7 @@ export function AgentsPage() {
         subtitle={<>
           Every agent in this workspace and what it is doing. Ask one to start a session with it. New
           here?{' '}
-          <Link to="/get-started" className="text-primary hover:underline">Get started</Link>.
+          <Link to="/get-started" className="text-primary underline">Get started</Link>.
         </>}
         actions={canCreate && (
           <CreateButton to={scopedPath(workspace, '/agents/new')}>New agent</CreateButton>
@@ -165,7 +165,7 @@ export function AgentsPage() {
                         to={`${a.url}/overview?ask=1`}
                         aria-label={`Ask ${a.name}`}
                         title={`Ask ${a.name}`}
-                        className="shrink-0 rounded-md border border-border px-2 py-0.5 text-[12px] font-medium text-primary hover:bg-primary/10"
+                        className={buttonVariants({ variant: 'outline', size: 'xs', className: 'shrink-0' })}
                       >
                         Ask
                       </Link>

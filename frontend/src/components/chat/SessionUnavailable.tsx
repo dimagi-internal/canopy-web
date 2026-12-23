@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 
 /** A session this viewer cannot read at all — it does not exist, or it is private
  *  to someone else — and nothing was cached to show. A final state: no spinner, no
@@ -39,13 +40,12 @@ export function SessionLoadFailed({ reason, onRetry }: { reason: string; onRetry
         Check your connection, or sign in again if you were signed out.
       </p>
       <div className="flex items-center gap-4">
-        <button
-          type="button"
+        <Button
           onClick={onRetry}
-          className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+          
         >
           Retry
-        </button>
+        </Button>
         <Link to="/ide" className="text-sm font-medium text-primary hover:underline">
           Back to sessions
         </Link>

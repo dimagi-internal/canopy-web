@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 
+import { Button, confirmAction, Switch } from 'canopy-ui/ui'
 import {
   createAdmissionRule,
   deleteAdmissionRule,
@@ -28,8 +29,6 @@ const EMPTY: AdmissionRuleIn = {
   notify_owner: true, enabled: true,
 }
 
-const select =
-  'min-h-11 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0'
 
 function fired(rule: AdmissionRuleOut): string {
   if (!rule.fired_count) return 'never'
@@ -132,7 +131,7 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
   }
 
   async function remove(rule: AdmissionRuleOut) {
-    if (!window.confirm(`Remove "${rule.summary}"?${rule.seeded ? ' It is a default and will not come back.' : ''}`)) return
+    if (!(await confirmAction({ title: `Remove "${rule.summary}"?`, body: rule.seeded ? 'It is a default and will not come back.' : undefined, action: 'Remove', destructive: true }))) return
     const ok = await run(() => deleteAdmissionRule(slug, rule.id), 'Could not remove the rule')
     if (ok && editing === rule.id) reset()
   }
@@ -169,15 +168,14 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
           className="mt-3 flex items-start gap-2 rounded border border-border px-3 py-2 text-[12px]"
           data-testid="admission-sender-notices"
         >
-          <input
-            type="checkbox"
-            className="mt-0.5"
+          <Switch
+            label="Send automatic replies to rejected senders"
             checked={policy.sender_notices_enabled}
             disabled={!manage || busy}
-            onChange={() => void run(
+            data-testid="admission-sender-notices-toggle"
+            onCheckedChange={() => void run(
               () => setAdmissionSenderNotices(slug, !policy.sender_notices_enabled),
               'Could not switch automatic replies')}
-            data-testid="admission-sender-notices-toggle"
           />
           <span>
             <span className="font-medium text-foreground">Send automatic replies to rejected senders</span>
@@ -225,13 +223,12 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
                   data-highlighted={r.id === highlighted ? 'true' : undefined}
                 >
                   <Td density="cozy-gap">
-                    <input
-                      type="checkbox"
-                      aria-label={`Rule ${r.id} enabled`}
+                    <Switch
+                      label={`Rule ${r.id} enabled`}
                       checked={r.enabled}
                       disabled={!manage || busy}
-                      onChange={() => void toggle(r)}
                       data-testid={`admission-toggle-${r.id}`}
+                      onCheckedChange={() => void toggle(r)}
                     />
                   </Td>
                   <Td density="cozy-gap" tone="foreground">
@@ -258,17 +255,16 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
                   </Td>
                   {manage && (
                     <Td density="cozy" nowrap align="right">
-                      <button type="button" className="px-2 text-primary hover:underline" onClick={() => startEdit(r)}>
+                      <Button variant="link" size="inline" className="px-2" onClick={() => startEdit(r)}>
                         Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="px-2 text-destructive hover:underline"
+                      </Button>
+                      <Button
+                        variant="link-danger" size="inline" className="px-2"
                         onClick={() => void remove(r)}
                         data-testid={`admission-delete-${r.id}`}
                       >
                         Remove
-                      </button>
+                      </Button>
                     </Td>
                   )}
                 </Tr>
@@ -287,33 +283,33 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
             Leave a condition on &ldquo;Any&rdquo; to match everything; set at least one.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <select aria-label="Action" className={select} value={draft.action}
+            <select aria-label="Action" value={draft.action}
               onChange={(e) => set({ action: e.target.value as AdmissionRuleIn['action'] })}>
               {c.actions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
-            <select aria-label="Agent" className={select} value={draft.agent}
+            <select aria-label="Agent" value={draft.agent}
               onChange={(e) => set({ agent: e.target.value })}>
               <option value="">Any agent</option>
               {agents.map((a) => <option key={a.slug} value={a.slug}>{a.name}</option>)}
             </select>
-            <select aria-label="Channel" className={select} value={draft.origin}
+            <select aria-label="Channel" value={draft.origin}
               onChange={(e) => set({ origin: e.target.value as AdmissionRuleIn['origin'] })}>
               <option value="">Any channel</option>
               {c.origins.map((o) => (
                 <option key={o.value} value={o.value} title={o.value}>{ruleSourceLabel(o.value)}</option>
               ))}
             </select>
-            <select aria-label="Asked by" className={select} value={draft.principal}
+            <select aria-label="Asked by" value={draft.principal}
               onChange={(e) => set({ principal: e.target.value as AdmissionRuleIn['principal'] })}>
               <option value="">Anyone</option>
               {c.principals.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
-            <select aria-label="Sender" className={select} value={draft.sender}
+            <select aria-label="Sender" value={draft.sender}
               onChange={(e) => set({ sender: e.target.value as AdmissionRuleIn['sender'] })}>
               <option value="">Any sender</option>
               {c.senders.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
-            <select aria-label="Access" className={select} value={draft.access}
+            <select aria-label="Access" value={draft.access}
               onChange={(e) => set({ access: e.target.value as AdmissionRuleIn['access'] })}>
               <option value="">Any access</option>
               {c.access.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -324,21 +320,21 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
               list="admission-profiles"
               value={draft.capability}
               onChange={(e) => set({ capability: e.target.value })}
-              className="min-h-11 w-36 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0"
+              className="w-36"
             />
             {/* `read` is read mode; its other stored name (`READ_MODE_STAMP`) is the same thing and is still accepted. */}
             <datalist id="admission-profiles"><option value="read">Read mode</option></datalist>
-            <select aria-label="Turn mode" className={select} value={draft.turn_mode}
+            <select aria-label="Turn mode" value={draft.turn_mode}
               onChange={(e) => set({ turn_mode: e.target.value as AdmissionRuleIn['turn_mode'] })}>
               <option value="">Any mode</option>
               {c.turn_modes.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
-            <select aria-label="Runner" className={select} value={draft.runner_kind}
+            <select aria-label="Runner" value={draft.runner_kind}
               onChange={(e) => set({ runner_kind: e.target.value as AdmissionRuleIn['runner_kind'] })}>
               <option value="">Any runner</option>
               {c.runner_kinds.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
-            <select aria-label="Runners that could take it" className={select} value={draft.reach}
+            <select aria-label="Runners that could take it" value={draft.reach}
               onChange={(e) => set({ reach: e.target.value as AdmissionRuleIn['reach'] })}>
               <option value="">Whatever its runners are doing</option>
               {c.reaches.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -352,13 +348,13 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
                   min={1}
                   value={draft.wait_hours}
                   onChange={(e) => set({ wait_hours: Math.max(1, Number(e.target.value) || 1) })}
-                  className="min-h-11 w-16 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0"
+                  className="w-16"
                 />
                 h
               </label>
             )}
             {/* A cap on what one agent spends: past `max_turns` turns in 24 hours, a matching turn is rejected. */}
-            <select aria-label="Counts" className={select} value={draft.kind}
+            <select aria-label="Counts" value={draft.kind}
               onChange={(e) => {
                 const kind = e.target.value as AdmissionRuleIn['kind']
                 set({ kind, max_turns: kind ? (draft.max_turns ?? 100) : null })
@@ -375,7 +371,7 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
                   min={1}
                   value={draft.max_turns ?? 1}
                   onChange={(e) => set({ max_turns: Math.max(1, Number(e.target.value) || 1) })}
-                  className="min-h-11 w-20 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0"
+                  className="w-20"
                 />
                 turns in 24 h
               </label>
@@ -386,7 +382,7 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
             placeholder="Why — the owner reads this when the rule fires"
             value={draft.reason}
             onChange={(e) => set({ reason: e.target.value })}
-            className="mt-2 min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0"
+            className="mt-2 w-full"
           />
           <div className="mt-2 flex flex-wrap items-center gap-4 text-[12px] text-muted-foreground">
             <label className="flex items-center gap-1">
@@ -405,19 +401,18 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
             </label>
           </div>
           <div className="mt-2 flex items-center gap-2">
-            <button
-              type="button"
+            <Button
               onClick={() => void save()}
               disabled={busy || !draft.reason.trim()}
               data-testid="admission-save"
-              className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40 sm:min-h-0"
+              size="sm"
             >
               {busy ? 'Saving…' : editing === null ? 'Add rule' : 'Save rule'}
-            </button>
+            </Button>
             {editing !== null && (
-              <button type="button" onClick={reset} className="px-2 text-[12px] text-muted-foreground hover:underline">
+              <Button onClick={reset} variant="link-muted" size="inline" className="text-[12px] px-2">
                 Cancel
-              </button>
+              </Button>
             )}
           </div>
         </section>

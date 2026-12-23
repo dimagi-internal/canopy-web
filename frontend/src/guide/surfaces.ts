@@ -641,6 +641,42 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want one project.',
   },
   {
+    path: '/w/:workspace/projects/:handle/tasks',
+    home: '/w/:workspace/projects',
+    title: 'Project tasks',
+    use: 'When you want one project\'s tasks.',
+  },
+  {
+    path: '/w/:workspace/projects/:handle/views',
+    home: '/w/:workspace/projects',
+    title: 'Project views',
+    use: 'When you want the screens made from one project\'s data.',
+  },
+  {
+    path: '/w/:workspace/projects/:handle/ideas',
+    home: '/w/:workspace/projects',
+    title: 'Project ideas',
+    use: 'When you want to see or add what people want one project to do.',
+  },
+  {
+    path: '/w/:workspace/projects/:handle/meetings',
+    home: '/w/:workspace/projects',
+    title: 'Project meetings',
+    use: 'When you want one project\'s meeting notes and check-ins.',
+  },
+  {
+    path: '/w/:workspace/projects/:handle/tools',
+    home: '/w/:workspace/projects',
+    title: 'Project files and tools',
+    use: 'When you want one project\'s skills, files, tools and vaults.',
+  },
+  {
+    path: '/w/:workspace/projects/:handle/settings',
+    home: '/w/:workspace/projects',
+    title: 'Project settings',
+    use: 'When you want to change what one project is, who is on it or who publishes.',
+  },
+  {
     path: '/w/:workspace/projects/:handle/kb',
     home: '/w/:workspace/projects',
     title: 'Knowledge',

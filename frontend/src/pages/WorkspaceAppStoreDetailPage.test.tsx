@@ -93,6 +93,6 @@ describe("Hiring's store page, in the shared layout", () => {
     detail.mockRejectedValue(new Error('no such app'))
     open()
     expect(await screen.findByText('no such app')).toBeTruthy()
-    expect(screen.getByRole('link', { name: '← Apps' }).getAttribute('href')).toBe('/w/dimagi/apps')
+    expect(screen.getByRole('link', { name: 'Apps' }).getAttribute('href')).toBe('/w/dimagi/apps')
   })
 })

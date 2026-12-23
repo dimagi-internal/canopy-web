@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { getAgentRunners, putAgentRunners, type AgentRunnerOut } from '@/api/agents'
 import { listRunners, type RunnerOut } from '@/api/harness'
 import { SensitiveDataBadge, hasSensitiveData } from '@/components/agents/SensitiveDataBadge'
@@ -223,14 +224,13 @@ export function RunnerAssignments({
       ))}
 
       <div className="relative">
-        <button
-          type="button"
+        <Button
           onClick={() => setMenuOpen((v) => !v)}
-          className="rounded-md border border-input bg-background px-2 py-1 text-[11px] text-foreground-secondary hover:border-primary hover:text-primary"
+          variant="outline" size="xs"
           data-testid="runner-assignments-add-toggle"
         >
           + add
-        </button>
+        </Button>
         {menuOpen && (
           <div
             className="absolute left-0 top-full z-10 mt-1 flex min-w-[10rem] flex-col gap-0.5 rounded-md border border-border bg-card p-1 shadow-md"

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { confirmAction, Switch } from 'canopy-ui/ui'
 import { getTestVaultKey, setTestVaultKey, type TestVaultKeyOut } from '@/api/vault'
 import { LoadFailed } from '@/components/vault/LoadFailed'
 import { relativeAge } from '@/lib/relativeAge'
@@ -31,8 +32,7 @@ export function AgentTestVaultKeySection({ slug, canEdit }: { slug: string; canE
 
   const toggle = async () => {
     const next = !state.enabled
-    if (!next && state.has_key && !window.confirm(
-      'Turn the test vault key off? Its key, its copies of the private conversations it is in, and its own connections are deleted.')) return
+    if (!next && state.has_key && !(await confirmAction({ title: 'Turn the test vault key off?', body: 'Its key, its copies of the private conversations it is in, and its own connections are deleted.', action: 'Turn off', destructive: true }))) return
     setBusy(true)
     setError(null)
     try {
@@ -48,13 +48,12 @@ export function AgentTestVaultKeySection({ slug, canEdit }: { slug: string; canE
   return (
     <section id="cred-test-vault-key" className="mb-6" data-testid="agent-test-vault-key">
       <label className="flex items-center gap-2 text-[12px] text-foreground">
-        <input
-          type="checkbox"
+        <Switch
+          label="Let this agent's own login hold a test vault key"
           checked={state.enabled}
           disabled={busy || !state.login_email}
-          onChange={() => void toggle()}
-          aria-label="Let this agent's own login hold a test vault key"
           data-testid="test-vault-key-enabled"
+          onCheckedChange={() => void toggle()}
         />
         Let {who} hold a test vault key
       </label>

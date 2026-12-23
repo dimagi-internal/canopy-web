@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { anchorKey, normAnswer, normResolution, type Arc, type ArcState, type Block } from './huddleModel'
 import { ANSWER_WORDS, resolutionWords, sizePlain, who } from './plainWords'
 import { costWords, failsWords, reportItemWords, servesWords } from './briefWords'
@@ -67,13 +68,12 @@ function Lines({ items }: { items: unknown[] }) {
       ))}
       {items.length > 3 && (
         <li>
-          <button
-            type="button"
+          <Button
             onClick={() => setOpen(!open)}
-            className="text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            variant="link-muted" size="inline" className="text-[12px]"
           >
             {open ? 'show less' : `show ${items.length - 3} more`}
-          </button>
+          </Button>
         </li>
       )}
     </ul>

@@ -160,9 +160,9 @@ export function TaskDetailView({
               </Link>
             )}
             {onClose && (
-              <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1 hover:bg-muted hover:text-foreground">
+              <Button onClick={onClose} aria-label="Close" variant="ghost" size="icon-xs">
                 <X aria-hidden="true" className="size-4" />
-              </button>
+              </Button>
             )}
           </span>
         </div>
@@ -391,7 +391,7 @@ function EditableTitle({ value, disabled, onSave }: { value: string; disabled: b
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
           if (e.key === 'Escape') setDraft(value)
         }}
-        className="w-full rounded border border-transparent bg-transparent px-1 -mx-1 hover:border-input focus:border-input focus:outline-none"
+        className="-mx-1 w-full border-transparent bg-transparent px-1 text-lg font-semibold hover:border-input"
       />
     </h1>
   )
@@ -425,7 +425,6 @@ function MilestoneSelect({
       disabled={disabled}
       aria-label="Milestone"
       onChange={(e) => onChange(e.target.value)}
-      className="rounded border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground"
     >
       <option value="">None</option>
       {ms.map((m) => (
@@ -542,7 +541,7 @@ function AddSubtask({ onAdd }: { onAdd: (title: string) => Promise<void> }): JSX
         onChange={(e) => setTitle(e.target.value)}
         placeholder="Add a subtask…"
         aria-label="New subtask"
-        className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder"
+        className="min-w-0 flex-1"
       />
       <Button size="sm" variant="outline" type="submit" disabled={busy || !title.trim()}>
         Add
@@ -588,10 +587,9 @@ function Relations({
               </Link>
               <span className="truncate text-foreground">{r.task.title}</span>
               {editable && (
-                <button
-                  type="button"
+                <Button
                   aria-label={`Remove ${RELATION_WORDS[r.kind]} ${r.task.key}`}
-                  className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-muted"
+                  variant="ghost" size="icon-xs" className="ml-auto text-muted-foreground"
                   onClick={async () => {
                     try {
                       onChange(await removeRelation(task.key, storedKind(r.kind), r.task.key))
@@ -601,7 +599,7 @@ function Relations({
                   }}
                 >
                   <X aria-hidden="true" className="size-3.5" />
-                </button>
+                </Button>
               )}
             </li>
           ))}
@@ -626,7 +624,6 @@ function Relations({
             value={kind}
             onChange={(e) => setKind(e.target.value as typeof kind)}
             aria-label="Relation"
-            className="rounded border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
           >
             <option value="blocked_by">Blocked by</option>
             <option value="blocks">Blocks</option>
@@ -638,7 +635,7 @@ function Relations({
             onChange={(e) => setOther(e.target.value)}
             placeholder="Task key, e.g. DIM-12"
             aria-label="Other task"
-            className="w-40 rounded border border-input bg-background px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
+            className="w-40"
           />
           <Button size="sm" variant="outline" type="submit" disabled={!other.trim()}>
             Relate
@@ -734,7 +731,7 @@ function Activity({ task, nameOf, onAct }: { task: TaskDetail; nameOf: NameOf; o
                 ? `Reply — ${nameOf(task.agent_slug)} reads it…`
                 : 'Leave a comment…'
           }
-          className="w-full rounded border border-input bg-background px-2 py-1.5 text-[13px] text-foreground placeholder:text-placeholder"
+          className="w-full"
         />
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           <Button size="sm" type="submit" disabled={busy || !reply.trim()}>

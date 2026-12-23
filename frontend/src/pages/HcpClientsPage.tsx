@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 
+import { Button, confirmAction } from 'canopy-ui/ui'
+import { PageHeader } from '@/components/PageHeader'
 import { MY_CATEGORIES, listHcpClients, listHcpScopes, registerHcpClient, updateHcpClient } from '../api/people'
 import type { HcpClientRow } from '../api/people'
 
@@ -111,7 +113,7 @@ export function HcpClientsPage() {
 
   const onToggleDisabled = async (c: HcpClientRow) => {
     const disabling = c.disabled_at === null
-    if (disabling && !confirm(`Disable ${c.name}? Every token it holds stops working at once.`)) return
+    if (disabling && !(await confirmAction({ title: `Disable ${c.name}?`, body: 'Every token it holds stops working at once.', action: 'Disable', destructive: true }))) return
     setBusy(c.client_id)
     setActionError(null)
     try {
@@ -124,19 +126,15 @@ export function HcpClientsPage() {
     }
   }
 
-  if (error) return <div className="mx-auto max-w-4xl px-4 py-8 text-destructive">{error}</div>
+  if (error) return <div className="max-w-4xl text-destructive">{error}</div>
   if (clients === null || held === null) return <div className="p-6 text-muted-foreground">Loading…</div>
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 px-4 py-8">
-      <div>
-        <h1 className="text-2xl font-semibold text-foreground">HCP service clients</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Apps canopy does not operate that may ask people for access to parts of what canopy knows
-          about them. Each person decides on a consent screen, and can revoke it on their own page.
-          The service is open to Dimagi accounts only for now.
-        </p>
-      </div>
+      <PageHeader
+        title="HCP service clients"
+        subtitle="Apps canopy does not operate that may ask people for access to parts of what canopy knows about them. Each person decides on a consent screen, and can revoke it on their own page. The service is open to Dimagi accounts only for now."
+      />
 
       {secret && (
         <div role="status" className="rounded-lg border border-primary px-4 py-3 text-sm">
@@ -145,9 +143,9 @@ export function HcpClientsPage() {
             Shown once. Give it to the app's operator: it signs revocation notices (HCP-Signature).
           </p>
           <code className="mt-2 block break-all rounded bg-muted px-2 py-1 text-foreground">{secret.value}</code>
-          <button className="mt-2 text-primary hover:underline" onClick={() => setSecret(null)}>
+          <Button variant="link" size="inline" className="mt-2" onClick={() => setSecret(null)}>
             I have stored it
-          </button>
+          </Button>
         </div>
       )}
 
@@ -197,8 +195,8 @@ export function HcpClientsPage() {
                       Narrowing this does not change access people already gave; it limits what the app can ask for next.
                     </p>
                     <div className="mt-2 flex gap-3">
-                      <button
-                        className="text-sm font-medium text-primary hover:underline disabled:opacity-50"
+                      <Button
+                        variant="link" size="inline" className="text-sm"
                         disabled={
                           busy !== null ||
                           editing.scopes.size === 0 ||
@@ -207,24 +205,24 @@ export function HcpClientsPage() {
                         onClick={() => onSaveScopes(c)}
                       >
                         Save scopes
-                      </button>
-                      <button className="text-sm text-muted-foreground hover:underline" onClick={() => setEditing(null)}>
+                      </Button>
+                      <Button variant="link-muted" size="inline" className="text-sm" onClick={() => setEditing(null)}>
                         Cancel
-                      </button>
+                      </Button>
                     </div>
                   </fieldset>
                 )}
               </div>
               <div className="flex shrink-0 flex-col items-start gap-1">
-                <button
-                  className="text-sm text-primary hover:underline disabled:opacity-50"
+                <Button
+                  variant="link" size="inline" className="text-sm"
                   disabled={busy !== null}
                   onClick={() => onToggleDisabled(c)}
                 >
                   {c.disabled_at ? 'Re-enable' : 'Disable'}
-                </button>
-                <button
-                  className="text-sm text-primary hover:underline disabled:opacity-50"
+                </Button>
+                <Button
+                  variant="link" size="inline" className="text-sm"
                   disabled={busy !== null}
                   onClick={() => {
                     setActionError(null)
@@ -232,7 +230,7 @@ export function HcpClientsPage() {
                   }}
                 >
                   Edit scopes
-                </button>
+                </Button>
               </div>
             </li>
           ))}
@@ -247,14 +245,12 @@ export function HcpClientsPage() {
             placeholder="Name people will see"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="rounded-md border border-border bg-background px-2 py-1.5 text-sm"
           />
           <input
             aria-label="Operator"
             placeholder="Who runs it"
             value={operator}
             onChange={(e) => setOperator(e.target.value)}
-            className="rounded-md border border-border bg-background px-2 py-1.5 text-sm"
           />
         </div>
         <textarea
@@ -263,7 +259,7 @@ export function HcpClientsPage() {
           value={redirects}
           onChange={(e) => setRedirects(e.target.value)}
           rows={2}
-          className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+          className="w-full"
         />
         <fieldset className="text-sm">
           <legend className="text-muted-foreground">The most it may ask for</legend>
@@ -283,19 +279,19 @@ export function HcpClientsPage() {
           placeholder="Revocation webhook (https, optional)"
           value={webhook}
           onChange={(e) => setWebhook(e.target.value)}
-          className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+          className="w-full"
         />
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={firstParty} onChange={(e) => setFirstParty(e.target.checked)} />
           Operated by Dimagi
         </label>
-        <button
+        <Button
           type="submit"
           disabled={busy !== null || !name.trim() || !operator.trim() || !redirects.trim() || scopes.size === 0}
-          className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+          
         >
           {busy === 'register' ? 'Registering…' : 'Register'}
-        </button>
+        </Button>
       </form>
     </div>
   )

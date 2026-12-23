@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import {
   listMyDelegatedCredentials,
   withdrawMyDelegatedCredential,
@@ -87,13 +88,12 @@ export function DelegatedCredentialsPanel() {
                   {r.in_force ? r.label.split(' · ').slice(2).join(' · ') || 'In use' : 'Not used: you are no longer its admin'}
                 </Td>
                 <Td density="cozy" nowrap align="right">
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => void onWithdraw(r)}
-                    className="text-destructive hover:underline"
+                    variant="link-danger" size="inline"
                   >
                     Withdraw
-                  </button>
+                  </Button>
                   {REVOKE[r.provider] && (
                     <a href={REVOKE[r.provider]} target="_blank" rel="noreferrer" className="ml-2 text-primary hover:underline">
                       Revoke at {providerName(r.provider)}

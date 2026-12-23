@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { type PageGrant } from './pageGrant'
 import { scopePhrases, siteName } from './grantWords'
 import { openInBrowser, PASSKEY_IN_BROWSER, passkeysWorkHere, useWhileAway } from '@/auth/passkeyHere'
@@ -113,14 +114,14 @@ export function PageGrantConfirm({ pageGrant, agentName }: { pageGrant: PageGran
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <button type="button" onClick={decline} disabled={busy}
-                  className="rounded px-2 py-1 text-[12px] text-muted-foreground hover:bg-muted disabled:opacity-50">
+          <Button onClick={decline} disabled={busy}
+                  variant="ghost" size="sm" className="text-muted-foreground">
             Not now
-          </button>
-          <button type="button" onClick={here && !inBrowser ? confirm : confirmInBrowser} disabled={busy}
-                  className="rounded bg-primary px-3 py-1 text-[12px] text-primary-foreground hover:opacity-90 disabled:opacity-50">
+          </Button>
+          <Button onClick={here && !inBrowser ? confirm : confirmInBrowser} disabled={busy}
+                  size="sm">
             {inBrowser ? 'Open it again' : here ? 'Confirm with passkey' : 'Confirm in your browser'}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

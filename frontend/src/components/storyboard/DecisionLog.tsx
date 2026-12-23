@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import type { Capability, Decision, Note, DecisionEdit, LeaveFeedbackIn, Storyboard } from '@/api/storyboards'
 import { editDecision, leaveFeedback } from '@/api/storyboards'
 import { NotesReturned } from './NotesReturned'
@@ -80,23 +81,23 @@ export function DecisionRow({ d, canEdit, needsName, onEdit, scopeTag, children 
       {editable && !needsName && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
           {d.value && !d.confirmed && (
-            <button type="button" disabled={busy} onClick={() => run({ action: 'confirm' })}
-              className="rounded-md bg-primary px-3 py-1 text-primary-foreground">Confirm</button>
+            <Button disabled={busy} onClick={() => run({ action: 'confirm' })}
+              size="sm">Confirm</Button>
           )}
           {d.options.filter((o) => o !== d.value).map((o) => (
-            <button key={o} type="button" disabled={busy} onClick={() => run({ action: 'pick', value: o })}
-              className="rounded-md border border-border px-3 py-1">{o}</button>
+            <Button key={o} disabled={busy} onClick={() => run({ action: 'pick', value: o })}
+              variant="outline" size="sm">{o}</Button>
           ))}
           <input aria-label="Write your own answer" value={writeIn} onChange={(e) => setWriteIn(e.target.value)}
-            placeholder="Or write your own" className="rounded-md border border-border bg-background px-2 py-1" />
+            placeholder="Or write your own" />
           {writeIn.trim() && (
-            <button type="button" disabled={busy}
+            <Button disabled={busy}
               onClick={() => run({ action: 'write_in', value: writeIn.trim() })}
-              className="rounded-md border border-border px-3 py-1">Use this</button>
+              variant="outline" size="sm">Use this</Button>
           )}
           {d.history.length > 0 && (
-            <button type="button" disabled={busy} onClick={() => run({ action: 'undo' })}
-              className="text-muted-foreground underline">Undo</button>
+            <Button disabled={busy} onClick={() => run({ action: 'undo' })}
+              variant="link-muted" size="inline">Undo</Button>
           )}
         </div>
       )}

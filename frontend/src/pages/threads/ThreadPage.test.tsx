@@ -23,7 +23,7 @@ describe('the thread page', () => {
     expect([...container.querySelectorAll('[data-participant]')].map((e) => e.textContent))
       .toEqual(['EEva(had the idea)', 'EEcho(asked for changes)'])
     expect(screen.getByText(/2 of 4 messages used/)).toBeTruthy()
-    expect(screen.getByRole('link', { name: '← The huddle' }).getAttribute('href')).toBe('/w/dimagi/huddles/work-fleet-20261006')
+    expect(screen.getByRole('link', { name: 'The huddle' }).getAttribute('href')).toBe('/w/dimagi/huddles/work-fleet-20261006')
   })
 
   it('shows how it ended, with the idea as agreed', async () => {

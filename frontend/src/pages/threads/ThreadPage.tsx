@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { WorkbenchSkeleton } from 'canopy-ui'
 import type { StatusTone } from 'canopy-ui/lib'
 import { StatusBadge } from 'canopy-ui/ui'
+import { BackLink } from '@/components/BackLink'
 import { getThread, type AgentThread, type ThreadMessage } from '@/api/threads'
 import { usePolled } from '@/hooks/usePolled'
 import { relativeAge } from '@/lib/relativeAge'
@@ -138,8 +139,8 @@ export function ThreadView({ thread: t, now = new Date() }: { thread: AgentThrea
   return (
     <div className="pb-28">
       {huddle
-        ? <Link to={scopedPath(workspace, `/huddles/${huddle}`)} className="text-[12px] text-muted-foreground hover:text-primary">← The huddle</Link>
-        : <Link to={scopedPath(workspace, '/agents')} className="text-[12px] text-muted-foreground hover:text-primary">← Agents</Link>}
+        ? <BackLink to={scopedPath(workspace, `/huddles/${huddle}`)}>The huddle</BackLink>
+        : <BackLink to={scopedPath(workspace, '/agents')}>Agents</BackLink>}
 
       <header className="mt-3 mb-6 rounded-2xl border border-border bg-card p-5">
         <div className="flex flex-wrap items-center gap-2">
@@ -235,7 +236,7 @@ export function ThreadPage() {
   if (!thread) {
     return (
       <div className="mx-auto max-w-7xl p-6">
-        <Link to={scopedPath(workspace, '/agents')} className="text-[12px] text-muted-foreground hover:text-primary">← Agents</Link>
+        <BackLink to={scopedPath(workspace, '/agents')}>Agents</BackLink>
         {error ? <p className="mt-4 text-sm text-destructive">Couldn’t load this conversation: {error}</p> : <div className="mt-4"><WorkbenchSkeleton /></div>}
       </div>
     )

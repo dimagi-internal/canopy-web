@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { Link, NavLink, useLocation } from 'react-router-dom'
+import { NavLink, useLocation } from 'react-router-dom'
 import { WorkbenchRail, WorkbenchNavItem } from 'canopy-ui'
+import { BackLink } from '@/components/BackLink'
 import type { AgentDetailOut } from '@/api/agents'
 import { useOperatorCheck } from '@/workspace/useOperatorCheck'
 
@@ -71,9 +72,7 @@ export function AgentLeftNav({ agent, waiting }: { agent: AgentDetailOut; waitin
 
   const header = (
     <div className="px-4 py-4">
-      <Link to="/agents" className="inline-flex min-h-11 items-center text-[12px] text-muted-foreground transition-colors hover:text-primary sm:min-h-0">
-        ← Agents
-      </Link>
+      <BackLink to="/agents">Agents</BackLink>
       <div className="mt-3 flex items-start gap-3">
         {agent.avatar_url ? (
           <img

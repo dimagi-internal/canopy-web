@@ -261,14 +261,13 @@ export default function SupervisorPage(): JSX.Element {
             </>
           ) : (
             <>
-              <button
-                type="button"
+              <Button
                 onClick={() => go('feed')}
-                className="text-[12px] text-muted-foreground hover:text-foreground"
+                variant="link-muted" size="inline" className="text-[12px]"
                 data-testid="back-to-feed"
               >
                 ← Feed
-              </button>
+              </Button>
               <h1 className="text-lg font-semibold text-foreground">{screen?.label}</h1>
             </>
           )}
@@ -339,14 +338,13 @@ export default function SupervisorPage(): JSX.Element {
             </button>
           )}
           {totalWaiting > 0 && !feedFolded && (
-            <button
-              type="button"
+            <Button
               onClick={() => go('waiting')}
               data-testid="feed-waiting-link"
-              className="flex min-h-11 items-center rounded-lg border border-border bg-card px-3 py-2 text-left text-[13px] font-medium text-foreground-secondary hover:bg-muted sm:min-h-0"
+              variant="outline" className="text-left"
             >
               {totalWaiting} task{totalWaiting === 1 ? '' : 's'} waiting on you — reviews and questions →
-            </button>
+            </Button>
           )}
           <SessionFeed agents={agents} runners={renderRunners} toolbar={!feedFolded} />
         </>

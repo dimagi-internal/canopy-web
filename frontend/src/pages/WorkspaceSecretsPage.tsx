@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
+import { buttonVariants } from 'canopy-ui/ui'
 import { listAgents, type AgentOut } from '@/api/agents'
 import { scopedPath } from '../lib/scopedLinks'
 import { WorkspaceVaultsSection } from './WorkspaceVaultsSection'
@@ -59,7 +60,7 @@ export function WorkspaceSecretsPage(): JSX.Element {
               <li key={a.slug}>
                 <Link
                   to={scopedPath(slug, `/agents/${a.slug}/settings/security`)}
-                  className="inline-block rounded-md border border-border px-2 py-1 text-[12px] text-primary hover:bg-muted"
+                  className={buttonVariants({ variant: 'outline', size: 'sm' })}
                   data-testid={`agent-vault-link-${a.slug}`}
                 >
                   {a.name} →

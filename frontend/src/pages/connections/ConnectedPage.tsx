@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { getShareState, type ShareStateOut } from '@/api/connections'
 import { ApiError } from '@/api/problem'
 import { scopedPath } from '@/lib/scopedLinks'
-import { Button } from 'canopy-ui/ui'
+import { Button, buttonVariants } from 'canopy-ui/ui'
 import { ownerAgentMachines } from '@/vault/ownerShare'
 import { fingerprint } from '@/vault/zk'
 import { safeReturnTo } from './connectionWords'
@@ -11,8 +11,6 @@ import { unfinished, useFinishAgentConnect, type Finish } from './useFinishAgent
 
 const NOT_YOURS = "This connection isn't yours to share."
 
-const linkButton =
-  'inline-flex items-center rounded bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90'
 const quietLink = 'text-sm text-primary hover:underline'
 
 /** `agent` is an agent's own connection: the page stores it for that agent (see ConnectedPage).
@@ -137,7 +135,7 @@ export function ConnectedPage(): JSX.Element | null {
   if (!state && !unreadable) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
 
   const copy = state ? copyFor(state) : null
-  const done = <Link to={returnTo} className={linkButton}>Done</Link>
+  const done = <Link to={returnTo} className={buttonVariants({ size: 'sm' })}>Done</Link>
   const cancel = <Link to={returnTo} className={quietLink}>Cancel</Link>
   if (!copy || copy.action === 'person') {
     // A person's reconnect: what they had lent from the earlier connection stopped with it.
@@ -151,7 +149,7 @@ export function ConnectedPage(): JSX.Element | null {
       <Frame heading="Connected" tone="ok" text={text} element={element}>
         {reconnect ? (
           <>
-            <Link to={share} className={linkButton}>Share again</Link>
+            <Link to={share} className={buttonVariants({ size: 'sm' })}>Share again</Link>
             <Link to={returnTo} className={quietLink}>Later</Link>
           </>
         ) : (
@@ -222,7 +220,7 @@ export function ConnectedPage(): JSX.Element | null {
     case 'ask':
       return (
         <Frame heading="Not connected" tone="bad" text={`${notConnected} It needs a decision from you first.`} element={element}>
-          <Link to={share} className={linkButton}>Finish connecting {agent}</Link>
+          <Link to={share} className={buttonVariants({ size: 'sm' })}>Finish connecting {agent}</Link>
           {cancel}
         </Frame>
       )

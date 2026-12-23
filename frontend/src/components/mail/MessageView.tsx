@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { toneText } from 'canopy-ui/lib'
 
+import { Button } from 'canopy-ui/ui'
 import type { MailMessageOut } from '@/api/mail'
 
 // The email's own HTML is untrusted. sandbox blocks scripts, forms and same-origin, but <img>, CSS
@@ -97,7 +98,6 @@ const STATUS_CLASS: Record<string, string> = {
   complained: toneText('warning'),
 }
 
-const linkButton = 'text-[12px] text-primary hover:underline'
 
 /** One message of a thread. Collapsed, it is one line that opens on a click. */
 export function MessageView({ m, initiallyOpen = true, inSpam = false }: {
@@ -146,7 +146,7 @@ export function MessageView({ m, initiallyOpen = true, inSpam = false }: {
           {!inSpam && !images && hasRemoteImages(m.html) && (
             <p className="mt-2 text-[12px] text-muted-foreground">
               Images are hidden, so the sender can&rsquo;t tell you opened this.{' '}
-              <button type="button" className={linkButton} onClick={() => setImages(true)}>Show images</button>
+              <Button variant="link" size="inline" className="text-[12px]" onClick={() => setImages(true)}>Show images</Button>
             </p>
           )}
           {/* Untrusted markup: no scripts, no same-origin, no forms. Popups only so a link can open
@@ -164,9 +164,9 @@ export function MessageView({ m, initiallyOpen = true, inSpam = false }: {
           <p className="whitespace-pre-wrap break-words">{said}</p>
           {quoted && (
             <>
-              <button type="button" className={`${linkButton} mt-1`} aria-expanded={showQuoted} onClick={() => setShowQuoted((v) => !v)}>
+              <Button variant="link" size="inline" className="mt-1 text-[12px]" aria-expanded={showQuoted} onClick={() => setShowQuoted((v) => !v)}>
                 {showQuoted ? 'Hide quoted text' : 'Show quoted text'}
-              </button>
+              </Button>
               {showQuoted && <p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">{quoted}</p>}
             </>
           )}

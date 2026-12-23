@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { AlertTriangle, ChevronDown, Download, Eye, X } from 'lucide-react'
 
 import { useParams } from 'react-router-dom'
-import { IconButton, Segmented } from 'canopy-ui/ui'
+import { Button, IconButton, Segmented, Switch } from 'canopy-ui/ui'
 
 import { MY_CATEGORIES, exportMine, listPersonPageSearches } from '../api/people'
 import type { MemoryViewers, PersonFactDetail } from '../api/people'
@@ -329,13 +329,13 @@ export function PeopleMePage({ viewing }: { viewing?: number } = {}) {
                       </div>
                     </div>
                     {!readOnly && (
-                      <button
-                        className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                      <Button
+                        variant="destructive" size="sm" className="shrink-0"
                         disabled={busyGrant === a.key}
                         onClick={() => onRevoke(a)}
                       >
                         {busyGrant === a.key ? 'Taking back…' : 'Take back'}
-                      </button>
+                      </Button>
                     )}
                   </div>
                   {reach && (
@@ -372,14 +372,14 @@ export function PeopleMePage({ viewing }: { viewing?: number } = {}) {
         )}
         {past.length > 0 && (
           <div className="mt-3">
-            <button
-              className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+            <Button
+              variant="link-muted" size="inline" className="text-sm"
               aria-expanded={showPast}
               onClick={() => setShowPast((v) => !v)}
             >
               <ChevronDown className={`h-4 w-4 transition-transform ${showPast ? 'rotate-180' : ''}`} />
               {showPast ? 'Hide' : 'Show'} {past.length} past {past.length === 1 ? 'access' : 'accesses'}
-            </button>
+            </Button>
             {showPast && (
               <ul className="mt-2 divide-y divide-border rounded-xl border border-border text-sm">
                 {past.map((g) => (
@@ -430,9 +430,9 @@ export function PeopleMePage({ viewing }: { viewing?: number } = {}) {
           </ol>
         )}
         {(activityShown < changes.length || nextCursor) && (
-          <button className="mt-3 text-sm text-primary hover:underline" onClick={moreActivity}>
+          <Button variant="link" size="inline" className="mt-3 text-sm" onClick={moreActivity}>
             Show more
-          </button>
+          </Button>
         )}
       </section>
 
@@ -460,23 +460,21 @@ export function PeopleMePage({ viewing }: { viewing?: number } = {}) {
                     <p className="mt-0.5 text-xs text-muted-foreground">{available ? sw.on : sw.off}</p>
                     {available && (
                       <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                        <input
-                          type="checkbox"
+                        <Switch
+                          label={`${sw.label}: on by default in new conversations`}
                           checked={byDefault}
                           disabled={busyMemory !== null}
-                          onChange={() => onToggleDefault(sw.key)}
-                          aria-label={`${sw.label}: on by default in new conversations`}
+                          onCheckedChange={() => onToggleDefault(sw.key)}
                         />
                         On in new conversations (each agent still asks you once first)
                       </label>
                     )}
                   </div>
                   <Switch
-                    on={available}
+                    checked={available}
                     label={sw.label}
-                    busy={busyMemory === `${sw.key}:available`}
                     disabled={busyMemory !== null}
-                    onClick={() => onToggleAvailable(sw.key)}
+                    onCheckedChange={() => onToggleAvailable(sw.key)}
                   />
                 </div>
               )
@@ -484,23 +482,23 @@ export function PeopleMePage({ viewing }: { viewing?: number } = {}) {
           </div>
         )}
         <PageViewers onChange={setViewers} />
-        <button
-          className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
+        <Button
+          variant="link" size="inline" className="text-sm"
           onClick={onExport}
         >
           <Download className="h-4 w-4" />
           Download everything canopy holds about you
-        </button>
+        </Button>
         {enabled && (
           <div>
-            <button
-              className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+            <Button
+              variant="link-muted" size="inline" className="text-sm"
               aria-expanded={showAdvanced}
               onClick={() => setShowAdvanced((v) => !v)}
             >
               <ChevronDown className={`h-4 w-4 transition-transform ${showAdvanced ? 'rotate-180' : ''}`} />
               Advanced: limit what an agent reads, and test how agents search
-            </button>
+            </Button>
             {showAdvanced && (
               <div className="mt-2 space-y-4">
                 <CollectionsPanel data={collections} busy={busyCollections} act={actOnCollections} />
@@ -512,24 +510,6 @@ export function PeopleMePage({ viewing }: { viewing?: number } = {}) {
       </section>
       )}
     </div>
-  )
-}
-
-function Switch({ on, label, busy, disabled, onClick }: { on: boolean; label: string; busy: boolean; disabled: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-      className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60 ${on ? 'bg-primary' : 'bg-muted-foreground/30'} ${busy ? 'animate-pulse' : ''}`}
-    >
-      <span
-        className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-background shadow transition-transform ${on ? 'translate-x-5' : ''}`}
-      />
-    </button>
   )
 }
 
@@ -615,7 +595,6 @@ function CategorySelect({ value, onChange }: { value: string; onChange: (v: stri
       aria-label="What kind of thing"
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
     >
       {MY_CATEGORIES.map((c) => (
         <option key={c.value} value={c.value}>
@@ -656,7 +635,7 @@ function Composer({ onAdd, workspaces, preferred }: { onAdd: OnAdd; workspaces: 
         onChange={(e) => setText(e.target.value)}
         maxLength={500}
         placeholder="Tell agents something about you…"
-        className="min-w-0 flex-1 bg-transparent px-1 py-1 text-sm text-foreground outline-none placeholder:text-muted-foreground"
+        className="min-h-0 min-w-0 flex-1 border-0 bg-transparent px-1 focus-visible:outline-none"
       />
       <div className="flex flex-wrap items-center gap-2">
         <CategorySelect value={category} onChange={setCategory} />
@@ -667,7 +646,6 @@ function Composer({ onAdd, workspaces, preferred }: { onAdd: OnAdd; workspaces: 
               aria-label="Where it goes"
               value={target}
               onChange={(e) => setWhere(e.target.value)}
-              className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
             >
               {orgs.map((root) => (
                 <optgroup key={root} label={named(root)}>
@@ -683,13 +661,13 @@ function Composer({ onAdd, workspaces, preferred }: { onAdd: OnAdd; workspaces: 
             </select>
           </label>
         )}
-        <button
+        <Button
           type="submit"
           disabled={saving || !text.trim()}
-          className="rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50"
+          size="sm"
         >
           {saving ? 'Saving…' : 'Remember'}
-        </button>
+        </Button>
       </div>
     </form>
   )

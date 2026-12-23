@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { Segmented } from 'canopy-ui/ui'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { LoadFailed } from '@/components/vault/LoadFailed'
 import type { VaultLogEntryOut } from '@/api/vault'
@@ -27,15 +28,13 @@ export function VaultLog({ load, onLoaded }: {
   if (entries === null) return <p className="text-[12px] text-muted-foreground">Loading…</p>
   if (entries.length === 0) return <p className="text-[12px] text-muted-foreground">Nothing yet.</p>
   const shown = only === 'all' ? entries : entries.filter((e) => e.kind === only)
-  const pick = (k: typeof only, label: string) => (
-    <button type="button" onClick={() => setOnly(k)} aria-pressed={only === k} data-testid={`vault-log-only-${k}`}
-      className={`rounded-md px-2 py-1 text-[12px] ${only === k ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
-      {label}
-    </button>
-  )
   return (
     <div data-testid="vault-log">
-      <div className="mb-2 flex gap-1">{pick('all', 'Everything')}{pick('change', 'Changes')}{pick('read', 'Reads')}</div>
+      <Segmented className="mb-2" label="Show" value={only} onChange={setOnly} options={[
+        { value: 'all', label: 'Everything', testId: 'vault-log-only-all' },
+        { value: 'change', label: 'Changes', testId: 'vault-log-only-change' },
+        { value: 'read', label: 'Reads', testId: 'vault-log-only-read' },
+      ]} />
       <table className="w-full text-[12px]">
         <thead>
           <Tr head="label">

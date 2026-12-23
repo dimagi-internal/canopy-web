@@ -36,16 +36,17 @@ export function PageHeader({ title, subtitle, actions, count, status, className 
   const nested = useContext(Nested)
   const Heading = nested ? 'h2' : 'h1'
   return (
-    <header className={cn(nested ? 'mb-3' : 'mb-4', 'flex flex-wrap items-start gap-x-4 gap-y-2', className)}>
+    <header className={cn(nested ? 'mb-3' : 'mb-4', 'flex flex-wrap items-start gap-x-4 gap-y-1', className)}>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <Heading className={`${nested ? 'text-base' : 'text-xl'} font-semibold text-foreground`}>{title}</Heading>
           {count !== undefined && <span className="text-[12px] text-muted-foreground">{count}</span>}
           {status}
         </div>
-        {subtitle && <p className="mt-1 text-[13px] text-muted-foreground">{subtitle}</p>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {/* Its own row, so a button never squeezes it into a narrow column on a phone. */}
+      {subtitle && <div className="basis-full text-[13px] text-muted-foreground">{subtitle}</div>}
     </header>
   )
 }

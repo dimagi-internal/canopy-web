@@ -196,6 +196,7 @@ export function AgentsPicker({
   label = 'Agents',
   menuLabel = 'Agents working on it',
   empty = 'No other agents',
+  trigger: triggerOverride,
 }: {
   slugs: readonly string[]
   lead?: string | null
@@ -206,14 +207,16 @@ export function AgentsPicker({
   menuLabel?: string
   /** Said when only the lead agent is on it. */
   empty?: string
+  /** What opens the menu, where the list of agents is already shown beside it. */
+  trigger?: ReactNode
 }): JSX.Element {
   const others = slugs.filter((s) => s !== lead)
   const on = new Set(slugs)
-  const trigger: ReactNode = others.length ? (
+  const trigger: ReactNode = triggerOverride ?? (others.length ? (
     <AgentList slugs={others} />
   ) : (
     <span className="text-foreground-subtle">{empty}</span>
-  )
+  ))
   return (
     <Picker label={label} disabled={disabled} trigger={trigger}>
       <DropdownMenuLabel>{menuLabel}</DropdownMenuLabel>

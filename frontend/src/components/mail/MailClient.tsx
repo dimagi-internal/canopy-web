@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type React
 import { useSearchParams } from 'react-router-dom'
 import { WorkbenchSkeleton } from 'canopy-ui'
 
+import { Button, confirmAction, Segmented } from 'canopy-ui/ui'
 import {
   deleteMailDraft,
   deleteMailThread,
@@ -20,7 +21,7 @@ import {
   type MailThreadOut,
 } from '@/api/mail'
 import { parseAddresses } from '@/components/mail/addresses'
-import { Composer, mailButton as btn, mailInput as input, mailPrimary as primary, type Draft } from '@/components/mail/Composer'
+import { Composer, type Draft } from '@/components/mail/Composer'
 import { fullDate, mailDate, MessageView } from '@/components/mail/MessageView'
 import { isPlainKey, isTypingTarget } from '@/components/work/keys'
 
@@ -321,7 +322,7 @@ export function MailClient({ workspace, source, canSend, empty, sendNote, title 
 
   async function deleteForever(ids: string[]) {
     const n = ids.length
-    if (n === 0 || !window.confirm(`Delete ${n === 1 ? 'this conversation' : `${n} conversations`} for good? This cannot be undone.`)) return
+    if (n === 0 || !(await confirmAction({ title: `Delete ${n === 1 ? 'this conversation' : `${n} conversations`} for good?`, body: 'This cannot be undone.', action: 'Delete', destructive: true }))) return
     try {
       await Promise.all(ids.map((id) => deleteMailThread(workspace, id)))
       setSelected(new Set())
@@ -334,7 +335,7 @@ export function MailClient({ workspace, source, canSend, empty, sendNote, title 
 
   async function emptyFolder() {
     if (folder !== 'trash' && folder !== 'spam') return
-    if (!window.confirm(`Delete everything in ${folder === 'trash' ? 'Trash' : 'Spam'} for good? This cannot be undone.`)) return
+    if (!(await confirmAction({ title: `Delete everything in ${folder === 'trash' ? 'Trash' : 'Spam'} for good?`, body: 'This cannot be undone.', action: 'Delete', destructive: true }))) return
     try {
       await emptyMailFolder(workspace, folder, sourceAgent)
       open(null, { replace: true })
@@ -537,16 +538,16 @@ export function MailClient({ workspace, source, canSend, empty, sendNote, title 
 
   const threadActions = (ids: string[], one: boolean) => (
     <>
-      {(folder === 'inbox' || folder === 'sent') && <button type="button" className={btn} onClick={() => void archive(ids)}>Archive</button>}
-      {folder === 'archived' && <button type="button" className={btn} onClick={() => void restore(ids)}>Move to inbox</button>}
-      {folder === 'spam' && <button type="button" className={btn} onClick={() => void restore(ids)}>Not spam</button>}
-      {folder === 'trash' && <button type="button" className={btn} onClick={() => void restore(ids)}>Restore</button>}
+      {(folder === 'inbox' || folder === 'sent') && <Button variant="outline" size="sm" onClick={() => void archive(ids)}>Archive</Button>}
+      {folder === 'archived' && <Button variant="outline" size="sm" onClick={() => void restore(ids)}>Move to inbox</Button>}
+      {folder === 'spam' && <Button variant="outline" size="sm" onClick={() => void restore(ids)}>Not spam</Button>}
+      {folder === 'trash' && <Button variant="outline" size="sm" onClick={() => void restore(ids)}>Restore</Button>}
       {(folder === 'spam' || folder === 'trash')
-        ? <button type="button" className={btn} onClick={() => void deleteForever(ids)}>Delete forever</button>
-        : <button type="button" className={btn} onClick={() => void trash(ids)}>Delete</button>}
-      {folder !== 'spam' && folder !== 'trash' && <button type="button" className={btn} onClick={() => void reportSpam(ids)}>Spam</button>}
-      {!one && <button type="button" className={btn} onClick={() => void setUnreadOf(ids, false)}>Mark read</button>}
-      <button type="button" className={btn} onClick={() => void setUnreadOf(ids, true)}>Mark unread</button>
+        ? <Button variant="outline" size="sm" onClick={() => void deleteForever(ids)}>Delete forever</Button>
+        : <Button variant="outline" size="sm" onClick={() => void trash(ids)}>Delete</Button>}
+      {folder !== 'spam' && folder !== 'trash' && <Button variant="outline" size="sm" onClick={() => void reportSpam(ids)}>Spam</Button>}
+      {!one && <Button variant="outline" size="sm" onClick={() => void setUnreadOf(ids, false)}>Mark read</Button>}
+      <Button variant="outline" size="sm" onClick={() => void setUnreadOf(ids, true)}>Mark unread</Button>
     </>
   )
 
@@ -583,7 +584,7 @@ export function MailClient({ workspace, source, canSend, empty, sendNote, title 
         ) : (folder === 'trash' || folder === 'spam') && (
           <>
             <span className="text-[12px] text-muted-foreground">{folder === 'trash' ? 'Deleted after 30 days.' : ''}</span>
-            <button type="button" className={btn} onClick={() => void emptyFolder()}>Empty {folder === 'trash' ? 'Trash' : 'Spam'}</button>
+            <Button variant="outline" size="sm" onClick={() => void emptyFolder()}>Empty {folder === 'trash' ? 'Trash' : 'Spam'}</Button>
           </>
         )}
       </div>
@@ -618,7 +619,7 @@ export function MailClient({ workspace, source, canSend, empty, sendNote, title 
       </ul>
       {hasMore && (
         <div className="py-2 text-center">
-          <button type="button" className={btn} onClick={() => void loadMore()}>Load more</button>
+          <Button variant="outline" size="sm" onClick={() => void loadMore()}>Load more</Button>
         </div>
       )}
     </>
@@ -635,29 +636,24 @@ export function MailClient({ workspace, source, canSend, empty, sendNote, title 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {title && <h1 className="mr-2 text-[15px] font-semibold text-foreground">{title}</h1>}
         {canSend && (
-          <button type="button" className={primary} onClick={startCompose} disabled={addresses.length === 0}
+          <Button size="sm" onClick={startCompose} disabled={addresses.length === 0}
             title={addresses.length === 0 ? 'There is no address to send from yet (Settings → Email)' : 'Compose (c)'}>
             Compose
-          </button>
+          </Button>
         )}
-        <div role="tablist" aria-label="Folder" className="flex max-w-full overflow-x-auto rounded-md border border-border text-[12px]">
-          {FOLDERS.filter(([f]) => f !== 'drafts' || canSend).map(([f, label]) => (
-            <button key={f} type="button" role="tab" aria-selected={folder === f} onClick={() => switchFolder(f)}
-              className={`min-h-11 shrink-0 px-3 py-1 sm:min-h-0 ${folder === f ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted'}`}>
-              {label}
-              {f === 'inbox' && unread ? ` (${unread})` : ''}
-              {f === 'drafts' && drafts.length ? ` (${drafts.length})` : ''}
-            </button>
-          ))}
-        </div>
+        <Segmented label="Folder" value={folder} onChange={switchFolder}
+          options={FOLDERS.filter(([f]) => f !== 'drafts' || canSend).map(([f, name]) => ({
+            value: f,
+            label: name + (f === 'inbox' && unread ? ` (${unread})` : '') + (f === 'drafts' && drafts.length ? ` (${drafts.length})` : ''),
+          }))} />
         {addresses.length > 1 && (
-          <select aria-label="Address" className={input} value={address} onChange={(e) => { setAddress(e.target.value); open(null) }}>
+          <select aria-label="Address" value={address} onChange={(e) => { setAddress(e.target.value); open(null) }}>
             <option value="">All my addresses</option>
             {addresses.map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
         )}
         <input ref={searchRef} aria-label="Search mail" type="search" placeholder="Search mail" value={query}
-          onChange={(e) => { setQuery(e.target.value); if (openId) open(null) }} className={`${input} w-full sm:ml-auto sm:w-64`} />
+          onChange={(e) => { setQuery(e.target.value); if (openId) open(null) }} className="w-full sm:ml-auto sm:w-64" />
       </div>
 
       {error && <p role="alert" className="mb-2 text-[13px] text-destructive">{error}</p>}
@@ -667,9 +663,9 @@ export function MailClient({ workspace, source, canSend, empty, sendNote, title 
 
           <section ref={readerRef} aria-label="Reader" className={`min-w-0 lg:overflow-y-auto ${reading ? '' : 'hidden lg:block'}`}>
             {reading && (
-              <button type="button" className={`${btn} mb-2 lg:hidden`} onClick={() => { if (composingNew) closeDraft(); if (openId) open(null) }}>
+              <Button variant="outline" size="sm" className="mb-2 lg:hidden" onClick={() => { if (composingNew) closeDraft(); if (openId) open(null) }}>
                 ← {FOLDERS.find(([f]) => f === folder)?.[1]}
-              </button>
+              </Button>
             )}
             {composingNew ? (
               <>
@@ -688,9 +684,9 @@ export function MailClient({ workspace, source, canSend, empty, sendNote, title 
                   <h2 className="mr-auto min-w-0 truncate text-[14px] font-semibold text-foreground" title={thread.subject}>{thread.subject || '(no subject)'}</h2>
                   {canSend && folder !== 'spam' && folder !== 'trash' && (
                     <>
-                      <button type="button" className={btn} onClick={() => startReply(false)}>Reply</button>
-                      <button type="button" className={btn} onClick={() => startReply(true)}>Reply all</button>
-                      <button type="button" className={btn} onClick={startForward} disabled={addresses.length === 0}>Forward</button>
+                      <Button variant="outline" size="sm" onClick={() => startReply(false)}>Reply</Button>
+                      <Button variant="outline" size="sm" onClick={() => startReply(true)}>Reply all</Button>
+                      <Button variant="outline" size="sm" onClick={startForward} disabled={addresses.length === 0}>Forward</Button>
                     </>
                   )}
                   {threadActions([thread.thread_id], true)}
@@ -714,7 +710,7 @@ export function MailClient({ workspace, source, canSend, empty, sendNote, title 
       {notice && (
         <div role="status" className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-md border border-border bg-card px-3 py-2 text-[13px] text-foreground shadow-lg">
           <span className={notice.error ? 'text-destructive' : ''}>{notice.text}</span>
-          {notice.undo && <button type="button" className="font-medium text-primary hover:underline" onClick={notice.undo}>Undo</button>}
+          {notice.undo && <Button variant="link" size="inline" onClick={notice.undo}>Undo</Button>}
           {notice.error && <button type="button" aria-label="Dismiss" className="text-muted-foreground" onClick={() => setNotice(null)}>×</button>}
         </div>
       )}

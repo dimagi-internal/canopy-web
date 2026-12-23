@@ -1,4 +1,5 @@
 import { isRouteErrorResponse, Link, useRouteError } from 'react-router-dom'
+import { Button, buttonVariants } from 'canopy-ui/ui'
 
 /**
  * The app's error boundary, rendered as a route `errorElement`.
@@ -60,18 +61,17 @@ export function RouteErrorBoundary() {
           {/* A full reload, not a re-render: the boundary can't know whether the
               throwing state lives in this component or came back from the
               server, so the only honest retry is "fetch it all again". */}
-          <button
-            type="button"
+          <Button
             onClick={() => window.location.reload()}
-            className="rounded bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+            size="xs"
           >
             Try again
-          </button>
+          </Button>
           {/* The escape hatch that works even when a reload re-crashes, because
               the throwing state is persisted server-side. */}
           <Link
             to="/"
-            className="rounded border border-input px-3 py-1 text-[11px] text-foreground-secondary hover:bg-muted"
+            className={buttonVariants({ variant: 'outline', size: 'xs' })}
           >
             Back to Canopy
           </Link>

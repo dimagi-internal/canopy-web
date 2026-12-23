@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { retireRunner } from '@/api/harness'
 import { AgentRouting } from '@/components/agents/AgentRouting'
 import { Section } from '@/components/objectPage/settingsLayout'
@@ -180,18 +181,18 @@ function RunnerRetire({ runnerId, onRetired }: { runnerId: string; onRetired: ()
         </p>
         {confirm ? (
           <span className="ml-auto flex shrink-0 gap-2">
-            <button type="button" onClick={() => setConfirm(false)} disabled={busy}
-              className="rounded-md border border-border px-2.5 py-1 text-[12px] text-foreground hover:bg-muted">Keep</button>
-            <button type="button" onClick={retire} disabled={busy} data-testid="runner-retire-confirm"
-              className="rounded-md bg-destructive px-2.5 py-1 text-[12px] font-medium text-destructive-foreground disabled:opacity-50">
+            <Button onClick={() => setConfirm(false)} disabled={busy}
+              variant="outline" size="sm">Keep</Button>
+            <Button onClick={retire} disabled={busy} data-testid="runner-retire-confirm"
+              variant="destructive" size="sm">
               {busy ? '…' : 'Retire it'}
-            </button>
+            </Button>
           </span>
         ) : (
-          <button type="button" onClick={() => setConfirm(true)} data-testid="runner-retire-toggle"
-            className="ml-auto shrink-0 rounded-md border border-border px-2.5 py-1 text-[12px] text-destructive hover:bg-muted">
+          <Button onClick={() => setConfirm(true)} data-testid="runner-retire-toggle"
+            variant="destructive" size="sm" className="ml-auto shrink-0">
             Retire…
-          </button>
+          </Button>
         )}
       </div>
       {err && <p className="text-[12px] text-destructive">{err}</p>}

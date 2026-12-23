@@ -100,7 +100,7 @@ describe('LocalAppDetailPage', () => {
     open()
     const page = await screen.findByTestId('app-detail')
     expect(page.textContent).toContain('What it does')
-    expect(screen.getByRole('link', { name: '← Apps' }).getAttribute('href')).toBe('/w/dimagi/apps?tab=personal')
+    expect(screen.getByRole('link', { name: 'Apps' }).getAttribute('href')).toBe('/w/dimagi/apps?tab=personal')
     expect(screen.getByRole('link', { name: 'Install' }).getAttribute('href')).toBe('#install')
   })
 

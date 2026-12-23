@@ -25,10 +25,27 @@ export function AskAgentBox({
   agent,
   autoFocus = false,
   starter = browserStarter,
+  label,
+  placeholder,
+  action,
+  note,
+  compose = (words) => words,
+  bare = false,
 }: {
   agent: { slug: string; name: string; workspace?: string | null }
   autoFocus?: boolean
   starter?: AskStarter
+  /** What the box asks for, when it is not just "Ask <agent>". */
+  label?: string
+  placeholder?: string
+  /** The button's words. */
+  action?: string
+  /** What sending does. */
+  note?: string
+  /** The message sent, from the words typed: a page adds what they are about. */
+  compose?: (words: string) => string
+  /** Inside a dialog, which is already a card. */
+  bare?: boolean
 }): JSX.Element {
   const navigate = useNavigate()
   const [text, setText] = useState('')
@@ -47,7 +64,7 @@ export function AskAgentBox({
     setBusy(true)
     setError(null)
     starter
-      .start(agent, words)
+      .start(agent, compose(words))
       .then((s) => navigate(scopedPath(s.workspace, `/sessions/${s.id}`)))
       .catch((err: unknown) => {
         setBusy(false)
@@ -62,10 +79,10 @@ export function AskAgentBox({
         e.preventDefault()
         ask()
       }}
-      className="rounded-lg border border-border bg-card p-3"
+      className={bare ? undefined : 'rounded-lg border border-border bg-card p-3'}
     >
       <label htmlFor={`ask-${agent.slug}`} className="text-sm font-semibold text-foreground">
-        Ask {name}
+        {label ?? `Ask ${name}`}
       </label>
       <textarea
         id={`ask-${agent.slug}`}
@@ -80,14 +97,14 @@ export function AskAgentBox({
           }
         }}
         rows={3}
-        placeholder={`What do you want ${name} to do?`}
+        placeholder={placeholder ?? `What do you want ${name} to do?`}
         disabled={busy}
-        className="mt-2 w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+        className="mt-2 w-full resize-y"
       />
       <div className="mt-2 flex items-center justify-between gap-3">
-        <span className="text-[12px] text-muted-foreground">Starts a session with {name} and opens it.</span>
+        <span className="text-[12px] text-muted-foreground">{note ?? `Starts a session with ${name} and opens it.`}</span>
         <Button type="submit" size="sm" disabled={busy || !text.trim()}>
-          {busy ? 'Starting…' : `Ask ${name}`}
+          {busy ? 'Starting…' : (action ?? `Ask ${name}`)}
         </Button>
       </div>
       {error && (

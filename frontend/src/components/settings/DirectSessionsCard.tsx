@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { Switch } from 'canopy-ui/ui'
 import {
   listMyDirectSessions,
   setMyDirectSessionIncluded,
@@ -113,23 +114,12 @@ export function DirectSessionsCard() {
                   </Td>
                   <Td>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={s.included}
-                        aria-label={`Share with coach: ${label}`}
+                      <Switch
+                        checked={s.included}
+                        label={`Share with coach: ${label}`}
                         disabled={saving !== ''}
-                        onClick={() => void change(s.turn_id, !s.included)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-border transition-colors disabled:opacity-60 ${
-                          s.included ? 'bg-primary' : 'bg-muted'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 rounded-full bg-background shadow transition-transform ${
-                            s.included ? 'translate-x-4' : 'translate-x-0.5'
-                          }`}
-                        />
-                      </button>
+                        onCheckedChange={(on) => void change(s.turn_id, on)}
+                      />
                       <span className="text-xs text-foreground" data-testid={`share-state-${s.turn_id}`}>
                         {busy ? 'Saving…' : s.included ? 'Shared' : 'Not shared'}
                       </span>

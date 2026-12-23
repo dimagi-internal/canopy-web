@@ -14,7 +14,6 @@ import {
 } from '@/api/work'
 import { Section } from '@/components/objectPage/settingsLayout'
 
-const FIELD = 'rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder'
 const ROLE: Record<string, string> = { owner: 'Lead', admin: 'Admin', member: 'Member' }
 
 export function ProjectMembers({
@@ -22,14 +21,11 @@ export function ProjectMembers({
   workspace,
   handle,
   onChanged,
-  onContent,
 }: {
   detail: ProjectDetail
   workspace: string
   handle: string
   onChanged: () => void
-  /** Whether anyone is on it by name (the page hides an empty section). */
-  onContent?: (has: boolean) => void
 }): JSX.Element | null {
   const [people, setPeople] = useState<ProjectPeople | null>(null)
   const [email, setEmail] = useState('')
@@ -60,11 +56,6 @@ export function ProjectMembers({
     },
     [onChanged],
   )
-
-  const has = people ? (people.members ?? []).length > 0 : null
-  useEffect(() => {
-    if (has !== null) onContent?.(has)
-  }, [has, onContent])
 
   if (!people) return null
   const members = people.members ?? []
@@ -146,9 +137,8 @@ export function ProjectMembers({
             onChange={(e) => setEmail(e.target.value)}
             aria-label="Email"
             placeholder="name@example.org"
-            className={FIELD}
           />
-          <select value={role} onChange={(e) => setRole(e.target.value as ProjectMemberRole)} aria-label="Role" className={FIELD}>
+          <select value={role} onChange={(e) => setRole(e.target.value as ProjectMemberRole)} aria-label="Role">
             <option value="member">Member</option>
             <option value="admin">Admin</option>
           </select>

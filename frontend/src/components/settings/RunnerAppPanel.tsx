@@ -51,7 +51,7 @@ export function RunnerAppPanel() {
           disabled={saving}
           onChange={(e) => void change(e.target.value as RunnerAppPage)}
           data-testid="runner-app-select"
-          className="max-w-xs rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground"
+          className="max-w-xs"
         >
           {pref.choices.map((p) => (
             <option key={p.value} value={p.value}>

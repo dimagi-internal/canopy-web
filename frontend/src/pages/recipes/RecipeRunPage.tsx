@@ -238,7 +238,6 @@ function RunActions({ run, runs, onShared }: { run: RecipeRun; runs: RecipeRunSu
   )
 }
 
-const FIELD = 'rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground'
 
 /** A new attempt from this run: fresh, or building on earlier runs (this one by default). */
 export function RunAgainDialog({ run, runs, onClose }: { run: RecipeRun; runs: RecipeRunSummary[]; onClose: () => void }) {
@@ -321,11 +320,11 @@ export function RunAgainDialog({ run, runs, onClose }: { run: RecipeRun; runs: R
           )}
           <label className="flex flex-col gap-1">
             Request
-            <textarea className={`${FIELD} min-h-24`} value={request} onChange={(e) => setRequest(e.target.value)} />
+            <textarea className="min-h-24" value={request} onChange={(e) => setRequest(e.target.value)} />
           </label>
           <label className="flex flex-col gap-1">
             Inputs (JSON, merged over this run’s)
-            <textarea className={`${FIELD} min-h-12 font-mono text-[12px]`} value={inputs} onChange={(e) => setInputs(e.target.value)} />
+            <textarea className="min-h-12 font-mono text-[12px]" value={inputs} onChange={(e) => setInputs(e.target.value)} />
           </label>
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={dispatch} onChange={(e) => setDispatch(e.target.checked)} />
@@ -378,7 +377,7 @@ function ShareDialog({ run, onClose, onShared }: { run: RecipeRun; onClose: () =
         {url ? (
           <div className="space-y-2 text-[13px]">
             <div className="flex items-center gap-2">
-              <input readOnly aria-label="Share link" className={`${FIELD} flex-1 font-mono text-[12px]`} value={url} />
+              <input readOnly aria-label="Share link" className="flex-1 font-mono" value={url} />
               <CopyButton text={url} variant="outline">Copy link</CopyButton>
             </div>
             <div className="flex gap-2">

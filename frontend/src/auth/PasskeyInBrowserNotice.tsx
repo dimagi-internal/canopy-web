@@ -1,5 +1,6 @@
 import { ExternalLink } from 'lucide-react'
 
+import { Button } from 'canopy-ui/ui'
 import { openInBrowser } from './passkeyHere'
 
 /**
@@ -22,14 +23,13 @@ export function PasskeyInBrowserNotice({ what }: {
         {what} needs your passkey, and passkeys don&rsquo;t work inside the Canopy Runner app.
         Open this page in your browser to do it there.
       </p>
-      <button
-        type="button"
+      <Button
         onClick={() => openInBrowser(window.location.href)}
-        className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-primary-foreground"
+        
       >
         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
         Open in browser
-      </button>
+      </Button>
     </div>
   )
 }

@@ -12,7 +12,7 @@ import {
   type WorkspaceVaultOut,
   type ZkTargetOut,
 } from '@/api/vault'
-import { Button } from 'canopy-ui/ui'
+import { Button, confirmAction } from 'canopy-ui/ui'
 import { VaultMembers } from '@/components/vault/VaultMembers'
 import { EncryptedBadge, VaultEditor, type VaultEntry } from '@/components/vault/VaultEditor'
 import { storePlace } from '@/components/settings/machineText'
@@ -34,8 +34,6 @@ import { Td, Th, Tr } from '@/components/DataTable'
 
 const buttonClass =
   'min-h-11 rounded-md border border-input px-3 py-1 text-[12px] text-foreground hover:border-primary disabled:opacity-40 sm:min-h-0'
-const quietClass =
-  'min-h-11 rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:text-foreground disabled:opacity-40 sm:min-h-0'
 
 /** A titled block inside one of the vault's sections. */
 function Sub({ id, title, children }: { id: string; title?: string; children: React.ReactNode }): JSX.Element {
@@ -281,7 +279,7 @@ export function VaultMachinesTab({ vault: v, onChange, reload, unlock }: VaultOu
                     <span className="flex flex-wrap items-center gap-2">
                       <span className="text-warning">waiting for access</span>
                       {manages && (
-                        <button type="button" disabled={busy} data-testid={`ws-vault-grant-${a.id}`} className={buttonClass}
+                        <Button disabled={busy} data-testid={`ws-vault-grant-${a.id}`} variant="outline" size="sm"
                           title="Your passkey gives this runner access to what is stored in this vault"
                           onClick={() => void run(async () => {
                             await grantWorkspaceVaultPending(v.vault_id, await unlock(),
@@ -289,7 +287,7 @@ export function VaultMachinesTab({ vault: v, onChange, reload, unlock }: VaultOu
                             reload()
                           })}>
                           Give access
-                        </button>
+                        </Button>
                       )}
                     </span>
                   )}
@@ -297,10 +295,10 @@ export function VaultMachinesTab({ vault: v, onChange, reload, unlock }: VaultOu
                 </Td>
                 <Td density="cozy" align="right">
                   {manages && (
-                    <button type="button" disabled={busy} data-testid={`ws-vault-detach-${a.id}`} className={quietClass}
+                    <Button disabled={busy} data-testid={`ws-vault-detach-${a.id}`} variant="link-muted" size="inline" className="text-[12px] px-2"
                       onClick={() => void run(() => detachWorkspaceVault(v.vault_id, a.id))}>
                       Remove
-                    </button>
+                    </Button>
                   )}
                 </Td>
               </tr>
@@ -330,20 +328,20 @@ export function VaultMachinesTab({ vault: v, onChange, reload, unlock }: VaultOu
                 )}
                 <span className="text-warning">waiting for access</span>
                 {canGive && (
-                  <button type="button" disabled={busy} data-testid={`ws-vault-give-${p.target}`} className={buttonClass}
+                  <Button disabled={busy} data-testid={`ws-vault-give-${p.target}`} variant="outline" size="sm"
                     title="Your passkey gives this machine access to what is stored in this vault"
                     onClick={() => void grant((t) => t.kind === 'device' && t.target === p.target)}>
                     Give access
-                  </button>
+                  </Button>
                 )}
               </li>
             ))}
           </ul>
           {canGive && waiting.length > 1 && (
-            <button type="button" disabled={busy} data-testid="ws-vault-give-all-machines" className={`${buttonClass} mt-2`}
+            <Button disabled={busy} data-testid="ws-vault-give-all-machines" variant="outline" size="sm" className="mt-2"
               onClick={() => void grant((t) => waiting.some((w) => w.target === t.target))}>
               Give all {waiting.length} access
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -474,7 +472,7 @@ export function VaultServedTab({ vault: v, onChange, reload, unlock, kind }: Vau
       const { adds } = await attachWorkspaceVault(v.vault_id, { ...to, dry_run: true })
       const joins = adds.length === 0 ? 'Nobody new becomes a member of this vault.'
         : `${plural(adds.length, 'person becomes a member', 'people become members')} of this vault and can open it: ${adds.join(', ')}.`
-      if (!window.confirm(`Give ${label} ${v.name}?\n\nIt gets: ${secrets}.\n${joins}`)) return
+      if (!(await confirmAction({ title: `Give ${label} ${v.name}?`, body: `It gets: ${secrets}.\n${joins}`, action: 'Give' }))) return
       const next = await attachWorkspaceVault(v.vault_id, { ...to, adds_people: adds.length })
       const zk = next.kv > 0 ? await getWorkspaceVaultZk(v.vault_id).catch(() => null) : null
       setMachines(zk?.pending.filter((p) => p.kind === 'device') ?? [])
@@ -495,10 +493,10 @@ export function VaultServedTab({ vault: v, onChange, reload, unlock, kind }: Vau
                   <Td density="cozy" tone="muted" data-testid={a.project ? `ws-vault-project-${a.id}` : undefined}>{detail(a)}</Td>
                   <Td density="cozy" align="right">
                     {manages && (
-                      <button type="button" disabled={busy} data-testid={`ws-vault-detach-${a.id}`} className={quietClass}
+                      <Button disabled={busy} data-testid={`ws-vault-detach-${a.id}`} variant="link-muted" size="inline" className="text-[12px] px-2"
                         onClick={() => void run(() => detachWorkspaceVault(v.vault_id, a.id))}>
                         Remove
-                      </button>
+                      </Button>
                     )}
                   </Td>
                 </tr>
@@ -536,7 +534,7 @@ export function VaultServedTab({ vault: v, onChange, reload, unlock, kind }: Vau
             {machines.map((p) => p.runner_name || p.label || 'a machine').join(', ')}{' '}
             cannot open this vault yet, so agents there run without its secrets.
           </span>{' '}
-          <button type="button" disabled={busy} data-testid="ws-vault-give-machines" className={buttonClass}
+          <Button disabled={busy} data-testid="ws-vault-give-machines" variant="outline" size="sm"
             title="Your passkey gives these machines access to what is stored in this vault"
             onClick={() => void run(async () => {
               await grantWorkspaceVaultPending(v.vault_id, await unlock(), (t) => machines.some((m) => m.target === t.target))
@@ -544,7 +542,7 @@ export function VaultServedTab({ vault: v, onChange, reload, unlock, kind }: Vau
               reload()
             })}>
             Give {machines.length === 1 ? 'it' : `all ${machines.length} machines`} access
-          </button>
+          </Button>
         </div>
       )}
       {errorLine}

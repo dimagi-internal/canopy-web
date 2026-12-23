@@ -1,6 +1,7 @@
 import { useState, type JSX } from 'react'
+import { Switch } from 'canopy-ui/ui'
 import { setRunnerDirected, type RunnerOut } from '@/api/harness'
-import { SettingRow, Switch } from '@/components/supervisor/SettingRow'
+import { SettingRow } from '@/components/objectPage/SettingRow'
 
 // Directed only (`Runner.directed`): the box takes only turns pinned to it and chats
 // bound to it, no routed work. A runner administrator's setting — a test box
@@ -39,10 +40,10 @@ export function RunnerDirected({
       control={
         <Switch
           checked={!!runner.directed}
-          onChange={toggle}
+          onCheckedChange={toggle}
           disabled={saving || !!runner.private}
           label="Directed only"
-          testId="runner-directed-toggle"
+          data-testid="runner-directed-toggle"
         />
       }
     >

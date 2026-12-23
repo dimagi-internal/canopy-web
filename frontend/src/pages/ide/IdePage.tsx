@@ -5,6 +5,9 @@ import { clsx } from 'clsx'
 import { ChevronDown, ChevronUp, Menu, MoreHorizontal } from 'lucide-react'
 import { WorkbenchRail, WorkbenchShell } from 'canopy-ui'
 import {
+  Button,
+  Chip,
+  confirmAction,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -13,6 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
+  IconButton,
 } from 'canopy-ui/ui'
 import { setAppBarHidden, useAppBarHidden } from '@/components/AppLayout/appBarStore'
 import { useIsPhone } from '@/hooks/useIsPhone'
@@ -54,6 +58,9 @@ import {
   type IdeFilters,
   type IdeState,
 } from './ideTree'
+
+/** The rail's header is dense: its chips sit on one line with the counts. */
+const IDE_CHIP = 'min-h-6 border-transparent px-1 text-[11px]'
 
 /**
  * /ide — an emdash-style session viewer across every runner and login:
@@ -356,7 +363,7 @@ export function IdePage() {
           break
         case 'close': {
           const working = s.running ? ' It is still working.' : ''
-          if (!window.confirm(`Delete “${label(s)}”?${working} ${deleteConsequence(s)}`)) return
+          if (!(await confirmAction({ title: `Delete “${label(s)}”?`, body: `${working} ${deleteConsequence(s)}`.trim(), action: 'Delete', destructive: true }))) return
           const r = await closeSession(s.id)
           const message = closeResultMessage(r, s)
           if (message) {
@@ -380,7 +387,7 @@ export function IdePage() {
     if (kind === 'close') {
       const working = rows.filter((s) => s.running).length
       const still = working ? ` ${working} still working.` : ''
-      if (!window.confirm(`Delete ${n} of “${title}”?${still} This stops them on their runners.`)) return
+      if (!(await confirmAction({ title: `Delete ${n} of “${title}”?`, body: `${still} This stops them on their runners.`.trim(), action: 'Delete', destructive: true }))) return
     }
     const refused: string[] = []
     const gone: ChatSession[] = []
@@ -416,73 +423,18 @@ export function IdePage() {
   const header = (
     <div className="flex flex-col gap-1 px-2 py-1.5">
       <div className="flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setAppBarHidden(!appBarHidden)}
+        <IconButton
+          label={appBarHidden ? 'Show the app bar' : 'Hide the app bar for more room'}
           aria-pressed={appBarHidden}
-          title={appBarHidden ? 'Show the app bar' : 'Hide the app bar for more room'}
+          onClick={() => setAppBarHidden(!appBarHidden)}
           data-testid="ide-appbar-toggle"
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           <Menu className="h-3.5 w-3.5" aria-hidden />
-        </button>
+        </IconButton>
         <span className="text-[13px] font-semibold text-foreground">IDE</span>
         <span className="text-[11px] tabular-nums text-muted-foreground" data-testid="ide-totals">
           {shown.length}
         </span>
-        {/* The totals ARE the state filters: a count struck through is hidden.
-            They wrap rather than run under "New session" on a narrow rail. */}
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5" data-testid="ide-state-totals">
-          {IDE_STATES.map((k) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={filters.states[k] !== false}
-              onClick={() => toggleState(k)}
-              data-testid={`ide-state-${k}`}
-              title={`${filters.states[k] !== false ? 'Hide' : 'Show'} ${STATE_LABEL[k]} sessions`}
-              className={clsx(
-                'inline-flex items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[11px] tabular-nums hover:bg-muted',
-                filters.states[k] !== false
-                  ? 'text-foreground-secondary'
-                  : 'text-muted-foreground line-through decoration-muted-foreground/50',
-              )}
-            >
-              <StateDot state={k} />
-              {totals[k]} {STATE_LABEL[k]}
-            </button>
-          ))}
-          <button
-            type="button"
-            aria-pressed={Boolean(filters.unseenOnly)}
-            onClick={() => setFilters((f) => ({ ...f, unseenOnly: !f.unseenOnly }))}
-            data-testid="ide-unseen-only"
-            title={filters.unseenOnly ? 'Show every session' : 'Show only sessions with something new since you last opened them'}
-            className={clsx(
-              'whitespace-nowrap rounded px-1 py-0.5 text-[11px] hover:bg-muted',
-              filters.unseenOnly ? 'bg-primary/10 font-semibold text-foreground' : 'text-muted-foreground',
-            )}
-          >
-            Unseen only
-          </button>
-          <button
-            type="button"
-            aria-pressed={filters.sort === 'yours-first'}
-            onClick={() => setFilters((f) => ({ ...f, sort: f.sort === 'yours-first' ? 'activity' : 'yours-first' }))}
-            data-testid="ide-sort-yours-first"
-            title={
-              filters.sort === 'yours-first'
-                ? 'Sort by latest activity'
-                : 'Your move first, the one waiting longest at the top'
-            }
-            className={clsx(
-              'whitespace-nowrap rounded px-1 py-0.5 text-[11px] hover:bg-muted',
-              filters.sort === 'yours-first' ? 'bg-primary/10 font-semibold text-foreground' : 'text-muted-foreground',
-            )}
-          >
-            Your move first
-          </button>
-        </div>
         {sessions.length >= LIST_LIMIT && (
           <span
             className="text-[11px] text-warning"
@@ -508,17 +460,61 @@ export function IdePage() {
         </span>
         {/* A phone's list covers the open chat; this goes back to it. */}
         {(id || !phone) && (
-        <button
-          type="button"
+        <IconButton
+          size="md"
+          label={phone ? 'Back to the chat' : 'Hide the session list'}
           onClick={() => (phone ? setPhoneList(false) : setRailHidden(true))}
-          title={phone ? 'Back to the chat' : 'Hide the session list'}
-          aria-label={phone ? 'Back to the chat' : 'Hide the session list'}
           data-testid="ide-rail-hide"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
+          className="md:hidden"
         >
           <ChevronUp className="h-4 w-4" aria-hidden />
-        </button>
+        </IconButton>
         )}
+      </div>
+      {/* The totals ARE the state filters: a count struck through is hidden.
+          They have a line of their own, so they stay on one line on a narrow rail. */}
+      <div className="flex flex-wrap items-center gap-0.5" data-testid="ide-state-totals">
+        {IDE_STATES.map((k) => (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={filters.states[k] !== false}
+            onClick={() => toggleState(k)}
+            data-testid={`ide-state-${k}`}
+            title={`${filters.states[k] !== false ? 'Hide' : 'Show'} ${STATE_LABEL[k]} sessions`}
+            className={clsx(
+              'inline-flex items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[11px] tabular-nums hover:bg-muted',
+              filters.states[k] !== false
+                ? 'text-foreground-secondary'
+                : 'text-muted-foreground line-through decoration-muted-foreground/50',
+            )}
+          >
+            <StateDot state={k} />
+            {totals[k]} {STATE_LABEL[k]}
+          </button>
+        ))}
+        <Chip
+          className={IDE_CHIP}
+          pressed={Boolean(filters.unseenOnly)}
+          onPressedChange={(unseenOnly) => setFilters((f) => ({ ...f, unseenOnly }))}
+          data-testid="ide-unseen-only"
+          title={filters.unseenOnly ? 'Show every session' : 'Show only sessions with something new since you last opened them'}
+        >
+          Unseen
+        </Chip>
+        <Chip
+          className={IDE_CHIP}
+          pressed={filters.sort === 'yours-first'}
+          onPressedChange={(on) => setFilters((f) => ({ ...f, sort: on ? 'yours-first' : 'activity' }))}
+          data-testid="ide-sort-yours-first"
+          title={
+            filters.sort === 'yours-first'
+              ? 'Sort by latest activity'
+              : 'Your move first, the one waiting longest at the top'
+          }
+        >
+          Your move first
+        </Chip>
       </div>
       {/* Your own paused/offline box, once per runner — the sessions on it stay `working`. */}
       {runnerNotices.length > 0 && <RunnerNotice groups={runnerNotices} testId="ide-parked" />}
@@ -644,28 +640,25 @@ export function IdePage() {
       {!listShown && phone && (
         // Phone: a bar across the top of the chat, where the list was.
         <div className="flex shrink-0 items-center gap-1 border-b border-border px-1" data-testid="ide-phone-bar">
-          <button
-            type="button"
-            onClick={() => setAppBarHidden(!appBarHidden)}
+          <IconButton
+            size="md"
+            label={appBarHidden ? 'Show the app bar' : 'Hide the app bar for more room'}
             aria-pressed={appBarHidden}
-            aria-label={appBarHidden ? 'Show the app bar' : 'Hide the app bar'}
-            title={appBarHidden ? 'Show the app bar' : 'Hide the app bar for more room'}
+            onClick={() => setAppBarHidden(!appBarHidden)}
             data-testid="ide-phone-appbar"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <Menu className="h-4 w-4" aria-hidden />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <Button
             onClick={() => setPhoneList(true)}
             aria-label="Show the session list"
             data-testid="ide-rail-show"
-            className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded px-1 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            variant="ghost" size="sm" className="min-w-0 flex-1 text-muted-foreground"
           >
             <ChevronDown className="h-4 w-4" aria-hidden />
             <span className="font-semibold text-foreground">Sessions</span>
             <span className="tabular-nums">{shown.length}</span>
-          </button>
+          </Button>
         </div>
       )}
       {/* Under a phone's open list the chat stays mounted, its draft and place kept. */}

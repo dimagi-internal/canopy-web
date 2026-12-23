@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { clsx } from 'clsx'
+import { Button, confirmAction, Segmented } from 'canopy-ui/ui'
 import { closeSession, listSessions, type ChatSession, type SessionState } from '@/api/chat'
 import { listMyAgents, type AgentOut } from '@/api/agents'
 import { listRunners, recentRunners, type RunnerOut } from '@/api/harness'
@@ -288,7 +289,7 @@ export function ChatSessionsPanel({
       if (intent.kind === 'blocked') return
       if (
         intent.confirm &&
-        !window.confirm(`${sessionTitle(s)} is still working. Close it anyway?`)
+        !(await confirmAction({ title: `${sessionTitle(s)} is still working. Close it anyway?`, action: 'Close it' }))
       ) {
         return
       }
@@ -415,31 +416,12 @@ export function ChatSessionsPanel({
           held back, the sort row would never render and its own reveal toggle
           would be unreachable — a chat you cannot get back to. */}
       {(sessions.length > 1 || showArchived || parked.length > 0 || showOffline || mineOnly || agents.length > 1 || agentFilter) && (
-        // Four identical pills in a row, but the first two are a choose-ONE sort
-        // and the last two are independent switches — a difference carried only
-        // by the word "Sort" at the far left, which governs half the row. The
-        // sort is now one segmented control with a shared border (visibly one
-        // widget, one choice); the filters are checkboxes that say on or off.
+        // One choice of sort; the filters beside it are each on or off by themselves.
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-2 text-xs">
           <div className="flex items-center gap-1.5">
             <span className="text-muted-foreground">Sort</span>
-            <div className="inline-flex overflow-hidden rounded-md border border-border" role="group">
-              {(['time', 'project'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setSort(m)}
-                  aria-pressed={sort === m}
-                  className={`min-h-11 px-2.5 py-0.5 sm:min-h-0 ${
-                    sort === m
-                      ? 'bg-primary/10 font-medium text-primary'
-                      : 'text-muted-foreground hover:bg-muted'
-                  }`}
-                >
-                  {m === 'time' ? 'Recent' : 'Project'}
-                </button>
-              ))}
-            </div>
+            <Segmented label="Sort" value={sort} onChange={setSort}
+              options={[{ value: 'time', label: 'Recent' }, { value: 'project', label: 'Project' }]} />
           </div>
           <label className="flex items-center gap-1.5">
             <span className="text-muted-foreground">Agent</span>
@@ -448,7 +430,7 @@ export function ChatSessionsPanel({
               onChange={(e) => setAgentFilter(e.target.value)}
               data-testid="sessions-agent-filter"
               className={clsx(
-                'min-h-11 rounded-md border border-input bg-background px-1.5 py-0.5 sm:min-h-0',
+                '',
                 agentFilter ? 'font-medium text-primary' : 'text-foreground-secondary',
               )}
             >
@@ -501,9 +483,9 @@ export function ChatSessionsPanel({
             <EmptyState
               title={`No sessions with ${agentName(agentFilter)}`}
               action={
-                <button type="button" onClick={() => setAgentFilter('')} className="text-xs text-primary hover:underline">
+                <Button onClick={() => setAgentFilter('')} variant="link" size="inline" className="text-xs">
                   Show every agent’s
-                </button>
+                </Button>
               }
             />
           </div>
@@ -511,9 +493,9 @@ export function ChatSessionsPanel({
           <EmptyState
             title="None of these sessions were started by you"
             action={
-              <button type="button" onClick={toggleMineOnly} className="text-xs text-primary hover:underline">
+              <Button onClick={toggleMineOnly} variant="link" size="inline" className="text-xs">
                 Show all {sessions.length}
-              </button>
+              </Button>
             }
           />
         ) : parked.length > 0 ? (
@@ -692,18 +674,18 @@ export function ChatSessionsPanel({
       {/* Say what is being withheld. A filtered list that does not admit it is
           filtering reads as "that chat is gone". */}
       {!loading && !showOffline && parked.length > 0 && visible.length > 0 && (
-        <button
-          type="button"
+        <Button
+          
           onClick={() => setShowOffline(true)}
           data-testid="parked-summary"
           // It always revealed them on click; it just did not look like it could.
           // Set smaller and dimmer than the rows it withholds, with no border or
           // underline, it read as a caption explaining an absence rather than a
           // control that undoes it — while hiding 10 of 16 chats.
-          className="mt-1 min-h-11 self-start rounded-md border border-dashed border-border px-2 py-1.5 text-xs text-foreground-secondary transition-colors hover:border-input hover:bg-muted hover:text-foreground sm:min-h-0"
+          variant="outline" size="sm" className="mt-1 self-start"
         >
           {parkedSummary(parked)} <span className="text-primary">· Show them</span>
-        </button>
+        </Button>
       )}
     </div>
   )

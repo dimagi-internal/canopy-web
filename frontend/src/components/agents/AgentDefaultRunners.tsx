@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
 
+import { Button, confirmAction } from 'canopy-ui/ui'
 import { getAgentDefaultOrder, putAgentRunners, type AgentDefaultOrderOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
 import { RunnerAssignments } from '@/components/agents/RunnerAssignments'
@@ -76,17 +77,16 @@ export function AgentDefaultRunners({
           repoUrl={state.repo_url ?? ''}
         />
         {state.workspace && (
-          <button
-            type="button"
+          <Button
             disabled={busy}
-            onClick={() => {
-              if (window.confirm(`Drop ${agentName}'s own runners and follow ${state.workspace}'s default order? Its rules are kept.`)) change([])
+            onClick={async () => {
+              if (await confirmAction({ title: `Drop ${agentName}'s own runners and follow ${state.workspace}'s default order?`, body: 'Its rules are kept.', action: 'Use the default order' })) change([])
             }}
-            className="self-start text-[11px] text-primary hover:underline disabled:opacity-50"
+            variant="link" size="inline" className="self-start text-[12px]"
             data-testid="default-runners-follow"
           >
             Use the {state.workspace} workspace&rsquo;s runners instead
-          </button>
+          </Button>
         )}
         {error && <span className="text-[11px] text-destructive">{error}</span>}
       </div>
@@ -97,13 +97,12 @@ export function AgentDefaultRunners({
     return (
       <span className="text-[11px] text-warning" data-testid="default-runners-none">
         No runners, and no workspace above it has a default order — set one on the fleet map, or{' '}
-        <button
-          type="button"
-          className="text-primary hover:underline"
+        <Button
+          variant="link" size="inline"
           onClick={() => setState({ ...state, own: true })}
         >
           give it its own
-        </button>
+        </Button>
         .
       </span>
     )
@@ -133,28 +132,26 @@ export function AgentDefaultRunners({
           {state.workspace}&rsquo;s default order
         </Link>
         .{' '}
-        <button
-          type="button"
+        <Button
           disabled={busy}
           onClick={() => change((state.runners ?? []).map((r) => ({ runnerId: r.runner_id, enabled: true })))}
-          className="text-primary hover:underline disabled:opacity-50"
+          variant="link" size="inline"
           data-testid="default-runners-own-copy"
         >
           Give it its own
-        </button>
+        </Button>
       </span>
       {(state.missing_repo ?? []).length > 0 && (
         <span className="text-[11px] text-warning" data-testid="default-runners-missing-repo">
           Skipped: {(state.missing_repo ?? []).join(', ')} {(state.missing_repo ?? []).length === 1 ? 'has' : 'have'} no{' '}
           {agentSlug} repo.{' '}
-          <button
-            type="button"
+          <Button
             onClick={() => setRepoFor({ names: [...(state.missing_repo ?? [])], ids: [...(state.missing_repo_ids ?? [])] })}
-            className="text-primary hover:underline"
+            variant="link" size="inline"
             data-testid="default-runners-get-repo"
           >
             Get it there…
-          </button>
+          </Button>
         </span>
       )}
       {(state.cannot_hold ?? []).length > 0 && (

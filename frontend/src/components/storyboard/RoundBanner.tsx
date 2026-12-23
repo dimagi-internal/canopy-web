@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import type { StagedEdit, Storyboard } from '@/api/storyboards'
 import { closeRound, openRound } from '@/api/storyboards'
 
@@ -26,7 +27,6 @@ export function conflictsOf(
   )
 }
 
-const primary = 'rounded-md bg-primary px-3 py-1 text-primary-foreground disabled:opacity-50'
 
 export function RoundBanner({ board, canManage, ws, onChanged }: {
   board: Storyboard
@@ -71,8 +71,8 @@ export function RoundBanner({ board, canManage, ws, onChanged }: {
         <p className="text-foreground">
           No feedback round is open. Open one to collect everyone’s notes, then close it to start the next run.
         </p>
-        <button type="button" disabled={busy} className={`mt-2 ${primary}`}
-          onClick={() => run(() => openRound(board.slug, ws))}>Open a feedback round</button>
+        <Button disabled={busy} size="sm" className="mt-2"
+          onClick={() => run(() => openRound(board.slug, ws))}>Open a feedback round</Button>
         {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}
       </div>
     )
@@ -98,9 +98,9 @@ export function RoundBanner({ board, canManage, ws, onChanged }: {
         {round.people_count === 1 ? 'person' : 'people'} so far.
       </p>
       {canManage && !closing && (
-        <button type="button" className={`mt-2 ${primary}`} onClick={() => setClosing(true)}>
+        <Button size="sm" className="mt-2" onClick={() => setClosing(true)}>
           Close round and start the next run
-        </button>
+        </Button>
       )}
       {canManage && closing && (
         <div className="mt-3 flex flex-col gap-3">
@@ -128,14 +128,14 @@ export function RoundBanner({ board, canManage, ws, onChanged }: {
           )}
           <textarea aria-label="Note for the agent" value={note} onChange={(e) => setNote(e.target.value)}
             placeholder="Anything the agent should know (optional)"
-            className="w-full rounded-md border border-border bg-background p-2 text-foreground" />
+            className="w-full" />
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={busy || unpicked.length > 0} className={primary}
+            <Button disabled={busy || unpicked.length > 0} size="sm"
               onClick={() => run(() => closeRound(board.slug, round.number, { close_note: note, picks }, ws))}>
               Close and hand to the agent
-            </button>
-            <button type="button" className="rounded-md border border-border px-3 py-1 text-foreground"
-              onClick={() => setClosing(false)}>Cancel</button>
+            </Button>
+            <Button variant="outline" size="sm"
+              onClick={() => setClosing(false)}>Cancel</Button>
           </div>
         </div>
       )}

@@ -189,7 +189,7 @@ export function Stack({ gap = 3, children }: { gap?: number; children?: ReactNod
 // `value` and calls `onChange` with the new VALUE, not the event, so a page's code
 // stays one line per field.
 
-const CONTROL = 'w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground'
+const CONTROL = 'w-full'
 
 /** `hideLabel`: the label is for screen readers only (a control in a table row
  * whose column already says what it is) — it must still have one. */

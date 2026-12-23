@@ -41,7 +41,7 @@ describe('LearningModeCard', () => {
     getMyLearningMode.mockResolvedValue(state(true))
     setMyLearningMode.mockResolvedValue(state(false))
     render(<LearningModeCard />)
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Learning mode' }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Learning mode' }))
     await waitFor(() => expect(setMyLearningMode).toHaveBeenCalledWith(false))
     expect(await screen.findByText('Off')).toBeTruthy()
   })

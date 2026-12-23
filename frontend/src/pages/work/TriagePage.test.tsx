@@ -151,6 +151,25 @@ describe('TriagePage', () => {
     await waitFor(() => expect(listTriage).toHaveBeenLastCalledWith({ project: 'connect/board-deck' }, 'connect'))
   })
 
+  it('keeps the rarer decisions in a menu', async () => {
+    actOn.mockResolvedValue({})
+    await show()
+    fireEvent.click(screen.getByRole('button', { name: 'More for CON-2' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Snooze' }))
+    await waitFor(() => expect(actOn.mock.calls[0]?.slice(0, 2)).toEqual(['CON-2', 'snooze']))
+  })
+
+  it('is one column on a phone, each with its key and its buttons', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+    await show()
+    const row = document.querySelector('[data-triage="CON-1"]')!
+    expect(row.querySelectorAll('td')).toHaveLength(1)
+    expect(row.textContent).toContain('CON-1')
+    expect(screen.getByRole('button', { name: 'Accept CON-1' })).toBeTruthy()
+    expect(screen.queryByRole('columnheader')).toBeNull()
+    vi.unstubAllGlobals()
+  })
+
   it('says when nothing is waiting', async () => {
     listTriage.mockResolvedValue([])
     renderWithRouter(<TriagePage />, { at: '/w/connect/triage', path: '/w/:workspace/triage' })

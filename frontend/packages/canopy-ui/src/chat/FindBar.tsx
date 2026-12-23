@@ -95,7 +95,7 @@ export function FindBar({
         }}
         aria-label="Find in loaded messages"
         placeholder="Find in loaded messages"
-        className="min-w-0 flex-1 bg-transparent py-0.5 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+        className="min-h-0 min-w-0 flex-1 border-0 bg-transparent px-0 py-0.5 text-xs text-foreground outline-none placeholder:text-muted-foreground"
       />
       <span className="shrink-0 tabular-nums text-muted-foreground" data-testid="chat-find-count" aria-live="polite">
         {hasQuery

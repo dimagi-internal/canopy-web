@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button } from 'canopy-ui/ui';
 import { shareToSlackCommand, type ShareMode } from "@/pages/chatPageLogic";
 
 /**
@@ -51,7 +52,7 @@ export function ShareToSlackForm({
           value={channel}
           onChange={(e) => setChannel(e.target.value)}
           placeholder="#connect-dev"
-          className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-foreground"
+          className="w-full"
         />
       </label>
       <fieldset className="space-y-2">
@@ -82,20 +83,19 @@ export function ShareToSlackForm({
       )}
       {error && <p className="text-destructive">{error}</p>}
       <div className="flex justify-end gap-2">
-        <button
-          type="button"
+        <Button
           onClick={onDone}
-          className="rounded-md px-3 py-1.5 text-foreground-secondary hover:bg-muted"
+          variant="ghost"
         >
           Cancel
-        </button>
-        <button
+        </Button>
+        <Button
           type="submit"
           disabled={!command || busy}
-          className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+          
         >
           {busy ? "Sending…" : "Share"}
-        </button>
+        </Button>
       </div>
     </form>
   );

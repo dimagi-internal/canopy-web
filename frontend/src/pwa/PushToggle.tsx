@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { QuietMinutes } from './QuietMinutes'
 import { usePush } from './usePush'
 
@@ -23,14 +24,13 @@ export function PushToggle(): JSX.Element | null {
 
   return (
     <div className="flex flex-col gap-1.5">
-      <button
-        type="button"
+      <Button
         data-testid="push-toggle"
         onClick={subscribed ? unsubscribe : subscribe}
-        className="w-full rounded-lg border border-border bg-card px-3 py-2 text-[13px] font-medium text-foreground transition-colors hover:border-primary/40"
+        variant="outline" className="w-full"
       >
         {subscribed ? 'Notifications on — tap to turn off' : 'Notify me when the fleet needs me'}
-      </button>
+      </Button>
       {subscribed && <QuietMinutes />}
       {error && <p className="text-[11px] text-destructive">{error}</p>}
     </div>

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
+import { PageHeader } from '@/components/PageHeader'
+import { BackLink } from '@/components/BackLink'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import {
   declineBetaRequest,
@@ -56,7 +58,9 @@ export function BetaRequestsPage(): JSX.Element {
   if (!reqs) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
   return (
     <div className="max-w-2xl space-y-3">
-      <h1 className="text-base font-semibold text-foreground">Requests for access to Canopy</h1>
+      <PageHeader
+        title="Requests for access to Canopy"
+      />
       {reqs.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">None yet.</p>
       ) : (
@@ -112,9 +116,7 @@ export function BetaRequestPage(): JSX.Element {
   const effectiveRole: BetaInviteRole = roles.includes(role) ? role : 'viewer'
 
   const back = (
-    <Link to="/beta-requests" className="text-[13px] text-primary hover:underline">
-      ← All requests
-    </Link>
+    <BackLink to="/beta-requests">All requests</BackLink>
   )
   if (loadError) {
     return (
@@ -174,7 +176,6 @@ export function BetaRequestPage(): JSX.Element {
                   id="beta-workspace"
                   value={chosen?.slug}
                   onChange={(e) => setSlug(e.target.value)}
-                  className="rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
                 >
                   {targets.map((w) => (
                     <option key={w.slug} value={w.slug}>
@@ -189,7 +190,7 @@ export function BetaRequestPage(): JSX.Element {
                   id="beta-role"
                   value={effectiveRole}
                   onChange={(e) => setRole(e.target.value as BetaInviteRole)}
-                  className="rounded border border-input bg-background px-2 py-1 text-[13px] capitalize text-foreground"
+                  className="capitalize"
                 >
                   {roles.map((r) => (
                     <option key={r} value={r}>

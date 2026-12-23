@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from 'canopy-ui/ui';
+import { PageHeader } from '@/components/PageHeader';
 import type { Schedule, ScheduleWeekItem } from "@/api/schedules";
 import { getScheduleWeek } from "@/api/schedules";
 import { getAgent } from "@/api/agents";
@@ -73,23 +75,19 @@ export function ScheduleCalendar({ showWorkspaceFilter }: { showWorkspaceFilter:
   }
 
   return (
-    <div className="p-6">
-      <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold text-foreground">Schedule</h1>
-          <p className="text-xs text-muted-foreground">
-            Week of {weekStart.toLocaleDateString(undefined, { month: "short", day: "numeric" })} · times in {tz}
-          </p>
-        </div>
-        <div className="flex items-center gap-1">
-          <button type="button" onClick={() => shiftWeek(-7)}
-            className="min-h-11 min-w-11 rounded border border-border px-2 py-1 text-sm text-foreground hover:bg-muted sm:min-h-0 sm:min-w-0">←</button>
-          <button type="button" onClick={() => setWeekStart(mondayOf(new Date()))}
-            className="min-h-11 min-w-11 rounded border border-border px-2 py-1 text-sm text-foreground hover:bg-muted sm:min-h-0 sm:min-w-0">This week</button>
-          <button type="button" onClick={() => shiftWeek(7)}
-            className="min-h-11 min-w-11 rounded border border-border px-2 py-1 text-sm text-foreground hover:bg-muted sm:min-h-0 sm:min-w-0">→</button>
-        </div>
-      </header>
+    <div>
+      <PageHeader
+        title="Schedule"
+        subtitle={<>Week of {weekStart.toLocaleDateString(undefined, { month: "short", day: "numeric" })} · times in {tz}</>}
+        actions={<div className="flex items-center gap-1">
+          <Button onClick={() => shiftWeek(-7)}
+            variant="outline">←</Button>
+          <Button onClick={() => setWeekStart(mondayOf(new Date()))}
+            variant="outline">This week</Button>
+          <Button onClick={() => shiftWeek(7)}
+            variant="outline">→</Button>
+        </div>}
+      />
 
       <div className="mb-3 flex flex-wrap gap-2 text-xs">
         <FilterRow label="Agent" value={filters.agent} options={agents}
@@ -147,18 +145,12 @@ function FilterRow({ label, value, options, onChange }: {
 }) {
   if (options.length === 0) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      <span className="text-muted-foreground">{label}:</span>
-      <button type="button" onClick={() => onChange(null)}
-        className={`min-h-11 rounded border px-2 py-0.5 sm:min-h-0 ${value === null ? "border-primary text-primary" : "border-border text-foreground-secondary hover:bg-muted"}`}>
-        All
-      </button>
-      {options.map((o) => (
-        <button key={o} type="button" onClick={() => onChange(o)}
-          className={`min-h-11 rounded border px-2 py-0.5 sm:min-h-0 ${value === o ? "border-primary text-primary" : "border-border text-foreground-secondary hover:bg-muted"}`}>
-          {o}
-        </button>
-      ))}
-    </div>
+    <label className="flex items-center gap-1">
+      <span className="text-muted-foreground">{label}</span>
+      <select value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+        <option value="">All</option>
+        {options.map((o) => <option key={o} value={o}>{o}</option>)}
+      </select>
+    </label>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { PageHeader } from '@/components/PageHeader'
 import {
   type Shareout,
   type ShareoutPeriod,
@@ -369,12 +370,10 @@ export function ShareoutsPage() {
 
   return (
     <div>
-      <div className="mb-6">
-        <h1 className="text-xl font-semibold text-foreground">Shareouts</h1>
-        <p className="text-[13px] text-muted-foreground mt-1">
-          What shipped, why it matters, and how to leverage it. Pick a date on the left; tap a project to read the briefing.
-        </p>
-      </div>
+      <PageHeader
+        title="Shareouts"
+        subtitle="What shipped, why it matters, and how to leverage it. Pick a date on the left; tap a project to read the briefing."
+      />
 
       {error && (
         <div className="flex items-center justify-center h-48 text-destructive text-sm">{error}</div>

@@ -150,7 +150,7 @@ export function ConfirmVaultKeyPage(): JSX.Element {
                   aria-label="Their new fingerprint, as they read it to you"
                   data-testid="confirm-key-typed"
                   placeholder="XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX"
-                  className="w-full rounded-md border border-input bg-card px-2 py-1 font-mono text-foreground"
+                  className="w-full font-mono"
                 />
                 {typed && !verified && (
                   <p className="m-0 text-destructive" data-testid="confirm-key-mismatch">

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { clsx } from 'clsx'
+import { Button } from 'canopy-ui/ui'
 import { relativeAge } from '@/lib/relativeAge'
 import {
   WorkbenchShell,
@@ -231,17 +231,12 @@ export function TimelinePage() {
               ))}
               <div className="flex flex-col items-center gap-2 p-4">
                 {nextBefore ? (
-                  <button
-                    type="button"
+                  <Button variant="outline"
                     onClick={() => void loadMore()}
                     disabled={loadingMore}
-                    className={clsx(
-                      'rounded-md border border-border px-3 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
-                      loadingMore && 'opacity-60',
-                    )}
                   >
                     {loadingMore ? 'Loading…' : moreError ? 'Retry' : 'Show more'}
-                  </button>
+                  </Button>
                 ) : (
                   <span className="text-[11px] text-muted-foreground">End of recent activity</span>
                 )}

@@ -127,8 +127,8 @@ describe('AgentAccessList', () => {
   it('lets an agent admin accept members from across its workspace tree, off by default', async () => {
     setAcceptTreeMembers.mockResolvedValue(LIST({ accept_tree_members: true }))
     show()
-    const box = (await screen.findByRole('checkbox', { name: /Accept members from across the dimagi tree/ })) as HTMLInputElement
-    expect(box.checked).toBe(false)
+    const box = (await screen.findByRole('switch', { name: /Accept members from across the dimagi tree/ })) as HTMLInputElement
+    expect(box.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(box)
     await waitFor(() => expect(setAcceptTreeMembers).toHaveBeenCalledWith('ace', true))
   })
@@ -263,7 +263,7 @@ describe('AgentAccessList', () => {
     setInheritWorkspaceDefaults.mockResolvedValue(LIST({ inherit_workspace_defaults: false }))
     show()
     const box = (await screen.findByLabelText(/Also take Connect.s default access/)) as HTMLInputElement
-    expect(box.checked).toBe(true)
+    expect(box.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(box)
     await waitFor(() => expect(setInheritWorkspaceDefaults).toHaveBeenCalledWith('ace', false))
   })

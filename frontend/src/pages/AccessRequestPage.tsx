@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
+import { BackLink } from '@/components/BackLink'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import {
   approveAccessRequest,
@@ -67,9 +68,7 @@ export function AccessRequestPage(): JSX.Element | null {
 
   if (!slug) return null
   const back = (
-    <Link to=".." relative="path" className="text-[13px] text-primary hover:underline">
-      ← All access requests
-    </Link>
+    <BackLink to=".." relative="path">All access requests</BackLink>
   )
   if (!canManage) {
     return (
@@ -169,7 +168,7 @@ export function AccessRequestPage(): JSX.Element | null {
               id="approve-role"
               value={role}
               onChange={(e) => setRole(e.target.value as ApprovableRole)}
-              className="rounded border border-input bg-background px-2 py-1 text-[13px] capitalize text-foreground"
+              className="capitalize"
             >
               {roles.map((r) => (
                 <option key={r} value={r}>
@@ -193,7 +192,7 @@ export function AccessRequestPage(): JSX.Element | null {
             maxLength={1000}
             rows={2}
             placeholder="Reason (optional) — they are emailed it"
-            className="mt-2 w-full rounded border border-input bg-background px-2 py-1.5 text-[13px] text-foreground"
+            className="mt-2 w-full"
           />
           <Button
             type="button"
@@ -241,7 +240,7 @@ export function AccessRequestPage(): JSX.Element | null {
                     value={current}
                     disabled={busy !== null}
                     onChange={(e) => void changeMember(e.target.value as MemberRole)}
-                    className="rounded border border-input bg-background px-2 py-1 text-[13px] capitalize text-foreground"
+                    className="capitalize"
                   >
                     {grantableRoles(myRole).map((r) => (
                       <option key={r} value={r}>

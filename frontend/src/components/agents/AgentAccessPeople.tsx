@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import type { AccessRoleOut, AgentAccessRowOut } from '@/api/agents'
 import { PeopleTable, type PersonRow } from '@/components/people/PeopleTable'
 import { roleWord, sourceWords } from './accessWords'
@@ -14,15 +15,14 @@ export function AgentAccessPeople({ members, roles }: { members: readonly AgentA
 
   return (
     <div>
-      <button
-        type="button"
+      <Button
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="text-[12px] text-muted-foreground hover:text-foreground"
+        variant="link-muted" size="inline" className="text-[12px]"
         data-testid="agent-access-show-all"
       >
         {open ? '▾ Hide' : '▸ Show'} what each person gets now ({people})
-      </button>
+      </Button>
       {open && (
         <PeopleTable
           roleHeader="Role here"

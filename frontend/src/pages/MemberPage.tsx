@@ -1,6 +1,8 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
+import { buttonVariants } from 'canopy-ui/ui'
+import { BackLink } from '@/components/BackLink'
 import { getMember, type MemberProfileOut } from '@/api/workspaces'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -56,9 +58,7 @@ export function MemberPage(): JSX.Element {
   }, [slug, id, wsName])
 
   const back = (
-    <Link to={scopedPath(slug, '/settings/members')} className="text-[12px] text-muted-foreground hover:text-foreground">
-      ← Members of {wsName}
-    </Link>
+    <BackLink to={scopedPath(slug, '/settings/members')}>Members of {wsName}</BackLink>
   )
 
   if (error) {
@@ -117,7 +117,7 @@ export function MemberPage(): JSX.Element {
           <ul className="flex flex-wrap gap-2">
             {(member.operates ?? []).map((a) => (
               <li key={a.slug}>
-                <Link to={scopedPath(slug, `/agents/${a.slug}`)} className="rounded border border-border px-2 py-1 text-[13px] text-foreground hover:border-primary/50">
+                <Link to={scopedPath(slug, `/agents/${a.slug}`)} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
                   {a.name}
                 </Link>
               </li>

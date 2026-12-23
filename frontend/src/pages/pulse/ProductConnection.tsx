@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type JSX } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, CopyButton, Input } from 'canopy-ui/ui'
+import { Button, confirmAction, CopyButton, Input } from 'canopy-ui/ui'
 
 import {
   createProduct, getProductConnection, linkProductSite, listProductKeys, mintProductKey, revokeProductKey,
@@ -111,8 +111,8 @@ function Connection({ product, workspace, mayMake, onMade }: {
 function LiveKeys({ keys, busy, onRevoke }: {
   keys: readonly ProductKeyOut[]; busy: boolean; onRevoke: (k: ProductKeyOut) => void
 }): JSX.Element {
-  const revoke = (k: ProductKeyOut, name: string) => {
-    if (window.confirm(`Revoke ${name}? Reports sent with it are refused immediately.`)) onRevoke(k)
+  const revoke = async (k: ProductKeyOut, name: string) => {
+    if (await confirmAction({ title: `Revoke ${name}?`, body: 'Reports sent with it are refused immediately.', action: 'Revoke', destructive: true })) onRevoke(k)
   }
   return (
     <ul className="space-y-1">

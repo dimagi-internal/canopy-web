@@ -2,6 +2,7 @@ import { useLayoutEffect, useState, type JSX, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { toneText } from 'canopy-ui/lib'
 
+import { Button } from 'canopy-ui/ui'
 import type { PulseLensOut, PulseMeasureOut, PulseTrendOut, PulseWeekOut, WorkspacePulseOut } from '@/api/pulse'
 import { MeasureName } from './PulseLens'
 import { NEXT, Opportunities } from './Opportunities'
@@ -57,10 +58,10 @@ function Summary({ lenses, next }: { lenses: readonly PulseLensOut[]; next: bool
           </div>
         ))}
       </dl>
-      {next && <button type="button" className="underline lg:hidden"
+      {next && <Button variant="link" size="inline" className="lg:hidden"
               onClick={() => document.getElementById(NEXT)?.scrollIntoView({ behavior: 'smooth' })}>
         What to do next
-      </button>}
+      </Button>}
     </div>
   )
 }

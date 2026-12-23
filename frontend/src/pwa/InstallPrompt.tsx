@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 
 // Chrome fires this when the app is installable; the event is not in lib.dom.
 interface BeforeInstallPromptEvent extends Event {
@@ -32,17 +33,14 @@ export function InstallPrompt(): JSX.Element | null {
   if (!deferred) return null
 
   return (
-    <button
-      type="button"
-      data-testid="install-prompt"
+    <Button variant="outline" className="w-full" data-testid="install-prompt"
       onClick={async () => {
         await deferred.prompt()
         await deferred.userChoice
         setDeferred(null) // single-use: the event can't be prompted twice
       }}
-      className="w-full rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-[13px] font-medium text-primary transition-colors hover:bg-primary/20"
     >
       Install Canopy on this device
-    </button>
+    </Button>
   )
 }

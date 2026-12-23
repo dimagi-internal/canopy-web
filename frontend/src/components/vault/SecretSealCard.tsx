@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { KeyRound, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { Button } from 'canopy-ui/ui'
 import {
   getKeyset,
   getSecretRequest,
@@ -254,7 +255,7 @@ export function SecretSealCard({ slug, name, requestId, onStored }: {
             }}
             disabled={phase !== 'idle'}
             placeholder={`Paste ${name}, or Upload file`}
-            className="min-h-11 w-full flex-1 resize-y rounded-md border border-input bg-background px-2 py-1 font-mono text-[12px] text-foreground placeholder:text-muted-foreground sm:min-h-0 sm:w-64"
+            className="w-full flex-1 resize-y font-mono sm:w-64"
           />
           <label
             title="Load the contents of a file from your computer (e.g. a PEM), then Seal and store"
@@ -274,17 +275,16 @@ export function SecretSealCard({ slug, name, requestId, onStored }: {
               }}
             />
           </label>
-          <button
-            type="button"
+          <Button
             onClick={() => void start()}
             data-testid="secret-seal-submit"
             disabled={!value || phase !== 'idle'}
-            className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0"
+            size="sm"
           >
             {phase === 'checking' || phase === 'sealing'
               ? <Loader2 className="inline h-3 w-3 animate-spin" />
               : 'Seal and store'}
-          </button>
+          </Button>
         </div>
       )}
 
@@ -301,19 +301,19 @@ export function SecretSealCard({ slug, name, requestId, onStored }: {
             ))}
           </ul>
           <div className="flex flex-wrap gap-2">
-            <button type="button" data-testid="secret-seal-trust-ok"
+            <Button data-testid="secret-seal-trust-ok"
                     onClick={() => void trust(newEndorsers(verdict))}
-                    className="rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground">
+                    size="sm">
               I trust these keys — seal
-            </button>
+            </Button>
             {!me && (
-              <button type="button" onClick={() => void unlockOwn()}
-                      className="rounded-md border border-input px-3 py-1 text-[12px]">
+              <Button onClick={() => void unlockOwn()}
+                      variant="outline" size="sm">
                 Check against my own vault key instead
-              </button>
+              </Button>
             )}
-            <button type="button" onClick={() => { setPhase('idle') }}
-                    className="rounded-md border border-input px-3 py-1 text-[12px]">Cancel</button>
+            <Button onClick={() => { setPhase('idle') }}
+                    variant="outline" size="sm">Cancel</Button>
           </div>
         </div>
       )}
@@ -330,22 +330,22 @@ export function SecretSealCard({ slug, name, requestId, onStored }: {
                   <li key={r.target}>{r.label} · <span className="font-mono">{fingerprint(r.key_jkt)}</span></li>
                 ))}
               </ul>
-              <button type="button" data-testid="secret-seal-confirm-ok" onClick={() => void confirmMachines()}
-                      className="rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground">
+              <Button data-testid="secret-seal-confirm-ok" onClick={() => void confirmMachines()}
+                      size="sm">
                 These are {slug}&apos;s — confirm and seal
-              </button>
+              </Button>
             </>
           ) : (
             <div className="text-muted-foreground">Ask {slug}&apos;s owner to open its Security tab once to confirm them.</div>
           )}
           {verdict.sealTo.length > 0 && (
-            <button type="button" onClick={() => void seal(verdict)}
-                    className="ml-2 rounded-md border border-input px-3 py-1 text-[12px]">
+            <Button onClick={() => void seal(verdict)}
+                    variant="outline" size="sm" className="ml-2">
               Seal for its admins only (a machine gets it when one opens the vault)
-            </button>
+            </Button>
           )}
-          <button type="button" onClick={() => setPhase('idle')}
-                  className="ml-2 rounded-md border border-input px-3 py-1 text-[12px]">Cancel</button>
+          <Button onClick={() => setPhase('idle')}
+                  variant="outline" size="sm" className="ml-2">Cancel</Button>
         </div>
       )}
 

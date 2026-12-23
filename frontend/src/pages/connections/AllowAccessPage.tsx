@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 import { getCsrfToken } from '@/api/base'
 import { connectionStartAction, listMyConnections, type OwnAgentOut } from '@/api/connections'
 import { getInstalledApp } from '@/api/workspaceApps'
@@ -171,10 +172,10 @@ export function AllowAccessPage(): JSX.Element {
           </p>
         </fieldset>
         <div className="space-y-3">
-          <button type="submit"
-            className="w-full rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+          <Button type="submit"
+            className="w-full">
             Continue to {title}
-          </button>
+          </Button>
           <Link to={returnTo} className="block text-center text-sm text-muted-foreground hover:text-foreground">Not now</Link>
         </div>
       </form>

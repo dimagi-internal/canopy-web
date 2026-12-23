@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 import { grantAgentAdmin, revokeAgentAdmin } from '@/api/agents'
 import { listRunners, type RunnerOut } from '@/api/harness'
 import { getAgentTopology, getRunnerTopology } from '@/api/workspaces'
@@ -160,16 +161,15 @@ function FleetMapView({ slug }: { slug: string }): JSX.Element {
         </p>
         <div className="flex flex-wrap items-center gap-3 text-[12px] text-muted-foreground">
           <Legend />
-          <button type="button" onClick={() => setCollapsed(new Set())} className="min-h-9 rounded-md border border-border px-2 hover:bg-muted">
+          <Button onClick={() => setCollapsed(new Set())} variant="outline" size="sm">
             Expand all
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             onClick={() => setCollapsed(new Set(allSlugs.filter((s) => s !== map.root!.slug)))}
-            className="min-h-9 rounded-md border border-border px-2 hover:bg-muted"
+            variant="outline" size="sm"
           >
             Collapse all
-          </button>
+          </Button>
         </div>
       </div>
 

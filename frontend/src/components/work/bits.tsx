@@ -114,6 +114,7 @@ export function Picker({
   disabled,
   open,
   onOpenChange,
+  className,
 }: {
   trigger: ReactNode
   label: string
@@ -122,13 +123,16 @@ export function Picker({
   /** Controlled, for a menu something else opens too (a long-press on the row's status). */
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  /** Extra classes for the trigger. */
+  className?: string
 }): JSX.Element {
   if (disabled) return <span className="inline-flex items-center">{trigger}</span>
   return (
     <DropdownMenu {...(open === undefined ? {} : { open, onOpenChange: (next: boolean) => onOpenChange?.(next) })}>
       <DropdownMenuTrigger
         aria-label={label}
-        className="inline-flex items-center rounded px-0.5 hover:bg-muted"
+        // At least 24px each way, so a picker that is one small icon can still be hit.
+        className={cn('inline-flex min-h-6 min-w-6 items-center rounded px-0.5 hover:bg-muted', className)}
         onClick={(e: React.MouseEvent) => e.stopPropagation()}
       >
         {trigger}
@@ -152,6 +156,7 @@ export function StatusPicker({
   children,
   open,
   onOpenChange,
+  className,
 }: {
   status: TaskStatus
   onChange: (s: TaskStatus) => void
@@ -160,9 +165,11 @@ export function StatusPicker({
   children?: ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  className?: string
 }): JSX.Element {
   return (
     <Picker
+      className={className}
       label={`Status: ${statusName(status, names)}`}
       disabled={disabled}
       trigger={children ?? <StatusIcon status={status} />}
@@ -303,7 +310,7 @@ export function LabelPicker({
             }}
             placeholder="New label…"
             aria-label="New label"
-            className="w-full rounded border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground placeholder:text-placeholder"
+            className="w-full"
           />
         </div>
       )}
@@ -400,7 +407,7 @@ export function DueInput({
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => onChange(e.target.value || null)}
       className={cn(
-        'w-[7.5rem] rounded border border-transparent bg-transparent px-1 text-[12px] text-foreground-secondary hover:border-input focus:border-input disabled:opacity-60',
+        'min-h-0 w-[7.5rem] border-transparent bg-transparent px-1 py-0 text-[12px] text-foreground-secondary hover:border-input',
         // An empty date reads as nothing until you reach for it, not as "mm/dd/yyyy" on every row.
         !value && 'text-transparent hover:text-muted-foreground focus:text-foreground-secondary',
       )}

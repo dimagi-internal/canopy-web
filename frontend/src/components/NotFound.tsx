@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { Button, buttonVariants } from 'canopy-ui/ui';
 import { reloadOnceForStaleBundle } from "./staleBundle";
 
 /**
@@ -38,16 +39,15 @@ export function NotFound() {
           <span className="font-mono break-all">{window.location.pathname}</span>
         </p>
         <div className="mt-4 flex gap-2">
-          <button
-            type="button"
+          <Button
             onClick={() => window.location.reload()}
-            className="rounded bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+            size="xs"
           >
             Reload
-          </button>
+          </Button>
           <Link
             to="/"
-            className="rounded border border-input px-3 py-1 text-[11px] text-foreground-secondary hover:bg-muted"
+            className={buttonVariants({ variant: 'outline', size: 'xs' })}
           >
             Back to Canopy
           </Link>

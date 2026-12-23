@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import { useAnchoredPopover } from '@/components/chat/anchoredPopover'
 import { SessionMemoryToggles } from '@/components/chat/SessionMemoryToggles'
 
@@ -24,8 +25,6 @@ const pretty = (c: string) => c.replace(/_/g, ' ')
 const PANEL =
   'z-30 whitespace-normal break-words rounded-md border border-border bg-background p-2 text-left text-[12px] shadow-md'
 const UNPLACED = { position: 'fixed', visibility: 'hidden' } as const
-const PRIMARY = 'rounded-md border border-border px-2 py-0.5 hover:bg-muted disabled:opacity-50'
-const QUIET = 'rounded-md px-2 py-0.5 text-muted-foreground hover:text-foreground disabled:opacity-50'
 
 export function ContactMemory({
   hcp,
@@ -96,10 +95,10 @@ export function ContactMemory({
   if (enabled && !state.opted_in) {
     if (view !== 'optin') {
       return (
-        <button type="button" onClick={() => setView('optin')} className={QUIET}
+        <Button onClick={() => setView('optin')} variant="link-muted" size="inline" className="px-2"
                 title="Agents add what they learn to your memory, which you can see, remove or download">
           Let canopy learn from you?
-        </button>
+        </Button>
       )
     }
     return (
@@ -122,13 +121,13 @@ export function ContactMemory({
           Also let agents use my memory when I talk to them
         </label>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
-          <button type="button" disabled={busy} className={PRIMARY}
+          <Button disabled={busy} variant="outline" size="xs"
                   onClick={() => void act(() => hcp.optIn(sessionId, use))}>
             Allow for this conversation
-          </button>
-          <button type="button" disabled={busy} className={QUIET} onClick={() => setView('none')}>
+          </Button>
+          <Button disabled={busy} variant="link-muted" size="inline" className="px-2" onClick={() => setView('none')}>
             Not now
-          </button>
+          </Button>
         </div>
         {failed && <p className="mt-1 text-destructive">Not saved — try again.</p>}
       </div>
@@ -140,10 +139,10 @@ export function ContactMemory({
     <div className="relative flex flex-col items-start" ref={anchor}>
       <span className="flex items-center gap-1">
         {enabled && <SessionMemoryToggles key={epoch} sessionId={sessionId} source={source} />}
-        <button type="button" className={QUIET}
+        <Button variant="link-muted" size="inline" className="px-2"
                 onClick={() => setView(view === 'knows' ? 'none' : 'knows')}>
           Your memory
-        </button>
+        </Button>
       </span>
       {view === 'knows' && (
         <div role="dialog" aria-label="Your memory" className={PANEL} style={place ?? UNPLACED}>
@@ -165,10 +164,10 @@ export function ContactMemory({
                     {g.agent}: {g.features.map((f) => (f === 'record' ? 'learn from me' : 'use my memory')).join(' + ')}
                     {g.type === 'temporary' ? ' · this conversation' : ' · always'}
                   </span>
-                  <button type="button" disabled={busy} className={QUIET}
+                  <Button disabled={busy} variant="link-muted" size="inline" className="px-2"
                           onClick={() => void act(() => hcp.revoke(g.grant_id), 'knows')}>
                     Take back
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -178,25 +177,25 @@ export function ContactMemory({
               {(state.entries ?? []).map((e) => (
                 <li key={e.entry_id} className="flex items-start justify-between gap-2">
                   <span className="text-foreground">{e.statement}</span>
-                  <button type="button" disabled={busy} className={QUIET}
+                  <Button disabled={busy} variant="link-muted" size="inline" className="px-2"
                           onClick={() => void act(() => hcp.removeEntry(e.entry_id), 'knows')}>
                     Remove
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
           )}
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            <button type="button" disabled={busy} className={PRIMARY} onClick={() => void download()}>
+            <Button disabled={busy} variant="outline" size="xs" onClick={() => void download()}>
               Download everything
-            </button>
-            {enabled && <button type="button" disabled={busy} className={QUIET}
+            </Button>
+            {enabled && <Button disabled={busy} variant="link-muted" size="inline" className="px-2"
                     onClick={() => void act(() => hcp.policy({
                       record: { available: false, default: false },
                       use: { available: false, default: false },
                     }))}>
               Stop my memory
-            </button>}
+            </Button>}
           </div>
           {enabled && (
             <p className="mt-1 text-muted-foreground">

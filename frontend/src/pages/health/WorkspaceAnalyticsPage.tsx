@@ -1,6 +1,7 @@
 import { useState, type JSX, type ReactNode } from 'react'
 import { useParams } from 'react-router-dom'
 
+import { Segmented } from 'canopy-ui/ui'
 import { getWorkspaceAnalytics, type WorkspaceAnalyticsOut } from '@/api/workspaces'
 import { relativeAge } from '@/lib/relativeAge'
 import { DailyBars } from './DailyBars'
@@ -31,14 +32,8 @@ export function WorkspaceAnalyticsPage(): JSX.Element {
     <div>
       <HealthViews title="Analytics" />
       {!forbidden && <div className="mb-4 flex flex-wrap items-center gap-2 text-[12px]">
-        <div className="inline-flex gap-0.5 rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Range">
-          {RANGES.map((n) => (
-            <button key={n} type="button" onClick={() => setDays(n)} aria-pressed={days === n}
-                    className={`min-h-8 rounded-md px-2.5 ${days === n ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'}`}>
-              {n} days
-            </button>
-          ))}
-        </div>
+        <Segmented label="Range" value={String(days)} onChange={(n) => setDays(Number(n))}
+          options={RANGES.map((n) => ({ value: String(n), label: `${n} days` }))} />
         <label className="inline-flex min-h-8 items-center gap-1.5 text-foreground-secondary">
           <input type="checkbox" checked={tree} onChange={(e) => setTree(e.target.checked)} />
           Include workspaces below

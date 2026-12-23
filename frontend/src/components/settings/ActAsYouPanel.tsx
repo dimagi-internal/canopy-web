@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 import { listMyHostGrants, stopMyHostGrant, type HostGrant } from '@/api/hostGrants'
 import { listMyActAsRequests, stopActAsRequest, type ActAsRequest } from '@/api/actAs'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -98,9 +99,9 @@ export function ActAsYouPanel() {
                   </Td>
                   <Td density="cozy" tone="muted">{time(g.expires_at ?? '')}</Td>
                   <Td density="cozy" align="right">
-                    <button type="button" onClick={() => void onStopCanopy(g)} className="text-destructive hover:underline">
+                    <Button onClick={() => void onStopCanopy(g)} variant="link-danger" size="inline">
                       Stop
-                    </button>
+                    </Button>
                   </Td>
                 </Tr>
               ))}
@@ -132,9 +133,9 @@ export function ActAsYouPanel() {
                 <Td density="cozy" tone="muted" mono>{g.scope || '—'}</Td>
                 <Td density="cozy" tone="muted">{time(g.expires_at)}</Td>
                 <Td density="cozy" align="right">
-                  <button type="button" onClick={() => void onStop(g)} className="text-destructive hover:underline">
+                  <Button onClick={() => void onStop(g)} variant="link-danger" size="inline">
                     Stop
-                  </button>
+                  </Button>
                 </Td>
               </Tr>
             ))}

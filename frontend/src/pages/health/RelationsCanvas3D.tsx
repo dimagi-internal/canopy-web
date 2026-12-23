@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 import ForceGraph3D, { type ForceGraph3DInstance } from '3d-force-graph'
 import * as THREE from 'three'
 
+import { Button } from 'canopy-ui/ui'
 import type { GraphEdgeOut, GraphNodeOut } from '@/api/workspaces'
 import {
   edgeKey, edgeOpacity, edgeToken, edgeWidth, EDGE_STYLE, NODE_STYLE, nodeSize, type Shape, type Timeline, type View,
@@ -210,10 +211,10 @@ export default function RelationsCanvas3D({ view, selected, lit, onSelect, heigh
     <div className="relative overflow-hidden rounded-lg border border-border bg-card" style={{ height }}>
       <div ref={wrapRef} role="img" aria-label="3-D graph of people, agents, sessions, projects and tasks and how they relate" />
       <div className="absolute right-2 top-2 flex gap-1">
-        <button type="button" onClick={() => fgRef.current?.zoomToFit(600, 40)}
-                className="min-h-8 rounded-md border border-border bg-card px-2 text-[12px] text-foreground-secondary hover:text-foreground">
+        <Button onClick={() => fgRef.current?.zoomToFit(600, 40)}
+                variant="outline" size="sm">
           Fit
-        </button>
+        </Button>
       </div>
       <p className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-muted-foreground">
         Drag to turn · scroll or pinch to zoom · right-drag (two-finger click) to pan · click a shape to focus it

@@ -1,3 +1,4 @@
+import { ConfirmHost } from 'canopy-ui/ui'
 import { RouterProvider } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
 import { StepUpDialog } from './auth/StepUpDialog'
@@ -12,6 +13,8 @@ export default function App() {
         <RouterProvider router={router} />
         {/* The passkey prompt behind every `step_up_required`. */}
         <StepUpDialog />
+        {/* "Are you sure?", for every `confirmAction`. */}
+        <ConfirmHost />
         <UpdateBanner />
       </AuthProvider>
     </ThemeProvider>

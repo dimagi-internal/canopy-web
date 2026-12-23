@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { copyText as writeClipboard } from 'canopy-ui/lib'
+import { ContextMenu, ContextMenuItem } from 'canopy-ui/ui'
 import type { RunnerOut } from '@/api/harness'
 
 /**
@@ -48,87 +48,34 @@ export function MessageContextMenu({
   onFork: () => void
   onDismiss: () => void
 }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState({ left: x, top: y })
-
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const { width, height } = el.getBoundingClientRect()
-    setPos({
-      left: Math.max(4, Math.min(x, window.innerWidth - width - 4)),
-      top: Math.max(4, Math.min(y, window.innerHeight - height - 4)),
-    })
-  }, [x, y, error])
-
-  useEffect(() => {
-    const away = (e: Event) => {
-      if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return
-      onDismiss()
-    }
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onDismiss()
-    }
-    // Armed on the next tick, as in the /ide row menu: the opening contextmenu
-    // event is still bubbling and would otherwise close the menu it opened.
-    const arm = window.setTimeout(() => {
-      document.addEventListener('mousedown', away)
-      document.addEventListener('contextmenu', away)
-      document.addEventListener('keydown', key)
-      window.addEventListener('blur', onDismiss)
-      window.addEventListener('resize', onDismiss)
-    }, 0)
-    return () => {
-      window.clearTimeout(arm)
-      document.removeEventListener('mousedown', away)
-      document.removeEventListener('contextmenu', away)
-      document.removeEventListener('keydown', key)
-      window.removeEventListener('blur', onDismiss)
-      window.removeEventListener('resize', onDismiss)
-    }
-  }, [onDismiss])
-
   return (
-    <div
-      ref={ref}
-      role="menu"
-      data-testid="message-context-menu"
-      style={{ left: pos.left, top: pos.top }}
-      className="fixed z-50 w-64 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-      onContextMenu={(e) => e.preventDefault()}
-    >
+    <ContextMenu x={x} y={y} onDismiss={onDismiss} aria-label="Message" data-testid="message-context-menu" className="w-64">
       {copyText && (
-        <button
-          type="button"
-          role="menuitem"
+        <ContextMenuItem
           data-testid="message-menu-copy"
           onClick={() => {
             void writeClipboard(copyText)
             onDismiss()
           }}
-          className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[13px] text-foreground hover:bg-muted"
         >
           Copy
-        </button>
+        </ContextMenuItem>
       )}
       {forkable && (
-        <button
-          type="button"
-          role="menuitem"
+        <ContextMenuItem
           data-testid="message-menu-fork"
           disabled={busy}
           title="A new session with the conversation up to the end of this reply, listed under this one. It runs in the same worktree, so both sessions see and edit the same files."
           onClick={onFork}
-          className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[13px] text-foreground enabled:hover:bg-muted disabled:cursor-default disabled:opacity-40"
         >
           {busy ? 'Forking…' : 'Fork from here'}
-        </button>
+        </ContextMenuItem>
       )}
       {error && (
         <div role="alert" className="px-2 pb-1 text-[11px] text-destructive">
           {error}
         </div>
       )}
-    </div>
+    </ContextMenu>
   )
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { StatusBadge } from 'canopy-ui/ui'
+import { PageHeader } from '@/components/PageHeader'
 import { listRecipes, type Recipe } from '@/api/recipes'
 import { errorText } from '@/api/problem'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -33,14 +34,11 @@ export default function RecipesPage() {
   }, [workspace])
 
   return (
-    <div className="mx-auto max-w-5xl p-6">
-      <header className="mb-4">
-        <h1 className="text-2xl font-semibold">Recipes</h1>
-        <p className="text-sm text-muted-foreground">
-          One-off AI work captured so it can be run again: each run is scored, and each new version says what changed and
-          why.
-        </p>
-      </header>
+    <div className="max-w-5xl">
+      <PageHeader
+        title="Recipes"
+        subtitle="One-off AI work captured so it can be run again: each run is scored, and each new version says what changed and why."
+      />
 
       {error && <div className="text-sm text-destructive">Couldn’t load recipes: {error}</div>}
       {!error && rows === null && <div className="text-sm text-muted-foreground">Loading…</div>}

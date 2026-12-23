@@ -1,6 +1,7 @@
 import type { JSX } from 'react'
 import { NavLink, resolvePath, useLocation, useNavigate, useResolvedPath } from 'react-router-dom'
 import { clsx } from 'clsx'
+import { Tabs, TabsList, TabsTrigger, tabClass } from 'canopy-ui/ui'
 
 /** One tab: its own address (relative to the page), its label, and whether it
  *  needs attention (a setup step left, a failing credential) — a dot, so "what is
@@ -8,6 +9,8 @@ import { clsx } from 'clsx'
 export interface ObjectTab {
   to: string
   label: string
+  /** How many things the tab holds, beside its label. */
+  count?: number
   dot?: boolean
   /** A dot's meaning, read aloud. */
   dotLabel?: string
@@ -50,15 +53,11 @@ export function ObjectTabs({ label, tabs, className, relative = 'route' }: {
           end={t.end}
           relative={relative}
           className={({ isActive }) =>
-            clsx(
-              'shrink-0 border-b-2 px-3 py-2 text-[13px] transition-colors',
-              isActive
-                ? 'border-primary font-medium text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground-secondary',
-            )
+            tabClass(isActive)
           }
         >
           {t.label}
+          {t.count !== undefined && <span className="ml-1.5 text-[12px] font-normal text-muted-foreground">{t.count}</span>}
           {t.dot && (
             <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-warning align-middle"
               aria-label={t.dotLabel ?? 'needs attention'} />
@@ -67,6 +66,29 @@ export function ObjectTabs({ label, tabs, className, relative = 'route' }: {
       ))}
     </nav>
     </>
+  )
+}
+
+/** The same row for tabs that are one page's own views rather than places (the pick lives in
+ *  the address's query). Reach for `ObjectTabs` first: a route is a link someone can send. */
+export function ViewTabs<T extends string>({ label, tabs, value, onChange, className }: {
+  label: string
+  tabs: readonly { id: T; label: string; count?: number }[]
+  value: T
+  onChange: (id: T) => void
+  className?: string
+}): JSX.Element {
+  return (
+    <Tabs value={value} onValueChange={(next: T) => onChange(next)} className={className ?? 'mb-4'}>
+      <TabsList aria-label={label}>
+        {tabs.map((t) => (
+          <TabsTrigger key={t.id} value={t.id} data-testid={`tab-${t.id}`}>
+            {t.label}
+            {t.count !== undefined && <span className="ml-1.5 text-[12px] font-normal text-muted-foreground">{t.count}</span>}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
   )
 }
 
@@ -95,14 +117,14 @@ function TabSelect({ label, tabs, relative, className }: {
       value={open >= 0 ? paths[open] : ''}
       onChange={(e) => navigate(e.target.value)}
       className={clsx(
-        'h-9 w-full rounded-md border border-input bg-background px-2 text-[14px] text-foreground sm:hidden',
+        'w-full sm:hidden',
         className ?? 'mb-6',
       )}
     >
       {open < 0 && <option value="" disabled>Choose a section</option>}
       {tabs.map((t, i) => (
         <option key={t.to} value={paths[i]}>
-          {t.label}{t.dot ? ` · ${t.dotLabel ?? 'needs attention'}` : ''}
+          {t.label}{t.count !== undefined ? ` (${t.count})` : ''}{t.dot ? ` · ${t.dotLabel ?? 'needs attention'}` : ''}
         </option>
       ))}
     </select>

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Segmented, type SegmentedOption } from 'canopy-ui/ui'
+import { Button, Segmented, type SegmentedOption } from 'canopy-ui/ui'
 import type { Huddle, HuddleCell } from '@/api/huddles'
 import { AnswerPill } from './BlockView'
 import { HuddleSequence } from './HuddleSequence'
@@ -88,14 +88,13 @@ function Clamp({ children }: { children: ReactNode }) {
         )}
       </div>
       {mode === 'long' && (
-        <button
-          type="button"
+        <Button
           onClick={() => setOpen(!open)}
           aria-expanded={open}
-          className="mt-1 text-[12px] font-medium text-primary hover:underline"
+          variant="link" size="inline" className="mt-1 text-[12px]"
         >
           {open ? 'show less' : 'show more'}
-        </button>
+        </Button>
       )}
     </div>
   )

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { useUpdateReady } from './updateReady'
 
 /**
@@ -19,21 +20,19 @@ export function UpdateBanner() {
       className="fixed bottom-3 left-3 z-50 flex items-center gap-3 rounded-md border border-border bg-popover px-3 py-2 text-[13px] text-popover-foreground shadow-lg"
     >
       <span>A new version of Canopy is ready.</span>
-      <button
-        type="button"
+      <Button
         onClick={apply}
-        className="rounded bg-primary px-2 py-0.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
+        size="xs"
       >
         Reload
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
         onClick={() => setDismissed(() => apply)}
         aria-label="Dismiss"
-        className="text-muted-foreground hover:text-foreground"
+        variant="link-muted" size="inline"
       >
         ×
-      </button>
+      </Button>
     </div>
   )
 }

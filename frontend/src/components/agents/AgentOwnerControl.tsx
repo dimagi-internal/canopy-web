@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { transferAgentOwner, type AgentDetailOut } from '@/api/agents'
 import { listMembers, type MemberOut } from '@/api/workspaces'
 
@@ -57,13 +58,12 @@ export function AgentOwnerControl({
           {owner ? `${owner.name}${owner.name !== owner.email ? ` (${owner.email})` : ''}` : 'No owner'}
         </span>
         {canTransfer && members === null && (
-          <button
-            type="button"
+          <Button
             onClick={() => void open()}
-            className="rounded-md border border-input bg-background px-3 py-1 text-[12px] font-medium text-foreground hover:border-primary"
+            variant="outline" size="sm"
           >
             {owner ? 'Transfer' : 'Assign owner'}
-          </button>
+          </Button>
         )}
       </div>
       {members !== null && (
@@ -75,7 +75,6 @@ export function AgentOwnerControl({
             id={`owner-${agentSlug}`}
             value={choice}
             onChange={(e) => setChoice(e.target.value)}
-            className="rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground"
           >
             <option value="" disabled>
               Choose a member…
@@ -86,17 +85,16 @@ export function AgentOwnerControl({
               </option>
             ))}
           </select>
-          <button
-            type="button"
+          <Button
             disabled={!choice || busy || Number(choice) === owner?.user_id}
             onClick={() => void save()}
-            className="rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
+            size="sm"
           >
             {busy ? 'Saving…' : 'Save'}
-          </button>
-          <button type="button" onClick={() => setMembers(null)} className="text-[12px] text-muted-foreground underline">
+          </Button>
+          <Button onClick={() => setMembers(null)} variant="link-muted" size="inline" className="text-[12px]">
             Cancel
-          </button>
+          </Button>
         </div>
       )}
       {error && (

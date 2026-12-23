@@ -110,7 +110,7 @@ describe('AgentCanopyLogin', () => {
     expect((await screen.findByTestId('canopy-login-ok')).textContent).toContain('Stored ✓')
     expect(screen.queryByTestId('canopy-login-give')).toBeNull()
     const box = (await screen.findByTestId('pat-rotation-enabled')) as HTMLInputElement
-    expect(box.checked).toBe(true)
+    expect(box.getAttribute('aria-checked')).toBe('true')
     expect(screen.getByText(/every 30 days/)).toBeTruthy()
     fireEvent.click(box)
     await waitFor(() => expect(dk.setPatRotation).toHaveBeenCalledWith('scout', false, 30))

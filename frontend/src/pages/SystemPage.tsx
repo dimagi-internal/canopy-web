@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { Button, Segmented } from 'canopy-ui/ui'
+import { PageHeader } from '@/components/PageHeader'
 import {
   getCatalog,
   getCapability,
@@ -189,11 +191,11 @@ export function SystemPage() {
 
   return (
     <div>
-      <header className="mb-6">
-        <h1 className="text-2xl font-semibold text-foreground">Canopy System</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Everything the canopy plugin can do — read live from its skill, agent, and command definitions.
-        </p>
+      <div className="mb-6">
+        <PageHeader
+          title="Canopy System"
+          subtitle="Everything the canopy plugin can do — read live from its skill, agent, and command definitions."
+        />
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <span><span className="text-foreground-secondary">{counts.skill ?? 0}</span> skills</span>
           <span>·</span>
@@ -210,28 +212,12 @@ export function SystemPage() {
         {catalog.warning && (
           <div className="mt-3 rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">{catalog.warning}</div>
         )}
-      </header>
+      </div>
 
       {/* View toggle: Catalog vs Workflows */}
-      <div className="mb-4 flex gap-1">
-        {(['catalog', 'workflows'] as ViewMode[]).map((m) => (
-          <button
-            key={m}
-            type="button"
-            onClick={() => {
-              setMode(m)
-              setSelected(null)
-            }}
-            className={`rounded-md border px-3 py-1.5 text-sm capitalize transition-colors ${
-              mode === m
-                ? 'border-primary/30 bg-primary/10 text-primary font-medium'
-                : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground-secondary'
-            }`}
-          >
-            {m}
-          </button>
-        ))}
-      </div>
+      <Segmented size="md" className="mb-4" label="View" value={mode}
+        onChange={(m) => { setMode(m); setSelected(null) }}
+        options={[{ value: 'catalog', label: 'Catalog' }, { value: 'workflows', label: 'Workflows' }]} />
 
       {/* Catalog controls (search + kind) — only in catalog mode */}
       {mode === 'catalog' && (
@@ -241,24 +227,10 @@ export function SystemPage() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search the catalog…"
-          className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none sm:max-w-xs"
+          className="w-full sm:max-w-xs"
         />
-        <div className="flex gap-1 overflow-x-auto">
-          {(['all', 'skill', 'agent', 'command'] as KindFilter[]).map((k) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setKind(k)}
-              className={`shrink-0 whitespace-nowrap rounded-md border px-3 py-1.5 text-sm transition-colors ${
-                kind === k
-                  ? 'border-primary/30 bg-primary/10 text-primary font-medium'
-                  : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground-secondary'
-              }`}
-            >
-              {k === 'all' ? 'All' : `${KIND_LABEL[k]}s`}
-            </button>
-          ))}
-        </div>
+        <Segmented size="md" label="Kind" value={kind} onChange={setKind}
+          options={(['all', 'skill', 'agent', 'command'] as KindFilter[]).map((k) => ({ value: k, label: k === 'all' ? 'All' : `${KIND_LABEL[k]}s` }))} />
       </div>
       )}
 
@@ -319,13 +291,12 @@ export function SystemPage() {
                   </div>
                   <h2 className="mt-1 text-lg font-semibold text-foreground">{selected.display_name}</h2>
                 </div>
-                <button
-                  type="button"
+                <Button
                   onClick={() => setSelected(null)}
-                  className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden"
+                  variant="ghost" size="sm" className="shrink-0 text-muted-foreground"
                 >
                   ← Back
-                </button>
+                </Button>
               </div>
               <div className="p-4">
                 <p className="text-sm leading-relaxed text-foreground-secondary">{selected.description}</p>

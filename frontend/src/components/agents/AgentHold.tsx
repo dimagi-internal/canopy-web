@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { holdAgent, releaseAgentHold, type AgentHold } from '@/api/agents'
 
 // The agent hold (apps/agents Agent.held): while on, no runner starts the agent's
@@ -65,15 +66,14 @@ export function AgentHoldBanner({
           </p>
         </div>
         {canEdit && (
-          <button
-            type="button"
+          <Button
             disabled={busy}
             onClick={() => void release()}
             data-testid="agent-hold-release"
-            className="shrink-0 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-60"
+            size="sm" className="shrink-0"
           >
             Release
-          </button>
+          </Button>
         )}
       </div>
       {error && <p className="mt-1 text-[11px] text-destructive">{error}</p>}
@@ -101,15 +101,14 @@ export function AgentHoldControl({
           On hold{hold.note && <> — “{hold.note}”</>}. {hold.queued} queued.
         </p>
         {canEdit && (
-          <button
-            type="button"
+          <Button
             disabled={actions.busy}
             onClick={() => void actions.release()}
             data-testid="agent-hold-control-release"
-            className="mt-2 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-60"
+            size="sm" className="mt-2"
           >
             Release
-          </button>
+          </Button>
         )}
         {actions.error && <p className="mt-1 text-[11px] text-destructive">{actions.error}</p>}
       </div>
@@ -125,17 +124,16 @@ export function AgentHoldControl({
           maxLength={500}
           placeholder="Why (shown to whoever finds it silent)"
           aria-label="Hold note"
-          className="w-72 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
+          className="w-72"
         />
-        <button
-          type="button"
+        <Button
           disabled={actions.busy}
           onClick={() => void actions.hold(note.trim())}
           data-testid="agent-hold-control-hold"
-          className="rounded-md border border-border px-3 py-1 text-[12px] font-medium text-foreground hover:bg-muted disabled:opacity-60"
+          variant="outline" size="sm"
         >
           Put on hold
-        </button>
+        </Button>
       </div>
       {actions.error && <p className="mt-1 text-[11px] text-destructive">{actions.error}</p>}
     </div>

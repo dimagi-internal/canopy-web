@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import { Segmented } from 'canopy-ui/ui'
+import { Button, Segmented } from 'canopy-ui/ui'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation,
@@ -97,14 +97,11 @@ function Network({ data }: { data: WorkspaceNetworkOut }): JSX.Element {
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3 text-[12px]">
-        <div className="inline-flex gap-0.5 rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Colour by">
-          {(['kind', 'channel', 'workspace'] as const).map((c) => (
-            <button key={c} type="button" onClick={() => setColorBy(c)} aria-pressed={colorBy === c}
-                    className={`min-h-8 rounded-md px-2.5 ${colorBy === c ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'}`}>
-              {c === 'kind' ? 'Colour: who' : c === 'channel' ? 'Colour: channel' : 'Colour: workspace'}
-            </button>
-          ))}
-        </div>
+        <Segmented label="Colour by" value={colorBy} onChange={setColorBy} options={[
+          { value: 'kind', label: 'Colour: who' },
+          { value: 'channel', label: 'Colour: channel' },
+          { value: 'workspace', label: 'Colour: workspace' },
+        ]} />
         <label className="inline-flex min-h-8 items-center gap-1.5 text-foreground-secondary">
           <input type="checkbox" checked={group} onChange={(e) => setGroup(e.target.checked)} />
           Group by workspace
@@ -404,7 +401,7 @@ function Detail({ node, graph, onSelect }: {
     <aside className="min-w-0 overflow-y-auto rounded-lg border border-border bg-card p-3 text-[13px]" style={{ maxHeight: HEIGHT }} aria-label="Selected">
       <div className="mb-1 flex items-start justify-between gap-2">
         <h2 className="line-clamp-3 font-semibold text-foreground" title={node.label}>{node.label}</h2>
-        <button type="button" onClick={() => onSelect(null)} className="text-[12px] text-muted-foreground hover:text-foreground">Clear</button>
+        <Button onClick={() => onSelect(null)} variant="link-muted" size="inline" className="text-[12px]">Clear</Button>
       </div>
       <p className="mb-2 text-[12px] text-muted-foreground">{describe(node)}</p>
       {href ? (
@@ -484,9 +481,9 @@ function Section({ title, unit, rows, onSelect, empty, hideEmpty }: {
         </div>
       ))}
       {rows.length > SHOWN && (
-        <button type="button" onClick={() => setAll(!all)} className="text-[11px] text-muted-foreground hover:text-foreground">
+        <Button onClick={() => setAll(!all)} variant="link-muted" size="inline" className="text-[12px]">
           {all ? 'Show fewer' : `Show all ${rows.length}`}
-        </button>
+        </Button>
       )}
     </section>
   )
@@ -524,9 +521,9 @@ function Threads({ rows, self, onSelect }: { rows: ThreadRow[]; self: GraphNode;
         )
       })}
       {rows.length > SHOWN && (
-        <button type="button" onClick={() => setAll(!all)} className="mt-1 text-[11px] text-muted-foreground hover:text-foreground">
+        <Button onClick={() => setAll(!all)} variant="link-muted" size="inline" className="mt-1 text-[12px]">
           {all ? 'Show fewer' : `Show all ${rows.length}`}
-        </button>
+        </Button>
       )}
     </section>
   )

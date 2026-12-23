@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { Switch } from 'canopy-ui/ui'
 import { addMySessionReviewer, listMySessionReviewers, removeMySessionReviewer } from '@/api/people'
 import type { SessionReviewers as SessionReviewersData } from '@/api/people'
 
@@ -152,12 +153,11 @@ export function SessionReviewersPanel() {
       </p>
       <div className="space-y-2">
         <label className="flex items-start gap-2 text-sm text-foreground">
-          <input
-            type="checkbox"
-            className="mt-0.5"
+          <Switch
+            label={coachLabel(data.coaches.map((c) => c.name), checked)}
             checked={data.on}
             disabled={busy}
-            onChange={() => void act(() => (data.on ? removeMySessionReviewer() : addMySessionReviewer()))}
+            onCheckedChange={() => void act(() => (data.on ? removeMySessionReviewer() : addMySessionReviewer()))}
           />
           <span>{coachLabel(data.coaches.map((c) => c.name), checked)}</span>
         </label>

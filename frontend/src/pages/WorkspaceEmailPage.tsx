@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { CopyButton } from 'canopy-ui/ui'
+import { Button, confirmAction, CopyButton, Switch } from 'canopy-ui/ui'
 
 import { listAgents, type AgentOut } from '@/api/agents'
 import {
@@ -34,12 +34,6 @@ import { AgentPicker } from '@/components/agents/AgentPicker'
 // workspace only adds its own addresses, under its own send cap. A superuser sees
 // `can_share` on an owned domain and picks which workspaces (and their children) share it.
 
-const field =
-  'min-h-11 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0'
-const primary =
-  'min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40 sm:min-h-0'
-const secondary =
-  'rounded-md border border-border px-2 py-0.5 text-[12px] text-foreground hover:bg-muted disabled:opacity-40'
 
 const heading = 'text-[11px] font-medium uppercase tracking-wide text-muted-foreground'
 
@@ -145,20 +139,20 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
             <span className="text-[12px] text-success" data-testid="mail-records-summary">
               {`All ${domain.records.length} in place`}
             </span>
-            <button type="button" className="text-[12px] text-primary hover:underline" aria-expanded={showDns}
+            <Button variant="link" size="inline" className="text-[12px]" aria-expanded={showDns}
               onClick={() => setShowDns((v) => !v)}>
               {showDns ? 'Hide records' : 'Show records'}
-            </button>
+            </Button>
           </>
         )}
-        <button type="button" className={secondary} disabled={busy}
+        <Button variant="outline" size="xs" disabled={busy}
           title={domain.verification_error ? 'Re-check DNS and restart SES verification' : undefined}
           onClick={() => void run(async () => onChange(await refreshMailDomain(workspace, domain.id)), 'Could not re-check')}>
           {domain.verification_error ? 'Re-check and restart verification' : 'Re-check'}
-        </button>
+        </Button>
       </div>
       {(!dnsOk || showDns) && (
-        <table className="mt-1 w-full text-[12px]" data-testid="mail-records">
+        <div className="overflow-x-auto"><table className="mt-1 w-full text-[12px]" data-testid="mail-records">
           <thead className="text-left text-muted-foreground">
             <Tr rule="bottom">
               <Th density="compact-gap">Purpose</Th>
@@ -189,7 +183,7 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
               </Tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
     </div>
   )
@@ -238,10 +232,10 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
         <p className="flex items-center gap-2 text-[12px] text-destructive">
           Sending suspended{domain.suspended_reason ? `: ${domain.suspended_reason}` : ''}
           {manage && owned && (
-            <button type="button" className={secondary} disabled={busy}
+            <Button variant="outline" size="xs" disabled={busy}
               onClick={() => void run(async () => onChange(await updateMailDomain(workspace, domain.id, { unsuspend: true })), 'Could not lift the suspension')}>
               Lift suspension
-            </button>
+            </Button>
           )}
         </p>
       )}
@@ -252,13 +246,15 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
         <h4 className={heading}>Addresses</h4>
         {owned && manage ? (
           <label className="mt-1 flex items-start gap-2 text-[12px] text-foreground" data-testid="mail-agent-addresses">
-            <input type="checkbox" className="mt-0.5 accent-primary" checked={domain.agent_addresses ?? false}
+            <Switch
+              label="Give every agent an address"
+              checked={domain.agent_addresses ?? false}
               disabled={busy}
-              onChange={(e) => {
-                const on = e.target.checked
+              onCheckedChange={(on) => {
                 void run(async () => onChange(await updateMailDomain(workspace, domain.id, { agent_addresses: on })),
                   'Could not change the agent addresses')
-              }} />
+              }}
+            />
             <span>
               Give every agent an address: <span className="font-mono">{`<agent>@${domain.name}`}</span>
               <span className="block text-muted-foreground">
@@ -280,7 +276,7 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
         {domain.routes.length === 0 ? (
           <p className="mt-1 text-[12px] text-muted-foreground">No addresses yet.</p>
         ) : (
-          <table className="mt-1 w-full text-[12px]" data-testid="mail-routes">
+          <div className="overflow-x-auto"><table className="mt-1 w-full text-[12px]" data-testid="mail-routes">
             <thead className="text-left text-muted-foreground">
               <Tr rule="bottom">
                 <Th density="compact-gap">Address</Th>
@@ -308,8 +304,12 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
                   <Td density="cozy-gap" tone="secondary">
                     {manage ? (
                       <label className="-my-2.5 inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center">
-                        <input type="checkbox" checked={r.enabled} disabled={busy} className="h-3.5 w-3.5 accent-primary"
-                          aria-label={`Enabled: ${r.address}`} onChange={() => void toggleRoute(r)} />
+                        <Switch
+                          label={`Enabled: ${r.address}`}
+                          checked={r.enabled}
+                          disabled={busy}
+                          onCheckedChange={() => void toggleRoute(r)}
+                        />
                       </label>
                     ) : (r.enabled ? 'Yes' : 'No')}
                   </Td>
@@ -318,41 +318,44 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
                       <span className="text-muted-foreground" title="Only forwarding addresses can keep a copy">—</span>
                     ) : manage ? (
                       <label className="-my-2.5 inline-flex min-h-11 cursor-pointer items-center gap-1.5">
-                        <input type="checkbox" checked={r.keep_copy} disabled={busy} className="h-3.5 w-3.5 accent-primary"
-                          aria-label={`Keep a copy in canopy: ${r.address}`}
-                          onChange={() => void toggleRoute(r, { keep_copy: !r.keep_copy })} />
+                        <Switch
+                          label={`Keep a copy in canopy: ${r.address}`}
+                          checked={r.keep_copy}
+                          disabled={busy}
+                          onCheckedChange={() => void toggleRoute(r, { keep_copy: !r.keep_copy })}
+                        />
                         {r.keep_copy ? 'On' : 'Off'}
                       </label>
                     ) : (r.keep_copy ? 'On' : 'Off')}
                   </Td>
                   {manage && (
                     <Td density="cozy" nowrap align="right">
-                      <button type="button" className="px-2 text-primary hover:underline"
+                      <Button variant="link" size="inline" className="px-2"
                         onClick={() => {
                           setLocal(r.local_part); setKind(r.kind as Kind); setAgent(r.agent_slug)
                           setMember(r.forward_to_user_id ? String(r.forward_to_user_id) : '')
                           setEnabled(r.enabled); setKeepCopy(r.kind === 'forward' ? r.keep_copy ?? true : true)
-                        }}>Edit</button>
-                      {!r.auto && <button type="button" className="px-2 text-destructive hover:underline" disabled={busy}
-                        onClick={() => {
-                          if (!window.confirm(`Remove ${r.address}? It stops receiving mail. Existing threads are kept.`)) return
+                        }}>Edit</Button>
+                      {!r.auto && <Button variant="link-danger" size="inline" className="px-2" disabled={busy}
+                        onClick={async () => {
+                          if (!(await confirmAction({ title: `Remove ${r.address}?`, body: 'It stops receiving mail. Existing threads are kept.', action: 'Remove', destructive: true }))) return
                           void run(async () => { await deleteMailRoute(workspace, domain.id, r.id); await reload() }, 'Could not remove the address')
                         }}>
                         Remove
-                      </button>}
+                      </Button>}
                     </Td>
                   )}
                 </Tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
 
         {manage && (
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <input aria-label="Local part" placeholder={owned ? 'jjackson, or * for everything else' : 'jjackson'} value={local}
-              onChange={(e) => setLocal(e.target.value)} className={`${field} w-56`} />
-            <select aria-label="Route kind" className={field} value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+              onChange={(e) => setLocal(e.target.value)} className="w-56" />
+            <select aria-label="Route kind" value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
               <option value="agent">Agent</option>
               <option value="forward">Forward to member</option>
               <option value="drop">Drop</option>
@@ -366,11 +369,11 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
               </span>
             )}
             {kind === 'agent' && (
-              <AgentPicker agents={agents} value={agent} onChange={setAgent} className={field}
+              <AgentPicker agents={agents} value={agent} onChange={setAgent}
                 placeholder="Choose an agent" empty="This workspace has no agent to route mail to." />
             )}
             {kind === 'forward' && (
-              <select aria-label="Member" className={field} value={member} onChange={(e) => setMember(e.target.value)}>
+              <select aria-label="Member" value={member} onChange={(e) => setMember(e.target.value)}>
                 <option value="">Choose a member</option>
                 {members.map((m) => <option key={m.user_id} value={m.user_id}>{`${m.email} (${m.role})`}</option>)}
               </select>
@@ -388,9 +391,9 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
                 Keep a copy in their canopy inbox
               </label>
             )}
-            <button type="button" className={primary} disabled={busy || !canSave} onClick={() => void saveRoute()}>
+            <Button size="sm" disabled={busy || !canSave} onClick={() => void saveRoute()}>
               Save address
-            </button>
+            </Button>
           </div>
         )}
       </div>
@@ -411,23 +414,25 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
             <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
               Daily send cap
               <input type="number" min={0} aria-label="Daily send cap" value={cap}
-                onChange={(e) => setCap(e.target.value)} className={`${field} w-24`} />
-              <button type="button" className={secondary} disabled={busy || cap === '' || Number(cap) === domain.daily_send_cap}
+                onChange={(e) => setCap(e.target.value)} className="w-24" />
+              <Button variant="outline" size="xs" disabled={busy || cap === '' || Number(cap) === domain.daily_send_cap}
                 onClick={() => void run(async () => onChange(await updateMailDomain(workspace, domain.id, { daily_send_cap: Number(cap) })), 'Could not save the cap')}>
                 Save
-              </button>
+              </Button>
             </label>
           )}
 
           {owned && (domain.can_set_sign_in || domain.sign_in) && (
             <label className="flex items-start gap-2 text-[12px] text-foreground" data-testid="mail-sign-in">
-              <input type="checkbox" className="mt-0.5" checked={domain.sign_in}
+              <Switch
+                label={`People with a Google account @${domain.name} can sign in`}
+                checked={domain.sign_in}
                 disabled={busy || !domain.can_set_sign_in}
-                onChange={(e) => {
-                  const on = e.target.checked
+                onCheckedChange={(on) => {
                   void run(async () => onChange(await updateMailDomain(workspace, domain.id, { sign_in: on })),
                     'Could not change who may sign in')
-                }} />
+                }}
+              />
               <span>
                 People with a Google account @{domain.name} (e.g. free Google Workspace logins) can sign in and ask to
                 join this workspace.
@@ -447,25 +452,25 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
                 <p key={sh.workspace} className="mt-1 flex items-center gap-2 text-[12px] text-foreground">
                   {sh.workspace}
                   <span className="text-muted-foreground">{`${sh.daily_send_cap}/day each`}</span>
-                  <button type="button" className="px-2 text-destructive hover:underline" disabled={busy}
-                    onClick={() => {
-                      if (!window.confirm(`Stop sharing ${domain.name} with ${sh.workspace}? Its addresses stop working; nothing is deleted.`)) return
+                  <Button variant="link-danger" size="inline" className="px-2" disabled={busy}
+                    onClick={async () => {
+                      if (!(await confirmAction({ title: `Stop sharing ${domain.name} with ${sh.workspace}?`, body: 'Its addresses stop working; nothing is deleted.', action: 'Stop sharing' }))) return
                       void run(async () => onChange(await unshareMailDomain(workspace, domain.id, sh.workspace)), 'Could not stop sharing')
                     }}>
                     Stop sharing
-                  </button>
+                  </Button>
                 </p>
               ))}
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <input aria-label="Share with workspace" placeholder="workspace slug" value={shareWith}
-                  onChange={(e) => setShareWith(e.target.value)} className={`${field} w-48`} />
-                <button type="button" className={secondary} disabled={busy || shareWith.trim() === ''}
+                  onChange={(e) => setShareWith(e.target.value)} className="w-48" />
+                <Button variant="outline" size="xs" disabled={busy || shareWith.trim() === ''}
                   onClick={() => void run(async () => {
                     onChange(await shareMailDomain(workspace, domain.id, shareWith.trim()))
                     setShareWith('')
                   }, 'Could not share the domain')}>
                   Share
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -477,13 +482,13 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
 
       {manage && owned && (
         <div className="border-t border-border pt-3">
-          <button type="button" className="text-[12px] text-destructive hover:underline" disabled={busy}
-            onClick={() => {
-              if (!window.confirm(`Remove ${domain.name}? Its addresses stop receiving mail. Existing threads are kept.`)) return
+          <Button variant="link-danger" size="inline" className="text-[12px]" disabled={busy}
+            onClick={async () => {
+              if (!(await confirmAction({ title: `Remove ${domain.name}?`, body: 'Its addresses stop receiving mail. Existing threads are kept.', action: 'Remove', destructive: true }))) return
               void run(async () => { await removeMailDomain(workspace, domain.id); onRemoved() }, 'Could not remove the domain')
             }}>
             Remove domain
-          </button>
+          </Button>
         </div>
       )}
 
@@ -559,10 +564,10 @@ export function WorkspaceEmailPage(): JSX.Element {
           {!list.items.some((d) => d.owned) && list.can_manage && (
             <div className="flex flex-wrap items-center gap-2">
               <input aria-label="Domain" placeholder="example.com" value={name}
-                onChange={(e) => setName(e.target.value)} className={`${field} w-64`} />
-              <button type="button" className={primary} disabled={busy || name.trim() === ''} onClick={() => void add()}>
+                onChange={(e) => setName(e.target.value)} className="w-64" />
+              <Button size="sm" disabled={busy || name.trim() === ''} onClick={() => void add()}>
                 Add domain
-              </button>
+              </Button>
             </div>
           )}
           {list.items.map((d) => (

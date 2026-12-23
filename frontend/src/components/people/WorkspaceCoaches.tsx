@@ -46,7 +46,6 @@ export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; can
       setAgent('')
     })
 
-  const field = 'rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground'
   return (
     <div className="rounded-lg border border-border bg-card p-5" data-testid="workspace-coaches">
       <h2 className="mb-1 text-sm font-semibold text-foreground">Coaches</h2>
@@ -90,7 +89,6 @@ export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; can
           <form aria-label="Add an agent as a coach" className="flex items-center gap-2"
                 onSubmit={(e) => { e.preventDefault(); if (agent) void add(agent) }}>
             <AgentPicker agents={choices} value={agent} onChange={setAgent} label="Agent to coach"
-                         className={field}
                          empty={coachingAgents.size > 0
                            ? 'Every agent that may coach here already does. An agent can coach this workspace when it belongs to this workspace (or one above or below it), or when you own it and its login is a member here.'
                            : 'No agent may coach here yet. An agent can coach this workspace when it belongs to this workspace (or one above or below it), or when you own it and its login is a member here.'} />

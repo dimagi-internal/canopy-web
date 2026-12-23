@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Switch } from 'canopy-ui/ui'
 import { setAgentGeneralPurpose } from '@/api/agents'
 
 // Whether the agent is offered when someone starts a new chat or session
@@ -32,33 +33,9 @@ export function GeneralPurposeToggle({
     }
   }
 
-  const options: { value: boolean; label: string }[] = [
-    { value: false, label: 'Off' },
-    { value: true, label: 'On' },
-  ]
-
   return (
     <div>
-      <div className="inline-flex rounded-md border border-border bg-input p-0.5" role="radiogroup" aria-label="General purpose">
-        {options.map((o) => (
-          <button
-            key={o.label}
-            type="button"
-            role="radio"
-            aria-checked={enabled === o.value}
-            disabled={busy || !canEdit}
-            onClick={() => void flip(o.value)}
-            data-testid={`general-purpose-${o.label.toLowerCase()}`}
-            className={`rounded px-3 py-1 text-[12px] font-medium transition-colors disabled:opacity-60 ${
-              enabled === o.value
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
+      <Switch label="General purpose" checked={enabled} disabled={busy || !canEdit} onCheckedChange={(on) => void flip(on)} data-testid="general-purpose" />
       {error && <p className="mt-1 text-[11px] text-destructive">{error}</p>}
     </div>
   )

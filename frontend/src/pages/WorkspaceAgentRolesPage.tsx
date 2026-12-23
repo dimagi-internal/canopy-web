@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
 
+import { Button } from 'canopy-ui/ui'
 import {
   changeAgentRole,
   createAgentRole,
@@ -18,8 +19,6 @@ import { Td, Th, Tr } from '@/components/DataTable'
 // anything that does. The server says which (`can_edit`, `can_give_write`) and refuses the rest in its
 // own words, shown beside the form. Every write takes a passkey touch (the API client asks for it).
 
-const FIELD = 'rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground'
-const SMALL_BTN = 'px-2 text-primary hover:underline disabled:opacity-40'
 
 type Draft = {
   /** null: defining a new role. Otherwise the key of the role being edited. */
@@ -164,30 +163,30 @@ export function WorkspaceAgentRolesPage(): JSX.Element {
                 {data.can_edit && (
                   <>
                     {r.can_edit && own(r) && (
-                      <button type="button" className={SMALL_BTN} disabled={busy}
+                      <Button variant="link" size="inline" className="px-2" disabled={busy}
                         aria-label={`Edit ${r.label}`}
                         onClick={() => { setDraft(draftFrom(r, false)); setKeyTouched(true) }}>
                         Edit
-                      </button>
+                      </Button>
                     )}
-                    <button type="button" className={SMALL_BTN} disabled={busy}
+                    <Button variant="link" size="inline" className="px-2" disabled={busy}
                       aria-label={`Copy ${r.label}`}
                       onClick={() => { setDraft(draftFrom(r, true)); setKeyTouched(false) }}>
                       Copy
-                    </button>
+                    </Button>
                     {r.builtin && own(r) && (
-                      <button type="button" className={SMALL_BTN} disabled={busy}
+                      <Button variant="link" size="inline" className="px-2" disabled={busy}
                         aria-label={`Reset ${r.label} to its defaults`}
                         onClick={() => void act(() => resetAgentRole(workspace, r.key))}>
                         Reset
-                      </button>
+                      </Button>
                     )}
                     {!r.builtin && own(r) && (
-                      <button type="button" className="px-2 text-destructive hover:underline disabled:opacity-40"
+                      <Button variant="link-danger" size="inline" className="px-2"
                         disabled={busy} aria-label={`Delete ${r.label}`}
                         onClick={() => { setDeleting(r.key); setReassign('') }}>
                         Delete
-                      </button>
+                      </Button>
                     )}
                   </>
                 )}
@@ -212,19 +211,19 @@ export function WorkspaceAgentRolesPage(): JSX.Element {
           <p className="m-0 mb-2 text-foreground">
             Delete {deleting}? If lines still hold it, choose a role to move them to; otherwise the server refuses.
           </p>
-          <select value={reassign} onChange={(e) => setReassign(e.target.value)} aria-label="Move its holders to" className={FIELD}>
+          <select value={reassign} onChange={(e) => setReassign(e.target.value)} aria-label="Move its holders to">
             <option value="">Nobody holds it (no move)</option>
             {data.roles.filter((r) => r.key !== deleting).map((r) => (
               <option key={r.key} value={r.key}>{r.label}</option>
             ))}
           </select>
-          <button type="button" disabled={busy} className="ml-2 rounded-md bg-destructive px-3 py-1 text-[12px] text-destructive-foreground disabled:opacity-40"
+          <Button disabled={busy} variant="destructive" size="sm" className="ml-2"
             onClick={() => void act(() => deleteAgentRole(workspace, deleting, reassign), () => setDeleting(null))}>
             Delete role
-          </button>
-          <button type="button" className="ml-2 text-muted-foreground hover:underline" onClick={() => setDeleting(null)}>
+          </Button>
+          <Button variant="link-muted" size="inline" className="ml-2" onClick={() => setDeleting(null)}>
             Cancel
-          </button>
+          </Button>
         </div>
       )}
 
@@ -232,10 +231,10 @@ export function WorkspaceAgentRolesPage(): JSX.Element {
 
       {data.can_edit && !draft && (
         <div>
-          <button type="button" className="rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
+          <Button size="sm"
             onClick={() => { setDraft(BLANK); setKeyTouched(false) }}>
             New role
-          </button>
+          </Button>
         </div>
       )}
       {!data.can_edit && (
@@ -246,15 +245,15 @@ export function WorkspaceAgentRolesPage(): JSX.Element {
         <form onSubmit={submit} className="flex flex-col gap-2 rounded-md border border-border p-3" data-testid="agent-role-form"
           aria-label={draft.editing === null ? 'New role' : `Edit ${draft.editing}`}>
           <div className="flex flex-wrap items-center gap-2">
-            <input value={draft.label} aria-label="Name" placeholder="Name, e.g. Reviewer" className={`${FIELD} w-56`}
+            <input value={draft.label} aria-label="Name" placeholder="Name, e.g. Reviewer" className="w-56"
               onChange={(e) => {
                 const label = e.target.value
                 setDraft((d) => d && { ...d, label, key: d.editing === null && !keyTouched ? slugOf(label) : d.key })
               }} />
             <input value={draft.key} aria-label="Key" placeholder="key" disabled={draft.editing !== null}
-              className={`${FIELD} w-40 font-mono`}
+              className="w-40 font-mono"
               onChange={(e) => { setKeyTouched(true); setDraft((d) => d && { ...d, key: e.target.value }) }} />
-            <input value={draft.description} aria-label="Description" placeholder="One sentence (optional)" className={`${FIELD} w-72`}
+            <input value={draft.description} aria-label="Description" placeholder="One sentence (optional)" className="w-72"
               onChange={(e) => setDraft((d) => d && { ...d, description: e.target.value })} />
           </div>
           <fieldset className="m-0 flex flex-col gap-0.5 border-0 p-0">
@@ -281,7 +280,7 @@ export function WorkspaceAgentRolesPage(): JSX.Element {
             </label>
             <label className="flex items-baseline gap-2 text-[12px] text-foreground">
               <span>Use only from these host sites</span>
-              <input value={draft.sites} aria-label="Host sites" placeholder="connect, report" className={`${FIELD} w-56`}
+              <input value={draft.sites} aria-label="Host sites" placeholder="connect, report" className="w-56"
                 onChange={(e) => setDraft((d) => d && { ...d, sites: e.target.value })} />
               <span className="text-muted-foreground">the names of an agent's host sites</span>
             </label>
@@ -290,13 +289,13 @@ export function WorkspaceAgentRolesPage(): JSX.Element {
             A role that drives or changes an agent can never go on a line that names people only by their address.
           </p>
           <div className="flex items-center gap-3">
-            <button type="submit" disabled={busy || !draft.label.trim() || !draft.key.trim() || permissionsOf(draft).length === 0}
-              className="rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40">
+            <Button type="submit" disabled={busy || !draft.label.trim() || !draft.key.trim() || permissionsOf(draft).length === 0}
+              size="sm">
               {busy ? 'Saving…' : draft.editing === null ? 'Create role' : 'Save role'}
-            </button>
-            <button type="button" className="text-[12px] text-muted-foreground hover:underline" onClick={() => setDraft(null)}>
+            </Button>
+            <Button variant="link-muted" size="inline" className="text-[12px]" onClick={() => setDraft(null)}>
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       )}

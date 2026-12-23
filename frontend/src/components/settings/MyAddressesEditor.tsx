@@ -185,7 +185,6 @@ function AddAddressForm({
       />
       <select
         aria-label={`Kind for ${who}`}
-        className="h-8 rounded-md border border-border bg-background px-2 text-[12px]"
         value={kind}
         onChange={(e) => setKind(e.target.value as AddressKind)}
       >

@@ -14,7 +14,7 @@ import {
   type TemporaryAccessOut,
   type TemporaryEndedOut,
 } from '@/api/connections'
-import { Badge, Button } from 'canopy-ui/ui'
+import { Badge, Button, buttonVariants, Switch } from 'canopy-ui/ui'
 import { scopedPath } from '@/lib/scopedLinks'
 import { agentCantUse } from '@/connections/reachWords'
 import { NeedsUpdate } from './NeedsUpdate'
@@ -270,7 +270,7 @@ export function ConnectLink({ label, href }: { label: string; href: string }) {
   return (
     <a
       href={href}
-      className="inline-flex items-center rounded bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
+      className={buttonVariants({ size: 'sm' })}
     >
       {label}
     </a>
@@ -542,7 +542,6 @@ function LentTools({ c, onChanged }: { c: ConnectionOut; onChanged?: () => void 
             <label htmlFor={id} className="min-w-28">{r.agent}</label>
             <select
               id={id}
-              className="rounded border border-border bg-background px-1 py-0.5 text-[12px]"
               value={at}
               disabled={busy === r.agent}
               onChange={(e) => void change(r.agent, Number(e.target.value))}
@@ -607,17 +606,12 @@ function UsedByCanopyWeb({ c, href, canChange, onChanged, children }: {
         {canChange && stuck && c.state === 'unshared' ? (
           <>
             <span>{NOT_WORKING}</span>
-            <button type="button" aria-label={`Turn off ${USED_BY}`} disabled={busy} onClick={turnOff} className={shareLink}>
+            <Button aria-label={`Turn off ${USED_BY}`} disabled={busy} onClick={turnOff} variant="link" size="inline">
               Turn off
-            </button>
+            </Button>
           </>
         ) : canChange && on && c.state === 'unshared' ? (
-          <button
-            type="button" role="switch" aria-checked="true" aria-label={USED_BY} disabled={busy} onClick={turnOff}
-            className="inline-flex h-4 w-7 items-center justify-end rounded-full bg-primary px-0.5 disabled:opacity-50"
-          >
-            <span className="h-3 w-3 rounded-full bg-primary-foreground" />
-          </button>
+          <Switch checked label={USED_BY} disabled={busy} onCheckedChange={turnOff} />
         ) : (
           <>
             <span>{stuck ? NOT_WORKING : on ? 'On' : 'Off'}</span>

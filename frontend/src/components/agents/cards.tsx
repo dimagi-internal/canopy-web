@@ -3,6 +3,7 @@
 // section routes (projects / tasks / turns / skills …) can share them.
 // Styling is preserved exactly as it was inline on the page.
 
+import { buttonVariants } from 'canopy-ui/ui'
 import type {
   AgentSkillOut,
   AgentSyncOut,
@@ -51,7 +52,7 @@ function OpenDocChip({ url, label }: { url: string; label: string }) {
       href={url}
       target="_blank"
       rel="noreferrer"
-      className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-primary bg-muted border border-border hover:border-primary/50 px-2.5 py-1 rounded-md transition-colors"
+      className={buttonVariants({ variant: 'outline', size: 'xs' })}
     >
       <span className="text-primary/70">↗</span>
       {label}
@@ -156,7 +157,7 @@ export function TurnCard({ turn }: { turn: AgentTurnOut }) {
           {chatHref && (
             <Link
               to={chatHref}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-primary bg-muted border border-border hover:border-primary/50 px-2.5 py-1 rounded-md transition-colors"
+              className={buttonVariants({ variant: 'outline', size: 'xs' })}
             >
               <span className="text-primary/70">→</span>
               Open chat

@@ -36,16 +36,16 @@ export function TeamPurpose({ team, onSaved }: { team: TeamPageOut; onSaved: (te
           {purpose ? <p className="whitespace-pre-wrap text-foreground">{purpose}</p>
             : <p className="text-muted-foreground">Not set. Its agents are told this every time they start work.</p>}
           {team.can_manage && (
-            <button type="button" className="text-primary hover:underline" onClick={() => setDraft(purpose)}>
+            <Button variant="link" size="inline" onClick={() => setDraft(purpose)}>
               {purpose ? 'Edit' : 'Add it'}
-            </button>
+            </Button>
           )}
         </div>
       ) : (
         <form className="space-y-2" onSubmit={(e) => void save(e)}>
           <textarea
             aria-label="What this team is for"
-            className="w-full rounded border border-border bg-background px-3 py-2 text-[13px] text-foreground"
+            className="w-full"
             rows={4}
             maxLength={MAX}
             value={draft}

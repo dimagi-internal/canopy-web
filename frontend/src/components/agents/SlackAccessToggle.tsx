@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { Switch } from 'canopy-ui/ui'
 import { setAgentSlackEnabled } from '@/api/agents'
 import { scopedPath } from '../../lib/scopedLinks'
 
@@ -38,33 +39,9 @@ export function SlackAccessToggle({
     }
   }
 
-  const options: { value: boolean; label: string }[] = [
-    { value: false, label: 'Off' },
-    { value: true, label: 'On' },
-  ]
-
   return (
     <div>
-      <div className="inline-flex rounded-md border border-border bg-input p-0.5" role="radiogroup" aria-label="Slack access">
-        {options.map((o) => (
-          <button
-            key={o.label}
-            type="button"
-            role="radio"
-            aria-checked={enabled === o.value}
-            disabled={busy}
-            onClick={() => void flip(o.value)}
-            data-testid={`slack-access-${o.label.toLowerCase()}`}
-            className={`rounded px-3 py-1 text-[12px] font-medium transition-colors disabled:opacity-60 ${
-              enabled === o.value
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
+      <Switch label="Slack access" checked={enabled} disabled={busy} onCheckedChange={(on) => void flip(on)} data-testid="slack-access" />
       {error && <p className="mt-1 text-[11px] text-destructive">{error}</p>}
       {command && (
         <p className={`mt-1 text-[11px] ${command.ok ? 'text-success' : 'text-warning'}`} data-testid="slack-command-note">

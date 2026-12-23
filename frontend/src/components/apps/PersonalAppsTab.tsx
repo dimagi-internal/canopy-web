@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, StatusBadge } from 'canopy-ui/ui'
+import { Button, buttonVariants, StatusBadge } from 'canopy-ui/ui'
 import {
   getLocalAppStore,
   listMyLocalApps,
@@ -11,7 +11,7 @@ import {
 import { errorText } from '@/api/problem'
 import { describeRun } from '@/components/localApps/runState'
 import { useScopedPath } from '@/lib/scopedLinks'
-import { AppListHeading, InstalledAppList, InstalledAppRow, STORE_ACTION_CLASS, StoreAppCard, StoreAppGrid } from './AppLists'
+import { AppListHeading, InstalledAppList, InstalledAppRow, StoreAppCard, StoreAppGrid } from './AppLists'
 
 /** A stop is read at the app's next heartbeat, about 15 seconds later on a computer that's online. */
 const REFRESH_WHILE_RUNNING_MS = 15_000
@@ -115,7 +115,7 @@ export function PersonalAppsTab(): JSX.Element {
               badge={UNRELEASED}
               summary={a.tagline || a.description}
               detailsLabel="Details"
-              action={<Link to={`${page(a.key)}#install`} className={STORE_ACTION_CLASS}>Install</Link>}
+              action={<Link to={`${page(a.key)}#install`} className={buttonVariants()}>Install</Link>}
             />
           ))}
         </StoreAppGrid>

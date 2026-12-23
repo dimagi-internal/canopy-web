@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import { grantAgentAdmin, revokeAgentAdmin, type AgentAccessRowOut } from '@/api/agents'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { Td } from '@/components/DataTable'
@@ -66,15 +67,14 @@ export function AgentAdmins({
               </Td>
               <Td density="hair" className="pl-3">
                 {canManage && (
-                  <button
-                    type="button"
+                  <Button
                     disabled={busy}
                     onClick={() => void act(() => revokeAgentAdmin(agentSlug, r.user_id))}
                     aria-label={`Remove ${r.email} as agent admin`}
-                    className="rounded border border-input px-1.5 text-[11px] text-muted-foreground hover:border-destructive hover:text-destructive disabled:opacity-40"
+                    variant="destructive" size="xs"
                   >
                     Remove
-                  </button>
+                  </Button>
                 )}
               </Td>
             </tr>
@@ -87,7 +87,6 @@ export function AgentAdmins({
             value={adding}
             onChange={(e) => setAdding(e.target.value)}
             aria-label="Make an agent admin"
-            className="rounded-md border border-input bg-background px-2 py-0.5 text-[12px] text-foreground"
           >
             <option value="">+ Make an agent admin…</option>
             {grantable.map((r) => (
@@ -97,18 +96,17 @@ export function AgentAdmins({
             ))}
           </select>
           {adding && (
-            <button
-              type="button"
+            <Button
               disabled={busy}
               onClick={() => {
                 const id = Number(adding)
                 setAdding('')
                 void act(() => grantAgentAdmin(agentSlug, id))
               }}
-              className="rounded-md bg-primary px-2.5 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+              size="xs"
             >
               Make agent admin
-            </button>
+            </Button>
           )}
         </div>
       )}

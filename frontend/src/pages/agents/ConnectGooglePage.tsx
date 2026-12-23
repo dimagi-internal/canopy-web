@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 
+import { buttonVariants, Button } from 'canopy-ui/ui'
 import { getGoogleDelegation, startGoogleDelegation, type GoogleMintOut } from '@/api/agents'
 import { followMint, mintOutcome, type MintOutcome } from '@/pages/agents/googleMint'
 import { leavePage } from '@/lib/leavePage'
@@ -205,7 +206,7 @@ export function ConnectGooglePage() {
           )}
           {outcome.tone === 'ok' && status === 'ok' && backTo && (
             <span className="mt-2 block">
-              <Link to={backTo} className="inline-block rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground" data-testid="connect-google-back">
+              <Link to={backTo} className={buttonVariants()} data-testid="connect-google-back">
                 Go back to where you were
               </Link>
             </span>
@@ -230,7 +231,7 @@ export function ConnectGooglePage() {
             value={account}
             onChange={(e) => setAccount(e.target.value)}
             placeholder="you@gmail.com"
-            className="mt-1 block w-full rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground"
+            className="mt-1 block w-full"
           />
           <span className="mt-1 block text-xs text-muted-foreground">
             Yours, or that of another agent you own. Sign in as that account when Google asks; {name} can then see
@@ -249,13 +250,13 @@ export function ConnectGooglePage() {
             </div>
           ))}
         </fieldset>
-        <button
+        <Button
           type="submit"
           disabled={busy || !account.trim() || services.length === 0}
-          className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
+          
         >
           {busy ? 'Connecting…' : 'Connect with Google'}
-        </button>
+        </Button>
         {progress && !error && <p className="text-xs text-muted-foreground">{progress}</p>}
         {error && <p className="text-sm text-destructive" data-testid="connect-google-error">{error}</p>}
       </form>

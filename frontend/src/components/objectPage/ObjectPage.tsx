@@ -1,5 +1,6 @@
 import type { JSX, ReactNode } from 'react'
 import { PageHeader, PageHeaderNested } from '@/components/PageHeader'
+import { BackLink } from '@/components/BackLink'
 import { ObjectTabs, type ObjectTab } from './ObjectTabs'
 
 /**
@@ -14,7 +15,9 @@ import { ObjectTabs, type ObjectTab } from './ObjectTabs'
  *
  * No page padding: AppLayout's <main> already applies the gutter.
  */
-export function ObjectPage({ title, context, status, subtitle, actions, tabs, tabsLabel, wide = false, children }: {
+export function ObjectPage({ back, title, context, status, subtitle, actions, tabs, tabsLabel, wide = false, children }: {
+  /** The list it belongs to, linked above its name. */
+  back?: { to: string; label: string }
   title: ReactNode
   /** What kind of thing, or where it lives: "Runner", "dimagi". */
   context?: ReactNode
@@ -32,6 +35,7 @@ export function ObjectPage({ title, context, status, subtitle, actions, tabs, ta
 }): JSX.Element {
   return (
     <div className={wide ? undefined : 'max-w-5xl'}>
+      {back && <BackLink to={back.to} className="mb-1">{back.label}</BackLink>}
       <PageHeader
         className="mb-5"
         title={<>{title}{context ? <span className="text-muted-foreground"> · {context}</span> : null}</>}

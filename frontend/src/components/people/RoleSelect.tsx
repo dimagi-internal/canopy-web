@@ -13,7 +13,7 @@ import type { RoleOption } from './roles'
 
 /** The select's look — the members page's, which every surface now shares. */
 export const ROLE_SELECT_CLASS =
-  'h-8 rounded-lg border border-input bg-background px-2 text-sm text-foreground capitalize disabled:cursor-not-allowed disabled:opacity-50'
+  'capitalize'
 
 /** The fixed role: same height, size and colour as the select, minus the chrome. */
 export const ROLE_TEXT_CLASS = 'inline-flex h-8 items-center text-sm text-foreground capitalize'

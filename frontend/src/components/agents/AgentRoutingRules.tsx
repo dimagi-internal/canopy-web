@@ -1,6 +1,6 @@
 // The rows of the routing table: a rule's row and the cells it shares with the add-a-rule row. The table and its state are `AgentRouting`.
 import { type ReactNode } from 'react'
-import { Segmented } from 'canopy-ui/ui'
+import { Button, Segmented } from 'canopy-ui/ui'
 import { type RunnerOut } from '@/api/harness'
 import { SensitiveDataBadge, hasSensitiveData } from '@/components/agents/SensitiveDataBadge'
 import { ruleSourceLabel } from '@/lib/vocabulary'
@@ -75,14 +75,13 @@ export function RuleRowView({
                 >
                   {label}
                   {m.rules.length > 1 && (
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => mutate((rows) => nextRulesForRemove(rows, ruleKey(r)))}
                       aria-label={`Stop routing ${label} by this rule`}
-                      className="text-primary/60 hover:text-destructive"
+                      variant="link-danger" size="inline"
                     >
                       ✕
-                    </button>
+                    </Button>
                   )}
                 </span>
               )
@@ -95,7 +94,7 @@ export function RuleRowView({
                 }}
                 aria-label={`Add a kind of work to the ${source} rule`}
                 title="Route another kind of work the same way"
-                className="w-9 rounded border border-input bg-background px-1 py-0.5 text-[11px] text-foreground-secondary"
+                className="w-9 text-foreground-secondary"
               >
                 <option value="">+</option>
                 {addable.map((s) => (
@@ -126,7 +125,7 @@ export function RuleRowView({
                   mutate((rows) => forEachKey(rows, senderKeys, (acc, key) => nextRulesForActor(acc, key, v)))
               }}
               aria-label={`Sender for the ${source} rule`}
-              className="w-full rounded border border-input bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground"
+              className="w-full font-mono"
             />
           )}
         </Cell>
@@ -151,35 +150,32 @@ export function RuleRowView({
                 )}
                 {m.runners.length > 1 && (
                   <>
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => each((rows, key) => nextRulesForRunnerMove(rows, key, i, -1))}
                       disabled={i === 0}
                       aria-label={`Move ${r.runner_name} up in the ${source} rule`}
-                      className="text-muted-foreground hover:text-primary disabled:opacity-30"
+                      variant="link-muted" size="inline"
                     >
                       ↑
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
                       onClick={() => each((rows, key) => nextRulesForRunnerMove(rows, key, i, 1))}
                       disabled={i === m.runners.length - 1}
                       aria-label={`Move ${r.runner_name} down in the ${source} rule`}
-                      className="text-muted-foreground hover:text-primary disabled:opacity-30"
+                      variant="link-muted" size="inline"
                     >
                       ↓
-                    </button>
+                    </Button>
                   </>
                 )}
-                <button
-                  type="button"
+                <Button
                   onClick={() => each((rows, key) => nextRulesForRunnerRemove(rows, key, r.runner_id))}
                   aria-label={`Remove ${r.runner_name} from the ${source} rule`}
                   title={m.runners.length === 1 ? 'removes the rule' : undefined}
-                  className="text-muted-foreground hover:text-destructive"
+                  variant="link-danger" size="inline"
                 >
                   ✕
-                </button>
+                </Button>
               </span>
             ))}
             {unused.length > 0 && (
@@ -190,7 +186,7 @@ export function RuleRowView({
                 }}
                 aria-label={`Add a runner to the ${source} rule`}
                 title="Add a runner to this rule"
-                className="w-9 rounded border border-input bg-background px-1 py-0.5 text-[11px] text-foreground-secondary"
+                className="w-9 text-foreground-secondary"
               >
                 <option value="">+</option>
                 {unused.map((f) => (
@@ -218,14 +214,13 @@ export function RuleRowView({
 
         {/* Deletable outright, unlike a default-order runner (which toggles):
             a rule is cheap to re-add. */}
-        <button
-          type="button"
+        <Button
           onClick={() => each((rows, key) => nextRulesForRemove(rows, key))}
           aria-label={`Remove the ${source} rule`}
-          className="self-end text-muted-foreground hover:text-destructive @3xl:self-auto"
+          variant="link-danger" size="inline" className="self-end"
         >
           ✕
-        </button>
+        </Button>
       </div>
 
       {/* Waiting is the toggle working; waiting SILENTLY is the failure. Only

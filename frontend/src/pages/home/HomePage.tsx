@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 
+import { Button, buttonVariants } from 'canopy-ui/ui'
 import { type ProjectOut } from '@/api/agents'
 import { hide, loadAttention, unhide, type Attention, type AttentionRow } from '@/api/attention'
 import { listSessions, type ChatSession } from '@/api/chat'
@@ -245,9 +246,9 @@ export function HomePage(): JSX.Element {
             <span className="truncate text-foreground-secondary">
               {undo.label} from your Home. Nothing was closed; it comes back when something new happens on it.
             </span>
-            <button type="button" onClick={() => void onUnhide(undo.keys)} className="shrink-0 font-medium text-primary hover:underline">
+            <Button onClick={() => void onUnhide(undo.keys)} variant="link" size="inline" className="shrink-0">
               Undo
-            </button>
+            </Button>
           </div>
         )}
 
@@ -363,11 +364,11 @@ export function HomePage(): JSX.Element {
             open={showQuiet}
             onToggle={() => setShowQuiet((v) => !v)}
             action={
-              <button type="button" onClick={() => void onHide(quiet)}
+              <Button onClick={() => void onHide(quiet)}
                 title="Takes them off your Home only. Nothing is closed and nobody is told."
-                className="rounded border border-border px-2 py-0.5 text-[12px] text-foreground-secondary hover:bg-muted">
+                variant="outline" size="xs">
                 Hide all {quiet.length}
-              </button>
+              </Button>
             }
           >
             {quiet.map((item) => (
@@ -389,9 +390,9 @@ export function HomePage(): JSX.Element {
               <div key={item.key} className="flex items-center gap-3 border-t border-border px-3 py-2 text-[13px] first:border-t-0">
                 <KindBadge kind={item.kind} />
                 <Link to={item.url} className="min-w-0 flex-1 truncate text-foreground-secondary hover:text-primary">{item.private && <PrivateMark className="mr-1" />}{item.title}</Link>
-                <button type="button" onClick={() => void onUnhide([item.key])} className="shrink-0 text-[12px] text-primary hover:underline">
+                <Button onClick={() => void onUnhide([item.key])} variant="link" size="inline" className="shrink-0 text-[12px]">
                   Show again
-                </button>
+                </Button>
               </div>
             ))}
           </Section>
@@ -610,28 +611,28 @@ function AttentionRow({ item, workspaceName, onAct, onHide }: {
         </div>
         <div className="flex shrink-0 items-center gap-1 pl-15 text-[12px] sm:pl-0">
           {canTask && item.actions.includes('approve') && (
-            <button type="button" onClick={() => void onAct(item, 'approve')} title={`Approve and start: ${starts}`}
-              className="rounded bg-primary px-2 py-0.5 font-medium text-primary-foreground hover:bg-primary/90">Start now</button>
+            <Button onClick={() => void onAct(item, 'approve')} title={`Approve and start: ${starts}`}
+              size="xs">Start now</Button>
           )}
           {canTask && item.actions.includes('decline') && (
-            <button type="button" onClick={() => void onAct(item, 'decline')}
-              className="rounded border border-border px-2 py-0.5 text-foreground-secondary hover:bg-muted">Decline</button>
+            <Button onClick={() => void onAct(item, 'decline')}
+              variant="outline" size="xs">Decline</Button>
           )}
           {canTask && item.actions.includes('handback') && (
-            <button type="button" onClick={() => void onAct(item, 'handback')}
+            <Button onClick={() => void onAct(item, 'handback')}
               title={item.agent_slug ? `You did what it was waiting on: ${nameOf(item.agent_slug)} checks it and carries on` : 'You did what it was waiting on'}
-              className="rounded bg-primary px-2 py-0.5 font-medium text-primary-foreground hover:bg-primary/90">Did my part</button>
+              size="xs">Did my part</Button>
           )}
           {canTask && item.actions.includes('reply') && (
-            <button type="button" onClick={() => setReplying((v) => !v)}
-              className="rounded border border-border px-2 py-0.5 text-foreground-secondary hover:bg-muted">Reply</button>
+            <Button onClick={() => setReplying((v) => !v)}
+              variant="outline" size="xs">Reply</Button>
           )}
           {!canTask && (
-            <Link to={item.url} className="rounded border border-border px-2 py-0.5 text-foreground-secondary hover:bg-muted">Open</Link>
+            <Link to={item.url} className={buttonVariants({ variant: 'outline', size: 'xs' })}>Open</Link>
           )}
-          <button type="button" onClick={() => void onHide([item])}
+          <Button onClick={() => void onHide([item])}
             title="Off your Home only. Nothing is closed or decided and nobody is told. It comes back when something new happens on it."
-            className="rounded px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">Hide</button>
+            variant="ghost" size="xs" className="text-muted-foreground">Hide</Button>
         </div>
       </div>
       {replying && (
@@ -643,8 +644,8 @@ function AttentionRow({ item, workspaceName, onAct, onHide }: {
           }}
         >
           <input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={`Reply to ${item.agent_slug}…`}
-            className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground" />
-          <button type="submit" className="rounded bg-primary px-2.5 py-1 text-[12px] font-medium text-primary-foreground">Send</button>
+            className="min-w-0 flex-1" />
+          <Button type="submit" size="sm">Send</Button>
         </form>
       )}
     </div>

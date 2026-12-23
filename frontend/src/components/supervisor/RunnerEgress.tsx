@@ -1,6 +1,7 @@
 import { useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { setRunnerEgress, type RunnerOut } from '@/api/harness'
-import { SettingRow } from '@/components/supervisor/SettingRow'
+import { SettingRow } from '@/components/objectPage/SettingRow'
 
 // A cloud runner's egress lock (`Runner.egress_locked` / `egress_allow`). Locked,
 // its runners reach the network only through the box's proxy: canopy-web, the model,
@@ -51,15 +52,14 @@ export function RunnerEgress({
       testId="runner-egress"
       help={help}
       control={
-        <button
-          type="button"
+        <Button
           onClick={save}
           disabled={saving || !dirty}
-          className="rounded-md border border-border px-2 py-1 text-[12px] disabled:opacity-50"
+          variant="outline" size="sm"
           data-testid="runner-egress-save"
         >
           Save
-        </button>
+        </Button>
       }
     >
       <label className="flex items-center gap-2 text-[12px]">
@@ -79,7 +79,6 @@ export function RunnerEgress({
         onKeyDown={(e) => e.key === 'Enter' && save()}
         placeholder="extra hosts, e.g. slack.com, .googleapis.com"
         aria-label="Extra hosts"
-        className="rounded-md border border-border bg-background px-2 py-1 text-[12px]"
         data-testid="runner-egress-allow"
       />
       {err && <p className="text-[12px] text-destructive" data-testid="runner-egress-error">{err}</p>}

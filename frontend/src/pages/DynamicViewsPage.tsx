@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
+import { PageHeader } from '@/components/PageHeader'
 import { createDynamicView, getDynamicViewGuide, listDynamicViews, type DynamicViewSummary } from '@/api/dynamicViews'
 import { useScopedPath } from '@/lib/scopedLinks'
 import { useWorkspaceList } from '@/workspace/WorkspaceProvider'
@@ -42,27 +44,23 @@ export default function DynamicViewsPage() {
   }, [project, workspace])
 
   return (
-    <div className="mx-auto max-w-5xl p-6">
-      <header className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-semibold">Views</h1>
-          <p className="text-sm text-muted-foreground">
-            Screens generated over this workspace’s tasks, projects, agents and people — each runs in a sandbox and
+    <div className="max-w-5xl">
+      <PageHeader
+        title="Views"
+        subtitle={<>Screens generated over this workspace’s tasks, projects, agents and people — each runs in a sandbox and
             shows only what you can already read.
             {project && (
               <>
                 {' '}Showing project <span className="font-mono">{project}</span> ·{' '}
                 <Link className="underline" to={scoped('/views')}>all views</Link>
               </>
-            )}
-          </p>
-        </div>
-        {canEdit && !creating && (
-          <button type="button" className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted" onClick={() => setCreating(true)}>
+            )}</>}
+        actions={<>{canEdit && !creating && (
+          <Button variant="outline" onClick={() => setCreating(true)}>
             New view
-          </button>
-        )}
-      </header>
+          </Button>
+        )}</>}
+      />
 
       {creating && canEdit && <NewViewForm workspace={workspace} project={project} onCancel={() => setCreating(false)} />}
 
@@ -147,16 +145,16 @@ function NewViewForm({ workspace, project, onCancel }: { workspace: string; proj
     <form onSubmit={submit} className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-border bg-card p-4">
       <label className="flex flex-col gap-1 text-sm">
         Title
-        <input className="rounded-md border border-input bg-background px-2 py-1" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Open work by assignee" autoFocus />
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Open work by assignee" autoFocus />
       </label>
       <label className="flex flex-col gap-1 text-sm">
         Project handle (blank for the workspace)
-        <input className="rounded-md border border-input bg-background px-2 py-1 font-mono" value={forProject} onChange={(e) => setForProject(e.target.value)} placeholder="unga-2026" />
+        <input className="font-mono" value={forProject} onChange={(e) => setForProject(e.target.value)} placeholder="unga-2026" />
       </label>
-      <button type="submit" disabled={busy} className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50">
+      <Button type="submit" disabled={busy} >
         {busy ? 'Creating…' : 'Create from the example'}
-      </button>
-      <button type="button" className="text-sm text-muted-foreground hover:underline" onClick={onCancel}>Cancel</button>
+      </Button>
+      <Button variant="link-muted" size="inline" className="text-sm" onClick={onCancel}>Cancel</Button>
       {error && <div className="basis-full text-sm text-destructive">{error}</div>}
     </form>
   )

@@ -1,7 +1,7 @@
 import { useParams, useSearchParams } from 'react-router-dom'
-import { Tabs, TabsList, TabsTrigger } from 'canopy-ui/ui'
 import { PersonalAppsTab } from '@/components/apps/PersonalAppsTab'
 import { WorkspaceAppsTab } from '@/components/apps/WorkspaceAppsTab'
+import { ViewTabs } from '@/components/objectPage/ObjectTabs'
 import { PageHeader } from '@/components/PageHeader'
 
 /**
@@ -17,12 +17,8 @@ export default function WorkspaceAppsPage() {
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader title="Apps" subtitle="The workspace's apps, and the ones that are yours." />
-      <Tabs value={tab} onValueChange={(next) => setSearch(next === 'personal' ? { tab: 'personal' } : {})}>
-        <TabsList>
-          <TabsTrigger value="workspace">Workspace apps</TabsTrigger>
-          <TabsTrigger value="personal">Personal apps</TabsTrigger>
-        </TabsList>
-      </Tabs>
+      <ViewTabs label="Apps" value={tab} onChange={(next) => setSearch(next === 'personal' ? { tab: 'personal' } : {})}
+        tabs={[{ id: 'workspace', label: 'Workspace apps' }, { id: 'personal', label: 'Personal apps' }]} />
       {tab === 'personal' ? <PersonalAppsTab /> : <WorkspaceAppsTab workspace={workspace} />}
     </div>
   )

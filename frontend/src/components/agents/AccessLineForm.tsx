@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import type { AccessLineIn, AccessRoleOut, HostSiteChoiceOut } from '@/api/agents'
 import {
   ADDRESS_ONLY_KINDS,
@@ -22,7 +23,6 @@ import {
 // pre-selected: it is a choice, not a default. The server decides what it will take; a refusal (422) is shown here,
 // next to the form, in the server's own words. `canGiveWrite` is only a hint (a workspace's default
 // line that drives the whole agent is its owner's call; the server still refuses).
-const FIELD = 'rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground'
 
 export function AccessLineForm({
   roles,
@@ -119,7 +119,7 @@ export function AccessLineForm({
   return (
     <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2" data-testid="access-line-form" aria-label="Add access">
       <div className="flex flex-wrap items-center gap-2">
-        <select value={kind} onChange={(e) => pickKind(e.target.value as LineKind)} aria-label="Who" className={FIELD}>
+        <select value={kind} onChange={(e) => pickKind(e.target.value as LineKind)} aria-label="Who">
           {KIND_OPTIONS.filter((k) => hostSites !== undefined || !AGENT_ONLY_KINDS.includes(k.kind)).map((k) => (
             <option key={k.kind} value={k.kind}>
               {k.label}
@@ -134,19 +134,19 @@ export function AccessLineForm({
             onChange={(e) => setEmail(e.target.value)}
             placeholder="name@example.com"
             aria-label="Their email"
-            className={`${FIELD} w-56`}
+            className="w-56"
           />
         )}
         {kind === 'workspace' && (
           <>
-            <select value={effectiveWorkspace} onChange={(e) => setWorkspace(e.target.value)} aria-label="Workspace" className={FIELD}>
+            <select value={effectiveWorkspace} onChange={(e) => setWorkspace(e.target.value)} aria-label="Workspace">
               {workspaces.map(([slug, name]) => (
                 <option key={slug} value={slug}>
                   {name}
                 </option>
               ))}
             </select>
-            <select value={atLeast} onChange={(e) => setAtLeast(e.target.value)} aria-label="Which people" className={FIELD}>
+            <select value={atLeast} onChange={(e) => setAtLeast(e.target.value)} aria-label="Which people">
               {AT_LEAST_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -162,9 +162,9 @@ export function AccessLineForm({
         {appRoleLine && (
           <>
             <input value={app} onChange={(e) => setApp(e.target.value)} placeholder="app, e.g. home"
-              aria-label="App" className={`${FIELD} w-32`} />
+              aria-label="App" className="w-32" />
             <input value={appRole} onChange={(e) => setAppRole(e.target.value)} placeholder="app role, e.g. assistant"
-              aria-label="App role" className={`${FIELD} w-44`} />
+              aria-label="App role" className="w-44" />
           </>
         )}
         {kind !== 'person' && !appRoleLine && (
@@ -173,7 +173,7 @@ export function AccessLineForm({
             onChange={(e) => setDomain(e.target.value)}
             placeholder={kind === 'domain' ? 'example.org' : 'only addresses at… (optional)'}
             aria-label={kind === 'domain' ? 'Email domain' : 'Only addresses at this domain'}
-            className={`${FIELD} w-48`}
+            className="w-48"
           />
         )}
       </div>
@@ -204,7 +204,7 @@ export function AccessLineForm({
         </label>
         {choice === 'host_site' && hostSites !== undefined && (
           hostSites.length > 0 ? (
-            <select value={site} onChange={(e) => setSite(e.target.value)} aria-label="Host site" className={`${FIELD} ml-6 w-56`}>
+            <select value={site} onChange={(e) => setSite(e.target.value)} aria-label="Host site" className="ml-6 w-56">
               <option value="">Pick a site…</option>
               {hostSites.map((c) => (
                 <option key={c.name} value={c.name}>
@@ -222,7 +222,7 @@ export function AccessLineForm({
             onChange={(e) => setSite(e.target.value)}
             placeholder="internal name, e.g. connect"
             aria-label="Internal name of the site"
-            className={`${FIELD} ml-6 w-56`}
+            className="ml-6 w-56"
           />
         )}
       </fieldset>
@@ -233,13 +233,13 @@ export function AccessLineForm({
       </label>
 
       <div className="flex items-center gap-3">
-        <button
+        <Button
           type="submit"
           disabled={busy || !ready}
-          className="rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+          size="sm"
         >
           {busy ? 'Adding…' : submitLabel}
-        </button>
+        </Button>
         {error && (
           <p role="alert" className="m-0 text-[12px] text-destructive">
             {error}

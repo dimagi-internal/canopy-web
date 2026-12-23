@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type JSX, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, buttonVariants, Textarea } from 'canopy-ui/ui'
+import { Button, buttonVariants, confirmAction, Textarea } from 'canopy-ui/ui'
 import { closeSession, listSessions, sendMessage, type ChatSession } from '@/api/chat'
 import type { AgentOut } from '@/api/agents'
 import { Markdown } from '@/components/Markdown'
@@ -374,7 +374,7 @@ function FeedCard({
       setErr(intent.why)
       return
     }
-    if (intent.confirm && !window.confirm(`${sessionTitle(s)} is still working. Close it anyway?`)) {
+    if (intent.confirm && !(await confirmAction({ title: `${sessionTitle(s)} is still working. Close it anyway?`, action: 'Close it' }))) {
       return
     }
     setBusy('done')
@@ -464,13 +464,12 @@ function FeedCard({
           <p className="text-[13px] italic text-muted-foreground">No reply text — open the chat to see where it stopped.</p>
         )}
         {long && (
-          <button
-            type="button"
+          <Button
             onClick={() => setExpanded((v) => !v)}
-            className="mt-1 text-[12px] text-primary hover:underline"
+            variant="link" size="inline" className="mt-1 text-[12px]"
           >
             {expanded ? 'Show less' : 'Show more'}
-          </button>
+          </Button>
         )}
         {s.waiting_on_you && (
           <p className="mt-2 rounded-md bg-warning/10 px-2 py-1.5 text-[12px] text-warning">

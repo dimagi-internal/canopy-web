@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Button } from 'canopy-ui/ui';
+import { ViewTabs } from '@/components/objectPage/ObjectTabs';
 import { WorkspaceBadge } from "@/components/WorkspaceBadge";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState, EmptyValue } from "@/components/EmptyState";
@@ -95,24 +97,16 @@ export default function ActivityPage() {
         title="Activity"
         subtitle={`What happened in this workspace, newest first. ${log === "turns" ? `Last ${LIMIT} runs · ` : ""}Times in ${tz}.`}
         actions={
-          <button type="button" onClick={() => void load()}
-            className="rounded border border-border px-2 py-1 text-sm text-foreground hover:bg-muted">
+          <Button onClick={() => void load()}
+            variant="outline">
             Refresh
-          </button>
+          </Button>
         }
       />
 
       {tabs.length > 1 && (
-      <nav className="mb-3 flex gap-1 border-b border-border text-sm" aria-label="Logs">
-        {tabs.map((t) => (
-          <button key={t.id} type="button"
-            onClick={() => setParams((p) => { const n = new URLSearchParams(p); if (t.id === "turns") n.delete("log"); else n.set("log", t.id); return n; })}
-            aria-current={log === t.id ? "page" : undefined}
-            className={`-mb-px border-b-2 px-3 py-1.5 ${log === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
-            {t.label}
-          </button>
-        ))}
-      </nav>
+      <ViewTabs label="Logs" className="mb-3" tabs={tabs} value={log}
+        onChange={(id) => setParams((p) => { const n = new URLSearchParams(p); if (id === "turns") n.delete("log"); else n.set("log", id); return n; })} />
       )}
 
       {log === "events" && <EventLogTable />}
@@ -257,7 +251,6 @@ function FilterRow({ label, value, options, onChange, display = (o) => o }: {
     <label className="flex items-center gap-1">
       <span className="text-muted-foreground">{label}</span>
       <select
-        className="min-h-11 rounded border border-input bg-background px-1.5 py-1 text-foreground sm:min-h-0"
         value={value ?? ""}
         onChange={(e) => onChange(e.target.value || null)}
       >

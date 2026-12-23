@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type JSX } from 'react'
-import { Button, Dialog, DialogContent, DialogTitle, Input, Textarea } from 'canopy-ui/ui'
+import { Button, confirmAction, Dialog, DialogContent, DialogTitle, Input, Textarea } from 'canopy-ui/ui'
 
 import { editArea, listAreaChanges, retireArea, type AreaChangeOut, type PulseProductAreaOut } from '@/api/products'
 import { Ago } from '@/components/Ago'
@@ -56,7 +56,7 @@ export function EditArea({ product, a, onClose, onDone }: {
             <Button type="submit" size="sm" disabled={busy || !name.trim()}>Save</Button>
             <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
             <Button type="button" size="sm" variant="ghost" className="ml-auto text-destructive" disabled={busy}
-                    onClick={() => { if (window.confirm(`Retire ${a.name}? Its numbers are kept, but it leaves this list and its key is not used again.`)) void act(() => retireArea(product, a.key)) }}>
+                    onClick={async () => { if (await confirmAction({ title: `Retire ${a.name}?`, body: 'Its numbers are kept, but it leaves this list and its key is not used again.', action: 'Retire', destructive: true })) void act(() => retireArea(product, a.key)) }}>
               Retire this area
             </Button>
           </div>

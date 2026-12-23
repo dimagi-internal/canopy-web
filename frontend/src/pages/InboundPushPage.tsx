@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
-import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
+import {
+  Button,
+  confirmAction,
+  Input,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { listAgents, type AgentOut } from '@/api/agents'
 import {
@@ -315,7 +325,7 @@ export function InboundPushPage(): JSX.Element | null {
                       <Button
                         variant="outline"
                         onClick={async () => {
-                          if (!window.confirm(`Remove ${mb.address}?`)) return
+                          if (!(await confirmAction({ title: `Remove ${mb.address}?`, action: 'Remove', destructive: true }))) return
                           await deleteMailbox(slug, mb.id).catch((e) =>
                             setError(e instanceof Error ? e.message : 'Failed'))
                           void load()
@@ -351,7 +361,6 @@ export function InboundPushPage(): JSX.Element | null {
             <label className="space-y-1 text-sm">
               <span className="text-muted-foreground">Agent</span>
               <select
-                className="h-9 rounded border border-input bg-background px-2 text-sm text-foreground"
                 value={newAgent}
                 onChange={(e) => setNewAgent(e.target.value)}
               >

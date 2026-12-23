@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { refreshRunner, type RunnerOut } from '@/api/harness'
 import { relativeAge } from '@/lib/relativeAge'
 import { Td } from '@/components/DataTable'
@@ -77,16 +78,15 @@ export function RunnerRefreshButton({ runner, onChanged }: {
   return (
     <span className="flex items-center gap-2">
       {err && <span className="text-destructive" data-testid="runner-refresh-error">{err}</span>}
-      <button
-        type="button"
+      <Button
         onClick={refresh}
         disabled={busy || pending}
         data-testid="runner-refresh"
         title={`Restart into a fresh bootstrap: update its ${what}`}
-        className="rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+        size="sm"
       >
         {busy ? 'Asking…' : pending ? 'Refresh pending…' : `Refresh runner — update ${what}`}
-      </button>
+      </Button>
     </span>
   )
 }

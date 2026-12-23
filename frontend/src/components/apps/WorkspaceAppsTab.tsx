@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import { Button, confirmAction, Switch } from 'canopy-ui/ui'
 import {
   appStoreScreenshotUrl,
   installApp,
@@ -13,7 +14,7 @@ import { Link } from 'react-router-dom'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useScopedPath } from '@/lib/scopedLinks'
 import { useWorkspaceList } from '@/workspace/WorkspaceProvider'
-import { AppListHeading, InstalledAppList, InstalledAppRow, STORE_ACTION_CLASS, StoreAppCard, StoreAppGrid } from './AppLists'
+import { AppListHeading, InstalledAppList, InstalledAppRow, StoreAppCard, StoreAppGrid } from './AppLists'
 
 /**
  * The workspace's apps, and the store they come from. An installed app is the
@@ -86,22 +87,30 @@ export function WorkspaceAppsTab({ workspace }: { workspace: string }): JSX.Elem
             actions={manage && (
               <>
                 <label className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={a.enabled} disabled={busy === a.key}
-                    onChange={(e) => run(a.key, () => updateInstalledApp(workspace, a.key, { enabled: e.target.checked }))} />
+                  <Switch
+                    label={`${a.name}: on`}
+                    checked={a.enabled}
+                    disabled={busy === a.key}
+                    onCheckedChange={(next) => run(a.key, () => updateInstalledApp(workspace, a.key, { enabled: next }))}
+                  />
                   On
                 </label>
                 {a.has_public_pages && (
                   <label className="flex items-center gap-1.5">
-                    <input type="checkbox" checked={a.public} disabled={busy === a.key}
-                      onChange={(e) => run(a.key, () => updateInstalledApp(workspace, a.key, { public: e.target.checked }))} />
+                    <Switch
+                      label={`${a.name}: public`}
+                      checked={a.public}
+                      disabled={busy === a.key}
+                      onCheckedChange={(next) => run(a.key, () => updateInstalledApp(workspace, a.key, { public: next }))}
+                    />
                     Public pages
                   </label>
                 )}
-                <button type="button" className="text-destructive hover:underline" disabled={busy === a.key}
-                  onClick={() => window.confirm(`Remove ${a.name} and every record it holds? This cannot be undone.`)
+                <Button variant="link-danger" size="inline" disabled={busy === a.key}
+                  onClick={async () => (await confirmAction({ title: `Remove ${a.name} and every record it holds?`, body: 'This cannot be undone.', action: 'Remove', destructive: true }))
                     && run(a.key, () => uninstallApp(workspace, a.key))}>
                   Remove
-                </button>
+                </Button>
               </>
             )}
           >
@@ -133,10 +142,10 @@ export function WorkspaceAppsTab({ workspace }: { workspace: string }): JSX.Elem
             cover={a.cover ? appStoreScreenshotUrl(workspace, a.key, a.cover) : undefined}
             detailsLabel="Screenshots and details"
             action={manage ? (
-              <button type="button" className={STORE_ACTION_CLASS}
+              <Button 
                 disabled={busy === a.key} onClick={() => run(a.key, () => installApp(workspace, a.key))}>
                 Install
-              </button>
+              </Button>
             ) : (
               <span className="text-sm text-muted-foreground">An admin can install it.</span>
             )}

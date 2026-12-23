@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button, Segmented } from 'canopy-ui/ui'
 import { useAuth } from '@/auth/AuthProvider'
 import type { Capability, FeedbackKind, LeaveFeedbackIn } from '@/api/storyboards'
 
@@ -93,30 +94,28 @@ export function NoteComposer({
         <p className="text-[13px] text-success" role="status">
           Thanks — your note is with the team.
         </p>
-        <button
-          type="button"
+        <Button
           onClick={() => {
             setText('')
             setState('idle')
             setOpen(true)
           }}
-          className="rounded-md border border-border px-2.5 py-1 text-[12px] text-foreground-secondary transition-colors hover:border-input hover:text-primary"
+          variant="outline" size="sm"
         >
           Add another
-        </button>
+        </Button>
       </div>
     )
   }
 
   if (!open) {
     return (
-      <button
-        type="button"
+      <Button
         onClick={() => setOpen(true)}
-        className="mt-3 self-start rounded-md border border-border px-3 py-1 text-[12px] text-foreground-secondary transition-colors hover:border-input hover:text-primary"
+        variant="outline" size="sm" className="mt-3 self-start"
       >
         {cta}
-      </button>
+      </Button>
     )
   }
 
@@ -142,28 +141,18 @@ export function NoteComposer({
     <div className="mt-3 flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {canSuggest ? (
-          <div className="inline-flex overflow-hidden rounded-md border border-border" role="group" aria-label="Note type">
-            {(['comment', 'suggestion'] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                aria-pressed={kind === k}
-                onClick={() => {
-                  setKind(k)
-                  // Hand them the real words to mutate. Only when the box is
-                  // untouched — switching tabs must never eat what someone
-                  // has already written.
-                  if (k === 'suggestion' && seedText && !text.trim()) setText(seedText)
-                  if (k === 'comment' && text === seedText) setText('')
-                }}
-                className={`px-3 py-1 text-[12px] transition-colors ${
-                  kind === k ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {k === 'comment' ? 'Comment' : 'Edit narrative'}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            label="Note type"
+            value={kind}
+            onChange={(k) => {
+              setKind(k)
+              // Hand them the real words to change, only when the box is untouched:
+              // switching must never eat what someone has already written.
+              if (k === 'suggestion' && seedText && !text.trim()) setText(seedText)
+              if (k === 'comment' && text === seedText) setText('')
+            }}
+            options={[{ value: 'comment', label: 'Comment' }, { value: 'suggestion', label: 'Edit narrative' }]}
+          />
         ) : (
           <span className="text-[11px] uppercase tracking-[0.16em] text-muted-foreground">Comment</span>
         )}
@@ -179,7 +168,7 @@ export function NoteComposer({
             ? 'Change the words to what they should say…'
             : 'What’s wrong, missing, or worth saying differently?'
         }
-        className="w-full rounded-md border border-input bg-background px-3 py-2 text-[13px] text-foreground placeholder:text-placeholder focus-visible:outline-2 focus-visible:outline-primary"
+        className="w-full"
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -191,24 +180,22 @@ export function NoteComposer({
             rememberReviewerName(e.target.value)
           }}
           placeholder="Your name (optional)"
-          className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-[12px] text-foreground placeholder:text-placeholder focus-visible:outline-2 focus-visible:outline-primary"
+          className="min-w-0 flex-1"
         />
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          <Button
             onClick={() => setOpen(false)}
-            className="rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:text-foreground"
+            variant="link-muted" size="inline" className="text-[12px] px-2"
           >
             Cancel
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             onClick={submit}
             disabled={!text.trim() || state === 'saving'}
-            className="rounded-md bg-primary px-3 py-1.5 text-[12px] font-semibold text-primary-foreground transition-[filter] hover:brightness-95 disabled:opacity-50"
+            size="sm"
           >
             {state === 'saving' ? 'Saving…' : 'Leave note'}
-          </button>
+          </Button>
         </div>
       </div>
 

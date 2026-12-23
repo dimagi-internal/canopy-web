@@ -3,6 +3,7 @@ import { clsx } from 'clsx'
 import type { DragEvent, KeyboardEvent } from 'react'
 import { REFERENCE_MIME } from 'canopy-ui/chat'
 
+import { Button } from 'canopy-ui/ui'
 import { setSessionTitle, type ChatSession } from '@/api/chat'
 import type { AgentOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
@@ -377,9 +378,9 @@ export function IdeTree({
       {filteredOut > 0 && (
         <p className="px-3 py-2 text-[11px] text-muted-foreground" data-testid="ide-filtered-out">
           {filteredOut} {filteredOut === 1 ? 'session' : 'sessions'} hidden by filters ·{' '}
-          <button type="button" onClick={showAll} className="underline hover:text-foreground" data-testid="ide-show-all">
+          <Button onClick={showAll} variant="link-muted" size="inline" data-testid="ide-show-all">
             Show all
-          </button>
+          </Button>
         </p>
       )}
     </div>

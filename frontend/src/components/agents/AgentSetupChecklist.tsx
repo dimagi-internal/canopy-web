@@ -2,6 +2,7 @@ import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { CheckCircle2, Circle, Clock, MinusCircle, Terminal } from 'lucide-react'
 
+import { Button } from 'canopy-ui/ui'
 import { getAgentSetup, type AgentSetupStepOut } from '@/api/agentCreation'
 import { getZkRecipients } from '@/api/vault'
 import { SecretSealCard } from '@/components/vault/SecretSealCard'
@@ -85,7 +86,7 @@ function MissingSecrets({ slug, onStored }: { slug: string; onStored: () => void
           <div className="flex items-center gap-2 text-[12px]">
             <span className="font-mono">{n}</span>
             {open !== n && (
-              <button type="button" className="text-primary hover:underline" onClick={() => setOpen(n)}>Add</button>
+              <Button variant="link" size="inline" onClick={() => setOpen(n)}>Add</Button>
             )}
           </div>
           {open === n && (

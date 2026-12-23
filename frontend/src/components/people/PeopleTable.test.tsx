@@ -25,7 +25,6 @@ describe('PeopleTable', () => {
     )
     const select = screen.getByLabelText('Change role for a@x.org') as HTMLSelectElement
     expect(select.tagName).toBe('SELECT')
-    expect(select.className).toContain('bg-background')
     expect(screen.queryByLabelText('Change role for b@x.org')).toBeNull()
     expect(screen.getByText('Owner')).toBeTruthy()
     expect(screen.getByText('owns the workspace')).toBeTruthy()

@@ -14,11 +14,14 @@ export function Section({
   id,
   title,
   description,
+  action,
   children,
 }: {
   id: string
   title: string
-  description?: string
+  description?: ReactNode
+  /** The section's one button ("Post an update", "New task"), level with its title. */
+  action?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -27,10 +30,15 @@ export function Section({
       aria-labelledby={`${id}-title`}
       className="mb-10 scroll-mt-6 border-t border-border pt-6 first-of-type:border-t-0 first-of-type:pt-0"
     >
-      <h2 id={`${id}-title`} className={`text-[15px] font-semibold text-foreground ${description ? '' : 'mb-3'}`}>
-        {title}
-      </h2>
-      {description && <p className="mt-0.5 mb-4 text-[12px] text-muted-foreground">{description}</p>}
+      <div className={`flex flex-wrap items-start justify-between gap-x-4 gap-y-2 ${description ? 'mb-4' : 'mb-3'}`}>
+        <div className="min-w-0">
+          <h2 id={`${id}-title`} className="text-[15px] font-semibold text-foreground">
+            {title}
+          </h2>
+          {description && <p className="mt-0.5 text-[12px] text-muted-foreground">{description}</p>}
+        </div>
+        {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+      </div>
       {children}
     </section>
   )

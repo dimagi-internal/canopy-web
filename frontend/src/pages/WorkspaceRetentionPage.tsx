@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
 
+import { Button, confirmAction } from 'canopy-ui/ui'
 import {
   deleteRetentionRule,
   getRetention,
@@ -41,8 +42,6 @@ function countsText(counts: Record<string, number>): string {
   return parts.length ? parts.join(' · ') : 'nothing'
 }
 
-const select =
-  'min-h-11 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0'
 
 export function WorkspaceRetentionPage(): JSX.Element {
   const { workspace: slug = '' } = useParams()
@@ -103,7 +102,7 @@ export function WorkspaceRetentionPage(): JSX.Element {
   }
 
   async function remove(rule: RetentionRuleOut) {
-    if (!window.confirm(`Remove "${rule.summary}"?`)) return
+    if (!(await confirmAction({ title: `Remove "${rule.summary}"?`, action: 'Remove', destructive: true }))) return
     setError(null)
     try {
       await deleteRetentionRule(slug, rule.id)
@@ -182,17 +181,16 @@ export function WorkspaceRetentionPage(): JSX.Element {
                   <Td density="cozy-gap" tone="muted">{r.created_by}</Td>
                   {manage && (
                     <Td density="cozy" nowrap align="right">
-                      <button type="button" className="px-2 text-primary hover:underline" onClick={() => startEdit(r)}>
+                      <Button variant="link" size="inline" className="px-2" onClick={() => startEdit(r)}>
                         Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="px-2 text-destructive hover:underline"
+                      </Button>
+                      <Button
+                        variant="link-danger" size="inline" className="px-2"
                         onClick={() => void remove(r)}
                         data-testid={`retention-delete-${r.id}`}
                       >
                         Remove
-                      </button>
+                      </Button>
                     </Td>
                   )}
                 </Tr>
@@ -209,22 +207,22 @@ export function WorkspaceRetentionPage(): JSX.Element {
           </h3>
           <p className="mt-1 text-[12px] text-muted-foreground">Leave a filter on &ldquo;Any&rdquo; to match everything.</p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <select aria-label="Kind" className={select} value={draft.kind}
+            <select aria-label="Kind" value={draft.kind}
               onChange={(e) => setDraft({ ...draft, kind: e.target.value as RetentionRuleIn['kind'] })}>
               <option value="">Chats and turns</option>
               {policy.choices.kinds.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
             </select>
-            <select aria-label="Source" className={select} value={draft.source}
+            <select aria-label="Source" value={draft.source}
               onChange={(e) => setDraft({ ...draft, source: e.target.value as RetentionRuleIn['source'] })}>
               <option value="">Any source</option>
               {policy.choices.sources.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
             </select>
-            <select aria-label="Started by" className={select} value={draft.principal}
+            <select aria-label="Started by" value={draft.principal}
               onChange={(e) => setDraft({ ...draft, principal: e.target.value as RetentionRuleIn['principal'] })}>
               <option value="">Anyone</option>
               {policy.choices.principals.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
             </select>
-            <select aria-label="Agent" className={select} value={draft.agent}
+            <select aria-label="Agent" value={draft.agent}
               onChange={(e) => setDraft({ ...draft, agent: e.target.value })}>
               <option value="">Any agent</option>
               {agents.map((a) => <option key={a.slug} value={a.slug}>{a.name}</option>)}
@@ -238,7 +236,7 @@ export function WorkspaceRetentionPage(): JSX.Element {
                 disabled={forever}
                 value={forever ? '' : draft.keep_days ?? ''}
                 onChange={(e) => setDraft({ ...draft, keep_days: e.target.value ? Number(e.target.value) : 1 })}
-                className="min-h-11 w-20 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground disabled:opacity-40 sm:min-h-0"
+                className="w-20"
               />
               days
             </label>
@@ -257,22 +255,21 @@ export function WorkspaceRetentionPage(): JSX.Element {
             placeholder="Why (optional) — e.g. contacts' conversations are not ours to keep"
             value={draft.note}
             onChange={(e) => setDraft({ ...draft, note: e.target.value })}
-            className="mt-2 min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0"
+            className="mt-2 w-full"
           />
           <div className="mt-2 flex items-center gap-2">
-            <button
-              type="button"
+            <Button
               onClick={() => void save()}
               disabled={busy}
               data-testid="retention-save"
-              className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40 sm:min-h-0"
+              size="sm"
             >
               {busy ? 'Saving…' : editing === null ? 'Add rule' : 'Save rule'}
-            </button>
+            </Button>
             {editing !== null && (
-              <button type="button" onClick={reset} className="px-2 text-[12px] text-muted-foreground hover:underline">
+              <Button onClick={reset} variant="link-muted" size="inline" className="text-[12px] px-2">
                 Cancel
-              </button>
+              </Button>
             )}
           </div>
         </section>
@@ -286,15 +283,14 @@ export function WorkspaceRetentionPage(): JSX.Element {
             <h3 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               What these rules would delete now
             </h3>
-            <button
-              type="button"
+            <Button
               onClick={() => void runPreview()}
               disabled={previewing}
               data-testid="retention-preview-run"
-              className="rounded-md border border-border px-2 py-0.5 text-[12px] text-foreground hover:bg-muted disabled:opacity-40"
+              variant="outline" size="xs"
             >
               {previewing ? 'Counting…' : preview ? 'Recount' : 'Preview'}
-            </button>
+            </Button>
           </div>
           <p className="mt-1 text-[12px] text-muted-foreground">
             Counts only, for this workspace&rsquo;s own chats and turns. Nothing is deleted by previewing.

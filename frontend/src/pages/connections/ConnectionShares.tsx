@@ -102,7 +102,6 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
     return (
       <select
         aria-label={`What ${label} may do`}
-        className="rounded border border-border bg-background px-1 py-0.5 text-[12px]"
         value={at}
         disabled={busy}
         onChange={(e) => void share.changeTools(() => change([...presets[Number(e.target.value)].classes]))}

@@ -278,7 +278,6 @@ export function WorkspaceMembersPage(): JSX.Element | null {
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as 'name' | 'role')}
                 aria-label="Sort members"
-                className="h-8 rounded-md border border-border bg-background px-2 text-[13px] text-foreground"
               >
                 <option value="name">Name</option>
                 <option value="role">Role</option>
