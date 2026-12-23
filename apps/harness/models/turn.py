@@ -445,7 +445,7 @@ class Turn(models.Model):
                 ),
                 name="turn_targets_agent_xor_project_xor_session",
             ),
-            # A job names its repo and belongs to an agent's schedule: never a chat
+            # A job names its repo and is an agent's (its schedule's, or an app's): never a chat
             # session's or a repo's turn, so a conversation cannot become a job.
             models.CheckConstraint(
                 condition=(

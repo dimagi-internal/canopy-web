@@ -20,6 +20,7 @@ function serves(v: WorkspaceVaultOut): string {
 export function WorkspaceVaultsSection({ slug }: { slug: string }): JSX.Element | null {
   const [vaults, setVaults] = useState<WorkspaceVaultOut[] | null>(null)
   const [name, setName] = useState('')
+  const [locked, setLocked] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const navigate = useNavigate()
   const canCreate = roleAllows(useWorkspaceRole(slug), 'own')
@@ -55,6 +56,7 @@ export function WorkspaceVaultsSection({ slug }: { slug: string }): JSX.Element 
               <tr key={v.vault_id} data-testid={`ws-vault-${v.vault_id}`}>
                 <Td density="cozy">
                   <Link to={vaultHref(v.workspace, v.vault_id)} className="font-medium text-primary hover:underline">{v.name}</Link>
+                  {v.approved_jobs_only && <span className="ml-1.5 text-muted-foreground">locked</span>}
                 </Td>
                 <Td density="cozy" className={v.kv ? 'text-muted-foreground' : 'text-warning'}>{v.kv ? `version ${v.kv}` : 'none yet'}</Td>
                 <Td density="cozy" tone="muted">{v.secrets.length}</Td>
@@ -70,7 +72,7 @@ export function WorkspaceVaultsSection({ slug }: { slug: string }): JSX.Element 
             onSubmit={(e) => {
               e.preventDefault()
               setError(null)
-              createWorkspaceVault(slug, name.trim())
+              createWorkspaceVault(slug, name.trim(), locked)
                 .then((v) => navigate(vaultHref(v.workspace, v.vault_id)))
                 .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not make the vault'))
             }}>
@@ -80,6 +82,11 @@ export function WorkspaceVaultsSection({ slug }: { slug: string }): JSX.Element 
                 className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0">
           New vault
         </button>
+        <label className="flex min-h-11 w-full items-start gap-2 text-[12px] text-muted-foreground sm:min-h-0">
+          <input type="checkbox" checked={locked} onChange={(e) => setLocked(e.target.checked)} className="mt-0.5" />
+          <span>Locked: no agent reads it. It opens only for an app&rsquo;s job a workspace owner approved, while that job runs.
+            This can&rsquo;t be changed later.</span>
+        </label>
       </form>}
       {error && <p className="mt-2 text-[12px] text-destructive" data-testid="ws-vault-error">{error}</p>}
     </section>

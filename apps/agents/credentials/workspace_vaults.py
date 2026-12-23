@@ -48,14 +48,15 @@ def binding_id(vault: Vault) -> str:
 
 # ---- making one, and what it serves ----------------------------------------------------
 
-def create(workspace, name: str, *, by) -> Vault:
+def create(workspace, name: str, *, by, approved_jobs_only: bool = False) -> Vault:
     name = (name or "").strip()
     if not name:
         raise ZkError(422, "vault_bad_name", "a vault needs a name")
     if Vault.objects.filter(workspace=workspace, kind=Vault.WORKSPACE, name=name).exists():
         raise ZkError(409, "vault_exists", f"{workspace.slug} already has a vault called {name}")
     with transaction.atomic():
-        v = Vault.objects.create(workspace=workspace, kind=Vault.WORKSPACE, name=name, created_by=by)
+        v = Vault.objects.create(workspace=workspace, kind=Vault.WORKSPACE, name=name, created_by=by,
+                                 approved_jobs_only=approved_jobs_only)
         VaultLink.objects.create(vault=v, kind=VaultLink.WORKSPACE_OWNERS, workspace=workspace,
                                  role=vault_members.ADMIN, created_by=by)
         VaultLink.objects.create(vault=v, kind=VaultLink.ATTACHED, role=vault_members.MEMBER, created_by=by)
@@ -236,16 +237,22 @@ def layers_for(agent: Agent) -> list[Vault]:
     A team's agents read only the team's own vaults: nothing is attached down into it.
 
     A project's vault counts only while the agent is a member NOW, and only when both the
-    agent and the project lie in the vault's tree (`vault_members.project_agents`)."""
+    agent and the project lie in the vault's tree (`vault_members.project_agents`).
+
+    A LOCKED vault (`Vault.approved_jobs_only`) is never among them: its machines may hold its
+    key like any other's, but it is handed out only by `job_layers`."""
     if not agent.workspace_id:
         return []
     chain = [agent.workspace_id] + list(agent.workspace.role_ancestor_slugs())  # nearest first
     depth = {slug: i for i, slug in enumerate(chain)}
-    by_tree = (VaultAttachment.objects.filter(workspace_id__in=chain, vault__kind=Vault.WORKSPACE)
+    by_tree = (VaultAttachment.objects.filter(workspace_id__in=chain, vault__kind=Vault.WORKSPACE,
+                                              vault__approved_jobs_only=False)
                .select_related("vault"))
-    by_project = (VaultAttachment.objects.filter(project__member_agents=agent, vault__kind=Vault.WORKSPACE)
+    by_project = (VaultAttachment.objects.filter(project__member_agents=agent, vault__kind=Vault.WORKSPACE,
+                                                 vault__approved_jobs_only=False)
                   .select_related("vault", "project").order_by("created_at", "pk"))
-    direct = (VaultAttachment.objects.filter(agent=agent, vault__kind=Vault.WORKSPACE)
+    direct = (VaultAttachment.objects.filter(agent=agent, vault__kind=Vault.WORKSPACE,
+                                             vault__approved_jobs_only=False)
               .select_related("vault").order_by("created_at"))
     out, seen = [], set()
     for a in sorted(by_tree, key=lambda a: (-depth[a.workspace_id], a.created_at)):
@@ -744,6 +751,25 @@ def layers_payload(agent: Agent, device_key, wanted: set[str] | None) -> list[di
     in order. A vault this device cannot open (no copy, or its person is not a member) is
     listed with `wrap: null` and no values, so the client can say which layer it is missing."""
     return _layers(layers_for(agent), device_key, wanted)
+
+
+#: (turn id, runner) -> the locked vaults that turn's approved job may open. An app above this one
+#: registers it (`on_job_vaults`); with none registered, a locked vault opens for nothing.
+_JOB_VAULTS = None
+
+
+def on_job_vaults(fn) -> None:
+    global _JOB_VAULTS
+    _JOB_VAULTS = fn
+
+
+def job_layers(turn_id: str, device_key, wanted: set[str] | None) -> list[dict]:
+    """The locked vaults an approved job opens, as `layers_payload` gives an agent's: only for the turn
+    running it, on the machine that holds that turn. Every other check on a layer (this device's copy,
+    its person's membership) stands."""
+    if not turn_id or device_key is None or _JOB_VAULTS is None:
+        return []
+    return _layers(_JOB_VAULTS(turn_id, device_key.runner), device_key, wanted)
 
 
 def runner_layers_payload(runner: Runner, device_key, wanted: set[str] | None) -> list[dict]:

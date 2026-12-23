@@ -117,7 +117,8 @@ def test_the_kinds_are_a_closed_catalog_with_typed_params(world):
     cat = {k["key"]: k for k in _client(world["alice"]).get("/api/approvals/kinds").json()}
     assert set(cat) == {"workspace.member.add", "workspace.member.set_role", "agent.admin.add", "agent.aws_role", "agent.run_turns",
                         "agent.outbound", "local_app.release", "vault.attach_agent", "agent.definition.publish", "agent.act_as",
-                        "agent.credential_change", "workspace.test_account.adopt", "fleet.new_key"}
+                        "agent.credential_change", "workspace.test_account.adopt", "fleet.new_key",
+                        "app.job"}
     add = cat["workspace.member.add"]
     assert add["needs"] and add["does"]
     assert set(add["params_schema"]["properties"]) == {"workspace", "email", "role"}

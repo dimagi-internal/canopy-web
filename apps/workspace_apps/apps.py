@@ -33,6 +33,12 @@ class WorkspaceAppsConfig(AppConfig):
         from .agent_host import Host  # noqa: PLC0415 — models: registry not ready at load
 
         app_entries.register(Host())
+        # Jobs a person approves: the kind (approvals is framework and may not import a product app),
+        # what an approved one opens, and the clock that keeps one running.
+        from . import jobs_kind  # noqa: PLC0415 — needs the app registry ready
+
+        jobs_kind.register_vaults()
+        ticks.register("workspace_apps.jobs", _jobs, 15)
 
 
 def _connection_surface(request, ref):
@@ -52,6 +58,12 @@ def _connection_share_target(ref):
     from .api import connection_share_target  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     return connection_share_target(ref)
+
+
+def _jobs() -> None:
+    from .jobs import tick  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    tick()
 
 
 def _retention() -> None:

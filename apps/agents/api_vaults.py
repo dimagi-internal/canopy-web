@@ -114,6 +114,7 @@ def _out(v: Vault, user) -> WorkspaceVaultOut:
 
     return WorkspaceVaultOut(
         vault_id=str(v.pk), workspace=v.workspace_id, name=v.name, kv=v.kv,
+        approved_jobs_only=v.approved_jobs_only,
         secrets=sorted(VaultSecret.objects.filter(vault=v).values_list("name", flat=True)),
         # Who read what is the Log's, so only its managers see reads and who changed a secret.
         secret_rows=vault_log.secret_rows(
@@ -165,13 +166,14 @@ def list_workspace_vaults(request: HttpRequest, slug: str) -> list[WorkspaceVaul
              summary="Make a workspace vault")
 @gate("own", setting=True)
 def create_workspace_vault(request: HttpRequest, slug: str, payload: VaultCreateIn) -> WorkspaceVaultOut:
-    """`{name}`. Starts with no key (kv 0) and two links: the workspace's owners
+    """`{name, approved_jobs_only}`. Starts with no key (kv 0) and two links: the workspace's owners
     own it, and everyone with full access to an agent it is attached to is a member."""
     ws = _member_of(request, slug)
     if not perms.can(request.user, ws, perms.OWN):
         raise HttpError(403, "making a workspace vault requires the owner role")
     try:
-        v = workspace_vaults.create(ws, payload.name, by=request.user)
+        v = workspace_vaults.create(ws, payload.name, by=request.user,
+                                    approved_jobs_only=payload.approved_jobs_only)
     except ZkError as exc:
         raise _problem(exc) from exc
     return _out(v, request.user)
