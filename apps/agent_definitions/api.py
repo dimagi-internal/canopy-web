@@ -463,14 +463,18 @@ def get_agent_definition_revision(request: HttpRequest, slug: str, number: int) 
             summary="One file of a revision, as it is stored")
 @gate("member")
 def get_agent_definition_file(request: HttpRequest, slug: str, number: int, path: str) -> HttpResponse:
-    """The file's bytes as `text/plain; charset=utf-8` (every stored file is UTF-8 text). 404
-    for a path the revision does not hold."""
+    """The file's bytes: `text/plain; charset=utf-8` for text, `application/octet-stream` for a
+    binary file. 404 for a path the revision does not hold."""
     agent = agent_for_read(request, slug)
     rev = _revision_or_404(agent, number)
     data = store.read_file(rev, path)
     if data is None:
         raise ProblemError(404, f"revision {number} has no file {path}", type_=TYPE_NOT_FOUND)
-    response = HttpResponse(data, content_type="text/plain; charset=utf-8")
+    try:
+        binary = "\0" in data.decode("utf-8")
+    except UnicodeDecodeError:
+        binary = True
+    response = HttpResponse(data, content_type="application/octet-stream" if binary else "text/plain; charset=utf-8")
     response["X-Content-Type-Options"] = "nosniff"
     response["Content-Security-Policy"] = "sandbox"
     return response

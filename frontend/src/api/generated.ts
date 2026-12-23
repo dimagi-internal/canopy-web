@@ -6386,8 +6386,8 @@ export interface paths {
         };
         /**
          * One file of a revision, as it is stored
-         * @description The file's bytes as `text/plain; charset=utf-8` (every stored file is UTF-8 text). 404
-         *     for a path the revision does not hold.
+         * @description The file's bytes: `text/plain; charset=utf-8` for text, `application/octet-stream` for a
+         *     binary file. 404 for a path the revision does not hold.
          */
         readonly get: operations["get_agent_definition_file"];
         readonly put?: never;
@@ -37631,6 +37631,11 @@ export interface components {
             readonly editable: readonly string[];
             /** Generated */
             readonly generated: readonly string[];
+            /**
+             * Merged
+             * @default []
+             */
+            readonly merged: readonly string[];
         };
         /** DefinitionRevisionOut */
         readonly DefinitionRevisionOut: {

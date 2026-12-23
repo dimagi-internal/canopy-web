@@ -162,6 +162,8 @@ class DefinitionPolicyOut(StrictModel):
     max_tree_bytes: int
     editable: list[str]
     generated: list[str]
+    #: Files the agent writes and canopy completes (its plugin name and version, `CANOPY_AGENT`).
+    merged: list[str] = []
 
 
 class DefinitionOut(StrictModel):

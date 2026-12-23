@@ -28,6 +28,13 @@ from django.test import Client
 from dulwich.protocol import pkt_line
 
 from apps.agent_definitions import services
+from apps.agents import definition_git as git
+from apps.agents import definition_store as store
+from apps.agents.models import Agent, AgentAdmin, AgentDefinitionRevision, AgentGitRef
+from apps.harness import caller_tokens
+from apps.harness.models import Runner, Turn
+from apps.workspaces.models import WorkspaceMembership
+from apps.workspaces.testing import a_member
 from tests.fixtures.stored_agents import (
     SLUG,
     _browser,
@@ -36,13 +43,6 @@ from tests.fixtures.stored_agents import (
     _post,
     _runner_client,
 )
-from apps.agents import definition_git as git
-from apps.agents import definition_store as store
-from apps.agents.models import Agent, AgentAdmin, AgentDefinitionRevision, AgentGitRef
-from apps.harness import caller_tokens
-from apps.harness.models import Runner, Turn
-from apps.workspaces.models import WorkspaceMembership
-from apps.workspaces.testing import a_member
 from tests.token_helpers import pat_client, pat_token
 
 pytestmark = pytest.mark.django_db
@@ -127,7 +127,7 @@ def test_discard_drops_the_draft_ref_and_rollback_commits_on_main(w, agent):
 
 
 def test_a_refused_draft_leaves_no_ref_behind(w, agent):
-    r = _draft(_browser(w["editor"]), changes=[{"path": "hooks/x.json", "content": "{}"}])
+    r = _draft(_browser(w["editor"]), changes=[{"path": ".gitmodules", "content": "x"}])
     assert r.status_code == 422
     assert git.DRAFT not in _refs(agent)
 
@@ -417,7 +417,8 @@ def _published_twice(w):
 
 def test_export_pushes_main_history_and_tags_then_the_agent_runs_from_github(w, agent, github, caplog):
     _published_twice(w)
-    assert _draft(_browser(w["editor"]), base=2).status_code == 201  # a pending draft is discarded
+    pending = [{"path": "persona.md", "content": "Something else.\n"}]
+    assert _draft(_browser(w["editor"]), base=2, changes=pending).status_code == 201  # discarded
     bare = github("olive/scout")
     agent.refresh_from_db()
     live = agent.live_revision

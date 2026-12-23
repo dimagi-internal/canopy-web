@@ -30,6 +30,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from canopy_sdk import agent_definition as policy
+from django.db.models import Sum
+from django.db.models.functions import Length
 from dulwich.bundle import read_bundle as _read_bundle
 from dulwich.object_store import MemoryObjectStore
 from dulwich.objects import Blob, Commit, ShaFile, Tree
@@ -48,6 +50,10 @@ TAG_PREFIX = "refs/tags/r"
 COMMITTER = b"canopy <agents@canopy.dimagi.com>"
 #: The author of a revision an agent wrote itself (its own login, or a turn's token).
 AGENT_AUTHOR_EMAIL = "agent@canopy.dimagi.com"
+
+#: The most one repository may hold, history included, as stored (each object compressed).
+#: A clone reads all of it into the web task's memory, which is what this bounds.
+MAX_REPO_BYTES = 200 * 1024 * 1024
 
 _FILE_MODE = 0o100644
 _EXEC_MODE = 0o100755
@@ -111,6 +117,23 @@ class AgentObjectStore(MemoryObjectStore):
             self._complete = True
         return self
 
+    def fetch(self, shas: Iterable[bytes]) -> None:
+        """Read these objects in as few queries as it takes; ones it does not hold are skipped."""
+        if self._complete:
+            return
+        want = [s.decode("ascii") for s in dict.fromkeys(shas) if s not in self._data]
+        for i in range(0, len(want), 500):
+            rows = self._model.objects.filter(**{self._owner: self.agent_id}, sha__in=want[i:i + 500])
+            for sha, type_num, data in rows.values_list("sha", "type", "data").iterator():
+                key = sha.encode("ascii")
+                self._data[key] = ShaFile.from_raw_string(type_num, zlib.decompress(bytes(data)), sha=key)
+
+    def closed(self) -> AgentObjectStore:
+        """This store with what it has read so far and no more: it queries nothing again,
+        so another thread may read it."""
+        self._complete = True
+        return self
+
     def contains_loose(self, sha) -> bool:
         key = self._to_hexsha(sha)
         return key in self._data or (not self._complete and self._row(key) is not None)
@@ -137,17 +160,27 @@ class AgentObjectStore(MemoryObjectStore):
     def add_object(self, obj: ShaFile) -> None:
         if obj.id in self._data or obj.id in self._new:
             return
-        if not self._complete and self._row(obj.id) is not None:
-            return
         self._data[obj.id] = obj.copy()
         self._new[obj.id] = obj
 
     def flush(self) -> int:
-        """Insert the objects added since the last flush; return how many."""
+        """Insert the objects added since the last flush that the repository did not hold;
+        return how many. Refused (`repo_too_large`) past `MAX_REPO_BYTES`."""
+        rows_of = self._model.objects.filter(**{self._owner: self.agent_id})
+        new = [sha.decode("ascii") for sha in self._new]
+        held: set[str] = set()
+        for i in range(0, len(new), 500):
+            held.update(rows_of.filter(sha__in=new[i:i + 500]).values_list("sha", flat=True))
+        for sha in held:
+            del self._new[sha.encode("ascii")]
         rows = [self._model(**{self._owner: self.agent_id}, sha=sha.decode("ascii"), type=obj.type_num,
                             data=zlib.compress(obj.as_raw_string()))
                 for sha, obj in self._new.items()]
         if rows:
+            before = rows_of.aggregate(n=Sum(Length("data")))["n"] or 0
+            if before + sum(len(r.data) for r in rows) > MAX_REPO_BYTES:
+                raise GitError(f"the repository would hold more than {MAX_REPO_BYTES // (1024 * 1024)} MB, "
+                               "compressed, with all its history", code="repo_too_large", status=413)
             self._model.objects.bulk_create(rows, ignore_conflicts=True, batch_size=500)
         self._new.clear()
         return len(rows)
@@ -235,8 +268,9 @@ def identity(name: str, email: str) -> bytes:
 
 
 def _walk(store, tree_sha: bytes, prefix: str = "") -> Iterator[tuple[str, int, bytes]]:
-    tree = store[tree_sha]
-    for entry in tree.iteritems():
+    entries = list(store[tree_sha].iteritems())
+    _fetch(store, [e.sha for e in entries if e.mode & 0o170000 == _DIR_MODE])
+    for entry in entries:
         name = entry.path.decode("utf-8", errors="surrogateescape")
         path = f"{prefix}{name}"
         if entry.mode & 0o170000 == _DIR_MODE:
@@ -247,10 +281,29 @@ def _walk(store, tree_sha: bytes, prefix: str = "") -> Iterator[tuple[str, int, 
 
 def files_at(store, commit_sha: str) -> dict[str, tuple[bytes, bool]]:
     """{path: (content, executable)} of a commit's tree, sorted by path."""
-    commit = store[commit_sha.encode("ascii")]
-    out = {path: (store[sha].as_raw_string(), mode == _EXEC_MODE)
-           for path, mode, sha in _walk(store, commit.tree)}
-    return dict(sorted(out.items()))
+    entries = entries_at(store, commit_sha)
+    _fetch(store, [sha for _, sha in entries.values()])
+    return {path: (store[sha].as_raw_string(), mode == _EXEC_MODE) for path, (mode, sha) in entries.items()}
+
+
+def entries_at(store, commit_sha: str) -> dict[str, tuple[int, bytes]]:
+    """{path: (mode, blob sha)} of a commit's tree, sorted by path; reads no file."""
+    return dict(sorted((path, (mode, sha)) for path, mode, sha in
+                       _walk(store, store[commit_sha.encode("ascii")].tree)))
+
+
+def _fetch(store, shas: Iterable[bytes]) -> None:
+    fetch = getattr(store, "fetch", None)  # a plain in-memory store already holds them
+    if fetch is not None:
+        fetch(shas)
+
+
+def read_paths(store, commit_sha: str, paths: Iterable[str]) -> dict[str, bytes]:
+    """{path: content} of the named files of a commit; one it does not hold is left out."""
+    entries = entries_at(store, commit_sha)
+    found = {p: entries[p][1] for p in paths if p in entries}
+    _fetch(store, found.values())
+    return {p: store[sha].as_raw_string() for p, sha in found.items()}
 
 
 def read_path(store, commit_sha: str, path: str) -> bytes | None:

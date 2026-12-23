@@ -2,6 +2,18 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.50.0 — 2026-12-23
+
+**A stored agent's definition may hold what a GitHub repository may.**
+
+- `agent_definition.check_tree` allows code, executables, tests, hooks, MCP servers, subagents, commands, lockfiles and
+  binary files. It refuses a settings file that would switch off canopy's own rails (`guard_rails`), every spelling of
+  `.git`, `.gitmodules`, and a file that is also a directory (`path_conflict`).
+- The limits are 10,000 files, 10 MB a file and 100 MB in all (they were 200, 256 KB and 2 MB).
+- `merged_paths()` names the files an agent writes and canopy completes: `.claude-plugin/plugin.json`,
+  `.claude/settings.json` and `.gitignore`. They are no longer in `generated_paths()`. `executable_paths()` is gone.
+- The secret scan takes time in proportion to a file's length, and code that names a token is no longer taken for one.
+
 ## 0.49.0 — 2026-12-23
 
 **An exception you say is expected is not counted because a library logged it.**
