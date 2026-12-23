@@ -288,6 +288,7 @@ def factory_files(agent: Agent, *, mandate: str, stakeholders: str = "", author)
     with contextlib.redirect_stderr(io.StringIO()):  # the factory warns when there is no mailbox
         rendered = render(AgentSpec(
             slug=agent.slug, display_name=agent.name, mandate=mandate, mailbox=agent.email or "",
+            google_account=agent.google_account or "",
             stakeholders=stakeholders, author_name=(author.get_full_name() or author.email) if author else "canopy",
             author_email=(author.email if author else store.CANOPY_EMAIL)))
     return {path: (content.encode("utf-8"), path.endswith(".py") or path.startswith("bin/"))
@@ -310,7 +311,8 @@ def _without_refused(files: dict[str, tuple[bytes, bool]], slug: str
 def create_stored_agent(*, slug: str, name: str, mandate: str, stakeholders: str, workspace, owner,
                         by, act_as=None, files: dict[str, tuple[bytes, bool]] | None = None,
                         bundle: bytes | None = None, message: str = "",
-                        drop_refused: bool = False) -> tuple[Agent, list[str]]:
+                        drop_refused: bool = False, email: str = "",
+                        google_account: str = "") -> tuple[Agent, list[str]]:
     """A new agent whose definition is the factory's scaffold, as revision 1, published;
     returns it and the paths of `files` it left out.
 
@@ -320,7 +322,8 @@ def create_stored_agent(*, slug: str, name: str, mandate: str, stakeholders: str
     out (the scaffold's file at that path stays) and named. `bundle` (a `git bundle` of a
     branch) keeps that history as `convert` does: every blob secret-scanned, kept under
     `refs/heads/imported`, and revision 1 a commit on its tip. Files and history together are held to one request (413).
-    `act_as`: the act-as-you permission an agent created it under, as `by`."""
+    `act_as`: the act-as-you permission an agent created it under, as `by`. `email` and
+    `google_account` are the agent's own settings, and what the scaffold is written with."""
     files = files or {}
     size = sum(len(d) for d, _ in files.values()) + len(bundle or b"")
     if size > MAX_CONVERT_BYTES:
@@ -331,7 +334,8 @@ def create_stored_agent(*, slug: str, name: str, mandate: str, stakeholders: str
     dropped: list[str] = []
     with transaction.atomic():
         agent = Agent.objects.create(slug=slug, name=name, description=mandate[:2000], workspace=workspace,
-                                     owner=owner, source=Agent.STORED, repo_url="", repo_ref="")
+                                     owner=owner, source=Agent.STORED, repo_url="", repo_ref="",
+                                     email=email, google_account=google_account)
         scaffold = factory_files(agent, mandate=mandate, stakeholders=stakeholders, author=owner or by)
         editable = {**scaffold, **_editable_only(files, slug)}
         if drop_refused:

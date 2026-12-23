@@ -30,6 +30,11 @@ class StoredAgentIn(StrictModel):
     mandate: str = Field(min_length=1, max_length=2000)
     stakeholders: str = Field(default="", max_length=2000)
     workspace: str = Field(min_length=1, max_length=80)
+    #: The address the agent sends and receives as: the agent's `email`, and what its files say.
+    #: One on a mail domain the workspace hosts gets its route too.
+    mailbox: str = Field(default="", max_length=254)
+    #: Its Google account, when that is not the mailbox.
+    google_account: str = Field(default="", max_length=254)
     #: Files laid over the factory's scaffold (one of these replaces the scaffold's at its
     #: path). The files canopy writes itself (`.claude-plugin/marketplace.json`,
     #: `bin/<slug>-email`) are ignored if sent.
@@ -248,3 +253,8 @@ class StoredAgentOut(StrictModel):
     acted_by: DefinitionActedByOut | None = None
     #: The files sent that the file policy refused and `drop_refused` left out.
     dropped: list[str] = Field(default_factory=list)
+    #: The agent's address, and what happened to its canopy mail route: `created`, `exists`,
+    #: `taken` (the address already goes elsewhere), `needs-admin` (someone who manages the
+    #: workspace's mail must add it), `not-hosted` (sign it in to Google) or `none`.
+    mailbox: str = ""
+    mailbox_route: str = "none"

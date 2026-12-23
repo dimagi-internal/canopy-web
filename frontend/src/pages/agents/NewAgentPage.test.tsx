@@ -178,10 +178,11 @@ describe('a stored agent', () => {
     fireEvent.change(screen.getByPlaceholderText('Find good first issues for new contributors.'), {
       target: { value: 'Find good first issues.' },
     })
+    fireEvent.change(screen.getByPlaceholderText(/^scout-bot@(?!dimagi-ai)/), { target: { value: 'scout@example.org' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create agent' }))
     await waitFor(() => expect(screen.getByTestId('landed').textContent).toBe('?created=stored'))
     expect(createStored).toHaveBeenCalledWith({ workspace: 'scouts', slug: 'scout-bot', name: 'Scout Bot',
-      mandate: 'Find good first issues.', stakeholders: '' })
+      mandate: 'Find good first issues.', stakeholders: '', mailbox: 'scout@example.org', google_account: '' })
     expect(scaffold).not.toHaveBeenCalled()
     expect(check).not.toHaveBeenCalled()
   })

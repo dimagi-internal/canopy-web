@@ -31,7 +31,8 @@ from apps.approvals import services as approvals
 from apps.approvals.models import ApprovalRequest
 from apps.common import redact
 from apps.harness.models import Turn
-from apps.workspaces.testing import a_workspace
+from apps.workspaces.models import WorkspaceMembership
+from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.stored_agents import (
     SLUG,
     _browser,
@@ -76,6 +77,36 @@ def test_generated_files_say_nothing_but_canopys_own(agent):
     market = json.loads(store.read_file(rev, ".claude-plugin/marketplace.json"))
     assert market["plugins"][0]["source"] == "./"
     assert json.loads(store.read_file(rev, ".claude/settings.json")) == {"env": {"CANOPY_AGENT": SLUG}}
+
+
+def test_create_takes_the_mailbox_and_routes_a_hosted_one(w, agent):
+    from apps.mail.models import MailDomain, MailRoute
+
+    MailDomain.objects.create(workspace=agent.workspace, name="dimagi.test", status="verified")
+    boss = a_member(agent.workspace, email="boss@dimagi.com", role=WorkspaceMembership.ADMIN)
+
+    def create(slug, by=boss, **extra):
+        return _post(_browser(by), "/api/agents/stored", {
+            "name": slug.title(), "slug": slug, "mandate": "Helps.", "workspace": agent.workspace_id, **extra})
+
+    r = create("porter", mailbox="porter@dimagi.test", google_account="porter@google.test")
+    assert r.status_code == 201, r.content
+    assert (r.json()["mailbox"], r.json()["mailbox_route"]) == ("porter@dimagi.test", "created")
+    made = Agent.objects.get(slug="porter")
+    assert (made.email, made.google_account) == ("porter@dimagi.test", "porter@google.test")
+    assert MailRoute.objects.filter(local_part="porter", kind=MailRoute.AGENT).exists()
+    # Its files say the same address, never a placeholder.
+    config = json.loads(store.read_file(made.live_revision, "config/agent.json"))
+    assert (config["email"], config["google_account"]) == ("porter@dimagi.test", "porter@google.test")
+    assert b"porter@example.com" not in store.read_file(made.live_revision, "README.md")
+
+    assert create("ranger", mailbox="ranger@elsewhere.test").json()["mailbox_route"] == "not-hosted"
+    # Claiming an address is the workspace's mail setting: an editor's agent has the address
+    # but not the route.
+    assert create("keeper", by=w["editor"], mailbox="keeper@dimagi.test").json()["mailbox_route"] == "needs-admin"
+    assert create("plain").json()["mailbox_route"] == "none"
+    assert create("wrong", mailbox="not an address").status_code == 422
+    assert not Agent.objects.filter(slug="wrong").exists()
 
 
 def test_create_gate(w, agent):
@@ -528,11 +559,21 @@ def test_setup_has_no_repo_or_github_step(agent):
     assert "repo" not in keys and "github" not in keys and keys[0] == "definition"
 
 
-def test_no_plugin_catalog_entry_and_no_ship_grant(w, agent):
-    from apps.harness import caller_context
+def test_catalog_lists_it_from_its_canopy_repository(w, agent):
+    from apps.agents import definition_store
     from apps.plugins import services as plugins
 
-    assert agent not in plugins.member_agents(w["owner"])
+    entry = next(p for p in plugins.catalog(w["owner"])["plugins"] if p["name"] == SLUG)
+    assert entry["source"] == {"source": "url", "url": definition_store.git_url(agent)}
+    # It has no GitHub repo to name, so the agents API still says so.
+    assert agent.id not in plugins.plugin_refs(w["owner"]) and plugins.plugin_ref(agent) is None
+    # Only the workspace's members, who are also who the repository is served to.
+    assert SLUG not in {p["name"] for p in plugins.catalog(w["outsider"])["plugins"]}
+
+
+def test_no_ship_grant(w, agent):
+    from apps.harness import caller_context
+
     assert caller_context._agent_repo(agent) == ""
     turn = Turn.objects.create(agent=agent, origin="api", prompt="x", idempotency_key="t9")
     assert caller_context._ship_grant(turn, agent, "admin") is None

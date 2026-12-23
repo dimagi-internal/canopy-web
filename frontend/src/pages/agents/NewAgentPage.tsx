@@ -124,6 +124,7 @@ export function NewAgentPage(): JSX.Element {
     try {
       const made = await createStoredAgent({
         workspace, slug: effectiveSlug, name: name.trim(), mandate: mandate.trim(), stakeholders: stakeholders.trim(),
+        mailbox: mailbox.trim(), google_account: googleAccount.trim(),
       })
       navigate(scopedPath(workspace, `/agents/${made.slug}/settings?created=stored#setup`))
     } catch (e) {
@@ -198,7 +199,7 @@ export function NewAgentPage(): JSX.Element {
         </label>
         <label className="flex items-center gap-2">
           <input type="radio" name="agent-kind" checked={stored} onChange={() => setKind('stored')} />
-          Stored agent (kept in canopy, no repository)
+          Stored agent (kept in canopy, no GitHub repository)
         </label>
       </fieldset>
 
@@ -224,7 +225,6 @@ export function NewAgentPage(): JSX.Element {
             placeholder="Find good first issues for new contributors."
           />
         </Field>
-        {!stored && <>
         <Field label="Mailbox (optional — Google or canopy-hosted)" hint={mailboxHint(mailbox, hostedDomains)}>
           <Input value={mailbox} onChange={(e) => setMailbox(e.target.value)}
             placeholder={`${effectiveSlug || 'scout'}@${hostedDomains[0] ?? 'example.org'}`} />
@@ -234,7 +234,6 @@ export function NewAgentPage(): JSX.Element {
           <Input value={googleAccount} onChange={(e) => setGoogleAccount(e.target.value)}
             placeholder={`${effectiveSlug || 'scout'}@dimagi-ai.com`} aria-label="Google account" />
         </Field>
-        </>}
         <Field label="Who it serves (optional)">
           <Input value={stakeholders} onChange={(e) => setStakeholders(e.target.value)} placeholder="the contributor team" />
         </Field>

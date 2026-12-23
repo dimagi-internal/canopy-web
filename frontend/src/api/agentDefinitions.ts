@@ -88,6 +88,8 @@ export interface NewStoredAgent {
   name: string
   mandate: string
   stakeholders: string
+  mailbox: string
+  google_account: string
 }
 
 export async function createStoredAgent(body: NewStoredAgent): Promise<StoredAgentOut> {
