@@ -64,6 +64,8 @@ READERS: dict[str, str] = {
     "apps/canopy_sessions/transcript_ingest.py": INGEST,
     "apps/canopy_sessions/transcript_read.py": CHAT,
     "apps/contacts/session_review_asks.py": PRESENCE,
+    "apps/harness/alerts/stalled_turn.py": ("the time of the newest row nobody typed, to tell a hung turn from a "
+                                            "working one; reads no words"),
     "apps/harness/api_session_sync.py": INGEST,
     "apps/harness/sensitivity.py": PLUMBING,
     "apps/harness/session_sync.py": INGEST,
