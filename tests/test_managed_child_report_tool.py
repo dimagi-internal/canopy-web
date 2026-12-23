@@ -16,8 +16,12 @@ from apps.harness.models import Turn
 from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.server import mcp
 
-from .fixtures.session_ownership import _managed_child, w  # noqa: F401 — the fixture
-from .test_managed_reports_back import _dispatched_turn, _reports_in_parent
+from .fixtures.session_ownership import (  # noqa: F401 — the fixture
+    _dispatched_turn,
+    _managed_child,
+    _reports_in_parent,
+    w,
+)
 
 pytestmark = pytest.mark.django_db
 _WORLD = w
