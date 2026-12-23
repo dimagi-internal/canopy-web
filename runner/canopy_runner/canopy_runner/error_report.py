@@ -11,12 +11,20 @@ import logging
 import subprocess
 from collections.abc import Callable, Iterable
 
+try:
+    from websocket import WebSocketException
+except ImportError:                 # the live connection is optional
+    _DROPPED: tuple[type, ...] = ()
+else:
+    _DROPPED = (WebSocketException,)
+
 logger = logging.getLogger(__name__)
 
 #: The code that is the runner's own; anything else is a library, or not named at all.
 PACKAGES = ("canopy_runner", "canopy_acp", "canopy_transcript", "canopy_cron")
-#: What a laptop meets every day and nobody can fix here: no network, a file somebody holds, a program that failed.
-NOT_OURS = (OSError, http.client.HTTPException, subprocess.SubprocessError)
+#: What a runner meets every day and nobody can fix here: no network, canopy dropping the live connection when it is
+#: deployed, a file somebody holds, a program that failed.
+NOT_OURS = (OSError, http.client.HTTPException, subprocess.SubprocessError, *_DROPPED)
 
 #: canopy's name for this part of it (`.canopy/product-areas.yaml`).
 AREA = "runners"
