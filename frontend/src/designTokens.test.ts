@@ -4,10 +4,10 @@ import { describe, expect, it } from 'vitest'
  * Design tokens are the single source of truth (CLAUDE.md, docs/architecture/frontend.md):
  * components style off semantic tokens (`bg-card`, `text-muted-foreground`, `text-warning`…),
  * never raw Tailwind palette literals (`stone-*`, `amber-*`, …) and never `dark:` variants —
- * the per-theme values live in `index.css`, which is what makes both themes work.
+ * the per-theme values live in `packages/canopy-ui/src/tokens/tokens.css`, which is what makes both themes work.
  *
  * This scans every source file in `src/` and `packages/canopy-ui/src/` and fails on either.
- * A colour a token does not yet cover gets a token in `index.css`, not a literal here.
+ * A colour a token does not yet cover gets a token there, not a literal here.
  */
 
 // Every Tailwind colour family. A utility prefix (`bg-`, `text-`, `ring-`, `from-`…) then
@@ -35,8 +35,6 @@ const ALLOWED: Record<string, string> = {
   // stock shadcn `dark:` variants or a categorical per-person hue set no token models.
   'packages/canopy-ui/src/ui/badge.tsx': 'stock shadcn dark: variants',
   'packages/canopy-ui/src/ui/button.tsx': 'stock shadcn dark: variants',
-  'packages/canopy-ui/src/ui/input.tsx': 'stock shadcn dark: variants',
-  'packages/canopy-ui/src/ui/textarea.tsx': 'stock shadcn dark: variants',
   'packages/canopy-ui/src/chat/personColor.ts': 'categorical per-person hues',
   'packages/canopy-ui/src/presence/avatar.ts': 'categorical per-person hues',
   'packages/canopy-ui/src/presence/avatar.test.ts': 'asserts those hues',

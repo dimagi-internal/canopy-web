@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Button, buttonVariants, confirmAction } from 'canopy-ui/ui'
 import { approveRunnerDeviceKey, revokeRunnerDeviceKey, type RunnerDeviceKeyOut } from '@/api/deviceKeys'
 import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -236,66 +237,61 @@ export function DeviceKeysTable({
                 {/* An approved machine that agents still wait on (approved
                     before they existed, or by someone else): one touch lets it in. */}
                 {k.can_manage && k.status === 'active' && !k.ecdh_waiting && (k.zk_pending_agents ?? []).length > 0 && (
-                  <button
-                    type="button"
+                  <Button
                     data-testid={`device-key-give-${k.id}`}
                     onClick={() => void grantAll({ key: k.id, agents: [...(k.zk_pending_agents ?? [])], done: [] })}
                     disabled={busy !== null}
-                    className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0"
+                    size="sm"
                   >
                     Give access
-                  </button>
+                  </Button>
                 )}
                 {/* My own approved machine that an agent whose vault I am only a
                     member of still waits on: I sign for it, a keeper grants it. */}
                 {k.can_manage && k.status === 'active' && !k.ecdh_waiting && (k.zk_vouch_agents ?? []).length > 0 && (
-                  <button
-                    type="button"
+                  <Button
                     data-testid={`device-key-vouch-${k.id}`}
                     onClick={() => void vouch(k)}
                     disabled={busy !== null}
-                    className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0"
+                    size="sm"
                   >
                     Confirm access
-                  </button>
+                  </Button>
                 )}
                 {k.status === 'active' && !k.ecdh_waiting && (k.zk_sign_agents ?? []).length > 0 && (
-                  <button
-                    type="button"
+                  <Button
                     data-testid={`device-key-sign-${k.id}`}
                     title="This machine holds the agent's vault but nobody you trust signed for it: until someone does, lent credentials and the agent's AWS keys do not reach it"
                     onClick={() => void sign(k)}
                     disabled={busy !== null}
-                    className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0"
+                    size="sm"
                   >
                     Give access
-                  </button>
+                  </Button>
                 )}
                 {k.can_manage && (k.status === 'pending' || k.ecdh_waiting || k.rsa_waiting) && (
-                  <button
-                    type="button"
+                  <Button
                     data-testid={`device-key-approve-${k.id}`}
                     onClick={() => void approve(k)}
                     disabled={busy !== null}
-                    className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0"
+                    size="sm"
                   >
                     Approve
-                  </button>
+                  </Button>
                 )}
                 {/* A fleet's machines are managed on the fleet's page, never one key at a time. */}
                 {k.can_manage && k.status !== 'revoked' && !k.fleet && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm(`Revoke ${k.runner_name}? It stops being able to open your agents’ secrets immediately.`)) {
+                  <Button
+                    onClick={async () => {
+                      if (await confirmAction({ title: `Revoke ${k.runner_name}?`, body: 'It stops being able to open your agents’ secrets immediately.', action: 'Revoke', destructive: true })) {
                         void act(k.id, revokeRunnerDeviceKey)
                       }
                     }}
                     disabled={busy !== null}
-                    className="min-h-11 rounded-md border border-input px-3 py-1 text-[12px] text-foreground hover:border-destructive hover:text-destructive disabled:opacity-40 sm:min-h-0"
+                    variant="destructive" size="sm"
                   >
                     Revoke
-                  </button>
+                  </Button>
                 )}
               </div>
             </li>
@@ -303,10 +299,10 @@ export function DeviceKeysTable({
         })}
       </ul>
       {revoked.length > 0 && (
-        <button type="button" className="mt-1 text-[12px] text-primary hover:underline" data-testid="device-keys-show-revoked"
+        <Button variant="link" size="inline" className="mt-1 text-[12px]" data-testid="device-keys-show-revoked"
                 onClick={() => setShowRevoked((v) => !v)}>
           {showRevoked ? 'Hide revoked' : `Show revoked (${revoked.length})`}
-        </button>
+        </Button>
       )}
       {grant && (
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[12px]"
@@ -317,15 +313,15 @@ export function DeviceKeysTable({
               : `This runner is waiting to open ${grant.agents.join(', ')}.`}
           </span>
           {grant.done.length < grant.agents.length && (
-            <button type="button" onClick={() => void grantAll()} disabled={busy !== null}
+            <Button onClick={() => void grantAll()} disabled={busy !== null}
                     data-testid="device-key-zk-grant-button"
-                    className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0">
+                    size="sm">
               Give it access
-            </button>
+            </Button>
           )}
-          <button type="button" onClick={() => setGrant(null)} className="text-muted-foreground hover:text-foreground">
+          <Button onClick={() => setGrant(null)} variant="link-muted" size="inline">
             Dismiss
-          </button>
+          </Button>
           {unlocker.element}
         </div>
       )}
@@ -441,10 +437,10 @@ function WaitingCallout({ rows, fleets, busy, onRun, onPoint }: {
       <p className="text-[13px] text-foreground">
         <span className="font-medium" data-testid="device-keys-waiting-head">{head}: {names.join(', ')}</span>
         {' '}
-        <button type="button" onClick={() => onPoint(all)} data-testid="device-keys-waiting-show"
-                className="min-h-11 text-primary hover:underline sm:min-h-0">
+        <Button onClick={() => onPoint(all)} data-testid="device-keys-waiting-show"
+                variant="link" size="inline">
           Show {n === 1 ? 'it' : 'them'}
-        </button>
+        </Button>
       </p>
       <ul className="space-y-1">
         {rows.map((k) => {
@@ -457,12 +453,12 @@ function WaitingCallout({ rows, fleets, busy, onRun, onPoint }: {
                         className="font-medium text-foreground hover:underline">{k.runner_name}</button>
                 <span className="text-warning">{' — '}{reason(k, w)}</span>
               </span>
-              <button type="button" onClick={() => onRun(k, w)} disabled={busy}
+              <Button onClick={() => onRun(k, w)} disabled={busy}
                       aria-label={`${ACTION[w]}: ${k.runner_name}`}
                       data-testid={`device-keys-waiting-act-${k.id}`}
-                      className="min-h-11 shrink-0 self-start rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0 sm:self-auto">
+                      size="sm" className="shrink-0 self-start sm:self-auto">
                 {ACTION[w]}
-              </button>
+              </Button>
             </li>
           )
         })}
@@ -477,7 +473,7 @@ function WaitingCallout({ rows, fleets, busy, onRun, onPoint }: {
                 <span className="text-warning">{' — '}{waits.join(', ')} {waits.length === 1 ? 'waits' : 'wait'} on this fleet</span>
               </span>
               <Link to={`${scopedPath(f.fleet.workspace, `/settings/topology/fleets/${f.fleet.id}`)}#agents`}
-                    className="inline-flex min-h-11 shrink-0 items-center self-start rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground sm:min-h-0 sm:self-auto">
+                    className={buttonVariants({ size: 'sm', className: 'shrink-0 self-start sm:self-auto' })}>
                 Open the fleet
               </Link>
             </li>

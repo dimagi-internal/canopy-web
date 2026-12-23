@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { fingerprint } from './zk'
 import type { PersonVerdict } from './trust'
 
@@ -73,7 +74,7 @@ export function usePersonTrust(): { confirm: ConfirmPerson; element: ReactNode }
             aria-label="Their new fingerprint, as they read it to you"
             data-testid="person-trust-typed"
             placeholder="XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX"
-            className="w-full rounded-md border border-input bg-card px-2 py-1 font-mono text-foreground"
+            className="w-full font-mono"
           />
           {typed && !verified ? (
             <p className="m-0 text-destructive" data-testid="person-trust-mismatch">
@@ -92,15 +93,15 @@ export function usePersonTrust(): { confirm: ConfirmPerson; element: ReactNode }
       )}
       <div className="flex flex-wrap gap-2">
         {verified ? (
-          <button type="button" data-testid="person-trust-ok" onClick={() => finish(true)}
-                  className="rounded-md bg-primary px-3 py-1 font-medium text-primary-foreground">
+          <Button data-testid="person-trust-ok" onClick={() => finish(true)}
+                  size="sm">
             {changed ? 'They read me this fingerprint — trust their new key' : 'It matches — trust this key'}
-          </button>
+          </Button>
         ) : null}
-        <button type="button" data-testid="person-trust-cancel" onClick={() => finish(false)}
-                className="rounded-md border border-input px-3 py-1 text-foreground">
+        <Button data-testid="person-trust-cancel" onClick={() => finish(false)}
+                variant="outline" size="sm">
           Cancel
-        </button>
+        </Button>
       </div>
     </div>
   )

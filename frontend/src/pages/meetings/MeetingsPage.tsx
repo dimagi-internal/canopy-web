@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
+import { PageHeader } from '@/components/PageHeader'
 import { listMeetings, type MeetingRow } from '@/api/meetings'
 import { errorText } from '@/api/problem'
 import { listProjects } from '@/api/work'
@@ -52,15 +53,11 @@ export default function MeetingsPage(): JSX.Element {
 
   return (
     <div className="max-w-4xl space-y-4 pb-28" data-testid="meetings-page">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">Meetings</h1>
-          <p className="text-[13px] text-muted-foreground">
-            Yours stay private until you put them in a project. Then everyone on that project can read them.
-          </p>
-        </div>
-        <Button onClick={() => setAdding((on) => !on)}>{adding ? 'Close' : 'Add a meeting'}</Button>
-      </div>
+      <PageHeader
+        title="Meetings"
+        subtitle="Yours stay private until you put them in a project. Then everyone on that project can read them."
+        actions={<Button onClick={() => setAdding((on) => !on)}>{adding ? 'Close' : 'Add a meeting'}</Button>}
+      />
       {adding && <AddMeeting workspace={workspace} projects={projects} />}
       <form onSubmit={search} className="flex gap-2">
         <input
@@ -68,7 +65,7 @@ export default function MeetingsPage(): JSX.Element {
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Search titles, people and what was said"
-          className="w-full rounded border border-border bg-background px-3 py-1.5 text-[13px]"
+          className="w-full"
         />
         <Button type="submit" variant="outline">
           Search

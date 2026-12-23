@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { copyText } from 'canopy-ui/lib'
+import { Button, buttonVariants, confirmAction } from 'canopy-ui/ui'
 import { createSession, sendMessage } from '@/api/chat'
 import {
   addHelper,
@@ -75,9 +76,7 @@ function Section({ title, children, actions }: { title: string; children: ReactN
   )
 }
 
-const BTN = 'rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50'
-const PRIMARY = 'rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-80 disabled:opacity-50'
-const INPUT = 'w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm'
+const INPUT = 'w-full'
 
 /** A member without the maintainer role: say what this page is, who can change the app, and the way back. */
 export function NotAMaintainer({ workspace, app }: { workspace: string; app: InstalledApp }) {
@@ -104,7 +103,7 @@ export function NotAMaintainer({ workspace, app }: { workspace: string; app: Ins
                 <span className="ml-1 text-xs text-muted-foreground">{a.role}</span></li>)}
             </ul>
           ) : <p className="mb-3 text-sm text-muted-foreground">Ask a workspace admin.</p>}
-        <Link className={BTN} to={scoped(`/apps/${app.key}`)}>Open {app.name}</Link>
+        <Link className={buttonVariants({ variant: 'outline' })} to={scoped(`/apps/${app.key}`)}>Open {app.name}</Link>
       </Section>
     </div>
   )
@@ -180,10 +179,10 @@ export default function WorkspaceAppCustomizePage() {
         <Section title={`Update available: ${app.template} ${app.upgrade_available}`}>
           {changelog && <p className="mb-3 whitespace-pre-wrap text-sm text-muted-foreground">{changelog}</p>}
           <p className="mb-3 text-sm">Your changes are carried onto the new version in a draft. Anything that no longer fits is set aside for you to look at — nothing breaks the live app.</p>
-          <button type="button" className={PRIMARY} disabled={busy}
+          <Button  disabled={busy}
             onClick={() => run(() => startDraft(workspace, app.key, { upgrade: true, note: `update to ${app.upgrade_available}` }))}>
             Try the update in a draft
-          </button>
+          </Button>
         </Section>
       )}
 
@@ -198,9 +197,9 @@ export default function WorkspaceAppCustomizePage() {
               await ask(workspace, app, text, agent)
             }, 'Draft started, and the agent is on it. Its changes appear below as it makes them.')} />
           <div className="mt-3">
-            <button type="button" className={BTN} disabled={busy} onClick={() => run(() => startDraft(workspace, app.key))}>
+            <Button variant="outline" disabled={busy} onClick={() => run(() => startDraft(workspace, app.key))}>
               Or start a draft and change it yourself
-            </button>
+            </Button>
           </div>
         </Section>
       ) : (
@@ -235,11 +234,11 @@ export default function WorkspaceAppCustomizePage() {
                 </td>
                 <Td density="none" align="right">
                   {(v.status === 'superseded') && !draft && (
-                    <button type="button" className="text-primary hover:underline" disabled={busy}
-                      onClick={() => window.confirm(`Make version ${v.number} live again? (It becomes a new version; nothing is lost.)`)
+                    <Button variant="link" size="inline" disabled={busy}
+                      onClick={async () => (await confirmAction({ title: `Make version ${v.number} live again?`, body: 'It becomes a new version; nothing is lost.', action: 'Restore' }))
                         && run(() => rollbackTo(workspace, app.key, v.number), `Version ${v.number} is live again.`)}>
                       Restore
-                    </button>
+                    </Button>
                   )}
                 </Td>
               </Tr>
@@ -288,8 +287,8 @@ function Privacy({ workspace, app }: { workspace: string; app: InstalledApp }) {
         </table>
       ) : <p className="mt-2 text-sm">This app has no retention rules.</p>}
       {rules && rules.some((r) => r.count > 0) && (
-        <button type="button" className={`${BTN} mt-3`} onClick={async () => {
-          if (!window.confirm('Anonymize or delete these records now? This cannot be undone.')) return
+        <Button variant="outline" className="mt-3" onClick={async () => {
+          if (!(await confirmAction({ title: 'Anonymize or delete these records now?', body: 'This cannot be undone.', action: 'Apply the rules', destructive: true }))) return
           try {
             const done = await retentionApply(workspace, app.key)
             setMsg(`Done: ${Object.entries(done).map(([k, n]) => `${k} ${n}`).join(', ')}`)
@@ -297,14 +296,14 @@ function Privacy({ workspace, app }: { workspace: string; app: InstalledApp }) {
           } catch (e) {
             setMsg(e instanceof Error ? e.message : String(e))
           }
-        }}>Run the rules now</button>
+        }}>Run the rules now</Button>
       )}
       <div className="mt-5 flex flex-wrap items-end gap-2">
         <label className="block text-sm">
           <span className="mb-1 block font-medium">Export everything about one person (a data request)</span>
           <input className={INPUT} type="email" placeholder="their email" value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
-        <button type="button" className={BTN} disabled={!email} onClick={async () => {
+        <Button variant="outline" disabled={!email} onClick={async () => {
           try {
             const data = await subjectExport(workspace, app.key, email)
             const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
@@ -316,7 +315,7 @@ function Privacy({ workspace, app }: { workspace: string; app: InstalledApp }) {
           } catch (e) {
             setMsg(e instanceof Error ? e.message : String(e))
           }
-        }}>Download</button>
+        }}>Download</Button>
       </div>
       {msg && <p className="mt-2 text-sm">{msg}</p>}
     </Section>
@@ -371,13 +370,13 @@ function AskAgent({ workspace, app, draftId, busy, onAsk }: {
       <div className="flex flex-wrap items-center gap-2">
         {reachable.length > 0 ? (
           <>
-            <select aria-label="Agent to ask" className="rounded-md border border-border bg-background px-2 py-1.5 text-sm" value={agent} onChange={(e) => setAgent(e.target.value)}>
+            <select aria-label="Agent to ask" value={agent} onChange={(e) => setAgent(e.target.value)}>
               {reachable.map((a) => <option key={a.slug} value={a.slug}>{a.name}{a.home !== workspace ? ` (from ${a.home})` : ''}</option>)}
             </select>
-            <button type="button" className={PRIMARY} disabled={busy || !text.trim() || !picked}
+            <Button  disabled={busy || !text.trim() || !picked}
               onClick={() => { if (picked) { onAsk(text.trim(), picked); setText('') } }}>
               {draftId ? 'Ask' : 'Start a draft and ask'}
-            </button>
+            </Button>
           </>
         ) : helpers === null ? (
           <span className="text-sm text-muted-foreground">Looking for agents you can ask…</span>
@@ -426,13 +425,13 @@ function OwnClaude({ workspace, app, open }: { workspace: string; app: Installed
           In Claude, add a custom connector with this address, and sign in to canopy when it asks:
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <code className="rounded bg-muted px-2 py-1 text-xs text-foreground">{MCP_URL}</code>
-            <button type="button" className="text-xs text-primary hover:underline" onClick={() => copy('url', MCP_URL)}>{copied === 'url' ? 'Copied' : 'Copy'}</button>
+            <Button variant="link" size="inline" className="text-xs" onClick={() => copy('url', MCP_URL)}>{copied === 'url' ? 'Copied' : 'Copy'}</Button>
           </div>
         </li>
         <li>
           Start a chat with this, and finish the last line in your own words:
           <pre className="mt-1 whitespace-pre-wrap rounded bg-muted p-2 text-xs text-foreground">{prompt}</pre>
-          <button type="button" className="text-xs text-primary hover:underline" onClick={() => copy('prompt', prompt)}>{copied === 'prompt' ? 'Copied' : 'Copy'}</button>
+          <Button variant="link" size="inline" className="text-xs" onClick={() => copy('prompt', prompt)}>{copied === 'prompt' ? 'Copied' : 'Copy'}</Button>
         </li>
         <li>Its changes appear in the draft here, like anyone else's. It acts as you, so it can do only what you can.</li>
       </ol>
@@ -462,8 +461,8 @@ function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
   return (
     <>
       <Section title={`Draft v${draft.number}${draft.origin === 'upgrade' ? ` — update to template ${draft.template_version}` : ''}`}
-        actions={<button type="button" className="text-sm text-destructive hover:underline" disabled={busy}
-          onClick={() => window.confirm('Throw this draft and its test copy away?') && run(() => discardDraft(workspace, app.key), 'Draft discarded.')}>Discard draft</button>}>
+        actions={<Button variant="link-danger" size="inline" className="text-sm" disabled={busy}
+          onClick={async () => (await confirmAction({ title: 'Discard this draft and its test copy?', action: 'Discard', destructive: true })) && run(() => discardDraft(workspace, app.key), 'Draft discarded.')}>Discard draft</Button>}>
         {r.template_change && (
           <div className="mb-4 rounded-md border border-primary/30 bg-primary/10 p-3 text-sm">
             <div className="font-medium">Template update {r.template_change.from} → {r.template_change.to}</div>
@@ -488,7 +487,7 @@ function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
                     <div>{q.summary}</div>
                     <div className="text-xs text-muted-foreground">Why: {q.reason}{q.intent ? ` · You asked: “${q.intent}”` : ''}</div>
                   </div>
-                  <button type="button" className={BTN} disabled={busy} onClick={() => run(() => removeChange(workspace, app.key, q.id))}>Remove</button>
+                  <Button variant="outline" disabled={busy} onClick={() => run(() => removeChange(workspace, app.key, q.id))}>Remove</Button>
                 </li>
               ))}
             </ul>
@@ -507,8 +506,8 @@ function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
                     {c.risk && c.new && <span className="ml-1 rounded bg-warning/15 px-1.5 text-xs">needs an admin: {c.risk}</span>}</div>
                   {c.intent && <div className="text-xs text-muted-foreground">“{c.intent}” — {c.by}</div>}
                 </div>
-                <button type="button" className="text-xs text-muted-foreground hover:text-destructive" disabled={busy}
-                  onClick={() => run(() => removeChange(workspace, app.key, c.id))}>Remove</button>
+                <Button variant="link-danger" size="inline" className="text-xs" disabled={busy}
+                  onClick={() => run(() => removeChange(workspace, app.key, c.id))}>Remove</Button>
               </li>
             ))}
           </ul>
@@ -536,12 +535,12 @@ function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
         <p className="mb-2 text-sm">Open the draft's test copy — sample candidates, nothing is emailed or made live:</p>
         <div className="mb-4 flex flex-wrap gap-2">
           {pages.map((p) => (
-            <Link key={p.slug} className={BTN} to={testHref(p.slug)}>{p.title}{p.audience === 'public' ? ' (as a visitor)' : ''}</Link>
+            <Link key={p.slug} className={buttonVariants({ variant: 'outline' })} to={testHref(p.slug)}>{p.title}{p.audience === 'public' ? ' (as a visitor)' : ''}</Link>
           ))}
         </div>
         <div className="mb-4">
           <div className="flex items-center gap-2">
-            <button type="button" className={BTN} disabled={busy} onClick={() => run(() => runChecks(workspace, app.key))}>Run the checks</button>
+            <Button variant="outline" disabled={busy} onClick={() => run(() => runChecks(workspace, app.key))}>Run the checks</Button>
             {checks.ran_at && <span className={`text-sm ${checks.ok ? 'text-success' : 'text-destructive'}`}>{checks.ok ? 'All checks pass.' : 'Some checks fail.'}</span>}
           </div>
           {checks.results && (
@@ -553,10 +552,10 @@ function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" className={PRIMARY} disabled={busy || r.quarantine.length > 0 || needsAdmin}
+          <Button  disabled={busy || r.quarantine.length > 0 || needsAdmin}
             onClick={() => run(() => publishDraft(workspace, app.key), 'Published — the draft is now the live app.')}>
             Publish
-          </button>
+          </Button>
           {needsAdmin && <span className="text-sm text-muted-foreground">This draft{updateRisks.length > 0 ? '’s template update' : ''} changes what the public sees or who can do what, so a workspace admin publishes it.</span>}
           {r.quarantine.length > 0 && <span className="text-sm text-muted-foreground">Deal with the set-aside changes first.</span>}
           <span className="text-xs text-muted-foreground">Publishing runs the checks again first.</span>
@@ -584,7 +583,7 @@ function AddQuestion({ m, busy, add }: { m: Manifest; busy: boolean; add: (ops: 
       </select>
       <input className={INPUT} placeholder="The question, e.g. Do you need visa sponsorship?" value={label} onChange={(e) => setLabel(e.target.value)} />
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <select className="rounded-md border border-border bg-background px-2 py-1.5" value={type} onChange={(e) => setType(e.target.value)}>
+        <select value={type} onChange={(e) => setType(e.target.value)}>
           <option value="text">Short answer</option><option value="longtext">Long answer</option><option value="bool">Yes / no</option>
           <option value="enum">Choose one</option><option value="number">Number</option><option value="date">Date</option>
           <option value="url">Link</option><option value="file">File</option>
@@ -592,7 +591,7 @@ function AddQuestion({ m, busy, add }: { m: Manifest; busy: boolean; add: (ops: 
         <label className="flex items-center gap-1"><input type="checkbox" checked={required} onChange={(e) => setRequired(e.target.checked)} /> Required</label>
       </div>
       {type === 'enum' && <input className={INPUT} placeholder="Choices, separated by commas" value={options} onChange={(e) => setOptions(e.target.value)} />}
-      <button type="button" className={BTN} disabled={busy || key.length < 3 || !a}
+      <Button variant="outline" disabled={busy || key.length < 3 || !a}
         onClick={() => {
           const field: Record<string, unknown> = { type, label, required }
           if (type === 'enum') field.options = options.split(',').map((s) => s.trim()).filter(Boolean)
@@ -600,7 +599,7 @@ function AddQuestion({ m, busy, add }: { m: Manifest; busy: boolean; add: (ops: 
             { op: 'set_action', action, add_input: [key], intent }])
           setLabel('')
           setOptions('')
-        }}>Add question</button>
+        }}>Add question</Button>
       {required && <p className="text-xs text-muted-foreground">A required question can make the checks fail if a form the app relies on doesn't ask it — run the checks to see.</p>}
     </div>
   )
@@ -626,12 +625,12 @@ function AddOption({ m, busy, add }: { m: Manifest; busy: boolean; add: (op: Rec
         {list?.options.map((o) => <option key={o} value={o}>Before “{o}”</option>)}
       </select>
       <div className="text-xs text-muted-foreground">Now: {list?.options.join(' → ')}</div>
-      <button type="button" className={BTN} disabled={busy || !option.trim() || !list}
+      <Button variant="outline" disabled={busy || !option.trim() || !list}
         onClick={() => {
           add({ op: 'add_option', collection: list!.collection, field: list!.field, option: option.trim(), ...(before ? { before } : {}),
             intent: `Add “${option.trim()}” to ${list!.label}${before ? ` before “${before}”` : ''}.` })
           setOption('')
-        }}>Add</button>
+        }}>Add</Button>
     </div>
   )
 }
@@ -664,10 +663,10 @@ function Settings({ m, busy, save }: { m: Manifest; busy: boolean; save: (ops: R
           </label>
         ))}
       </div>
-      <button type="button" className={BTN} disabled={busy || changed.length === 0}
+      <Button variant="outline" disabled={busy || changed.length === 0}
         onClick={() => save(changed.map((k) => ({ op: 'set_setting', key: k, value: values[k], intent: `Set “${m.settings[k].label}”.` })))}>
         Save {changed.length || ''} setting{changed.length === 1 ? '' : 's'} to the draft
-      </button>
+      </Button>
     </div>
   )
 }
@@ -741,7 +740,7 @@ export function Maintainers({ workspace, app }: { workspace: string; app: Instal
     control: g.kind === 'team' && g.team === 'elsewhere'
       ? <span className="text-[12px] text-muted-foreground">{g.role}</span>
       : (
-        <select className="rounded-md border border-border bg-background px-2 py-1 text-sm" aria-label={`Role for ${nameOf(g)}`}
+        <select aria-label={`Role for ${nameOf(g)}`}
           value={g.role} disabled={busy} onChange={(e) => changeRole(g, e.target.value)}>
           {roles.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
@@ -772,7 +771,7 @@ export function Maintainers({ workspace, app }: { workspace: string; app: Instal
       </div>
       <label className="mb-2 flex items-center gap-2 text-sm">
         Give the role
-        <select className="rounded-md border border-border bg-background px-2 py-1 text-sm" aria-label="Role to give"
+        <select aria-label="Role to give"
           value={role} onChange={(e) => setGiving(e.target.value)}>
           {roles.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
@@ -825,16 +824,16 @@ function Publishers({ workspace, app }: { workspace: string; app: InstalledApp }
               <Td density="cozy">{r.name}{r.agent && <span className="ml-1 text-xs text-muted-foreground">agent</span>}
                 <div className="text-xs text-muted-foreground">{r.email}</div></Td>
               <td>
-                <select className="rounded-md border border-border bg-background px-2 py-1 text-sm" aria-label={`Level for ${r.name}`}
+                <select aria-label={`Level for ${r.name}`}
                   value={r.level} onChange={(e) => change(() => setMaintainer(workspace, app.key, r.email, e.target.value as MaintainerLevel))}>
                   {LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
                 </select>
               </td>
               <Td density="none" tone="muted" className="text-xs">{r.granted_by ? `by ${r.granted_by}, ` : ''}{r.granted_at.slice(0, 10)}</Td>
               <Td density="none" align="right">
-                <button type="button" className="text-xs text-muted-foreground hover:text-destructive"
-                  onClick={() => window.confirm(`Stop ${r.name} publishing new versions of ${app.name}?`)
-                    && change(() => removeMaintainer(workspace, app.key, r.id))}>Remove</button>
+                <Button variant="link-danger" size="inline" className="text-xs"
+                  onClick={async () => (await confirmAction({ title: `Stop ${r.name} publishing new versions of ${app.name}?`, action: 'Stop' }))
+                    && change(() => removeMaintainer(workspace, app.key, r.id))}>Remove</Button>
               </Td>
             </Tr>
           ))}

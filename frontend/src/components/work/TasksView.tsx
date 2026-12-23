@@ -9,7 +9,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type React
 import { useSearchParams } from 'react-router-dom'
 import { ChevronDown, ChevronRight, ListFilter, Search, X } from 'lucide-react'
 import { cn } from 'canopy-ui/lib'
-import { Segmented } from 'canopy-ui/ui'
+import { Button, Chip, Segmented } from 'canopy-ui/ui'
+import { ViewTabs } from '@/components/objectPage/ObjectTabs'
 import { CreateButton } from '@/components/CreateButton'
 
 import {
@@ -56,9 +57,10 @@ import {
 } from './viewState'
 import { errorText } from '../../api/problem'
 
-const SELECT = 'h-7 rounded border border-input bg-background px-1.5 text-[12px] text-foreground'
 const COUNT_KEYS = ['agent', 'project', 'status', 'waiting', 'assignee', 'created_by', 'label', 'priority', 'category', 'kind'] as const
 const COUNT_DEBOUNCE_MS = 800
+/** Whether the viewer keeps the filter dropdowns open. */
+const FILTERS_OPEN_KEY = 'canopy:tasks-filters-open'
 
 const LAYOUTS: { value: Layout; label: string }[] = [
   { value: 'table', label: 'Table' },
@@ -473,8 +475,14 @@ export function TasksView({
     })
 
   const show = (key: keyof TaskQuery) => !(key in pinned)
-  // Below sm the dropdowns, search, grouping and layout fold into one Filter button.
-  const [filtersOpen, setFiltersOpen] = useState(false)
+  // The dropdowns fold behind one button, at every width: nine controls in a row above the
+  // list hid the two everyone uses (status, search). Left open, they stay open in this browser.
+  const [filtersOpen, setFiltersOpen] = useState(() => readStored(FILTERS_OPEN_KEY) === '1')
+  const toggleFilters = () =>
+    setFiltersOpen((on) => {
+      writeStored(FILTERS_OPEN_KEY, on ? '' : '1')
+      return !on
+    })
   const activeFilters = [
     show('assignee') && state.assignee,
     show('project') && state.project,
@@ -482,9 +490,9 @@ export function TasksView({
     show('priority') && state.priority,
     show('kind') && state.kind,
     state.due,
-    state.q,
+    state.group,
+    state.sort,
   ].filter(Boolean).length
-  const foldable = filtersOpen ? 'flex basis-full flex-wrap items-center gap-1.5 sm:contents' : 'hidden sm:contents'
 
   const createButton = canCreate ? (
     <CreateButton className={header ? undefined : 'order-last ml-auto'} onClick={startCreate} title="New task (C)">
@@ -496,169 +504,37 @@ export function TasksView({
     <div className="min-w-0" data-testid="tasks-view">
       {header?.(createButton)}
       {tabList.length > 0 && (
-        <div role="tablist" aria-label="Tasks" className="mb-3 flex flex-wrap gap-1 border-b border-border">
-          {tabList.map((id) => {
-            const tab = TABS.find((t) => t.id === id)
-            if (!tab) return null
-            const on = state.tab === id
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                data-testid={`tab-${id}`}
-                onClick={() => update((next) => next.set('tab', id))}
-                className={cn(
-                  '-mb-px border-b-2 px-2.5 py-1.5 text-[13px] font-medium',
-                  on ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {tab.label}
-                {counts[id] !== undefined && <span className="ml-1.5 text-[12px] font-normal text-muted-foreground">{counts[id]}</span>}
-              </button>
-            )
-          })}
-        </div>
+        <ViewTabs label="Tasks" className="mb-3" value={state.tab} onChange={(id) => update((next) => next.set('tab', id))}
+          tabs={TABS.filter((t) => tabList.includes(t.id)).map((t) => ({ ...t, count: counts[t.id] }))} />
       )}
 
       <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]" aria-label="Filters" role="group">
         <div
-          className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md border border-border bg-card p-0.5 sm:flex-wrap"
+          className="inline-flex max-w-full items-center gap-1 overflow-x-auto sm:flex-wrap"
           role="group"
           aria-label="Status"
         >
           {CATEGORIES.map((c) => {
             const on = state.categories.includes(c)
             return (
-              <button
-                key={c}
-                type="button"
-                aria-pressed={on}
-                data-testid={`category-${c}`}
-                onClick={() => toggleCategory(c)}
-                className={cn(
-                  'shrink-0 whitespace-nowrap rounded px-1 py-0.5 sm:px-1.5',
-                  on ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
+              <Chip key={c} pressed={on} onPressedChange={() => toggleCategory(c)} data-testid={`category-${c}`}>
                 {names?.[c] || DEFAULT_CATEGORY_NAMES[c]}
-              </button>
+              </Chip>
             )
           })}
         </div>
-        <button
-          type="button"
+        <Button
+          size="sm"
+          variant="outline"
           aria-expanded={filtersOpen}
           data-testid="filters-toggle"
-          onClick={() => setFiltersOpen((on) => !on)}
-          className={cn(
-            'inline-flex h-7 items-center gap-1 rounded border px-2 sm:hidden',
-            activeFilters ? 'border-primary/40 bg-primary/10 text-primary' : 'border-input bg-background text-foreground',
-          )}
+          onClick={toggleFilters}
+          className={activeFilters ? 'border-primary/40 text-primary' : undefined}
         >
-          <ListFilter className="size-3.5" aria-hidden="true" />
-          Filter{activeFilters ? ` · ${activeFilters}` : ''}
-        </button>
-        {/* With no page header: last in the first row's order, so a phone has it beside Filter. */}
-        {!header && createButton}
-        <div className={foldable} data-testid="filters-more">
-        {show('assignee') && (
-          <select aria-label="Assignee" value={state.assignee} onChange={(e) => setParam('assignee', e.target.value)} className={SELECT}>
-            <option value="">Anyone</option>
-            <option value="me">Me</option>
-            <option value="none">Unassigned</option>
-            {directory.agents.map((a) => (
-              <option key={a.slug} value={`agent:${a.slug}`}>
-                {agentName(a.slug, [a])}
-              </option>
-            ))}
-            {directory.people.map((m) => (
-              <option key={m.user_id} value={m.email}>
-                {m.email}
-              </option>
-            ))}
-          </select>
-        )}
-        {show('project') && (
-          <select aria-label="Project" value={state.project} onChange={(e) => setParam('project', e.target.value)} className={SELECT}>
-            <option value="">Any project</option>
-            <option value="none">No project</option>
-            {directory.projects.map((p) => (
-              <option key={p.id} value={p.address}>
-                {p.name}
-              </option>
-            ))}
-            {state.project && state.project !== 'none' && !directory.projects.some((p) => p.address === state.project) && (
-              <option value={state.project}>{state.project}</option>
-            )}
-          </select>
-        )}
-        {show('label') && (
-          <select aria-label="Label" value={state.label} onChange={(e) => setParam('label', e.target.value)} className={SELECT}>
-            <option value="">Any label</option>
-            {directory.labels.map((l) => (
-              <option key={l.id} value={l.name}>
-                {l.name}
-              </option>
-            ))}
-            {state.label && !directory.labels.some((l) => l.name === state.label) && <option value={state.label}>{state.label}</option>}
-          </select>
-        )}
-        {show('priority') && (
-          <select aria-label="Priority" value={state.priority} onChange={(e) => setParam('priority', e.target.value)} className={SELECT}>
-            <option value="">Any priority</option>
-            {PRIORITIES.map((p) => (
-              <option key={p.value} value={String(p.value)}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        )}
-        {show('kind') && (
-          <select aria-label="Kind" value={state.kind} onChange={(e) => setParam('kind', e.target.value)} className={SELECT}>
-            <option value="">Work and ideas</option>
-            <option value="work">Work</option>
-            <option value="idea">Ideas</option>
-          </select>
-        )}
-        <select aria-label="Due" value={state.due} onChange={(e) => setParam('due', e.target.value)} className={SELECT}>
-          <option value="">Any due date</option>
-          <option value="overdue">Overdue</option>
-          <option value="week">Due this week</option>
-          <option value="none">No due date</option>
-        </select>
+          <ListFilter aria-hidden="true" />
+          Filter and sort{activeFilters ? ` · ${activeFilters}` : ''}
+        </Button>
         <SearchBox value={state.q} onChange={(q) => setParam('q', q)} />
-        {state.batch && (
-          <button
-            type="button"
-            onClick={() => setParam('batch', '')}
-            title="Showing one batch — click to clear it"
-            data-testid="filter-batch"
-            className="inline-flex h-7 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-1.5 text-primary"
-          >
-            Batch {state.batch} <X className="size-3" aria-hidden="true" />
-          </button>
-        )}
-        </div>
-      </div>
-
-      <div className={cn('mb-3 flex-wrap items-center gap-1.5 text-[12px]', filtersOpen ? 'flex' : 'hidden sm:flex')}>
-        <div className={foldable}>
-        <select aria-label="Group by" value={state.group} onChange={(e) => setParam('group', e.target.value as GroupBy)} className={SELECT}>
-          {GROUPS.map((g) => (
-            <option key={g.value || 'none'} value={g.value}>
-              {g.value ? `Group: ${g.label}` : g.label}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Sort" value={state.sort} onChange={(e) => setParam('sort', e.target.value)} className={SELECT}>
-          {SORTS.map((s) => (
-            <option key={s.value || 'default'} value={s.value}>
-              Sort: {s.label}
-            </option>
-          ))}
-        </select>
         <Segmented
           label="Layout"
           size="xs"
@@ -676,22 +552,114 @@ export function TasksView({
             onError={setError}
           />
         )}
-        </div>
+        {state.batch && (
+          <Chip pressed onPressedChange={() => setParam('batch', '')} title="Showing one batch — click to clear it" data-testid="filter-batch">
+            Batch {state.batch} <X className="size-3" aria-hidden="true" />
+          </Chip>
+        )}
+        {!header && createButton}
+      </div>
+
+      <div
+        data-testid="filters-more"
+        role="group"
+        aria-label="More filters"
+        className={cn('mb-3 flex-wrap items-center gap-1.5 text-[12px]', filtersOpen ? 'flex' : 'hidden')}
+      >
+        {show('assignee') && (
+          <select aria-label="Assignee" value={state.assignee} onChange={(e) => setParam('assignee', e.target.value)}>
+            <option value="">Anyone</option>
+            <option value="me">Me</option>
+            <option value="none">Unassigned</option>
+            {directory.agents.map((a) => (
+              <option key={a.slug} value={`agent:${a.slug}`}>
+                {agentName(a.slug, [a])}
+              </option>
+            ))}
+            {directory.people.map((m) => (
+              <option key={m.user_id} value={m.email}>
+                {m.email}
+              </option>
+            ))}
+          </select>
+        )}
+        {show('project') && (
+          <select aria-label="Project" value={state.project} onChange={(e) => setParam('project', e.target.value)}>
+            <option value="">Any project</option>
+            <option value="none">No project</option>
+            {directory.projects.map((p) => (
+              <option key={p.id} value={p.address}>
+                {p.name}
+              </option>
+            ))}
+            {state.project && state.project !== 'none' && !directory.projects.some((p) => p.address === state.project) && (
+              <option value={state.project}>{state.project}</option>
+            )}
+          </select>
+        )}
+        {show('label') && (
+          <select aria-label="Label" value={state.label} onChange={(e) => setParam('label', e.target.value)}>
+            <option value="">Any label</option>
+            {directory.labels.map((l) => (
+              <option key={l.id} value={l.name}>
+                {l.name}
+              </option>
+            ))}
+            {state.label && !directory.labels.some((l) => l.name === state.label) && <option value={state.label}>{state.label}</option>}
+          </select>
+        )}
+        {show('priority') && (
+          <select aria-label="Priority" value={state.priority} onChange={(e) => setParam('priority', e.target.value)}>
+            <option value="">Any priority</option>
+            {PRIORITIES.map((p) => (
+              <option key={p.value} value={String(p.value)}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        )}
+        {show('kind') && (
+          <select aria-label="Kind" value={state.kind} onChange={(e) => setParam('kind', e.target.value)}>
+            <option value="">Work and ideas</option>
+            <option value="work">Work</option>
+            <option value="idea">Ideas</option>
+          </select>
+        )}
+        <select aria-label="Due" value={state.due} onChange={(e) => setParam('due', e.target.value)}>
+          <option value="">Any due date</option>
+          <option value="overdue">Overdue</option>
+          <option value="week">Due this week</option>
+          <option value="none">No due date</option>
+        </select>
+        <select aria-label="Group by" value={state.group} onChange={(e) => setParam('group', e.target.value as GroupBy)}>
+          {GROUPS.map((g) => (
+            <option key={g.value || 'none'} value={g.value}>
+              {g.value ? `Group: ${g.label}` : g.label}
+            </option>
+          ))}
+        </select>
+        <select aria-label="Sort" value={state.sort} onChange={(e) => setParam('sort', e.target.value)}>
+          {SORTS.map((s) => (
+            <option key={s.value || 'default'} value={s.value}>
+              Sort: {s.label}
+            </option>
+          ))}
+        </select>
       </div>
 
       {(error || list.error) && (
         <div role="alert" className="mb-2 flex items-start gap-2 rounded border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[12px] text-destructive">
           <span className="min-w-0 flex-1">{error ?? list.error}</span>
           {error && (
-            <button type="button" aria-label="Dismiss" onClick={() => setError(null)} className="shrink-0 rounded p-0.5 hover:bg-destructive/10">
+            <Button aria-label="Dismiss" onClick={() => setError(null)} variant="ghost" size="icon-xs" className="shrink-0">
               <X className="size-3.5" aria-hidden="true" />
-            </button>
+            </Button>
           )}
         </div>
       )}
 
       {shown === null ? (
-        <p className="rounded-lg border border-border bg-card px-4 py-6 text-[13px] text-muted-foreground">Loading tasks…</p>
+        <div role="status" aria-label="Loading tasks" className="h-48 animate-pulse rounded-lg bg-muted" />
       ) : state.layout === 'board' ? (
         <TaskBoard
           tasks={shown}
@@ -794,7 +762,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
         }}
         placeholder="Search"
         aria-label="Search tasks"
-        className="w-36 bg-transparent text-[12px] text-foreground placeholder:text-placeholder focus:outline-none"
+        className="min-h-0 w-36 border-0 bg-transparent p-0 focus-visible:outline-none"
       />
     </label>
   )

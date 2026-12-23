@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 
 /**
  * "Close failed: <reason>" with a Retry, beside a session the runner could not
@@ -29,14 +30,14 @@ export function CloseFailedNote({
       <span className="min-w-0">
         <span className="font-medium">Close failed:</span> {reason}
       </span>
-      <button
-        type="button"
+      <Button
+        
         onClick={onRetry}
         disabled={busy}
-        className="font-medium underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+        variant="link" size="inline"
       >
         {busy ? 'Retrying…' : 'Retry'}
-      </button>
+      </Button>
     </p>
   )
 }

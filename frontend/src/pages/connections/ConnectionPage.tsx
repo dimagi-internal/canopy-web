@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, buttonVariants } from 'canopy-ui/ui'
 import type { ShareStateOut } from '@/api/connections'
 import { ObjectPage } from '@/components/objectPage/ObjectPage'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -90,7 +90,7 @@ export function ConnectionPage(): JSX.Element | null {
         {share.unsafe && (
           <div role="alert" className="space-y-2 rounded border border-destructive/30 bg-destructive/10 p-3 text-[13px] text-destructive">
             <p>{UNSAFE}</p>
-            <a href={reconnect} className="inline-flex rounded bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90">
+            <a href={reconnect} className={buttonVariants({ size: 'sm' })}>
               Reconnect
             </a>
           </div>

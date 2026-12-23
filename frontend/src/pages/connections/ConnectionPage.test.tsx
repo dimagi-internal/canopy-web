@@ -508,14 +508,14 @@ describe('ConnectionPage: project screens and apps', () => {
   const SERVER = { available: true, thumbprint: T1, public_jwk: {}, on: false, statements_enabled: true, provider_calls: true, reachable: true }
   const withServer = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) =>
     getShareState.mockResolvedValue({ ...STATE, server: { ...SERVER, ...over }, ...rest })
-  const box = () => screen.queryByLabelText('Project screens and apps') as HTMLInputElement | null
+  const box = () => screen.queryByLabelText('Project screens and apps') as HTMLButtonElement | null
 
-  it('ticking the box shares with canopy-web at once, with the passkey', async () => {
+  it('turning it on shares with canopy-web at once, with the passkey', async () => {
     withServer()
     open()
     await ready()
-    expect(box()?.checked).toBe(false)
-    fireEvent.click(box() as HTMLInputElement)
+    expect(box()?.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(box() as HTMLButtonElement)
     await waitFor(() => expect(putShare).toHaveBeenCalled())
     expect(buildShare.mock.calls[0][2]).toEqual({ agents: [], myComputers: [], canopyWeb: true })
     expect(unlock).toHaveBeenCalledTimes(1)
@@ -524,20 +524,20 @@ describe('ConnectionPage: project screens and apps', () => {
   it('from "Project screens → Turn on": says the steps, and asks for no passkey by itself', async () => {
     withServer()
     open('?return_to=%2Fsettings%2Fconnections&turn_on=canopy-web')
-    expect((await screen.findByTestId('turn-on-steps')).textContent).toMatch(/tick Project screens and apps below/)
+    expect((await screen.findByTestId('turn-on-steps')).textContent).toMatch(/Turn on Project screens and apps below/)
     expect(unlock).not.toHaveBeenCalled()
   })
 
-  it('starts ticked on an unshared row that is on, and from the signed statement on an active one', async () => {
+  it('starts on for an unshared row that is on, and from the signed statement on an active one', async () => {
     withServer({ on: true })
     open()
     await ready()
-    expect(box()?.checked).toBe(true)
+    expect(box()?.getAttribute('aria-checked')).toBe('true')
     cleanup()
     withServer({ on: true }, { state: 'active', statement: { agents: ['12'], my_computers: [] } })
     open()
     await ready()
-    expect(box()?.checked).toBe(false)
+    expect(box()?.getAttribute('aria-checked')).toBe('false')
   })
 
   it('hides the box when canopy-web has no key or makes no calls for this provider', async () => {

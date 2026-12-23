@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { Switch } from 'canopy-ui/ui'
 import { getRunnerOnlyAgents, setRunnerOnlyAgents, type RunnerOnlyAgents as Choices, type RunnerOut } from '@/api/harness'
-import { SettingRow, Switch } from '@/components/supervisor/SettingRow'
+import { SettingRow } from '@/components/objectPage/SettingRow'
 
 // Allowlist agents (`Runner.only_agents`): on, the box runs only the ticked agents'
 // turns and chats — no other agent's, no repo turn, no agentless chat, not even a
@@ -72,7 +73,7 @@ export function RunnerOnlyAgents({
             ? 'Tick the agents this box may run. Until you tick one it runs any agent routed to it.'
             : 'Off — runs any agent routed to it.'
       }
-      control={<Switch checked={on} onChange={toggle} disabled={saving} label="Allowlist agents" testId="runner-only-agents-toggle" />}
+      control={<Switch checked={on} onCheckedChange={toggle} disabled={saving} label="Allowlist agents" data-testid="runner-only-agents-toggle" />}
     >
       {on && choices === null && !err && <p className="text-[12px] text-muted-foreground">Loading agents…</p>}
       {on && choices !== null && (

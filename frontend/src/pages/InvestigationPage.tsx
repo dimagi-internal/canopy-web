@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
+import { buttonVariants, Button } from 'canopy-ui/ui'
 import { actOnAlert } from '@/api/alerts'
 import { ApiError } from '@/api/problem'
 import {
@@ -99,7 +100,6 @@ function AlertSection({ alert, inv, onChanged }: {
       .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false))
   }
-  const btn = 'inline-flex items-center rounded border border-border px-2 py-0.5 text-[12px] text-foreground-secondary hover:bg-muted disabled:opacity-50'
   return (
     <section className="space-y-2" data-testid="investigation-alert">
       <h2 className="text-[13px] font-semibold">Its alert</h2>
@@ -118,15 +118,15 @@ function AlertSection({ alert, inv, onChanged }: {
           {actions.map((a) =>
             a.href ? (
               /^https?:\/\//.test(a.href) ? (
-                <a key={a.id} href={a.href} target="_blank" rel="noreferrer" className={btn}>{a.label}</a>
+                <a key={a.id} href={a.href} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'outline', size: 'xs' })}>{a.label}</a>
               ) : (
-                <Link key={a.id} to={a.href} className={btn}>{a.label}</Link>
+                <Link key={a.id} to={a.href} className={buttonVariants({ variant: 'outline', size: 'xs' })}>{a.label}</Link>
               )
             ) : (
-              <button key={a.id} type="button" disabled={busy} className={btn}
+              <Button key={a.id} disabled={busy} variant="outline" size="xs"
                 onClick={() => run(() => actOnAlert(alert.id, a.id))}>
                 {a.label}
-              </button>
+              </Button>
             ),
           )}
         </div>
@@ -150,16 +150,16 @@ function AlertSection({ alert, inv, onChanged }: {
             value={ask}
             maxLength={300}
             onChange={(e) => setAsk(e.target.value)}
-            className="min-w-[16rem] flex-1 rounded border border-border bg-background px-2 py-0.5 text-[12px]"
+            className="min-w-[16rem] flex-1"
           />
           <input
             aria-label="Their email"
             placeholder="Their email (blank: the investigator's owner)"
             value={to}
             onChange={(e) => setTo(e.target.value)}
-            className="w-64 rounded border border-border bg-background px-2 py-0.5 text-[12px]"
+            className="w-64"
           />
-          <button type="submit" disabled={busy || !ask.trim()} className={btn}>Hand off</button>
+          <Button type="submit" disabled={busy || !ask.trim()} variant="outline" size="xs">Hand off</Button>
         </form>
       )}
       {err && <p className="text-[12px] text-destructive" data-testid="investigation-alert-error">{err}</p>}

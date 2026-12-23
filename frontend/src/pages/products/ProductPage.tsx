@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { Button, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from 'canopy-ui/ui'
 
+import { BackLink } from '@/components/BackLink'
 import { listAgents } from '@/api/agents'
 import {
   getProductProblems, setProductAgent, type ProblemStatus, type ProductProblemOut, type ProductProblemsOut,
@@ -81,8 +82,7 @@ function Product({ slug, workspace }: { slug: string; workspace: string }): JSX.
   return (
     <div className="space-y-5" data-testid="product-page">
       <div>
-        <Link to={scopedPath(workspace, '/pulse?view=products')} className="text-[12px] text-primary hover:underline">
-          ← Products</Link>
+        <BackLink to={scopedPath(workspace, '/pulse?view=products')}>Products</BackLink>
         <PageHeader title={page?.name ?? slug} subtitle="What is going wrong in this product, and who has it."
                     status={heard && <StatusBadge tone={heard.tone}>{heard.badge}</StatusBadge>} />
       </div>
@@ -138,7 +138,7 @@ function Problems({ page, loaded, status, onShow }: {
   return (
     <section aria-label="Problems">
       <Tabs value={status} onValueChange={(next: ProblemStatus) => { setSaid(''); onShow(next) }}>
-        <TabsList aria-label="Which problems" className="grid-cols-3">
+        <TabsList aria-label="Which problems">
           {TABS.map((t) => (
             <TabsTrigger key={t.status} value={t.status}>{t.label} {page[t.status].toLocaleString()}</TabsTrigger>
           ))}
@@ -216,7 +216,7 @@ function ChooseAgent({ page, onCancel, onSaved }: {
     <div className="flex flex-wrap items-center gap-2">
       {data && (
         <AgentPicker label="Responsible agent" agents={data.items.map((a) => ({ ...a, name: a.name || a.slug }))}
-                     value={agent} onChange={setAgent} disabled={saving} className="text-[13px]"
+                     value={agent} onChange={setAgent} disabled={saving}
                      placeholder="Canopy’s default" empty="No agent here can take a product’s problems yet." />
       )}
       {!data && !error && <span className="text-muted-foreground">Loading…</span>}

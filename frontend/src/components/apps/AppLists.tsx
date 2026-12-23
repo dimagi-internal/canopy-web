@@ -93,5 +93,3 @@ export function StoreAppCard({
   )
 }
 
-/** The store's primary action, on a button or a link. */
-export const STORE_ACTION_CLASS = 'rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-75'

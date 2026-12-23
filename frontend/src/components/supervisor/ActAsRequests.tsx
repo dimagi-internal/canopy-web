@@ -1,5 +1,6 @@
 import { useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
+import { buttonVariants } from 'canopy-ui/ui'
 import { listMyActAsRequests, type ActAsRequest } from '@/api/actAs'
 import { usePolled } from '@/hooks/usePolled'
 
@@ -42,7 +43,7 @@ export function ActAsRequests(): JSX.Element | null {
             <Link
               to={r.approval_url}
               data-testid="act-as-open"
-              className="rounded-md bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
+              className={buttonVariants({ size: 'sm' })}
             >
               Decide
             </Link>

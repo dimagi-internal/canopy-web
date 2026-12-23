@@ -7,8 +7,8 @@
 // value is "—" (`EmptyValue`); an empty list is the one `EmptyState`.
 import type { JSX, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { cn } from 'canopy-ui/lib'
 
+import { Segmented } from 'canopy-ui/ui'
 import type { Project } from '@/api/work'
 import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -101,24 +101,12 @@ export function ProjectFilters({
   const quick: ProjectStatusFilter[] = ['open', 'all']
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2 text-[12px]" data-testid="project-filters">
-      <div className="flex rounded border border-border" role="group" aria-label="Show">
-        {quick.map((f) => (
-          <button
-            key={f}
-            type="button"
-            aria-pressed={status === f}
-            onClick={() => onStatus(f)}
-            className={cn('px-2 py-1', status === f ? 'bg-card font-medium text-foreground' : 'text-muted-foreground hover:text-foreground')}
-          >
-            {f === 'open' ? 'Open' : 'All'}
-          </button>
-        ))}
-      </div>
+      <Segmented label="Show" value={quick.includes(status) ? status : null} onChange={onStatus}
+        options={quick.map((f) => ({ value: f, label: f === 'open' ? 'Open' : 'All' }))} />
       <select
         aria-label="Status"
         value={quick.includes(status) ? '' : status}
         onChange={(e) => onStatus((e.target.value || 'open') as ProjectStatusFilter)}
-        className="rounded border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
       >
         <option value="">Any status</option>
         {PROJECT_STATUSES.map((s) => (
@@ -133,7 +121,7 @@ export function ProjectFilters({
         onChange={(e) => onQ(e.target.value)}
         placeholder="Filter projects"
         aria-label="Filter projects"
-        className="min-w-0 rounded border border-input bg-background px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
+        className="min-w-0"
       />
       <label className="inline-flex items-center gap-1 text-muted-foreground">
         Sort
@@ -141,7 +129,6 @@ export function ProjectFilters({
           aria-label="Sort"
           value={sort}
           onChange={(e) => onSort(e.target.value as ProjectSort)}
-          className="rounded border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
         >
           <option value="updated">Last updated</option>
           <option value="target">Target date</option>

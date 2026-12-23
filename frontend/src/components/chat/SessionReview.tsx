@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import { askMySessionReview, getMySessionReview, withdrawMySessionReview } from '@/api/people'
 import type { SessionReviewOffer } from '@/api/people'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -64,15 +65,14 @@ export function SessionReviewPanel({
           Withdrawing stops {name} reading this session and stops it if it is working now. It can&apos;t make{' '}
           {name} forget what it has already read, and anything it has already said stays in that chat.
         </p>
-        <button
-          type="button"
+        <Button
           disabled={busy}
           onClick={() => void act(withdrawMySessionReview)}
           data-testid="session-review-withdraw"
-          className="rounded-md border border-border bg-card px-2 py-1 text-foreground hover:bg-muted disabled:opacity-50"
+          variant="outline" size="sm"
         >
           {busy ? 'Withdrawing…' : 'Withdraw'}
-        </button>
+        </Button>
         {error && <p className="text-destructive">{error}</p>}
       </div>
     )
@@ -94,15 +94,14 @@ export function SessionReviewPanel({
         working log are yours in canopy, and the computer that does the run holds a copy while it works.
       </p>
       {offer.note && <p data-testid="session-review-note">{offer.note}</p>}
-      <button
-        type="button"
+      <Button
         disabled={busy}
         onClick={() => void act(askMySessionReview)}
         data-testid="session-review-press"
-        className="rounded-md bg-primary px-2 py-1 text-primary-foreground hover:opacity-90 disabled:opacity-50"
+        size="sm"
       >
         {busy ? 'Asking…' : `Ask ${name}`}
-      </button>
+      </Button>
       {error && <p className="text-destructive">{error}</p>}
     </div>
   )

@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { buttonVariants } from 'canopy-ui/ui'
 import { getRunnerDownloads, RunnerPairingError, type RunnerDownloadOut } from '@/api/runnerPairings'
 import { currentNext, loginHref } from '@/auth/loginHref'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -98,7 +99,7 @@ export function RunnerDownloads({ authed, developerCommand }: { authed: boolean;
                 <Td align="right">
                   <a
                     href={`${base}${d.href}`}
-                    className="inline-flex min-h-8 items-center rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
+                    className={buttonVariants({ size: 'sm' })}
                   >
                     Download
                   </a>

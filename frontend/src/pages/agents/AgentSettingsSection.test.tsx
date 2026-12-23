@@ -102,7 +102,7 @@ describe('AgentSettingsSection', () => {
     // not an admin), not discovered by an error.
     expect(within(region('Channels')).getAllByText("Only Hal's admins can change this.")).toHaveLength(4)
     // Its general-purpose switch is shown, but only an admin can flip it.
-    expect((screen.getByTestId('general-purpose-off') as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByTestId('general-purpose') as HTMLButtonElement).disabled).toBe(true)
     // The Google account is changing the agent itself: its editors, not only its admins.
     expect(within(region('Channels')).getByText('Only people with the editor role on Hal, and its admins can change this.')).toBeTruthy()
     cleanup()

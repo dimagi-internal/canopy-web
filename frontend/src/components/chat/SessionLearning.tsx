@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
+import { Button } from 'canopy-ui/ui'
 import {
   declareMySessionProject,
   getMySessionLearning,
@@ -45,7 +46,6 @@ const HOW_WORDS: Record<string, string> = {
   declared: 'someone in it said so',
 }
 
-const BUTTON = 'rounded-md border border-border px-2 py-0.5 hover:bg-muted disabled:opacity-50'
 
 /** Remove from learning / let learning use it again, and say which projects it is tied to. Every act here
  *  is the person's own (the routes are person-only and off MCP). Each sentence is a claim about
@@ -106,20 +106,20 @@ export function SessionLearningPanel({
         </p>
         {state.excluded ? (
           <>
-            <button type="button" className={BUTTON} disabled={busy}
+            <Button variant="outline" size="xs" disabled={busy}
                     onClick={() => void act(() => restoreMySession(sessionId))}>
               Let learning use this again
-            </button>
+            </Button>
             <p className="text-muted-foreground">
               It can be used from now on; what was already withdrawn stays withdrawn.
             </p>
           </>
         ) : (
           <>
-            <button type="button" className={`${BUTTON} text-destructive`} disabled={busy}
+            <Button variant="destructive" size="xs" disabled={busy}
                     onClick={() => void act(() => removeMySession(sessionId))}>
               Remove from learning
-            </button>
+            </Button>
             <p className="text-muted-foreground">
               Nothing may learn from this session again, coaching included, and what was learned from it is
               withdrawn everywhere. If others were in it, it also leaves every shared use (projects, canopy);
@@ -150,22 +150,22 @@ export function SessionLearningPanel({
                 </span>
                 <span className="flex gap-1.5">
                   {p.tier !== 'rejected' && (
-                    <button type="button" className={BUTTON} disabled={busy}
+                    <Button variant="outline" size="xs" disabled={busy}
                             onClick={() => void act(() => declareMySessionProject(sessionId, p.project, 'rejected'))}>
                       Not this project
-                    </button>
+                    </Button>
                   )}
                   {p.tier !== 'core' && (
-                    <button type="button" className={BUTTON} disabled={busy}
+                    <Button variant="outline" size="xs" disabled={busy}
                             onClick={() => void act(() => declareMySessionProject(sessionId, p.project, 'core'))}>
                       Belongs here
-                    </button>
+                    </Button>
                   )}
                   {p.how === 'declared' && (
-                    <button type="button" className={BUTTON} disabled={busy}
+                    <Button variant="outline" size="xs" disabled={busy}
                             onClick={() => void act(() => undeclareMySessionProject(sessionId, p.project))}>
                       Take back my call
-                    </button>
+                    </Button>
                   )}
                 </span>
               </li>
@@ -178,21 +178,21 @@ export function SessionLearningPanel({
               aria-label="Tie this session to a project"
               value={adding}
               onChange={(e) => setAdding(e.target.value)}
-              className="min-w-0 flex-1 rounded-md border border-input bg-background px-1.5 py-0.5"
+              className="min-w-0 flex-1"
             >
               <option value="">Tie it to a project…</option>
               {unlinked.map((p) => (
                 <option key={p.handle} value={p.handle}>{p.name}</option>
               ))}
             </select>
-            <button type="button" className={BUTTON} disabled={busy || !adding}
+            <Button variant="outline" size="xs" disabled={busy || !adding}
                     onClick={() => void act(async () => {
                       const next = await declareMySessionProject(sessionId, adding, 'core')
                       setAdding('')
                       return next
                     })}>
               Add
-            </button>
+            </Button>
           </div>
         )}
       </section>

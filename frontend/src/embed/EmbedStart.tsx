@@ -2,6 +2,7 @@ import { SendBox, type PendingAttachment } from 'canopy-ui/chat'
 import { type CanopyClient } from 'canopy-client'
 import { X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import type { HostLink } from './hostLink'
 import { PRIVATE_LABEL, PrivateMark } from '@/components/chat/privateConversation'
 import { conversationFacts, pageLabel } from './conversationLabels'
@@ -106,19 +107,19 @@ export function EmbedStart({
       <header className="flex items-center justify-between border-b border-border px-3 py-2">
         <span className="flex min-w-0 items-center gap-2">
           {onSwitch ? (
-            <button type="button" onClick={onSwitch} aria-label="Switch agent"
+            <Button onClick={onSwitch} aria-label="Switch agent"
               title="Ask a different agent"
-              className="truncate rounded px-1 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground">
+              variant="ghost" size="sm" className="truncate text-muted-foreground">
               {agent.name} &#9662;
-            </button>
+            </Button>
           ) : (
             <span className="text-[12px] text-muted-foreground">{agent.name}</span>
           )}
           {makeDefault ? (
-            <button type="button" onClick={makeDefault} disabled={defaulting}
-              className="shrink-0 rounded px-1 text-[11px] text-primary hover:bg-muted disabled:opacity-50">
+            <Button onClick={makeDefault} disabled={defaulting}
+              variant="ghost" size="xs" className="shrink-0">
               Make this my default
-            </button>
+            </Button>
           ) : null}
         </span>
         <span className="flex shrink-0 items-center gap-1">
@@ -175,15 +176,14 @@ export function EmbedStart({
                 </button>
                 {/* Archives it, so it is not offered here again. Nothing is
                     deleted — canopy's own chat list still has it. */}
-                <button
-                  type="button"
+                <Button
                   onClick={() => putAway(s.id)}
                   aria-label="Remove from this list"
                   title="Hide from this list (the conversation stays in canopy)"
-                  className="shrink-0 px-3 text-muted-foreground hover:text-foreground"
+                  variant="link-muted" size="inline" className="shrink-0 px-3"
                 >
                   ×
-                </button>
+                </Button>
               </li>
             ))}
           </ul>

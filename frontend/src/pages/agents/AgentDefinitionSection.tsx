@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, confirmAction } from 'canopy-ui/ui'
 import {
   discardRevision,
   getDefinition,
@@ -143,8 +143,8 @@ export function AgentDefinitionSection(): JSX.Element {
                     )}
                     {def.can_publish && (draft.check || untestable === `publish-${draft.number}`) && (
                       <Button size="sm" variant="outline" disabled={Boolean(busy)}
-                        onClick={() => {
-                          if (window.confirm(`Publish draft ${draft.number} without running its tests?`)) {
+                        onClick={async () => {
+                          if (await confirmAction({ title: `Publish draft ${draft.number} without running its tests?`, action: 'Publish' })) {
                             void act(`publish-${draft.number}`, () => publishRevision(agent.slug, draft.number, true))
                           }
                         }}>
@@ -193,10 +193,10 @@ export function AgentDefinitionSection(): JSX.Element {
           {revisions.map((r) => (
             <Tr key={r.number} rule="bottom" aria-current={r.number === selected ? 'true' : undefined}>
               <Td>
-                <button type="button" className="text-primary hover:underline"
+                <Button variant="link" size="inline"
                   onClick={() => select({ revision: r.number, file: '' })}>
                   {r.number}
-                </button>
+                </Button>
               </Td>
               <Td>{r.status}</Td>
               <Td title={r.message}>{r.message}</Td>
@@ -220,8 +220,8 @@ export function AgentDefinitionSection(): JSX.Element {
               <Td align="right">
                 {def?.can_publish && r.status === 'superseded' && (
                   <Button size="sm" variant="outline" disabled={Boolean(busy)}
-                    onClick={() => {
-                      if (window.confirm(`Publish revision ${r.number}'s files again as a new revision?`)) {
+                    onClick={async () => {
+                      if (await confirmAction({ title: `Publish revision ${r.number}'s files again as a new revision?`, action: 'Publish' })) {
                         void act('rollback', () => rollbackTo(agent.slug, r.number))
                       }
                     }}>

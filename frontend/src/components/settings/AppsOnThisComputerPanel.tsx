@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Segmented } from 'canopy-ui/ui'
 import { listBrowserHome, type BrowserHomeApp } from '@/api/workspaceApps'
 import { Td, Tr } from '@/components/DataTable'
 import { appRef, myChoices, type Choices } from '@/connections/choices'
@@ -89,16 +90,10 @@ export function gmailRows(apps: readonly BrowserHomeApp[], choices: Choices): { 
 }
 
 function ModePicker({ app, mode, onPick }: { app: string; mode: Mode; onPick: (m: Mode) => void }) {
-  const option = (m: Mode, label: string, title: string) => (
-    <button type="button" role="radio" aria-checked={mode === m} title={title} onClick={() => onPick(m)}
-      className={`rounded px-2 py-0.5 ${mode === m ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-      {label}
-    </button>
-  )
   return (
-    <div role="radiogroup" aria-label={`Where ${app}'s Gmail work runs`} className="inline-flex rounded-md bg-muted p-0.5 text-xs">
-      {option('local', 'Local', 'From the Gmail tab on screen. Nothing goes through canopy-web.')}
-      {option('server', 'Server', 'Through your Google account, by canopy-web. Works without the tab open.')}
-    </div>
+    <Segmented size="xs" label={`Where ${app}'s Gmail work runs`} value={mode} onChange={onPick} options={[
+      { value: 'local', label: 'Local', title: 'From the Gmail tab on screen. Nothing goes through canopy-web.' },
+      { value: 'server', label: 'Server', title: 'Through your Google account, by canopy-web. Works without the tab open.' },
+    ]} />
   )
 }

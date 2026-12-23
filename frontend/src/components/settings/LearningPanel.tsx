@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
+import { Button, Switch } from 'canopy-ui/ui'
 import {
   endMyLearning,
   getMyDisclosure,
@@ -114,10 +115,9 @@ export function LearningPanel() {
               A manager is set in your workspaces, and a manager sees the outputs of coaching about the people they
               manage (never their transcripts).
             </span>
-            <button
-              type="button"
+            <Button
               disabled={busy}
-              className="text-destructive underline"
+              variant="link-danger" size="inline"
               onClick={() => {
                 const next = new Set(on)
                 next.delete('individual')
@@ -125,7 +125,7 @@ export function LearningPanel() {
               }}
             >
               Remove individual
-            </button>
+            </Button>
           </div>
         )}
         <table className="w-full text-sm">
@@ -141,13 +141,11 @@ export function LearningPanel() {
             {data.classes.map((c) => (
               <Tr key={c.name}>
                 <Td>
-                  <input
-                    type="checkbox"
-                    aria-label={`Allow ${c.name} learning`}
+                  <Switch
+                    label={`Allow ${c.name} learning`}
                     checked={c.on}
                     disabled={busy}
-                    onChange={(e) => toggle(c.name, e.target.checked)}
-                    className="h-4 w-4 rounded border-input text-primary"
+                    onCheckedChange={(next) => toggle(c.name, next)}
                   />
                 </Td>
                 <Td>{c.name}</Td>
@@ -210,14 +208,14 @@ export function LearningPanel() {
                   ) : (
                     <span className="min-w-0 truncate">{s.title || s.session_id}</span>
                   )}
-                  <button
-                    type="button"
+                  <Button
+                    
                     disabled={busy}
-                    className="shrink-0 text-xs underline"
+                    variant="link" size="inline" className="text-xs"
                     onClick={() => void restore(s.session_id)}
                   >
                     Let learning use this again
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>

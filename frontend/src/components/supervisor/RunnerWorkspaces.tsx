@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import {
   enrollRunnerWorkspace,
   listRunnerWorkspaces,
@@ -84,11 +85,11 @@ export function RunnerWorkspaces({ runnerId }: { runnerId: string }): JSX.Elemen
                   </span>
                 )}
               </span>
-              <button type="button" disabled={busy}
-                      className="text-[12px] text-muted-foreground hover:text-destructive disabled:opacity-50"
+              <Button disabled={busy}
+                      variant="link-danger" size="inline" className="text-[12px]"
                       onClick={() => act(() => unenrollRunnerWorkspace(runnerId, r.workspace))}>
                 Remove
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
@@ -96,17 +97,16 @@ export function RunnerWorkspaces({ runnerId }: { runnerId: string }): JSX.Elemen
       {offer.length > 0 && (
         <div className="flex items-center gap-2">
           <select value={pick} onChange={(e) => setPick(e.target.value)} disabled={busy}
-                  className="h-8 rounded-md border border-border bg-background px-2 text-[13px]"
                   data-testid="runner-workspaces-pick">
             <option value="">Add a workspace…</option>
             {offer.map((w) => <option key={w.slug} value={w.slug}>{w.display_name || w.slug}</option>)}
           </select>
-          <button type="button" disabled={busy || !pick}
-                  className="h-8 rounded-md border border-border px-3 text-[13px] disabled:opacity-50"
+          <Button disabled={busy || !pick}
+                  variant="outline" size="sm"
                   data-testid="runner-workspaces-add"
                   onClick={() => act(() => enrollRunnerWorkspace(runnerId, pick))}>
             Enroll
-          </button>
+          </Button>
         </div>
       )}
       {err && <p className="text-[12px] text-destructive" data-testid="runner-workspaces-error">{err}</p>}

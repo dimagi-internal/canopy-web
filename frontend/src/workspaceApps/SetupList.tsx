@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 import { getSetup, updateSetup, type AppSetup } from '@/api/workspaceApps'
 import { useScopedPath } from '@/lib/scopedLinks'
 
@@ -32,9 +33,9 @@ export function SetupList({ workspace, appKey }: { workspace: string; appKey: st
   if (setup.hidden) {
     return (
       <div className="mb-3 text-right text-xs">
-        <button type="button" className="text-muted-foreground hover:underline" onClick={() => change({ hidden: false })}>
+        <Button variant="link-muted" size="inline" onClick={() => change({ hidden: false })}>
           Show the setup list ({done} of {setup.steps.length} done)
-        </button>
+        </Button>
       </div>
     )
   }
@@ -47,9 +48,9 @@ export function SetupList({ workspace, appKey }: { workspace: string; appKey: st
           <span className="font-semibold">Set up this app</span>
           <span className="ml-2 text-sm text-muted-foreground">{done} of {setup.steps.length} done</span>
         </button>
-        <button type="button" className="text-xs text-muted-foreground hover:underline" onClick={() => change({ hidden: true })}>
+        <Button variant="link-muted" size="inline" className="text-xs" onClick={() => change({ hidden: true })}>
           Put this away
-        </button>
+        </Button>
       </div>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
         <div className="h-full bg-primary" style={{ width: `${(100 * done) / setup.steps.length}%` }} />

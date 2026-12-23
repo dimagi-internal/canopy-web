@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import type { BrowserHomeApp } from '@/api/workspaceApps'
 import type { BrowserSigninChoice } from '@/connections/choices'
 import { myExtension } from '@/connections/credentialSource'
@@ -136,11 +137,11 @@ export function ExtensionSignins({ client = myExtension, readOnly = false, exten
               )}
             </div>
             {!unset && !readOnly && (
-              <button type="button" disabled={waiting} onClick={() => act(s, row)}
+              <Button disabled={waiting} onClick={() => act(s, row)}
                 aria-label={`${row.signedIn ? 'Sign out of' : 'Sign in to'} ${s.title}`}
-                className="shrink-0 whitespace-nowrap rounded-md border border-border px-2 py-0.5 text-[12px] text-foreground hover:bg-muted disabled:opacity-50">
+                variant="outline" size="xs" className="shrink-0">
                 {waiting ? (row.signedIn ? 'Signing out…' : 'Signing in…') : row.signedIn ? 'Sign out' : 'Sign in'}
-              </button>
+              </Button>
             )}
           </div>
         )

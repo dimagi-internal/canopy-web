@@ -13,7 +13,7 @@ import {
 } from '@/api/brain'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { relativeAge } from '@/lib/relativeAge'
-import { Empty, FIELD, messageOf, Section, Table } from './parts'
+import { Empty, messageOf, Section, Table } from './parts'
 
 // Where each learner runs, on what schedule, by which agent and within what budget.
 
@@ -82,7 +82,7 @@ export function Targets({ ws, state, reads, onChanged }: {
                 </Td>
                 <Td hideBelow="md" tone="muted">
                   {t.can_manage && operatorsOf(t.learner).length > 1 ? (
-                    <select aria-label={`Operator of ${t.label}`} value={t.agent} disabled={busy} className={FIELD}
+                    <select aria-label={`Operator of ${t.label}`} value={t.agent} disabled={busy}
                             onChange={(e) => {
                               const to = e.target.value
                               void act(() => setTargetOperator(ws, t.id, to), () => `${to} now runs ${t.label}`,
@@ -140,20 +140,20 @@ export function Targets({ ws, state, reads, onChanged }: {
                      onChanged)
           }}
         >
-          <select aria-label="Learner" value={learner} onChange={(e) => setLearner(e.target.value)} className={FIELD}>
+          <select aria-label="Learner" value={learner} onChange={(e) => setLearner(e.target.value)}>
             {aimable.map((l) => <option key={l.slug} value={l.slug}>{l.slug}</option>)}
           </select>
           <input aria-label="Workspace" placeholder="workspace" value={where} onChange={(e) => setWhere(e.target.value)}
-                 className={`w-24 ${FIELD}`} />
+                 className="w-24" />
           <input aria-label="Project" placeholder="project (optional)" value={project}
-                 onChange={(e) => setProject(e.target.value)} className={`w-32 ${FIELD}`} />
+                 onChange={(e) => setProject(e.target.value)} className="w-32" />
           <input aria-label="Learning group" placeholder="or group (optional)" value={group}
                  title="A learning group of that workspace: its runs read every project in it, to find what spans them"
-                 onChange={(e) => setGroup(e.target.value)} className={`w-32 ${FIELD}`} />
-          <input aria-label="Cron" value={cron} onChange={(e) => setCron(e.target.value)} className={`w-24 font-mono ${FIELD}`} />
-          <input aria-label="Time zone" value={tz} onChange={(e) => setTz(e.target.value)} className={`w-32 ${FIELD}`} />
+                 onChange={(e) => setGroup(e.target.value)} className="w-32" />
+          <input aria-label="Cron" value={cron} onChange={(e) => setCron(e.target.value)} className="w-24 font-mono" />
+          <input aria-label="Time zone" value={tz} onChange={(e) => setTz(e.target.value)} className="w-32" />
           <input aria-label="Operator" placeholder="operator (optional)" value={operator}
-                 onChange={(e) => setOperator(e.target.value)} className={`w-32 ${FIELD}`} />
+                 onChange={(e) => setOperator(e.target.value)} className="w-32" />
           <Button size="sm" variant="outline" type="submit" disabled={busy || !learner}>Add target</Button>
         </form>
       )}
@@ -204,7 +204,7 @@ function BudgetForm({ target, busy, onSave }: {
   })
   const [byType, setByType] = useState(Object.entries(b.fade_days_by_type ?? {}).map(([k, d]) => `${k}=${d}`).join(', '))
   const windows = parseWindows(byType)
-  const field = `w-20 ${FIELD}`
+  const field = `w-20 `
   const labels: [keyof typeof v, string][] = [
     ['max_sources_per_run', 'sessions a run'], ['max_outputs_per_run', 'outputs a run'],
     ['max_runs_per_day', 'runs a day'], ['max_outputs_per_day', 'outputs a day'],
@@ -240,7 +240,7 @@ function BudgetForm({ target, busy, onSave }: {
       ))}
       <label className="flex items-center gap-1">
         <input aria-label="fade days by finding type" value={byType} placeholder="design=120, friction=14"
-               className={`w-48 ${FIELD} placeholder:text-placeholder`}
+               className="w-48"
                onChange={(e) => setByType(e.target.value)} />
         <span className={windows ? 'text-muted-foreground' : 'text-destructive'}>
           {windows ? 'fade days by type, over the defaults' : 'write type=days, comma separated'}

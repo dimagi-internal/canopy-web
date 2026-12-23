@@ -5,7 +5,7 @@
 // already carries is refused (422), and that refusal is shown as it is said.
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, confirmAction } from 'canopy-ui/ui'
 import { cn } from 'canopy-ui/lib'
 
 import {
@@ -36,8 +36,6 @@ const CATEGORY_HINT: Record<Category, string> = {
   canceled: 'declined or a duplicate',
 }
 
-const input =
-  'rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder disabled:opacity-60'
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback)
 
@@ -124,7 +122,7 @@ export function WorkspaceTaskSettingsPage(): JSX.Element {
                 onChange={(e) => setPrefix(e.target.value.toUpperCase())}
                 aria-label="Key prefix"
                 maxLength={10}
-                className={cn(input, 'w-32 font-mono uppercase')}
+                className="w-32 font-mono uppercase"
               />
             </label>
 
@@ -146,7 +144,7 @@ export function WorkspaceTaskSettingsPage(): JSX.Element {
                           placeholder={DEFAULT_CATEGORY_NAMES[c]}
                           aria-label={`Name for ${DEFAULT_CATEGORY_NAMES[c]}`}
                           maxLength={40}
-                          className={cn(input, 'w-full')}
+                          className="w-full"
                         />
                       </Td>
                     </Tr>
@@ -168,7 +166,7 @@ export function WorkspaceTaskSettingsPage(): JSX.Element {
                   value={cadence}
                   onChange={(e) => setCadence(e.target.value)}
                   aria-label="Update cadence in days"
-                  className={cn(input, 'w-20')}
+                  className="w-20"
                 />
                 <span className="text-[12px] text-muted-foreground">days</span>
               </span>
@@ -272,7 +270,7 @@ function Labels({ slug, canEdit }: { slug: string; canEdit: boolean }): JSX.Elem
               onChange={(e) => setDraft(e.target.value)}
               placeholder="New label…"
               aria-label="New label name"
-              className={cn(input, 'w-48')}
+              className="w-48"
             />
             <ColorPicker value={color} onChange={setColor} label="New label colour" />
             <Button type="submit" size="sm" variant="outline" disabled={!draft.trim()}>
@@ -310,7 +308,7 @@ function LabelRow({
             onBlur={rename}
             onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), rename())}
             aria-label={`Rename ${label.name}`}
-            className={cn(input, 'w-48')}
+            className="w-48"
           />
         ) : (
           <LabelChip name={label.name} color={label.color} />
@@ -330,16 +328,15 @@ function LabelRow({
       <Td density="compact-gap" tone="muted" numeric align="right">{label.task_count}</Td>
       {canEdit && (
         <Td density="compact-gutter" align="right">
-          <button
-            type="button"
-            onClick={() => {
+          <Button
+            onClick={async () => {
               const used = label.task_count ? ` It comes off ${label.task_count} task${label.task_count === 1 ? '' : 's'}.` : ''
-              if (window.confirm(`Delete the label “${label.name}”?${used}`)) void run(() => deleteLabel(label.id))
+              if (await confirmAction({ title: `Delete the label “${label.name}”?`, body: used.trim() || undefined, action: 'Delete', destructive: true })) void run(() => deleteLabel(label.id))
             }}
-            className="rounded px-1.5 py-0.5 text-[12px] text-destructive hover:bg-destructive/10"
+            variant="destructive" size="xs"
           >
             Delete
-          </button>
+          </Button>
         </Td>
       )}
     </Tr>

@@ -2,6 +2,7 @@ import { newClientId } from 'canopy-ui/chat'
 import { createCanopyClient, type CanopyClient } from 'canopy-client'
 import { X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { offeredKey } from './offeredKey'
 import { buildPageContextBlock } from './pageContextBlock'
 import { pickInitialAgent } from './pickAgent'
@@ -494,10 +495,10 @@ export function EmbedApp({ link, app }: Props) {
     return (
       <div className="flex h-full flex-col">
         <header className="flex items-center justify-between border-b border-border px-3 py-2">
-          <button type="button" onClick={toStart} aria-label="All conversations"
-            className="rounded px-1 text-[12px] text-muted-foreground hover:text-foreground">
+          <Button onClick={toStart} aria-label="All conversations"
+            variant="link-muted" size="inline" className="text-[12px] px-1">
             ‹ {agent?.name ?? 'Back'}
-          </button>
+          </Button>
           <button type="button" onClick={() => link.requestClose()} aria-label="Close" className={HEADER_ICON}>
             <X className="h-3.5 w-3.5" aria-hidden />
           </button>
@@ -521,10 +522,10 @@ export function EmbedApp({ link, app }: Props) {
                   ? phase.reason.charAt(0).toUpperCase() + phase.reason.slice(1)
                   : 'It may be someone else\u2019s, with an agent this page does not offer, or no longer there.'}
               </p>
-              <button type="button" onClick={toStart}
-                className="rounded px-2 py-1 text-[12px] text-primary hover:bg-muted">
+              <Button onClick={toStart}
+                variant="ghost" size="sm">
                 Start a new conversation
-              </button>
+              </Button>
             </div>
           )}
         </div>

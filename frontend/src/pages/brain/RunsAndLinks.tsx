@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type DependencyList, type JSX } from 'react'
 import { Link } from 'react-router-dom'
-import { StatusBadge } from 'canopy-ui/ui'
+import { Button, StatusBadge } from 'canopy-ui/ui'
 
 import { getBrainLinks, getBrainRuns, type BrainRun, type BrainState, type BrainStoredLink } from '@/api/brain'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -79,7 +79,7 @@ export function StoredLinks({ ws, state }: { ws: string; state: BrainState }): J
             </tbody>
           </Table>
           {!done && (
-            <button type="button" className="text-xs underline" onClick={loadMore}>Load more links</button>
+            <Button variant="link" size="inline" className="text-xs" onClick={loadMore}>Load more links</Button>
           )}
         </>
       )}
@@ -161,7 +161,7 @@ export function Runs({ ws, state, version, onFinished }: {
         </Table>
       )}
       {!done && (
-        <button type="button" className="text-xs underline" onClick={loadMore}>Load more runs</button>
+        <Button variant="link" size="inline" className="text-xs" onClick={loadMore}>Load more runs</Button>
       )}
       {error && <p className="text-xs text-destructive">{error}</p>}
     </Section>

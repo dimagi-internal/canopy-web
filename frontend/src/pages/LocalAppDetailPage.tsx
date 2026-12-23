@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { Button, StatusBadge } from 'canopy-ui/ui'
+import { Button, buttonVariants, confirmAction, StatusBadge } from 'canopy-ui/ui'
 import {
   acceptLocalAppChanges,
   configureLocalApp,
@@ -28,7 +28,7 @@ import { refreshAccountMenu } from '@/components/AppLayout/accountMenuStore'
 import { useScopedPath } from '@/lib/scopedLinks'
 
 const START_HERE = 'You start it from the menu bar on that computer. This page can\u2019t start it.'
-const SELECT_CLASS = 'w-full rounded-md border border-input bg-background px-2 py-1.5 text-[13px] text-foreground'
+const SELECT_CLASS = 'w-full'
 
 /**
  * One personal app, as someone deciding to install it reads it, and their copies of it once they
@@ -76,7 +76,7 @@ export default function LocalAppDetailPage(): JSX.Element {
       byline={`by ${app.publisher} · version ${app.version}`}
       action={mine.length > 0
         ? <span className="rounded-md bg-muted px-3 py-1.5 text-muted-foreground">Installed</span>
-        : free.length > 0 && <a href="#install" className="rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground hover:opacity-75">Install</a>}
+        : free.length > 0 && <a href="#install" className={buttonVariants()}>Install</a>}
       aside={
         <>
           <AppAsideSection title="Personal">
@@ -269,8 +269,8 @@ function InstalledCopy({ install, reload }: { install: LocalAppInstallation; rel
     }
   }
 
-  function remove() {
-    if (window.confirm(`Remove ${install.name} from ${install.computer.name}? A running copy stops at its next check-in.`)) {
+  async function remove() {
+    if (await confirmAction({ title: `Remove ${install.name} from ${install.computer.name}?`, body: 'A running copy stops at its next check-in.', action: 'Remove', destructive: true })) {
       void act(() => removeLocalApp(install.id))
     }
   }

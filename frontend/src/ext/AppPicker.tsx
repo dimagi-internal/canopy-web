@@ -10,6 +10,7 @@
  * and signs in, in the extension (`SigninPathChoice`). Design: docs/architecture/browser-extension.md.
  */
 import { ArrowLeft, ChevronRight, ExternalLink, LayoutGrid } from 'lucide-react'
+import { Button } from 'canopy-ui/ui'
 import type { BrowserHomeApp } from '@/api/workspaceApps'
 import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -51,11 +52,11 @@ export function AppPicker({ apps, error, noMatch, tabHost, back, onOpen, onOpenC
       <header className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
         <div className="text-lg font-semibold"><CanopyWordmark /></div>
         {back && (
-          <button type="button" onClick={back.onBack}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+          <Button onClick={back.onBack}
+            variant="ghost" size="sm" className="text-muted-foreground">
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Back to {back.label}
-          </button>
+          </Button>
         )}
       </header>
 
@@ -117,10 +118,9 @@ export function AppPicker({ apps, error, noMatch, tabHost, back, onOpen, onOpenC
                   {more.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 border-t border-border px-2.5 py-2">
                       {more.map((p) => (
-                        <button key={p.slug} type="button" onClick={() => onOpen(a, p.slug)}
-                          className="rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+                        <Button key={p.slug} variant="outline" size="xs" className="rounded-full" onClick={() => onOpen(a, p.slug)}>
                           {p.title}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   )}

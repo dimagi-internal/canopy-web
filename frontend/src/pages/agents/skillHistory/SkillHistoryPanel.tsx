@@ -1,3 +1,4 @@
+import { Button } from 'canopy-ui/ui'
 import type { Panel, Selection } from './model'
 
 type Crumb = { label: string; sel: Selection | null }
@@ -29,7 +30,7 @@ export function SkillHistoryPanel({ panel, crumbs, dateLabel, onSelect, onDay, c
         {crumbs.map((c, i) => (
           <span key={i} className="flex items-center gap-2">
             {i < crumbs.length - 1
-              ? <button type="button" className="text-primary underline underline-offset-2" onClick={() => onSelect(c.sel ?? {})}>{c.label}</button>
+              ? <Button variant="link" size="inline" onClick={() => onSelect(c.sel ?? {})}>{c.label}</Button>
               : <span className="font-semibold text-foreground">{c.label}</span>}
             {i < crumbs.length - 1 && <span className="text-muted-foreground">›</span>}
           </span>
@@ -49,8 +50,7 @@ export function SkillHistoryPanel({ panel, crumbs, dateLabel, onSelect, onDay, c
                 </Row>
                 <div className="flex flex-wrap gap-1.5 pl-14">
                   {c.skills.map((s) => (
-                    <button key={s} type="button" onClick={() => onSelect({ skill: s })}
-                            className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[11.5px] hover:border-primary">{s}</button>
+                    <Button key={s} variant="outline" size="xs" className="font-mono" onClick={() => onSelect({ skill: s })}>{s}</Button>
                   ))}
                 </div>
               </div>
@@ -97,7 +97,7 @@ export function SkillHistoryPanel({ panel, crumbs, dateLabel, onSelect, onDay, c
 
         {panel.kind === 'skill' && <>
           <div className="flex flex-col gap-1">
-            {panel.group && <button type="button" className="self-start font-mono text-[11.5px] text-primary underline" onClick={() => onSelect({ group: panel.group! })}>{panel.group}</button>}
+            {panel.group && <Button variant="link" size="inline" className="self-start font-mono text-[11.5px]" onClick={() => onSelect({ group: panel.group! })}>{panel.group}</Button>}
             <div className="break-words font-mono text-[20px] text-foreground">{panel.name}</div>
             <div className="text-[13px] text-foreground-secondary">
               Created {panel.created}{panel.removed ? ` · removed ${panel.removed}` : panel.lastRevised ? ` · last revised ${panel.lastRevised}` : ''}.
@@ -111,8 +111,7 @@ export function SkillHistoryPanel({ panel, crumbs, dateLabel, onSelect, onDay, c
             <div className="flex flex-col gap-1.5"><span className="text-[12px] text-muted-foreground">{panel.checks ? 'Checks' : 'Checked by'}</span>
               <div className="flex flex-wrap gap-1.5">
                 {(panel.checks ? [panel.checks] : panel.checkedBy).map((s) => (
-                  <button key={s} type="button" onClick={() => onSelect({ skill: s })}
-                          className="rounded-md border border-border px-1.5 py-0.5 font-mono text-[11.5px] text-info hover:border-primary">{s}</button>
+                  <Button key={s} variant="outline" size="xs" className="font-mono" onClick={() => onSelect({ skill: s })}>{s}</Button>
                 ))}
               </div>
             </div>
@@ -135,8 +134,8 @@ export function SkillHistoryPanel({ panel, crumbs, dateLabel, onSelect, onDay, c
             <div className="text-[17px] font-medium text-foreground">{panel.subject}</div>
           </div>
           {moveDay !== null && (
-            <button type="button" onClick={() => onDay(moveDay)}
-                    className="self-start rounded-lg border border-border px-3.5 py-2 text-[13.5px] hover:border-primary">Move timeline to {panel.date}</button>
+            <Button onClick={() => onDay(moveDay)}
+                    variant="outline" className="self-start">Move timeline to {panel.date}</Button>
           )}
           <div className="flex flex-col"><Kicker>Skills changed ({panel.rows.length})</Kicker>
             {panel.rows.map((r) => (

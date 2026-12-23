@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
 
+import { Button } from 'canopy-ui/ui'
 import { listMySearches, previewMySearch } from '../../api/people'
 import type { SearchPreview as Preview, SearchRecord } from '../../api/people'
 import { EntryScore, SearchPreview } from './SearchPreview'
@@ -97,9 +98,9 @@ export function SearchHistory({
         </ol>
       )}
       {next && (
-        <button className="mt-3 text-sm text-primary hover:underline disabled:opacity-50" disabled={loading} onClick={() => void load(next)}>
+        <Button variant="link" size="inline" className="mt-3 text-sm" disabled={loading} onClick={() => void load(next)}>
           {loading ? 'Loading…' : `Show earlier (before ${oldest ? new Date(oldest).toLocaleDateString([], { month: 'short', day: 'numeric' }) : ''})`}
-        </button>
+        </Button>
       )}
     </section>
   )
@@ -185,9 +186,9 @@ function SearchDetail({ s, hybrid, canPreview }: { s: SearchRecord; hybrid: bool
         <div className="whitespace-pre-wrap rounded-md bg-muted/50 px-3 py-2 text-xs text-foreground">
           {full || !long ? s.query : `${s.query.slice(0, 400)}…`}
           {long && (
-            <button className="ml-1 text-primary hover:underline" onClick={() => setFull(!full)}>
+            <Button variant="link" size="inline" className="ml-1" onClick={() => setFull(!full)}>
               {full ? 'less' : 'all of it'}
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -216,8 +217,8 @@ function SearchDetail({ s, hybrid, canPreview }: { s: SearchRecord; hybrid: bool
             ))}
           </ol>
           {canPreview && s.query && !today && (
-            <button
-              className="text-xs text-primary hover:underline disabled:opacity-50"
+            <Button
+              variant="link" size="inline" className="text-xs"
               disabled={busy}
               onClick={async () => {
                 setBusy(true)
@@ -229,7 +230,7 @@ function SearchDetail({ s, hybrid, canPreview }: { s: SearchRecord; hybrid: bool
               }}
             >
               {busy ? 'Scoring…' : 'Score this question with today’s memory and settings'}
-            </button>
+            </Button>
           )}
           {today && (
             <div className="rounded-lg border border-warning/40 bg-warning/5 p-3">

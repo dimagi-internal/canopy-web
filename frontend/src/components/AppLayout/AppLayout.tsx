@@ -4,6 +4,7 @@ import { clsx } from 'clsx'
 import { ChevronDown, CircleHelp } from 'lucide-react'
 import { PresenceBadge, pageKeyFor, usePresence } from 'canopy-ui/presence'
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -11,6 +12,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  Segmented,
 } from 'canopy-ui/ui'
 import { useAuth } from '@/auth/AuthProvider'
 import { useTheme } from '@/theme/ThemeProvider'
@@ -144,13 +146,6 @@ function UserMenu() {
   const csrfToken = (document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1] ?? '')
   const initials = (auth.user.name || auth.user.email).slice(0, 1).toUpperCase()
 
-  const segBtn = (active: boolean) =>
-    clsx(
-      'flex-1 rounded-md border px-2 py-1.5 text-xs capitalize transition-colors disabled:opacity-50',
-      active
-        ? 'border-primary/30 bg-primary/10 text-primary font-medium'
-        : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground-secondary',
-    )
 
   return (
     <div className="relative" ref={menuRef}>
@@ -180,13 +175,7 @@ function UserMenu() {
           {/* Theme */}
           <div className="border-b border-border px-3 py-2">
             <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Theme</div>
-            <div className="flex gap-1">
-              {(['light', 'dark'] as const).map((t) => (
-                <button key={t} type="button" onClick={() => setTheme(t)} className={segBtn(theme === t)}>
-                  {t}
-                </button>
-              ))}
-            </div>
+            <Segmented label="Theme" value={theme} onChange={setTheme} options={[{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} />
           </div>
 
           {/* Personal pages: yours in every workspace, so they sit with your
@@ -279,7 +268,7 @@ function WorkspaceSwitcher() {
     return (
       <select
         aria-label="Workspace"
-        className="min-h-11 max-w-40 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground sm:min-h-0"
+        className="max-w-40"
         value={onHome ? (homeScope && shown(homeScope)) : (active ? shown(active) : '')}
         onChange={(e) => {
           const v = e.target.value
@@ -371,12 +360,12 @@ function WorkspaceMoveNotice() {
           Opened in <span className="font-medium text-foreground">{name(moved.to)}</span>: it lives there,
           so the switcher moved from {name(moved.from)}.
         </span>
-        <button type="button" onClick={() => navigate(-1)} className="shrink-0 font-medium text-primary hover:underline">
+        <Button onClick={() => navigate(-1)} variant="link" size="inline" className="shrink-0">
           Back
-        </button>
-        <button type="button" onClick={() => setMoved(null)} aria-label="Dismiss" className="shrink-0 text-muted-foreground hover:text-foreground">
+        </Button>
+        <Button onClick={() => setMoved(null)} aria-label="Dismiss" variant="link-muted" size="inline" className="shrink-0">
           ×
-        </button>
+        </Button>
       </div>
     </div>
   )

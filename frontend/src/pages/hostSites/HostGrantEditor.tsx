@@ -1,5 +1,5 @@
 import { useState, type JSX } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Chip } from 'canopy-ui/ui'
 import { type AgentOut } from '@/api/agents'
 import { runnerFlagLabel } from '@/components/chat/runnerEligibility'
 import { type HostSite } from '@/api/hostSites'
@@ -25,21 +25,15 @@ export function AgentPicker({
       {agents.map((a) => {
         const on = selected.includes(a.slug)
         return (
-          <button
+          <Chip
             key={a.slug}
-            type="button"
-            aria-pressed={on}
-            onClick={() =>
+            pressed={on}
+            onPressedChange={() =>
               onChange(on ? selected.filter((s) => s !== a.slug) : [...selected, a.slug])
             }
-            className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-              on
-                ? 'border-primary bg-primary/10 text-primary'
-                : 'border-border text-foreground-secondary hover:bg-muted'
-            }`}
           >
             {a.name}
-          </button>
+          </Chip>
         )
       })}
     </div>
@@ -68,7 +62,6 @@ export function DefaultAgentPicker({
         value={app.default_agent ?? ''}
         disabled={busy}
         onChange={(e) => onChange(e.target.value)}
-        className="rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
       >
         <option value="">No default (the visitor picks)</option>
         {app.agents.map((a) => (
@@ -107,7 +100,7 @@ export function HostGrantFields({
           value={issuer}
           onChange={(e) => onIssuer(e.target.value)}
           placeholder="https://labs.connect.dimagi.com"
-          className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] text-foreground"
+          className="w-full font-mono"
         />
       </label>
       <label className="block space-y-1">
@@ -116,7 +109,7 @@ export function HostGrantFields({
           value={resource}
           onChange={(e) => onResource(e.target.value)}
           placeholder="https://labs.connect.dimagi.com/mcp/"
-          className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] text-foreground"
+          className="w-full font-mono"
         />
       </label>
     </div>
@@ -202,7 +195,7 @@ export function ReplyPushEditor({
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://labs.connect.dimagi.com/messaging/canopy/replies/"
-            className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] text-foreground"
+            className="w-full font-mono"
           />
         </label>
         <label className="block space-y-1">
@@ -211,7 +204,6 @@ export function ReplyPushEditor({
             aria-label="Reply mode"
             value={mode}
             onChange={(e) => setMode(e.target.value === 'stream' ? 'stream' : 'final')}
-            className="rounded border border-input bg-background px-2 py-2 text-xs text-foreground"
           >
             <option value="final">final: one post when a run ends</option>
             <option value="stream">stream: each reply as it lands</option>

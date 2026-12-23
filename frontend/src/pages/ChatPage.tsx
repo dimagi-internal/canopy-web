@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { SessionAudienceLine } from '@/components/SessionAudienceLine'
 import { useParams } from 'react-router-dom'
 import {
@@ -601,9 +602,9 @@ function ChatPageInner({
         hasSealed={sealed.hasSealed}
         // The Runner app cannot use a passkey to unlock: read it in the browser.
         openElsewhere={passkeysWorkHere() ? undefined : (
-          <button type="button" className="text-primary underline" onClick={() => openInBrowser(window.location.href)}>
+          <Button variant="link" size="inline" onClick={() => openInBrowser(window.location.href)}>
             Read it in your browser
-          </button>
+          </Button>
         )}
         onSetAside={sealed.copyBroken ? () => {
           void setAsideMyKeyCopy(id)

@@ -329,16 +329,17 @@ describe('edits', () => {
   })
 })
 
-describe('TasksView on a phone', () => {
-  it('folds the dropdowns behind one Filter button that counts what is set', async () => {
+describe('TasksView filters', () => {
+  it('fold behind one button that counts what is set, and stay as they were left', async () => {
     show('?tab=all&priority=1')
     const toggle = await screen.findByTestId('filters-toggle')
-    expect(toggle.textContent).toContain('Filter · 1')
+    expect(toggle.textContent).toContain('Filter and sort · 1')
     const more = screen.getByTestId('filters-more')
-    expect(more.className).toContain('hidden sm:contents')
+    expect(more.className).toContain('hidden')
     fireEvent.click(toggle)
     expect(more.className).not.toContain('hidden')
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(localStorage.getItem('canopy:tasks-filters-open')).toBeTruthy()
   })
 
   it('a repeating list groups the templates apart, with their rhythm', async () => {

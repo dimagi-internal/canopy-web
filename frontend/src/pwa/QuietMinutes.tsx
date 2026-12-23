@@ -58,7 +58,7 @@ export function QuietMinutes(): JSX.Element | null {
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
         }}
-        className="w-14 rounded-md border border-input bg-background px-1.5 py-0.5 text-center text-foreground"
+        className="w-14 text-center"
       />
       quiet minutes{minutes === 0 ? ' (off)' : ''}
       {saved && <span className="text-success">saved</span>}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { PeopleTable, type PersonRow } from '@/components/people/PeopleTable'
 import type { RoleOption } from '@/components/people/roles'
 import {
@@ -148,7 +149,7 @@ export function RunnerAdmins({
               disabled={granting || members === null}
               aria-label="Person to make an administrator"
               data-testid="runner-admins-pick"
-              className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
+              className="min-w-0 flex-1"
             >
               <option value="">
                 {members === null ? 'Loading people…' : candidates.length ? 'Choose someone in this workspace…' : 'Everyone in this workspace already administers it'}
@@ -157,15 +158,14 @@ export function RunnerAdmins({
                 <option key={m.user_id} value={m.email}>{m.email}</option>
               ))}
             </select>
-            <button
-              type="button"
+            <Button
               onClick={() => pick && grant(pick)}
               disabled={!pick || granting}
               data-testid="runner-admins-grant"
-              className="rounded-md bg-primary px-2.5 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
+              size="sm"
             >
               {granting ? 'Saving…' : 'Add'}
-            </button>
+            </Button>
           </div>
           {grantErr && <p className="text-[12px] text-destructive" data-testid="runner-admins-error">{grantErr}</p>}
         </div>

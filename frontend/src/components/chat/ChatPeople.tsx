@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Button } from 'canopy-ui/ui';
 import { canonicalPath } from "@/lib/teamPaths";
 import { addAccessLine } from "@/api/agents";
 import { scopedPath } from "@/lib/scopedLinks";
@@ -214,8 +215,8 @@ export function ChatPeoplePanel({ sessionId, myRole, canAddPeople = false }: {
           {(people ?? []).filter((p) => p.needs_key).map((p) => (
             <div key={p.user_id} className="flex flex-wrap items-center gap-2">
               <span className="text-foreground">{p.display_name || p.email}</span>
-              <button type="button" disabled={giving !== null} data-testid={`give-key-${p.user_id}`}
-                className="rounded-md border border-input px-2 py-0.5 text-foreground disabled:opacity-50"
+              <Button disabled={giving !== null} data-testid={`give-key-${p.user_id}`}
+                variant="outline" size="xs"
                 onClick={() => {
                   setGiving(p.user_id);
                   setError("");
@@ -225,7 +226,7 @@ export function ChatPeoplePanel({ sessionId, myRole, canAddPeople = false }: {
                     .finally(() => setGiving(null));
                 }}>
                 {giving === p.user_id ? "Giving…" : "Give key"}
-              </button>
+              </Button>
             </div>
           ))}
         </div>
@@ -308,8 +309,8 @@ export function RotateKey({ sessionId, left, unlock, confirm, load = getSession 
             + "new key and re-seals what was said, here in your browser, so that old copy opens nothing."}
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" disabled={busy} data-testid="rotate-key-button"
-          className="rounded-md border border-input px-2 py-0.5 text-foreground disabled:opacity-50"
+        <Button disabled={busy} data-testid="rotate-key-button"
+          variant="outline" size="xs"
           onClick={() => {
             setBusy(true);
             setError("");
@@ -319,7 +320,7 @@ export function RotateKey({ sessionId, left, unlock, confirm, load = getSession 
               .finally(() => setBusy(false));
           }}>
           {busy ? "Rotating…" : pending ? "Continue re-sealing" : "Rotate this conversation's key"}
-        </button>
+        </Button>
         {progress && <span className="text-muted-foreground" data-testid="rotate-key-progress">{progressText(progress)}</span>}
       </div>
       {error && <p className="text-destructive">{error}</p>}
@@ -357,7 +358,7 @@ export function CannotTakeATurn({
     return (
       <p className="rounded-md border border-success/40 bg-success/10 px-3 py-2 text-foreground" data-testid="turn-fixed">
         {name} can send messages here now.{" "}
-        <button type="button" className="text-primary underline" onClick={onDismiss}>Dismiss</button>
+        <Button variant="link" size="inline" onClick={onDismiss}>Dismiss</Button>
       </p>
     );
   }
@@ -367,11 +368,10 @@ export function CannotTakeATurn({
   return (
     <RefusalNotice title={`${name} can read this but can't send messages.`} refusal={refusal} testId="added-cannot-take-a-turn">
       {agent && refusal.code === "not_on_access_list" && (
-        <button
-          type="button"
+        <Button
           disabled={busy}
           data-testid="add-to-access-list"
-          className="rounded-md border border-input bg-background px-2 py-0.5 font-medium text-foreground hover:bg-muted disabled:opacity-50"
+          variant="outline" size="xs"
           onClick={() => {
             setBusy(true);
             setError("");
@@ -390,12 +390,12 @@ export function CannotTakeATurn({
           }}
         >
           {busy ? "Adding…" : `Add ${name} to ${agent}'s access list as read only`}
-        </button>
+        </Button>
       )}
       {listHref && (
         <a href={listHref} className="text-primary underline">Open {agent}'s access list</a>
       )}
-      <button type="button" className="ml-auto text-muted-foreground underline" onClick={onDismiss}>Dismiss</button>
+      <Button variant="link-muted" size="inline" className="ml-auto" onClick={onDismiss}>Dismiss</Button>
       {error && <p className="m-0 w-full text-destructive">{error}</p>}
     </RefusalNotice>
   );

@@ -1,6 +1,7 @@
 // A project check-in's form and its timeline, and the helpers they share. The panel that lists them is `CheckinsPanel`.
 import { useEffect, useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 import { listAgents } from '@/api/agents'
 import {
   createProjectCheckin,
@@ -33,7 +34,6 @@ export function Field({ label, children, hint }: { label: string; children: Reac
   )
 }
 
-export const input = 'rounded-md border border-border bg-background px-2 py-1 text-[13px]'
 
 export function CheckinForm({
   project,
@@ -86,20 +86,20 @@ export function CheckinForm({
   return (
     <form onSubmit={save} aria-label={checkin ? 'Edit check-in' : 'New check-in'}
       className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-2">
-      <Field label="Name"><input className={input} value={name} onChange={(e) => setName(e.target.value)} required /></Field>
+      <Field label="Name"><input value={name} onChange={(e) => setName(e.target.value)} required /></Field>
       <Field label="Lead" hint="The person each run answers to — a member of this workspace (and, with a channel, of it).">
-        <input className={input} type="email" list="checkin-members" value={lead}
+        <input type="email" list="checkin-members" value={lead}
           onChange={(e) => setLead(e.target.value)} required />
         <datalist id="checkin-members">{emails.map((m) => <option key={m} value={m} />)}</datalist>
       </Field>
       <div className="sm:col-span-2">
         <Field label="Topic" hint="The brief the meeting works from. Blank: the project's outcome.">
-          <textarea className={input} rows={3} value={topic} onChange={(e) => setTopic(e.target.value)} />
+          <textarea rows={3} value={topic} onChange={(e) => setTopic(e.target.value)} />
         </Field>
       </div>
       <Field label="Slack channel (optional)"
         hint="#channel-name or its id. With one, each run is announced there and read only when the lead confirms. Without one, nothing is read.">
-        <input className={input} value={channel} onChange={(e) => setChannel(e.target.value)} />
+        <input value={channel} onChange={(e) => setChannel(e.target.value)} />
       </Field>
       <div>
         <Field label="Agents" hint={`${projectAgent} always takes part; more agents make it a huddle ${projectAgent} leads.`}>
@@ -113,21 +113,21 @@ export function CheckinForm({
         </Field>
       </div>
       <Field label="Cadence (cron)" hint="e.g. 0 9 * * 2 — Tuesdays at 9">
-        <input className={input} value={cron} onChange={(e) => setCron(e.target.value)} required />
+        <input value={cron} onChange={(e) => setCron(e.target.value)} required />
       </Field>
-      <Field label="Timezone"><input className={input} value={tz} onChange={(e) => setTz(e.target.value)} required /></Field>
+      <Field label="Timezone"><input value={tz} onChange={(e) => setTz(e.target.value)} required /></Field>
       <label className="inline-flex items-center gap-2 text-[13px]">
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
       </label>
       {error && <p role="alert" className="text-[13px] text-destructive sm:col-span-2">{error}</p>}
       <div className="flex gap-2 sm:col-span-2">
-        <button type="submit" disabled={busy}
-          className="rounded-md bg-primary px-3 py-1 text-[13px] text-primary-foreground disabled:opacity-50">
+        <Button type="submit" disabled={busy}
+          size="sm">
           {busy ? 'Saving…' : checkin ? 'Save' : 'Add'}
-        </button>
-        <button type="button" onClick={() => onDone(false)} className="rounded-md px-3 py-1 text-[13px] text-muted-foreground">
+        </Button>
+        <Button onClick={() => onDone(false)} variant="ghost" size="sm">
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   )
@@ -137,18 +137,11 @@ export function CheckinForm({
 export function CheckinTimeline({
   project,
   version = 0,
-  onContent,
 }: {
   project: ProjectKey
   version?: number
-  /** Whether any check-in has run (the project page hides an empty section). */
-  onContent?: (has: boolean) => void
 }): JSX.Element | null {
   const [runs, setRuns] = useState<CheckinTimelineRun[] | null>(null)
-  const has = runs === null ? null : runs.length > 0
-  useEffect(() => {
-    if (has !== null) onContent?.(has)
-  }, [has, onContent])
   const [error, setError] = useState('')
   const key = `${project.agent}/${project.ref}/${project.workspace ?? ''}`
   useEffect(() => {

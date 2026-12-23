@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type JSX, } from 'react'
+import { Button } from 'canopy-ui/ui'
 import {
   getAgentRunnerRules,
   saveAgentRunnerRules,
@@ -193,15 +194,14 @@ export function AgentRouting({
 
       <div className="flex flex-wrap items-center gap-3">
         {!adding && (
-          <button
-            type="button"
+          <Button
             onClick={() => setAdding(true)}
             disabled={fleet.length === 0}
-            className="w-fit rounded-md border border-input bg-background px-2 py-0.5 text-[11px] text-foreground-secondary hover:border-primary hover:text-primary disabled:opacity-40"
+            variant="outline" size="xs"
             data-testid="runner-rules-add-toggle"
           >
             + Add rule
-          </button>
+          </Button>
         )}
         {error && <span className="text-[11px] text-destructive">{error}</span>}
       </div>

@@ -1,4 +1,5 @@
 // The pieces of the GitHub panel: one installation's row, the scope advice, the connect link and the card and note frames. The panel and its state are `GitHubPanel`.
+import { buttonVariants } from 'canopy-ui/ui'
 import {
   gitHubConnectPath,
   type GitHubInstallationOut,
@@ -87,7 +88,7 @@ export function ConnectLink({ label }: { label: string }) {
   return (
     <a
       href={gitHubConnectPath()}
-      className="inline-flex items-center rounded bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
+      className={buttonVariants({ size: 'sm' })}
     >
       {label}
     </a>

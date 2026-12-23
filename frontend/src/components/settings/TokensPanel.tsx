@@ -3,7 +3,7 @@ import { listTokens, mintToken, revokeToken, type PersonalToken } from '@/api/to
 import { tokenStatus } from '@/api/tokenStatus'
 import { CopyBlock } from '@/components/CopyBlock'
 import { copyText } from 'canopy-ui/lib'
-import { Button } from 'canopy-ui/ui'
+import { Button, confirmAction } from 'canopy-ui/ui'
 import { Input } from 'canopy-ui/ui'
 import { relativeAge } from '@/lib/relativeAge'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -77,7 +77,7 @@ export function TokensPanel() {
     const inUse = recentlyUsed(t)
       ? `\n\nIt was used ${relativeAge(t.last_used_at!)}${t.last_used_client ? ` by ${t.last_used_client}` : ''} — that will stop.`
       : ''
-    if (!window.confirm(`Revoke "${t.label}"? Anything using it stops working immediately.${inUse}`)) return
+    if (!(await confirmAction({ title: `Revoke "${t.label}"?`, body: `Anything using it stops working immediately.${inUse}`, action: 'Revoke', destructive: true }))) return
     if (await revokeToken(t.id)) await refresh()
     else setError('Could not revoke that token.')
   }
@@ -105,13 +105,13 @@ export function TokensPanel() {
           </div>
           <CopyBlock label="Token" value={minted} copied={copied} onCopy={() => void copyMinted()} />
           <div className="text-right">
-            <button
-              type="button"
+            <Button
+              
               onClick={() => setMinted('')}
-              className="text-xs text-muted-foreground hover:text-foreground-secondary"
+              variant="link-muted" size="inline" className="text-xs"
             >
               Done
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -137,7 +137,6 @@ export function TokensPanel() {
             id="pat-lifetime"
             value={lifetime === null ? '' : String(lifetime)}
             onChange={(e) => setLifetime(e.target.value === '' ? null : Number(e.target.value))}
-            className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
           >
             {LIFETIMES.map((l) => (
               <option key={l.label} value={l.days === null ? '' : String(l.days)}>
@@ -183,13 +182,12 @@ export function TokensPanel() {
                 <Td density="cozy" tone="muted">{tokenStatus(t)}</Td>
                 <Td density="cozy" align="right">
                   {t.revoked_at ? null : (
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => void onRevoke(t)}
-                      className="text-destructive hover:underline"
+                      variant="link-danger" size="inline"
                     >
                       Revoke
-                    </button>
+                    </Button>
                   )}
                 </Td>
               </Tr>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button, Switch } from 'canopy-ui/ui'
 import {
   deleteAgentHostSite,
   getAgentSettingsHistory,
@@ -19,10 +20,6 @@ import { Td, Th, Tr } from '@/components/DataTable'
 // Live state on canopy-web: agent admins edit it here, and anyone who can see the agent can read it.
 // Who may use each is the access list on the Roles tab, not this.
 
-const FIELD = 'rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground'
-const BUTTON = 'rounded-md border border-input bg-background px-3 py-1 text-[12px] font-medium text-foreground hover:border-primary disabled:opacity-50'
-const QUIET = 'text-[12px] text-muted-foreground underline hover:text-foreground disabled:opacity-50'
-const DANGER = 'text-[12px] text-muted-foreground underline hover:text-destructive disabled:opacity-50'
 /** The canopy app's own widget is registered as a site under this name. */
 const THIS_APP = 'canopy-web'
 
@@ -74,7 +71,7 @@ function TextField({ label, value, onChange }: { label: string; value: string; o
   return (
     <label className="flex flex-col gap-0.5 text-[12px] text-foreground">
       <span>{label}</span>
-      <input aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={FIELD} />
+      <input aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
     </label>
   )
 }
@@ -88,7 +85,7 @@ function ListField({ label, hint, value, onChange }: { label: string; hint: stri
         rows={Math.min(8, Math.max(2, value.split('\n').length))}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={`${FIELD} font-mono text-[11px]`}
+        className="font-mono"
       />
     </label>
   )
@@ -168,20 +165,20 @@ export function ReadModeCard({ agentSlug, agentName, canEdit, onChange }: {
         >
           <ProfileFields draft={draft} set={(patch) => setDraft({ ...draft, ...patch })} />
           <div className="flex items-center gap-3">
-            <button type="submit" disabled={busy} className={BUTTON}>Save</button>
-            <button type="button" onClick={() => setDraft(null)} className={QUIET}>Cancel</button>
+            <Button type="submit" disabled={busy} variant="outline" size="sm">Save</Button>
+            <Button onClick={() => setDraft(null)} variant="link-muted" size="inline" className="text-[12px]">Cancel</Button>
           </div>
         </form>
       )}
       {canEdit && draft === null && (
         <div className="flex items-center gap-3">
-          <button type="button" onClick={() => setDraft(toDraft(data.profile))} className={BUTTON}>
+          <Button onClick={() => setDraft(toDraft(data.profile))} variant="outline" size="sm">
             {custom ? 'Change' : 'Customise'}
-          </button>
+          </Button>
           {custom && (
-            <button type="button" disabled={busy} className={DANGER} onClick={() => void run(() => resetReadMode(agentSlug))}>
+            <Button disabled={busy} variant="link-danger" size="inline" className="text-[12px]" onClick={() => void run(() => resetReadMode(agentSlug))}>
               Go back to the default
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -211,8 +208,8 @@ function SiteForm({ row, busy, onSave, onCancel }: {
       <ListField label="Its own login on this site" hint="credential names, one per line; kept out of its conversations here" value={draft.own_login} onChange={(own_login) => set({ own_login })} />
       <ProfileFields draft={draft} set={set} />
       <div className="flex items-center gap-3">
-        <button type="submit" disabled={busy} className={BUTTON}>Save</button>
-        <button type="button" onClick={onCancel} className={QUIET}>Cancel</button>
+        <Button type="submit" disabled={busy} variant="outline" size="sm">Save</Button>
+        <Button onClick={onCancel} variant="link-muted" size="inline" className="text-[12px]">Cancel</Button>
       </div>
     </form>
   )
@@ -283,30 +280,26 @@ export function HostSitesCard({ agentSlug, agentName, canEdit, onChange }: {
                 </Td>
                 <Td density="cozy" className="align-top">
                   <div className="flex flex-wrap items-center gap-2">
-                    {row.sensitive ? (
-                      <span data-testid="handles-sensitive" className="rounded bg-warning/10 px-1.5 py-0.5 font-medium text-warning">On</span>
-                    ) : (
-                      <span className="text-muted-foreground">Off</span>
-                    )}
-                    {canEdit && (
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={Boolean(row.sensitive)}
-                        aria-label={`Handles sensitive data on ${siteName(row.site)}`}
+                    {canEdit ? (
+                      <Switch
+                        checked={Boolean(row.sensitive)}
+                        label={`Handles sensitive data on ${siteName(row.site)}`}
                         disabled={busy}
-                        className={QUIET}
-                        onClick={() => void run(() => putAgentHostSite(agentSlug, row.site, { sensitive: !row.sensitive }))}
-                      >
-                        {row.sensitive ? 'Turn off' : 'Turn on'}
-                      </button>
-                    )}
+                        onCheckedChange={(on) => void run(() => putAgentHostSite(agentSlug, row.site, { sensitive: on }))}
+                      />
+                    ) : null}
+                    <span
+                      data-testid={row.sensitive ? 'handles-sensitive' : undefined}
+                      className={row.sensitive ? 'font-medium text-warning' : 'text-muted-foreground'}
+                    >
+                      {row.sensitive ? 'On' : 'Off'}
+                    </span>
                   </div>
                 </Td>
                 {canEdit && (
                   <Td density="cozy" className="align-top whitespace-nowrap">
-                    <button type="button" className={QUIET} aria-label={`Change ${siteName(row.site)}`} onClick={() => setEditing(row.site)}>Change</button>{' '}
-                    <button type="button" disabled={busy} className={DANGER} aria-label={`Remove ${siteName(row.site)}`} onClick={() => void run(() => deleteAgentHostSite(agentSlug, row.site))}>Remove</button>
+                    <Button variant="link-muted" size="inline" className="text-[12px]" aria-label={`Change ${siteName(row.site)}`} onClick={() => setEditing(row.site)}>Change</Button>{' '}
+                    <Button disabled={busy} variant="link-danger" size="inline" className="text-[12px]" aria-label={`Remove ${siteName(row.site)}`} onClick={() => void run(() => deleteAgentHostSite(agentSlug, row.site))}>Remove</Button>
                   </Td>
                 )}
               </tr>
@@ -325,11 +318,11 @@ export function HostSitesCard({ agentSlug, agentName, canEdit, onChange }: {
             if (adding) void run(() => putAgentHostSite(agentSlug, adding, {})).then((saved) => saved && setAdding(''))
           }}
         >
-          <select aria-label="Site to add" value={adding} onChange={(e) => setAdding(e.target.value)} className={FIELD}>
+          <select aria-label="Site to add" value={adding} onChange={(e) => setAdding(e.target.value)}>
             <option value="">Pick a site…</option>
             {addable.map((s) => <option key={s} value={s}>{siteName(s)}</option>)}
           </select>
-          <button type="submit" disabled={busy || !adding} className={BUTTON}>Add site</button>
+          <Button type="submit" disabled={busy || !adding} variant="outline" size="sm">Add site</Button>
         </form>
       )}
       <Failure error={error} />

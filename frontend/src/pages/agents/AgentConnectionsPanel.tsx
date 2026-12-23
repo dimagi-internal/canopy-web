@@ -10,7 +10,7 @@ import {
 import { getCsrfToken } from '@/api/base'
 import { ApiError } from '@/api/problem'
 import { ConnectionDetails, ConnectOutcome, Reach, SharingStatus, disconnected, lastUsed, listed, missingScopes, sharePath } from '@/components/settings/ConnectionsPanel'
-import { Button } from 'canopy-ui/ui'
+import { Button, buttonVariants } from 'canopy-ui/ui'
 import { AccountRow } from '@/pages/agents/AccountRow'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -284,7 +284,7 @@ function ConnectionRow({
         !lent ? (
           <>
             {unfinished && canChange && (
-              <Link to={sharePath(c, returnTo)} className="inline-flex items-center rounded bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90">
+              <Link to={sharePath(c, returnTo)} className={buttonVariants({ size: 'sm' })}>
                 Finish
               </Link>
             )}

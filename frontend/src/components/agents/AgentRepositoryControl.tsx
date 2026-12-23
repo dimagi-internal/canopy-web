@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import { setAgentRepository } from '@/api/agents'
 
 /** The agent's GitHub repository — what its runners clone and run. Edited in
@@ -47,13 +48,13 @@ export function AgentRepositoryControl({ slug, initialUrl, initialRef, canEdit }
     <form onSubmit={save} className="flex flex-wrap items-center gap-2" data-testid="agent-repository">
       <input value={url} onChange={(e) => { setUrl(e.target.value); setDone(false) }} aria-label="Repository URL"
              placeholder="https://github.com/dimagi/muse"
-             className="min-h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-[13px]" />
+             className="min-w-0 flex-1 font-mono" />
       <input value={ref} onChange={(e) => { setRef(e.target.value); setDone(false) }} aria-label="Branch"
-             placeholder="main" className="min-h-9 w-28 rounded-md border border-input bg-background px-2.5 font-mono text-[13px]" />
-      <button type="submit" disabled={!dirty || busy || !url.trim()}
-              className="min-h-9 rounded-md border border-border px-3 text-[13px] text-foreground disabled:opacity-50">
+             placeholder="main" className="w-28 font-mono" />
+      <Button type="submit" disabled={!dirty || busy || !url.trim()}
+              variant="outline" size="sm">
         {busy ? 'Saving…' : 'Save'}
-      </button>
+      </Button>
       {done && <span className="text-[12px] text-success">Saved. Its runners pick up the new repository on their next setup.</span>}
       {error && <span className="w-full text-[12px] text-destructive">{error}</span>}
     </form>

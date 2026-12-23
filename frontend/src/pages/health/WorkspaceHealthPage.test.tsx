@@ -115,7 +115,7 @@ describe('WorkspaceHealthPage', () => {
     await renderLoaded()
     expect(await screen.findByText('HAL')).toBeTruthy()
     expect(screen.getByText('ADA')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Secrets missing' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Secrets missing' }))
     expect(screen.queryByText('ADA')).toBeNull()
     expect(screen.getByText('HAL')).toBeTruthy()
   })

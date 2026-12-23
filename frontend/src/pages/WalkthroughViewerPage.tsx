@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useCopy } from 'canopy-ui/lib'
+import { Button, buttonVariants, confirmAction } from 'canopy-ui/ui'
 import {
   deleteWalkthrough,
   getWalkthrough,
@@ -77,7 +78,7 @@ export function WalkthroughViewerPage() {
 
   async function rotateLink() {
     if (!w) return
-    if (!confirm('Rotate the public link? Anyone using the current link will lose access.')) return
+    if (!(await confirmAction({ title: 'Rotate the public link?', body: 'Anyone using the current link will lose access.', action: 'Rotate link', destructive: true }))) return
     setBusy(true)
     try {
       const updated = await rotateWalkthroughToken(w.id)
@@ -91,7 +92,7 @@ export function WalkthroughViewerPage() {
 
   async function destroy() {
     if (!w) return
-    if (!confirm(`Delete "${w.title}"? This cannot be undone.`)) return
+    if (!(await confirmAction({ title: `Delete "${w.title}"?`, body: 'This cannot be undone.', action: 'Delete', destructive: true }))) return
     setBusy(true)
     try {
       await deleteWalkthrough(w.id)
@@ -127,7 +128,7 @@ export function WalkthroughViewerPage() {
             </p>
             <a
               href={loginHref(currentNext())}
-              className="inline-block w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+              className={buttonVariants({ className: 'w-full' })}
             >
               Sign in
             </a>
@@ -220,12 +221,12 @@ export function WalkthroughViewerPage() {
               >
                 Open public link ↗
               </a>
-              <button
+              <Button
                 onClick={copyShareUrl}
-                className="px-2 py-0.5 text-xs rounded border border-border bg-card text-foreground-secondary hover:bg-muted hover:border-input transition-colors"
+                variant="outline" size="xs"
               >
                 {copied ? 'Copied!' : 'Copy link'}
-              </button>
+              </Button>
             </>
           )}
           <span
@@ -242,29 +243,29 @@ export function WalkthroughViewerPage() {
 
       {w.is_owner && (
         <div className="mb-4 flex flex-wrap gap-2 text-sm">
-          <button
-            className="px-3 py-1 rounded-lg border border-border bg-card text-foreground-secondary hover:bg-muted hover:border-input transition-colors disabled:opacity-50"
+          <Button
+            variant="outline" size="sm"
             onClick={toggleVisibility}
             disabled={busy}
           >
             {w.visibility === 'link' ? 'Make private' : 'Make public'}
-          </button>
+          </Button>
           {w.visibility === 'link' && (
-            <button
-              className="px-3 py-1 rounded-lg border border-border bg-card text-foreground-secondary hover:bg-muted hover:border-input transition-colors disabled:opacity-50"
+            <Button
+              variant="outline" size="sm"
               onClick={rotateLink}
               disabled={busy}
             >
               Rotate link
-            </button>
+            </Button>
           )}
-          <button
-            className="px-3 py-1 rounded-lg border border-destructive/30 text-destructive/90 bg-destructive/5 hover:bg-destructive/10 transition-colors disabled:opacity-50 ml-auto"
+          <Button
+            variant="destructive" size="sm" className="ml-auto"
             onClick={destroy}
             disabled={busy}
           >
             Delete
-          </button>
+          </Button>
         </div>
       )}
 

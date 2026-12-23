@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import { memberWaiting, VaultWaitingNote } from '@/vault/VaultWaiting'
 import { Td, Th, Tr } from '@/components/DataTable'
 
@@ -41,7 +42,7 @@ export interface VaultMembersIds {
 }
 
 const inputClass =
-  'min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0 sm:w-64'
+  'w-full sm:w-64'
 
 export function VaultMembers({
   label,
@@ -101,15 +102,14 @@ export function VaultMembers({
               </Td>
               <Td density="cozy" align="right">
                 {manages && m.sources.includes('direct') && (
-                  <button
-                    type="button"
+                  <Button
                     disabled={busy}
                     data-testid={ids.remove(m.user_id)}
                     onClick={() => onRemove(m.user_id)}
-                    className="min-h-11 rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:text-foreground disabled:opacity-40 sm:min-h-0"
+                    variant="link-muted" size="inline" className="text-[12px] px-2"
                   >
                     Remove
-                  </button>
+                  </Button>
                 )}
               </Td>
             </tr>
@@ -130,16 +130,15 @@ export function VaultMembers({
             <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder="name@dimagi.com"
               aria-label={`Add a person to ${label}`} className={inputClass} />
             {pickRole && (
-              <select value={role} onChange={(e) => setRole(e.target.value as 'member' | 'admin')} aria-label="Role"
-                className="min-h-11 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0">
+              <select value={role} onChange={(e) => setRole(e.target.value as 'member' | 'admin')} aria-label="Role">
                 <option value="member">Member</option>
                 <option value="admin">Admin</option>
               </select>
             )}
-            <button type="submit" disabled={busy || !email.trim()}
-              className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0">
+            <Button type="submit" disabled={busy || !email.trim()}
+              size="sm">
               Add
-            </button>
+            </Button>
           </form>
           {extra}
         </div>

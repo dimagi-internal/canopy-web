@@ -117,7 +117,7 @@ export function AddMeeting({
         </label>
         <label className="block">
           This is
-          <select value={kind} onChange={(e) => setKind(e.target.value)} className="mt-1 block rounded border border-border bg-background px-2 py-1">
+          <select value={kind} onChange={(e) => setKind(e.target.value)} className="mt-1 block">
             <option value="transcript">A transcript</option>
             <option value="notes">Notes</option>
             <option value="summary">A summary</option>
@@ -125,14 +125,14 @@ export function AddMeeting({
         </label>
         <label className="block min-w-48 flex-1">
           Title
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Optional" className="mt-1 block w-full rounded border border-border bg-background px-2 py-1" />
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Optional" className="mt-1 block w-full" />
         </label>
       </div>
       <div className="flex flex-wrap items-end gap-3 text-[13px]">
         {project === undefined && (
           <label className="block">
             Who can see it
-            <select value={target} onChange={(e) => setTarget(e.target.value)} className="mt-1 block rounded border border-border bg-background px-2 py-1">
+            <select value={target} onChange={(e) => setTarget(e.target.value)} className="mt-1 block">
               <option value="">Just me</option>
               {(projects ?? []).map((p) => (
                 <option key={p.address} value={p.address}>
@@ -144,7 +144,7 @@ export function AddMeeting({
         )}
         <label className="block">
           Agent to help
-          <select value={agent} onChange={(e) => setAgent(e.target.value)} className="mt-1 block rounded border border-border bg-background px-2 py-1">
+          <select value={agent} onChange={(e) => setAgent(e.target.value)} className="mt-1 block">
             <option value="">Just save it</option>
             {agents.map((a) => (
               <option key={a.slug} value={a.slug}>
@@ -156,7 +156,7 @@ export function AddMeeting({
         {agent && (
           <label className="block min-w-48 flex-1">
             What do you need?
-            <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Optional: draft the follow-up email" className="mt-1 block w-full rounded border border-border bg-background px-2 py-1" />
+            <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Optional: draft the follow-up email" className="mt-1 block w-full" />
           </label>
         )}
       </div>

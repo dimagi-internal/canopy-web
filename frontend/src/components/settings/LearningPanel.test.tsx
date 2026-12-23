@@ -60,8 +60,8 @@ describe('LearningPanel', () => {
     setMyLearning.mockResolvedValue(base(['individual', 'project']))
     endMyLearning.mockResolvedValue(base([]))
     render(<LearningPanel />)
-    const project = (await screen.findByRole('checkbox', { name: 'Allow project learning' })) as HTMLInputElement
-    expect(project.checked).toBe(false)
+    const project = (await screen.findByRole('switch', { name: 'Allow project learning' })) as HTMLInputElement
+    expect(project.getAttribute('aria-checked')).toBe('false')
     expect(await screen.findByText('A removed chat')).toBeTruthy()
     expect(await screen.findByText('project-readers')).toBeTruthy()
     fireEvent.click(project)
@@ -70,14 +70,14 @@ describe('LearningPanel', () => {
       expect(setMyLearning).toHaveBeenCalledWith({ classes: ['individual', 'project'] }),
     )
     await waitFor(() =>
-      expect((screen.getByRole('checkbox', { name: 'Allow project learning' }) as HTMLInputElement).checked).toBe(true),
+      expect(screen.getByRole('switch', { name: 'Allow project learning' }).getAttribute('aria-checked')).toBe('true'),
     )
     setMyLearning.mockResolvedValue(base(['individual']))
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Allow project learning' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Allow project learning' }))
     await waitFor(() =>
-      expect((screen.getByRole('checkbox', { name: 'Allow project learning' }) as HTMLInputElement).checked).toBe(false),
+      expect(screen.getByRole('switch', { name: 'Allow project learning' }).getAttribute('aria-checked')).toBe('false'),
     )
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Allow individual learning' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Allow individual learning' }))
     await waitFor(() => expect(endMyLearning).toHaveBeenCalled())
   })
 

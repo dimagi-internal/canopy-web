@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react'
+import { buttonVariants } from 'canopy-ui/ui'
 import { listMySignInRequests, type OpenSignInRequest } from '@/api/harness'
 import { usePolled } from '@/hooks/usePolled'
 
@@ -60,7 +61,7 @@ export function SignInRequests(): JSX.Element | null {
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="sign-in-approve"
-                className="rounded-md bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
+                className={buttonVariants({ size: 'sm' })}
               >
                 Approve on AWS
               </a>

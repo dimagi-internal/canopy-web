@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import {
   addVaultMember,
   getVaultMembers,
@@ -99,11 +100,11 @@ export function AgentVaultMembersSection({
         onAdd={(email, role) => run(() => addVaultMember(slug, email, role))}
         onRemove={(userId) => void run(() => removeVaultMember(slug, userId))}
         extra={
-          <button type="button" disabled={busy} data-testid="vault-toggle-link"
+          <Button disabled={busy} data-testid="vault-toggle-link"
                   onClick={() => void run(() => setVaultAgentLink(slug, !state.agent_link.linked))}
-                  className="min-h-11 rounded-md border border-input px-3 py-1 text-[12px] text-foreground hover:border-primary disabled:opacity-40 sm:min-h-0">
+                  variant="outline" size="sm">
             {state.agent_link.linked ? 'Stop including everyone with access to the agent' : 'Include everyone with access to the agent'}
-          </button>
+          </Button>
         }
       />
     </section>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
-import { Button, Input } from 'canopy-ui/ui'
+import { Button, Input, Switch } from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { listAgents, type AgentOut } from '@/api/agents'
 import {
@@ -25,7 +25,7 @@ import { SiteHealthTable } from '@/pages/hostSites/SiteHealthTable'
 import { SiteNeedsSection } from '@/pages/hostSites/SiteNeedsTable'
 import { FillFromSite, SiteAddressFill } from '@/pages/hostSites/SiteFactsTable'
 import { PageHeader } from '@/components/PageHeader'
-import { SettingRow, Switch } from '@/components/supervisor/SettingRow'
+import { SettingRow } from '@/components/objectPage/SettingRow'
 
 /**
  * Connect a site to canopy — the page that replaced the Django admin.
@@ -223,9 +223,9 @@ export function HostSitesPage(): JSX.Element | null {
                       checked={app.may_call_claude}
                       disabled={busy}
                       label="Direct Claude calls"
-                      onChange={() =>
+                      onCheckedChange={(on) =>
                         void run(() =>
-                          updateHostSite(slug, app.id, { may_call_claude: !app.may_call_claude }),
+                          updateHostSite(slug, app.id, { may_call_claude: on }),
                         )
                       }
                     />
@@ -332,7 +332,7 @@ export function HostSitesPage(): JSX.Element | null {
               onChange={(e) => setOrigins(e.target.value)}
               rows={3}
               placeholder={`https://labs.connect.dimagi.com\nhttp://localhost:8000`}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-foreground"
+              className="w-full font-mono"
             />
             <span className="block text-xs text-muted-foreground">
               One per line, including staging and local. No paths.
@@ -350,7 +350,7 @@ export function HostSitesPage(): JSX.Element | null {
               value={jwksUrl}
               onChange={(e) => setJwksUrl(e.target.value)}
               placeholder="https://your-site.example.com/.well-known/jwks.json"
-              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] text-foreground"
+              className="w-full font-mono"
             />
             <span className="block text-xs text-muted-foreground">
               Public https. canopy picks up key changes on its own.
@@ -364,7 +364,7 @@ export function HostSitesPage(): JSX.Element | null {
               onChange={(e) => setSigningKey(e.target.value)}
               rows={4}
               placeholder={'-----BEGIN PUBLIC KEY-----\n…\n-----END PUBLIC KEY-----'}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] text-foreground"
+              className="w-full font-mono"
             />
             <span className="block text-xs text-muted-foreground">
               Only if you have no JWKS URL. Never the private key.

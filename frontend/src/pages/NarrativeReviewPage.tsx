@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useParams, useSearchParams, Link } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
+import { Chip } from 'canopy-ui/ui'
+import { BackLink } from '@/components/BackLink'
 import { ApiError } from '@/api/problem'
 import { useScopedPath } from '@/lib/scopedLinks'
 import { getBoardNarrative, leaveFeedback, type BoardNarrative } from '@/api/storyboards'
@@ -134,26 +136,10 @@ function Review({ data, token }: { data: NarrativeRead; token: string | null }) 
       <PublicHeader trail={data.storyboard_title} />
       <div className="mx-auto max-w-3xl px-6 py-12 md:py-16">
         <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
-          <Link
-            to={scoped(`/storyboard/${data.storyboard_slug}${q}`)}
-            className="text-[12.5px] font-medium text-primary hover:underline"
-          >
-            ← {data.storyboard_title}
-          </Link>
+          <BackLink to={scoped(`/storyboard/${data.storyboard_slug}${q}`)}>{data.storyboard_title}</BackLink>
           <div className="flex items-center gap-2">
             {data.previous_version != null && (
-              <button
-                type="button"
-                aria-pressed={showChanges}
-                onClick={() => setShowChanges((on) => !on)}
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
-                  showChanges
-                    ? 'border-warning/40 bg-warning/15 text-warning'
-                    : 'border-border text-muted-foreground hover:border-input hover:text-foreground'
-                }`}
-              >
-                {showChanges ? 'Hide changes' : 'Show changes'}
-              </button>
+              <Chip pressed={showChanges} onPressedChange={setShowChanges}>Changes since v{data.previous_version}</Chip>
             )}
             {data.version != null && (
               <span className="rounded-full border border-info/30 bg-info/10 px-2 py-0.5 text-[11px] tabular-nums text-info">

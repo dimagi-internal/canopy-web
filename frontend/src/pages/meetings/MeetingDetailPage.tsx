@@ -1,8 +1,9 @@
 // /w/:workspace/meetings/:id — one meeting: everything saved on it, whichever tool made it, the
 // project it's in, and the conversation with the agent helping with it.
 import { useCallback, useEffect, useState, type JSX } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { useNavigate, useParams } from 'react-router-dom'
+import { Button, confirmAction } from 'canopy-ui/ui'
+import { BackLink } from '@/components/BackLink'
 import { deleteMeeting, getMeeting, KIND_LABELS, startMeetingFollowUp, updateMeeting, type Meeting } from '@/api/meetings'
 import { errorText } from '@/api/problem'
 import { listMyAgents } from '@/api/agents'
@@ -46,8 +47,8 @@ export default function MeetingDetailPage(): JSX.Element {
       .then(setMeeting)
       .catch((err: unknown) => setActionError(errorText(err, 'Could not move this meeting')))
   }
-  const remove = () => {
-    if (!window.confirm('Delete this meeting and everything saved on it? Anything its agent already read stays in that conversation.')) return
+  const remove = async () => {
+    if (!(await confirmAction({ title: 'Delete this meeting and everything saved on it?', body: 'Anything its agent already read stays in that conversation.', action: 'Delete', destructive: true }))) return
     deleteMeeting(meeting.id)
       .then(() => navigate(scoped('/meetings')))
       .catch((err: unknown) => setActionError(errorText(err, 'Could not delete this meeting')))
@@ -64,9 +65,7 @@ export default function MeetingDetailPage(): JSX.Element {
 
   return (
     <div className="max-w-4xl space-y-4 pb-28" data-testid="meeting-detail">
-      <Link to={scoped('/meetings')} className="text-[12px] text-muted-foreground hover:underline">
-        ← Meetings
-      </Link>
+      <BackLink to={scoped('/meetings')}>Meetings</BackLink>
       <div>
         <h1 className="text-xl font-semibold">{meeting.title || 'Untitled meeting'}</h1>
         <p className="text-[13px] text-muted-foreground">
@@ -83,7 +82,7 @@ export default function MeetingDetailPage(): JSX.Element {
             <select
               value={meeting.project?.address ?? ''}
               onChange={(e) => move(e.target.value)}
-              className="mt-1 block rounded border border-border bg-background px-2 py-1"
+              className="mt-1 block"
             >
               <option value="">Just me</option>
               {meeting.project && !projects.some((p) => p.address === meeting.project?.address) && (
@@ -101,7 +100,7 @@ export default function MeetingDetailPage(): JSX.Element {
         )}
         <label className="block">
           Agent
-          <select value={agent} onChange={(e) => setAgent(e.target.value)} className="mt-1 block rounded border border-border bg-background px-2 py-1">
+          <select value={agent} onChange={(e) => setAgent(e.target.value)} className="mt-1 block">
             <option value="">{meeting.agent || 'Project lead'}</option>
             {agents.map((a) => (
               <option key={a.slug} value={a.slug}>
@@ -112,7 +111,7 @@ export default function MeetingDetailPage(): JSX.Element {
         </label>
         <label className="block min-w-48 flex-1">
           What do you need?
-          <input value={ask} onChange={(e) => setAsk(e.target.value)} className="mt-1 block w-full rounded border border-border bg-background px-2 py-1" />
+          <input value={ask} onChange={(e) => setAsk(e.target.value)} className="mt-1 block w-full" />
         </label>
         <Button onClick={help}>Get help</Button>
         {meeting.session_url && (

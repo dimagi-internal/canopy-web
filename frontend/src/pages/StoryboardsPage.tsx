@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CopyButton } from 'canopy-ui/ui'
+import { PageHeader } from '@/components/PageHeader'
 import { useScopedPath } from '@/lib/scopedLinks'
 import { listStoryboards, type StoryboardListItem } from '@/api/storyboards'
 
@@ -48,13 +49,11 @@ export default function StoryboardsPage() {
   }, [])
 
   return (
-    <div className="mx-auto max-w-5xl p-6">
-      <header className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-semibold">Storyboards</h1>
-        <p className="text-sm text-muted-foreground">
-          Several demos as one shareable link — a review board for feedback, a reel for the finished videos
-        </p>
-      </header>
+    <div className="max-w-5xl">
+      <PageHeader
+        title="Storyboards"
+        subtitle="Several demos as one shareable link — a review board for feedback, a reel for the finished videos"
+      />
 
       {state.kind === 'error' && (
         <div className="text-sm text-destructive">Couldn’t load storyboards: {state.message}</div>

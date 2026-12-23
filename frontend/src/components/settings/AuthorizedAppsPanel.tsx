@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button, confirmAction } from 'canopy-ui/ui'
 import { disconnectAuthorizedApp, listAuthorizedApps, type AuthorizedApps } from '@/api/tokens'
 import { CopyBlock } from '@/components/CopyBlock'
 import { copyText } from 'canopy-ui/lib'
@@ -31,7 +32,7 @@ export function AuthorizedAppsPanel() {
   }
 
   async function onDisconnect(id: number, name: string) {
-    if (!window.confirm(`Disconnect ${name}? It stops working immediately and must sign in again.`)) return
+    if (!(await confirmAction({ title: `Disconnect ${name}?`, body: 'It stops working immediately and must sign in again.', action: 'Disconnect', destructive: true }))) return
     if (await disconnectAuthorizedApp(id)) await refresh()
     else setError('Could not disconnect that app.')
   }
@@ -80,10 +81,10 @@ export function AuthorizedAppsPanel() {
                   {a.last_used_at ? a.last_used_at.slice(0, 10) : 'never'}
                 </Td>
                 <Td density="cozy" align="right">
-                  <button type="button" onClick={() => void onDisconnect(a.id, a.client_name)}
-                          className="text-destructive hover:underline">
+                  <Button onClick={() => void onDisconnect(a.id, a.client_name)}
+                          variant="link-danger" size="inline">
                     Disconnect
-                  </button>
+                  </Button>
                 </Td>
               </Tr>
             ))}

@@ -314,7 +314,6 @@ export function NewChatMenu({
                 // What Auto does is a hover hint, not a line of text: a long runner-order
                 // explanation stretched the whole menu across the screen.
                 title={pending.kind === 'agent' && selectedRunnerId === '' && autoSummary ? `Auto: ${autoSummary}` : undefined}
-                className="rounded-md border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
                 data-testid="run-on-select"
               >
                 <option value="">Auto</option>
@@ -331,15 +330,14 @@ export function NewChatMenu({
             </label>
             )}
             {showRunOn && offersFleet && (
-              <button
-                type="button"
+              <Button
                 onClick={toggleMachines}
-                className="self-start text-[11px] text-muted-foreground hover:text-foreground"
+                variant="link-muted" size="inline" className="self-start text-[12px]"
                 data-testid="run-on-machines"
                 title="A fleet picks its machine for you. List its machines to choose one yourself."
               >
                 {showMachines ? 'Hide machines' : 'Pick a machine…'}
-              </button>
+              </Button>
             )}
             {pending.kind === 'agent' && (pending.agent.clis ?? []).length > 1 && (
               <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
@@ -347,7 +345,6 @@ export function NewChatMenu({
                 <select
                   value={selectedCli}
                   onChange={(e) => setSelectedCli(e.target.value)}
-                  className="rounded-md border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
                   data-testid="new-chat-cli"
                 >
                   {(pending.agent.clis ?? []).map((cli, i) => (
@@ -363,13 +360,12 @@ export function NewChatMenu({
                 {pending.kind === 'agent' ? `Ask ${pending.agent.name}` : 'Start session'}
               </Button>
               {!target && (
-                <button
-                  type="button"
+                <Button
                   onClick={resetPending}
-                  className="text-[11px] text-muted-foreground hover:text-foreground"
+                  variant="link-muted" size="inline" className="text-[12px]"
                 >
                   Back
-                </button>
+                </Button>
               )}
             </div>
           </div>

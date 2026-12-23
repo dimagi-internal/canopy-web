@@ -1,7 +1,16 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Plus, Search } from 'lucide-react'
 
-import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
+import {
+  Button,
+  confirmAction,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 import { relativeAge } from '@/lib/relativeAge'
 
@@ -214,12 +223,12 @@ export function VaultEditor({
     void run('Could not reveal', async () => setRevealed({ name, value: await onReveal(name) }))
   }
 
-  const remove = (name: string, hasValue: boolean) => {
+  const remove = async (name: string, hasValue: boolean) => {
     if (!onDelete) return
-    const ask = hasValue
-      ? `Delete the stored value for "${name}"? This cannot be undone.`
-      : `Remove "${name}" from this vault?`
-    if (!window.confirm(ask)) return
+    const yes = await confirmAction(hasValue
+      ? { title: `Delete the stored value for "${name}"?`, body: 'This cannot be undone.', action: 'Delete', destructive: true }
+      : { title: `Remove "${name}" from this vault?`, action: 'Remove', destructive: true })
+    if (!yes) return
     void run('Could not delete', async () => {
       await onDelete(name)
       if (revealed?.name === name) setRevealed(null)
@@ -245,7 +254,7 @@ export function VaultEditor({
       }}
       placeholder="Paste the value, or Upload file"
       aria-label={label}
-      className="min-h-11 w-full resize-y rounded-md border border-primary bg-input px-2 py-1 font-mono text-[12px] text-foreground placeholder:text-muted-foreground sm:min-h-0"
+      className="w-full resize-y border-primary font-mono"
     />
   )
 
@@ -265,7 +274,7 @@ export function VaultEditor({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`Search ${entries.length} secret${entries.length === 1 ? '' : 's'}…`}
             aria-label="Search secrets"
-            className="min-h-11 w-full rounded-md border border-input bg-background py-1 pl-7 pr-2 text-[12px] text-foreground placeholder:text-muted-foreground sm:min-h-0"
+            className="w-full pl-7 pr-2"
           />
         </label>
         {badge}
@@ -301,7 +310,7 @@ export function VaultEditor({
                     onKeyDown={(e) => e.key === 'Escape' && close()}
                     placeholder="NAME"
                     aria-label="New secret name"
-                    className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 font-mono text-[12px] text-foreground placeholder:text-muted-foreground sm:min-h-0 sm:w-56"
+                    className="w-full font-mono sm:w-56"
                   />
                   <div className="min-w-48 flex-1">
                     {valueInput('New secret value', () => add(), false)}

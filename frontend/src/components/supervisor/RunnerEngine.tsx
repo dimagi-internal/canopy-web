@@ -1,6 +1,7 @@
 import { useState, type JSX } from 'react'
+import { Segmented } from 'canopy-ui/ui'
 import { setRunnerEngine, type RunnerEngine as Engine, type RunnerOut } from '@/api/harness'
-import { Choice, SettingRow } from '@/components/supervisor/SettingRow'
+import { SettingRow } from '@/components/objectPage/SettingRow'
 
 // The session runtime switch: whether this laptop runner opens
 // NEW sessions in emdash, in the Claude desktop app's Code tab, or runs them
@@ -8,11 +9,11 @@ import { Choice, SettingRow } from '@/components/supervisor/SettingRow'
 // app). The runner reads the setting off its next heartbeat (a few seconds), so
 // there is nothing to restart; sessions already running keep going where they
 // are, and routing is the same either way. Owner or runner admins, like flags.
-const LABEL: Record<Engine, string> = {
-  emdash: 'emdash',
-  'claude-desktop': 'Claude desktop',
-  'claude-cli': 'Claude CLI',
-}
+const OPTIONS: { value: Engine; label: string }[] = [
+  { value: 'emdash', label: 'emdash' },
+  { value: 'claude-desktop', label: 'Claude desktop' },
+  { value: 'claude-cli', label: 'Claude CLI' },
+]
 
 export function RunnerEngine({
   runner,
@@ -40,7 +41,7 @@ export function RunnerEngine({
       label="Session runtime"
       testId="runner-engine"
       help="Where new sessions open. Takes effect within seconds; running sessions stay where they are."
-      control={<Choice value={current} options={LABEL} onChange={choose} saving={saving} label="Session runtime" testIdPrefix="runner-engine" />}
+      control={<Segmented label="Session runtime" value={current} options={OPTIONS} onChange={choose} disabled={saving !== null} />}
     >
       {err && <p className="text-[12px] text-destructive" data-testid="runner-engine-error">{err}</p>}
     </SettingRow>

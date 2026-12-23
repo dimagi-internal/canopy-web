@@ -18,6 +18,8 @@ import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { ChevronDown, ChevronsDown, ChevronsUp, Ellipsis, Star } from 'lucide-react'
 import {
+  Button,
+  buttonVariants,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -222,7 +224,7 @@ export function AppHeader({
             </a>
           )}
           {customize && (
-            <Link to={customize.href} className="hidden whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-sm font-medium hover:bg-muted sm:inline">
+            <Link to={customize.href} className={buttonVariants({ variant: 'outline' })}>
               {customize.label}
             </Link>
           )}
@@ -244,34 +246,34 @@ export function AppHeader({
             </DropdownMenu>
           )}
           {pin && (
-            <button
-              type="button"
+            <Button
+              
               onClick={pin.onToggle}
               disabled={pin.busy}
               aria-pressed={pin.pinned}
               aria-label={pin.pinned ? 'Remove from my menu' : 'Add to my menu'}
               title={pin.pinned ? 'In your account menu: tap to remove' : 'Add to my menu: one tap from your account menu'}
               data-testid="app-menu-pin"
-              className={ICON}
+              variant="ghost" size="icon" className="text-muted-foreground"
             >
               <Star className={clsx('h-4 w-4', pin.pinned && 'fill-current text-primary')} aria-hidden="true" />
-            </button>
+            </Button>
           )}
           <span className="sm:hidden" data-testid="app-canopy-ai">
             <CanopyAIButton compact />
           </span>
           {collapse && (
-            <button
-              type="button"
+            <Button
+              
               onClick={collapse.onToggle}
               aria-pressed={collapse.folded}
               aria-label={collapse.folded ? "Show canopy's top bar" : "Hide canopy's top bar"}
               title={collapse.folded ? "Show canopy's top bar" : "Hide canopy's top bar"}
               data-testid="app-chrome-toggle"
-              className={ICON}
+              variant="ghost" size="icon" className="text-muted-foreground"
             >
               {collapse.folded ? <ChevronsDown className="h-4 w-4" aria-hidden="true" /> : <ChevronsUp className="h-4 w-4" aria-hidden="true" />}
-            </button>
+            </Button>
           )}
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 import { appStoreScreenshotUrl, getAppStoreDetail, installApp, type StoreAppDetail } from '@/api/workspaceApps'
 import {
   AppAsideSection,
@@ -71,10 +72,10 @@ export default function WorkspaceAppStoreDetailPage() {
           {app.installed ? (
             <span className="rounded-md bg-muted px-3 py-1.5 text-muted-foreground">Installed in this workspace</span>
           ) : manage ? (
-            <button type="button" disabled={busy} onClick={install}
-              className="rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground hover:opacity-75 disabled:opacity-50">
+            <Button disabled={busy} onClick={install}
+              >
               {busy ? 'Installing…' : 'Install'}
-            </button>
+            </Button>
           ) : (
             <span className="text-muted-foreground">A workspace admin can install it.</span>
           )}

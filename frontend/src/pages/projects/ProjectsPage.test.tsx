@@ -115,7 +115,7 @@ describe('ProjectsPage', () => {
     ])
     show()
     await screen.findByText('Beta')
-    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }))
     await waitFor(() => expect(api.listProjects).toHaveBeenLastCalledWith('', 'dimagi'))
     await screen.findByText('Beta')
     fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'target' } })

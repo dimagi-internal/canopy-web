@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Loader2, Lock, Mic, Send, Square, Trash2 } from 'lucide-react'
-import { Button } from 'canopy-ui/ui'
+import { Button, buttonVariants } from 'canopy-ui/ui'
 import { listMyAgents } from '@/api/agents'
 import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -98,7 +98,7 @@ export function VoiceNotePage({ deps: given, sender = browserSender }: { deps?: 
           <p className="text-sm text-muted-foreground max-w-xs">
             Your laptop reads voice notes with its own speech model. Pair this phone with it once, in Listen.
           </p>
-          <Link to="/listen" className="inline-flex h-11 items-center rounded-xl bg-primary px-5 text-sm font-medium text-primary-foreground">
+          <Link to="/listen" className={buttonVariants()}>
             Pair with your laptop
           </Link>
         </Centered>
@@ -269,7 +269,7 @@ export function NoteScreen({
           value={text}
           onChange={(e) => setText(e.target.value)}
           rows={8}
-          className="w-full rounded-xl border border-input bg-card px-3 py-2.5 text-base leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="w-full"
         />
         {sendError && <Problem>{sendError}</Problem>}
         {undelivered && (

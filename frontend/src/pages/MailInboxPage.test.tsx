@@ -65,7 +65,7 @@ describe('parseAddresses', () => {
 describe('MailInboxPage', () => {
   it('lists the inbox with the unread count, opens a message and marks it read', async () => {
     renderPage()
-    expect(await screen.findByRole('tab', { name: 'Inbox (1)' })).toBeTruthy()
+    expect(await screen.findByRole('radio', { name: 'Inbox (1)' })).toBeTruthy()
     await openFirst()
     await vi.waitFor(() => expect(mail.setMailThreadState).toHaveBeenCalledWith('marshellis', 't1', { unread: false }))
   })
@@ -75,7 +75,7 @@ describe('MailInboxPage', () => {
     await screen.findByRole('button', { name: /Lunch\?/ })
     fireEvent.change(screen.getByLabelText('Search mail'), { target: { value: 'noon' } })
     await vi.waitFor(() => expect(mail.fetchInbox).toHaveBeenCalledWith('marshellis', { forwarded: true }, { folder: 'inbox', q: 'noon', address: '', limit: 50 }))
-    fireEvent.click(screen.getByRole('tab', { name: 'Archived' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Archived' }))
     await vi.waitFor(() => expect(mail.fetchInbox).toHaveBeenLastCalledWith('marshellis', { forwarded: true }, { folder: 'archived', q: 'noon', address: '', limit: 50 }))
   })
 

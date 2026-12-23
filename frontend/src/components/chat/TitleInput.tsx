@@ -79,8 +79,8 @@ export function TitleInput({
       onBlur={() => void save()}
       onClick={(e) => e.preventDefault()}
       className={clsx(
-        'min-w-0 rounded border bg-background px-1 text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring',
-        error ? 'border-destructive' : 'border-input',
+        'min-w-0',
+        error ? 'border-destructive' : '',
         className,
       )}
     />

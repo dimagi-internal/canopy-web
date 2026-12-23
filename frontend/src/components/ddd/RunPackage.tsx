@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Button, buttonVariants, confirmAction, showNotice } from 'canopy-ui/ui'
 import {
   deleteRun,
   getRun,
@@ -105,7 +106,7 @@ function OpenLink({ href, label = 'Open' }: { href: string; label?: string }) {
       target="_blank"
       rel="noopener noreferrer"
       title={href}
-      className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[11px] text-foreground-secondary transition-colors hover:border-input hover:text-primary"
+      className={buttonVariants({ variant: 'outline', size: 'xs' })}
     >
       <span className="truncate font-mono">{displayUrl(href)}</span>
       <span aria-hidden>↗</span>
@@ -311,9 +312,7 @@ export function RunPackage({ runId }: { runId: string }) {
   async function onDeleteRun() {
     if (!run) return
     if (
-      !window.confirm(
-        `Delete run ${run.run_id}?\n\nIts rendered video/deck files will be removed from Drive. This cannot be undone.`,
-      )
+      !(await confirmAction({ title: `Delete run ${run.run_id}?`, body: 'Its rendered video and deck files will be removed from Drive. This cannot be undone.', action: 'Delete', destructive: true }))
     )
       return
     setDeleting(true)
@@ -321,7 +320,7 @@ export function RunPackage({ runId }: { runId: string }) {
       await deleteRun(run.run_id)
       navigate(`/ddd/${encodeURIComponent(run.narrative_slug)}`)
     } catch (err) {
-      window.alert(`Delete failed: ${(err as Error).message || err}`)
+      showNotice('It was not deleted', (err as Error).message || String(err))
       setDeleting(false)
     }
   }
@@ -373,14 +372,13 @@ export function RunPackage({ runId }: { runId: string }) {
             </span>
           )}
           <span>{fmtDateTime(run.latest_at)}</span>
-          <button
-            type="button"
+          <Button
             onClick={onDeleteRun}
             disabled={deleting}
-            className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+            variant="destructive" size="sm"
           >
             {deleting ? 'Deleting…' : 'Delete run'}
-          </button>
+          </Button>
         </div>
       </header>
 

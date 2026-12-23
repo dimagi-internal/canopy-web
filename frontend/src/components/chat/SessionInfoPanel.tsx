@@ -12,7 +12,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { relativeAge } from "@/lib/relativeAge";
 import { triggerLabel } from "@/lib/vocabulary";
 import { StatusChip } from "@/components/StatusChip";
-import { CopyButton } from "canopy-ui/ui";
+import { Button, CopyButton } from "canopy-ui/ui";
 import { cliLabel } from "@/lib/clis";
 import { slackLabel, slackLinkTarget } from "@/lib/slackLinks";
 import { Row, Section } from "./SessionInfoRows";
@@ -116,14 +116,13 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
   return (
     <div data-testid="session-info" className="max-h-[70vh] space-y-4 overflow-y-auto pr-1 text-[12px]">
       <div className="flex justify-end gap-2">
-        <button
-          type="button"
-          className="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-muted"
+        <Button
+          variant="outline" size="xs"
           onClick={() => setRaw((r) => !r)}
           data-testid="session-info-raw-toggle"
         >
           {raw ? "Formatted" : "Raw"}
-        </button>
+        </Button>
         <CopyButton text={rawText} variant="outline" resetMs={1200} title="Copy everything">Copy all</CopyButton>
       </div>
 

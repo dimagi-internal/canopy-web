@@ -36,6 +36,6 @@ it('says what a huddle is when there are none', async () => {
 it('lists check-ins as links to their projects, where each one lives', async () => {
   renderWithRouter(<HuddlesPage />, { at: '/w/connect/huddles', path: '/w/:workspace/huddles' })
   const link = await screen.findByRole('link', { name: /Canopy support/ })
-  expect(link.getAttribute('href')).toBe('/w/connect/agents/ada/projects/P7#project-checkins')
+  expect(link.getAttribute('href')).toBe('/w/connect/agents/ada/projects/P7/meetings#project-checkins')
   expect(screen.getByText(/#canopy-support/)).toBeTruthy()
 })

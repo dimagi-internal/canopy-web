@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { PageHeader } from '@/components/PageHeader'
 import {
   listWalkthroughs,
   type WalkthroughListItem,
@@ -71,17 +72,14 @@ export function WalkthroughsPage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto p-6">
-      <header className="flex items-baseline justify-between mb-6">
-        <h1 className="text-2xl font-semibold">Walkthroughs</h1>
-        <p className="text-sm text-muted-foreground">
-          Sharable demos uploaded from <code>/canopy:walkthrough</code>
-        </p>
-      </header>
+    <div className="max-w-6xl">
+      <PageHeader
+        title="Walkthroughs"
+        subtitle={<>Sharable demos uploaded from <code>/canopy:walkthrough</code></>}
+      />
 
       <div className="flex gap-3 mb-4 text-sm">
         <select
-          className="border rounded px-2 py-1"
           value={project}
           onChange={(e) => update('project', e.target.value)}
         >
@@ -93,7 +91,6 @@ export function WalkthroughsPage() {
           ))}
         </select>
         <select
-          className="border rounded px-2 py-1"
           value={kind ?? ''}
           onChange={(e) => update('kind', e.target.value || null)}
         >

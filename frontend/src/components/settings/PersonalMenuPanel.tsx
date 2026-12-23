@@ -9,7 +9,6 @@ import {
 import { ChooseChildren } from '@/components/accountMenu/ChooseChildren'
 import { refreshAccountMenu, setAccountMenu, useAccountMenu } from '@/components/AppLayout/accountMenuStore'
 
-const ICON = 'inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30'
 const CARD = 'rounded-xl border border-border bg-card p-5'
 const HEAD = 'text-sm font-semibold text-foreground'
 const NOTE = 'text-[12px] text-muted-foreground'
@@ -84,18 +83,18 @@ export function PersonalMenuPanel() {
                     Choose…
                   </Button>
                 )}
-                <button type="button" className={ICON} disabled={busy || i === 0} onClick={() => move(i, i - 1)}
+                <Button variant="ghost" size="icon" className="text-muted-foreground" disabled={busy || i === 0} onClick={() => move(i, i - 1)}
                         aria-label={`Move ${e.label} up`}>
                   <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <button type="button" className={ICON} disabled={busy || i === items.length - 1}
+                </Button>
+                <Button variant="ghost" size="icon" className="text-muted-foreground" disabled={busy || i === items.length - 1}
                         onClick={() => move(i, i + 1)} aria-label={`Move ${e.label} down`}>
                   <ArrowDown className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <button type="button" className={ICON} disabled={busy} onClick={() => change(() => takeOutOfMenu(e.id))}
+                </Button>
+                <Button variant="ghost" size="icon" className="text-muted-foreground" disabled={busy} onClick={() => change(() => takeOutOfMenu(e.id))}
                         aria-label={`Take ${e.label} out of your menu`}>
                   <X className="h-4 w-4" aria-hidden="true" />
-                </button>
+                </Button>
               </div>
               {choosing === e.id && (
                 <div className="mt-2 rounded-md border border-border">

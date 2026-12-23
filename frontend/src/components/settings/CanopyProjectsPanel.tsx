@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
+  Button,
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -162,28 +163,26 @@ export function CanopyProjectsPanel() {
               }}
               placeholder="Add a repo by name"
               data-testid="canopy-projects-add"
-              className="max-w-xs flex-1 rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground"
+              className="max-w-xs flex-1"
             />
-            <button
-              type="button"
+            <Button
               onClick={add}
-              className="rounded-md border border-border px-2 py-1 text-[12px] text-foreground hover:bg-muted"
+              variant="outline" size="sm"
             >
               Add
-            </button>
+            </Button>
           </div>
         )}
       </div>
       <div className="flex items-center gap-3">
-        <button
-          type="button"
+        <Button
           disabled={!dirty || saving}
           onClick={() => void save()}
           data-testid="canopy-projects-save"
-          className="rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
+          size="sm"
         >
           {saving ? 'Saving…' : 'Save'}
-        </button>
+        </Button>
         {justSaved && !dirty && <span className="text-[12px] text-success">Saved.</span>}
         {nothing && !dirty && (
           <p className="text-[12px] text-warning">

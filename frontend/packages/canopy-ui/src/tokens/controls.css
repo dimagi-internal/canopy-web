@@ -1,10 +1,11 @@
 /*
  * canopy-ui — native form controls, drawn from the tokens.
  *
- * A native <select> keeps its keyboard, screen-reader and phone behaviour, so screens use one directly. This is what
- * makes every one of them look like the rest of the app without a class: the closed control, and, where the browser can
- * style it, the open list. A screen's own utility classes (a width, a smaller size) still win, because these rules sit
- * in the base layer; only the arrow and the room it needs do not give way, so text never runs under it.
+ * A text field, a <textarea> and a <select> are the native elements, so they keep their keyboard, screen-reader and
+ * phone behaviour. This is what makes every one of them look the same without a class: the box, the height, the text
+ * size, focus, an error, and, where the browser can style it, a select's open list. A screen's own utility classes (a
+ * width) still win, because these rules sit in the base layer; only a select's arrow and the room it needs do not give
+ * way, so text never runs under it. A field with no box of its own (inside a search bar) says `border-0 min-h-0`.
  *
  * Usage (in an app's index.css, after the preset):
  *   @import "canopy-ui/tokens/controls.css";
@@ -16,20 +17,42 @@
 .dark { color-scheme: dark; }
 
 @layer base {
-  select:not([multiple], [size]) {
-    min-height: 2rem;
+  :is(
+    input:not([type]),
+    input:is([type='text'], [type='email'], [type='password'], [type='search'], [type='url'], [type='tel'], [type='number'],
+      [type='date'], [type='time'], [type='datetime-local'], [type='month']),
+    textarea,
+    select:not([multiple], [size])
+  ) {
+    /* 44px for a finger; 16px text, or a phone zooms the page when the field is tapped. */
+    min-height: 2.75rem;
     max-width: 100%;
     padding-block: 0.25rem;
-    padding-inline-start: 0.625rem;
+    padding-inline: 0.625rem;
     border: 1px solid var(--input);
     border-radius: calc(var(--radius) - 2px);
     background-color: var(--background);
     color: var(--foreground);
-    text-overflow: ellipsis;
-    cursor: pointer;
+    font-size: 1rem;
   }
-  select:disabled { opacity: 0.5; cursor: not-allowed; }
-  select:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  textarea { padding-block: 0.5rem; }
+  select:not([multiple], [size]) { text-overflow: ellipsis; cursor: pointer; }
+  @media (min-width: 40rem) {
+    :is(
+      input:not([type]),
+      input:is([type='text'], [type='email'], [type='password'], [type='search'], [type='url'], [type='tel'], [type='number'],
+        [type='date'], [type='time'], [type='datetime-local'], [type='month']),
+      textarea,
+      select:not([multiple], [size])
+    ) {
+      min-height: 2rem;
+      font-size: 0.8125rem;
+    }
+  }
+  :is(input, textarea, select):disabled { opacity: 0.5; cursor: not-allowed; }
+  :is(input, textarea, select):focus-visible { outline: 2px solid var(--ring); outline-offset: 0; border-color: var(--primary); }
+  :is(input, textarea, select)[aria-invalid='true'] { border-color: var(--destructive); }
+  :is(input, textarea)::placeholder { color: var(--placeholder, var(--muted-foreground)); opacity: 1; }
   input:is([type='checkbox'], [type='radio'], [type='range']) { accent-color: var(--primary); }
 }
 

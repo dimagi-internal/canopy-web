@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import { type ComponentProps } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { SessionMemoryToggles } from '@/components/chat/SessionMemoryToggles'
 import { ContactMemory } from './ContactMemory'
 import type { HostLink } from './hostLink'
@@ -21,15 +22,14 @@ export function EmbedChatHeader({ agent, onBack, sessionId, sensitive, memorySou
   return (
     <header className="flex items-center justify-between border-b border-border px-3 py-2">
       <span className="flex min-w-0 items-center gap-1">
-        <button
-          type="button"
+        <Button
           onClick={onBack}
           aria-label="All conversations"
           title="All conversations"
-          className="rounded px-1 text-muted-foreground hover:text-foreground"
+          variant="link-muted" size="inline" className="px-1"
         >
           ‹
-        </button>
+        </Button>
         <span className="truncate text-[12px] text-muted-foreground">{agent.name}</span>
       </span>
       <span className="flex shrink-0 items-center gap-1">
@@ -41,13 +41,12 @@ export function EmbedChatHeader({ agent, onBack, sessionId, sensitive, memorySou
         )}
         {/* The way to a new question, said in words: back to the start screen,
             whose composer starts a fresh session. */}
-        <button
-          type="button"
+        <Button
           onClick={onBack}
-          className="rounded px-2 py-0.5 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground"
+          variant="ghost" size="xs" className="text-muted-foreground"
         >
           New session
-        </button>
+        </Button>
         <SnapButton link={link} snappable={snappable} />
         <ExpandButton link={link} expandable={expandable} />
         <button

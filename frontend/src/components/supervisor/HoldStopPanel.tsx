@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react'
+import { Button, Switch } from 'canopy-ui/ui'
 import type { FleetStopOut } from '@/api/harness'
 
 // The two controls every scope has — the whole fleet (FleetHoldCard) and one
@@ -52,24 +53,14 @@ export function HoldStopPanel({
       <span className="text-[11px] uppercase tracking-wide text-muted-foreground">{title}</span>
 
       <div className="flex items-center gap-3">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={held}
-          aria-label={`Hold ${scope}`}
-          onClick={() => run(() => (held ? onRelease() : onHold(note.trim())), () => setNote(''))}
+        <Switch
+          checked={held}
+          tone="danger"
+          label={`Hold ${scope}`}
+          onCheckedChange={(on) => run(() => (on ? onHold(note.trim()) : onRelease()), () => setNote(''))}
           disabled={busy || !mayToggle}
           data-testid={`${testid}-toggle`}
-          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
-            held ? 'bg-destructive' : 'bg-muted'
-          }`}
-        >
-          <span
-            className={`absolute top-0.5 h-5 w-5 rounded-full bg-foreground shadow transition-all ${
-              held ? 'left-[22px]' : 'left-0.5'
-            }`}
-          />
-        </button>
+        />
         <div className="flex flex-col">
           <span className="text-[13px] font-medium text-foreground">Hold</span>
           <span className="text-[12px] text-muted-foreground">
@@ -84,7 +75,6 @@ export function HoldStopPanel({
           placeholder="Why? (optional, shown to everyone while it is on)"
           maxLength={500}
           data-testid={`${testid}-note`}
-          className="rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
         />
       )}
 
@@ -101,16 +91,14 @@ export function HoldStopPanel({
             </div>
             {confirmingStop ? (
               <span className="ml-auto flex shrink-0 gap-1.5">
-                <button
-                  type="button"
+                <Button
                   onClick={() => setConfirmingStop(false)}
                   disabled={busy}
-                  className="rounded-md border border-border px-2.5 py-1 text-[12px] text-foreground hover:bg-muted"
+                  variant="outline" size="sm"
                 >
                   Cancel
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   onClick={() =>
                     run(onStop, (r) => {
                       setStopped(r)
@@ -119,23 +107,23 @@ export function HoldStopPanel({
                   }
                   disabled={busy}
                   data-testid={`${testid}-stop-confirm`}
-                  className="rounded-md bg-destructive px-2.5 py-1 text-[12px] font-bold text-destructive-foreground disabled:opacity-50"
+                  variant="destructive" size="sm"
                 >
                   {busy ? '…' : 'Stop everything now'}
-                </button>
+                </Button>
               </span>
             ) : (
-              <button
-                type="button"
+              <Button
+                
                 onClick={() => {
                   setStopped(null)
                   setConfirmingStop(true)
                 }}
                 data-testid={`${testid}-stop-start`}
-                className="ml-auto shrink-0 rounded-md border border-destructive px-2.5 py-1 text-[12px] font-medium text-destructive hover:bg-destructive/10"
+                variant="destructive" size="sm" className="ml-auto"
               >
                 Stop everything
-              </button>
+              </Button>
             )}
           </div>
           {stopped && (

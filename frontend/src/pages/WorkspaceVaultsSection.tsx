@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 import { createWorkspaceVault, listWorkspaceVaults, type WorkspaceVaultOut } from '@/api/vault'
 import { vaultHref } from '@/lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -77,11 +78,11 @@ export function WorkspaceVaultsSection({ slug }: { slug: string }): JSX.Element 
                 .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not make the vault'))
             }}>
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Vault name" aria-label="New vault name"
-               className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0 sm:w-56" />
-        <button type="submit" disabled={!name.trim()}
-                className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0">
+               className="w-full sm:w-56" />
+        <Button type="submit" disabled={!name.trim()}
+                size="sm">
           New vault
-        </button>
+        </Button>
         <label className="flex min-h-11 w-full items-start gap-2 text-[12px] text-muted-foreground sm:min-h-0">
           <input type="checkbox" checked={locked} onChange={(e) => setLocked(e.target.checked)} className="mt-0.5" />
           <span>Locked: no agent reads it. It opens only for an app&rsquo;s job a workspace owner approved, while that job runs.

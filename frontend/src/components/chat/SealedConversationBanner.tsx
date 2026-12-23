@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { AppHost, AppViewResource } from 'canopy-ui/chat'
+import { Button } from 'canopy-ui/ui'
 import type { SealedState } from '@/vault/useSealedConversation'
 import { openSealed, type ConversationKey } from '@/vault/sealedChat'
 
@@ -47,10 +48,10 @@ export function SealedConversationBanner({
         <div className="mb-1 flex flex-wrap items-start gap-2 text-destructive" role="alert" data-testid="sealed-self-mismatch">
           <span className="min-w-0 flex-1">{warning}</span>
           {onDismissWarning && (
-            <button type="button" onClick={onDismissWarning}
-                    className="rounded-md border border-input px-2 py-0.5 text-foreground">
+            <Button onClick={onDismissWarning}
+                    variant="outline" size="xs">
               Dismiss
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -59,10 +60,10 @@ export function SealedConversationBanner({
           <span>
             Earlier messages are locked. Unlock with your {method} to read them.
           </span>
-          <button type="button" onClick={onUnlock} disabled={state === 'opening'} data-testid="sealed-unlock"
-                  className="min-h-11 rounded-md bg-primary px-3 py-1 font-medium text-primary-foreground disabled:opacity-50 sm:min-h-0">
+          <Button onClick={onUnlock} disabled={state === 'opening'} data-testid="sealed-unlock"
+                  size="sm">
             {state === 'opening' ? 'Unlocking…' : 'Unlock'}
-          </button>
+          </Button>
           {openElsewhere}
         </div>
       )}
@@ -86,10 +87,10 @@ export function SealedConversationBanner({
       {showError && onSetAside && (
         <div className="mt-1 flex flex-wrap items-center gap-2" data-testid="sealed-copy-broken">
           <span>Your copy of this conversation&apos;s key does not open. Set it aside, and someone in it can give you a fresh one.</span>
-          <button type="button" onClick={onSetAside} data-testid="sealed-set-aside"
-                  className="rounded-md border border-input px-3 py-1 text-foreground">
+          <Button onClick={onSetAside} data-testid="sealed-set-aside"
+                  variant="outline" size="sm">
             Set my copy aside
-          </button>
+          </Button>
         </div>
       )}
       {unlockElement}

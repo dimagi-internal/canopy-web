@@ -3,7 +3,6 @@ import { Button } from 'canopy-ui/ui'
 
 import { addTreeMember, listTeamCandidates, type MemberOut, type MemberRole, type TeamCandidateOut } from '@/api/workspaces'
 
-const SELECT = 'h-9 rounded-md border border-border bg-background px-2 text-[13px] text-foreground'
 
 /** Add a person or an agent to a team: someone already in the organisation, picked from the
  *  list the server gives. Nobody else can be in a team, so there is no address box. */
@@ -67,7 +66,7 @@ export function AddToTeam({ team, roles, onAdded }: {
           <label htmlFor={`${uid}-who`} className="min-w-[14rem] flex-1 text-[11px] text-muted-foreground">
             Person or agent
             <select id={`${uid}-who`} required value={who} onChange={(e) => setWho(e.target.value)}
-              disabled={candidates === null} className={`mt-1 block w-full ${SELECT}`}>
+              disabled={candidates === null} className="mt-1 block w-full">
               <option value="">{candidates === null ? 'Loading…' : 'Choose…'}</option>
               {group('People', (candidates ?? []).filter((c) => !c.agent_slug))}
               {group('Agents', (candidates ?? []).filter((c) => c.agent_slug))}
@@ -76,7 +75,7 @@ export function AddToTeam({ team, roles, onAdded }: {
           <label htmlFor={`${uid}-role`} className="text-[11px] text-muted-foreground">
             Role
             <select id={`${uid}-role`} value={role} onChange={(e) => setRole(e.target.value as MemberRole)}
-              className={`mt-1 block capitalize ${SELECT}`}>
+              className="mt-1 block capitalize">
               {roles.map((r) => <option key={r} value={r}>{r}</option>)}
             </select>
           </label>

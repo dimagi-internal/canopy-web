@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 import {
   getWorkspaceVault, getWorkspaceVaultLog, getWorkspaceVaultZk, renameWorkspaceVault, type WorkspaceVaultOut, type ZkStateOut,
 } from '@/api/vault'
@@ -82,7 +83,7 @@ export function VaultPage(): JSX.Element {
       <div className="max-w-4xl">
         <p className="text-[12px]">{back}</p>
         <p className="mt-6 text-sm text-destructive" data-testid="vault-page-error">{error}</p>
-        <button type="button" onClick={load} className="mt-2 text-[12px] text-primary hover:underline">Try again</button>
+        <Button onClick={load} variant="link" size="inline" className="mt-2 text-[12px]">Try again</Button>
       </div>
     )
   }
@@ -220,7 +221,7 @@ function VaultName({ vault, onChange }: { vault: WorkspaceVaultOut; onChange: (v
           if (e.key === 'Enter') void commit()
           if (e.key === 'Escape') { setEditing(false); setError('') }
         }}
-        className="min-w-0 rounded-md border border-input bg-background px-2 py-0.5 text-foreground"
+        className="min-w-0"
       />
       {error && <span className="text-[12px] font-normal text-destructive" data-testid="vault-rename-error">{error}</span>}
     </span>

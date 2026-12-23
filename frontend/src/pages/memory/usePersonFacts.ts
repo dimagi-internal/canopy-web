@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
+import { confirmAction } from 'canopy-ui/ui'
 import {
   addMyEntry,
   correctMyEntry,
@@ -106,19 +107,19 @@ export function usePersonFacts(viewing?: number) {
     }
   }
 
-  const revoke = (a: AgentAccess) => {
-    if (!confirm(`Take back ${a.name}'s access? It stops being told anything about you right away, and won't be again unless you allow it.`)) return
+  const revoke = async (a: AgentAccess) => {
+    if (!(await confirmAction({ title: `Take back ${a.name}'s access?`, body: "It stops being told anything about you right away, and won't be again unless you allow it.", action: 'Take back' }))) return
     void run(setBusyGrant, a.key, () => Promise.all(a.grants.map((g) => revokeMyGrant(g.grantId))))
   }
 
-  const toggleAvailable = (which: 'record' | 'use') => {
+  const toggleAvailable = async (which: 'record' | 'use') => {
     if (!me) return
     const next = !me.agent_memory[which].available
     const offWarning =
       which === 'record'
-        ? 'Stop agents learning from you, in every conversation? Nothing already remembered is deleted.'
-        : 'Stop agents using your memory, in every conversation? Nothing is deleted.'
-    if (!next && !confirm(offWarning)) return
+        ? { title: 'Stop agents learning from you, in every conversation?', body: 'Nothing already remembered is deleted.', action: 'Stop' }
+        : { title: 'Stop agents using your memory, in every conversation?', body: 'Nothing is deleted.', action: 'Stop' }
+    if (!next && !(await confirmAction(offWarning))) return
     void run(setBusyMemory, `${which}:available`, () => setMyAgentMemory({ [which]: { available: next } }))
   }
 
@@ -129,9 +130,9 @@ export function usePersonFacts(viewing?: number) {
     )
   }
 
-  const retract = (fact: PersonFactDetail) => {
+  const retract = async (fact: PersonFactDetail) => {
     if (!me) return
-    if (!confirm(`Forget "${fact.statement}"? Agents stop being told it.`)) return
+    if (!(await confirmAction({ title: `Forget "${fact.statement}"?`, body: 'Agents stop being told it.', action: 'Forget', destructive: true }))) return
     void run(setBusy, fact.id, () => retractFact(me.id, fact.id))
   }
 

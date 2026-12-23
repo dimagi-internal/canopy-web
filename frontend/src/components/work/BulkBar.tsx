@@ -12,8 +12,6 @@ import { bulkTasks, type BulkResult, type Task, type TaskActionName, type TaskPa
 import { PRIORITIES, STATUS_ORDER, agentName, statusName } from './meta'
 import type { Directory } from './useDirectory'
 
-const SELECT =
-  'h-7 rounded border border-input bg-background px-1.5 text-[12px] text-foreground disabled:opacity-60'
 
 const ACTIONS: { action: TaskActionName; label: string }[] = [
   { action: 'accept', label: 'Accept' },
@@ -123,9 +121,9 @@ export function BulkBar({
             {a.label}
           </Button>
         ))}
-        <button type="button" onClick={onClear} aria-label="Clear selection" className="ml-auto rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+        <Button onClick={onClear} aria-label="Clear selection" variant="ghost" size="icon-xs" className="ml-auto text-muted-foreground">
           <X className="size-3.5" aria-hidden="true" />
-        </button>
+        </Button>
       </div>
       {failed.length > 0 && (
         <div role="alert" className="mt-1.5 text-destructive">
@@ -160,7 +158,6 @@ function Choose({
       value=""
       disabled={disabled}
       onChange={(e) => e.target.value && onPick(e.target.value)}
-      className={SELECT}
     >
       <option value="">{label}…</option>
       {children}

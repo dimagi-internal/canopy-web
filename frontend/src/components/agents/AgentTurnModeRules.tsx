@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import {
   deleteTurnModeRule,
   getTurnModeRules,
@@ -116,14 +117,13 @@ export function AgentTurnModeRules({
               label={`Mode for ${r.actor || 'anyone'} on ${channel(r.source)}`}
               testIdPrefix={`turn-mode-rule-${r.source || 'any'}-${r.actor || 'anyone'}`}
             />
-            <button
-              type="button"
+            <Button
               onClick={() => void remove(r)}
               aria-label={`Remove the mode rule for ${r.actor || 'anyone'} on ${channel(r.source)}`}
-              className="text-muted-foreground hover:text-destructive"
+              variant="link-danger" size="inline"
             >
               ✕
-            </button>
+            </Button>
           </li>
         ))}
         {adding && (
@@ -148,14 +148,13 @@ export function AgentTurnModeRules({
 
       <div className="flex flex-wrap items-center gap-3">
         {!adding && (
-          <button
-            type="button"
+          <Button
             onClick={() => setAdding(true)}
-            className="w-fit rounded-md border border-input bg-background px-2 py-0.5 text-[11px] text-foreground-secondary hover:border-primary hover:text-primary"
+            variant="outline" size="xs"
             data-testid="turn-mode-rules-add-toggle"
           >
             + Add rule
-          </button>
+          </Button>
         )}
         {error && <span className="text-[11px] text-destructive">{error}</span>}
       </div>
@@ -206,14 +205,14 @@ function AddTurnModeRule({
           placeholder={actorless ? 'no person behind this channel' : 'anyone, or an address'}
           aria-label="Person"
           autoFocus
-          className="min-w-40 flex-1 rounded border border-input bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground disabled:opacity-50"
+          className="min-w-40 flex-1 font-mono"
         />
         <span className="text-[11px] text-muted-foreground">on</span>
         <select
           value={source}
           onChange={(e) => setSource(e.target.value)}
           aria-label="Channel"
-          className="rounded border border-input bg-background px-1 py-0.5 font-mono text-[11px] text-foreground"
+          className="font-mono"
         >
           <option value="">any channel</option>
           {ROUTABLE_SOURCES.map((s) => (
@@ -223,21 +222,20 @@ function AddTurnModeRule({
           ))}
         </select>
         <TurnModeSwitch value={mode} onSelect={setMode} compact label="Mode" testIdPrefix="turn-mode-add" />
-        <button
+        <Button
           type="submit"
           disabled={empty}
-          className="rounded-md bg-primary px-2.5 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+          size="xs"
           data-testid="turn-mode-add-submit"
         >
           Add rule
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
           onClick={onCancel}
-          className="rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+          variant="link-muted" size="inline" className="text-[12px] px-2"
         >
           Cancel
-        </button>
+        </Button>
         {empty && <span className="text-[11px] text-muted-foreground">Name a person, a channel, or both.</span>}
       </form>
     </li>

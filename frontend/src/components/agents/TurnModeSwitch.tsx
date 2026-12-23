@@ -1,3 +1,4 @@
+import { Segmented } from 'canopy-ui/ui'
 import type { TurnMode } from '@/api/agents'
 import { approvalModeLabel } from '@/lib/vocabulary'
 
@@ -24,25 +25,13 @@ export function TurnModeSwitch({
   testIdPrefix?: string
 }) {
   return (
-    <div className="inline-flex rounded-md border border-border bg-input p-0.5" role="radiogroup" aria-label={label}>
-      {MODES.map((m) => (
-        <button
-          key={m}
-          type="button"
-          role="radio"
-          aria-checked={value === m}
-          disabled={disabled}
-          onClick={() => {
-            if (m !== value) onSelect(m)
-          }}
-          data-testid={`${testIdPrefix}-${m}`}
-          className={`rounded font-medium transition-colors disabled:opacity-60 ${
-            compact ? 'px-2 py-0.5 text-[11px]' : 'px-3 py-1 text-[12px]'
-          } ${value === m ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
-        >
-          {approvalModeLabel(m)}
-        </button>
-      ))}
-    </div>
+    <Segmented
+      size={compact ? 'xs' : 'sm'}
+      label={label}
+      value={value}
+      disabled={disabled}
+      onChange={onSelect}
+      options={MODES.map((m) => ({ value: m, label: approvalModeLabel(m), testId: `${testIdPrefix}-${m}` }))}
+    />
   )
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { useAuth } from '@/auth/AuthProvider'
 import { useMemoryVisible } from '@/auth/memoryRollout'
@@ -250,16 +251,15 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
                         onChange={(e) => setNotes((prev) => ({ ...prev, [ws.slug]: e.target.value }))}
                         maxLength={1000}
                         placeholder="Optional note to the admins — who you are, what you need"
-                        className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1.5 text-[13px] text-foreground"
+                        className="min-w-0 flex-1"
                       />
-                      <button
-                        type="button"
+                      <Button
                         disabled={sendingSlug === ws.slug}
                         onClick={() => void handleRequest(ws)}
-                        className="shrink-0 rounded bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                        size="sm" className="shrink-0"
                       >
                         {sendingSlug === ws.slug ? 'Sending…' : `Request an invitation to ${ws.display_name}`}
-                      </button>
+                      </Button>
                     </div>
                     </>
                   )}
@@ -282,7 +282,7 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
               onChange={(e) => setSlug(e.target.value)}
               placeholder="acme"
               required
-              className="mt-1 w-full rounded border border-input bg-background px-2 py-1.5 text-[13px] text-foreground"
+              className="mt-1 w-full"
             />
             <p className="mt-1 text-[11px] text-muted-foreground">
               Used in every URL: /w/&lt;address&gt;. Lowercase letters, numbers and dashes.
@@ -297,17 +297,17 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Acme"
-              className="mt-1 w-full rounded border border-input bg-background px-2 py-1.5 text-[13px] text-foreground"
+              className="mt-1 w-full"
             />
           </div>
           {error ? <p className="text-[13px] text-destructive">{error}</p> : null}
-          <button
+          <Button
             type="submit"
             disabled={busy || !slug.trim()}
-            className="rounded bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+            size="sm"
           >
             {busy ? 'Creating…' : 'Create workspace'}
-          </button>
+          </Button>
           {!alreadyAMember && (
             <p className="text-[12px] text-muted-foreground">
               Already invited to one? Open the /invite/… link a colleague sent you instead.

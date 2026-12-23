@@ -8,6 +8,7 @@ import { ChevronDown, Repeat } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { cn } from 'canopy-ui/lib'
 
+import { Button } from 'canopy-ui/ui'
 import type { Task, TaskPatch } from '@/api/work'
 import { useAuth } from '@/auth/AuthProvider'
 import { relativeAge } from '@/lib/relativeAge'
@@ -179,25 +180,25 @@ export function TaskTable({
           {show.has('assignee') && <col className="hidden w-32 sm:table-column" />}
           {show.has('due') && <col className="hidden w-[8rem] sm:table-column" />}
           {show.has('opened') && <col className="hidden w-20 sm:table-column" />}
-          {show.has('updated') && <col className="hidden w-14 md:table-column" />}
+          {show.has('updated') && <col className="hidden w-20 md:table-column" />}
         </colgroup>
         {/* What each column is. A phone row is one cell (status, title, a line under it),
             so the header starts at sm. The two icon columns say their scale on hover. */}
         <thead className="hidden border-b border-border sm:table-header-group" data-testid="task-table-head">
           <tr>
             {onToggle && <Th density="tight" hideBelow="sm"><span className="sr-only">Select</span></Th>}
-            <Th density="tight" align="left" label hideBelow="sm" title={PRIORITY_LEGEND}>
+            <Th density="narrow" align="left" label hideBelow="sm" title={PRIORITY_LEGEND}>
               <span className="sr-only">Priority</span>
               <span aria-hidden="true">Pri</span>
             </Th>
-            <Th density="tight" align="left" label colSpan={2} title={statusLegend(names)}>Status</Th>
-            <Th density="tight" align="left" label className="pl-3">Task</Th>
-            {show.has('labels') && <Th density="tight" align="left" label hideBelow="md">Labels</Th>}
-            {show.has('project') && <Th density="tight" align="left" label hideBelow="lg">Project</Th>}
-            {show.has('assignee') && <Th density="tight" align="left" label hideBelow="sm">Assignee</Th>}
-            {show.has('due') && <Th density="tight" align="left" label hideBelow="sm">Due</Th>}
-            {show.has('opened') && <Th density="tight" align="right" label hideBelow="sm" title="When the task was filed">Opened</Th>}
-            {show.has('updated') && <Th density="tight" align="right" label hideBelow="md" className="pr-3">Updated</Th>}
+            <Th density="narrow" align="left" label colSpan={2} title={statusLegend(names)}>Status</Th>
+            <Th density="cozy-gutter" align="left" label>Task</Th>
+            {show.has('labels') && <Th density="cozy-gutter" align="left" label hideBelow="md">Labels</Th>}
+            {show.has('project') && <Th density="cozy-gutter" align="left" label hideBelow="lg">Project</Th>}
+            {show.has('assignee') && <Th density="cozy-gutter" align="left" label hideBelow="sm">Assignee</Th>}
+            {show.has('due') && <Th density="narrow" align="left" label hideBelow="sm">Due</Th>}
+            {show.has('opened') && <Th density="cozy-gap" align="right" label hideBelow="sm" title="When the task was filed">Opened</Th>}
+            {show.has('updated') && <Th density="cozy-gap" align="right" label hideBelow="md">Updated</Th>}
           </tr>
         </thead>
         {groups.map((g) => (
@@ -318,14 +319,13 @@ function TaskRow({
           )}
           <WorkspaceBadge workspace={task.workspace} />
           {kept && onUndo && (
-            <button
-              type="button"
+            <Button
               onClick={() => onUndo(task)}
               data-testid={`undo-${task.key}`}
-              className="shrink-0 rounded border border-border px-1.5 text-[11.5px] text-primary hover:bg-muted"
+              variant="outline" size="sm" className="shrink-0"
             >
               Undo
-            </button>
+            </Button>
           )}
           <RecurringChips task={task} className="hidden sm:inline-flex" />
           {task.recurrence && (
@@ -545,7 +545,16 @@ export function StatusToggle({
       >
         <StatusIcon status={task.status} className="size-4 sm:size-3.5" />
       </button>
-      <StatusPicker status={task.status} names={names} onChange={change} open={menu} onOpenChange={setMenu}>
+      {/* On a phone the circle takes the column and a long press opens this menu; the trigger
+          keeps its place for the menu to open from, and for a screen reader. */}
+      <StatusPicker
+        status={task.status}
+        names={names}
+        onChange={change}
+        open={menu}
+        onOpenChange={setMenu}
+        className="max-sm:w-0 max-sm:min-w-0 max-sm:overflow-hidden max-sm:px-0"
+      >
         <ChevronDown aria-hidden="true" className="size-3 text-muted-foreground" />
       </StatusPicker>
     </span>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link, Navigate, Outlet, useNavigate, useOutletContext, useParams } from 'react-router-dom'
+import { BackLink } from '@/components/BackLink'
 import { listMyAgents, type AgentOut } from '@/api/agents'
 import { getRunner, type RunnerOut } from '@/api/harness'
 import { usePolled } from '@/hooks/usePolled'
@@ -86,9 +87,7 @@ export function RunnerPage(): JSX.Element {
   if (error) {
     return (
       <div className="max-w-4xl">
-        <Link to={scopedPath(workspace, '/settings/topology/runners')} className="text-[12px] text-primary hover:underline">
-          ← Runners
-        </Link>
+        <BackLink to={scopedPath(workspace, '/settings/topology/runners')}>Runners</BackLink>
         <p className="mt-6 text-sm text-destructive" data-testid="runner-page-error">{error}</p>
       </div>
     )

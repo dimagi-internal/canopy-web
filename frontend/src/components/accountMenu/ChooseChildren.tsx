@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import { errorText } from '@/api/problem'
 import { getEntryChildren, setEntryChildren, type AccountMenuEntry, type MenuEntryChildren } from '@/api/accountMenu'
 import { setAccountMenu } from '@/components/AppLayout/accountMenuStore'
@@ -59,18 +60,18 @@ export function ChooseChildren({ entry, onDone }: { entry: AccountMenuEntry; onD
       </div>
       {error && <div role="alert" className="py-1 text-xs text-destructive">{error}</div>}
       <div className="mt-1 flex items-center gap-2">
-        <button type="button" disabled={busy} onClick={() => void save(picked.length ? picked : null)}
-          className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50">
+        <Button disabled={busy} onClick={() => void save(picked.length ? picked : null)}
+          size="sm">
           Save
-        </button>
-        <button type="button" disabled={busy} onClick={onDone} className="px-1 py-1 text-xs text-muted-foreground hover:text-foreground">
+        </Button>
+        <Button disabled={busy} onClick={onDone} variant="link-muted" size="inline" className="text-xs px-1">
           Cancel
-        </button>
+        </Button>
         {entry.chosen && (
-          <button type="button" disabled={busy} onClick={() => void save(null)}
-            className="ml-auto px-1 py-1 text-xs text-muted-foreground hover:text-foreground">
+          <Button disabled={busy} onClick={() => void save(null)}
+            variant="link-muted" size="inline" className="ml-auto text-xs px-1">
             Show all
-          </button>
+          </Button>
         )}
       </div>
     </div>

@@ -1,5 +1,6 @@
 // The add-a-rule row of the routing table (`AgentRouting`).
 import { useState, } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { type RoutableSource } from '@/api/agents'
 import { type RunnerOut } from '@/api/harness'
 import {
@@ -47,7 +48,7 @@ export function AddRuleRow({
             value={source}
             onChange={(e) => setSource(e.target.value as RoutableSource)}
             aria-label="Work"
-            className="w-full rounded border border-input bg-background px-1 py-0.5 font-mono text-[11px] text-foreground"
+            className="w-full font-mono"
           >
             {ROUTABLE_SOURCES.map((s) => (
               <option key={s} value={s} title={s}>
@@ -67,7 +68,7 @@ export function AddRuleRow({
               placeholder="anyone, or an address"
               aria-label="Sender"
               autoFocus
-              className="w-full rounded border border-input bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground"
+              className="w-full font-mono"
             />
           )}
         </Cell>
@@ -76,7 +77,6 @@ export function AddRuleRow({
             value={runnerId}
             onChange={(e) => setRunnerId(e.target.value)}
             aria-label="Runner"
-            className="rounded border border-input bg-background px-1 py-0.5 text-[11px] text-foreground"
           >
             {fleet.map((f) => (
               <option key={f.id} value={f.id}>
@@ -91,22 +91,20 @@ export function AddRuleRow({
         <span />
       </form>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
+        <Button
           onClick={submit}
           disabled={duplicate || !runnerId}
-          className="rounded-md bg-primary px-2.5 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+          size="xs"
           data-testid="routing-add-submit"
         >
           Add rule
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
           onClick={onCancel}
-          className="rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+          variant="link-muted" size="inline" className="text-[12px] px-2"
         >
           Cancel
-        </button>
+        </Button>
         {duplicate && (
           <span className="text-[11px] text-warning">
             {label} from {who || 'anyone'} already has a row. Edit it above.

@@ -104,7 +104,6 @@ export function TransferSessionMenu({
               value={selectedRunnerId}
               onChange={(e) => setSelectedRunnerId(e.target.value)}
               disabled={loading}
-              className="rounded-md border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
               data-testid="transfer-runner-select"
             >
               <option value="">{loading ? 'Loading runners…' : 'Pick a runner'}</option>
@@ -127,18 +126,17 @@ export function TransferSessionMenu({
             </select>
           </label>
           {entries.some((e) => e.kind === 'fleet') && (
-            <button
-              type="button"
+            <Button
               onClick={() => {
                 const picked = options.find((r) => r.id === selectedRunnerId)
                 if (showMachines && picked?.fleet_id) setSelectedRunnerId(`${FLEET_VALUE_PREFIX}${picked.fleet_id}`)
                 setShowMachines((v) => !v)
               }}
-              className="self-start text-[11px] text-muted-foreground hover:text-foreground"
+              variant="link-muted" size="inline" className="self-start text-[12px]"
               data-testid="transfer-machines"
             >
               {showMachines ? 'Hide machines' : 'Pick a machine…'}
-            </button>
+            </Button>
           )}
           {!loading && runners !== null && entries.length === 0 && (
             <p className="text-[11px] text-muted-foreground">
@@ -152,7 +150,7 @@ export function TransferSessionMenu({
               onChange={(e) => setBrief(e.target.value)}
               placeholder="What the new runner needs to know"
               rows={2}
-              className="resize-none rounded-md border border-input bg-background px-1.5 py-1 text-[12px] text-foreground"
+              className="resize-none"
               data-testid="transfer-brief"
             />
           </label>

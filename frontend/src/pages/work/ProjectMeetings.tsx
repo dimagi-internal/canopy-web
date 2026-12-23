@@ -13,19 +13,20 @@ export function ProjectMeetings({
   detail,
   workspace,
   handle,
-  onSaveInstructions,
-  onContent,
+  onSave,
+  startAdding = false,
 }: {
   detail: ProjectDetail
   workspace: string
   handle: string
-  onSaveInstructions: (text: string) => void
-  /** Whether it has meetings or instructions (the page hides an empty section). */
-  onContent?: (has: boolean) => void
+  /** Save the instructions; resolves to what went wrong, or null. */
+  onSave: (instructions: string) => Promise<string | null>
+  /** Opened to add one (the page's Add menu). */
+  startAdding?: boolean
 }): JSX.Element {
   const [rows, setRows] = useState<MeetingRow[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(startAdding)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(detail.meeting_instructions ?? '')
   const address = `${workspace}/${handle}`
@@ -36,64 +37,60 @@ export function ProjectMeetings({
       .catch((err: unknown) => setError(errorText(err, 'Could not load meetings')))
   }, [address])
   useEffect(() => load(), [load])
-  const has = rows.length > 0 || Boolean(detail.meeting_instructions)
-  useEffect(() => onContent?.(has), [has, onContent])
+  const save = async () => {
+    const failed = await onSave(draft.trim())
+    setError(failed)
+    if (!failed) setEditing(false)
+  }
 
   return (
-    <Section id="project-meetings" title="Meetings" description="Notes from this project's meetings, and what to do with them.">
-      <div className="space-y-3" data-testid="project-meetings">
-        <div className="rounded-lg border border-border bg-card p-4 text-[13px]">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-medium">What to do with meeting notes</h3>
-            {detail.may_edit && !editing && (
-              <Button variant="outline" onClick={() => setEditing(true)}>
-                Edit
-              </Button>
-            )}
-          </div>
-          {editing ? (
-            <>
-              <Textarea
-                aria-label="What to do with meeting notes"
-                className="mt-2 min-h-24"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="For example: file action items as tasks, and draft a recap for the partner."
-              />
-              <div className="mt-2 flex gap-2">
-                <Button
-                  onClick={() => {
-                    onSaveInstructions(draft)
-                    setEditing(false)
-                  }}
-                >
-                  Save
-                </Button>
-                <Button variant="outline" onClick={() => setEditing(false)}>
-                  Cancel
-                </Button>
-              </div>
-            </>
-          ) : (
-            <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
-              {detail.meeting_instructions || 'Nothing yet. An agent following up will just ask what you need.'}
-            </p>
-          )}
-        </div>
-        <div className="flex justify-end">
-          <Button variant="outline" onClick={() => setAdding((on) => !on)}>
-            {adding ? 'Close' : 'Add a meeting'}
-          </Button>
-        </div>
+    <Section
+      id="project-meetings"
+      title="Meetings"
+      action={<Button size="sm" variant="outline" onClick={() => setAdding((on) => !on)}>{adding ? 'Close' : 'Add a meeting'}</Button>}
+    >
+      <div className="space-y-4" data-testid="project-meetings">
         {adding && (
           <AddMeeting workspace={workspace} project={address} projectAgent={detail.agent_slug ?? ''} onSaved={load} />
         )}
-        {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
         {rows.length > 0 ? (
           <MeetingList rows={rows} showProject={false} />
         ) : (
-          <p className="text-[13px] text-muted-foreground">No meetings in this project yet.</p>
+          !adding && <p className="text-[13px] text-muted-foreground">No meetings in this project yet.</p>
         )}
+        {(detail.may_edit || detail.meeting_instructions) && (
+          <div className="rounded-lg border border-border bg-card p-4 text-[13px]">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-medium text-foreground">What to do with the notes</h3>
+                <p className="text-[12px] text-muted-foreground">An agent follows this after each meeting.</p>
+              </div>
+              {detail.may_edit && !editing && (
+                <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>{detail.meeting_instructions ? 'Edit' : 'Write it'}</Button>
+              )}
+            </div>
+            {editing ? (
+              <>
+                <Textarea
+                  aria-label="What to do with the notes"
+                  className="mt-2 min-h-24"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder="For example: file action items as tasks, and draft a recap for the partner."
+                />
+                <div className="mt-2 flex gap-2">
+                  <Button size="sm" onClick={() => void save()}>Save</Button>
+                  <Button size="sm" variant="outline" onClick={() => { setDraft(detail.meeting_instructions ?? ''); setEditing(false) }}>Cancel</Button>
+                </div>
+              </>
+            ) : (
+              <p className="mt-2 whitespace-pre-wrap text-muted-foreground">
+                {detail.meeting_instructions || 'Nothing yet. An agent following up will ask what you need.'}
+              </p>
+            )}
+          </div>
+        )}
+        {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
       </div>
     </Section>
   )

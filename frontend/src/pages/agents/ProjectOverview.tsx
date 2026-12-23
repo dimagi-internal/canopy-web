@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type JSX, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type JSX } from 'react'
 import { getProjectTeam, type IdeaOut, type ProjectTeamOut } from '@/api/agents'
 import { IdeaRow, PeopleList, } from '@/pages/agents/ideaParts'
 import { STAGE_LABEL, tally, type Stage } from '@/pages/agents/ideaStage'
@@ -8,25 +8,17 @@ import { WorkbenchSkeleton } from 'canopy-ui'
 import { MarkShipped, StandingList, AddIdea } from './ProjectOverviewParts'
 import { ApiError } from '@/api/problem'
 
-// A PROJECT'S OVERVIEW — the top of its one page, and all a teammate needs:
-// what it is, where it stands, the ideas (with "Add your idea"), the people.
-// No task cards, approve / decline / nudge, rationale or review logs here; the
-// agent's work on the project sits below it on the same page (AgentProjectPage).
-// The separate "team view" address redirects to the project page, so there is one place to go and one link to share.
+// A project's Ideas tab: where it stands, the ideas (with "Add your idea") and the people
+// behind them — all a teammate needs. No task cards, approve / decline / nudge, rationale or
+// review logs here; the agent's work is on the page's other tabs.
 
 const ORDER: Stage[] = ['started', 'proposed', 'shipped', 'declined']
-
-/** The overview's sections, as the project page names them. */
-export type OverviewPart = 'standing' | 'ideas' | 'people'
 
 export function ProjectOverview({
   agent,
   projectRef: ref,
   pageHref,
   showRefs = false,
-  details,
-  bare = false,
-  wrap,
 }: {
   agent: string
   projectRef: string
@@ -34,13 +26,6 @@ export function ProjectOverview({
   pageHref: (personId: number) => string
   /** Task numbers on the ideas, for whoever runs the work. */
   showRefs?: boolean
-  /** The project's own fields under the header (status, Drive, repo). */
-  details?: ReactNode
-  /** Leave out the header (name, outcome, links, owner): the project page has its own. */
-  bare?: boolean
-  /** Wrap each of its sections, told whether it has anything in it — the project page
-   *  uses it to hide the empty ones. */
-  wrap?: (id: OverviewPart, has: boolean, node: ReactNode) => ReactNode
 }): JSX.Element {
   const key = `${agent}/${ref}`
   const [state, setState] = useState<{
@@ -75,56 +60,17 @@ export function ProjectOverview({
   })
 
   const fresh = state?.key === key ? state : null
-  // On the project page (`wrap`) its sections appear as they load, without a placeholder.
-  if (!fresh) return wrap ? <></> : <WorkbenchSkeleton />
-  const part = wrap ?? ((_id: OverviewPart, _has: boolean, node: ReactNode) => node)
+  if (!fresh) return <WorkbenchSkeleton />
   const data = fresh.data
   if (!data) return <p className="text-[13px] text-destructive">{fresh.error}</p>
   // `live` links say what the product does today; they lead "Where it stands".
   const live = data.links.filter((l) => l.kind === 'live')
-  const links = data.links.filter((l) => l.kind !== 'live')
+  const standing = live.length + data.built.length + data.in_progress.length + data.waiting.length > 0
 
   return (
     <div data-testid="project-overview">
-      {/* What it is */}
-      {!bare && (
-        <header className="mb-8 border-b border-border pb-5">
-          <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Project</p>
-          <h1 className="mt-1 text-xl font-semibold text-foreground">{data.name}</h1>
-          {data.outcome && (
-            <p className="mt-2 text-[14px] leading-relaxed text-foreground-secondary" data-testid="team-outcome">
-              {data.outcome}
-            </p>
-          )}
-          {links.length > 0 && (
-            // Unlabelled, a row of pills read as tags or filters; they are where to go.
-            <ul className="mt-3 flex flex-wrap items-center gap-2" data-testid="team-links" aria-label="Links">
-              <li className="text-[11px] uppercase tracking-wide text-muted-foreground">Links</li>
-              {links.map((l) => (
-                <li key={`${l.label}|${l.url}`}>
-                  <a
-                    href={l.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-block rounded-full border border-border px-2.5 py-1 text-[12px] text-primary hover:bg-muted"
-                  >
-                    {l.label || l.url}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="mt-3 text-[12px] text-muted-foreground">
-            {data.owner_name
-              ? `Owned by ${data.owner_name}, built with ${data.agent_name}.`
-              : `Built with ${data.agent_name}.`}
-          </p>
-          {details}
-        </header>
-      )}
-
       {/* Where it stands */}
-      {part('standing', live.length + data.built.length + data.in_progress.length + data.waiting.length > 0, <Section id="team-standing" title="Where it stands">
+      {standing && <Section id="team-standing" title="Where it stands">
         <div className="space-y-5">
           {/* These count IDEAS, not the product: a project whose app is live
               but whose ideas are all still open must not read "nothing built". */}
@@ -174,10 +120,10 @@ export function ProjectOverview({
             )}
           </div>
         </div>
-      </Section>)}
+      </Section>}
 
       {/* Ideas */}
-      {part('ideas', data.ideas.length > 0, <Section
+      <Section
         id="team-ideas"
         title="Ideas"
         description="What people want this to do, in their own words."
@@ -220,12 +166,12 @@ export function ProjectOverview({
             })}
           </div>
         )}
-      </Section>)}
+      </Section>
 
       {/* People */}
-      {part('people', data.contributors.length > 0, <Section id="team-people" title="People" description="Who is behind these ideas, and what each is after.">
+      {data.contributors.length > 0 && <Section id="team-people" title="People" description="Who is behind these ideas, and what each is after.">
         <PeopleList people={data.contributors} pageHref={pageHref} />
-      </Section>)}
+      </Section>}
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import { useState, type JSX } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import type { BrainOutput, BrainTargetScore } from '@/api/brain'
 
 // Small pictures of how learning findings land, drawn with SVG and semantic token fills only (both themes come from the
@@ -23,10 +24,10 @@ export function LineageStrip({ o, onEvidence }: { o: BrainOutput; onEvidence?: (
       <span className={`${node} text-muted-foreground`}>This finding</span>
       {link}
       {onEvidence ? (
-        <button type="button" className={`${node} underline-offset-2 hover:underline`} onClick={onEvidence}
+        <Button variant="outline" size="xs" onClick={onEvidence}
                 title="Show the evidence">
           {sessions} session{sessions === 1 ? '' : 's'}
-        </button>
+        </Button>
       ) : <span className={node}>{sessions} session{sessions === 1 ? '' : 's'}</span>}
       {link}
       <span className={node}>{people} {people === 1 ? 'person' : 'people'}</span>

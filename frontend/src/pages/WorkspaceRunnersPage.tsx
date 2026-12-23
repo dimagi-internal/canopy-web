@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 
+import { Button } from 'canopy-ui/ui'
 import {
   getRunnerTopology,
   listWorkspacePrivateRunners,
@@ -114,9 +115,9 @@ function Topology({ slug }: { slug: string }): JSX.Element {
             <span className="ml-2 normal-case tracking-normal text-foreground-secondary" data-testid="topology-selection">
               — highlighting {selectedRunner.name}.{' '}
               <span className="text-destructive">Bold red</span> agents stop if it goes dark.{' '}
-              <button type="button" onClick={() => setSelected(null)} className="text-primary hover:underline">
+              <Button onClick={() => setSelected(null)} variant="link" size="inline">
                 clear
-              </button>
+              </Button>
             </span>
           )}
         </h3>

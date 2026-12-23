@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { cancelTurn, type UnclaimableTurn } from '@/api/harness'
 
 // Queued turns no runner has taken, and why — a fact list, not an alert. A turn
@@ -54,15 +55,14 @@ export function QueuedTurns({
             : `${n} queued turn${s} no runner can claim`}
         </p>
         {cancellable.length > 1 && (
-          <button
-            type="button"
+          <Button
             data-testid="stuck-cancel-all"
             disabled={busy !== null}
             onClick={() => void cancel(cancellable.map((t) => t.turn_id), 'all')}
-            className="ml-auto min-h-11 rounded-md border border-input px-2.5 py-1 text-[12px] font-medium hover:bg-muted disabled:opacity-50 sm:min-h-0"
+            variant="outline" size="sm" className="ml-auto"
           >
             {busy === 'all' ? 'Cancelling…' : `Cancel all ${cancellable.length}`}
-          </button>
+          </Button>
         )}
       </div>
       <ul className="mt-1 space-y-1.5">
@@ -74,15 +74,14 @@ export function QueuedTurns({
               <span className="block text-[12px] text-muted-foreground">{t.reason}</span>
             </div>
             {t.can_cancel && (
-              <button
-                type="button"
+              <Button
                 data-testid={`stuck-cancel-${t.turn_id}`}
                 disabled={busy !== null}
                 onClick={() => void cancel([t.turn_id], t.turn_id)}
-                className="min-h-11 shrink-0 rounded-md border border-input px-2 py-0.5 text-[12px] hover:bg-muted disabled:opacity-50 sm:min-h-0"
+                variant="outline" size="xs" className="shrink-0"
               >
                 {busy === t.turn_id ? '…' : 'Cancel'}
-              </button>
+              </Button>
             )}
           </li>
         ))}

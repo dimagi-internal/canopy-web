@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { Button, confirmAction } from 'canopy-ui/ui'
 import { cliLabel } from '@/lib/clis'
 import {
   addRunnerLogin,
@@ -17,7 +18,7 @@ import { useVaultUnlock } from '@/vault/useVaultUnlock'
 import { RunnerReauth } from './RunnerReauth'
 import { RunnerVaultRow } from '@/components/supervisor/RunnerVaultRow'
 import { AccountListRow } from '@/components/supervisor/AccountListRow'
-import { CredentialName, NewApiKey, ReplaceKey, smallButton } from '@/components/supervisor/CredentialKeyForms'
+import { CredentialName, NewApiKey, ReplaceKey } from '@/components/supervisor/CredentialKeyForms'
 
 export type { CredentialStatus }
 
@@ -213,9 +214,9 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
     if (next.join() === keys.join()) return
     return write(() => orderRunnerCredentials(runnerId, next), 'Failed to reorder')
   }
-  const remove = (e: RunnerCredentialEntry) => {
+  const remove = async (e: RunnerCredentialEntry) => {
     const what = e.account || e.name || KIND_LABEL[e.kind].toLowerCase()
-    if (!window.confirm(`Remove ${what}? The runner stops using it within a few minutes.`)) return
+    if (!(await confirmAction({ title: `Remove ${what}?`, body: 'The runner stops using it within a few minutes.', action: 'Remove', destructive: true }))) return
     return write(() => removeRunnerCredential(runnerId, e.key), 'Failed to remove')
   }
   const startAdding = (kind: CredentialKind) => {
@@ -368,15 +369,15 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
                   )}
                   <span className="ml-auto flex items-center gap-0.5">
                     {/* Buttons as well as dragging: HTML drag-and-drop does nothing on a phone. */}
-                    <button type="button" onClick={() => void reorder(e.key, i - 1)} disabled={busy || i === 0}
-                      data-testid={`cred-up-${e.key}`} aria-label="Move up" className={smallButton}>↑</button>
-                    <button type="button" onClick={() => void reorder(e.key, i + 1)} disabled={busy || i === entries.length - 1}
-                      data-testid={`cred-down-${e.key}`} aria-label="Move down" className={smallButton}>↓</button>
-                    <button type="button" onClick={() => void remove(e)} disabled={busy}
+                    <Button onClick={() => void reorder(e.key, i - 1)} disabled={busy || i === 0}
+                      data-testid={`cred-up-${e.key}`} aria-label="Move up" variant="ghost" size="xs" className="text-muted-foreground">↑</Button>
+                    <Button onClick={() => void reorder(e.key, i + 1)} disabled={busy || i === entries.length - 1}
+                      data-testid={`cred-down-${e.key}`} aria-label="Move down" variant="ghost" size="xs" className="text-muted-foreground">↓</Button>
+                    <Button onClick={() => void remove(e)} disabled={busy}
                       data-testid={`cred-remove-${e.key}`}
-                      className="rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-40">
+                      variant="destructive" size="xs">
                       Remove
-                    </button>
+                    </Button>
                   </span>
                 </div>
                 {held && probe.detail && probe.tone !== 'ok' && (
@@ -403,19 +404,16 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
 
       {adding === null && (
         <div className="pt-1">
-          <button
-            type="button"
+          <Button
             onClick={() => (only ? startAdding(only) : setChoosing(!choosing))}
             disabled={busy || (only !== null && refusal(only) !== null)}
             title={only ? refusal(only) ?? KIND_HINT[only] : undefined}
             aria-expanded={only ? undefined : choosing}
             data-testid="cred-add"
-            className={`rounded-md border border-dashed px-2.5 py-1 text-[12px] hover:bg-muted hover:text-foreground disabled:opacity-40 ${
-              choosing ? 'border-primary text-foreground' : 'border-border text-muted-foreground'
-            }`}
+            variant="outline" size="sm"
           >
             + Add {only ? (only === 'api_key' ? 'API key' : KIND_LABEL[only].toLowerCase()) : 'credential'}
-          </button>
+          </Button>
           {only && refusal(only) && (
             <p className="mt-1 text-[11px] text-foreground-subtle" data-testid="cred-needs-vault">{refusal(only)}</p>
           )}
@@ -446,8 +444,8 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
       {adding === 'token' && (
         <div className="flex flex-col gap-1 rounded-md border border-dashed border-border p-2" data-testid="cred-new-token">
           <RunnerReauth runnerId={runnerId} slot="token" autoStart onSignedIn={() => { setAdding(null); void load() }} />
-          <button type="button" onClick={() => setAdding(null)} className={`self-start ${smallButton}`}
-            data-testid="cred-new-token-cancel">Cancel</button>
+          <Button onClick={() => setAdding(null)} variant="ghost" size="xs" className="text-muted-foreground self-start"
+            data-testid="cred-new-token-cancel">Cancel</Button>
         </div>
       )}
       {adding === 'api_key' && (

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { Button, buttonVariants } from 'canopy-ui/ui'
 import {
   getRunnerMint,
   startRunnerMint,
@@ -181,17 +182,16 @@ export function RunnerReauth({ runnerId, slot = 'box', loginKey = '', isSet = fa
         {/* ALWAYS offered, not only when idle. A link is good for minutes, so a
             sign-in left half-done is the ordinary case — and with the button
             hidden mid-flight, a stale link would be a dead end with nothing to click. */}
-        <button
-          type="button"
+        <Button
           onClick={start}
           disabled={busy}
           data-testid="reauth-start"
-          className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+          variant="outline" size="sm"
         >
           {!idle ? 'Start again'
             : slot !== 'box' ? (isSet ? 'Replace token' : 'Get a token')
               : isSet || outcomeIsFresh ? 'Sign in again' : 'Sign in with Claude'}
-        </button>
+        </Button>
       </div>
 
       {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
@@ -220,7 +220,7 @@ export function RunnerReauth({ runnerId, slot = 'box', loginKey = '', isSet = fa
             target="_blank"
             rel="noopener noreferrer"
             data-testid="reauth-url"
-            className="inline-block w-fit rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
+            className={buttonVariants()}
           >
             Open Claude sign-in →
           </a>
@@ -234,17 +234,16 @@ export function RunnerReauth({ runnerId, slot = 'box', loginKey = '', isSet = fa
               onChange={(e) => setCode(e.target.value)}
               placeholder="Paste the code from Claude"
               data-testid="reauth-code"
-              className="flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm"
+              className="flex-1"
             />
-            <button
-              type="button"
+            <Button
               onClick={submit}
               disabled={busy || !code.trim()}
               data-testid="reauth-submit"
-              className="rounded-md border border-border px-3 py-1 text-sm hover:bg-muted disabled:opacity-50"
+              variant="outline"
             >
               Finish
-            </button>
+            </Button>
           </div>
         </div>
       )}

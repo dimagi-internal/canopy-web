@@ -190,22 +190,22 @@ export function RecoveryRow() {
 
       {exists && (
         <div className="flex flex-wrap gap-3 text-xs">
-          <button type="button" className="text-primary hover:underline" onClick={() => setMore((v) => !v)}
+          <Button variant="link" size="inline" onClick={() => setMore((v) => !v)}
                   data-testid="security-more">
             {more ? 'Fewer options' : 'More options'}
-          </button>
+          </Button>
           {hasRecoveryCode(ks) && (
-            <button type="button" className="text-primary hover:underline"
+            <Button variant="link" size="inline"
                     onClick={() => { setChecking((v) => !v); setChecked(null); setCheckTyped('') }}
                     data-testid="security-check">
               Check my recovery code
-            </button>
+            </Button>
           )}
           {hasRecoveryCode(ks) && (
-            <button type="button" className="text-primary hover:underline" onClick={() => setRecovering((v) => !v)}
+            <Button variant="link" size="inline" onClick={() => setRecovering((v) => !v)}
                     data-testid="security-recover">
               Lost your passkey?
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -218,7 +218,7 @@ export function RecoveryRow() {
           <div className="flex flex-wrap items-center gap-2">
             <input value={checkTyped} onChange={(e) => { setCheckTyped(e.target.value); setChecked(null) }}
                    autoComplete="off" spellCheck={false} placeholder="Your recovery code" aria-label="Recovery code to check"
-                   className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 font-mono text-[12px] text-foreground sm:min-h-0 sm:w-96" />
+                   className="w-full font-mono sm:w-96" />
             <Button size="sm" variant="outline" disabled={busy || !checkTyped.trim()} onClick={() => void check()}
                     data-testid="security-check-go">
               Check
@@ -236,7 +236,7 @@ export function RecoveryRow() {
         <div className="space-y-2" data-testid="security-recover-form">
           <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false}
                  placeholder="Your recovery code" aria-label="Recovery code"
-                 className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 font-mono text-[12px] text-foreground sm:min-h-0 sm:w-96" />
+                 className="w-full font-mono sm:w-96" />
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" disabled={busy || !typed.trim()} onClick={() => void recover('passkey')}
                     data-testid="security-recover-passkey">
@@ -245,7 +245,7 @@ export function RecoveryRow() {
             <span className="text-xs text-muted-foreground">or</span>
             <input type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} autoComplete="new-password"
                    placeholder="A new passphrase" aria-label="New passphrase"
-                   className="min-h-11 rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground sm:min-h-0 sm:w-56" />
+                   className="sm:w-56" />
             <Button size="sm" variant="outline" disabled={busy || !typed.trim() || !newPass}
                     onClick={() => void recover('passphrase')} data-testid="security-recover-passphrase">
               Use a new passphrase

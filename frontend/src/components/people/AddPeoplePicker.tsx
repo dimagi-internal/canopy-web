@@ -103,10 +103,10 @@ export function AddPeoplePicker({
                     className="inline-flex items-center gap-1 rounded-md border border-input px-1.5 py-0.5 text-[12px]">
                   <RecipientIcon kind={p.agent_slug ? 'agent' : 'person'} className="size-3" />
                   <span>{p.display_name}</span>
-                  <button type="button" aria-label={`Remove ${p.email}`} onClick={() => unpick(p.user_id)}
-                          className="text-muted-foreground hover:text-foreground">
+                  <Button aria-label={`Remove ${p.email}`} onClick={() => unpick(p.user_id)}
+                          variant="link-muted" size="inline">
                     <X aria-hidden="true" className="size-3" />
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>

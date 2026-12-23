@@ -1,5 +1,6 @@
 import { useState, type JSX } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import type { PulseProductAreaOut, PulseProductOut } from '@/api/products'
 import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
 import { EMPTY_VALUE, EmptyState } from '@/components/EmptyState'
@@ -145,8 +146,8 @@ function AreaRow({ p, g, a, at, since, onEdit }: Week & {
         <div className="flex items-baseline gap-2">
           {a.name}
           {onEdit && (
-            <button type="button" onClick={onEdit} aria-label={`Edit ${a.name}`}
-                    className="text-[11px] text-muted-foreground underline hover:text-foreground">Edit</button>
+            <Button onClick={onEdit} aria-label={`Edit ${a.name}`}
+                    variant="link-muted" size="inline" className="text-[12px]">Edit</Button>
           )}
         </div>
         <div className="text-[11px] text-muted-foreground">{a.description}</div>

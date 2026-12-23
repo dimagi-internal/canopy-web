@@ -26,7 +26,6 @@ const KIND_LABEL: Record<string, string> = {
   plugin: 'Plugin',
 }
 
-const FIELD = 'rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground placeholder:text-placeholder'
 
 /** The one line that gives Claude Code every project's toolbox (the canopy plugin already has it). */
 export function connectCommand(origin: string): string {
@@ -134,7 +133,7 @@ export function ProjectServices({
   const addForm = (
     <form onSubmit={add} className="space-y-2" data-testid="add-service">
       <div className="flex flex-wrap items-center gap-2">
-        <select value={kind} onChange={(e) => setKind(e.target.value as ProjectServiceKind)} aria-label="Kind" className={FIELD}>
+        <select value={kind} onChange={(e) => setKind(e.target.value as ProjectServiceKind)} aria-label="Kind">
           <option value="skill">Skill</option>
           <option value="mcp">MCP server</option>
           <option value="plugin">Plugin</option>
@@ -144,21 +143,21 @@ export function ProjectServices({
           onChange={(e) => setName(e.target.value)}
           placeholder={isSkill ? 'Name, e.g. cite-givewell' : 'Name, e.g. salesforce'}
           aria-label="Name"
-          className={`${FIELD} w-44`}
+          className="w-44"
         />
         <input
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           placeholder={isSkill ? 'Where it came from (optional)' : 'https://…'}
           aria-label="URL"
-          className={`${FIELD} min-w-56 flex-1`}
+          className="min-w-56 flex-1"
         />
         <input
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder={isSkill ? 'When to use it' : 'What it is for (optional)'}
           aria-label="Description"
-          className={`${FIELD} min-w-48 flex-1`}
+          className="min-w-48 flex-1"
         />
       </div>
       {isSkill && (
@@ -168,7 +167,7 @@ export function ProjectServices({
           placeholder="The instructions an agent follows when it uses this skill"
           aria-label="Instructions"
           rows={4}
-          className={`${FIELD} w-full font-mono`}
+          className="w-full font-mono"
         />
       )}
       <Button size="sm" type="submit" disabled={busy || !ready}>

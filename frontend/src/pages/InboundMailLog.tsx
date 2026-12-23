@@ -65,8 +65,7 @@ export function InboundMailLog({ workspace, domainId }: { workspace: string; dom
       <div className="flex flex-wrap items-center gap-3">
         <h4 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Inbound mail</h4>
         <input aria-label="Filter by recipient" placeholder="Filter by recipient address" value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          className="min-h-11 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground sm:min-h-0" />
+          onChange={(e) => setFilter(e.target.value)} />
         {days > 0 && <span className="text-[11px] text-muted-foreground">{`Kept ${days} days, no message bodies.`}</span>}
       </div>
       {error ? (

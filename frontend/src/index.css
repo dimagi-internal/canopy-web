@@ -6,10 +6,10 @@
 /* Shared canopy-ui token CONTRACT: maps Tailwind color/radius utilities
    (bg-primary, text-muted-foreground, border-border, rounded-lg, …) onto the
    canonical CSS-var NAMES (--primary, --muted-foreground, --border, --radius, …).
-   The preset owns the NAMES; this app owns the VALUES — the :root / .dark
-   palette below. ace-web imports this same preset with its own palette. Keep in
-   lockstep with packages/canopy-ui/src/tokens/preset.css. */
+   The preset owns the names, tokens.css the values (both themes). A colour changes there,
+   never here. */
 @import "canopy-ui/tokens/preset.css";
+@import "canopy-ui/tokens/tokens.css";
 @import "canopy-ui/tokens/controls.css";
 
 @source "../packages/canopy-ui/src";
@@ -30,122 +30,13 @@
 }
 
 :root {
-    /* Warm Earth LIGHT theme — the opt-in companion. The app defaults to .dark
-       (applied pre-render by the inline script in index.html), so most users
-       never see :root; it activates only when a user toggles to light. Tokens
-       mirror the dark set name-for-name so every component themes from the same
-       variables. Brand/status hues are deepened (~600) for contrast on white. */
-    --background: oklch(0.985 0.002 106.42);     /* warm off-white (~stone-50) */
-    --foreground: oklch(0.216 0.006 56.04);      /* ~stone-900 */
-    --card: oklch(1 0 0);                          /* white */
-    --card-foreground: oklch(0.216 0.006 56.04);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.216 0.006 56.04);
-    --primary: oklch(0.646 0.222 41.12);          /* ~orange-600 (readable on white) */
-    --brand: #1F6B4A;                             /* the mark's deep green (assets/brand) */
-    --primary-foreground: oklch(1 0 0);
-    --secondary: oklch(0.970 0.001 106.42);       /* ~stone-100 */
-    --secondary-foreground: oklch(0.216 0.006 56.04);
-    --muted: oklch(0.970 0.001 106.42);           /* ~stone-100 */
-    --muted-foreground: oklch(0.553 0.013 58.07); /* ~stone-500 */
-    --foreground-secondary: oklch(0.374 0.01 67.56); /* ~stone-700 — secondary text */
-    --placeholder: var(--muted-foreground);       /* 3.21:1 on light --input */
-    --foreground-subtle: oklch(0.709 0.01 56.26);    /* ~stone-400 — faint text */
-    --accent: oklch(0.970 0.001 106.42);
-    --accent-foreground: oklch(0.216 0.006 56.04);
-    --destructive: oklch(0.577 0.245 27.325);     /* ~red-600 */
-    --destructive-foreground: oklch(1 0 0);
-    --success: oklch(0.596 0.145 163.22);         /* ~emerald-600 */
-    --success-foreground: oklch(1 0 0);
-    --warning: oklch(0.666 0.179 58.32);          /* ~amber-600 */
-    --warning-foreground: oklch(1 0 0);
-    --info: oklch(0.588 0.158 241.97);            /* ~sky-600 */
-    --info-foreground: oklch(1 0 0);
-    --special: oklch(0.541 0.281 293.0);          /* ~violet-600 */
-    --special-foreground: oklch(1 0 0);
-    --border: oklch(0.869 0.005 56.37);           /* ~stone-200 */
-    --input: oklch(0.869 0.005 56.37);            /* ~stone-200 */
-    --ring: oklch(0.646 0.222 41.12 / 0.4);       /* orange-600/40 */
-    --chart-1: oklch(0.646 0.222 41.12);
-    --chart-2: oklch(0.553 0.013 58.07);
-    --chart-3: oklch(0.709 0.01 56.26);
-    --chart-4: oklch(0.809 0.005 56.0);
-    --chart-5: oklch(0.869 0.005 56.37);
-    --radius: 0.625rem;                            /* theme-agnostic; inherited by .dark */
-    --sidebar: oklch(0.985 0.002 106.42);
-    --sidebar-foreground: oklch(0.216 0.006 56.04);
-    --sidebar-primary: oklch(0.646 0.222 41.12);
-    --sidebar-primary-foreground: oklch(1 0 0);
-    --sidebar-accent: oklch(0.970 0.001 106.42);
-    --sidebar-accent-foreground: oklch(0.216 0.006 56.04);
-    --sidebar-border: oklch(0.869 0.005 56.37);
-    --sidebar-ring: oklch(0.646 0.222 41.12 / 0.4);
+    --brand: #1F6B4A;                            /* the mark's green (assets/brand) */
+    --placeholder: var(--muted-foreground);
 }
 
 .dark {
-    /* Warm Earth DARK theme (the default) — tokens tuned to match Tailwind
-       stone and orange-400 so shadcn UI components inherit the dark look. */
-    --background: oklch(0.147 0.004 49.25);      /* ~stone-950 */
-    --foreground: oklch(0.923 0.003 48.72);      /* ~stone-100 */
-    --card: oklch(0.216 0.006 56.04);            /* ~stone-900 */
-    --card-foreground: oklch(0.923 0.003 48.72);
-    --popover: oklch(0.216 0.006 56.04);
-    --popover-foreground: oklch(0.923 0.003 48.72);
-    --primary: oklch(0.757 0.161 53.57);         /* orange-400 */
-    --brand: #3FA374;                            /* the mark's green (assets/brand) */
-    --primary-foreground: oklch(0.147 0.004 49.25);
-    --secondary: oklch(0.268 0.007 34.3);        /* ~stone-800 */
-    --secondary-foreground: oklch(0.923 0.003 48.72);
-    --muted: oklch(0.268 0.007 34.3);            /* ~stone-800 */
-    /* Raised from 0.553 (~stone-500), which measured 3.65:1 on --card in the
-       default dark theme — under the 4.5:1 AA asks for body text, and this is
-       the token every timestamp, caption and inactive tab label uses. Only the
-       DARK value moves: in light mode this is dark text on white and already
-       clears AA, where raising it would REDUCE contrast. The rung below
-       (--foreground-subtle, 0.374) is unchanged, so the ladder keeps its steps. */
-    --muted-foreground: oklch(0.62 0.013 58.07); /* ~stone-450 */
-    --foreground-secondary: oklch(0.809 0.005 56.0); /* ~stone-300 — secondary text */
-    --placeholder: var(--foreground-secondary);  /* 5.68:1 on dark --input */
-    /* NOTE: identical to --input below. Faint text placed ON an input is therefore
-       INVISIBLE in dark mode (contrast 1.00) — use --muted-foreground for anything
-       sitting on an input surface, e.g. placeholders. Guarded by the
-       'no invisible placeholders' e2e test. */
-    /* Raised from 0.374 (~stone-700), which measured 1.70:1 on --card — not
-       "faint" but effectively unreadable, and it is carrying real content in
-       ~20 places (a runner's host name, "set"/"not set", inbox counts). It was
-       also EXACTLY --input below, which is the documented reason faint text on
-       an input surface rendered at contrast 1.00, i.e. invisible; they are now
-       distinct, so that whole hazard class is gone. Still clearly the faintest
-       rung — a step below --muted-foreground, not level with it. */
-    --foreground-subtle: oklch(0.52 0.01 67.56);     /* ~stone-550 — faint text */
-    --accent: oklch(0.268 0.007 34.3);
-    --accent-foreground: oklch(0.923 0.003 48.72);
-    --destructive: oklch(0.704 0.191 22.216);    /* ~red-500 — errors / destructive */
-    --destructive-foreground: oklch(0.985 0 0);
-    --success: oklch(0.765 0.177 163.22);        /* ~emerald-400 — success / opportunity */
-    --success-foreground: oklch(0.147 0.004 49.25);
-    --warning: oklch(0.828 0.189 84.43);         /* ~amber-400 — warning / ship-gap */
-    --warning-foreground: oklch(0.147 0.004 49.25);
-    --info: oklch(0.746 0.16 232.66);            /* ~sky-400 — info / alignment */
-    --info-foreground: oklch(0.147 0.004 49.25);
-    --special: oklch(0.606 0.25 292.72);         /* ~violet-400 — pattern / highlight */
-    --special-foreground: oklch(0.985 0 0);
-    --border: oklch(0.268 0.007 34.3);           /* ~stone-800 */
-    --input: oklch(0.374 0.01 67.56);            /* ~stone-700 */
-    --ring: oklch(0.757 0.161 53.57 / 0.4);      /* orange-400/40 */
-    --chart-1: oklch(0.757 0.161 53.57);
-    --chart-2: oklch(0.553 0.013 58.07);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.147 0.004 49.25);
-    --sidebar-foreground: oklch(0.923 0.003 48.72);
-    --sidebar-primary: oklch(0.757 0.161 53.57);
-    --sidebar-primary-foreground: oklch(0.147 0.004 49.25);
-    --sidebar-accent: oklch(0.216 0.006 56.04);
-    --sidebar-accent-foreground: oklch(0.923 0.003 48.72);
-    --sidebar-border: oklch(0.268 0.007 34.3);
-    --sidebar-ring: oklch(0.757 0.161 53.57 / 0.4);
+    --brand: #3FA374;
+    --placeholder: var(--foreground-secondary);  /* 3:1 or better on dark --input */
 }
 
 @layer base {

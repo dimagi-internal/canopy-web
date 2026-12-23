@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { StatusBadge, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 
+import { PageHeader } from '@/components/PageHeader'
 import { listKbSources, listKbVersions, type KbSourceOut, type KbVersionOut } from '@/api/kb'
 import { ApiError } from '@/api/problem'
 import { relativeAge } from '@/lib/relativeAge'
@@ -55,14 +56,14 @@ export function KnowledgeBasePage(): JSX.Element {
 
   return (
     <div className="max-w-6xl" data-testid="kb-page">
-      <h1 className="text-xl font-semibold text-foreground">Knowledge · {key}</h1>
-      <p className="mt-1 text-[12px] text-muted-foreground">
-        {current ? `serving version ${current.number}` : 'not published yet'}
+      <PageHeader
+        title={<>Knowledge · {key}</>}
+        subtitle={<>{current ? `serving version ${current.number}` : 'not published yet'}
         {' · '}
         <Link to={scopedPath(workspace, `/projects/${handle}`)} className="text-primary hover:underline">
           project page
-        </Link>
-      </p>
+        </Link></>}
+      />
 
       <Sources sources={data.sources} />
       <Versions versions={data.versions} />

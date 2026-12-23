@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 //
-// A project's one page: its sections in one order for everyone, a teammate sees
-// the tasks and the progress without the controls, an editor posts an update,
-// publishes an agent's draft, and adds a milestone; a milestone filters the tasks.
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { renderWithRouter } from '@/testing/render'
+// A project's one page: an overview and a tab for each thing it holds. A teammate sees it
+// without the controls; an editor posts an update, publishes an agent's draft and adds a
+// milestone. A specialty is the same page with its skills and who uses them first.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 
 const api = vi.hoisted(() => ({
   getProjectByAddress: vi.fn(),
@@ -20,6 +20,13 @@ const api = vi.hoisted(() => ({
   createMilestone: vi.fn(async () => ({})),
   updateMilestone: vi.fn(async () => ({})),
   deleteMilestone: vi.fn(async () => undefined),
+  getProjectFiles: vi.fn(),
+  getProjectFile: vi.fn(),
+  publishProjectFiles: vi.fn(async () => ({})),
+  discardProjectFiles: vi.fn(async () => ({})),
+  setProjectFilesPersonPublishes: vi.fn(async () => ({})),
+  listProjectMembers: vi.fn(async () => ({ members: [], may_manage: true })),
+  listProjectShares: vi.fn(async () => []),
   createTask: vi.fn(async (body: Record<string, unknown>) => ({ key: 'DIM-9', ...body })),
 }))
 vi.mock('@/api/work', async (orig) => ({ ...(await orig<typeof import('@/api/work')>()), ...api }))
@@ -43,34 +50,35 @@ vi.mock('@/components/projects/ProposalCard', () => ({
   ProposalCard: ({ proposal }: { proposal?: { name?: string } }) => <div data-testid="proposal-card">{proposal?.name ?? 'task'}</div>,
 }))
 vi.mock('@/pages/agents/ProjectOverview', () => ({
-  // Its sections go through the page's `wrap`, which hides one with nothing in it.
-  ProjectOverview: ({
-    agent,
-    projectRef,
-    wrap,
-  }: {
-    agent: string
-    projectRef: string
-    wrap?: (part: string, has: boolean, node: React.ReactNode) => React.ReactNode
-  }) => {
-    const node = (
-      <section id="team-ideas" data-testid="project-overview">
-        ideas of {agent}/{projectRef}
-      </section>
-    )
-    return <>{wrap ? wrap('ideas', false, node) : node}</>
-  },
+  ProjectOverview: ({ agent, projectRef }: { agent: string; projectRef: string }) => (
+    <section id="team-ideas" data-testid="project-ideas">ideas of {agent}/{projectRef}</section>
+  ),
 }))
 vi.mock('@/pages/agents/ProjectCheckins', () => ({
   CheckinsPanel: () => <div data-testid="checkins-panel" />,
   CheckinTimeline: () => <div data-testid="checkin-timeline" />,
 }))
 
-const { ProjectPage } = await import('./ProjectPage')
+const held = vi.hoisted(() => ({
+  listDynamicViews: vi.fn(async () => [] as unknown[]),
+  listMeetings: vi.fn(async () => ({ meetings: [] as unknown[], has_more: false })),
+  listProjectCheckins: vi.fn(async () => [] as unknown[]),
+  getProjectTeam: vi.fn(async () => ({ ideas: [] as unknown[], waiting: [], links: [] })),
+  startSessionWith: vi.fn<(a: { agent: { slug: string }; text: string }) => Promise<unknown>>(async () => ({ id: 's1', workspace: 'dimagi' })),
+}))
+vi.mock('@/api/dynamicViews', async (orig) => ({ ...(await orig<object>()), listDynamicViews: held.listDynamicViews }))
+vi.mock('@/api/meetings', async (orig) => ({ ...(await orig<object>()), listMeetings: held.listMeetings }))
+vi.mock('@/api/checkins', async (orig) => ({ ...(await orig<object>()), listProjectCheckins: held.listProjectCheckins }))
+vi.mock('@/api/agents', async (orig) => ({ ...(await orig<object>()), getProjectTeam: held.getProjectTeam }))
+vi.mock('@/api/workspaces', async (orig) => ({ ...(await orig<object>()), listWorkspaces: vi.fn(async () => []) }))
+vi.mock('@/lib/startSession', async (orig) => ({ ...(await orig<object>()), startSessionWith: held.startSessionWith }))
+
+const { routeTable } = await import('@/router')
 
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+
 })
 
 function task(over: Record<string, unknown> = {}) {
@@ -89,7 +97,7 @@ function detail(over: Record<string, unknown> = {}) {
     address: 'dimagi/idm-talk', url: '/w/dimagi/projects/idm-talk', mcp_kind: '', mcp_path: '',
     ext_id: 'P3', name: 'IDM talk', outcome: 'A talk people remember', status: 'active', priority: 2,
     start_date: '2026-10-01', target_date: '2026-11-15', owner_email: 'jj@dimagi.com', health: 'at_risk',
-    update_missing: false, done_task_count: 1, drive_folder_url: 'https://drive.example/f', repo_slug: '', links: [],
+    update_missing: false, kind: 'project', use_when: '', visibility: 'workspace', done_task_count: 1, drive_folder_url: 'https://drive.example/f', repo_slug: '', links: [],
     task_count: 3, open_task_count: 2, waiting_task_count: 0, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-20T00:00:00Z',
     progress: {
       total: 3, done: 1, started: 1,
@@ -115,76 +123,238 @@ function detail(over: Record<string, unknown> = {}) {
   }
 }
 
-/** The sections a reader sees: those not in a hidden slot. */
-function shownIds(): string[] {
-  return Array.from(document.querySelectorAll('[data-testid="project-page"] section[id]'))
-    .filter((s) => !s.closest('[data-slot]')?.classList.contains('hidden'))
-    .map((s) => s.id)
+const REV = {
+  number: 3, status: 'draft', message: 'say when to test', root_sha256: 'r', commit: 'c', author: '',
+  author_agent: 'hal', published_by: null, published_at: null, created_at: '2026-11-30T00:00:00Z',
+  files: [], changes: [{ path: 'skills/testing/SKILL.md', change: 'modified' }],
 }
 
-function show() {
-  return renderWithRouter(<ProjectPage />, { at: '/w/dimagi/projects/idm-talk', path: '/w/:workspace/projects/:handle' })
+function files(over: Record<string, unknown> = {}) {
+  return {
+    project: 'dimagi/idm-talk', live: null, draft: null, skills: [], may_draft: true, may_publish: true,
+    policy: ['skills/**'], person_publishes: false, person_publishes_set: null, may_set_person_publishes: true, use: null,
+    ...over,
+  }
 }
 
-describe('ProjectPage', () => {
-  it('shows its sections in one order, the empty ones hidden', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail({ proposal: { name: 'IDM talk' } }))
-    api.listTasks.mockResolvedValue([task()])
+const specialty = (over: Record<string, unknown> = {}) =>
+  detail({
+    name: 'Programmer', kind: 'specialty', use_when: 'writing or reviewing code', outcome: 'Every change is tested.',
+    latest_update: null, draft_updates: [], milestones: [], recent_turns: [], ...over,
+  })
+
+/** The page at an address, on the app's own project routes. */
+const pageRoute = routeTable[0].children?.find((r) => r.path === '/w/:workspace/projects/:handle')
+function show(at = '') {
+  const router = createMemoryRouter([pageRoute!, { path: '*', element: <div>elsewhere</div> }], {
+    initialEntries: [`/w/dimagi/projects/idm-talk${at}`],
+  })
+  render(<RouterProvider router={router} />)
+  return router
+}
+
+const tabs = () => within(screen.getByRole('navigation', { name: /^(Project|Specialty)$/ })).getAllByRole('link').map((l) => l.textContent)
+const sections = () => Array.from(document.querySelectorAll('[data-testid="project-page"] section[id]')).map((s) => s.id)
+
+/** Open a Base UI menu in jsdom: it opens on pointer down, then the click. */
+async function openMenu(trigger: HTMLElement) {
+  fireEvent.click(trigger)
+  return screen.findByRole('menu')
+}
+
+beforeEach(() => {
+  api.getProjectFiles.mockResolvedValue(files())
+  api.listTasks.mockResolvedValue([task()])
+})
+
+describe('a project page: its tabs', () => {
+  it('has a tab for each thing it holds, and no other', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail())
     show()
-    await screen.findByTestId('project-header')
+    expect(await screen.findByRole('heading', { level: 1, name: 'IDM talk' })).toBeTruthy()
     expect(api.getProjectByAddress).toHaveBeenCalledWith('dimagi', 'idm-talk')
-    const all = Array.from(document.querySelectorAll('[data-testid="project-page"] section[id]'))
-    expect(all.map((s) => s.id)).toEqual([
-      'project-proposal',
-      'project-update',
-      'project-milestones',
-      'project-scope',
-      'project-tasks',
-      'project-meetings',
-      'project-services',
-      'project-shares',
-      'team-ideas',
-      'project-checkins',
-      'project-timeline',
-      'project-activity',
-    ])
-    // What has something in it shows; the rest waits in Add….
-    expect(shownIds()).toEqual([
-      'project-proposal', 'project-update', 'project-milestones', 'project-scope', 'project-tasks', 'project-activity',
-    ])
-    // The ideas and check-ins are read through the lead agent's alias for it.
-    expect(screen.getByTestId('project-overview').textContent).toContain('eva/P3')
-    expect(screen.getByText('← Projects').getAttribute('href')).toBe('/w/dimagi/projects')
+    await waitFor(() => expect(held.listMeetings).toHaveBeenCalled())
+    expect(tabs()).toEqual(['Overview', 'Tasks2', 'Settings'])
+    expect(screen.getByRole('link', { name: 'Projects' }).getAttribute('href')).toBe('/w/dimagi/projects')
   })
 
-  it('a project that is mostly tasks shows them first, and Add… opens an empty section', async () => {
+  it('counts what the others hold', async () => {
+    held.listDynamicViews.mockResolvedValueOnce([
+      { id: 1, workspace: 'dimagi', project: 'idm-talk' },
+      { id: 2, workspace: 'dimagi', project: 'another' },
+    ])
+    held.listMeetings.mockResolvedValueOnce({ meetings: [{ id: 'm1' }, { id: 'm2' }], has_more: false })
+    held.getProjectTeam.mockResolvedValueOnce({ ideas: [{}, {}, {}], waiting: [], links: [] })
+    api.getProjectByAddress.mockResolvedValue(detail({ services: [{ id: 1, kind: 'skill', name: 'cite', url: '', description: '', instructions: 'x' }] }))
+    show()
+    await waitFor(() => expect(tabs()).toEqual(['Overview', 'Tasks2', 'Views1', 'Ideas3', 'Meetings2', 'Files and tools', 'Settings']))
+  })
+
+  it('gives a reader People instead of Settings, while anyone is on it', async () => {
+    api.listProjectMembers.mockResolvedValueOnce({ members: [{ user_id: 1 }], may_manage: false } as never)
+    api.getProjectByAddress.mockResolvedValue(detail({ may_edit: false }))
+    show()
+    await waitFor(() => expect(tabs()).toEqual(['Overview', 'Tasks2', 'People1']))
+  })
+
+  it('sends an old link to a section or a filtered list to its tab', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail())
+    const router = show('#project-checkins')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/w/dimagi/projects/idm-talk/meetings'))
+    expect(router.state.location.hash).toBe('#project-checkins')
+    await router.navigate('/w/dimagi/projects/idm-talk?category=completed')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/w/dimagi/projects/idm-talk/tasks'))
+    expect(router.state.location.search).toBe('?category=completed')
+  })
+
+  it('says so when there is no such project', async () => {
+    const { ApiError } = await import('@/api/problem')
+    api.getProjectByAddress.mockRejectedValue(new ApiError(404, 'not found', { detail: 'not found' }))
+    show()
+    expect(await screen.findByText('No project dimagi/idm-talk.')).toBeTruthy()
+  })
+})
+
+describe('a project page: overview', () => {
+  it('shows only the sections that hold something', async () => {
     api.getProjectByAddress.mockResolvedValue(
-      detail({ latest_update: null, draft_updates: [], milestones: [], recent_turns: [], progress: { total: 0, done: 0, started: 0, scope_history: [] } }),
+      detail({ latest_update: null, draft_updates: [], milestones: [], target_date: null, recent_turns: [] }),
     )
-    api.listTasks.mockResolvedValue([task()])
     show()
-    await screen.findByTestId('project-header')
-    expect(shownIds()).toEqual(['project-tasks'])
-    fireEvent.click(screen.getByTestId('project-add'))
-    const menu = screen.getByRole('menu', { name: 'Add to this project' })
-    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(
-      expect.arrayContaining(['Update', 'Milestone', 'Meeting', 'Check-in', 'Toolbox item', 'Person', 'Share']),
-    )
-    fireEvent.click(within(menu).getByTestId('add-update'))
-    expect(shownIds()).toEqual(['project-tasks', 'project-update'])
-    // Opened, it is no longer offered.
-    fireEvent.click(screen.getByTestId('project-add'))
-    expect(screen.queryByTestId('add-update')).toBeNull()
+    await screen.findByText('Draft the slides')
+    expect(sections()).toEqual(['project-next'])
   })
 
-  it('a reader is offered only an idea', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail({ may_edit: false, latest_update: null, draft_updates: [], milestones: [] }))
+  it('shows how it is going, its milestones, what is next and the runs, in that order', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail({ proposal: { name: 'IDM talk' } }))
     show()
-    fireEvent.click(await screen.findByTestId('project-add'))
-    expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Idea'])
+    await screen.findByText('Draft the slides')
+    expect(sections()).toEqual([
+      'project-proposal', 'project-update', 'project-milestones', 'project-next', 'project-scope', 'project-activity',
+    ])
+    expect(screen.getByTestId('latest-update').textContent).toContain('Slides are late.')
+    expect(screen.getByTestId('update-diff').textContent).toContain('2 tasks done · 1 added · target 2026-11-01 → 2026-11-15')
+    expect(screen.getByTestId('project-progress').textContent).toContain('1/3')
   })
 
-  it("its main screen is the page's main button", async () => {
+  it('shows the next open tasks and links to the rest', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail({ open_task_count: 41 }))
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Draft the slides' }))
+    expect(await screen.findByText('detail DIM-1')).toBeTruthy()
+    expect(api.listTasks).toHaveBeenCalledWith(expect.objectContaining({ project: 'dimagi/idm-talk', recurring: 'false', limit: 8 }), 'dimagi')
+    expect(screen.getByRole('link', { name: 'All 41 open' }).getAttribute('href')).toBe('/w/dimagi/projects/idm-talk/tasks')
+  })
+
+  it('shows the newest draft and folds the older ones', async () => {
+    const draft = (id: number, day: string) => ({
+      id, health: 'on_track', body: `Draft ${id}`, status: 'draft', author_agent: 'eva', author_email: null, diff: {}, created_at: `2026-11-${day}T00:00:00Z`,
+    })
+    api.getProjectByAddress.mockResolvedValue(detail({ may_decide: true, draft_updates: [draft(1, '01'), draft(3, '20'), draft(2, '10')] }))
+    show()
+    expect(await screen.findByTestId('draft-3')).toBeTruthy()
+    expect(screen.queryByTestId('draft-2')).toBeNull()
+    expect(screen.getByText('3 drafts are waiting to be published')).toBeTruthy()
+    expect(screen.getByRole('link', { name: /publish its own/ }).getAttribute('href')).toBe('/w/dimagi/projects/idm-talk/settings#project-publishing')
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 older drafts' }))
+    expect(screen.getByTestId('draft-1')).toBeTruthy()
+  })
+
+  it("publishes an agent's draft with the health the publisher picks", async () => {
+    api.getProjectByAddress.mockResolvedValue(detail())
+    show()
+    const draft = await screen.findByTestId('draft-22')
+    fireEvent.click(within(draft).getByRole('radio', { name: 'At risk' }))
+    fireEvent.click(within(draft).getByRole('button', { name: 'Publish' }))
+    await waitFor(() => expect(api.publishUpdate).toHaveBeenCalledWith('dimagi', 'idm-talk', 22, { health: 'at_risk' }))
+  })
+
+  it('posts an update with its health', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail())
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Post an update' }))
+    const form = await screen.findByTestId('post-update')
+    fireEvent.click(within(form).getByRole('radio', { name: 'Off track' }))
+    fireEvent.change(within(form).getByLabelText(/^Update/), { target: { value: 'Speaker dropped out' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Post update' }))
+    await waitFor(() =>
+      expect(api.postUpdate).toHaveBeenCalledWith('dimagi', 'idm-talk', { health: 'off_track', body: 'Speaker dropped out' }),
+    )
+    await waitFor(() => expect(api.getProjectByAddress).toHaveBeenCalledTimes(2))
+  })
+
+  it('adds a milestone, and each one opens its own tasks', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail())
+    const router = show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a milestone' }))
+    const form = await screen.findByTestId('project-milestones-form')
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Rehearsal' } })
+    fireEvent.change(within(form).getByLabelText(/^Target date/), { target: { value: '2026-11-10' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Add milestone' }))
+    await waitFor(() =>
+      expect(api.createMilestone).toHaveBeenCalledWith('dimagi', 'idm-talk', { name: 'Rehearsal', target_date: '2026-11-10' }),
+    )
+    await router.navigate(screen.getByRole('link', { name: 'Outline', hidden: true }).getAttribute('href')!)
+    expect((await screen.findByTestId('milestone-filter')).textContent).toContain('Outline')
+    await waitFor(() =>
+      expect(api.listTasks).toHaveBeenCalledWith(expect.objectContaining({ project: 'dimagi/idm-talk', milestone: 'Outline' }), 'dimagi'),
+    )
+  })
+
+  it('asks before it deletes a milestone', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    api.getProjectByAddress.mockResolvedValue(detail())
+    show()
+    const button = await screen.findByRole('button', { name: 'Delete Outline' })
+    fireEvent.click(button)
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    expect(api.deleteMilestone).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    await waitFor(() => expect(api.deleteMilestone).toHaveBeenCalledWith('dimagi', 'idm-talk', 11))
+  })
+
+  it('changes a fact as it is picked, and says when it did not save', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail())
+    api.updateProject.mockRejectedValueOnce(new Error('You may not pause it'))
+    show()
+    fireEvent.change(await screen.findByLabelText('Project status'), { target: { value: 'paused' } })
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith('dimagi', 'idm-talk', { status: 'paused' }))
+    expect((await within(screen.getByTestId('project-properties')).findByRole('alert')).textContent).toBe('You may not pause it')
+  })
+
+  it('leaves priority and dates out until one is set', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail({ priority: 0, start_date: null, target_date: null }))
+    show()
+    const facts = await screen.findByTestId('project-properties')
+    expect(within(facts).queryByText('Priority')).toBeNull()
+    fireEvent.click(within(facts).getByRole('button', { name: /Add priority/ }))
+    expect(within(facts).getByLabelText('Target date')).toBeTruthy()
+  })
+
+  it('starts a proposed project only from its decision card', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail({ status: 'proposed', proposal: { name: 'IDM talk' } }))
+    show()
+    expect(await screen.findByTestId('proposal-card')).toBeTruthy()
+    expect(screen.queryByLabelText('Project status')).toBeNull()
+  })
+
+  it('shows a teammate the same page without the controls', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail({ may_edit: false }))
+    show()
+    await screen.findByText('Draft the slides')
+    expect(screen.getByTestId('draft-22').textContent).toContain('Eva thinks it is fine.')
+    for (const name of ['Publish', 'Post an update', 'Add a milestone', 'Delete Outline'])
+      expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(screen.queryByLabelText('Project status')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'New task' })).toBeNull()
+    // The one thing a reader may add is one press, not a menu of one.
+    expect(screen.queryByTestId('project-add')).toBeNull()
+    expect(screen.getByTestId('project-add-idea')).toBeTruthy()
+  })
+})
+
+describe('a project page: adding to it', () => {
+  it("its main screen is the page's main button, and Add is beside it", async () => {
     api.getProjectByAddress.mockResolvedValue(
       detail({ links: [{ label: 'Home', url: '/w/dimagi/apps/home/week', kind: 'primary', waiting_on: '' }] }),
     )
@@ -196,45 +366,42 @@ describe('ProjectPage', () => {
     expect(within(screen.getByTestId('project-where')).queryByText('Home')).toBeNull()
   })
 
-  it('an editor sets the main screen to a page of the workspace', async () => {
+  it('opens the tab, or the dialog, where each thing is added', async () => {
     api.getProjectByAddress.mockResolvedValue(detail())
+    const router = show()
+    const menu = await openMenu(await screen.findByTestId('project-add'))
+    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual([
+      'Task', 'Update', 'Milestone', 'Idea', 'Meeting', 'Check-in', 'View', 'File or tool', 'Person', 'Workspace or team',
+    ])
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Idea' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/w/dimagi/projects/idm-talk/ideas'))
+    // Its tab is there while it is open, though it holds nothing yet.
+    expect(tabs()).toContain('Ideas')
+    // The ideas are read through the lead agent's alias for the project.
+    expect((await screen.findByTestId('project-ideas')).textContent).toContain('eva/P3')
+  })
+
+  it('offers no idea or check-in without a lead agent', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail({ agent_slug: null, steward_slug: null, ext_id: '' }))
     show()
-    await screen.findByTestId('project-header')
-    fireEvent.click(screen.getByRole('button', { name: 'Set' }))
-    const form = screen.getByTestId('primary-screen-form')
-    fireEvent.change(within(form).getByLabelText('Main screen name'), { target: { value: 'Home' } })
-    fireEvent.change(within(form).getByLabelText('Main screen page'), { target: { value: '/w/dimagi/apps/home/week' } })
-    fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    const menu = await openMenu(await screen.findByTestId('project-add'))
+    expect(within(menu).queryByRole('menuitem', { name: 'Idea' })).toBeNull()
+    expect(within(menu).queryByRole('menuitem', { name: 'Check-in' })).toBeNull()
+  })
+})
+
+describe('a project page: tasks', () => {
+  it('is the workspace Tasks list pinned to it, the repeating ones apart', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail())
+    show('/tasks')
+    expect((await screen.findAllByText('Draft the slides')).length).toBeGreaterThan(0)
+    const view = screen.getByTestId('tasks-view')
     await waitFor(() =>
-      expect(api.updateProject).toHaveBeenCalledWith('dimagi', 'idm-talk', {
-        links: [{ label: 'Home', url: '/w/dimagi/apps/home/week', kind: 'primary', waiting_on: '' }],
-      }),
+      expect(api.listTasks).toHaveBeenCalledWith(expect.objectContaining({ project: 'dimagi/idm-talk', recurring: 'true' }), 'dimagi'),
     )
-  })
-
-  it('asks for the work and the repeating tasks apart', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail())
-    api.listTasks.mockResolvedValue([task()])
-    show()
-    await screen.findByText('Draft the slides')
-    await waitFor(() => {
-      expect(api.listTasks).toHaveBeenCalledWith(expect.objectContaining({ project: 'dimagi/idm-talk', recurring: 'false' }), 'dimagi')
-      expect(api.listTasks).toHaveBeenCalledWith(expect.objectContaining({ project: 'dimagi/idm-talk', recurring: 'true' }), 'dimagi')
-    })
-  })
-
-  it("lists its tasks with the workspace Tasks list, pinned to the project", async () => {
-    api.getProjectByAddress.mockResolvedValue(detail())
-    api.listTasks.mockResolvedValue([task()])
-    show()
-    expect(await screen.findByText('Draft the slides')).toBeTruthy()
-    const section = screen.getByTestId('project-page').querySelector('#project-tasks') as HTMLElement
-    expect(within(section).getByTestId('tasks-view')).toBeTruthy()
-    expect(api.listTasks).toHaveBeenCalledWith(expect.objectContaining({ project: 'dimagi/idm-talk' }), 'dimagi')
     // The project is pinned: no project filter and no project column.
-    expect(within(section).queryByLabelText('Project')).toBeNull()
-    // Done work is one status toggle away, as on the Tasks page.
-    fireEvent.click(within(section).getByTestId('category-completed'))
+    expect(within(view).queryByLabelText('Project')).toBeNull()
+    fireEvent.click(within(view).getByTestId('category-completed'))
     await waitFor(() =>
       expect(api.listTasks).toHaveBeenLastCalledWith(
         expect.objectContaining({ project: 'dimagi/idm-talk', category: expect.stringContaining('completed') }),
@@ -243,145 +410,9 @@ describe('ProjectPage', () => {
     )
   })
 
-  it('opens a task beside the list', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail())
-    api.listTasks.mockResolvedValue([task()])
-    show()
-    fireEvent.click(await screen.findByRole('button', { name: 'Draft the slides' }))
-    expect(await screen.findByText('detail DIM-1')).toBeTruthy()
-  })
-
-  it("shows who a task waits on and its brief, without opening it", async () => {
-    api.getProjectByAddress.mockResolvedValue(detail())
-    api.listTasks.mockResolvedValue([
-      task({ waiting_on_email: 'wouter@dimagi.com', next_action: 'Wouter signs off the budget' }),
-    ])
-    show()
-    expect((await screen.findByTestId('waiting-DIM-1')).textContent).toMatch(/Waiting on wouter/i)
-    expect(screen.getByTestId('brief-DIM-1').textContent).toBe('Wouter signs off the budget')
-  })
-
-  it('shows a teammate the tasks and progress, without the controls', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail({ may_edit: false }))
-    api.listTasks.mockResolvedValue([task()])
-    show()
-    expect(await screen.findByText('Draft the slides')).toBeTruthy()
-    expect(screen.getByTestId('project-progress').textContent).toContain('1 of 3 done')
-    expect(screen.getByTestId('scope-chart')).toBeTruthy()
-    expect(screen.getByText('IDM talk', { selector: 'h1' })).toBeTruthy()
-    expect(screen.getByTestId('latest-update').textContent).toContain('Slides are late.')
-    expect(screen.getByTestId('update-diff').textContent).toContain('2 tasks done · 1 added · target 2026-11-01 → 2026-11-15')
-    // The draft is there to read, with nothing to press.
-    expect(screen.getByTestId('draft-22').textContent).toContain('Eva thinks it is fine.')
-    expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull()
-    expect(screen.queryByTestId('post-update')).toBeNull()
-    expect(screen.queryByLabelText('Project name')).toBeNull()
-    expect(screen.queryByLabelText('Project status')).toBeNull()
-    expect(screen.getByTestId('tasks-view')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /New task/ })).toBeNull()
-    expect(screen.queryByLabelText('New milestone')).toBeNull()
-    expect(screen.queryByLabelText('Delete Outline')).toBeNull()
-  })
-
-  it('says when an update is missing', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail({ update_missing: true, latest_update: null, health: null }))
-    show()
-    expect((await screen.findByTestId('update-missing')).textContent).toContain('Update missing')
-    expect(within(screen.getByTestId('project-properties')).getByText('Update missing')).toBeTruthy()
-  })
-
-  it('posts an update with its health', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail())
-    show()
-    const form = await screen.findByTestId('post-update')
-    fireEvent.click(within(form).getByLabelText('Off track'))
-    fireEvent.change(within(form).getByLabelText('Update'), { target: { value: 'Speaker dropped out' } })
-    fireEvent.click(within(form).getByRole('button', { name: 'Post update' }))
-    await waitFor(() =>
-      expect(api.postUpdate).toHaveBeenCalledWith('dimagi', 'idm-talk', { health: 'off_track', body: 'Speaker dropped out' }),
-    )
-    await waitFor(() => expect(api.getProjectByAddress).toHaveBeenCalledTimes(2))
-  })
-
-  it("publishes an agent's draft with the health the publisher picks", async () => {
-    api.getProjectByAddress.mockResolvedValue(detail())
-    show()
-    const draft = await screen.findByTestId('draft-22')
-    fireEvent.click(within(draft).getByLabelText('At risk'))
-    fireEvent.click(within(draft).getByRole('button', { name: 'Publish' }))
-    await waitFor(() => expect(api.publishUpdate).toHaveBeenCalledWith('dimagi', 'idm-talk', 22, { health: 'at_risk' }))
-  })
-
-  it('adds a milestone, and a milestone filters the tasks', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail())
-    api.listTasks.mockResolvedValue([task(), task({ key: 'DIM-2', title: 'Book the room', milestone: 'Outline' })])
-    show()
-    expect(await screen.findByText('Draft the slides')).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('New milestone'), { target: { value: 'Rehearsal' } })
-    fireEvent.change(screen.getByLabelText('New milestone target date'), { target: { value: '2026-11-10' } })
-    fireEvent.click(within(screen.getByTestId('project-milestones-form')).getByRole('button', { name: 'Add' }))
-    await waitFor(() =>
-      expect(api.createMilestone).toHaveBeenCalledWith('dimagi', 'idm-talk', { name: 'Rehearsal', target_date: '2026-11-10' }),
-    )
-
-    api.listTasks.mockResolvedValue([task({ key: 'DIM-2', title: 'Book the room', milestone: 'Outline' })])
-    fireEvent.click(screen.getByRole('button', { name: 'Outline' }))
-    expect(screen.getByTestId('milestone-filter').textContent).toContain('Outline')
-    await waitFor(() =>
-      expect(api.listTasks).toHaveBeenLastCalledWith(
-        expect.objectContaining({ project: 'dimagi/idm-talk', milestone: 'Outline' }),
-        'dimagi',
-      ),
-    )
-    await waitFor(() => expect(screen.queryByText('Draft the slides')).toBeNull())
-    expect(screen.getByText('Book the room')).toBeTruthy()
-  })
-
-  it('lets an admin turn on the lead agent publishing its own updates', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail({ may_decide: true, lead_agent_may_publish: false }))
-    show()
-    fireEvent.click(await screen.findByLabelText(/publish its own updates/))
-    await waitFor(() =>
-      expect(api.setUpdateSettings).toHaveBeenCalledWith('dimagi', 'idm-talk', { lead_agent_may_publish: true }),
-    )
-  })
-
-  it('tells a teammate the lead agent publishes, with no switch', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail({ may_decide: false, lead_agent_may_publish: true }))
-    show()
-    expect((await screen.findByTestId('lead-agent-publishes')).textContent).toContain('publishes its own updates')
-    expect(screen.queryByRole('checkbox', { name: /publish its own updates/ })).toBeNull()
-  })
-
-  it('changes a property through the project route', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail())
-    show()
-    fireEvent.change(await screen.findByLabelText('Project status'), { target: { value: 'paused' } })
-    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith('dimagi', 'idm-talk', { status: 'paused' }))
-  })
-
-  it('starts a proposed project only from its decision card', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail({ status: 'proposed', proposal: { name: 'IDM talk' } }))
-    show()
-    await screen.findByTestId('project-header')
-    expect(screen.queryByLabelText('Project status')).toBeNull()
-    expect(screen.getByText('Decide below').getAttribute('href')).toBe('#project-proposal')
-    expect(screen.getByTestId('proposal-card')).toBeTruthy()
-  })
-
-  it('leaves out ideas and check-ins when it has no lead agent', async () => {
-    api.getProjectByAddress.mockResolvedValue(detail({ agent_slug: null, steward_slug: null, ext_id: '' }))
-    show()
-    await screen.findByTestId('project-header')
-    expect(screen.queryByTestId('project-overview')).toBeNull()
-    expect(screen.queryByTestId('checkins-panel')).toBeNull()
-  })
-
   it('adds a task to the project with the New task dialog', async () => {
     api.getProjectByAddress.mockResolvedValue(detail())
-    show()
-    await screen.findByTestId('tasks-view')
-    fireEvent.click(screen.getByRole('button', { name: /New task/ }))
+    show('/tasks?new=1')
     fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Rehearse' } })
     fireEvent.submit(screen.getByLabelText('Title').closest('form')!)
     await waitFor(() =>
@@ -390,11 +421,155 @@ describe('ProjectPage', () => {
       ),
     )
   })
+})
 
-  it('says so when there is no such project', async () => {
-    const { ApiError } = await import('@/api/problem')
-    api.getProjectByAddress.mockRejectedValue(new ApiError(404, 'not found', { detail: 'not found' }))
+describe('a project page: settings', () => {
+  it('saves the words with a button, and only the ones that changed', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail())
+    show('/settings')
+    const form = await screen.findByTestId('project-definition')
+    const save = within(form).getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    const outcome = within(form).getByLabelText('What done looks like')
+    fireEvent.change(outcome, { target: { value: 'A talk people act on' } })
+    fireEvent.blur(outcome)
+    expect(api.updateProject).not.toHaveBeenCalled()
+    fireEvent.click(save)
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith('dimagi', 'idm-talk', { outcome: 'A talk people act on' }))
+  })
+
+  it('sets the main screen to a page of the workspace, and says what is wrong with another', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail())
+    show('/settings')
+    const form = await screen.findByTestId('project-definition')
+    fireEvent.change(within(form).getByLabelText(/^Main screen/), { target: { value: 'Home' } })
+    fireEvent.change(within(form).getByLabelText(/^Its page/), { target: { value: 'https://example.org' } })
+    expect(within(form).getByRole('alert').textContent).toContain('starts with /w/dimagi/')
+    expect((within(form).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(within(form).getByLabelText(/^Its page/), { target: { value: '/w/dimagi/apps/home/week' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(api.updateProject).toHaveBeenCalledWith('dimagi', 'idm-talk', {
+        links: [{ label: 'Home', url: '/w/dimagi/apps/home/week', kind: 'primary', waiting_on: '' }],
+      }),
+    )
+  })
+
+  it('switches who publishes, for whoever may decide it', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail({ may_decide: true, lead_agent_may_publish: false }))
+    show('/settings')
+    fireEvent.click(await screen.findByRole('switch', { name: /publishes its own updates/ }))
+    await waitFor(() =>
+      expect(api.setUpdateSettings).toHaveBeenCalledWith('dimagi', 'idm-talk', { lead_agent_may_publish: true }),
+    )
+    fireEvent.click(await screen.findByRole('switch', { name: 'Only a person publishes its files' }))
+    await waitFor(() => expect(api.setProjectFilesPersonPublishes).toHaveBeenCalledWith('dimagi', 'idm-talk', true))
+  })
+
+  it('shows an editor who may not decide it the state, with no switch', async () => {
+    api.getProjectFiles.mockResolvedValue(files({ may_set_person_publishes: false }))
+    api.getProjectByAddress.mockResolvedValue(detail({ may_decide: false, lead_agent_may_publish: true }))
+    show('/settings')
+    expect((await screen.findByTestId('lead-agent-publishes')).textContent).toContain('On')
+    expect(screen.queryByRole('switch')).toBeNull()
+  })
+
+  it('asks for the "use when" line before it makes a project a specialty', async () => {
+    api.getProjectByAddress.mockResolvedValue(detail())
+    show('/settings')
+    fireEvent.click(await screen.findByRole('button', { name: 'Make it a specialty…' }))
+    const form = await screen.findByTestId('specialty-form')
+    const go = within(form).getByRole('button', { name: 'Make it a specialty' }) as HTMLButtonElement
+    expect(go.disabled).toBe(true)
+    fireEvent.change(within(form).getByLabelText('Use when'), { target: { value: 'writing code' } })
+    fireEvent.click(go)
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith('dimagi', 'idm-talk', { kind: 'specialty', use_when: 'writing code' }))
+  })
+
+  it('names the agents before it turns a specialty back', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    api.getProjectByAddress.mockResolvedValue(specialty())
+    show('/settings')
+    fireEvent.click(await screen.findByRole('button', { name: 'Make it a project…' }))
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith('dimagi', 'idm-talk', { kind: 'project' }))
+    expect(confirm.mock.calls[0][0]).toMatch(/eva and hal will no longer be told/i)
+  })
+})
+
+describe('a specialty', () => {
+  const live = {
+    ...REV, number: 2, status: 'published', changes: [],
+    files: [{ path: 'README.md', size: 9, sha256: 'a' }, { path: 'skills/review/SKILL.md', size: 9, sha256: 'b' }],
+  }
+  const skills = [{ name: 'review', description: 'Review a change', files: [] }, { name: 'testing', description: 'Test it', files: [] }]
+  const use = { days: 30, opened: 6, loaded: 1, skills: { review: 1 }, agents: [{ slug: 'eva', opened: 0, loaded: 0 }, { slug: 'hal', opened: 6, loaded: 1 }] }
+
+  it('leads with when to use it, its skills and who uses it', async () => {
+    api.getProjectByAddress.mockResolvedValue(specialty())
+    api.getProjectFiles.mockResolvedValue(files({ live, skills, use }))
+    api.getProjectFile.mockImplementation((_w: string, _h: string, path: string) =>
+      Promise.resolve(path === 'README.md' ? '# Programmer\n\nStart with the **failing test**.\n' : '---\nname: review\n---\n# Reviewing\n\nRead the\ndiff.\n'))
     show()
-    expect(await screen.findByText('No project dimagi/idm-talk.')).toBeTruthy()
+    expect((await screen.findByTestId('specialty-when')).textContent).toBe('Use when writing or reviewing code')
+    expect(screen.getByTestId('specialty-badge')).toBeTruthy()
+    expect((await screen.findByText('failing test')).tagName).toBe('STRONG')
+    const list = screen.getByTestId('specialty-skills')
+    expect(list.textContent).toContain('reviewLoaded 1×')
+    expect(list.textContent).toContain('testingNot loaded')
+    // Most active first.
+    expect(within(screen.getByTestId('specialty-use')).getAllByTestId(/^use-/).map((r) => r.dataset.testid)).toEqual(['use-hal', 'use-eva'])
+    // A skill is read when it is opened, its machine header left out, its wrapped lines one paragraph.
+    expect(api.getProjectFile).toHaveBeenCalledTimes(1)
+    const review = list.querySelector('details') as HTMLDetailsElement
+    review.open = true
+    fireEvent(review, new Event('toggle'))
+    expect(await screen.findByText('Read the diff.')).toBeTruthy()
+    expect(list.textContent).not.toContain('name: review')
+    // None of a piece of work's fields or sections.
+    for (const label of ['Health', 'Priority', 'Start', 'Target']) expect(screen.queryByText(label)).toBeNull()
+    expect(screen.queryByTestId('project-add')).toBeNull()
+  })
+
+  it('says so when agents open the guide and load nothing', async () => {
+    api.getProjectByAddress.mockResolvedValue(specialty())
+    api.getProjectFiles.mockResolvedValue(files({ live: { ...live, files: [] }, use: { ...use, loaded: 0, skills: {}, agents: [{ slug: 'hal', opened: 6, loaded: 0 }] } }))
+    show()
+    await waitFor(() => expect(screen.getByTestId('specialty-use').textContent).toContain('skip its skills'))
+  })
+
+  it('puts a waiting draft first, publishes it, and asks before discarding', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    api.getProjectByAddress.mockResolvedValue(specialty())
+    api.getProjectFiles.mockResolvedValue(files({ live, skills, draft: REV }))
+    show()
+    const draft = await screen.findByTestId('project-files-draft')
+    expect(draft.textContent).toContain('drafted a change: say when to test')
+    fireEvent.click(within(draft).getByRole('button', { name: 'Publish' }))
+    await waitFor(() => expect(api.publishProjectFiles).toHaveBeenCalledWith('dimagi', 'idm-talk', 3, 'r'))
+    await waitFor(() => expect((within(draft).getByRole('button', { name: 'Discard' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(within(draft).getByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(api.discardProjectFiles).toHaveBeenCalled())
+    expect(confirm.mock.calls[0][0]).toContain('Discard draft 3?')
+  })
+
+  it('tells someone who may not publish who it waits for', async () => {
+    api.getProjectByAddress.mockResolvedValue(specialty({ may_edit: false }))
+    api.getProjectFiles.mockResolvedValue(files({ live, draft: REV, may_publish: false }))
+    show()
+    expect((await screen.findByTestId('project-files-draft')).textContent).toContain('Waiting for its lead agent or one of its people')
+  })
+
+  it('sends a suggestion to its lead agent with what to do about it', async () => {
+    api.getProjectByAddress.mockResolvedValue(specialty())
+    const router = show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest a change' }))
+    fireEvent.change(await screen.findByLabelText('What should change?'), { target: { value: 'Test on a phone' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send suggestion' }))
+    await waitFor(() => expect(held.startSessionWith).toHaveBeenCalled())
+    const { agent, text } = held.startSessionWith.mock.calls[0][0]
+    expect(agent.slug).toBe('eva')
+    expect(text).toContain('Test on a phone')
+    expect(text).toContain('put_project_files_draft')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/w/dimagi/sessions/s1'))
   })
 })

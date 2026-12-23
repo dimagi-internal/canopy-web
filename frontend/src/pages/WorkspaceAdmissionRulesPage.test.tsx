@@ -82,7 +82,7 @@ describe('WorkspaceAdmissionRulesPage', () => {
     expect((await screen.findByTestId('admission-rule-3')).textContent).toContain('on a Cloud runner')
     expect(screen.getByTestId('admission-fired-3').textContent).toContain('2×')
     expect(screen.getByTestId('admission-fired-4').textContent).toContain('never')
-    expect((screen.getByTestId('admission-toggle-4') as HTMLInputElement).checked).toBe(false)
+    expect(screen.getByTestId('admission-toggle-4').getAttribute('aria-checked')).toBe('false')
     expect(screen.getByTestId('admission-sender-notices').textContent).toContain('Off in this workspace')
   })
 

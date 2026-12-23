@@ -68,19 +68,19 @@ describe('TriggerEditor plain job', () => {
 
   it('offers the job choice to an agent admin, beside Run {agent}', () => {
     render(<TriggerEditor agentSlug="hal" agentName="Hal" canSetJob trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
-    expect(screen.getByRole('button', { name: 'Run Hal' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Run a job (no AI)' })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Run Hal' })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Run a job (no AI)' })).toBeTruthy()
   })
 
   it('does not offer it to anyone else, and the ordinary form is the same', () => {
     render(<TriggerEditor agentSlug="hal" agentName="Hal" trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
-    expect(screen.queryByRole('button', { name: 'Run a job (no AI)' })).toBeNull()
+    expect(screen.queryByRole('radio', { name: 'Run a job (no AI)' })).toBeNull()
     expect(screen.getByPlaceholderText('/echo:manager-report')).toBeTruthy()
   })
 
   it('asks which repo and which job, says what it does, and sends job and job_repo with no prompt', async () => {
     render(<TriggerEditor agentSlug="hal" agentName="Hal" canSetJob trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Run a job (no AI)' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Run a job (no AI)' }))
     expect(screen.queryByPlaceholderText('/echo:manager-report')).toBeNull()
     expect(screen.getByText(
       "Runs the job of that name from the repo's .canopy/jobs.yaml on main, on a cloud machine, using Hal's connections.",
@@ -100,7 +100,7 @@ describe('TriggerEditor plain job', () => {
 
   it('cannot be saved until both are named', () => {
     render(<TriggerEditor agentSlug="hal" agentName="Hal" canSetJob trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Run a job (no AI)' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Run a job (no AI)' }))
     fill()
     fireEvent.change(screen.getByLabelText('Which repo'), { target: { value: 'hal-jobs' } })
     expect((screen.getByText('Save') as HTMLButtonElement).disabled).toBe(true)
@@ -111,7 +111,7 @@ describe('TriggerEditor plain job', () => {
       new Error("a job's name is lower-case letters, digits, '-' and '_' (up to 64), starting with a letter or digit"),
     )
     render(<TriggerEditor agentSlug="hal" agentName="Hal" canSetJob trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Run a job (no AI)' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Run a job (no AI)' }))
     fill()
     fireEvent.change(screen.getByLabelText('Which repo'), { target: { value: 'hal-jobs' } })
     fireEvent.change(screen.getByLabelText('Which job'), { target: { value: 'Bad Name' } })

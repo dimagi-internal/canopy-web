@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { Switch } from 'canopy-ui/ui'
 import { getMyLearningMode, setMyLearningMode, type LearningMode } from '@/api/learningMode'
 
 /** Settings → Learning, first: your learning mode. While it is on, your coaches, the owners and admins of your
@@ -37,12 +38,11 @@ export function LearningModeCard() {
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-semibold text-foreground">Learning mode</h2>
         <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
+          <Switch
+            label="Learning mode"
             checked={data.on}
             disabled={busy}
-            aria-label="Learning mode"
-            onChange={(e) => void change(e.target.checked)}
+            onCheckedChange={(next) => void change(next)}
           />
           {data.on ? 'On' : 'Off'}
         </label>

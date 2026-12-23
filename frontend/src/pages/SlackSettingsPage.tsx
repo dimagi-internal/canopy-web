@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
 import { WorkbenchSkeleton } from 'canopy-ui'
+import { Button, buttonVariants, confirmAction } from 'canopy-ui/ui'
 import {
   allowSlackChannel,
   clearSlackConfigToken,
@@ -118,7 +119,7 @@ export function SlackSettingsPage(): JSX.Element {
             </p>
             <a
               href={config.install_url}
-              className="mt-3 inline-block rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground"
+              className={buttonVariants({ size: 'sm', className: 'mt-3' })}
             >
               Reinstall
             </a>
@@ -144,29 +145,27 @@ export function SlackSettingsPage(): JSX.Element {
               </p>
               {cmds.error && <p className="mt-1 text-destructive">Last sync failed: {cmds.error}</p>}
               <div className="mt-3 flex gap-2">
-                <button
-                  type="button"
+                <Button
                   disabled={busy}
                   onClick={() => void act(async () => syncSummary(await syncSlackCommands(workspace)))}
-                  className="rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
+                  size="sm"
                 >
                   Sync now
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   disabled={busy}
-                  onClick={() => {
-                    if (window.confirm('Stop managing the Slack app\'s commands? Existing commands stay as they are.')) {
+                  onClick={async () => {
+                    if (await confirmAction({ title: "Stop managing the Slack app's commands?", body: 'Existing commands stay as they are.', action: 'Stop' })) {
                       void act(async () => {
                         await clearSlackConfigToken(workspace)
                         return 'canopy no longer manages the commands.'
                       })
                     }
                   }}
-                  className="rounded-md border border-border px-3 py-1.5 text-[12px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+                  variant="outline" size="sm"
                 >
                   Disconnect
-                </button>
+                </Button>
               </div>
             </div>
           ) : (
@@ -192,15 +191,15 @@ export function SlackSettingsPage(): JSX.Element {
                   onChange={(e) => setToken(e.target.value)}
                   placeholder="xoxe-1-…"
                   aria-label="Slack app configuration refresh token"
-                  className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-1.5 font-mono text-[12px] text-foreground"
+                  className="min-w-0 flex-1 font-mono"
                 />
-                <button
+                <Button
                   type="submit"
                   disabled={busy || !token.trim() || !cmds.app_id}
-                  className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
+                  size="sm" className="shrink-0"
                 >
                   Connect
-                </button>
+                </Button>
               </div>
               <p className="mt-2 text-[11px] text-muted-foreground">Workspace admins and owners.</p>
             </form>
@@ -255,11 +254,11 @@ export function SlackSettingsPage(): JSX.Element {
                 disabled={!historyOn}
                 onChange={(e) => setHistoryMinutes(e.target.value)}
                 aria-label="How far back, in minutes"
-                className="w-24 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground disabled:opacity-50"
+                className="w-24"
               />
               minutes <span className="text-[11px] text-muted-foreground">(at most 1440 — a day)</span>
             </label>
-            <button
+            <Button
               type="submit"
               disabled={
                 busy ||
@@ -268,10 +267,10 @@ export function SlackSettingsPage(): JSX.Element {
                 Number(historyMinutes) < 1 ||
                 Number(historyMinutes) > 1440
               }
-              className="mt-3 rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
+              size="sm" className="mt-3"
             >
               Save
-            </button>
+            </Button>
           </form>
         </section>
       )}
@@ -310,8 +309,7 @@ export function SlackSettingsPage(): JSX.Element {
                         {a.added_at ? relativeAge(a.added_at) : ''}
                       </span>
                     </span>
-                    <button
-                      type="button"
+                    <Button
                       disabled={busy}
                       aria-label={`Remove #${a.channel_name || a.channel} for ${a.agent}`}
                       onClick={() =>
@@ -320,10 +318,10 @@ export function SlackSettingsPage(): JSX.Element {
                           return `Removed #${a.channel_name || a.channel} for ${a.agent}; its reads were revoked.`
                         })
                       }
-                      className="rounded-md border border-border px-2 py-1 text-[12px] text-foreground disabled:opacity-50"
+                      variant="outline" size="sm"
                     >
                       Remove
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
@@ -357,28 +355,28 @@ export function SlackSettingsPage(): JSX.Element {
                 onChange={(e) => setAllowChannel(e.target.value)}
                 placeholder="#channel or ID"
                 aria-label="Channel"
-                className="w-40 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
+                className="w-40"
               />
               <input
                 value={allowAgent}
                 onChange={(e) => setAllowAgent(e.target.value)}
                 placeholder="agent"
                 aria-label="Agent"
-                className="w-32 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
+                className="w-32"
               />
               <input
                 value={allowNote}
                 onChange={(e) => setAllowNote(e.target.value)}
                 placeholder="why (optional)"
                 aria-label="Why"
-                className="w-48 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
+                className="w-48"
               />
               <input
                 value={allowFirstHours}
                 onChange={(e) => setAllowFirstHours(e.target.value.replace(/\D/g, ''))}
                 placeholder="first read: last N hours (optional)"
                 aria-label="First read, last N hours"
-                className="w-56 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground"
+                className="w-56"
               />
               <label className="flex items-center gap-1.5 text-[12px] text-foreground">
                 <input
@@ -389,13 +387,13 @@ export function SlackSettingsPage(): JSX.Element {
                 />
                 Also review the canopy sessions shared in this channel (read-only)
               </label>
-              <button
+              <Button
                 type="submit"
                 disabled={busy || !allowChannel.trim() || !allowAgent.trim()}
-                className="rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
+                size="sm"
               >
                 Add
-              </button>
+              </Button>
             </form>
           </div>
           <div className="mt-3 rounded-lg border border-border bg-card p-4 text-[13px]">
@@ -407,8 +405,7 @@ export function SlackSettingsPage(): JSX.Element {
             <p className="mt-2 text-foreground">
               {config.channel_ingest.enabled ? 'On — agents can ask.' : 'Off — agents can only read channels on the list.'}
             </p>
-            <button
-              type="button"
+            <Button
               disabled={busy}
               onClick={() =>
                 void act(async () => {
@@ -418,10 +415,10 @@ export function SlackSettingsPage(): JSX.Element {
                     : 'Asking is off; reads that were approved this way stop.'
                 })
               }
-              className="mt-3 rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
+              size="sm" className="mt-3"
             >
               {config.channel_ingest.enabled ? 'Turn off' : 'Turn on'}
-            </button>
+            </Button>
           </div>
         </section>
       )}

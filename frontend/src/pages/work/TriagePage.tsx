@@ -7,10 +7,13 @@
 // own page (its decision card is there), so its row only opens it.
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ChevronDown, ChevronRight, ThumbsDown, ThumbsUp } from 'lucide-react'
-import { StatusBadge } from 'canopy-ui/ui'
+import { ChevronDown, ChevronRight, MoreHorizontal, ThumbsDown, ThumbsUp } from 'lucide-react'
+import {
+  askText, Button, buttonVariants, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, StatusBadge,
+} from 'canopy-ui/ui'
 import { cn, type StatusTone } from 'canopy-ui/lib'
 
+import { PageHeader } from '@/components/PageHeader'
 import { actOn, listTriage, type TaskActionName, type TriageEntry } from '@/api/work'
 import { PriorityIcon } from '@/components/work/bits'
 import { isPlainKey, isTypingTarget } from '@/components/work/keys'
@@ -21,6 +24,7 @@ import { useDirectory } from '@/components/work/useDirectory'
 import { usePeek } from '@/components/work/usePeek'
 import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
+import { useIsPhone } from '@/hooks/useIsPhone'
 import { TASK_RESOURCE, useResource } from '@/widget/useResource'
 import { Td, Th, Tr } from '@/components/DataTable'
 
@@ -74,6 +78,7 @@ export function TriagePage(): JSX.Element {
   const navigate = useNavigate()
   const { peek, open: openPeek } = usePeek()
   const directory = useDirectory(workspace)
+  const phone = useIsPhone()
 
   const [rows, setRows] = useState<TriageEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -114,7 +119,12 @@ export function TriagePage(): JSX.Element {
       if (entry.kind === 'project') return
       let comment = ''
       if (action === 'duplicate') {
-        const other = window.prompt(`${entry.ref} duplicates which task? Its key, e.g. ${entry.ref.split('-')[0]}-12`)?.trim()
+        const other = await askText({
+          title: `Which task does ${entry.ref} repeat?`,
+          label: 'Its key',
+          placeholder: `${entry.ref.split('-')[0]}-12`,
+          action: 'Mark as a repeat',
+        })
         if (!other) return
         comment = other.toUpperCase()
       }
@@ -199,22 +209,18 @@ export function TriagePage(): JSX.Element {
 
   return (
     <div className={cn('min-w-0', peek && 'xl:pr-[44rem]')}>
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">Triage</h1>
-          <p className="mt-1 text-[13px] text-muted-foreground">
-            What waits for a decision, oldest first. <Kbd>J</Kbd>/<Kbd>K</Kbd> move,{' '}
+      <PageHeader
+        title="Triage"
+        subtitle={phone ? 'What waits for a decision, oldest first.' : <>What waits for a decision, oldest first. <Kbd>J</Kbd>/<Kbd>K</Kbd> move,{' '}
             <Kbd>A</Kbd> accept, <Kbd>S</Kbd> start now, <Kbd>B</Kbd> backlog, <Kbd>D</Kbd> decline,{' '}
-            <Kbd>H</Kbd> snooze a week, <Kbd>M</Kbd> duplicate, <Kbd>Space</Kbd> open.
-          </p>
-        </div>
-        <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
+            <Kbd>H</Kbd> snooze a week, <Kbd>M</Kbd> duplicate, <Kbd>Space</Kbd> open.</>}
+        actions={<label className="flex items-center gap-2 text-[12px] text-muted-foreground">
           Project
           <select
             value={project}
             onChange={(e) => setProject(e.target.value)}
             aria-label="Filter by project"
-            className="max-w-56 rounded border border-input bg-background px-2 py-1 text-[12px] text-foreground"
+            className="max-w-56"
           >
             <option value="">All projects</option>
             {directory.projects.map((p) => (
@@ -224,8 +230,8 @@ export function TriagePage(): JSX.Element {
             ))}
             {project && !directory.projects.some((p) => p.address === project) && <option value={project}>{project}</option>}
           </select>
-        </label>
-      </div>
+        </label>}
+      />
 
       {refusal && (
         <p role="alert" className="mb-2 rounded border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[12.5px] text-destructive">
@@ -244,32 +250,36 @@ export function TriagePage(): JSX.Element {
       {rows !== null && rows.length > 0 && (
         <div className="overflow-x-auto rounded-lg border border-border bg-card" data-testid="triage-table">
           <table className="w-full table-fixed border-collapse text-[13px]">
-            <colgroup>
-              <col className="w-[4.5rem]" />
-              <col className="w-7" />
-              <col className="w-[5.5rem]" />
-              <col />
-              <col className="hidden w-28 md:table-column" />
-              <col className="hidden w-40 lg:table-column" />
-              <col className="hidden w-16 sm:table-column" />
-              <col className="hidden w-16 md:table-column" />
-              <col className="w-14" />
-              <col className="w-[17rem]" />
-            </colgroup>
-            <thead>
-              <Tr rule="bottom" head="label" className="font-medium">
-                <Th density="tight">Kind</Th>
-                <Th density="none" weight="inherit" srOnly>Priority</Th>
-                <Th density="narrow">Key</Th>
-                <Th density="cozy">What and why</Th>
-                <Th density="cozy" hideBelow="md">Proposed by</Th>
-                <Th density="cozy" hideBelow="lg">Project</Th>
-                <Th density="cozy" hideBelow="sm" title="Backing: for / passes">Backing</Th>
-                <Th density="cozy" hideBelow="md">Confidence</Th>
-                <Th density="cozy-gutter" align="right">Age</Th>
-                <Th density="cozy-gutter" align="right">Decide</Th>
-              </Tr>
-            </thead>
+            {!phone && (
+              <>
+                <colgroup>
+                  <col className="w-[4.5rem]" />
+                  <col className="w-7" />
+                  <col className="w-[5.5rem]" />
+                  <col />
+                  <col className="hidden w-28 md:table-column" />
+                  <col className="hidden w-40 lg:table-column" />
+                  <col className="hidden w-16 sm:table-column" />
+                  <col className="hidden w-16 md:table-column" />
+                  <col className="w-14" />
+                  <col className="w-[18.5rem]" />
+                </colgroup>
+                <thead>
+                  <Tr rule="bottom" head="label" className="font-medium">
+                    <Th density="tight">Kind</Th>
+                    <Th density="none" weight="inherit" srOnly>Priority</Th>
+                    <Th density="narrow">Key</Th>
+                    <Th density="cozy">What and why</Th>
+                    <Th density="cozy" hideBelow="md">Proposed by</Th>
+                    <Th density="cozy" hideBelow="lg">Project</Th>
+                    <Th density="cozy" hideBelow="sm" title="Backing: for / passes">Backing</Th>
+                    <Th density="cozy" hideBelow="md">Confidence</Th>
+                    <Th density="cozy-gutter" align="right">Age</Th>
+                    <Th density="cozy-gutter" align="right">Decide</Th>
+                  </Tr>
+                </thead>
+              </>
+            )}
             <tbody>
               {rows.map((entry) => (
                 <TriageRow
@@ -278,6 +288,7 @@ export function TriagePage(): JSX.Element {
                   workspace={workspace}
                   focused={entry.ref === focusedRef}
                   expanded={expanded.has(entry.ref)}
+                  phone={phone}
                   onToggle={() => toggle(entry.ref)}
                   onFocus={() => setFocused(entry.ref)}
                   onOpen={() => openEntry(entry)}
@@ -297,13 +308,13 @@ function Kbd({ children }: { children: string }): JSX.Element {
   return <kbd className="rounded border border-border bg-muted px-1 font-mono text-[11px] text-foreground-secondary">{children}</kbd>
 }
 
-const ACTIONS: { action: Decision; label: string; key: string; title: (e: TriageEntry, nameOf: NameOf) => string; primary?: boolean }[] = [
+const ACTIONS: { action: Decision; label: string; key: string; title: (e: TriageEntry, nameOf: NameOf) => string; more?: boolean }[] = [
   { action: 'accept', label: 'Accept', key: 'A', title: () => 'Accept it into Todo; nothing starts' },
-  { action: 'approve', label: 'Start', key: 'S', title: (e, nameOf) => `Start now: ${startsLine(e, nameOf)}`, primary: true },
+  { action: 'approve', label: 'Start', key: 'S', title: (e, nameOf) => `Start now: ${startsLine(e, nameOf)}` },
   { action: 'backlog', label: 'Backlog', key: 'B', title: () => 'Accepted, not now' },
   { action: 'decline', label: 'Decline', key: 'D', title: () => 'Decline it' },
-  { action: 'snooze', label: 'Snooze', key: 'H', title: () => 'Out of Triage for a week, or until something happens on it' },
-  { action: 'duplicate', label: 'Dup', key: 'M', title: () => 'Mark it a duplicate of another task (asks for its key)' },
+  { action: 'snooze', label: 'Snooze', key: 'H', title: () => 'Out of Triage for a week, or until something happens on it', more: true },
+  { action: 'duplicate', label: 'Duplicate', key: 'M', title: () => 'Mark it a duplicate of another task (asks for its key)', more: true },
 ]
 
 function TriageRow({
@@ -311,6 +322,7 @@ function TriageRow({
   workspace,
   focused,
   expanded,
+  phone,
   onToggle,
   onFocus,
   onOpen,
@@ -320,6 +332,8 @@ function TriageRow({
   workspace: string
   focused: boolean
   expanded: boolean
+  /** One column: what it is, then the buttons under it. */
+  phone: boolean
   onToggle: () => void
   onFocus: () => void
   onOpen: () => void
@@ -330,6 +344,50 @@ function TriageRow({
   const isProject = entry.kind === 'project'
   const projectHandle = entry.project_address?.split('/')
   const quote = entry.human_why?.[0]
+  const decide = (
+    <>
+      {isProject ? (
+        <Link to={entry.url} className={buttonVariants({ variant: 'outline', size: 'xs' })}>
+          Open project
+        </Link>
+      ) : (
+        <div className="inline-flex flex-wrap gap-1 md:justify-end md:gap-0.5">
+          {ACTIONS.filter((a) => !a.more).map((a) => (
+            <Button
+              key={a.action}
+              aria-label={`${a.label} ${entry.ref}`}
+              title={`${a.title(entry, nameOf)} (${a.key})`}
+              onClick={(e) => {
+                e.stopPropagation()
+                onDecide(a.action)
+              }}
+              variant="outline"
+              size="xs"
+            >
+              {a.label}
+            </Button>
+          ))}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button variant="outline" size="xs" aria-label={`More for ${entry.ref}`} onClick={(e) => e.stopPropagation()}>
+                  <MoreHorizontal aria-hidden="true" />
+                </Button>
+              }
+            />
+            <DropdownMenuContent align="end" className="min-w-40">
+              {ACTIONS.filter((a) => a.more).map((a) => (
+                <DropdownMenuItem key={a.action} title={`${a.title(entry, nameOf)} (${a.key})`} onClick={() => onDecide(a.action)}>
+                  {a.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+      {focused && !isProject && !phone && <p className="mt-0.5 text-[11px] text-muted-foreground">S {startsLine(entry, nameOf)}</p>}
+    </>
+  )
   return (
     <Tr
       rule="bottom-last"
@@ -339,24 +397,36 @@ function TriageRow({
       onClick={onFocus}
       className={cn(
         'group hover:bg-muted/50',
-        focused && 'bg-primary/5 outline outline-1 -outline-offset-1 outline-primary/60',
+        focused && 'bg-muted/50 outline outline-1 -outline-offset-1 outline-primary/60',
       )}
     >
-      <Td density="tight">
-        <StatusBadge tone={kind.tone}>{kind.label}</StatusBadge>
-      </Td>
-      <Td density="narrow">{!isProject && <PriorityIcon priority={entry.priority ?? 0} />}</Td>
-      <Td density="narrow" tone="muted" mono className="truncate text-[11.5px]" title={entry.ref}>
-        {isProject ? '—' : entry.ref}
-      </Td>
-      <Td density="cozy-gutter" className="min-w-0">
+      {!phone && (
+        <>
+          <Td density="tight">
+            <StatusBadge tone={kind.tone}>{kind.label}</StatusBadge>
+          </Td>
+          <Td density="narrow">{!isProject && <PriorityIcon priority={entry.priority ?? 0} />}</Td>
+          <Td density="narrow" tone="muted" mono className="truncate text-[11.5px]" title={entry.ref}>
+            {isProject ? '—' : entry.ref}
+          </Td>
+        </>
+      )}
+      <Td density={phone ? 'tight' : 'cozy-gutter'} className="min-w-0">
+        {phone && (
+          <p className="mb-1 flex items-center gap-2 text-[12px] text-muted-foreground">
+            <StatusBadge tone={kind.tone}>{kind.label}</StatusBadge>
+            {!isProject && <PriorityIcon priority={entry.priority ?? 0} />}
+            {!isProject && <span className="font-mono">{entry.ref}</span>}
+            <span className="ml-auto">{relativeAge(entry.created_at, new Date(), { seconds: false })}</span>
+          </p>
+        )}
         <div className="flex min-w-0 items-center gap-1.5">
           {isProject ? (
             <Link to={entry.url} className="truncate font-medium text-foreground hover:text-primary">
               {entry.title}
             </Link>
           ) : (
-            <button type="button" onClick={onOpen} className="truncate text-left font-medium text-foreground hover:text-primary">
+            <button type="button" onClick={onOpen} className="min-h-6 truncate text-left font-medium text-foreground hover:text-primary">
               {entry.title}
             </button>
           )}
@@ -369,14 +439,14 @@ function TriageRow({
             type="button"
             onClick={onToggle}
             aria-expanded={expanded}
-            className="mt-0.5 flex w-full min-w-0 items-start gap-1 text-left text-[12px] text-foreground-secondary hover:text-foreground"
+            className="flex min-h-6 w-full min-w-0 items-start gap-1 text-left text-[12px] text-foreground-secondary hover:text-foreground"
           >
             {expanded ? (
-              <ChevronDown aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+              <ChevronDown aria-hidden="true" className="mt-1 size-3 shrink-0" />
             ) : (
-              <ChevronRight aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+              <ChevronRight aria-hidden="true" className="mt-1 size-3 shrink-0" />
             )}
-            <span className={cn('min-w-0', expanded ? 'whitespace-pre-wrap' : 'truncate')}>{entry.why || `“${quote?.quote}”`}</span>
+            <span className={cn('min-w-0 leading-5', expanded ? 'whitespace-pre-wrap' : 'truncate')}>{entry.why || `“${quote?.quote}”`}</span>
           </button>
         )}
         {expanded && quote && entry.why && (
@@ -385,66 +455,43 @@ function TriageRow({
           </p>
         )}
         {isProject && <p className="mt-0.5 text-[11.5px] text-muted-foreground">Decide it on its page.</p>}
+        {phone && <div className="mt-2">{decide}</div>}
       </Td>
-      <Td density="cozy-gutter" tone="secondary" hideBelow="md" className="truncate text-[12px]" title={entry.proposed_by}>
-        {proposer(entry.proposed_by, nameOf)}
-      </Td>
-      <Td density="cozy-gutter" hideBelow="lg" className="truncate text-[12px]">
-        {entry.project_address && !isProject && projectHandle && projectHandle.length === 2 ? (
-          <Link to={scopedPath(projectHandle[0] || workspace, `/projects/${projectHandle[1]}`)} className="text-foreground-secondary hover:text-primary">
-            {entry.project_name || entry.project_address}
-          </Link>
-        ) : (
-          <span className="text-foreground-subtle">—</span>
-        )}
-      </Td>
-      <Td density="cozy-gutter" tone="muted" nowrap hideBelow="sm" className="text-[12px]" title={`${entry.backers} for, ${entry.passes} passed`}>
-        <span className="inline-flex items-center gap-0.5">
-          <ThumbsUp aria-hidden="true" className="size-3" />
-          {entry.backers}
-        </span>{' '}
-        <span className="inline-flex items-center gap-0.5">
-          <ThumbsDown aria-hidden="true" className="size-3" />
-          {entry.passes}
-        </span>
-      </Td>
-      <Td density="cozy-gutter" hideBelow="md" className={cn('text-[12px] capitalize', CONFIDENCE_TONE[entry.confidence] ?? 'text-muted-foreground')}>
-        {entry.confidence || '—'}
-      </Td>
-      <Td density="cozy-gutter" tone="muted" nowrap align="right" className="text-[11.5px]" title={entry.created_at}>
-        {relativeAge(entry.created_at, new Date(), { seconds: false })}
-      </Td>
-      <Td density="compact-gutter" align="right">
-        {isProject ? (
-          <Link to={entry.url} className="rounded border border-border px-1.5 py-0.5 text-[12px] text-foreground-secondary hover:bg-muted">
-            Open project
-          </Link>
-        ) : (
-          <div className="inline-flex flex-wrap justify-end gap-0.5">
-            {ACTIONS.map((a) => (
-              <button
-                key={a.action}
-                type="button"
-                aria-label={`${a.label} ${entry.ref}`}
-                title={`${a.title(entry, nameOf)} (${a.key})`}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onDecide(a.action)
-                }}
-                className={cn(
-                  'rounded px-1.5 py-0.5 text-[11.5px]',
-                  a.primary
-                    ? 'bg-primary font-medium text-primary-foreground hover:bg-primary/90'
-                    : 'border border-border text-foreground-secondary hover:bg-muted',
-                )}
-              >
-                {a.label}
-              </button>
-            ))}
-          </div>
-        )}
-        {focused && !isProject && <p className="mt-0.5 text-[11px] text-muted-foreground">S {startsLine(entry, nameOf)}</p>}
-      </Td>
+      {!phone && (
+        <>
+          <Td density="cozy-gutter" tone="secondary" hideBelow="md" className="truncate text-[12px]" title={entry.proposed_by}>
+            {proposer(entry.proposed_by, nameOf)}
+          </Td>
+          <Td density="cozy-gutter" hideBelow="lg" className="truncate text-[12px]">
+            {entry.project_address && !isProject && projectHandle && projectHandle.length === 2 ? (
+              <Link to={scopedPath(projectHandle[0] || workspace, `/projects/${projectHandle[1]}`)} className="text-foreground-secondary hover:text-primary">
+                {entry.project_name || entry.project_address}
+              </Link>
+            ) : (
+              <span className="text-foreground-subtle">—</span>
+            )}
+          </Td>
+          <Td density="cozy-gutter" tone="muted" nowrap hideBelow="sm" className="text-[12px]" title={`${entry.backers} for, ${entry.passes} passed`}>
+            <span className="inline-flex items-center gap-0.5">
+              <ThumbsUp aria-hidden="true" className="size-3" />
+              {entry.backers}
+            </span>{' '}
+            <span className="inline-flex items-center gap-0.5">
+              <ThumbsDown aria-hidden="true" className="size-3" />
+              {entry.passes}
+            </span>
+          </Td>
+          <Td density="cozy-gutter" hideBelow="md" className={cn('text-[12px] capitalize', CONFIDENCE_TONE[entry.confidence] ?? 'text-muted-foreground')}>
+            {entry.confidence || '—'}
+          </Td>
+          <Td density="cozy-gutter" tone="muted" nowrap align="right" className="text-[11.5px]" title={entry.created_at}>
+            {relativeAge(entry.created_at, new Date(), { seconds: false })}
+          </Td>
+          <Td density="compact-gutter" align="right">
+            {decide}
+          </Td>
+        </>
+      )}
     </Tr>
   )
 }

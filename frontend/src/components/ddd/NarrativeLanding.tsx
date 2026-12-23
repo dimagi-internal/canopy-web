@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Button, confirmAction, Segmented, showNotice } from 'canopy-ui/ui'
 import {
   deleteNarrative,
   deleteNarrativeVersion,
@@ -28,15 +29,14 @@ function DeleteButton({
   onClick: (e: React.MouseEvent) => void
 }) {
   return (
-    <button
-      type="button"
+    <Button
       onClick={onClick}
       disabled={busy}
       title={label}
-      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+      variant="destructive" size="xs" className="shrink-0"
     >
       {busy ? '…' : 'Delete'}
-    </button>
+    </Button>
   )
 }
 
@@ -65,9 +65,7 @@ function RunCard({
   async function onDelete(e: React.MouseEvent) {
     e.stopPropagation()
     if (
-      !window.confirm(
-        `Delete run ${run.run_id}?\n\nIts rendered video/deck files will be removed from Drive. This cannot be undone.`,
-      )
+      !(await confirmAction({ title: `Delete run ${run.run_id}?`, body: 'Its rendered video and deck files will be removed from Drive. This cannot be undone.', action: 'Delete', destructive: true }))
     )
       return
     setBusy(true)
@@ -75,7 +73,7 @@ function RunCard({
       await deleteRun(run.run_id)
       onDeleted()
     } catch (err) {
-      window.alert(`Delete failed: ${(err as Error).message || err}`)
+      showNotice('It was not deleted', (err as Error).message || String(err))
       setBusy(false)
     }
   }
@@ -160,10 +158,7 @@ function VersionBlock({
     if (version.version == null) return
     const n = version.runs.length
     if (
-      !window.confirm(
-        `Delete ${label}${version.title ? ` — "${version.title}"` : ''}?\n\n` +
-          `This removes the version and its ${n} run${n === 1 ? '' : 's'} (rendered files included). This cannot be undone.`,
-      )
+      !(await confirmAction({ title: `Delete ${label}${version.title ? ` — "${version.title}"` : ''}?`, body: `This removes the version and its ${n} run${n === 1 ? '' : 's'} (rendered files included). This cannot be undone.`, action: 'Delete', destructive: true }))
     )
       return
     setBusy(true)
@@ -171,7 +166,7 @@ function VersionBlock({
       await deleteNarrativeVersion(slug, version.version)
       onChanged()
     } catch (err) {
-      window.alert(`Delete failed: ${(err as Error).message || err}`)
+      showNotice('It was not deleted', (err as Error).message || String(err))
       setBusy(false)
     }
   }
@@ -301,10 +296,7 @@ export function NarrativeLanding({ slug }: { slug: string }) {
   async function onDeleteNarrative() {
     const n = detail?.versions.length ?? 0
     if (
-      !window.confirm(
-        `Delete the ENTIRE narrative "${slug}"?\n\n` +
-          `This removes all ${n} version${n === 1 ? '' : 's'} and every run + rendered file. This cannot be undone.`,
-      )
+      !(await confirmAction({ title: `Delete the whole narrative "${slug}"?`, body: `This removes all ${n} version${n === 1 ? '' : 's'} and every run + rendered file. This cannot be undone.`, action: 'Delete', destructive: true }))
     )
       return
     setDeletingNarrative(true)
@@ -312,20 +304,24 @@ export function NarrativeLanding({ slug }: { slug: string }) {
       await deleteNarrative(slug)
       navigate('/ddd')
     } catch (err) {
-      window.alert(`Delete failed: ${(err as Error).message || err}`)
+      showNotice('It was not deleted', (err as Error).message || String(err))
       setDeletingNarrative(false)
     }
   }
 
-  async function toggleVisibility() {
+  async function setVisibility(makePublic: boolean) {
     if (!detail) return
-    const makePublic = detail.visibility !== 'public'
+    if (makePublic && !(await confirmAction({
+      title: 'Make this whole narrative public?',
+      body: 'Anyone with a link can open its videos, decks, docs and reviews without signing in.',
+      action: 'Make public',
+    }))) return
     setVizBusy(true)
     try {
       const res = await setNarrativeVisibility(slug, makePublic)
       setDetail({ ...detail, visibility: res.visibility })
     } catch (err) {
-      window.alert(`Could not change visibility: ${(err as Error).message || err}`)
+      showNotice('Could not change who can see it', (err as Error).message || String(err))
     } finally {
       setVizBusy(false)
     }
@@ -363,33 +359,21 @@ export function NarrativeLanding({ slug }: { slug: string }) {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleVisibility}
+          {detail.visibility === 'mixed' && <span className="text-[12px] text-muted-foreground">Some parts are public</span>}
+          <Segmented
+            label="Who can see this narrative"
+            value={detail.visibility === 'mixed' ? null : detail.visibility}
             disabled={vizBusy}
-            title="Toggle whether this whole narrative (video, deck, docs, reviews) is public"
-            className={`rounded-lg border px-3 py-1 text-sm transition-colors disabled:opacity-50 ${
-              detail.visibility === 'public'
-                ? 'border-success/25 bg-success/10 text-success/90 hover:bg-success/20'
-                : 'border-input bg-muted/60 text-foreground-secondary hover:bg-muted'
-            }`}
-          >
-            {vizBusy
-              ? '…'
-              : detail.visibility === 'public'
-                ? 'Public'
-                : detail.visibility === 'mixed'
-                  ? 'Mixed — make public'
-                  : 'Private'}
-          </button>
-          <button
-            type="button"
+            onChange={(v) => void setVisibility(v === 'public')}
+            options={[{ value: 'private', label: 'Private' }, { value: 'public', label: 'Public' }]}
+          />
+          <Button
             onClick={onDeleteNarrative}
             disabled={deletingNarrative}
-            className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+            variant="destructive" size="sm"
           >
             {deletingNarrative ? 'Deleting…' : 'Delete narrative'}
-          </button>
+          </Button>
         </div>
       </header>
 

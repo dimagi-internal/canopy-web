@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Layers, Plus, Trash2 } from 'lucide-react'
 
+import { Button, confirmAction } from 'canopy-ui/ui'
 import {
   NeedsConfirm,
   createMyCollection,
@@ -20,7 +21,7 @@ async function withConfirm(run: (confirm?: string[]) => Promise<unknown>): Promi
     return true
   } catch (e) {
     if (!(e instanceof NeedsConfirm)) throw e
-    if (!window.confirm(`${e.message} Continue?`)) return false
+    if (!(await confirmAction({ title: 'Continue?', body: e.message, action: 'Continue' }))) return false
     await run(e.grants)
     return true
   }
@@ -51,7 +52,6 @@ export function AgentReadsPicker({
           const id = e.target.value === '' ? null : Number(e.target.value)
           act(() => withConfirm((c) => setMyGrantCollection(grant.grantId, id, c)))
         }}
-        className="rounded-md border border-border bg-background px-1.5 py-0.5 text-xs text-foreground"
       >
         <option value="">all of its organisation (default)</option>
         {(data?.collections ?? []).map((c) => (
@@ -145,9 +145,9 @@ export function CollectionsPanel({
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="text-sm font-semibold text-foreground">Collections</h3>
         {!adding && (
-          <button className="inline-flex items-center gap-1 text-xs text-primary hover:underline" onClick={() => setAdding(true)}>
+          <Button variant="link" size="inline" className="text-xs" onClick={() => setAdding(true)}>
             <Plus className="h-3.5 w-3.5" /> New collection
-          </button>
+          </Button>
         )}
       </div>
       <p className="text-xs text-muted-foreground">
@@ -164,18 +164,17 @@ export function CollectionsPanel({
             <li key={c.id} className="rounded-xl border border-border bg-card p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-medium text-foreground">{c.name}</span>
-                <button
-                  type="button"
+                <Button
                   aria-label={`Remove ${c.name}`}
                   title="Remove"
-                  className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+                  variant="ghost" size="icon-xs" className="text-muted-foreground hover:text-destructive"
                   disabled={busy}
-                  onClick={() => {
-                    if (window.confirm(`Remove ${c.name}?`)) act(() => withConfirm(() => deleteMyCollection(c.id)))
+                  onClick={async () => {
+                    if (await confirmAction({ title: `Remove ${c.name}?`, action: 'Remove', destructive: true })) act(() => withConfirm(() => deleteMyCollection(c.id)))
                   }}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                </Button>
               </div>
               <div className="mt-2">
                 <ContextChips
@@ -217,22 +216,22 @@ export function CollectionsPanel({
                   onKeyDown={(e) => e.key === 'Escape' && setAdding(false)}
                   placeholder="Name, e.g. Connect only"
                   maxLength={80}
-                  className="w-full rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground"
+                  className="w-full"
                 />
                 <div className="mt-2">
                   <ContextChips contexts={contexts} selected={picked} disabled={false} onToggle={(s) => setPicked((p) => toggle(p, s))} />
                 </div>
                 <div className="mt-3 flex justify-end gap-2">
-                  <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setAdding(false)}>
+                  <Button variant="link-muted" size="inline" className="text-xs" onClick={() => setAdding(false)}>
                     Cancel
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="submit"
                     disabled={busy || !name.trim() || picked.length === 0}
-                    className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50"
+                    size="sm"
                   >
                     Create
-                  </button>
+                  </Button>
                 </div>
               </form>
             </li>

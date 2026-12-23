@@ -65,7 +65,7 @@ export function FactRow({ fact: f, editing, onEdit, onSave, onForget, busy, read
             }}
             rows={2}
             maxLength={500}
-            className="min-w-0 flex-1 resize-none rounded-md border border-primary/50 bg-background px-2 py-1 text-sm text-foreground outline-none"
+            className="min-w-0 flex-1 resize-none border-primary/50"
           />
           <IconButton label="Save" onClick={() => onSave(f)}>
             <Check className="h-4 w-4" />

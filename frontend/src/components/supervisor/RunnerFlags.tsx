@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { Switch } from 'canopy-ui/ui'
 import { setRunnerFlags, type RunnerOut } from '@/api/harness'
-import { SettingRow, Switch } from '@/components/supervisor/SettingRow'
+import { SettingRow } from '@/components/objectPage/SettingRow'
 
 // What this box's owner declares about it. Labelled with WHO is speaking, not
 // "Guarantees": canopy cannot check a declaration, so it guarantees nothing.
@@ -73,7 +74,7 @@ export function RunnerFlags({
             label={`${label} \u2014 declared by the owner`}
             help={sentence}
             testId={`runner-flag-${flag}`}
-            control={<Switch checked={on} onChange={() => toggle(flag)} disabled={busy} label={label} testId={`runner-flag-toggle-${flag}`} />}
+            control={<Switch checked={on} onCheckedChange={() => toggle(flag)} disabled={busy} label={label} data-testid={`runner-flag-toggle-${flag}`} />}
           >
             {notInForce(runner, flag) && (
               <p className="text-[12px] text-warning" data-testid={`runner-flag-not-in-force-${flag}`}>

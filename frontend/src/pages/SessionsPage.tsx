@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useCopy } from "canopy-ui/lib";
 
+import { Button, confirmAction } from 'canopy-ui/ui';
+import { PageHeader } from '@/components/PageHeader';
 import {
   deleteSession,
   listMySessions,
@@ -38,7 +40,7 @@ export function SessionsPage() {
   };
 
   const onDelete = async (slug: string) => {
-    if (!confirm("Delete this shared session? The link will stop working.")) return;
+    if (!(await confirmAction({ title: 'Delete this shared session?', body: 'The link will stop working.', action: 'Delete', destructive: true }))) return;
     await deleteSession(slug);
     load();
   };
@@ -47,13 +49,13 @@ export function SessionsPage() {
   if (sessions === null) return <div className="p-6 text-muted-foreground">Loading…</div>;
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8">
-      <h1 className="text-2xl font-semibold text-foreground">Shared sessions</h1>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Claude Code transcripts shared by you, your agents, and teammates. Run{" "}
+    <div className="max-w-4xl">
+      <PageHeader
+        title="Shared sessions"
+        subtitle={<>Claude Code transcripts shared by you, your agents, and teammates. Run{" "}
         <code className="rounded bg-muted px-1">/canopy:share-session</code> to
-        add one.
-      </p>
+        add one.</>}
+      />
 
       {sessions.length === 0 ? (
         <p className="mt-8 text-muted-foreground">No shared sessions yet.</p>
@@ -99,37 +101,37 @@ export function SessionsPage() {
                     >
                       Open
                     </a>
-                    <button
-                      className="text-muted-foreground hover:text-foreground"
+                    <Button
+                      variant="link-muted" size="inline"
                       onClick={() => void copy(shareUrl(s.share_token!, s.workspace)!, s.share_token!)}
                     >
                       {copied === s.share_token ? "Copied!" : "Copy link"}
-                    </button>
+                    </Button>
                     {s.is_owner && (
-                      <button
-                        className="text-muted-foreground hover:text-foreground"
+                      <Button
+                        variant="link-muted" size="inline"
                         onClick={() => onRotate(s.slug)}
                         title="Invalidate the current link and mint a new one"
                       >
                         Rotate
-                      </button>
+                      </Button>
                     )}
                   </>
                 )}
                 {s.is_owner && (
                   <>
-                    <button
-                      className="text-muted-foreground hover:text-foreground"
+                    <Button
+                      variant="link-muted" size="inline"
                       onClick={() => onToggle(s)}
                     >
                       {s.visibility === "link" ? "Make private" : "Make link"}
-                    </button>
-                    <button
-                      className="text-destructive hover:text-destructive/80"
+                    </Button>
+                    <Button
+                      variant="link-danger" size="inline"
                       onClick={() => onDelete(s.slug)}
                     >
                       Delete
-                    </button>
+                    </Button>
                   </>
                 )}
               </div>

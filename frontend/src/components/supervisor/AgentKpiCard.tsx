@@ -1,5 +1,6 @@
 import { useState, type JSX, type MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
+import { confirmAction } from 'canopy-ui/ui'
 import { setAgentTurnMode, type AgentOut, type TurnMode } from '@/api/agents'
 import { scopedPath } from '../../lib/scopedLinks'
 import { approvalModeLabel } from '@/lib/vocabulary'
@@ -28,9 +29,7 @@ function TurnModeChip({ slug, mode }: { slug: string; mode: TurnMode }): JSX.Ele
     const next: TurnMode = current === 'auto' ? 'manual' : 'auto'
     if (
       next === 'auto' &&
-      !window.confirm(
-        `Let ${slug} act on its own? It will reply and take outbound actions without waiting for your approval.`,
-      )
+      !(await confirmAction({ title: `Let ${slug} act on its own?`, body: 'It will reply and take outbound actions without waiting for your approval.', action: 'Let it act' }))
     ) {
       return
     }

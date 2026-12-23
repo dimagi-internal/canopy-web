@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import { setAgentClis } from '@/api/agents'
 import { CLIS, type Cli, cliLabel } from '@/lib/clis'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -91,14 +92,14 @@ export function AgentClisControl({ slug, initialClis, initialModels, canEdit }: 
                 <Td density="cozy">
                   <input value={models[cli] ?? ''} disabled={!on} aria-label={`${cliLabel(cli)} model`}
                          onChange={(e) => { touch(); setModels((m) => ({ ...m, [cli]: e.target.value })) }}
-                         className="min-h-8 w-48 rounded-md border border-input bg-background px-2 font-mono text-[12px] disabled:opacity-50" />
+                         className="w-48 font-mono" />
                 </Td>
                 <Td density="cozy" align="right">
                   {on && rank > 0 && (
-                    <button type="button" onClick={() => prefer(cli)}
-                            className="rounded border border-border px-2 py-0.5 text-[12px] text-foreground hover:bg-muted">
+                    <Button onClick={() => prefer(cli)}
+                            variant="outline" size="xs">
                       Prefer {cliLabel(cli)}
-                    </button>
+                    </Button>
                   )}
                 </Td>
               </Tr>
@@ -107,10 +108,10 @@ export function AgentClisControl({ slug, initialClis, initialModels, canEdit }: 
         </tbody>
       </table>
       <div className="mt-2 flex items-center gap-2">
-        <button type="button" onClick={save} disabled={!dirty || busy || order.length === 0}
-                className="min-h-8 rounded-md border border-border px-3 text-[13px] text-foreground disabled:opacity-50">
+        <Button onClick={save} disabled={!dirty || busy || order.length === 0}
+                variant="outline" size="sm">
           {busy ? 'Saving…' : 'Save'}
-        </button>
+        </Button>
         {done && <span className="text-[12px] text-success">Saved. New runs follow it; a session keeps the CLI it runs on.</span>}
         {error && <span className="text-[12px] text-destructive" data-testid="agent-clis-error">{error}</span>}
       </div>

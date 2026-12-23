@@ -22,6 +22,7 @@
  * asks the extension to open the sign-in in a tab and checks again when the panel gets
  * focus, the tab changes, or the person presses the button.
  */
+import { Button } from 'canopy-ui/ui'
 import { bootstrapCsrf } from '@/api/csrf'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getMe, type MeOut } from '@/api/me'
@@ -171,14 +172,14 @@ export function ExtPanelPage() {
     return (
       <Shell>
         <p className="mb-4 text-sm text-muted-foreground">Sign in to see your apps for this tab.</p>
-        <button type="button" className="w-full rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+        <Button className="w-full"
           onClick={() => link.open(signInUrl())}>
           Sign in to Canopy
-        </button>
-        <button type="button" className="mt-2 w-full rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
+        </Button>
+        <Button variant="outline" className="mt-2 w-full"
           onClick={() => void check()}>
           I&apos;ve signed in — check again
-        </button>
+        </Button>
       </Shell>
     )
   }
@@ -305,7 +306,7 @@ export function SignedInPanel({ link, context, listeners, me }: SignedInProps) {
         {apps && apps.length > 1 ? (
           <>
             <label className="sr-only" htmlFor="ext-app-picker">App</label>
-            <select id="ext-app-picker" className="w-full min-w-0 rounded-md border border-border bg-card px-2 py-0.5 text-xs"
+            <select id="ext-app-picker" className="w-full min-w-0"
               value={appId(current)} onChange={(e) => setChosen(e.target.value)}>
               {apps.map((a) => (
                 <option key={appId(a)} value={appId(a)}>{a.app_name} · {a.page_title} ({a.workspace_name})</option>
@@ -331,10 +332,10 @@ function backLabel(from: View, current: BrowserApp | null): string {
 export function PanelBar({ onApps, children }: { onApps: () => void; children: React.ReactNode }) {
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1 text-xs text-muted-foreground">
-      <button type="button" onClick={onApps} title="Your apps" aria-label="Your apps"
-        className="inline-flex shrink-0 items-center rounded p-1 hover:bg-muted hover:text-foreground">
+      <Button onClick={onApps} title="Your apps" aria-label="Your apps"
+        variant="ghost" size="icon-xs" className="shrink-0">
         <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-      </button>
+      </Button>
       <div className="flex min-w-0 flex-1 items-center">{children}</div>
     </div>
   )
@@ -487,10 +488,10 @@ export function PanelSignins({ workspace, appKey, appName, onSignIns }: {
         <span className="text-foreground">{appName}</span> needs you signed in to {titlesOf(missing, signins)} here.
       </span>
       {onSignIns && (
-        <button type="button" onClick={onSignIns}
-          className="shrink-0 whitespace-nowrap rounded-md border border-border px-2 py-0.5 text-foreground hover:bg-muted">
+        <Button onClick={onSignIns}
+          variant="outline" size="xs" className="shrink-0">
           Sign in
-        </button>
+        </Button>
       )}
     </div>
   )

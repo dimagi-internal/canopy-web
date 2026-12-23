@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { ArrowRight, ChevronDown, ChevronRight } from 'lucide-react'
 
+import { buttonVariants } from 'canopy-ui/ui'
 import type { TopologyRunnerOut } from '@/api/workspaces'
 import { relativeAge } from '@/lib/relativeAge'
 import { statusTone } from '@/pages/runnerTopology'
@@ -158,7 +159,7 @@ function RunnerDetail({ runner: r, workspace }: { runner: TopologyRunnerOut; wor
         </div>
         <Link to={scopedPath(workspace, '/settings/topology/runners')} className="text-primary hover:underline">Routing</Link>
         <Link to={manage} data-testid="runner-manage"
-              className="inline-flex min-h-8 items-center gap-1 rounded-md bg-primary px-3 font-medium text-primary-foreground hover:bg-primary/90">
+              className={buttonVariants({ size: 'sm' })}>
           {r.can_administer ? 'Manage runner' : 'Open runner'} <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
         </Link>
       </div>

@@ -1,3 +1,4 @@
+import { Segmented, Chip } from 'canopy-ui/ui'
 import { PRESETS } from './triggerTime'
 
 // The two halves of the trigger form that differ by kind: a schedule's When and its next-runs preview, and a mail trigger's sender and subject. The form, its state and its save are `TriggerEditor`.
@@ -15,7 +16,7 @@ export function MailFields({ sender, setSender, subjectPattern, setSubjectPatter
           value={sender}
           onChange={(e) => setSender(e.target.value)}
           placeholder="no-reply@sns.amazonaws.com"
-          className="mb-3 w-full rounded border border-input bg-background px-2 py-1 font-mono text-[13px] text-foreground"
+          className="mb-3 w-full font-mono"
         />
         <label className="mb-1 block text-[11px] text-muted-foreground">
           Subject matches (a regular expression; blank = any)
@@ -24,7 +25,7 @@ export function MailFields({ sender, setSender, subjectPattern, setSubjectPatter
           value={subjectPattern}
           onChange={(e) => setSubjectPattern(e.target.value)}
           placeholder='^(ALARM|OK): "labs-'
-          className="mb-2 w-full rounded border border-input bg-background px-2 py-1 font-mono text-[13px] text-foreground"
+          className="mb-2 w-full font-mono"
         />
         <p className="mb-3 text-[11px] text-muted-foreground">
           Fires only for mail that proves it is from this address (DMARC, or DKIM signed by its
@@ -51,41 +52,14 @@ export function ScheduleFields({
   return (
     <>
         <label className="mb-1 block text-[11px] text-muted-foreground">When</label>
-        <div className="mb-2 flex gap-1" role="group" aria-label="Repeat">
-          {[
-            { label: 'Repeats', value: false },
-            { label: 'Once', value: true },
-          ].map((m) => (
-            <button
-              key={m.label}
-              type="button"
-              aria-pressed={once === m.value}
-              onClick={() => setOnce(m.value)}
-              className={`rounded border px-2 py-0.5 text-[11px] ${
-                once === m.value
-                  ? 'border-primary text-primary'
-                  : 'border-input text-foreground-secondary hover:bg-muted'
-              }`}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
+        <Segmented className="mb-2" label="Repeat" value={once ? 'once' : 'repeats'} onChange={(v) => setOnce(v === 'once')}
+          options={[{ value: 'repeats', label: 'Repeats' }, { value: 'once', label: 'Once' }]} />
         {!once && (
           <div className="mb-2 flex flex-wrap gap-1">
             {PRESETS.map((p) => (
-              <button
-                key={p.cron}
-                type="button"
-                onClick={() => setCron(p.cron)}
-                className={`rounded border px-2 py-0.5 text-[11px] ${
-                  cron === p.cron
-                    ? 'border-primary text-primary'
-                    : 'border-input text-foreground-secondary hover:bg-muted'
-                }`}
-              >
+              <Chip key={p.cron} pressed={cron === p.cron} onPressedChange={() => setCron(p.cron)}>
                 {p.label}
-              </button>
+              </Chip>
             ))}
           </div>
         )}
@@ -96,21 +70,21 @@ export function ScheduleFields({
               value={runOnceAt}
               onChange={(e) => setRunOnceAt(e.target.value)}
               aria-label="Run once at"
-              className="w-52 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
+              className="w-52"
             />
           ) : (
             <input
               value={cron}
               onChange={(e) => setCron(e.target.value)}
               aria-label="Cron expression"
-              className="w-40 rounded border border-input bg-background px-2 py-1 font-mono text-[13px] text-foreground"
+              className="w-40 font-mono"
             />
           )}
           <input
             value={tz}
             onChange={(e) => setTz(e.target.value)}
             aria-label="Timezone"
-            className="flex-1 rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
+            className="flex-1"
           />
         </div>
 

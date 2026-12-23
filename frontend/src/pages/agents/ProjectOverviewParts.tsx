@@ -1,5 +1,6 @@
 // The pieces of a project's overview: marking an idea shipped, the standing list, and adding an idea. The overview and its data are `ProjectOverview`.
 import { useState, type FormEvent, type JSX, } from 'react'
+import { Button, confirmAction } from 'canopy-ui/ui'
 import { actOnTask, addIdea, type IdeaOut } from '@/api/agents'
 import { StagePill } from '@/pages/agents/ideaParts'
 import { ApiError } from '@/api/problem'
@@ -9,12 +10,11 @@ export function MarkShipped({ agent, idea, onDone }: { agent: string; idea: Idea
   const [error, setError] = useState<string | null>(null)
   return (
     <span className="inline-flex items-center gap-1">
-      <button
-        type="button"
+      <Button
         disabled={busy}
-        onClick={() => {
+        onClick={async () => {
           // One click otherwise moves it to Built for everyone, sitting next to every idea.
-          if (!window.confirm(`Mark “${idea.title || idea.quote}” shipped? It moves to Built.`)) return
+          if (!(await confirmAction({ title: `Mark “${idea.title || idea.quote}” shipped?`, body: 'It moves to “Ideas shipped” for everyone.', action: 'Mark shipped' }))) return
           setBusy(true)
           setError(null)
           actOnTask(agent, idea.ext_id, 'done')
@@ -22,11 +22,11 @@ export function MarkShipped({ agent, idea, onDone }: { agent: string; idea: Idea
             .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not mark it shipped'))
             .finally(() => setBusy(false))
         }}
-        className="rounded border border-border px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted disabled:opacity-50"
+        variant="outline" size="xs"
         data-testid="mark-shipped"
       >
         Mark shipped
-      </button>
+      </Button>
       {error && <span className="text-[11px] text-destructive">{error}</span>}
     </span>
   )
@@ -117,17 +117,16 @@ export function AddIdea({
         </p>
       )}
       {!open ? (
-        <button
-          type="button"
+        <Button
           onClick={() => {
             setOpen(true)
             setDone(null)
           }}
-          className="min-h-11 rounded-md bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:opacity-90 sm:min-h-0"
+          size="sm"
           data-testid="add-idea"
         >
           Add your idea
-        </button>
+        </Button>
       ) : (
         <form onSubmit={submit} className="rounded-lg border border-border p-3" data-testid="add-idea-form">
           <label htmlFor="idea-quote" className="block text-[13px] font-medium text-foreground">
@@ -143,24 +142,23 @@ export function AddIdea({
             onChange={(e) => setQuote(e.target.value)}
             rows={3}
             maxLength={2000}
-            className="mt-2 w-full rounded-md border border-input bg-background px-2 py-1.5 text-[13px] text-foreground"
+            className="mt-2 w-full"
           />
           {error && <p className="mt-1 text-[12px] text-destructive">{error}</p>}
           <div className="mt-2 flex gap-2">
-            <button
+            <Button
               type="submit"
               disabled={busy || !quote.trim()}
-              className="min-h-11 rounded-md bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground disabled:opacity-50 sm:min-h-0"
+              size="sm"
             >
               {busy ? 'Adding…' : 'Add idea'}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               onClick={() => setOpen(false)}
-              className="min-h-11 rounded-md border border-border px-3 py-1.5 text-[13px] text-foreground sm:min-h-0"
+              variant="outline" size="sm"
             >
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       )}

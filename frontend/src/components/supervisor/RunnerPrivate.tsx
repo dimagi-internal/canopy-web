@@ -1,6 +1,6 @@
 import { useState, type JSX } from 'react'
 import { setRunnerPrivate, type RunnerOut } from '@/api/harness'
-import { SettingRow } from '@/components/supervisor/SettingRow'
+import { SettingRow } from '@/components/objectPage/SettingRow'
 import { RunnerWhoItServesOptions, WHO_IT_SERVES } from '@/components/supervisor/RunnerWhoItServes'
 
 // Who the runner works for — its owner's PRIVATE runner ("just me") or a shared one

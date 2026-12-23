@@ -1,6 +1,7 @@
 import { useState, type JSX } from 'react'
+import { Button, Switch } from 'canopy-ui/ui'
 import { getRunner, pauseRunner, recheckRunnerCredentials, unpauseRunner, type RunnerOut } from '@/api/harness'
-import { SettingRow, Switch } from '@/components/supervisor/SettingRow'
+import { SettingRow } from '@/components/objectPage/SettingRow'
 
 // Pause — the remote half of ~/.canopy/PAUSED, and the only way to park a box from
 // a phone. Owner-only: POST /pause resolves through _runner_visibility_q, the same
@@ -82,7 +83,7 @@ export function RunnerPause({
           'Claims the work routed to it. Switch off to pause.'
         )
       }
-      control={<Switch checked={!runner.paused} onChange={onSwitch} disabled={busy} label="Taking work" testId="runner-pause-toggle" />}
+      control={<Switch checked={!runner.paused} onCheckedChange={onSwitch} disabled={busy} label="Taking work" data-testid="runner-pause-toggle" />}
     >
       {asking && !runner.paused && (
         <div className="flex gap-2">
@@ -93,32 +94,30 @@ export function RunnerPause({
             maxLength={200}
             autoFocus
             data-testid="runner-pause-note"
-            className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
+            className="min-w-0 flex-1"
           />
-          <button
-            type="button"
+          <Button
             onClick={() => run(pauseRunner(runner.id, note.trim()))}
             disabled={busy}
             data-testid="runner-pause-confirm"
-            className="rounded-md bg-primary px-2.5 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
+            size="sm"
           >
             {busy ? '…' : 'Pause'}
-          </button>
+          </Button>
         </div>
       )}
       {capped && (
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          <Button
             onClick={checkAgain}
             disabled={busy}
             title={cloud ? 'Test every Claude credential on this runner now (and on every runner sharing its list)'
               : 'Resume now; if the account is still capped, the runner pauses itself again'}
             data-testid="runner-recheck"
-            className="rounded-md border border-border px-2.5 py-1 text-[12px] text-foreground hover:bg-muted disabled:opacity-50"
+            variant="outline" size="sm"
           >
             {busy ? '…' : 'Check again'}
-          </button>
+          </Button>
           {rechecked && <span className="text-[12px] text-foreground-subtle" data-testid="runner-recheck-result">{rechecked}</span>}
         </div>
       )}

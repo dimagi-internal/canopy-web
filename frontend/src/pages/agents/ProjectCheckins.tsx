@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import { Button, confirmAction } from 'canopy-ui/ui'
 import {
   deleteProjectCheckin,
   listProjectCheckins,
@@ -23,7 +24,7 @@ export function CheckinsPanel({
   projectAgent,
   canAdd,
   onRan,
-  onContent,
+  startAdding = false,
 }: {
   project: ProjectKey
   /** The project's own agent — always one of a check-in's agents. */
@@ -32,13 +33,13 @@ export function CheckinsPanel({
   canAdd: boolean
   /** A run was started here: the timeline should re-read. */
   onRan: () => void
-  /** Whether the project has a check-in (the project page hides an empty section). */
-  onContent?: (has: boolean) => void
+  /** Opened to add one (the project page's Add menu). */
+  startAdding?: boolean
 }): JSX.Element {
   const [rows, setRows] = useState<Checkin[] | null>(null)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
-  const [editing, setEditing] = useState<Checkin | 'new' | null>(null)
+  const [editing, setEditing] = useState<Checkin | 'new' | null>(startAdding && canAdd ? 'new' : null)
   const [busy, setBusy] = useState<string | null>(null)
   const key = `${project.agent}/${project.ref}/${project.workspace ?? ''}`
 
@@ -56,13 +57,14 @@ export function CheckinsPanel({
   useEffect(() => {
     void load()
   }, [load])
-  const has = rows === null ? null : rows.length > 0
-  useEffect(() => {
-    if (has !== null) onContent?.(has)
-  }, [has, onContent])
 
-  const act = (c: Checkin, what: 'run' | 'delete') => {
-    if (what === 'delete' && !window.confirm(`Delete the check-in “${c.name}”? Its past runs stay on the timeline.`)) return
+  const act = async (c: Checkin, what: 'run' | 'delete') => {
+    if (what === 'delete' && !(await confirmAction({
+      title: `Delete the check-in “${c.name}”?`,
+      body: 'Its past runs stay on the timeline.',
+      action: 'Delete',
+      destructive: true,
+    }))) return
     setBusy(`${what}:${c.id}`)
     setNote('')
     setError('')
@@ -117,18 +119,16 @@ export function CheckinsPanel({
                 </p>
               </div>
               {c.can_edit && editing === null && (
-                <div className="flex gap-3 text-[12px]">
-                  <button type="button" disabled={busy !== null} onClick={() => act(c, 'run')}
-                    className="text-muted-foreground hover:text-primary disabled:opacity-50">
+                <div className="flex gap-1">
+                  <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void act(c, 'run')}>
                     {busy === `run:${c.id}` ? 'Running…' : 'Run now'}
-                  </button>
-                  <button type="button" onClick={() => setEditing(c)} className="text-muted-foreground hover:text-primary">
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(c)}>
                     Edit
-                  </button>
-                  <button type="button" disabled={busy !== null} onClick={() => act(c, 'delete')}
-                    className="text-muted-foreground hover:text-destructive disabled:opacity-50">
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void act(c, 'delete')}>
                     Delete
-                  </button>
+                  </Button>
                 </div>
               )}
             </li>
@@ -147,13 +147,9 @@ export function CheckinsPanel({
         />
       ) : (
         canAdd && (
-          <button
-            type="button"
-            onClick={() => setEditing('new')}
-            className="rounded-md border border-border px-3 py-1 text-[13px] hover:border-primary/50 hover:text-primary"
-          >
+          <Button size="sm" variant="outline" onClick={() => setEditing('new')}>
             Add a check-in
-          </button>
+          </Button>
         )
       )}
     </div>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { PageHeader } from '@/components/PageHeader'
 import { listNarratives, type DddNarrativeListItem } from '@/api/ddd'
 import { fmtDate } from '@/lib/format'
 
@@ -62,13 +63,11 @@ export function NarrativeGallery() {
   }, [])
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8">
-      <header className="mb-5">
-        <h1 className="text-2xl font-semibold text-foreground">Narratives</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Every DDD narrative, newest activity first. Open one to see its versions and runs.
-        </p>
-      </header>
+    <div className="max-w-5xl">
+      <PageHeader
+        title="Narratives"
+        subtitle="Every DDD narrative, newest activity first. Open one to see its versions and runs."
+      />
 
       {error && <div className="text-sm text-destructive/90">Error: {error}</div>}
       {!narratives && !error && <div className="text-sm text-muted-foreground">Loading…</div>}

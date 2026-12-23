@@ -172,9 +172,9 @@ export function AgentScreenShares({
       {!serverUse ? null : !adding && !preview ? (
         <p className="flex flex-wrap items-center gap-x-1.5 text-[12px]">
           {shares.length === 0 && <><span>No screen uses it yet</span><span aria-hidden="true">·</span></>}
-          <button type="button" className="text-primary hover:underline" onClick={() => { setAdding(true); setNotice('') }}>
+          <Button variant="link" size="inline" onClick={() => { setAdding(true); setNotice('') }}>
             Add a screen
-          </button>
+          </Button>
         </p>
       ) : (
         <div className="space-y-2">
@@ -182,7 +182,6 @@ export function AgentScreenShares({
             <label className="text-[12px] text-muted-foreground" htmlFor={`add-${connectionId}`}>Screen to add</label>
             <select
               id={`add-${connectionId}`}
-              className="rounded border border-border bg-background px-2 py-1 text-[12px]"
               value={pick}
               onChange={(e) => { setPick(e.target.value); setPreview(null); setNotice('') }}
             >

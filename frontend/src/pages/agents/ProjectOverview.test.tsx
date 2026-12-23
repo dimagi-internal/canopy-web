@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 //
-// A project's overview — the top of its one page, all a teammate needs. What
-// it is, where it stands, the ideas (and adding yours), the people — and none
+// A project's Ideas tab: where it stands, the ideas (and adding yours), the people, and none
 // of the agent's process: no task numbers unless asked, no approve/decline/nudge.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 
 const { getProjectTeam, addIdea, actOnTask } = vi.hoisted(() => ({
@@ -115,27 +114,20 @@ afterEach(() => {
 })
 
 describe('ProjectOverview', () => {
-  it('says what it is, where it stands, the ideas, the people — in that order', async () => {
+  it('says where it stands, the ideas, the people, in that order', async () => {
     getProjectTeam.mockResolvedValue(team())
     show()
-    expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Supply')
+    await screen.findByTestId('project-overview')
     expect(getProjectTeam).toHaveBeenCalledWith('hal', 'P5')
-    expect(screen.getByTestId('team-outcome').textContent).toContain('One shared record')
-    expect(screen.getByRole('link', { name: 'Live app' }).getAttribute('href')).toBe('https://labs.test/supply/')
     const sections = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
     expect(sections).toEqual(['Where it stands', 'Ideas', 'People'])
-  })
-
-  it('labels the links, and says the standing counts ideas, not the product', async () => {
-    getProjectTeam.mockResolvedValue(team())
-    show()
-    expect((await screen.findByTestId('team-links')).textContent).toMatch(/^Links/)
+    // The standing counts ideas, not the product.
     expect(screen.getByText('Ideas shipped')).toBeTruthy()
     expect(screen.getByText('None of the ideas below is shipped yet.')).toBeTruthy()
     expect(screen.getByText('Ideas in progress')).toBeTruthy()
   })
 
-  it('leads where it stands with what is live today, kept out of the link row', async () => {
+  it('leads where it stands with what is live today', async () => {
     getProjectTeam.mockResolvedValue(
       team({
         links: [
@@ -148,7 +140,6 @@ describe('ProjectOverview', () => {
     show()
     const live = await screen.findByTestId('team-live')
     expect(live.textContent).toBe('Live todayStock review and forecasts per programme')
-    expect(screen.getByTestId('team-links').textContent).not.toContain('Stock review')
   })
 
   it('lists each open decision as one line with who it waits on', async () => {
@@ -182,9 +173,10 @@ describe('ProjectOverview', () => {
     show()
     await screen.findByTestId('project-overview')
     fireEvent.click(screen.getAllByTestId('mark-shipped')[0])
+    await act(async () => {})
     expect(actOnTask).not.toHaveBeenCalled()
     fireEvent.click(screen.getAllByTestId('mark-shipped')[0])
-    expect(actOnTask).toHaveBeenCalledWith('hal', 'T71', 'done')
+    await waitFor(() => expect(actOnTask).toHaveBeenCalledWith('hal', 'T71', 'done'))
     confirm.mockRestore()
   })
 

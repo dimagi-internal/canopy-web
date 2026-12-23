@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { WorkbenchSkeleton } from 'canopy-ui'
 import { StatusBadge } from 'canopy-ui/ui'
+import { BackLink } from '@/components/BackLink'
 import { getHuddle, type Huddle } from '@/api/huddles'
 import { getHuddleThreads } from '@/api/threads'
 import { usePolled } from '@/hooks/usePolled'
@@ -92,7 +93,7 @@ function CheckinLine({ checkin }: { checkin: NonNullable<Huddle['checkin']> }) {
   const p = checkin.project
   return (
     <p data-checkin={checkin.name} className="mt-2 text-[13px] text-foreground-secondary">
-      <Link className="font-medium text-primary hover:underline" to={`${p.url}#project-checkins`}>
+      <Link className="font-medium text-primary hover:underline" to={`${p.url}/meetings#project-checkins`}>
         {checkin.name}
       </Link>{' '}
       on{' '}
@@ -187,7 +188,7 @@ export function HuddlePage() {
   if (!huddle) {
     return (
       <div className="mx-auto max-w-7xl p-6">
-        <Link to={scopedPath(workspace, '/huddles')} className="text-[12px] text-muted-foreground hover:text-primary">← Huddles</Link>
+        <BackLink to={scopedPath(workspace, '/huddles')}>Huddles</BackLink>
         {error ? <p className="mt-4 text-sm text-destructive">Couldn’t load this huddle: {error}</p> : <div className="mt-4"><WorkbenchSkeleton /></div>}
       </div>
     )
@@ -202,7 +203,7 @@ export function HuddlePage() {
     // button, which otherwise covers the bottom-right member card.
     <BriefContext.Provider value={huddle.priorities_brief ?? ''}>
       <div className="pb-28">
-        <Link to={scopedPath(workspace, '/huddles')} className="text-[12px] text-muted-foreground hover:text-primary">← Huddles</Link>
+        <BackLink to={scopedPath(workspace, '/huddles')}>Huddles</BackLink>
 
         <header className="mt-3 mb-6 rounded-2xl border border-border bg-card p-5">
           <div className="flex flex-wrap items-start justify-between gap-4">

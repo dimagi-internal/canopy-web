@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, confirmAction, Switch } from 'canopy-ui/ui'
 
 import { getAgentCredentialStatus } from '@/api/agents'
 import {
@@ -131,8 +131,8 @@ export function AgentCanopyLogin({
     setRotation(await setPatRotation(slug, enabled, rotation.period_days))
   }, 'Could not change renewal.')
 
-  const replaceNow = () => {
-    if (!window.confirm('Make a new login now? The old one keeps working for 24 hours.')) return
+  const replaceNow = async () => {
+    if (!(await confirmAction({ title: 'Make a new login now?', body: 'The old one keeps working for 24 hours.', action: 'Make a new login' }))) return
     // Renewing is the graceful way; with it off, making one afresh is the same thing.
     if (rotation?.enabled) {
       void run(async () => {
@@ -182,25 +182,23 @@ export function AgentCanopyLogin({
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-3 text-[12px] text-foreground">
             <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
+              <Switch
+                label="Renew this login automatically"
                 checked={rotation.enabled}
                 disabled={busy}
-                onChange={() => void renew(!rotation.enabled)}
-                aria-label="Renew this login automatically"
                 data-testid="pat-rotation-enabled"
+                onCheckedChange={() => void renew(!rotation.enabled)}
               />
               Renew it automatically, every {rotation.period_days} days
             </label>
-            <button
-              type="button"
+            <Button
               disabled={busy || !!waiting}
               onClick={replaceNow}
               data-testid="pat-rotate-now"
-              className="min-h-11 rounded-md border border-input px-3 py-1 text-[12px] text-foreground hover:border-primary disabled:opacity-40 sm:min-h-0"
+              variant="outline" size="sm"
             >
               Make a new login now
-            </button>
+            </Button>
           </div>
           <p className="text-[11px] text-muted-foreground" data-testid="pat-rotation-summary">
             {rotation.last_rotated_at ? `Last renewed ${relativeAge(rotation.last_rotated_at)}` : 'Not renewed yet'}

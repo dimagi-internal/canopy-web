@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { addOperator, listOperators, removeOperator, type OperatorOut } from '@/api/harness'
 
 // SYSTEM superusers (apps/system/operators.py, `User.is_superuser`): the people who
@@ -53,15 +54,14 @@ export function OperatorsCard({ show }: { show: boolean }): JSX.Element | null {
               {o.is_you && <span className="text-muted-foreground"> (you)</span>}
             </span>
             {ops.length > 1 && (
-              <button
-                type="button"
+              <Button
                 disabled={busy}
                 data-testid="operator-remove"
                 onClick={() => run(removeOperator(o.user_id), reload)}
-                className="rounded-md border border-border px-2 py-0.5 text-[12px] text-foreground hover:bg-muted disabled:opacity-50"
+                variant="outline" size="xs"
               >
                 Remove
-              </button>
+              </Button>
             )}
           </li>
         ))}
@@ -83,16 +83,16 @@ export function OperatorsCard({ show }: { show: boolean }): JSX.Element | null {
           onChange={(e) => setEmail(e.target.value)}
           placeholder="Add by email (they must have signed in once)"
           data-testid="operator-email"
-          className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground placeholder:text-placeholder"
+          className="min-w-0 flex-1"
         />
-        <button
+        <Button
           type="submit"
           disabled={busy || !email.trim()}
           data-testid="operator-add"
-          className="rounded-md bg-primary px-2.5 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
+          size="sm"
         >
           Add
-        </button>
+        </Button>
       </form>
       {err && <p className="text-[12px] text-destructive" data-testid="operators-error">{err}</p>}
     </div>

@@ -199,7 +199,7 @@ describe('ConnectionAppsPanel', () => {
     show()
     await screen.findByTestId('connection-app-salesforce')
     fireEvent.click(screen.getByRole('button', { name: 'Remove Salesforce' }))
-    expect(confirm).toHaveBeenCalledWith('Remove the Salesforce app? This disconnects 3 connections.')
+    expect(confirm).toHaveBeenCalledWith('Remove the Salesforce app?\n\nThis disconnects 3 connections.')
     expect(m.removeConnectionApp).not.toHaveBeenCalled()
 
     confirm.mockReturnValue(true)

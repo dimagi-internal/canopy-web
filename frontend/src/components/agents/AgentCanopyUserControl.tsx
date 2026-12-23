@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { linkAgentCanopyUser, type AgentDetailOut } from '@/api/agents'
 
 type CanopyUser = AgentDetailOut['canopy_user']
@@ -50,24 +51,22 @@ export function AgentCanopyUserControl({
           {linked ? linked.email : 'Not linked'}
         </span>
         {canEdit && !linked && (
-          <button
-            type="button"
+          <Button
             disabled={busy || !agentEmail}
             onClick={() => void save(true)}
-            className="rounded-md border border-input bg-background px-3 py-1 text-[12px] font-medium text-foreground hover:border-primary disabled:opacity-40"
+            variant="outline" size="sm"
           >
             {agentEmail ? `Link ${agentEmail}` : 'Set its email to link a login'}
-          </button>
+          </Button>
         )}
         {canEdit && linked && (
-          <button
-            type="button"
+          <Button
             disabled={busy}
             onClick={() => void save(false)}
-            className="text-[12px] text-muted-foreground hover:text-foreground disabled:opacity-40"
+            variant="link-muted" size="inline" className="text-[12px]"
           >
             Unlink
-          </button>
+          </Button>
         )}
       </div>
       {pending && (

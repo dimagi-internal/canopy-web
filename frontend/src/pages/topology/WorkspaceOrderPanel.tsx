@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
-import { IconButton } from 'canopy-ui/ui'
+import { Button, IconButton } from 'canopy-ui/ui'
 
 import { enrollRunnerWorkspace, type RunnerOut } from '@/api/harness'
 import { getRunnerOrder, setRunnerOrder, type RunnerOrderRowOut } from '@/api/workspaces'
@@ -128,7 +128,7 @@ export function WorkspaceOrderPanel({
           <select
             value={adding}
             onChange={(e) => setAdding(e.target.value)}
-            className="min-h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-[12px] text-foreground"
+            className="min-w-0 flex-1"
             aria-label="Runner to add"
             data-testid="workspace-order-add-select"
           >
@@ -137,8 +137,7 @@ export function WorkspaceOrderPanel({
               <option key={r.id} value={r.id}>{r.name} ({r.kind})</option>
             ))}
           </select>
-          <button
-            type="button"
+          <Button
             disabled={!adding}
             onClick={() => {
               const id = adding
@@ -153,11 +152,11 @@ export function WorkspaceOrderPanel({
                 .then(() => save([...asRows(rows), { runnerId: id, enabled: true }]))
                 .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not enroll that runner here'))
             }}
-            className="min-h-9 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground disabled:opacity-40"
+            size="sm"
             data-testid="workspace-order-add"
           >
             Add
-          </button>
+          </Button>
         </div>
       )}
       {!canEdit && <p className="m-0 text-[12px] text-muted-foreground">Only a workspace admin or owner can change it.</p>}
@@ -189,9 +188,9 @@ export function WorkspaceOrderPanel({
                 <span className="text-foreground-secondary">
                   {a.name}: skips {names.join(', ')}
                 </span>
-                <button type="button" onClick={() => setRepoFor({ agent: a, runners: names, runnerIds: (a.follows?.missing_repo ?? []).map(String) })} className="text-primary hover:underline">
+                <Button onClick={() => setRepoFor({ agent: a, runners: names, runnerIds: (a.follows?.missing_repo ?? []).map(String) })} variant="link" size="inline">
                   Get it there…
-                </button>
+                </Button>
               </div>
             )
           })}

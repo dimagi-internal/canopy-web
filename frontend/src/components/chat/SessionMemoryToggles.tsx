@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { Button, Switch } from 'canopy-ui/ui'
 import { useAnchoredPopover } from './anchoredPopover'
 
 import {
@@ -38,7 +39,6 @@ function personSource(sessionId: string): SessionMemorySource {
 // header buttons, and a panel right-aligned to it ran off the left edge.
 const POPOVER =
   'z-30 whitespace-normal break-words rounded-md border border-border bg-background p-2 text-left text-[12px] shadow-md'
-const QUIET = 'rounded-md px-2 py-0.5 text-muted-foreground hover:text-foreground disabled:opacity-50'
 
 const LABELS: Record<MemoryFeature, { short: string; name: string; on: string; off: string }> = {
   record: {
@@ -228,19 +228,12 @@ export function SessionMemoryPanel({ memory }: { memory: SessionMemoryControl })
                 )}
               </span>
               {editable ? (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={on}
-                  aria-label={`${LABELS[f].name} in this conversation`}
+                <Switch
+                  checked={on}
+                  label={`${LABELS[f].name} in this conversation`}
                   disabled={busy !== null}
-                  onClick={() => void memory.toggle(f)}
-                  className={`shrink-0 rounded-md px-2 py-0.5 disabled:opacity-50 ${
-                    on ? 'bg-primary/10 text-foreground' : 'border border-border text-muted-foreground hover:bg-muted'
-                  }`}
-                >
-                  {busy === f ? '…' : on ? 'On' : 'Off'}
-                </button>
+                  onCheckedChange={() => void memory.toggle(f)}
+                />
               ) : (
                 <span className="shrink-0 text-muted-foreground">{on ? 'On' : 'Off'}</span>
               )}
@@ -258,10 +251,10 @@ export function SessionMemoryPanel({ memory }: { memory: SessionMemoryControl })
         </p>
       )}
       {editable && keepable && (
-        <button type="button" disabled={busy !== null} className={`mt-1.5 ${QUIET}`}
+        <Button disabled={busy !== null} variant="link-muted" size="inline" className="mt-1.5 px-2"
                 onClick={() => void memory.keep()}>
           {busy === 'keep' ? '…' : `Allow ${name} in every conversation`}
-        </button>
+        </Button>
       )}
       {failed && <p className="mt-1 text-destructive">Not saved — try again.</p>}
       <p className="mt-1.5 border-t border-border pt-1 text-muted-foreground">
@@ -318,17 +311,16 @@ export function SessionMemoryToggles({
 
   return (
     <div ref={root} className="relative flex flex-col items-start">
-      <button
-        type="button"
+      <Button
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Your memory in this conversation: ${memorySummary(memory)}`}
         title="Your memory in this conversation — click to see or change it"
         onClick={() => setOpen((o) => !o)}
-        className="whitespace-nowrap rounded-md border border-border px-2 py-0.5 text-[12px] text-muted-foreground hover:bg-muted"
+        variant="outline" size="xs"
       >
         <MemoryDots memory={memory} />
-      </button>
+      </Button>
       {open && (
         <div role="dialog" aria-label="Your memory in this conversation" className={POPOVER}
              style={place ?? { position: 'fixed', visibility: 'hidden' }}>

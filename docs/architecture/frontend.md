@@ -34,24 +34,43 @@ one change (`pages.md` § One editor per object).
 
 ## Design tokens (no raw palette literals)
 
-The whole authenticated app styles off semantic tokens. `frontend/src/index.css` holds the per-theme values; the token names (`--color-*`) are mapped in `frontend/packages/canopy-ui/src/tokens/preset.css`. **Do not introduce raw Tailwind palette literals** (`stone-*`, `red-*`, `emerald-*`, …), and do not use `dark:` variants — components reference token names only, which is what makes both themes work.
+The whole authenticated app styles off semantic tokens. `frontend/packages/canopy-ui/src/tokens/tokens.css` holds the per-theme values; the token names (`--color-*`) are mapped in `frontend/packages/canopy-ui/src/tokens/preset.css`. **Do not introduce raw Tailwind palette literals** (`stone-*`, `red-*`, `emerald-*`, …), and do not use `dark:` variants — components reference token names only, which is what makes both themes work.
 
 - **Surfaces:** `bg-background` (page), `bg-card` (cards/popovers), `bg-muted` (fills/hover), `bg-input` (elevated controls).
 - **Borders:** `border-border` (default), `border-input` (elevated/controls).
 - **Brand:** `bg-primary` / `text-primary` / `border-primary`; `hover:bg-primary/90` for the button-hover darken.
 - **Text emphasis ladder** (brightest → dimmest): `text-foreground` (headings) → `text-foreground-secondary` (body) → `text-muted-foreground` (meta/captions) → `text-foreground-subtle` (faint).
 - **Status / categorical accents:** `success`, `warning`, `info`, `special`, `destructive`. Each has a `-foreground` for solid fills; tinted badges use `bg-<token>/10 text-<token> border-<token>/30`.
-- **Placeholders:** `placeholder:text-placeholder` on an input surface (the `--placeholder` token: no one value clears 3:1 on both themes' `--input`, so it differs per theme in `index.css`).
+- **Placeholders:** `placeholder:text-placeholder` on an input surface (the `--placeholder` token: no one value clears 3:1 on both themes' `--input`, so it differs per theme in `index.css`, the one value kept there).
 - **The one exception:** the public share viewer `/w/:workspace/share/:token` (`frontend/src/pages/SessionSharePage.tsx` + `frontend/src/components/transcript/` + `frontend/src/components/ShareRouteErrorBoundary.tsx`) is a deliberately light-themed page mounted outside the app shell (`bg-white`) and uses neutral literals.
-- **Enforced** by `frontend/src/designTokens.test.ts`, which scans `frontend/src/` and `frontend/packages/canopy-ui/src/` for palette literals and `dark:` variants. Its allowlists (`ALLOWED`, `PLAIN_ALLOWED`, each entry with a reason) are the share viewer above, the stock shadcn `dark:` variants and categorical per-person hues in `canopy-ui`, and media backdrops. A colour no token covers gets a token in `index.css`, not an allowlist entry. The same test bans literal `text-white` / `bg-white` / `bg-black` (a fill's text is `text-primary-foreground` or its own `-foreground`; a scrim is `bg-background/80`).
+- **Enforced** by `frontend/src/designTokens.test.ts`, which scans `frontend/src/` and `frontend/packages/canopy-ui/src/` for palette literals and `dark:` variants. Its allowlists (`ALLOWED`, `PLAIN_ALLOWED`, each entry with a reason) are the share viewer above, the stock shadcn `dark:` variants and categorical per-person hues in `canopy-ui`, and media backdrops. A colour no token covers gets a token in `tokens.css`, not an allowlist entry. The same test bans literal `text-white` / `bg-white` / `bg-black` (a fill's text is `text-primary-foreground` or its own `-foreground`; a scrim is `bg-background/80`).
 
-## Dropdowns and other native controls
+## Which control
 
-**A `<select>` is the native element, styled once by `frontend/packages/canopy-ui/src/tokens/controls.css`** (imported by `index.css`, so also the
-embed and a dynamic view's frame): the closed control, its arrow, and the open list where the browser lets a page style
-it and there is a mouse; a phone keeps its own picker. A screen adds only a width or a text size. A field's fill is
-`bg-background`; `--input` is its border (`src/formControls.test.ts`). `color-scheme` follows the theme, so a checkbox,
-a scrollbar and a date picker are drawn in it too.
+One control per job, all from `canopy-ui/ui` unless a path is given. `frontend/src/sharedControls.test.ts` fails on a hand-built copy.
+
+| The job | Use |
+| --- | --- |
+| A setting that is on or off, applied when pressed | `Switch` |
+| Pick several, or a yes/no field saved with a form | a native checkbox |
+| Pick one of two to four short, fixed choices | `Segmented` |
+| Pick one of more, or of a list that changes | a native `<select>`, or its shared picker (`AgentPicker`) |
+| Narrow a list by things that are each on or off | `Chip` |
+| Views of one page | `ObjectTabs` when each has an address, else `ViewTabs` (`components/objectPage/ObjectTabs.tsx`) |
+| Actions behind a button | `DropdownMenu` |
+| Actions at a point (right-click, long press) | `ContextMenu` |
+| Do something | `Button` |
+| An action that is only an icon | `IconButton`, with a `label` |
+| Ask first, tell, or ask for one line | `confirmAction`, `showNotice`, `askText`, never the browser's own boxes |
+| Go back to the list a page is on | `components/BackLink.tsx`, naming where it goes |
+| A page's name, purpose and main action | `components/PageHeader.tsx` |
+
+- **Text saves with a button. A choice (a switch, a select, a segment) saves at once**, unless it is hard to undo or widens who can see something; that asks first with `confirmAction`.
+- **One filled button on a screen: its main action** (`Button` with no variant). The rest are `outline` or `ghost`; `destructive` removes or deletes. Words that act inside a line or a table cell are `link`, `link-muted` or `link-danger` at `size="inline"`. A link that looks like a button takes `buttonVariants(...)`.
+- **A confirm's button says the act** ("Delete", "Take back"), not "OK", and its body says what is lost and what stays.
+- `confirmAction` and the others are drawn by `ConfirmHost`, mounted once in the app. The embed has none, so there they fall back to the browser's box.
+
+**A text field, a `<textarea>` and a `<select>` are the native elements, styled once by `frontend/packages/canopy-ui/src/tokens/controls.css`** (imported by `index.css`, so also the embed and a dynamic view's frame): the box, height, text size, focus, and a select's arrow and open list where the browser lets a page style it. They are 44px tall with 16px text on a phone (smaller text makes iOS zoom) and 32px with 13px from `sm`. A screen adds only a width or a face; a borderless field takes `border-0 min-h-0`. A field's fill is `bg-background`; `--input` is its border (`src/formControls.test.ts`). `color-scheme` follows the theme, so a checkbox, a scrollbar and a date picker are drawn in it too. `Field` ties a label, a hint and an error to its control.
 
 ## Tables
 
@@ -74,7 +93,7 @@ A hand-built `fixed inset-0` overlay stays only where the shared one cannot do t
 
 ## Light and dark themes
 
-- One token set, two themes, in `frontend/src/index.css`: `:root` is Warm Earth **light**, `.dark` is Warm Earth **dark** (the default). The light palette deepens brand/status hues (~600) for contrast on white.
+- One token set, two themes, in `frontend/packages/canopy-ui/src/tokens/tokens.css`: `:root` is Warm Earth **light**, `.dark` is Warm Earth **dark** (the default). Text and every solid fill clear 4.5:1 in both themes (`frontend/src/contrast.test.ts`).
 - `frontend/index.html` applies `.dark` before first paint unless `localStorage.theme` is `light`, so there is no flash (keep it in step with `ThemeProvider.tsx`).
 - `frontend/src/theme/ThemeProvider.tsx` (`useTheme`, `<ThemeToggle/>`) toggles and persists the class on `<html>`.
 

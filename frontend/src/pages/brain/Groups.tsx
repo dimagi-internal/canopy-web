@@ -1,10 +1,10 @@
 import { useState, type JSX } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, confirmAction } from 'canopy-ui/ui'
 
 import { createLearningGroup, deleteLearningGroup, listLearningGroups, type LearningGroup } from '@/api/brain'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
-import { Empty, FIELD, messageOf, Section, Table } from './parts'
+import { Empty, messageOf, Section, Table } from './parts'
 
 /** Learning groups: projects learned from together, to find what spans them. A name, what to look for and the projects,
  *  nothing more; each project keeps its own learning. A learner is aimed at one in Targets. */
@@ -54,8 +54,8 @@ export function Groups({ ws, canManage, onChanged }: { ws: string; canManage: bo
                 <Td>
                   {g.can_manage && (
                     <Button size="sm" variant="ghost" disabled={busy} aria-label={`Delete ${g.name}`}
-                            onClick={() => {
-                              if (!window.confirm(`Delete ${g.name}? Its schedule stops and its findings are removed. Its projects stay as they are.`)) return
+                            onClick={async () => {
+                              if (!(await confirmAction({ title: `Delete ${g.name}?`, body: 'Its schedule stops and its findings are removed. Its projects stay as they are.', action: 'Delete', destructive: true }))) return
                               void act(() => deleteLearningGroup(ws, g.handle), `Deleted ${g.name}`)
                             }}>
                       Delete
@@ -77,11 +77,11 @@ export function Groups({ ws, canManage, onChanged }: { ws: string; canManage: bo
                 }), 'Group made. Aim a learner at it in Targets')
               }}>
           <input aria-label="Group name" placeholder="name" value={name} onChange={(e) => setName(e.target.value)}
-                 className={`w-40 ${FIELD}`} />
+                 className="w-40" />
           <input aria-label="Projects in the group" placeholder="projects, comma separated" value={projects}
-                 onChange={(e) => setProjects(e.target.value)} className={`w-48 ${FIELD}`} />
+                 onChange={(e) => setProjects(e.target.value)} className="w-48" />
           <input aria-label="What to look for" placeholder="what to look for (optional)" value={about}
-                 onChange={(e) => setAbout(e.target.value)} className={`w-64 ${FIELD}`} />
+                 onChange={(e) => setAbout(e.target.value)} className="w-64" />
           <Button size="sm" variant="outline" type="submit" disabled={busy || !name.trim() || !projects.trim()}>
             Make group
           </Button>

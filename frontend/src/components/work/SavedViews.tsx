@@ -3,7 +3,7 @@
 // "Save view…" stores what the list shows now; your own can be updated to the
 // current state or deleted. A shared one needs an editor — the server says so.
 import { useCallback, useEffect, useState, type JSX } from 'react'
-import { Button, Dialog, DialogContent, DialogFooter, DialogTitle, Input } from 'canopy-ui/ui'
+import { Button, confirmAction, Dialog, DialogContent, DialogFooter, DialogTitle, Input } from 'canopy-ui/ui'
 
 import { createView, deleteView, listViews, updateView, type SavedView, type SavedViewIn } from '@/api/work'
 
@@ -66,7 +66,7 @@ export function SavedViews({
   }
 
   const remove = async () => {
-    if (!active || !window.confirm(`Delete the view “${active.name}”?`)) return
+    if (!active || !(await confirmAction({ title: `Delete the view “${active.name}”?`, action: 'Delete', destructive: true }))) return
     try {
       await deleteView(active.id)
       setViews((vs) => vs.filter((v) => v.id !== active.id))
@@ -82,7 +82,7 @@ export function SavedViews({
         aria-label="Saved view"
         value={active ? String(active.id) : ''}
         onChange={(e) => onApply(views.find((v) => String(v.id) === e.target.value) ?? null)}
-        className="h-7 max-w-48 rounded border border-input bg-background px-1.5 text-[12px] text-foreground"
+        className="max-w-48"
       >
         <option value="">{views.length ? 'Views…' : 'No saved views'}</option>
         {views.map((v) => (

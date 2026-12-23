@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { buttonVariants } from 'canopy-ui/ui'
 import { bootstrapCsrf } from '@/api/csrf'
 import { isLoginBounceInFlight, noteAuthSucceeded } from '@/api/client.v2'
 import { getMe, type MeOut as MeResponse } from '@/api/me'
@@ -141,7 +142,7 @@ function LoginPrompt() {
         </p>
         <a
           href={href}
-          className="inline-block w-full rounded-lg bg-primary text-primary-foreground font-medium py-2.5 hover:bg-primary/90 transition-colors"
+          className={buttonVariants({ size: 'sm', className: 'w-full' })}
         >
           Sign in
         </a>

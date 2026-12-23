@@ -1,6 +1,8 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
+import { Button } from 'canopy-ui/ui'
+import { PageHeader } from '@/components/PageHeader'
 import { listMcpServers, type McpServerOut } from '@/api/agents'
 import { relativeAge } from '@/lib/relativeAge'
 import { CopyCommand } from '@/components/agents/CopyCommand'
@@ -35,11 +37,10 @@ export function McpServersPage(): JSX.Element {
 
   return (
     <div className="max-w-4xl">
-      <h1 className="text-xl font-semibold text-foreground">MCP servers</h1>
-      <p className="mt-1 text-[13px] text-muted-foreground">
-        Tools the projects in this workspace, and the workspaces below it you belong to, serve on their own. Add the
-        ones you want; nothing is added for you. You sign in with your canopy account the first time.
-      </p>
+      <PageHeader
+        title="MCP servers"
+        subtitle="Tools the projects in this workspace, and the workspaces below it you belong to, serve on their own. Add the ones you want; nothing is added for you. You sign in with your canopy account the first time."
+      />
 
       {error && <p className="mt-4 text-sm text-destructive">{error}</p>}
       {!servers && !error && <p className="mt-4 text-sm text-muted-foreground">Loading…</p>}
@@ -71,14 +72,13 @@ export function McpServersPage(): JSX.Element {
                 {s.published_at && <> · published {relativeAge(s.published_at, new Date(), { seconds: false })}</>}
                 {s.bytes ? <> · {size(s.bytes)}</> : null}
               </p>
-              <button
-                type="button"
+              <Button
                 onClick={() => setOpen(open === s.address ? null : s.address)}
-                className="mt-2 text-[12px] text-primary hover:underline"
+                variant="link" size="inline" className="mt-2 text-[12px]"
                 aria-expanded={open === s.address}
               >
                 {open === s.address ? 'Hide' : 'Add it'}
-              </button>
+              </Button>
               {open === s.address && (
                 <div className="mt-2">
                   <p className="text-[12px] text-foreground">Claude Code</p>

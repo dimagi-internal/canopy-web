@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 
+import { Button, confirmAction } from 'canopy-ui/ui'
 import {
   listInvites,
   listMembers,
@@ -47,13 +48,16 @@ export function AppMembers({ workspace, app }: { workspace: string; app: Install
     setError(null)
     fn().then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))
   }
-  const removeFromApp = (m: MemberOut) => {
+  const removeFromApp = async (m: MemberOut) => {
     const others = Object.keys(appsOf(m.scope)).filter((k) => k !== app.key)
     const who = m.display_name || m.email
-    const ask = others.length
-      ? `Take ${who} out of ${app.name}? They keep their other apps.`
-      : `Take ${who} out of ${app.name}? It is their only app, so they leave the workspace too.`
-    if (window.confirm(ask)) change(() => removeAppMemberApp(workspace, m.user_id, app.key))
+    const yes = await confirmAction({
+      title: `Take ${who} out of ${app.name}?`,
+      body: others.length ? 'They keep their other apps.' : 'It is their only app, so they leave the workspace too.',
+      action: 'Take them out',
+      destructive: true,
+    })
+    if (yes) change(() => removeAppMemberApp(workspace, m.user_id, app.key))
   }
 
   return (
@@ -84,8 +88,8 @@ export function AppMembers({ workspace, app }: { workspace: string; app: Install
                       onChange={(r) => change(() => setAppMemberApp(workspace, m.user_id, app.key, r))} />
                   </Td>
                   <Td density="cozy" align="right">
-                    <button type="button" className="text-xs text-muted-foreground hover:text-destructive"
-                      onClick={() => removeFromApp(m)}>Remove from {app.name}</button>
+                    <Button variant="link-danger" size="inline" className="text-xs"
+                      onClick={() => removeFromApp(m)}>Remove from {app.name}</Button>
                   </Td>
                 </Tr>
               )
@@ -98,9 +102,9 @@ export function AppMembers({ workspace, app }: { workspace: string; app: Install
                 </Td>
                 <Td density="cozy" className="capitalize">{appsOf(i.scope)[app.key]}</Td>
                 <Td density="cozy" align="right">
-                  <button type="button" className="text-xs text-muted-foreground hover:text-destructive"
-                    onClick={() => window.confirm(`Revoke the invite to ${i.email}?`)
-                      && change(() => revokeInvite(workspace, i.id))}>Revoke</button>
+                  <Button variant="link-danger" size="inline" className="text-xs"
+                    onClick={async () => (await confirmAction({ title: `Revoke the invite to ${i.email}?`, action: 'Revoke', destructive: true }))
+                      && change(() => revokeInvite(workspace, i.id))}>Revoke</Button>
                 </Td>
               </Tr>
             ))}

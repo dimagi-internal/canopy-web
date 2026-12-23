@@ -105,7 +105,6 @@ export function WorkspaceAccessRequestsPage(): JSX.Element | null {
               value={autoRole}
               disabled={saving}
               onChange={(e) => void changeAutoApprove(e.target.value as AutoApproveRole)}
-              className="rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
             >
               <option value="">Off — an admin or owner decides each one</option>
               <option value="viewer">On, as viewer</option>

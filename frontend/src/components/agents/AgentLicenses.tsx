@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import {
   approveAgentLicense,
   listAgentLicenses,
@@ -117,23 +118,21 @@ export function AgentLicenses({ agentSlug, canEdit }: { agentSlug: string; canEd
                 {canEdit && (
                   <Td density="cozy" align="right">
                     {r.status === 'active' ? (
-                      <button
-                        type="button"
-                        className="text-destructive hover:underline disabled:opacity-50"
+                      <Button
+                        variant="link-danger" size="inline"
                         disabled={busy === r.user_id}
                         onClick={() => void act(r.user_id, revokeAgentLicense)}
                       >
                         Revoke
-                      </button>
+                      </Button>
                     ) : (
-                      <button
-                        type="button"
-                        className="text-primary hover:underline disabled:opacity-50"
+                      <Button
+                        variant="link" size="inline"
                         disabled={busy === r.user_id}
                         onClick={() => void act(r.user_id, approveAgentLicense)}
                       >
                         Approve
-                      </button>
+                      </Button>
                     )}
                   </Td>
                 )}

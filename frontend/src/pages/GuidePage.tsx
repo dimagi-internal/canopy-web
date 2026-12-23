@@ -1,5 +1,7 @@
 import { useEffect } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { buttonVariants } from 'canopy-ui/ui'
+import { PageHeader } from '@/components/PageHeader'
 import { guideGroups } from '@/guide/grouping'
 import { USER_ROLES } from '@/guide/paths'
 import { useMemoryVisible } from '@/auth/memoryRollout'
@@ -31,12 +33,12 @@ export function GuidePage() {
     el?.scrollIntoView({ block: 'start' })
   }, [hash])
   return (
-    <div className="mx-auto max-w-4xl px-6 py-8">
-      <h1 className="text-lg font-semibold text-foreground">Guide</h1>
-      <p className="mt-2 text-[13px] leading-relaxed text-foreground-secondary">
-        When to open each part of Canopy. Generated from the app&apos;s own route table, so
-        it cannot quietly miss a page; each page says for itself what it shows and does.
-      </p>
+    <div className="max-w-4xl">
+      <PageHeader
+        title="Guide"
+        subtitle={<>When to open each part of Canopy. Generated from the app&apos;s own route table, so
+        it cannot quietly miss a page; each page says for itself what it shows and does.</>}
+      />
 
       <Link
         to="/get-started"
@@ -65,7 +67,7 @@ export function GuidePage() {
                   <Link
                     key={s}
                     to={'#' + s}
-                    className="rounded border border-border bg-muted px-1.5 py-0.5 text-[11px] text-foreground-secondary hover:text-foreground"
+                    className={buttonVariants({ variant: 'outline', size: 'xs' })}
                   >
                     {s}
                   </Link>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { useOutletContext } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 import type { Trigger } from '@/api/triggers'
 import { listTriggers, runTriggerNow, updateTrigger } from '@/api/triggers'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
@@ -98,13 +99,12 @@ export function TriggersSection(): JSX.Element {
         title="Triggers"
         count={rows?.length}
         actions={
-          <button
-            type="button"
+          <Button
             onClick={() => setEditing('new')}
-            className="rounded bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+            size="xs"
           >
             New trigger
-          </button>
+          </Button>
         }
       />
 
@@ -171,29 +171,26 @@ export function TriggersSection(): JSX.Element {
                   </Td>
                   <Td density="roomy" nowrap align="right">
                     {row.kind === 'cron' && (agent.is_admin || !row.job) && (
-                      <button
-                        type="button"
+                      <Button
                         disabled={busy === row.id}
                         onClick={() => void onRunNow(row.id)}
-                        className="rounded border border-input px-2 py-0.5 text-[11px] text-foreground-secondary hover:bg-muted disabled:opacity-50"
+                        variant="outline" size="xs"
                       >
                         {busy === row.id ? 'Starting…' : 'Run now'}
-                      </button>
+                      </Button>
                     )}
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => void onToggle(row)}
-                      className="ml-2 rounded border border-input px-2 py-0.5 text-[11px] text-foreground-secondary hover:bg-muted"
+                      variant="outline" size="xs" className="ml-2"
                     >
                       {row.enabled ? 'Pause' : 'Resume'}
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
                       onClick={() => setEditing(row)}
-                      className="ml-2 rounded border border-input px-2 py-0.5 text-[11px] text-foreground-secondary hover:bg-muted"
+                      variant="outline" size="xs" className="ml-2"
                     >
                       Edit
-                    </button>
+                    </Button>
                   </Td>
                 </Tr>
               ))}

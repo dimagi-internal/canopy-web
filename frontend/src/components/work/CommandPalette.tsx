@@ -271,7 +271,7 @@ function Palette({ workspace, nav, onClose }: { workspace: string; nav: Resolved
             aria-autocomplete="list"
             aria-label="Search or type a command"
             placeholder="Search tasks, projects, agents, pages — or type a new task’s title"
-            className="h-11 min-w-0 flex-1 bg-transparent text-[14px] text-foreground outline-none placeholder:text-placeholder"
+            className="h-11 min-w-0 flex-1 border-0 bg-transparent px-0 sm:text-[14px] focus-visible:outline-none"
           />
           <kbd className="rounded border border-border px-1 font-mono text-[10.5px] text-muted-foreground">Esc</kbd>
         </div>

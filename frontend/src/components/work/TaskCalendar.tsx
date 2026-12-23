@@ -5,6 +5,7 @@ import { useMemo, type JSX } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from 'canopy-ui/lib'
 
+import { Button } from 'canopy-ui/ui'
 import type { Task } from '@/api/work'
 
 import { StatusIcon } from './bits'
@@ -64,15 +65,15 @@ export function TaskCalendar({
         <div className="flex items-center gap-2 border-b border-border px-3 py-1.5">
           <h3 className="text-[13px] font-semibold text-foreground">{title}</h3>
           <div className="ml-auto flex items-center gap-1">
-            <button type="button" aria-label="Previous month" onClick={() => onMonth(shiftMonth(first, -1))} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+            <Button aria-label="Previous month" onClick={() => onMonth(shiftMonth(first, -1))} variant="ghost" size="icon-xs" className="text-muted-foreground">
               <ChevronLeft className="size-4" aria-hidden="true" />
-            </button>
-            <button type="button" onClick={() => onMonth('')} className="rounded px-1.5 py-0.5 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground">
+            </Button>
+            <Button onClick={() => onMonth('')} variant="ghost" size="xs" className="text-muted-foreground">
               Today
-            </button>
-            <button type="button" aria-label="Next month" onClick={() => onMonth(shiftMonth(first, 1))} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+            </Button>
+            <Button aria-label="Next month" onClick={() => onMonth(shiftMonth(first, 1))} variant="ghost" size="icon-xs" className="text-muted-foreground">
               <ChevronRight className="size-4" aria-hidden="true" />
-            </button>
+            </Button>
           </div>
         </div>
         <div className="grid grid-cols-7 border-b border-border text-[11px] text-muted-foreground">

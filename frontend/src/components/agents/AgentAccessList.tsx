@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
+import { Button, Switch } from 'canopy-ui/ui'
 import {
   addAccessLine,
   changeAccessLine,
@@ -162,22 +163,21 @@ export function AgentAccessList({
       </div>
 
       <label className="flex items-center gap-2 text-[12px] text-foreground">
-        <input
-          type="checkbox"
+        <Switch
+          label={`Also take ${homeName || 'the workspace'}’s default access`}
           checked={data.inherit_workspace_defaults}
           disabled={!data.can_edit || busy}
-          onChange={(e) => void act(() => setInheritWorkspaceDefaults(agentSlug, e.target.checked))}
+          onCheckedChange={(next) => void act(() => setInheritWorkspaceDefaults(agentSlug, next))}
         />
         Also take {homeName || 'the workspace'}&rsquo;s default access
       </label>
 
       <label className="flex items-start gap-2 text-[12px] text-foreground" data-testid="accept-tree-members">
-        <input
-          type="checkbox"
-          className="mt-0.5"
+        <Switch
+          label={`Accept members from across the ${data.tree_root || 'workspace'} tree`}
           checked={data.accept_tree_members ?? false}
           disabled={!data.can_edit || busy}
-          onChange={(e) => void act(() => setAcceptTreeMembers(agentSlug, e.target.checked))}
+          onCheckedChange={(next) => void act(() => setAcceptTreeMembers(agentSlug, next))}
         />
         <span>
           Accept members from across the {data.tree_root || 'workspace'} tree{' '}
@@ -250,7 +250,6 @@ function OwnLine({
             disabled={busy}
             aria-label={`Role for ${line.who}`}
             onChange={(e) => onPatch({ role: e.target.value })}
-            className="rounded-md border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground"
           >
             {assignable(roles).map((r) => (
               <option key={r.role} value={r.role} disabled={r.contains_write && addressOnly}>
@@ -267,25 +266,23 @@ function OwnLine({
           <span className="flex flex-wrap items-center gap-3">
             {line.role && (
               <label className="flex items-center gap-1.5">
-                <input
-                  type="checkbox"
+                <Switch
+                  label={`Needs approval before anything goes out for ${line.who}`}
                   checked={line.manual_only}
                   disabled={busy}
-                  aria-label={`Needs approval before anything goes out for ${line.who}`}
-                  onChange={(e) => onPatch({ manual_only: e.target.checked })}
+                  onCheckedChange={(next) => onPatch({ manual_only: next })}
                 />
                 Needs approval before anything goes out
               </label>
             )}
-            <button
-              type="button"
+            <Button
               disabled={busy}
               onClick={onRemove}
               aria-label={`Remove ${line.who}`}
-              className="rounded border border-input px-1.5 text-[11px] text-muted-foreground hover:border-destructive hover:text-destructive disabled:opacity-40"
+              variant="destructive" size="xs"
             >
               Remove
-            </button>
+            </Button>
           </span>
         ) : (
           <span>set on this agent{line.manual_only ? ' · needs approval before anything goes out' : ''}</span>

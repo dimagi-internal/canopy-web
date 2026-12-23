@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import { addMyViewer, listMyViewers, removeMyViewer } from '../../api/people'
 import type { MemoryViewers } from '../../api/people'
 import { AgentPicker } from '@/components/agents/AgentPicker'
@@ -53,29 +54,28 @@ export function PageViewers({ onChange }: { onChange?: (v: MemoryViewers) => voi
                   {v.last_viewed_at ? ` · last looked ${new Date(v.last_viewed_at).toLocaleString()}` : ' · has not looked yet'}
                 </span>
               </span>
-              <button
-                className="text-xs text-destructive hover:underline disabled:opacity-50"
+              <Button
+                variant="link-danger" size="inline" className="text-xs"
                 disabled={busy}
                 onClick={() => void act(() => removeMyViewer(v.agent))}
               >
                 Stop
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
       )}
       <div className="mt-3 flex items-center gap-2">
         <AgentPicker agents={data.agents} value={pick} onChange={setPick}
-          className="rounded-md border border-border bg-background px-2 py-1 text-sm"
           empty="No other agent of yours can be given this page." />
         {data.agents.length > 0 && (
-          <button
-            className="rounded-md bg-primary px-3 py-1 text-sm text-primary-foreground disabled:opacity-50"
+          <Button
+            
             disabled={!pick || busy}
             onClick={() => void act(() => addMyViewer(pick))}
           >
             Let it see this page
-          </button>
+          </Button>
         )}
       </div>
       {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}

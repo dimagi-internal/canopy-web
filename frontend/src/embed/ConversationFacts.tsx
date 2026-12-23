@@ -1,5 +1,6 @@
 import { ChevronDown, Lock } from 'lucide-react'
 import { useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { PRIVATE_DETAILS, PRIVATE_LINE } from '@/components/chat/PrivateConversationNote'
 import { SessionAudienceLine, type SessionAudience } from '@/components/SessionAudienceLine'
 import { untilLabel, type PageGrant } from './pageGrant'
@@ -38,11 +39,11 @@ export function ConversationFacts({ pageName, audience, sensitive, pageGrant, ag
                 title={`What ${siteName(grant)} lets ${who} do with your permission: ${scopePhrases(grant).join('; ') || grant.scope || 'this page'}`}>
             <span>{who} has your permission{until ? ` until ${until}` : ''}</span>
             <span aria-hidden>·</span>
-            <button type="button" disabled={stopping}
+            <Button disabled={stopping}
                     onClick={() => { setStopping(true); void pageGrant.stop().finally(() => setStopping(false)) }}
-                    className="text-destructive hover:underline disabled:opacity-50">
+                    variant="link-danger" size="inline">
               Stop
-            </button>
+            </Button>
           </span>
         )}
       </div>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -77,7 +77,7 @@ describe('WorkspaceEmailPage', () => {
   it('lets an owner turn on Google sign-in for a verified domain', async () => {
     vi.mocked(mail.updateMailDomain).mockResolvedValueOnce({ ...domain, sign_in: true })
     renderPage()
-    const box = (await screen.findByTestId('mail-sign-in')).querySelector('input') as HTMLInputElement
+    const box = (await screen.findByTestId('mail-sign-in')).querySelector('[role=switch]') as HTMLButtonElement
     fireEvent.click(box)
     await waitFor(() => expect(mail.updateMailDomain).toHaveBeenCalledWith('marshellis', domain.id, { sign_in: true }))
   })
@@ -120,7 +120,8 @@ describe('WorkspaceEmailPage', () => {
     await screen.findByText('*@marshellis.com')
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     expect(confirm).toHaveBeenLastCalledWith(
-      'Remove *@marshellis.com? It stops receiving mail. Existing threads are kept.')
+      'Remove *@marshellis.com?\n\nIt stops receiving mail. Existing threads are kept.')
+    await act(async () => {})
     expect(mail.deleteMailRoute).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     await vi.waitFor(() => expect(mail.deleteMailRoute).toHaveBeenCalledWith('marshellis', 1, 9))
@@ -132,7 +133,8 @@ describe('WorkspaceEmailPage', () => {
     await screen.findByText('*@marshellis.com')
     fireEvent.click(screen.getByRole('button', { name: 'Remove domain' }))
     expect(confirm).toHaveBeenLastCalledWith(
-      'Remove marshellis.com? Its addresses stop receiving mail. Existing threads are kept.')
+      'Remove marshellis.com?\n\nIts addresses stop receiving mail. Existing threads are kept.')
+    await act(async () => {})
     expect(mail.removeMailDomain).not.toHaveBeenCalled()
     confirm.mockRestore()
   })
@@ -165,7 +167,7 @@ describe('WorkspaceEmailPage', () => {
   it('an admin toggles an address on and off through the same save', async () => {
     renderPage()
     const box = await screen.findByLabelText('Enabled: *@marshellis.com')
-    expect((box as HTMLInputElement).checked).toBe(true)
+    expect(box.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(box)
     await vi.waitFor(() => expect(mail.saveMailRoute).toHaveBeenCalledWith('marshellis', 1, {
       local_part: '*', kind: 'forward', agent_slug: '', forward_to_user_id: 1, enabled: false, keep_copy: false }))
@@ -278,8 +280,8 @@ describe('WorkspaceEmailPage', () => {
     }
     vi.mocked(mail.updateMailDomain).mockResolvedValueOnce(live as never)
     renderPage()
-    const box = (await screen.findByTestId('mail-agent-addresses')).querySelector('input') as HTMLInputElement
-    expect(box.checked).toBe(false)
+    const box = (await screen.findByTestId('mail-agent-addresses')).querySelector('[role=switch]') as HTMLButtonElement
+    expect(box.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(box)
     await waitFor(() => expect(mail.updateMailDomain).toHaveBeenCalledWith('marshellis', 1, { agent_addresses: true }))
     expect(await screen.findByText('automatic')).toBeTruthy()

@@ -84,7 +84,9 @@ import { TaskPage } from './pages/work/TaskPage'
 import { ApprovalPage } from './pages/ApprovalPage'
 import { TasksPage } from './pages/work/TasksPage'
 import { TriagePage } from './pages/work/TriagePage'
-import { ProjectPage } from './pages/work/ProjectPage'
+import { ProjectOverviewRoute, ProjectPage } from './pages/work/ProjectPage'
+import { ProjectSettingsTab } from './pages/work/ProjectSettingsTab'
+import { ProjectIdeasTab, ProjectMeetingsTab, ProjectTasksTab, ProjectToolsTab, ProjectViewsTab } from './pages/work/ProjectTabs'
 import { ProjectRefRedirect } from './pages/work/ProjectRefRedirect'
 import { HomePage } from './pages/home/HomePage'
 import { useAuth } from './auth/AuthProvider'
@@ -449,7 +451,20 @@ export const routeTable: RouteObject[] = [
       // The MCP servers its projects serve, to browse and add by hand.
       { path: '/w/:workspace/mcp', element: <McpServersPage /> },
       // A project's one page, for everyone: its address in the workspace.
-      { path: '/w/:workspace/projects/:handle', element: <ProjectPage /> },
+      // Its tabs are static paths, which outrank `:agent/:ref` below.
+      {
+        path: '/w/:workspace/projects/:handle',
+        element: <ProjectPage />,
+        children: [
+          { index: true, element: <ProjectOverviewRoute /> },
+          { path: 'tasks', element: <ProjectTasksTab /> },
+          { path: 'views', element: <ProjectViewsTab /> },
+          { path: 'ideas', element: <ProjectIdeasTab /> },
+          { path: 'meetings', element: <ProjectMeetingsTab /> },
+          { path: 'tools', element: <ProjectToolsTab /> },
+          { path: 'settings', element: <ProjectSettingsTab /> },
+        ],
+      },
       // A knowledge base's sources and its owner's review of a Drive source. Static
       // `kb` outranks `:agent/:ref`.
       { path: '/w/:workspace/projects/:handle/kb', element: <KnowledgeBasePage /> },

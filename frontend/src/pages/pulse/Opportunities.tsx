@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, buttonVariants } from 'canopy-ui/ui'
 
 import { askFix, setOutputStatus, type BrainOutput } from '@/api/brain'
 import { getPulseOpportunities, type PulseOpportunityOut } from '@/api/pulse'
@@ -51,7 +51,7 @@ export function Opportunities({ ws, repo, onRepo, onAny }: {
           <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
             Fix belongs in
             <select value={repo === null ? '*' : repo} onChange={(e) => onRepo(e.target.value === '*' ? null : e.target.value)}
-                    className="max-w-56 text-[13px]">
+                    className="max-w-56">
               <option value="*">Anywhere ({data.open})</option>
               {data.places.map((p) => <option key={p.repo} value={p.repo}>{p.repo || 'Not named'} ({p.open})</option>)}
             </select>
@@ -65,9 +65,9 @@ export function Opportunities({ ws, repo, onRepo, onAny }: {
       </ul>
       <p className="flex flex-wrap gap-4 text-[13px]">
         {!all && here > data.opportunities.length && (
-          <button type="button" className="underline" onClick={() => setAll(true)}>Show more</button>
+          <Button variant="link" size="inline" onClick={() => setAll(true)}>Show more</Button>
         )}
-        <Link className="underline" to={scopedPath(ws, '/brain?tab=findings')}>All findings</Link>
+        <Link className={buttonVariants({ variant: 'link', size: 'inline' })} to={scopedPath(ws, '/brain?tab=findings')}>All findings</Link>
       </p>
     </section>
   )
@@ -112,13 +112,13 @@ function Card({ ws, o, onChange }: {
           )}
         </> : status === 'accepted' ? (
           <p className="text-foreground" role="status">
-            {f.fix_agent?.name ?? 'Someone'} is fixing this{f.fix_session ? <>: <Link className="underline" to={f.fix_session}>the conversation</Link></> : null}.
+            {f.fix_agent?.name ?? 'Someone'} is fixing this{f.fix_session ? <>: <Link className={buttonVariants({ variant: 'link', size: 'inline' })} to={f.fix_session}>the conversation</Link></> : null}.
           </p>
         ) : (
           <p className="text-muted-foreground" role="status">
             {status === 'dismissed' ? 'Dismissed.' : 'Done.'}{' '}
-            <button type="button" className="underline" disabled={busy}
-                    onClick={() => void run(() => setOutputStatus(ws, f.id, 'open'))}>Undo</button>
+            <Button variant="link" size="inline" disabled={busy}
+                    onClick={() => void run(() => setOutputStatus(ws, f.id, 'open'))}>Undo</Button>
           </p>
         )}
         <Link className="ml-auto text-[12px] underline" to={scopedPath(ws, `/brain?tab=findings&finding=${f.id}`)}>Details</Link>

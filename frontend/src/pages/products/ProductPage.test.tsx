@@ -107,7 +107,7 @@ describe('ProductPage', () => {
       open('?status=ignored')
       expect(await screen.findByText('Nothing is ignored.')).toBeTruthy()
       expect(tab(/^Ignored/).getAttribute('aria-selected')).toBe('true')
-      expect(screen.getByRole('link', { name: '← Products' }).getAttribute('href')).toBe('/w/acme/pulse?view=products')
+      expect(screen.getByRole('link', { name: 'Products' }).getAttribute('href')).toBe('/w/acme/pulse?view=products')
     })
   })
 

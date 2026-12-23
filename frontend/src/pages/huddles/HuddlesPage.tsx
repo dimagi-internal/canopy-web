@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { WorkbenchSkeleton } from 'canopy-ui'
+import { PageHeader } from '@/components/PageHeader'
 import { listHuddles, type HuddleSummary } from '@/api/huddles'
 import { HuddleList } from './HuddleList'
 import { CheckinsNav } from './CheckinsNav'
@@ -26,13 +27,11 @@ export function HuddlesPage() {
   }, [workspace])
 
   return (
-    <div className="mx-auto max-w-5xl p-6">
-      <header className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-semibold">Huddles</h1>
-        <p className="text-sm text-muted-foreground">
-          The fleet syncing as a team — what each agent is on, and the work they agree to push forward
-        </p>
-      </header>
+    <div className="max-w-5xl">
+      <PageHeader
+        title="Huddles"
+        subtitle="The fleet syncing as a team — what each agent is on, and the work they agree to push forward"
+      />
       <CheckinsNav workspace={workspace} />
       <h2 className="mb-3 text-lg font-semibold">Recent huddles</h2>
       {error && <p className="text-sm text-destructive">Couldn’t load huddles: {error}</p>}

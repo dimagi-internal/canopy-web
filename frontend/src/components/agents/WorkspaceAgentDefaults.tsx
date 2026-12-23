@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
+import { Button } from 'canopy-ui/ui'
 import { addAgentDefault, listAgentDefaults, removeAgentDefault, type AccessLineOut, type AgentDefaultsOut } from '@/api/agents'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { AccessLineForm } from './AccessLineForm'
@@ -62,14 +63,13 @@ export function WorkspaceAgentDefaults({ workspace }: { workspace: string }) {
                 </Td>
                 <Td align="right">
                   {l.can_edit && (
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => void remove(l)}
                       aria-label={`Remove default for ${l.who}`}
-                      className="rounded border border-input px-1.5 text-[11px] text-muted-foreground hover:border-destructive hover:text-destructive"
+                      variant="destructive" size="xs"
                     >
                       Remove
-                    </button>
+                    </Button>
                   )}
                 </Td>
               </Tr>

@@ -293,7 +293,6 @@ export function DddLeftNav({
         <select
           value={project}
           onChange={(e) => setProject(e.target.value)}
-          className="rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground"
         >
           <option value="">All projects</option>
           {projects.map((p) => (

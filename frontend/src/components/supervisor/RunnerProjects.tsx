@@ -1,5 +1,6 @@
 import { useState, type JSX } from 'react'
 import clsx from 'clsx'
+import { Button, Chip } from 'canopy-ui/ui'
 import type { AgentOut } from '@/api/agents'
 import {
   addRunnerProject,
@@ -98,15 +99,14 @@ export function AddAgentRepoButton({
         <span className="text-[11px] text-destructive">{request.detail}</span>
       )}
       {data.can_add && request?.status !== 'pending' && (
-        <button
-          type="button"
+        <Button
           disabled={busy}
           onClick={ask}
-          className="text-[12px] text-primary hover:underline disabled:opacity-50"
+          variant="link" size="inline" className="text-[12px]"
           data-testid={`add-agent-repo-go-${runnerId}`}
         >
           {request?.status === 'failed' ? 'Try again' : 'Add it there now'}
-        </button>
+        </Button>
       )}
       {!data.can_add && !request && (
         <span className="text-[11px] text-muted-foreground">only its owner or an administrator can ask it</span>
@@ -148,7 +148,6 @@ export function RunnerProjects({
     deleteRunnerProjectRequest(runnerId, r.id).then(reload).catch((e: unknown) =>
       setErr(e instanceof Error ? e.message : 'could not remove it'))
   }
-  const input = 'h-7 rounded-md border border-input bg-background px-1.5 text-[12px] text-foreground'
 
   return (
     <div className="flex flex-col gap-2" data-testid="runner-projects">
@@ -172,15 +171,15 @@ export function RunnerProjects({
                   {data.can_add && (
                     <span className="inline-flex gap-2">
                       {r.status === 'failed' && (
-                        <button type="button" className="text-primary hover:underline"
+                        <Button variant="link" size="inline"
                           onClick={() => submit(r.agent ? { agent: r.agent } : { repoUrl: r.repo_url, name: r.name })}>
                           Retry
-                        </button>
+                        </Button>
                       )}
-                      <button type="button" className="text-muted-foreground hover:text-foreground"
+                      <Button variant="link-muted" size="inline"
                         onClick={() => forget(r)}>
                         {r.status === 'pending' ? 'Withdraw' : 'Clear'}
-                      </button>
+                      </Button>
                     </span>
                   )}
                 </Td>
@@ -194,28 +193,28 @@ export function RunnerProjects({
           {missing.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[12px] text-muted-foreground">An agent&rsquo;s repo:</span>
-              <AgentPicker agents={missing} value={agent} onChange={setAgent} className={input} withSlug
+              <AgentPicker agents={missing} value={agent} onChange={setAgent} withSlug
                 placeholder="Pick an agent…" testId="runner-projects-agent"
                 empty="Every agent you can see already has its repo on this runner." />
-              <button type="button" disabled={busy || !agent} onClick={() => submit({ agent })}
-                className="text-[12px] text-primary hover:underline disabled:opacity-50"
+              <Button disabled={busy || !agent} onClick={() => submit({ agent })}
+                variant="link" size="inline" className="text-[12px]"
                 data-testid="runner-projects-add-agent">
                 Add
-              </button>
+              </Button>
             </div>
           )}
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[12px] text-muted-foreground">Any repo:</span>
             <input value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/org/repo"
-              className={clsx(input, 'min-w-0 flex-1')} data-testid="runner-projects-url" />
+              className="min-w-0 flex-1" data-testid="runner-projects-url" />
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="name (optional)"
-              className={clsx(input, 'w-32')} data-testid="runner-projects-name" />
-            <button type="button" disabled={busy || !repoUrl.trim()}
+              className="w-32" data-testid="runner-projects-name" />
+            <Button disabled={busy || !repoUrl.trim()}
               onClick={() => submit({ repoUrl: repoUrl.trim(), name: name.trim() })}
-              className="text-[12px] text-primary hover:underline disabled:opacity-50"
+              variant="link" size="inline" className="text-[12px]"
               data-testid="runner-projects-add-url">
               Add
-            </button>
+            </Button>
           </div>
           <p className="text-[11px] text-muted-foreground">
             The runner clones it with its own git sign-in, adds it to emdash, and reports back here. A repo that is
@@ -287,7 +286,6 @@ function AgentCodeRow({
       .catch((e: unknown) => setErr(e instanceof Error ? e.message : 'could not ask it'))
       .finally(() => setBusy(false))
   }
-  const input = 'h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-1.5 font-mono text-[12px] text-foreground'
   return (
     <div className="flex flex-col gap-1.5 py-2" data-testid={`runner-agent-code-${agent.slug}`}>
       <div className="flex flex-wrap items-baseline gap-2">
@@ -321,28 +319,26 @@ function AgentCodeRow({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[12px] text-muted-foreground">You work in:</span>
                   {agent.suggested_folders.map((f) => (
-                    <button key={f} type="button" onClick={() => setFolder(f)}
-                      className={clsx('rounded border px-1.5 font-mono text-[11px]',
-                        f === folder ? 'border-primary text-primary' : 'border-border text-foreground-secondary')}
+                    <Chip key={f} pressed={f === folder} onPressedChange={() => setFolder(f)} className="font-mono"
                       data-testid={`runner-agent-code-suggest-${agent.slug}`}>
                       {f}
-                    </button>
+                    </Chip>
                   ))}
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-1.5">
                 <input value={folder} onChange={(e) => setFolder(e.target.value)}
-                  placeholder={`/Users/you/Projects/${agent.slug}`} className={input}
+                  placeholder={`/Users/you/Projects/${agent.slug}`} className="min-w-0 flex-1 font-mono"
                   data-testid={`runner-agent-code-folder-${agent.slug}`} />
-                <button type="button" disabled={busy || !folder.trim()} onClick={() => ask(folder.trim())}
-                  className="text-[12px] text-primary hover:underline disabled:opacity-50"
+                <Button disabled={busy || !folder.trim()} onClick={() => ask(folder.trim())}
+                  variant="link" size="inline" className="text-[12px]"
                   data-testid={`runner-agent-code-use-${agent.slug}`}>
                   Use this folder
-                </button>
-                <button type="button" onClick={() => setChoosing(false)}
-                  className="text-[12px] text-muted-foreground hover:text-foreground">
+                </Button>
+                <Button onClick={() => setChoosing(false)}
+                  variant="link-muted" size="inline" className="text-[12px]">
                   Cancel
-                </button>
+                </Button>
               </div>
               <p className="m-0 text-[11px] text-muted-foreground">
                 The full path on this computer. The runner checks the folder holds {agent.name}&rsquo;s repo
@@ -351,16 +347,16 @@ function AgentCodeRow({
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-3">
-              <button type="button" disabled={busy} onClick={() => setChoosing(true)}
-                className="text-[12px] text-primary hover:underline disabled:opacity-50"
+              <Button disabled={busy} onClick={() => setChoosing(true)}
+                variant="link" size="inline" className="text-[12px]"
                 data-testid={`runner-agent-code-choose-${agent.slug}`}>
                 Use a folder I already have
-              </button>
-              <button type="button" disabled={busy} onClick={() => ask()}
-                className="text-[12px] text-primary hover:underline disabled:opacity-50"
+              </Button>
+              <Button disabled={busy} onClick={() => ask()}
+                variant="link" size="inline" className="text-[12px]"
                 data-testid={`runner-agent-code-download-${agent.slug}`}>
                 Download it
-              </button>
+              </Button>
             </div>
           )}
         </>

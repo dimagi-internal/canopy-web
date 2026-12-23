@@ -1,5 +1,6 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Switch } from 'canopy-ui/ui'
 import { listRunnerDeviceKeys, type RunnerDeviceKeyOut } from '@/api/deviceKeys'
 import { DeviceKeysTable, runnersWaiting } from '@/components/settings/DeviceKeysTable'
 import { RunnersPanel } from '@/components/settings/RunnersPanel'
@@ -169,13 +170,12 @@ function ApprovalCardsPanel() {
     <div className="rounded-xl border border-border bg-card p-5 space-y-3">
       <h2 className="text-sm font-semibold text-foreground">Approval cards</h2>
       <div className="flex items-start gap-3">
-        <input
-          id="approval-cards-toggle"
-          type="checkbox"
+        <Switch
+          label="Send me approval cards"
           checked={on}
-          onChange={(e) => toggle(e.target.checked)}
+          id="approval-cards-toggle"
           aria-describedby="approval-cards-help"
-          className="mt-0.5 h-4 w-4 rounded border-input text-primary focus:ring-primary"
+          onCheckedChange={(next) => toggle(next)}
         />
         <div>
           <label htmlFor="approval-cards-toggle" className="block text-sm text-foreground-secondary cursor-pointer">
@@ -194,7 +194,7 @@ function ApprovalCardsPanel() {
 
 function PresencePanel() {
   // Defaults to visible (matches the backend default when no preference row
-  // exists yet) so the checkbox never flashes unchecked before the fetch resolves.
+  // exists yet) so the switch never flashes off before the fetch resolves.
   const [showPresence, setShowPresence] = useState(true)
 
   useEffect(() => {
@@ -227,21 +227,14 @@ function PresencePanel() {
     <div className="rounded-xl border border-border bg-card p-5 space-y-3">
       <h2 className="text-sm font-semibold text-foreground">Presence</h2>
       <div className="flex items-start gap-3">
-        <input
-          id="presence-toggle"
-          type="checkbox"
+        <Switch
+          label="Show me as viewing"
           checked={showPresence}
-          onChange={(e) => void togglePresence(e.target.checked)}
+          id="presence-toggle"
           aria-describedby="presence-toggle-help"
-          className="mt-0.5 h-4 w-4 rounded border-input text-primary focus:ring-primary"
+          onCheckedChange={(next) => void togglePresence(next)}
         />
         <div>
-          {/* The <label> holds ONLY the control's name — its content is
-              what screen readers announce as the checkbox's accessible
-              name. The help sentence lives in its own <p>, wired in via
-              aria-describedby instead of nesting inside the label, so the
-              accessible name stays "Show me as viewing" rather than the
-              whole two-sentence blob. */}
           <label htmlFor="presence-toggle" className="block text-sm text-foreground-secondary cursor-pointer">
             Show me as viewing
           </label>

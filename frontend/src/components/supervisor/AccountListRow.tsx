@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react'
+import { askText, Button, confirmAction } from 'canopy-ui/ui'
 import {
   getRunnerCredentialStatus,
   listRunnerAccountLists,
@@ -8,7 +9,6 @@ import {
   type RunnerAccountList,
 } from '@/api/harness'
 import { Link } from 'react-router-dom'
-import { saveClass, smallButton } from '@/components/supervisor/CredentialKeyForms'
 import { vaultHref } from '@/lib/scopedLinks'
 import { revealWorkspaceVaultValue, sealWorkspaceVaultValue, type Unlocked } from '@/vault/operations'
 
@@ -63,8 +63,8 @@ export function AccountListRow({ runnerId, status, busy, write, unlock }: {
     const here = alist.vaults.find((v) => mine.has(v.vault_id))
     const elsewhere = alist.vaults.filter((v) => !mine.has(v.vault_id))
     const candidates = alist.candidates ?? []
-    const leave = () => {
-      if (!window.confirm(`Take this runner off ${alist.name}? It goes back to an account list of its own, empty until you add to it.`)) return
+    const leave = async () => {
+      if (!(await confirmAction({ title: `Take this runner off ${alist.name}?`, body: 'It goes back to an account list of its own, empty until you add to it.', action: 'Take it off' }))) return
       return write(() => setRunnerAccountList(runnerId, null), 'Failed to leave the list')
     }
     const copies = copySources(alist, here)
@@ -100,8 +100,8 @@ export function AccountListRow({ runnerId, status, busy, write, unlock }: {
           ) : (
             <span className="text-[11px] text-foreground-secondary" data-testid="account-list-others">Read by this runner only, so far</span>
           )}
-          <button type="button" onClick={() => void leave()} disabled={busy} data-testid="account-list-leave"
-            className={`ml-auto ${smallButton}`}>Take this runner off it</button>
+          <Button onClick={() => void leave()} disabled={busy} data-testid="account-list-leave"
+            variant="ghost" size="xs" className="text-muted-foreground ml-auto">Take this runner off it</Button>
         </div>
         <span className="text-[11px] text-foreground-subtle" data-testid="account-list-explain">
           Which accounts to try, in order — it holds no secrets. Each workspace keeps the secrets in its own
@@ -122,10 +122,10 @@ export function AccountListRow({ runnerId, status, busy, write, unlock }: {
         )}
         {copies.map(({ name, from, stale: old }) => (
           <div key={name} className="flex flex-wrap items-center gap-2" data-testid={`account-list-copy-row-${name}`}>
-            <button type="button" onClick={() => void copy(name, from)} disabled={busy}
-              data-testid={`account-list-copy-${name}`} className={saveClass}>
+            <Button onClick={() => void copy(name, from)} disabled={busy}
+              data-testid={`account-list-copy-${name}`} size="sm">
               {old ? `Copy the newer ${label(name).replace(/^the /, '')} from ${from.root}` : `Copy ${label(name)} from ${from.root}`}
-            </button>
+            </Button>
             <span className="text-[11px] text-foreground-subtle">
               opened and sealed again in this browser; canopy-web never sees it
             </span>
@@ -144,8 +144,7 @@ export function AccountListRow({ runnerId, status, busy, write, unlock }: {
         {candidates.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <select value="" disabled={busy} data-testid="account-list-add"
-              onChange={(ev) => { if (ev.target.value) void add(ev.target.value) }}
-              className="rounded-md border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground">
+              onChange={(ev) => { if (ev.target.value) void add(ev.target.value) }}>
               <option value="" disabled>Add a runner…</option>
               {candidates.map((c) => (
                 <option key={c.id} value={c.id} disabled={!!c.refusal}>
@@ -159,8 +158,13 @@ export function AccountListRow({ runnerId, status, busy, write, unlock }: {
     )
   }
 
-  const make = () => {
-    const name = window.prompt('Name the shared account list. This runner\'s accounts move into it; you then choose which other runners read it.')?.trim()
+  const make = async () => {
+    const name = await askText({
+      title: 'Share this runner’s accounts?',
+      body: 'They move into a shared account list. You then choose which other runners read it.',
+      label: 'Name of the list',
+      action: 'Make the list',
+    })
     if (!name) return
     return write(async () => {
       await shareRunnerCredentials(runnerId, name)
@@ -178,19 +182,18 @@ export function AccountListRow({ runnerId, status, busy, write, unlock }: {
   return (
     <div className="flex flex-col gap-1 text-[12px]" data-testid="account-list-none">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => void make()} disabled={busy} data-testid="account-list-share" className={smallButton}>
+        <Button onClick={() => void make()} disabled={busy} data-testid="account-list-share" variant="ghost" size="xs" className="text-muted-foreground">
           Share this account list with other runners
-        </button>
+        </Button>
         {sets === null ? (
-          <button type="button" onClick={() => void open()} disabled={busy} data-testid="account-list-use" className={smallButton}>
+          <Button onClick={() => void open()} disabled={busy} data-testid="account-list-use" variant="ghost" size="xs" className="text-muted-foreground">
             Use a shared account list…
-          </button>
+          </Button>
         ) : sets.length === 0 ? (
           <span className="text-[11px] text-foreground-subtle">You have no shared account lists yet.</span>
         ) : (
           <select defaultValue="" disabled={busy} data-testid="account-list-pick"
-            onChange={(ev) => { if (ev.target.value) void choose(ev.target.value) }}
-            className="rounded-md border border-input bg-background px-1.5 py-0.5 text-[12px] text-foreground">
+            onChange={(ev) => { if (ev.target.value) void choose(ev.target.value) }}>
             <option value="" disabled>Choose a shared account list</option>
             {sets.map((c) => (
               <option key={c.id} value={c.id}>

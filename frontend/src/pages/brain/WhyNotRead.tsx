@@ -2,7 +2,7 @@ import { useState, type JSX } from 'react'
 import { Button } from 'canopy-ui/ui'
 
 import { whyNotRead, type BrainWhy, type BrainState } from '@/api/brain'
-import { FIELD, messageOf, Section } from './parts'
+import { messageOf, Section } from './parts'
 
 /** "Why can't this session be read?": for a session you are in or read yourself, whether a learner may read it and,
  *  if not, why, by the same rule every learning read asks. A reason about a person says "you" or "someone in it". */
@@ -27,8 +27,8 @@ export function WhyNotRead({ ws, state }: { ws: string; state: BrainState }): JS
         }}
       >
         <input aria-label="Session" placeholder="session id or link" value={session}
-               onChange={(e) => setSession(e.target.value)} className={`w-80 ${FIELD}`} />
-        <select aria-label="Learner" value={learner} onChange={(e) => setLearner(e.target.value)} className={FIELD}>
+               onChange={(e) => setSession(e.target.value)} className="w-80" />
+        <select aria-label="Learner" value={learner} onChange={(e) => setLearner(e.target.value)}>
           {state.learners.map((l) => <option key={l.slug} value={l.slug}>{l.slug}</option>)}
         </select>
         <Button size="sm" variant="outline" type="submit" disabled={!id}>Look up</Button>

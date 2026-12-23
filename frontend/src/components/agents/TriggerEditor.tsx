@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Dialog, DialogContent, DialogTitle } from 'canopy-ui/ui'
+import { Button, confirmAction, Dialog, DialogContent, DialogTitle, Segmented } from 'canopy-ui/ui'
 import type { Schedule } from '@/api/schedules'
 import { previewCron } from '@/api/schedules'
 import type { Trigger, TriggerKind } from '@/api/triggers'
@@ -139,13 +139,9 @@ export function TriggerEditor({
 
   async function onDelete() {
     if (!schedule) return
-    // Destructive + no undo, and it sits one row away from Cancel/Save.
-    // window.confirm is the repo's idiom for this (NarrativeLanding and
-    // RunPackage gate deletes the same way).
+    // No undo, and it sits one row away from Cancel and Save.
     if (
-      !window.confirm(
-        `Delete the trigger "${schedule.name}"?\n\nIt will stop starting runs. This cannot be undone.`,
-      )
+      !(await confirmAction({ title: `Delete the trigger "${schedule.name}"?`, body: 'It will stop starting runs. This cannot be undone.', action: 'Delete', destructive: true }))
     )
       return
     setSaving(true)
@@ -174,13 +170,12 @@ export function TriggerEditor({
           </dl>
           <p className="mb-3 text-[12px] text-muted-foreground">Only an admin of {agentSlug} can change a job.</p>
           <div className="flex justify-end">
-            <button
-              type="button"
+            <Button
               onClick={onClose}
-              className="rounded border border-input px-3 py-1 text-[11px] text-foreground-secondary hover:bg-muted"
+              variant="outline" size="xs"
             >
               Close
-            </button>
+            </Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -201,26 +196,8 @@ export function TriggerEditor({
         </DialogTitle>
 
         {!schedule && (
-          <div className="mb-3 flex gap-1" role="group" aria-label="Kind">
-            {[
-              { label: 'On a schedule', value: 'cron' as const },
-              { label: 'When mail arrives', value: 'inbound_mail' as const },
-            ].map((k) => (
-              <button
-                key={k.value}
-                type="button"
-                aria-pressed={kind === k.value}
-                onClick={() => setKind(k.value)}
-                className={`rounded border px-2 py-0.5 text-[11px] ${
-                  kind === k.value
-                    ? 'border-primary text-primary'
-                    : 'border-input text-foreground-secondary hover:bg-muted'
-                }`}
-              >
-                {k.label}
-              </button>
-            ))}
-          </div>
+          <Segmented className="mb-3" label="Kind" value={kind} onChange={setKind}
+            options={[{ value: 'cron', label: 'On a schedule' }, { value: 'inbound_mail', label: 'When mail arrives' }]} />
         )}
 
         <label className="mb-1 block text-[11px] text-muted-foreground">Name</label>
@@ -228,32 +205,14 @@ export function TriggerEditor({
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder={mail ? 'AWS CloudWatch alarms' : 'Weekly manager report'}
-          className="mb-3 w-full rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
+          className="mb-3 w-full"
         />
 
         {!mail && canSetJob && (
           <>
             <label className="mb-1 block text-[11px] text-muted-foreground">What it does</label>
-            <div className="mb-3 flex gap-1" role="group" aria-label="What it does">
-              {[
-                { label: `Run ${who}`, job: false },
-                { label: 'Run a job (no AI)', job: true },
-              ].map((c) => (
-                <button
-                  key={c.label}
-                  type="button"
-                  aria-pressed={jobMode === c.job}
-                  onClick={() => setJobMode(c.job)}
-                  className={`rounded border px-2 py-0.5 text-[11px] ${
-                    jobMode === c.job
-                      ? 'border-primary text-primary'
-                      : 'border-input text-foreground-secondary hover:bg-muted'
-                  }`}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
+            <Segmented className="mb-3" label="What it does" value={jobMode ? 'job' : 'agent'} onChange={(v) => setJobMode(v === 'job')}
+              options={[{ value: 'agent', label: `Run ${who}` }, { value: 'job', label: 'Run a job (no AI)' }]} />
           </>
         )}
 
@@ -265,7 +224,7 @@ export function TriggerEditor({
               value={jobRepo}
               onChange={(e) => setJobRepo(e.target.value)}
               placeholder="canopy-salesforce"
-              className="mb-3 w-full rounded border border-input bg-background px-2 py-1 font-mono text-[13px] text-foreground"
+              className="mb-3 w-full font-mono"
             />
             <label htmlFor="trigger-job-name" className="mb-1 block text-[11px] text-muted-foreground">Which job</label>
             <input
@@ -273,7 +232,7 @@ export function TriggerEditor({
               value={jobName}
               onChange={(e) => setJobName(e.target.value)}
               placeholder="sync-leads"
-              className="mb-2 w-full rounded border border-input bg-background px-2 py-1 font-mono text-[13px] text-foreground"
+              className="mb-2 w-full font-mono"
             />
             <p className="mb-2 text-[11px] text-muted-foreground">
               {`Runs the job of that name from the repo's .canopy/jobs.yaml on main, on a cloud machine, using ${who}'s connections.`}
@@ -291,7 +250,7 @@ export function TriggerEditor({
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder={mail ? '/hal:labs-perf' : '/echo:manager-report'}
-              className="mb-3 w-full rounded border border-input bg-background px-2 py-1 font-mono text-[13px] text-foreground"
+              className="mb-3 w-full font-mono"
             />
           </>
         )}
@@ -302,7 +261,7 @@ export function TriggerEditor({
             <select
               value={cli}
               onChange={(e) => setCli(e.target.value as '' | Cli)}
-              className="mb-3 w-full rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
+              className="mb-3 w-full"
               data-testid="schedule-cli"
             >
               {cliChoices.map((c, i) => (
@@ -328,7 +287,7 @@ export function TriggerEditor({
           value={turnMode}
           onChange={(e) => setTurnMode(e.target.value as '' | 'manual' | 'auto')}
           aria-label="Turn mode"
-          className="mb-3 w-full rounded border border-input bg-background px-2 py-1 text-[13px] text-foreground"
+          className="mb-3 w-full"
         >
           {TURN_MODES.map((m) => (
             <option key={m.value} value={m.value}>
@@ -342,25 +301,22 @@ export function TriggerEditor({
         <div className="flex items-center justify-between">
           <div>
             {schedule && (
-              <button
-                type="button"
+              <Button
                 onClick={() => void onDelete()}
-                className="text-[11px] text-destructive hover:underline"
+                variant="link-danger" size="inline" className="text-[12px]"
               >
                 Delete
-              </button>
+              </Button>
             )}
           </div>
           <div className="flex gap-2">
-            <button
-              type="button"
+            <Button
               onClick={onClose}
-              className="rounded border border-input px-3 py-1 text-[11px] text-foreground-secondary hover:bg-muted"
+              variant="outline" size="xs"
             >
               Cancel
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               disabled={
                 saving ||
                 !name.trim() ||
@@ -369,10 +325,10 @@ export function TriggerEditor({
                   : (jobMode ? !jobName.trim() || !jobRepo.trim() : !prompt.trim()) || (once && !runOnceAt))
               }
               onClick={() => void onSave()}
-              className="rounded bg-primary px-3 py-1 text-[11px] text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              size="xs"
             >
               {saving ? 'Saving…' : 'Save'}
-            </button>
+            </Button>
           </div>
         </div>
       </DialogContent>

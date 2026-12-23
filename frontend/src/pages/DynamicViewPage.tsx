@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Button, confirmAction } from 'canopy-ui/ui'
 import {
   deleteDynamicView,
   getDynamicView,
@@ -136,13 +137,13 @@ export default function DynamicViewPage() {
         </div>
         <div className="flex items-center gap-2 text-sm">
           <span className="text-xs text-muted-foreground">v{view.version}</span>
-          <button type="button" className="rounded-md border border-border px-2.5 py-1 hover:bg-muted" onClick={() => setShowHistory((s) => !s)}>
+          <Button variant="outline" size="sm" onClick={() => setShowHistory((s) => !s)}>
             History
-          </button>
+          </Button>
           {canEdit && (
-            <button type="button" className="rounded-md border border-border px-2.5 py-1 hover:bg-muted" onClick={() => setEditing(!editing)}>
+            <Button variant="outline" size="sm" onClick={() => setEditing(!editing)}>
               {editing ? 'Close editor' : 'Edit'}
-            </button>
+            </Button>
           )}
         </div>
       </header>
@@ -170,7 +171,7 @@ export default function DynamicViewPage() {
               setView(saved)
             }}
             onDelete={async () => {
-              if (!window.confirm(`Delete “${view.title}” and its history?`)) return
+              if (!(await confirmAction({ title: `Delete “${view.title}” and its history?`, action: 'Delete', destructive: true }))) return
               await deleteDynamicView(view.id)
               navigate(scoped('/views'))
             }}
@@ -218,7 +219,7 @@ function Editor({ draft, sourcesError, tasksError, onChange, onSave, onDelete }:
           Code — defines <code>function View(props)</code>; the preview beside it draws this draft
         </span>
         <textarea
-          className="h-[28rem] w-full rounded-md border border-input bg-background p-2 font-mono text-xs text-foreground"
+          className="h-[28rem] w-full font-mono"
           spellCheck={false}
           value={draft.code}
           onChange={(e) => onChange({ ...draft, code: e.target.value })}
@@ -227,7 +228,7 @@ function Editor({ draft, sourcesError, tasksError, onChange, onSave, onDelete }:
       <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         Sources — catalog reads made for the view, as JSON
         <textarea
-          className="h-40 w-full rounded-md border border-input bg-background p-2 font-mono text-xs text-foreground"
+          className="h-40 w-full font-mono"
           spellCheck={false}
           value={draft.sources}
           onChange={(e) => onChange({ ...draft, sources: e.target.value })}
@@ -239,7 +240,7 @@ function Editor({ draft, sourcesError, tasksError, onChange, onSave, onDelete }:
           Agent tasks — what <code>canopy.runAgentTask</code> may start, as the viewer: <code>[{'{'}"agent", "name"{'}'}]</code>
         </span>
         <textarea
-          className="h-24 w-full rounded-md border border-input bg-background p-2 font-mono text-xs text-foreground"
+          className="h-24 w-full font-mono"
           spellCheck={false}
           value={draft.agentTasks}
           onChange={(e) => onChange({ ...draft, agentTasks: e.target.value })}
@@ -248,15 +249,14 @@ function Editor({ draft, sourcesError, tasksError, onChange, onSave, onDelete }:
       {tasksError && <div className="text-xs text-destructive">Agent tasks: {tasksError}</div>}
       <div className="flex flex-wrap items-center gap-2">
         <input
-          className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-sm"
+          className="min-w-0 flex-1"
           placeholder="What changed (optional)"
           value={note}
           onChange={(e) => setNote(e.target.value)}
         />
-        <button
-          type="button"
+        <Button
           disabled={busy || !!sourcesError || !!tasksError}
-          className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
+          
           onClick={async () => {
             setBusy(true)
             setError(null)
@@ -271,10 +271,10 @@ function Editor({ draft, sourcesError, tasksError, onChange, onSave, onDelete }:
           }}
         >
           {busy ? 'Saving…' : 'Save'}
-        </button>
-        <button type="button" className="text-sm text-destructive hover:underline" onClick={() => onDelete().catch((e) => setError(String(e)))}>
+        </Button>
+        <Button variant="link-danger" size="inline" className="text-sm" onClick={() => onDelete().catch((e) => setError(String(e)))}>
           Delete
-        </button>
+        </Button>
       </div>
       {error && <div className="text-sm text-destructive">{error}</div>}
     </div>
@@ -304,13 +304,13 @@ function History({ view, canEdit, onRestored }: { view: DynamicView; canEdit: bo
                 </Td>
                 <Td density="dense" align="right">
                   {canEdit && r.version !== view.version && (
-                    <button
-                      type="button"
-                      className="text-sm underline"
+                    <Button
+                      
+                      variant="link" size="inline" className="text-sm"
                       onClick={() => rollbackDynamicView(view.id, r.version).then(onRestored).catch((e) => setError(String(e)))}
                     >
                       Restore
-                    </button>
+                    </Button>
                   )}
                 </Td>
               </Tr>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
-import { Link, useOutletContext, useParams } from 'react-router-dom'
+import { useOutletContext, useParams } from 'react-router-dom'
 
+import { BackLink } from '@/components/BackLink'
 import { getContributorPage, type ContributorPageOut, type IdeaOut } from '@/api/agents'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { IdeaRow } from '@/pages/agents/ideaParts'
@@ -76,9 +77,7 @@ function ContributorPageView({
   })
 
   const back = (
-    <Link to={base} className="text-[12px] text-muted-foreground hover:text-foreground">
-      ← Back to the project
-    </Link>
+    <BackLink to={base}>Back to the project</BackLink>
   )
   const fresh = state?.key === key ? state : null
   if (!fresh) {
@@ -106,10 +105,8 @@ function ContributorPageView({
 
   return (
     <div className="max-w-4xl px-6 py-8">
-      <Link to={base} className="text-[12px] text-muted-foreground hover:text-foreground">
-        ← {showRefs ? `${page.project} ` : ''}
-        {page.project_name}
-      </Link>
+      <BackLink to={base}>{showRefs ? `${page.project} ` : ''}
+        {page.project_name}</BackLink>
 
       <header className="mt-3 mb-8 border-b border-border pb-4">
         <div className="flex flex-wrap items-baseline gap-2">

@@ -55,7 +55,7 @@ export function SessionWorkspacePanel() {
           disabled={saving}
           onChange={(e) => void change(e.target.value)}
           data-testid="session-workspace-select"
-          className="max-w-xs rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground"
+          className="max-w-xs"
         >
           <option value="">Each runner&apos;s own workspace</option>
           {pref.choices.map((c) => (

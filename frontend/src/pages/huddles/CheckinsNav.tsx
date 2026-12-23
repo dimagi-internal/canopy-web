@@ -38,7 +38,7 @@ export function CheckinsNav({ workspace }: { workspace: string }) {
         <ul className="flex flex-col gap-2">
           {rows.map((c) => (
             <li key={c.id} className="rounded-xl border border-border bg-card p-3">
-              <Link to={`${c.url}#project-checkins`} className="font-medium text-foreground hover:text-primary">
+              <Link to={`${c.url}/meetings#project-checkins`} className="font-medium text-foreground hover:text-primary">
                 {c.project.name} — {c.name}
               </Link>
               {!c.enabled && <span className="ml-2 text-[11px] text-muted-foreground">(paused)</span>}

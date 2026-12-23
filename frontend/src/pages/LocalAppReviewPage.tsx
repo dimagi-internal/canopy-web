@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Button, StatusBadge, Textarea } from 'canopy-ui/ui'
+import { Button, confirmAction, StatusBadge, Textarea } from 'canopy-ui/ui'
+import { BackLink } from '@/components/BackLink'
 import {
   diffOf,
   factsOf,
@@ -107,7 +108,7 @@ export default function LocalAppReviewPage(): JSX.Element {
     })
   }, [load, submissionId])
 
-  const back = <Link to={scoped('/apps?tab=personal')} className="text-sm text-primary hover:underline">← Apps</Link>
+  const back = <BackLink to={scoped('/apps?tab=personal')}>Apps</BackLink>
   if (missing) return <div className="mx-auto max-w-5xl p-6">{back}<p className="mt-4 text-sm text-muted-foreground" data-testid="local-app-review-missing">Not found, or not yours.</p></div>
   if (error && !sub) return <div className="mx-auto max-w-5xl p-6">{back}<p className="mt-4 text-sm text-destructive">{error}</p></div>
   if (!sub) return <div className="mx-auto max-w-5xl p-6">{back}<p className="mt-4 text-sm text-muted-foreground">Loading…</p></div>
@@ -220,7 +221,7 @@ function RevokeForm({ submissionId, title, reload }: { submissionId: number; tit
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!window.confirm(`Revoke ${title} on every computer? Running copies stop at their next check-in, and it can't be started again.`)) return
+    if (!(await confirmAction({ title: `Revoke ${title} on every computer?`, body: "Running copies stop at their next check-in, and it can't be started again.", action: 'Revoke', destructive: true }))) return
     setBusy(true)
     setError(null)
     try {

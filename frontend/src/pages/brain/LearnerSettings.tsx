@@ -10,7 +10,7 @@ import {
 } from '@/api/brain'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { relativeAge } from '@/lib/relativeAge'
-import { FIELD, messageOf, Section, Table } from './parts'
+import { messageOf, Section, Table } from './parts'
 
 // Whether learners may read here, and each learner's own settings.
 
@@ -55,7 +55,6 @@ export function LearningReadsSection({ ws, reads, onChanged }: {
             id="learning-reads"
             value={choice}
             onChange={(e) => setChoice(e.target.value)}
-            className="rounded-md border border-input bg-background px-1.5 py-0.5 text-xs text-foreground"
           >
             <option value="on">On</option>
             <option value="off">Off</option>
@@ -133,12 +132,12 @@ export function LearnerForm({ ws, learner, onSaved }: { ws: string; learner: Bra
       <label className="flex items-center gap-1">
         Operators
         <input aria-label="Operator agents" placeholder="agent slugs, comma separated" value={operators}
-               onChange={(e) => setOperators(e.target.value)} className={`w-44 ${FIELD}`} />
+               onChange={(e) => setOperators(e.target.value)} className="w-44" />
       </label>
       <label className="flex items-center gap-1">
         Entry
         <input aria-label="Entry command" placeholder="/plugin:skill" value={entry}
-               onChange={(e) => setEntry(e.target.value)} className={`w-44 ${FIELD}`} />
+               onChange={(e) => setEntry(e.target.value)} className="w-44" />
       </label>
       <Button size="sm" variant="outline" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
       {note && <span role="status" className="text-destructive">{note}</span>}

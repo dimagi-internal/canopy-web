@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import type { AgentCredentialStatusOut } from '@/api/agents'
 import {
   getCredentialReads,
@@ -98,14 +99,13 @@ export function CredentialReadHistory({
               ))}
             </tbody>
           </table>
-          <button
-            type="button"
+          <Button
             onClick={() => setRaw(!raw)}
-            className="text-muted-foreground underline-offset-2 hover:underline"
+            variant="link-muted" size="inline"
             aria-expanded={raw}
           >
             {raw ? 'Hide the individual reads' : `Show the ${reads.length} most recent reads`}
-          </button>
+          </Button>
           {raw && (
             <table className="w-full" data-testid={`cred-reads-raw-${row.name}`}>
               <tbody className="divide-y divide-border">

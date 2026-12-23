@@ -30,7 +30,7 @@ export function BrainLevels({ ws }: { ws: string }): JSX.Element {
         </p>
         <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
           Window
-          <select aria-label="Window" className="text-[13px]"
+          <select aria-label="Window"
                   value={days} onChange={(e) => setDays(Number(e.target.value))}>
             {WINDOWS.map((d) => <option key={d} value={d}>{d} days</option>)}
           </select>

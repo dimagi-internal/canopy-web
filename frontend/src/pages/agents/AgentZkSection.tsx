@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { getZkState, type ZkStateOut } from '@/api/vault'
 import {
   giveAccess,
@@ -148,11 +149,11 @@ export function AgentZkSection({
                 Waiting for access: {state.pending.map((p) =>
                   p.kind === 'device' ? p.runner_name || p.label || 'a machine' : p.email).join(', ')}
               </p>
-              <button type="button" disabled={busy !== null} data-testid="zk-grant"
+              <Button disabled={busy !== null} data-testid="zk-grant"
                       onClick={() => void run('give access', () => giveAccess(slug, unlock))}
-                      className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0">
+                      size="sm">
                 {`Give ${state.pending.length === 1 ? 'them' : `all ${state.pending.length}`} access`}
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -216,23 +217,23 @@ export function AgentZkSection({
           )}
           <div className="flex flex-wrap gap-2">
             {pending.length > 0 && (
-              <button type="button" disabled={busy !== null} data-testid="zk-grant"
+              <Button disabled={busy !== null} data-testid="zk-grant"
                       onClick={() => void run('give access', () => giveAccess(slug, unlock))}
-                      className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0">
+                      size="sm">
                 {`Give ${pending.length === 1 ? 'them' : `all ${pending.length}`} access`}
-              </button>
+              </Button>
             )}
-            <button type="button" disabled={busy !== null} data-testid="zk-rotate"
+            <Button disabled={busy !== null} data-testid="zk-rotate"
                     onClick={() => void run('rotate the vault key',
                       () => rotateVaultKey(slug, confirmCode(state.kv + 1), unlock), true)}
-                    className="min-h-11 rounded-md border border-input px-3 py-1 text-[12px] text-foreground hover:border-primary disabled:opacity-40 sm:min-h-0">
+                    variant="outline" size="sm">
               Change the key (lock out removed people)
-            </button>
-            {current.some((w) => w.kind === 'recovery') && <button type="button" disabled={busy !== null} data-testid="zk-recover"
+            </Button>
+            {current.some((w) => w.kind === 'recovery') && <Button disabled={busy !== null} data-testid="zk-recover"
                     onClick={() => setRecovering((v) => !v)}
-                    className="min-h-11 rounded-md border border-input px-3 py-1 text-[12px] text-foreground hover:border-primary disabled:opacity-40 sm:min-h-0">
+                    variant="outline" size="sm">
               Restore access with a recovery code
-            </button>}
+            </Button>}
           </div>
           {recovering && (
             <form className="flex flex-wrap items-center gap-2" data-testid="zk-recover-form"
@@ -245,11 +246,11 @@ export function AgentZkSection({
                   }}>
               <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false}
                      placeholder="XXXX-XXXX-…" aria-label="Recovery code"
-                     className="min-h-11 w-full rounded-md border border-input bg-background px-2 py-1 font-mono text-[12px] text-foreground sm:min-h-0 sm:w-96" />
-              <button type="submit" disabled={busy !== null || !typed.trim()}
-                      className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0">
+                     className="w-full font-mono sm:w-96" />
+              <Button type="submit" disabled={busy !== null || !typed.trim()}
+                      size="sm">
                 Recover
-              </button>
+              </Button>
             </form>
           )}
         </div>

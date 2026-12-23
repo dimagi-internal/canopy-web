@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { decideMyAgentLoginRequest, listMyAgentLoginRequests, type AgentLoginRequestOut } from '@/api/agents'
 import { Td, Tr } from '@/components/DataTable'
 
@@ -47,22 +48,20 @@ export function AgentLoginRequestsPanel() {
               </Td>
               <Td density="cozy" tone="muted">asked by {r.requested_by_email || 'an admin'}</Td>
               <Td density="cozy" align="right">
-                <button
-                  type="button"
+                <Button
                   disabled={busy !== null}
                   onClick={() => void decide(r.id, false)}
-                  className="mr-2 rounded-md border border-input px-2 py-0.5 text-[11px] text-foreground disabled:opacity-40"
+                  variant="outline" size="xs" className="mr-2"
                 >
                   Decline
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   disabled={busy !== null}
                   onClick={() => void decide(r.id, true)}
-                  className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground disabled:opacity-40"
+                  size="xs"
                 >
                   Accept
-                </button>
+                </Button>
               </Td>
             </Tr>
           ))}

@@ -73,7 +73,7 @@ describe('AgentProjectsSection', () => {
     expect(screen.queryByText('Old launch')).toBeNull()
     expect(workProjects).toHaveBeenCalledWith('', 'connect')
 
-    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }))
     expect(screen.getByText('Old launch')).toBeTruthy()
   })
 

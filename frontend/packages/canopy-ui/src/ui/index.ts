@@ -1,6 +1,12 @@
 export { Button, buttonVariants } from './button'
 export { Badge, badgeVariants } from './badge'
 export { StatusBadge } from './status-badge'
+export { Switch } from './switch'
+export { askText, ConfirmHost, confirmAction, showNotice, type AskTextOptions, type ConfirmOptions } from './confirm'
+export { Chip } from './chip'
+export { ContextMenu, ContextMenuItem, ContextMenuSeparator } from './context-menu'
+export { Clamp } from './clamp'
+export { Field } from './field'
 export { Segmented, type SegmentedOption } from './segmented'
 export { CopyButton } from './copy-button'
 export { IconButton } from './icon-button'
@@ -17,7 +23,7 @@ export {
   TableCell,
   TableCaption,
 } from './table'
-export { Tabs, TabsList, TabsTrigger, TabsContent, tabsListVariants } from './tabs'
+export { Tabs, TabsList, TabsTrigger, TabsContent, tabClass } from './tabs'
 export {
   Dialog,
   DialogPortal,

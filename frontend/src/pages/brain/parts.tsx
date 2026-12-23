@@ -11,7 +11,6 @@ export const sessionHref = (workspace: string, id: string) => scopedPath(workspa
 export const messageOf = (e: unknown, otherwise: string): string => (e instanceof Error ? e.message : otherwise)
 
 /** A small control in a section's form. */
-export const FIELD = 'rounded-md border border-input bg-background px-1.5 py-0.5 text-xs text-foreground'
 
 export function Section({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }): JSX.Element {
   return (

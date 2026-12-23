@@ -1,6 +1,6 @@
 // The pieces of the capabilities page: one capability's row, its grant form, its leases and limits. The page and its data are `AgentCapabilitiesSection`.
 import { useState, type FormEvent } from 'react'
-import { Button, Input } from 'canopy-ui/ui'
+import { Button, confirmAction, Input } from 'canopy-ui/ui'
 import {
   revokeCapabilityGrant,
   setCapabilityGrant,
@@ -33,7 +33,7 @@ export function CapabilityRow({
     if (!grant) return
     const n = cap.live_leases.length
     const also = n ? ` Its ${n} live lease${n === 1 ? '' : 's'} will be released.` : ''
-    if (!window.confirm(`Revoke ${cap.name} for ${agentSlug}?${also}`)) return
+    if (!(await confirmAction({ title: `Revoke ${cap.name} for ${agentSlug}?`, body: also.trim() || undefined, action: 'Revoke', destructive: true }))) return
     setBusy(true)
     setError(null)
     try {

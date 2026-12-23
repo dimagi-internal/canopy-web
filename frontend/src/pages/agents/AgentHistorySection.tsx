@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useOutletContext, useSearchParams } from 'react-router-dom'
+import { Button } from 'canopy-ui/ui'
 import { getSkillHistory, syncSkillHistory, type SkillHistoryOut } from '@/api/agents'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { WorkbenchSkeleton } from 'canopy-ui'
@@ -182,9 +183,9 @@ export function AgentHistorySection() {
       return (
         <div className="flex flex-col items-start gap-3 px-6 py-8">
           <p className="text-[13px] text-muted-foreground">{loadError}</p>
-          <button type="button" onClick={load} className="rounded-lg border border-border px-3 py-1.5 text-[13px] hover:border-primary">
+          <Button onClick={load} variant="outline" size="sm">
             Retry
-          </button>
+          </Button>
         </div>
       )
     }
@@ -255,9 +256,9 @@ export function AgentHistorySection() {
             {data.viewer_can_sync && (
               <>
                 {' '}
-                <button type="button" onClick={sync} disabled={syncing} className="text-primary underline disabled:opacity-50">
+                <Button onClick={sync} disabled={syncing} variant="link" size="inline">
                   {syncing ? 'Syncing…' : 'Sync from GitHub'}
-                </button>
+                </Button>
               </>
             )}
             {!data.viewer_can_sync && (
@@ -283,19 +284,19 @@ export function AgentHistorySection() {
       </header>
 
       <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3">
-        <button type="button" onClick={play} aria-label={playing ? 'Pause' : 'Play from the first commit'}
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground">
+        <Button onClick={play} aria-label={playing ? 'Pause' : 'Play from the first commit'}
+                size="icon-lg" className="size-11 rounded-full">
           {playing ? <PauseIcon /> : <PlayIcon />}
-        </button>
-        <button type="button" aria-label="Back one week" onClick={() => onDay(day - 7)} className="flex h-11 w-11 items-center justify-center rounded-lg border border-border">
+        </Button>
+        <Button aria-label="Back one week" onClick={() => onDay(day - 7)} variant="outline" size="icon-lg" className="size-11">
           <ChevronLeftIcon />
-        </button>
-        <button type="button" aria-label="Forward one week" onClick={() => onDay(day + 7)} className="flex h-11 w-11 items-center justify-center rounded-lg border border-border">
+        </Button>
+        <Button aria-label="Forward one week" onClick={() => onDay(day + 7)} variant="outline" size="icon-lg" className="size-11">
           <ChevronRightIcon />
-        </button>
+        </Button>
         <label htmlFor="history-day" className="w-16 font-mono text-[14px]">{fmtDay(model, day)}</label>
         <input id="history-day" type="range" min={0} max={model.days} value={day} onChange={(e) => onDay(Number(e.target.value))} className="flex-grow accent-primary" />
-        <button type="button" onClick={() => onDay(model.days)} className="h-11 rounded-lg border border-border px-3 text-[13px]">Latest</button>
+        <Button onClick={() => onDay(model.days)} variant="outline" size="sm">Latest</Button>
       </div>
 
       <div className="flex flex-col gap-8 lg:flex-row lg:items-start">

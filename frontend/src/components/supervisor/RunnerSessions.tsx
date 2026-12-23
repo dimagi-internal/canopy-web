@@ -1,7 +1,8 @@
 import { useState, type JSX } from 'react'
+import { Switch } from 'canopy-ui/ui'
 import { setRunnerSessions, type RunnerOut } from '@/api/harness'
 import { isDirectedOnly } from '@/components/chat/runnerEligibility'
-import { SettingRow, Switch } from '@/components/supervisor/SettingRow'
+import { SettingRow } from '@/components/objectPage/SettingRow'
 
 // Slack/chat sessions on or off. A box with it off never appears
 // in "start a session", so the state is shown here. The switch is the owner's; anyone
@@ -37,7 +38,7 @@ export function RunnerSessions({
       }
       control={
         runner.can_manage ? (
-          <Switch checked={on} onChange={toggle} disabled={saving} label="Slack & chat sessions" testId="runner-sessions-toggle" />
+          <Switch checked={on} onCheckedChange={toggle} disabled={saving} label="Slack & chat sessions" data-testid="runner-sessions-toggle" />
         ) : (
           <span className="text-[12px] text-foreground" data-testid="runner-sessions-state">{on ? 'on' : 'off'}</span>
         )

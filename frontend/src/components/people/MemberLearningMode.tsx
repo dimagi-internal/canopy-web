@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
+import { Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
 
 import { listMembersLearningMode, setMemberLearningMode, type MemberLearningMode } from '@/api/learningMode'
 
@@ -55,12 +55,11 @@ export function MemberLearningModeSection({ slug }: { slug: string }) {
                 <TableCell className="whitespace-normal text-foreground">{r.name || r.email}</TableCell>
                 <TableCell>
                   <label className="flex items-center gap-2 text-[13px]">
-                    <input
-                      type="checkbox"
+                    <Switch
+                      label={`Learning mode for ${r.email}`}
                       checked={r.on}
                       disabled={busy === r.user_id}
-                      aria-label={`Learning mode for ${r.email}`}
-                      onChange={(e) => void toggle(r, e.target.checked)}
+                      onCheckedChange={(next) => void toggle(r, next)}
                     />
                     {r.on ? `On${r.workspaces.length ? ` (${r.workspaces.join(', ')})` : ''}` : 'Off'}
                   </label>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 import { startDrill, listDrills, type RunnerDrillOut } from '@/api/drills'
 import { relativeAge } from '@/lib/relativeAge'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -131,15 +132,14 @@ export function RunnerDrills({ runnerId }: { runnerId: string }): JSX.Element {
     <div className="flex flex-col gap-2" data-testid="runner-drills">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] uppercase tracking-wide text-muted-foreground">Readiness checks</span>
-        <button
-          type="button"
+        <Button
           onClick={() => void onDrill()}
           disabled={drilling}
-          className="shrink-0 rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+          size="xs" className="shrink-0"
           data-testid="drill-runner-button"
         >
           {drilling ? 'Checking…' : 'Check readiness'}
-        </button>
+        </Button>
       </div>
 
       {error && (

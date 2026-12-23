@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
 import clsx from 'clsx'
 
+import { Button, buttonVariants, Chip } from 'canopy-ui/ui'
 import {
   actOnAlert, loadAlertHistory, loadAlerts, undismissAlert,
   type Alert, type AlertAction, type AlertEvent, type AlertSeverity,
@@ -200,11 +201,11 @@ export function AlertList({
 
       {showDismissed && dismissed.length > 0 && (
         <div>
-          <button type="button" onClick={() => setFoldOpen((v) => !v)} aria-expanded={foldOpen}
-            className="min-h-6 text-[11px] text-muted-foreground hover:text-foreground">
+          <Button onClick={() => setFoldOpen((v) => !v)} aria-expanded={foldOpen}
+            variant="link-muted" size="inline" className="text-[12px]">
             <span aria-hidden className="mr-1 inline-block w-2">{foldOpen ? '▾' : '▸'}</span>
             Dismissed ({dismissed.length})
-          </button>
+          </Button>
           {foldOpen && (
             <div className="mt-1 overflow-hidden rounded border border-border bg-background">
               {dismissed.map((a) => (
@@ -218,11 +219,11 @@ export function AlertList({
                     {a.closed_by_email || 'someone'}
                     {a.closed_at ? ` · ${relativeAge(a.closed_at, new Date(), { seconds: false })}` : ''}
                   </span>
-                  <button type="button" disabled={pending.has(a.id)} onClick={() => void undo(a)}
+                  <Button disabled={pending.has(a.id)} onClick={() => void undo(a)}
                     aria-label={`Undo dismiss: ${a.title}`}
-                    className="min-h-6 min-w-6 shrink-0 px-1 text-[11px] font-medium text-primary hover:underline disabled:opacity-50">
+                    variant="link" size="inline" className="shrink-0 text-[12px] px-1">
                     Undo
-                  </button>
+                  </Button>
                 </div>
               ))}
             </div>
@@ -281,12 +282,7 @@ function AlertRow({ alert, busy, onAct }: { alert: Alert; busy: boolean; onAct: 
                 </span>
               </>
             )
-            const cls = clsx(
-              'inline-flex min-h-6 items-center gap-1 rounded border px-1.5 text-[12px] disabled:opacity-50',
-              decision && a.id === 'approve'
-                ? 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary/90'
-                : 'border-border text-foreground-secondary hover:bg-muted',
-            )
+            const cls = buttonVariants({ variant: decision && a.id === 'approve' ? 'default' : 'outline', size: 'xs' })
             if (a.href) {
               // Following a link is logged (fire-and-forget); navigation never waits on it.
               const follow = () => void actOnAlert(alert.id, a.id).catch(() => {})
@@ -301,16 +297,16 @@ function AlertRow({ alert, busy, onAct }: { alert: Alert; busy: boolean; onAct: 
             )
           })}
           {dismiss && (
-            <button
-              type="button"
+            <Button
+              
               disabled={busy}
               onClick={() => onAct(dismiss)}
               aria-label="Dismiss for everyone"
               title="Dismiss for everyone. It is logged, and comes back only if something new happens."
-              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded text-[14px] leading-none text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              variant="ghost" size="icon-xs" className="text-muted-foreground"
             >
               ×
-            </button>
+            </Button>
           )}
         </span>
       </div>
@@ -370,10 +366,10 @@ function AlertDetail({ alert, now }: { alert: Alert; now: Date }): JSX.Element {
             {detail}
           </pre>
           {long && (
-            <button type="button" onClick={() => setFullText((v) => !v)}
-              className="mt-0.5 text-[11px] text-muted-foreground hover:text-foreground">
+            <Button onClick={() => setFullText((v) => !v)}
+              variant="link-muted" size="inline" className="mt-0.5 text-[12px]">
               {fullText ? 'Show less' : 'Show all'}
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -434,17 +430,9 @@ function CountChip({ label, n, dot, on, onClick }: {
   onClick: () => void
 }): JSX.Element {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={on}
-      className={clsx(
-        'inline-flex min-h-6 items-center gap-1 rounded-full border px-2',
-        on ? 'border-primary/30 bg-primary/10 font-medium text-primary' : 'border-border text-muted-foreground hover:text-foreground',
-      )}
-    >
+    <Chip pressed={on} onPressedChange={onClick} count={n}>
       {dot && <span aria-hidden className={clsx('inline-block h-1.5 w-1.5 rounded-full', dot)} />}
-      {label} <span className="tabular-nums">{n}</span>
-    </button>
+      {label}
+    </Chip>
   )
 }

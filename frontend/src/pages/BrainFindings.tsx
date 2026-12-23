@@ -152,8 +152,7 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
           <div role="search" aria-label="Filter findings" className="flex flex-wrap items-end gap-2">
             <label className="flex w-full flex-col gap-0.5 text-xs sm:w-auto sm:min-w-[12rem] sm:flex-1 text-muted-foreground">
               Search
-              <input type="search" value={filters.q} onChange={(e) => set('q')(e.target.value)} placeholder="Words in a finding"
-                     className="h-8 rounded-md border border-input bg-background px-2 text-[13px] text-foreground" />
+              <input type="search" value={filters.q} onChange={(e) => set('q')(e.target.value)} placeholder="Words in a finding" />
             </label>
             <Select label="Status" value={filters.status} onChange={set('status')}
                     options={STATUS_VIEWS.map(([k, word, test]) => [k, `${word} (${count('status', (o) => test(statusOf(o)))})`])} />
@@ -201,7 +200,7 @@ function Select({ label, value, onChange, options }: {
   return (
     <label className="flex min-w-0 flex-[1_1_40%] flex-col gap-0.5 text-xs text-muted-foreground sm:flex-none">
       {label}
-      <select value={value} onChange={(e) => onChange(e.target.value)} className="h-8 text-[13px] sm:max-w-44">
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="sm:max-w-44">
         {options.map(([v, text]) => <option key={v || '-'} value={v}>{text}</option>)}
       </select>
     </label>
@@ -468,7 +467,7 @@ function Decide({ ws, o, onChange, onError }: {
                   Agent to ask
                   <AgentPicker agents={plan.agents ?? []} value={agent || plan.agent?.slug || ''} onChange={setAgent}
                                disabled={busy} empty="No agent here answers you." label="Agent to ask"
-                               className="h-8 w-full rounded-md border border-input bg-background px-2 text-[13px] text-foreground" />
+                               className="w-full" />
                 </label>
               )}
               {current && !current.agent ? <p className="text-xs text-muted-foreground">{current.what_happens}</p> : (

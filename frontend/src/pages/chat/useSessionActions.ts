@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useNavigate } from 'react-router-dom'
 
+import { confirmAction } from 'canopy-ui/ui'
 import {
   closeSession,
   deleteSessionContent,
@@ -25,8 +26,9 @@ import { forget as forgetSession } from './sessionCache'
 import { ApiError } from '@/api/problem'
 
 /** Says what goes, what stays out of reach, and that it cannot be undone. */
-export const DELETE_CONTENT_CONFIRM =
-  'Delete everything canopy stores of this session? This can’t be undone.\n\n' +
+export const DELETE_CONTENT_CONFIRM = {
+  title: 'Delete everything canopy stores of this session?',
+  body: 'This can’t be undone.\n\n' +
   'Its messages, transcript, attachments and title go, and your computer won’t upload it again.\n\n' +
   'This does not reach:\n' +
   '• The copy on your computer\n' +
@@ -35,7 +37,10 @@ export const DELETE_CONTENT_CONFIRM =
   '• Slack’s own copy and share links\n' +
   '• Memory facts\n' +
   '• Artifacts made from the session\n' +
-  '• Work it dispatched to other agents'
+  '• Work it dispatched to other agents',
+  action: 'Delete it all',
+  destructive: true,
+}
 
 export interface SessionActionsOptions {
   sessionId: string
@@ -123,7 +128,7 @@ export function useSessionActions({
       setCloseNote(intent.why)
       return
     }
-    if (intent.confirm && !window.confirm('This chat is still working. Close it anyway?')) return
+    if (intent.confirm && !(await confirmAction({ title: 'This chat is still working. Close it anyway?', action: 'Close it' }))) return
     const leave = () => {
       if (onLeave) return onLeave(false)
       const to = closeDestination(window.history.state?.idx)
@@ -171,7 +176,7 @@ export function useSessionActions({
   const [deleteNote, setDeleteNote] = useState<string | null>(null)
   const deleteContent = useCallback(async () => {
     if (!meta) return
-    if (!window.confirm(DELETE_CONTENT_CONFIRM)) return
+    if (!(await confirmAction(DELETE_CONTENT_CONFIRM))) return
     setDeletingContent(true)
     setDeleteNote(null)
     try {
@@ -195,9 +200,7 @@ export function useSessionActions({
   const [slackNote, setSlackNote] = useState<string | null>(null)
   const detachSlack = useCallback(async () => {
     if (!sessionId || !meta?.slack) return
-    if (!window.confirm(
-      "Disconnect this session from its Slack thread? Replies there will no longer reach it, " +
-      "and its replies will stop posting there.")) return
+    if (!(await confirmAction({ title: 'Disconnect this session from its Slack thread?', body: 'Replies there will no longer reach it, and its replies will stop posting there.', action: 'Disconnect', destructive: true }))) return
     setDetachingSlack(true)
     setSlackNote(null)
     try {

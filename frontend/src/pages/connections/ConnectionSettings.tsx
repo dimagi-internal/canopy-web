@@ -5,7 +5,7 @@
 // it asks for the passkey and shares at once.
 import { useMemo, useState, type JSX } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, buttonVariants } from 'canopy-ui/ui'
+import { Button, buttonVariants, Switch } from 'canopy-ui/ui'
 import { connectionStartPath, disconnectAgentConnection, disconnectMine, type ShareStateOut } from '@/api/connections'
 import { Section } from '@/components/objectPage/settingsLayout'
 import { confirmWarning } from '@/connections/reachWords'
@@ -23,7 +23,7 @@ const CANOPY_WEB_UNREACHABLE = "Sharing now turns off project screens and apps, 
 const RECONNECTED = 'This connection was reconnected. If you did not just do that, stop and tell an admin.'
 const RSA_SHARE = 'This share is sealed with RSA-4096 keys (connections v3).'
 const CLASSICAL_SHARE = 'This share is sealed with classical P-256 keys'
-export const TURN_ON_STEPS = 'To turn this on, tick Project screens and apps below and confirm with your passkey.'
+export const TURN_ON_STEPS = 'Turn on Project screens and apps below, and confirm with your passkey.'
 
 /** Connect this account again, keeping the limits it was made with: reconnecting must not quietly lift them. */
 export function reconnectHref(state: ShareStateOut, workspace: string, returnTo: string): string {
@@ -142,13 +142,12 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
             )}
             {machines.map((m) => (
               <div key={m.target} className="flex items-start gap-2 text-sm">
-                <input
-                  id={`m-${m.target}`}
-                  type="checkbox"
-                  aria-label={m.runner_name || 'Unnamed computer'}
+                <Switch
+                  label={m.runner_name || 'Unnamed computer'}
                   checked={computers.has(m.target)}
+                  id={`m-${m.target}`}
                   disabled={busy}
-                  onChange={() => toggleComputer(m.target)}
+                  onCheckedChange={() => toggleComputer(m.target)}
                 />
                 <label htmlFor={`m-${m.target}`} className="space-y-0.5">
                   <span className="block">{m.runner_name || 'Unnamed computer'}</span>
@@ -159,7 +158,7 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
             {machines.length > 0 && (
               <p className="text-[12px] text-muted-foreground">
                 Check the fingerprint against the one on that computer: it is the only way to tell it from one canopy
-                invented. Ticking or unticking one asks for your passkey.
+                invented. Turning one on or off asks for your passkey.
               </p>
             )}
           </fieldset>
@@ -170,14 +169,13 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
             <legend className="text-sm font-semibold text-foreground">Project screens and apps</legend>
             {turnOnCanopyWeb && <p data-testid="turn-on-steps" className="text-sm font-medium text-foreground">{TURN_ON_STEPS}</p>}
             <div className="flex items-start gap-2 text-sm">
-              <input
-                id="canopy-web"
-                type="checkbox"
-                aria-label="Project screens and apps"
-                aria-describedby="canopy-web-why"
+              <Switch
+                label="Project screens and apps"
                 checked={canopyWebEnabled && canopyWebOn}
+                id="canopy-web"
+                aria-describedby="canopy-web-why"
                 disabled={busy || !canopyWebEnabled}
-                onChange={() => void share.apply({ canopyWeb: !canopyWebOn })}
+                onCheckedChange={() => void share.apply({ canopyWeb: !canopyWebOn })}
               />
               <label htmlFor="canopy-web" id="canopy-web-why" className="space-y-0.5 text-[13px] text-muted-foreground">
                 {CANOPY_WEB_WHY}

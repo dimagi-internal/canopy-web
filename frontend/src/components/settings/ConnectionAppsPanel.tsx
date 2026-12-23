@@ -9,7 +9,7 @@ import {
 import { ApiError } from '@/api/problem'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
-import { Button, CopyButton, Input } from 'canopy-ui/ui'
+import { Button, confirmAction, CopyButton, Input } from 'canopy-ui/ui'
 import { PASTED_SECRET } from '@/lib/pastedSecret'
 
 /**
@@ -137,7 +137,7 @@ function SelfRegisteringCard({ workspace, app, onRemoved }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function remove() {
-    if (!window.confirm(`Disconnect ${app.title}? This disconnects ${plural(app.connection_count, 'connection')}. People can connect again.`)) return
+    if (!(await confirmAction({ title: `Disconnect ${app.title}?`, body: `This disconnects ${plural(app.connection_count, 'connection')}. People can connect again.`, action: 'Disconnect', destructive: true }))) return
     setBusy(true)
     setError('')
     try {
@@ -240,7 +240,7 @@ function AppCard({
 
   async function remove() {
     const n = app.connection_count
-    if (!window.confirm(`Remove the ${app.title} app? This disconnects ${plural(n, 'connection')}.`)) return
+    if (!(await confirmAction({ title: `Remove the ${app.title} app?`, body: `This disconnects ${plural(n, 'connection')}.`, action: 'Remove', destructive: true }))) return
     setBusy(true)
     setNote(null)
     try {

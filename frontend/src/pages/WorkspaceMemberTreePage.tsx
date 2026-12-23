@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Badge, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
+import {
+  Badge,
+  confirmAction,
+  Input,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { useAuth } from '@/auth/AuthProvider'
 import {
@@ -95,7 +105,7 @@ export function WorkspaceMemberTreePage(): JSX.Element | null {
     const key = cellKey(person.user_id, ws.slug)
     if (next === NONE) {
       if (!current) return
-      if (!window.confirm(`Remove ${person.email} from ${ws.display_name}?`)) return
+      if (!(await confirmAction({ title: `Remove ${person.email} from ${ws.display_name}?`, action: 'Remove', destructive: true }))) return
     }
     setBusy((b) => new Set(b).add(key))
     setCellErrors((errs) => {

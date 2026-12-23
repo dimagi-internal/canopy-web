@@ -93,8 +93,8 @@ describe('SettingsPage presence toggle', () => {
       <AtSettings path="/settings/account" />,
     )
 
-    const checkbox = await screen.findByRole('checkbox', { name: /show me as viewing/i })
-    expect((checkbox as HTMLInputElement).checked).toBe(true)
+    const checkbox = await screen.findByRole('switch', { name: /show me as viewing/i })
+    expect(checkbox.getAttribute('aria-checked')).toBe('true')
 
     await act(async () => {
       fireEvent.click(checkbox)
@@ -105,7 +105,7 @@ describe('SettingsPage presence toggle', () => {
     })
 
     expect(setPresencePreference).toHaveBeenCalledWith(false)
-    expect((checkbox as HTMLInputElement).checked).toBe(false)
+    expect(checkbox.getAttribute('aria-checked')).toBe('false')
     // The event actually fired (same-tab path)...
     await waitFor(() => expect(shell.result.current).toBe(1))
   })
@@ -120,7 +120,7 @@ describe('SettingsPage presence toggle', () => {
     render(
       <AtSettings path="/settings/account" />,
     )
-    const checkbox = await screen.findByRole('checkbox', { name: /show me as viewing/i })
+    const checkbox = await screen.findByRole('switch', { name: /show me as viewing/i })
 
     await act(async () => {
       fireEvent.click(checkbox)
@@ -128,7 +128,7 @@ describe('SettingsPage presence toggle', () => {
       await Promise.resolve()
     })
 
-    await waitFor(() => expect((checkbox as HTMLInputElement).checked).toBe(true)) // reverted
+    await waitFor(() => expect(checkbox.getAttribute('aria-checked')).toBe('true')) // reverted
     expect(handler).not.toHaveBeenCalled()
 
     window.removeEventListener(PRESENCE_PREFERENCE_CHANGED_EVENT, handler)
@@ -143,7 +143,7 @@ describe('SettingsPage presence toggle', () => {
 
     // Resolves only if the accessible name is exactly this — a leaked help
     // sentence in the name (the a11y bug this fixes) would make this throw.
-    const checkbox = await screen.findByRole('checkbox', { name: 'Show me as viewing' })
+    const checkbox = await screen.findByRole('switch', { name: 'Show me as viewing' })
     expect(checkbox.getAttribute('aria-describedby')).toBe('presence-toggle-help')
     expect(screen.getByText(/they cannot see you/i)).toBeTruthy()
   })

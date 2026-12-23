@@ -14,7 +14,7 @@
  * and then instructs the reviewer to have their AI agent retrieve + apply it.
  */
 import { memo, useCallback, useMemo, useRef, useState } from 'react'
-import { CopyButton } from 'canopy-ui/ui'
+import { Button, buttonVariants, CopyButton } from 'canopy-ui/ui'
 import type {
   FindingsCluster,
   FindingsDecision,
@@ -179,20 +179,19 @@ function EvidenceCard({
           Scene {evidence.scene}
         </span>
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
+          <Button
             onClick={() => onWatch(evidence.video_t)}
-            className="rounded border border-input px-2 py-0.5 text-[11px] text-foreground-secondary hover:border-muted-foreground hover:text-foreground transition-colors"
+            variant="outline" size="xs"
             title={`Seek the clip to ${fmtTime(evidence.video_t)}`}
           >
             ▶ Watch @ {fmtTime(evidence.video_t)}
-          </button>
+          </Button>
           {deckHref && (
             <a
               href={deckHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded border border-input px-2 py-0.5 text-[11px] text-foreground-secondary hover:border-muted-foreground hover:text-foreground-secondary transition-colors"
+              className={buttonVariants({ variant: 'outline', size: 'xs' })}
               title="Open this scene in the deck"
             >
               Deck ↗
@@ -331,7 +330,7 @@ const ClusterCard = memo(function ClusterCard({
             rows={2}
             placeholder="Comment on this finding (optional) — what to change, or why skip…"
             aria-label={`Comment on finding ${index + 1}`}
-            className="w-full rounded border border-border bg-card px-3 py-2 text-sm text-foreground-secondary placeholder:text-muted-foreground focus:border-muted-foreground focus:outline-none transition-colors"
+            className="w-full text-foreground-secondary"
           />
         )}
       </div>
@@ -595,19 +594,11 @@ export function ProductFindingsReview({
             <p className="text-[11px] text-muted-foreground text-right">
               {decidedCount} of {clusters.length} decided · partial saves are fine.
             </p>
-            <button
-              type="button"
-              onClick={() => void handleSubmit()}
+            <Button size="lg" onClick={() => void handleSubmit()}
               disabled={!canSubmit}
-              className={[
-                'px-6 py-2 rounded font-medium text-sm transition-colors',
-                !canSubmit
-                  ? 'bg-input text-foreground-secondary cursor-not-allowed'
-                  : 'bg-primary hover:bg-primary/90 text-primary-foreground',
-              ].join(' ')}
             >
               {busy ? 'Saving…' : 'Save Edits'}
-            </button>
+            </Button>
           </div>
         )}
       </section>
