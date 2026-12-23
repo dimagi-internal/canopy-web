@@ -33,7 +33,9 @@ This module sends no email.
   recorded as an `agent.credentials.refused` event with no alert
   (`unrouted_box_refused`) — nor the caller's OWN machine whose key is
   enrolled and waiting for them to approve it (`pending_key_refused`: only they can
-  approve it, and they were already emailed the link).
+  approve it, and they were already emailed the link), nor the agent's own login
+  asking from inside one of its own running turns (`own_turn_refused`: a turn is kept
+  apart from its machine's key by design, so nobody has anything to do).
 * `zk-wrap-missing` — an approved machine with no copy of the vault key. Told to
   whoever can end the wait (`zk.wrap_route`): nobody while a keeper is about to grant
   an endorsed machine (`wrap_waiting_for_keeper`, an event), the machine's own person
@@ -138,6 +140,10 @@ def device_proof_refused(agent, request, *, reason: str, runner=None):
     as the runner's owner, so "resolve by <owner>" read as something the owner had done
     and "resolve" as "resolved" (an owner reading "resolved by <owner>" took no action)."""
     try:
+        turn = _own_running_turn(agent, request)
+        if turn is not None:
+            own_turn_refused(agent, request, turn=turn)
+            return None
         who = _who(request.user)
         if getattr(request, "runner_token", None) is not None and runner is not None:
             detail = (f"The runner {runner.name} asked for {agent.slug}’s secrets "
@@ -155,6 +161,51 @@ def device_proof_refused(agent, request, *, reason: str, runner=None):
     except Exception:  # noqa: BLE001
         logger.exception("vault device-proof alert failed for %s", agent.slug)
         return None
+
+
+def _own_running_turn(agent, request):
+    """The turn this refused request came from, when it is the agent's OWN login, inside one
+    of its OWN turns that a machine is running now, and it carried no proof at all. None for
+    anything else: a person's login, another agent's turn, a finished turn, a bad proof."""
+    from apps.harness.aws_iam_proof import PROOF_HEADER  # noqa: PLC0415 — agents→harness only here
+    from apps.harness.models import Turn  # noqa: PLC0415 — agents→harness only here
+
+    if not agent.user_id or agent.user_id != getattr(request.user, "pk", None):
+        return None
+    if (getattr(request, "runner_token", None) is not None or request.META.get("HTTP_DPOP")
+            or request.META.get(PROOF_HEADER)):
+        return None
+    try:
+        tid = uuid.UUID(request.META.get("HTTP_X_CANOPY_TURN_ID", "").strip())
+    except ValueError:
+        return None
+    turn = (Turn.objects.select_related("claimed_by", "chat_session")
+            .filter(pk=tid, status=Turn.RUNNING, claimed_by__isnull=False).first())
+    if turn is None:
+        return None
+    runs = turn.agent_id or (turn.chat_session.agent_id if turn.chat_session_id else None)
+    return turn if runs == agent.pk else None
+
+
+def own_turn_refused(agent, request, *, turn) -> None:
+    """A resolve refused because the agent asked from inside its own running turn. A turn is
+    kept apart from its machine's key on purpose and was handed its secrets when it started,
+    so the refusal is the design working. An event, never an owner alert: nothing was handed
+    out and there is nothing for a person to do. It names the command, so a turn that keeps
+    asking can be fixed; the event's count shows how often."""
+    context = request_context(request, str(turn.pk))
+    command = context.get("command") or context.get("client") or "a command"
+    events.record([{
+        "source": "agents.credentials",
+        "kind": "agent.credentials.refused",
+        "level": "info",
+        "key": f"{agent.slug}:own-turn:{command}"[:200],
+        "summary": (f"{agent.slug}'s own turn asked for its secrets again with {command}; "
+                    "refused, nothing handed out")[:300],
+        "payload": {"agent": agent.slug, "turn": str(turn.pk), "runner": str(turn.claimed_by_id),
+                    "runner_name": turn.claimed_by.name, "command": command,
+                    "reason": "own_turn", "context": context},
+    }], workspace=agent.workspace)
 
 
 def unrouted_box_refused(agent, request, *, runner) -> None:
@@ -323,6 +374,7 @@ _CONTEXT_HEADERS = (
     ("parent_session", "HTTP_X_CANOPY_PARENT_SESSION"),
     ("claude_session", "HTTP_X_CANOPY_CLAUDE_SESSION"),
     ("proof_missing", "HTTP_X_CANOPY_PROOF_MISSING"),
+    ("command", "HTTP_X_CANOPY_COMMAND"),
     ("purpose", "HTTP_X_CANOPY_READ_PURPOSE"),
 )
 
@@ -343,6 +395,8 @@ def request_context(request, turn_id: str = "") -> dict:
                 out[key] = value
         if getattr(request, "runner_token", None) is not None:
             out["via"] = RUNNER_TOKEN
+        if refusal_kind(request):
+            out["refusal"] = refusal_kind(request)
         turn = turn_summary(turn_id or request.META.get("HTTP_X_CANOPY_TURN_ID", ""))
         if turn:
             out["turn"] = turn
@@ -441,6 +495,8 @@ def context_lines(context: dict) -> list[str]:
         lines.append(f"Turn {turn['id']}: no such turn on canopy-web")
     if context.get("proof_missing"):
         lines.append(f"Why the caller sent no proof: {context['proof_missing']}")
+    if context.get("command"):
+        lines.append(f"The command that asked: {context['command']}")
     client = context.get("user_agent") or context.get("client")
     if client:
         lines.append(f"Client: {client}")
@@ -470,53 +526,71 @@ def anchor(kind: str) -> str:
     return _ANCHOR.get(kind, "cred-alerts")
 
 
-#: What each kind watches for and what the owner should do, in plain words. The
-#: detail line says what was seen; without this an owner cannot tell a misused
-#: token from a config gap. The unified alert's body (`alerts_vault_read`).
+#: What the owner should DO, by kind: the first thing the alert says, before what
+#: happened. Each starts from the one question only they can answer, and names the
+#: button or page for each answer (the alert's own buttons sit at the top of the page it
+#: links to; × is its dismiss). `{agent}` is the agent's name.
+_DO = {
+    "no-turn": ("What to do: were you, or someone you know, working on this machine at that time? "
+                "If yes, open this and close it with the ×. If no, press Pause to stop the "
+                "machine, then revoke its token: it may have been stolen."),
+    "no-turn-check": ("What to do: the machine says this was a verification check, and names who ran "
+                      "it. If that is right, open this and close it with the ×. If nobody was "
+                      "checking, press Pause to stop the machine, then revoke its token."),
+    "burst": ("What to do: look at the turn or machine named below. If {agent} is busy with work you "
+              "recognise, open this and close it with the ×. If not, put {agent} on hold (the "
+              "button is there), which stops new turns until you release it."),
+    "device-proof": ("What to do: did you, or someone you know, just run a script, a test or a new "
+                     "install with the login named below? If yes, open this and close it with the ×. "
+                     "If no, someone else may have that login, so replace it: your own is under "
+                     "Settings → Connections → Personal access tokens, an agent's is on its "
+                     "Security page."),
+    "device-proof:unknown-key": ("What to do: did you just set up a new machine for {agent}? If yes, open this "
+                                 "and approve the machine. If no, do not approve it, and replace the login "
+                                 "named below, because someone else may have it."),
+    "device-proof:bad-proof": ("What to do: usually nothing. A machine that slept or stalled mid-request is "
+                               "refused like this, and its next request works. If you do not know the machine "
+                               "or the login named below, replace that login."),
+    # The machine's software asked, on the login it borrows from its owner.
+    "device-proof:runner": ("What to do: nothing, if you know the machine named below. You did not do "
+                            "anything: a machine's requests carry its owner's name. If you do not "
+                            "know it, open this and press Pause to stop it."),
+}
+
+#: What each kind means, after the details: why Canopy watches for it.
 _WHY = {
-    "no-turn": ("Canopy watches for this because a runner box should only read an agent's "
-                "secrets while it is running one of the agent's turns; a box reading them "
-                "at any other time is what a stolen or misused runner token looks like. "
-                "If you were not working on that box, pause it and revoke its token."),
-    "no-turn-check": ("The box said this was a verification check, and named who ran it — "
-                      "expected if you or one of your agents was checking that the agent's "
-                      "secrets load on that box. The label is the caller's own word, not "
-                      "proof: if nobody was checking, treat it as a read outside a turn — "
-                      "pause the box and revoke its token."),
-    "undeclared-ref": ("Canopy watches for this because an agent should only ask for the "
-                       "secrets declared in its vault on Canopy. If the agent needs it, add it to the agent's "
-                       "vault (Settings → Security), which declares it. If the agent "
-                       "should never use it, find out who asked."),
-    "burst": ("Canopy watches for this because a normal turn reads an agent's secrets a "
-              "few times, not dozens; a burst can mean a loop or someone harvesting them. "
-              "Check which box and turn the reads came from."),
-    "device-proof": ("Canopy refused this read because the agent only hands its secrets to "
-                     "approved devices, and the caller could not prove it was one. Nothing "
-                     "was handed out. \"No device proof\" means the request carried none at "
-                     "all: your token used away from a machine's device key — a script, a test "
-                     "run, a fresh install — not a box waiting for approval. A proof from a key "
-                     "nobody approved means a machine to approve, if it is yours. A proof that is "
-                     "\"not fresh\" arrived too long after it was signed, usually a laptop that "
-                     "went to sleep mid-request. If you do "
-                     "not recognise any of these, revoke the token. (A known box that simply does "
-                     "not run the agent is refused without this alert.)"),
-    # The same refusal when the caller was a runner on its own token: the box's
-    # software, not the person it signs in as (trellis on cloud-ec2-live).
-    "device-proof:runner": ("What this means: this agent only hands its secrets to "
-                            "machines that prove which machine they are. A runner asked without that "
-                            "proof, so Canopy refused it. Nothing was handed out, and you did "
-                            "not do anything: every request a runner makes carries its "
-                            "owner’s name. Look into it only if you do not recognise "
-                            "the turn above or the runner is not yours."),
+    "no-turn": ("Why Canopy tells you: a machine should only read an agent's secrets while it is "
+                "running one of the agent's turns. Reading them at any other time is what a stolen "
+                "or misused runner token looks like."),
+    "no-turn-check": ("Why Canopy tells you: the \"check\" label is the caller's own word, not proof."),
+    "burst": ("Why Canopy tells you: a normal turn reads an agent's secrets a few times, not dozens. "
+              "A burst can be a loop, or someone copying them."),
+    "device-proof": ("Nothing was handed out. An agent's secrets only go to machines you approved, and "
+                     "this request did not prove it came from one."),
 }
 
 
+def refusal_kind(request) -> str:
+    """Which refusal a `device-proof` is, for `_DO`: "" when the request sent no proof,
+    "unknown-key" for a good proof by a key nobody approved, "bad-proof" for one that did
+    not verify (expired, replayed)."""
+    return getattr(request, REFUSAL_ATTR, "")
+
+
+#: Set on the request by `credential_resolve.device_key_from_proof`.
+REFUSAL_ATTR = "canopy_proof_refusal"
+
+
+def what_to_do(alert) -> str:
+    """The first line of `alert`: what its owner should do about it."""
+    context = alert.context or {}
+    variant = "runner" if context.get("via") == RUNNER_TOKEN else context.get("refusal", "")
+    text = _DO.get(f"{alert.kind}:{variant}") or _DO.get(alert.kind, "")
+    return text.replace("{agent}", alert.agent.display_name or alert.agent.slug)
+
+
 def why(alert) -> str:
-    """The explanation for `alert`: its kind's, or the runner-token variant."""
-    if (alert.context or {}).get("via") == RUNNER_TOKEN:
-        runner_why = _WHY.get(f"{alert.kind}:runner")
-        if runner_why:
-            return runner_why
+    """Why Canopy watches for `alert`'s kind."""
     return _WHY.get(alert.kind, "")
 
 

@@ -29,6 +29,7 @@ from django.utils import timezone
 from apps.agents.credentials import pat_rotation
 from apps.agents.models import (
     Agent,
+    AgentAdmin,
     AgentCredential,
     AgentCredentialAlert,
     AgentCredentialRead,
@@ -399,11 +400,86 @@ def test_a_refusal_on_a_runners_own_token_says_the_runner_asked_not_its_owner(fl
     assert alert.detail.startswith(f"The runner {box.name} asked for eva\u2019s secrets")
     assert "not something jj@dimagi.com did" in alert.detail
     told = _unified("device-proof")
-    assert "no machine proof" in told.title
-    assert "you did not do anything" in told.body
+    assert "unproven machine" in told.title
+    assert told.body.startswith("What to do: nothing, if you know the machine")
     assert "When: during eva\u2019s Canopy chat turn" in told.body
     assert f"/sessions/{chat.pk}" in told.body
     assert told.url.endswith("#cred-device-keys")
+
+
+def _own_turn(fleet, **fields):
+    """eva, with her own canopy login, and a turn of hers the box is running now."""
+    from apps.harness.models import Turn
+    from tests.fixtures.accounts import user_named
+
+    login = user_named("eva-login")
+    WorkspaceMembership.objects.create(workspace=fleet["agent"].workspace, user=login,
+                                       role=WorkspaceMembership.EDITOR)
+    Agent.objects.filter(pk=fleet["agent"].pk).update(user=login)
+    fleet["agent"].refresh_from_db()
+    AgentAdmin.objects.get_or_create(agent=fleet["agent"], user=login)
+    raw, _ = PersonalToken.create_for_user(user=login, label="eva")
+    turn = Turn.objects.create(**{"agent": fleet["agent"], "origin": Turn.ORIGIN_API, "prompt": "x",
+                                  "status": Turn.RUNNING, "claimed_by": fleet["runner"], **fields})
+    return raw, turn
+
+
+def _ask(raw, turn, **extra):
+    return Client().get(RESOLVE, HTTP_AUTHORIZATION=f"Bearer {raw}", HTTP_X_CANOPY_TURN_ID=str(turn.pk),
+                        HTTP_X_CANOPY_COMMAND="canopy cred exec", **extra)
+
+
+def test_an_agents_own_running_turn_being_refused_is_an_event_not_an_alert(fleet, sts):
+    """A turn is kept apart from its machine's key, so its own ask is refused by design. The
+    owner was mailed about it with nothing they could do."""
+    from apps.events.models import Event
+
+    raw, turn = _own_turn(fleet)
+    assert _ask(raw, turn).status_code == 401  # still refused
+    assert _alerts("device-proof") == [] and _unified("device-proof") is None and mail.outbox == []
+    ev = Event.objects.get(kind="agent.credentials.refused")
+    assert ev.payload["reason"] == "own_turn" and ev.payload["command"] == "canopy cred exec"
+    assert ev.payload["turn"] == str(turn.pk)
+
+
+def test_anything_short_of_the_agents_own_running_turn_still_alerts(fleet, sts):
+    """Quiet only for the exact harmless case: a finished turn, another agent's turn, a
+    person's login or a bad proof may each be somebody else holding the login."""
+    from apps.harness.models import Turn
+
+    def alerted():
+        n = len(_alerts("device-proof"))
+        AgentCredentialAlert.objects.all().delete()
+        return n == 1
+
+    raw, turn = _own_turn(fleet)
+    assert _ask(fleet["pat"], turn).status_code == 401 and alerted()       # a person's login
+    assert _ask(raw, turn, HTTP_DPOP="junk").status_code == 401 and alerted()  # a bad proof
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    assert _ask(raw, turn).status_code == 401 and alerted()                # a finished turn
+    hal = Agent.objects.create(slug="hal", name="Hal", workspace=fleet["ws"], owner=fleet["user"])
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, agent=hal)
+    assert _ask(raw, turn).status_code == 401 and alerted()                # another agent's turn
+
+
+@pytest.mark.parametrize("refusal,says", [
+    ("", "did you, or someone you know, just run a script"),
+    ("unknown-key", "did you just set up a new machine for Eva?"),
+    ("bad-proof", "usually nothing"),
+])
+def test_the_alert_opens_with_what_to_do(fleet, refusal, says):
+    from django.test import RequestFactory
+
+    from apps.agents.credentials import vault_alerts
+
+    request = RequestFactory().get("/", HTTP_X_CANOPY_COMMAND="canopy cred exec")
+    request.user = fleet["user"]
+    if refusal:
+        setattr(request, vault_alerts.REFUSAL_ATTR, refusal)
+    vault_alerts.device_proof_refused(fleet["agent"], request, reason="refused")
+    body = _unified("device-proof").body
+    assert body.startswith("What to do: ") and says in body.split("\n\n")[0]
+    assert "The command that asked: canopy cred exec" in body
 
 
 def test_an_alert_names_the_boxs_software_and_says_when_it_is_stale(fleet, settings):

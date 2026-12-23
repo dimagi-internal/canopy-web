@@ -100,7 +100,10 @@ kind by adding a module and a `SOURCES` entry; the registry test in
 - **`vault_read_anomaly` is one alert per (agent, anomaly kind)** (`apps/agents/alerts_vault_read.py`
   docstring: the kinds, who is told, the closing actions): raised at once by the vault path, no
   email of its own; a repeat tells no one again, a dismiss holds only while the same boxes do it,
-  and a read after a close reopens it.
+  and a read after a close reopens it. Its body opens with what to do (`vault_alerts._DO`). A refusal
+  nobody can act on is an `agent.credentials.refused` event, not an alert: a known box that does not run the
+  agent, a person's own pending key, and the agent's own login asking from its own running turn
+  (`vault_alerts.own_turn_refused`).
 - **How far a runner is behind is one account** (`apps/harness/runner_behind.py::signal`: runner code in days, the canopy CLI in releases, since the beat that first showed it), read by the runner page, the runners table and `runner_behind`. That source raises only the canopy CLI, after a day on a cloud box and a week on a laptop; runner code behind stays `runner_code`'s.
 - **`unclaimable_turns`'s diagnosis is fleet-wide** and `actions()` runs per viewer
   per read, so it is memoised per process (`MEMO_TTL_S` in `unclaimable.py`);
