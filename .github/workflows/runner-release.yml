@@ -39,6 +39,8 @@ on:
       - 'packages/canopy_transcript/**'
       - 'runner/canopy_acp/**'
       - 'runner/packaging/**'
+      - 'sdk/python/src/canopy_sdk/errors.py'
+      - 'sdk/python/src/canopy_sdk/products.py'
       # … and this workflow.
       - '.github/workflows/runner-release.yml'
   pull_request:

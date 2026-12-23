@@ -5,7 +5,7 @@
   products.own_manifest   canopy's own areas from the manifest this image ships (`.canopy/product-areas.yaml`), applied
                           when it differs from the last one imported (`own_manifest`);
   products.problems       open the problem of a product that stopped reporting, start work its brakes held, and pass on
-                          what an agent left (`problems.note_silence`, `problem_work.drain`);
+                          what an agent left (`problem_work.note_silence`, `problem_work.drain`);
   products.old_problems   forget problems fixed long ago.
 """
 from __future__ import annotations
@@ -13,13 +13,13 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from canopy_sdk.products import manifest_version
 from django.conf import settings
 
 from apps.common import ticks
 
 from . import canopy_usage as cu
 from . import problem_work, problems, services
-from .canopy_usage import CANOPY
 from .manifest import ManifestError
 from .models import Product
 
@@ -33,11 +33,11 @@ OWN_MANIFEST = Path(settings.BASE_DIR) / ".canopy" / "product-areas.yaml"
 def own_manifest() -> str:
     """Import canopy's own manifest if it changed since the last import: "imported", "same" or why
     not."""
-    product = Product.objects.filter(slug=CANOPY).first()
+    product = Product.own()
     if product is None or not OWN_MANIFEST.exists():
         return "no product or manifest"
     raw = OWN_MANIFEST.read_text()
-    if services.sha_of(raw) == product.manifest_sha:
+    if manifest_version(raw) == product.manifest_sha:
         return "same"
     try:
         services.import_manifest(product, services.SystemActor(), raw)
@@ -52,7 +52,7 @@ def canopy_usage() -> int:
 
 
 def watch_problems() -> None:
-    problems.note_silence()
+    problem_work.note_silence()
     problem_work.drain()
 
 

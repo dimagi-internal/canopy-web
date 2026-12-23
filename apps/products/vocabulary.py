@@ -3,7 +3,8 @@
 Closed on purpose. An area's weekly numbers are counts a product sends canopy and Brain's learners read, so the shapes
 below are what make storing an id, an email or a sentence impossible: a metric is one of `METRICS`, a value is a
 non-negative int, an area key is kebab-case, and the only free-standing word ever stored, an error class, must look
-like a class name (`ERROR_CLASS`). Every writer checks with these, and `AreaWeek.save` checks again."""
+like a class name (`ERROR_CLASS`). Every writer checks with these, and `AreaWeek.save` checks again. The patterns say
+what the WHOLE word looks like: they are used with `fullmatch`, because `$` lets a final newline through."""
 from __future__ import annotations
 
 import datetime as dt
@@ -11,19 +12,21 @@ import fnmatch
 import re
 
 #: A product slug or an area key: kebab-case, a letter first, at most 64.
-KEY = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+KEY = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 KEY_MAX = 64
-#: The area the requests no area claims are counted in (the contract's `unmapped`). Never a manifest key.
+#: The area the requests no area claims are counted in (a report's `unmapped`). Never a manifest key.
 UNMAPPED = "_unmapped"
+#: The longest name and description of a product or an area.
+NAME_MAX, DESCRIPTION_MAX = 100, 500
 #: An exception or class name, optionally dotted by its module: `PermissionDenied`, `requests.Timeout`. Never a
 #: message: no space, no `@`, no digit run, and a word that is not CamelCase must end like a failure.
-ERROR_CLASS = re.compile(r"^(?:[a-z_][a-z0-9_]{0,40}\.){0,5}[A-Z][A-Za-z0-9]{1,63}$")
+ERROR_CLASS = re.compile(r"(?:[a-z_][a-z0-9_]{0,40}\.){0,5}[A-Z][A-Za-z0-9]{1,63}")
 _FAILURE_ENDINGS = ("Error", "Exception", "Timeout", "Denied", "Refused", "NotFound", "Failure", "Failed",
                     "Unavailable", "Invalid", "Exceeded", "Conflict", "Forbidden", "Unauthorized", "Interrupt")
 #: Error classes kept per area and week at most, the biggest first.
 MOST_ERROR_CLASSES = 20
 
-#: The metrics an area's week may carry (CONTRACT §2), and the one canopy adds for itself:
+#: The metrics an area's week may carry:
 #:   requests       requests (web and API) or, for canopy, MCP calls to the area's tools
 #:   actions        the things people did there that change something
 #:   people         distinct people (a count, never who)
@@ -66,9 +69,9 @@ ACTORS = (PERSON, AGENT)
 SPLIT_METRICS = (REQUESTS, ACTIONS, PEOPLE, SESSIONS, ERRORS, VIEWS)
 
 #: What a product says a metric counts: words about the number, never about a person (no address fits).
-MEANING = re.compile(r"^[^@\x00-\x1f]{1,300}$")
+MEANING = re.compile(r"[^@\x00-\x1f]{1,300}")
 #: Where a product counted from (`audit_trail`, `umami`), as kept.
-COUNTED_FROM = re.compile(r"^[a-z][a-z0-9_.-]{0,39}$")
+COUNTED_FROM = re.compile(r"[a-z][a-z0-9_.-]{0,39}")
 
 #: The largest value a metric may carry: a count past this is a bug, not a week.
 MAX_VALUE = 10**12
@@ -78,15 +81,29 @@ MAX_VALUE = 10**12
 FEATURE, FOUNDATION = "feature", "foundation"
 AREA_KINDS = (FEATURE, FOUNDATION)
 
-#: What an area's matchers may name (CONTRACT §1, plus `agents`: canopy agent slugs whose runs are the area's).
+#: What an area's matchers may name ; `agents` are canopy agent slugs, whose runs are the area's.
 MATCHER_KINDS = ("code", "docs", "routes", "mcp_tools", "events", "agents")
 MATCHER_MAX = 50
-#: A matcher: a glob, a path prefix, a tool pattern or an event key. Printable, no space, no `@`, no query string.
-MATCHER = re.compile(r"^[A-Za-z0-9_./:*\-{}\[\]?]{1,200}$")
+#: A matcher: a glob, a folder or route prefix, or a name. Printable, no space, no `@`, no query string.
+MATCHER = re.compile(r"[A-Za-z0-9_./:*\-{}\[\]?]{1,200}")
 
 
 def is_key(value: str) -> bool:
-    return isinstance(value, str) and len(value) <= KEY_MAX and bool(KEY.match(value))
+    return isinstance(value, str) and len(value) <= KEY_MAX and bool(KEY.fullmatch(value))
+
+
+def one_line(value, what: str, most: int, *, required: bool = False) -> str:
+    """`value` as one line of text of at most `most` characters. ValueError naming `what` otherwise."""
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise ValueError(f"{what} is text")
+    value = " ".join(value.split())
+    if required and not value:
+        raise ValueError(f"{what} is required")
+    if len(value) > most:
+        raise ValueError(f"{what} is at most {most} characters")
+    return value
 
 
 def is_area_key(value: str) -> bool:
@@ -94,7 +111,7 @@ def is_area_key(value: str) -> bool:
 
 
 def is_error_class(value: str) -> bool:
-    if not isinstance(value, str) or not ERROR_CLASS.match(value):
+    if not isinstance(value, str) or not ERROR_CLASS.fullmatch(value):
         return False
     name = value.rsplit(".", 1)[-1]
     return sum(c.isupper() for c in name) >= 2 or name.endswith(_FAILURE_ENDINGS)
@@ -125,8 +142,8 @@ def check_matchers(raw) -> dict[str, list[str]]:
             raise ValueError(f"{kind} is a list of at most {MATCHER_MAX}")
         clean = []
         for item in items:
-            if not isinstance(item, str) or not MATCHER.match(item.strip()):
-                raise ValueError(f"{kind}: {str(item)[:60]!r} is not a glob, path prefix or name")
+            if not isinstance(item, str) or not MATCHER.fullmatch(item.strip()):
+                raise ValueError(f"{kind}: {str(item)[:60]!r} is not a glob, a prefix or a name")
             if item.strip() not in clean:
                 clean.append(item.strip())
         if clean:
@@ -141,6 +158,12 @@ def matches(pattern: str, name: str) -> bool:
     if any(c in pattern for c in "*?["):
         return fnmatch.fnmatchcase(name, pattern)
     return name == pattern
+
+
+def path_matches(pattern: str, path: str) -> bool:
+    """A file's `path` against a manifest `code` matcher: the file itself, a glob, or a folder (`shop/reviews/`) with
+    everything under it."""
+    return matches(pattern, path) or (pattern.endswith("/") and path.startswith(pattern))
 
 
 def route_matches(prefix: str, route: str) -> bool:

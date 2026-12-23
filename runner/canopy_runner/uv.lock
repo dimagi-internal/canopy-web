@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 
 [[package]]
@@ -35,6 +35,7 @@ dependencies = [
     { name = "canopy-acp" },
     { name = "canopy-cron" },
     { name = "canopy-transcript" },
+    { name = "dimagi-canopy" },
 ]
 
 [package.optional-dependencies]
@@ -56,6 +57,7 @@ requires-dist = [
     { name = "canopy-cron", editable = "../../packages/canopy_cron" },
     { name = "canopy-transcript", editable = "../../packages/canopy_transcript" },
     { name = "cryptography", marker = "extra == 'keys'", specifier = ">=42" },
+    { name = "dimagi-canopy", editable = "../../sdk/python" },
     { name = "websocket-client", marker = "extra == 'realtime'", specifier = ">=1.8,<2" },
 ]
 provides-extras = ["keys", "realtime"]
@@ -248,12 +250,49 @@ wheels = [
 ]
 
 [[package]]
+name = "dimagi-canopy"
+version = "0.48.0"
+source = { editable = "../../sdk/python" }
+dependencies = [
+    { name = "pyjwt", extra = ["crypto"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "boto3", marker = "extra == 'ondemand'", specifier = ">=1.34" },
+    { name = "boto3", marker = "extra == 'test'", specifier = ">=1.34" },
+    { name = "django", marker = "extra == 'django'", specifier = ">=4.2" },
+    { name = "django", marker = "extra == 'test'", specifier = ">=4.2" },
+    { name = "fakeredis", marker = "extra == 'test'", specifier = ">=2.20" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.8,<3.0" },
+    { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
+    { name = "pytest-django", marker = "extra == 'test'", specifier = ">=4.8" },
+    { name = "pyyaml", marker = "extra == 'test'", specifier = ">=6" },
+    { name = "redis", marker = "extra == 'ondemand'", specifier = ">=5" },
+]
+provides-extras = ["django", "ondemand", "test"]
+
+[[package]]
 name = "pycparser"
 version = "3.11"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/da/a8/c5fdbeee588bb8ada9458774f43adf1bdd30bd59157055142183e769a024/pycparser-3.11.tar.gz", hash = "sha256:d875f09c3507d00e1aba0eecc6dcadc1352f30fff09dc6bff2f1c2935e97c2bc", size = 113796, upload-time = "2026-10-09T12:56:59.539Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/90/11/0e6f11117525ff0eec40ebac3d313376f102df93ca44ad9e893ee85e4f89/pycparser-3.11-py3-none-any.whl", hash = "sha256:51d5a8ba2be0bbe440b99d2112604c95bbbc3c2748a64260186c541e1729cd80", size = 51178, upload-time = "2026-10-09T12:56:58.131Z" },
+]
+
+[[package]]
+name = "pyjwt"
+version = "2.15.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/43/ea/5194e52748b0da83d71e082d75496eaec6e58f419f5e184786ded517e6a9/pyjwt-2.15.1.tar.gz", hash = "sha256:4f259e80cdfb6b3fc18a7de51fd1ef9ec79652f25019bae68975ca2468a34df8", size = 121252, upload-time = "2026-09-28T18:40:42.598Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/50/ca/44de4e75f8aadc457f0634be3b542815078ded46dca30efb960edeecad6e/pyjwt-2.15.1-py3-none-any.whl", hash = "sha256:42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193", size = 33860, upload-time = "2026-09-28T18:40:41.429Z" },
+]
+
+[package.optional-dependencies]
+crypto = [
+    { name = "cryptography" },
 ]
 
 [[package]]

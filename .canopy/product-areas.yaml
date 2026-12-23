@@ -71,7 +71,7 @@ areas:
     kind: foundation
     name: Runners and fleets
     description: The machines that run agent turns - laptops and cloud boxes, pairing, fleets and where work is routed.
-    code: [apps/harness/api_runner_fleets.py, apps/harness/api_runner_invitations.py, frontend/src/pages/runner/**, "canopy:src/orchestrator/runner_cli.py"]
+    code: [runner/**, apps/harness/api_runner_fleets.py, apps/harness/api_runner_invitations.py, frontend/src/pages/runner/**, "canopy:src/orchestrator/runner_cli.py"]
     docs: [docs/architecture/runners.md, docs/architecture/runner-fleets.md]
     routes: [/w/:workspace/runners, /w/:workspace/settings/topology, /pair, /w/:workspace/runner-invitations, /w/:workspace/runner-fleet-trees]
     mcp_tools: ["*runner*"]

@@ -55,8 +55,12 @@ def problem(type="KeyRefusedError", file="shop/reviews/ai.py", function="review"
 
 
 def report(world, *found, release="r1", now=None, **kw):
-    return problems.ingest(world["shop"], {"product": "shop", "report_id": uuid.uuid4().hex, "release": release,
+    return problem_work.ingest(world["shop"], {"product": "shop", "report_id": uuid.uuid4().hex, "release": release,
                                            "problems": list(found), **kw}, now=now)
+
+
+def _decide(row, status, **kw):
+    return problem_work.decide(ProductProblem.objects.get(pk=row.pk), status, **kw)
 
 
 def turns():
@@ -163,8 +167,8 @@ def test_the_same_place_is_one_problem_and_another_place_is_another(world):
 
 def test_a_report_sent_again_counts_once(world):
     body = {"product": "shop", "report_id": "a" * 32, "problems": [problem(count=4)]}
-    assert problems.ingest(world["shop"], body).stored == 1
-    assert problems.ingest(world["shop"], body).again
+    assert problem_work.ingest(world["shop"], body).stored == 1
+    assert problem_work.ingest(world["shop"], body).again
     assert ProductProblem.objects.get().count == 4
 
 
@@ -182,11 +186,17 @@ def test_a_products_clock_is_not_trusted(world):
         assert now - problems.OLDEST - dt.timedelta(seconds=5) <= row.first_seen_at <= row.last_seen_at <= timezone.now()
 
 
-def test_past_the_most_a_product_may_have_nothing_new_is_kept(world, monkeypatch):
-    monkeypatch.setattr(problems, "MOST_PROBLEMS", 1)
-    got = report(world, problem(), problem(function="b"))
-    assert (got.stored, got.full) == (1, 1)
-    assert report(world, problem()).stored == 1
+def test_a_full_product_makes_room_by_forgetting_what_was_fixed_longest_ago(world, monkeypatch):
+    monkeypatch.setattr(problems, "MOST_PROBLEMS", 2)
+    assert report(world, problem(function="a"), problem(function="b")).not_kept == 0
+    got = report(world, problem(function="c"), problem(function="a"))
+    assert (got.stored, got.not_kept) == (1, 1)                 # what is open is never given up
+    full = lambda: as_user(world["viewer"]).get("/api/products/shop/problems").json()["full"]  # noqa: E731
+    assert full() is True
+    _decide(ProductProblem.objects.get(function="b"), "fixed")
+    assert full() is False
+    assert report(world, problem(function="c")).not_kept == 0
+    assert set(ProductProblem.objects.values_list("function", flat=True)) == {"a", "c"}
 
 
 @pytest.mark.parametrize("extra", [{"message": "invalid key"}, {"locals": {"k": 1}}, {"user": "pat"}, {"body": "x"}])
@@ -203,11 +213,45 @@ def test_the_route_refuses_any_other_field_and_a_person(world, extra):
     assert post(as_user(world["owner"]), "/api/product/v1/errors", body).status_code == 401
 
 
+GOOD = {"product": "shop", "report_id": "c" * 32, "problems": []}
+PLACE = {"file": "shop/a.py", "function": "f", "line": 1}
+
+
+def _with(**kw):
+    return {**GOOD, "problems": [{**problem(), **kw}]}
+
+
+@pytest.mark.parametrize(("body", "ok"), [
+    (GOOD, True), ({**GOOD, "source": "web", "release": "4f2c1e9"}, True), ({**GOOD, "source": "", "release": ""}, True),
+    ({**GOOD, "source": "installed"}, True), (_with(area="pay", request_id="req-0001"), True),
+    (_with(area="", request_id=""), True), (_with(frames=[PLACE] * (sdk.MAX_FRAMES + 1)), True),
+    (_with(frames=[]), True), (_with(count=sdk.MAX_COUNT), True),
+    ({**GOOD, "problems": [problem()] * sdk.MAX_PROBLEMS}, True),
+    ({**GOOD, "problems": [problem()] * (sdk.MAX_PROBLEMS + 1)}, False),
+    (_with(frames=[PLACE] * (sdk.MAX_FRAMES + 2)), False), (_with(frames=[{**PLACE, "code": "x = 1"}]), False),
+    (_with(count=0), False), (_with(count=sdk.MAX_COUNT + 1), False), (_with(count=True), False),
+    (_with(count="3"), False), (_with(line=-1), False), (_with(line=1.5), False),
+    (_with(type="Bad\n"), False), (_with(type=" Bad"), False), (_with(type="Bad 1"), False),
+    (_with(file="../etc/passwd"), False), (_with(file="/abs.py"), False), (_with(function="call 5551234567"), False),
+    (_with(first_at="yesterday"), False), (_with(last_at="2026-12-20T10:00:00"), False), (_with(last_at=5), False),
+    (_with(area="Not An Area"), False), (_with(area=None), False), (_with(request_id="x"), False),
+    ({**GOOD, "source": "phone"}, False), ({**GOOD, "source": None}, False), ({**GOOD, "release": None}, False),
+    ({**GOOD, "report_id": "nope"}, False), ({**GOOD, "user": "pat"}, False),
+    ({k: v for k, v in GOOD.items() if k != "report_id"}, False), ({**GOOD, "problems": None}, False),
+])
+def test_the_sdk_and_the_route_take_and_refuse_the_same_reports(world, body, ok):
+    """The SDK's `check_report` is the contract; the route's schema documents it and must not be a second one."""
+    try:
+        sdk.check_report(body)
+        taken = True
+    except ValueError:
+        taken = False
+    _, raw = ProductKey.mint(world["shop"], by=world["owner"])
+    r = post(Client(), "/api/product/v1/errors", body, HTTP_AUTHORIZATION=f"Bearer {raw}")
+    assert (taken, r.status_code) == (ok, 200 if ok else 422), r.content
+
+
 # ---- fixed, ignored ------------------------------------------------------------------
-
-
-def _decide(row, status, **kw):
-    return problems.decide(ProductProblem.objects.get(pk=row.pk), status, **kw)
 
 
 def test_fixed_in_code_only_counts_until_a_new_release_runs(world):
@@ -221,6 +265,48 @@ def test_fixed_in_code_only_counts_until_a_new_release_runs(world):
     report(world, problem(at=later), release="r2", now=later)
     row.refresh_from_db()
     assert (row.status, row.why) == ("open", "returned")
+
+
+def _fixed_in_code(world, release, at):
+    """Everything open, fixed in a PR while `release` runs."""
+    for row in ProductProblem.objects.filter(status="open"):
+        _decide(row, "fixed", next_release=True, now=at)
+        assert ProductProblem.objects.get(pk=row.pk).fixed_after_release == release
+
+
+def test_a_release_heard_from_before_the_fix_does_not_have_it(world):
+    """While a deploy replaces r1 with r2, both report. r2 was built before the fix, so neither has it."""
+    t = timezone.now()
+    report(world, problem(at=t), release="r1", now=t)
+    report(world, release="r2", now=t + dt.timedelta(minutes=1))
+    report(world, release="r1", now=t + dt.timedelta(minutes=2))
+    _fixed_in_code(world, "r1", t + dt.timedelta(minutes=3))
+    after = t + dt.timedelta(minutes=5)
+    report(world, problem(at=after), release="r2", now=after)
+    assert ProductProblem.objects.get().status == "fixed"
+    report(world, problem(at=after), release="r3", now=after)
+    assert ProductProblem.objects.get().status == "open"
+
+
+def test_a_fix_that_never_ships_is_not_waited_for_for_ever(world):
+    t = timezone.now()
+    report(world, problem(at=t), now=t)
+    _fixed_in_code(world, "r1", t)
+    for days, status in ((6, "fixed"), (8, "open")):
+        at = t + dt.timedelta(days=days)
+        report(world, problem(at=at), release="r1", now=at)
+        assert ProductProblem.objects.get().status == status
+
+
+def test_a_problem_that_stayed_fixed_for_long_starts_over(world):
+    report(world, problem())
+    auto_debug.resolve(Inv.objects.get(), note="Fixed", by=world["login"])
+    Inv.objects.update(triggers=auto_debug.MAX_DEBUG_TURNS, resolved_at=timezone.now() - dt.timedelta(days=31))
+    _pass(60 * 24 * 31)
+    later = timezone.now() + dt.timedelta(seconds=1)
+    report(world, problem(at=later), now=later)
+    inv = Inv.objects.get()
+    assert (inv.status, inv.triggers, turns().count()) == (Inv.OPEN, 1, 2)
 
 
 def test_an_error_from_before_the_fix_reported_after_it_is_not_a_return(world):
@@ -272,23 +358,30 @@ def test_one_bad_release_is_a_few_turns_and_nothing_is_lost(world):
     assert turns().count() == 1                                 # all five in one
     for i in "fghijk":
         report(world, problem(function=f"f{i}"))                # and what follows waits
-    assert turns().count() == 1
-    assert Inv.objects.filter(status=Inv.HELD).count() == 6
-    for _ in range(4):
+    assert turns().count() == 1 and Inv.objects.filter(status=Inv.HELD).count() == 6
+    for i in "lmnop":
         _pass(31)
-        report(world, problem(function=f"x{uuid.uuid4().hex[:3]}".replace("1", "a")))
-    assert turns().count() == problem_work.MAX_PER_RELEASE
-    assert "fk" in turns()[1].prompt                            # the held ones rode along
-    held = Inv.objects.filter(status=Inv.HELD).count()
-    assert held and Alert.objects.filter(status=Alert.OPEN).count() == ProductProblem.objects.count()
-    report(world, problem(function="new_one"), release="r2")
-    _pass(31)
-    problem_work.drain()
-    assert turns().count() == problem_work.MAX_PER_RELEASE + 1
-    _pass(31)
-    report(world, problem(function="newer"), release="r3")
+        report(world, problem(function=f"f{i}"))
     assert turns().count() == problem_work.MAX_PER_DAY
+    assert "fk" in turns()[1].prompt                            # the held ones rode along
+    assert Inv.objects.filter(status=Inv.HELD).exists()
+    assert Alert.objects.filter(status=Alert.OPEN).count() == ProductProblem.objects.count() == 16
+    _pass(60 * 24)
+    problem_work.drain()                                        # tomorrow, with no new report needed
+    assert turns().count() == problem_work.MAX_PER_DAY + 1 and not Inv.objects.filter(status=Inv.HELD).exists()
     assert mail.outbox == []
+
+
+def test_a_product_that_stopped_does_not_wait_behind_a_day_of_bugs(world, monkeypatch):
+    monkeypatch.setattr(problems, "_started", -10**9)
+    for i in "abcde":
+        report(world, problem(function=f"f{i}"))
+        _pass(31)
+    assert turns().count() == problem_work.MAX_PER_DAY
+    _silent(world, product=31)
+    problem_work.note_silence()
+    assert turns().count() == problem_work.MAX_PER_DAY + 1
+    assert "stopped reporting" in turns().last().prompt and "fe" in turns().last().prompt
 
 
 def test_what_its_agent_could_not_hold_goes_to_a_person_once(world, django_capture_on_commit_callbacks):
@@ -386,9 +479,9 @@ def test_a_product_that_stops_reporting_is_a_problem_until_it_reports(world, mon
     assert problems.state_of(None) == "never"
     report(world)
     feed = ErrorFeed.objects.get()
-    assert problems.state_of(feed) == "reporting" and problems.note_silence() == 0
+    assert problems.state_of(feed) == "reporting" and problem_work.note_silence() == 0
     ErrorFeed.objects.update(last_report_at=timezone.now() - dt.timedelta(minutes=31))
-    assert problems.note_silence() == 1 and problems.note_silence() == 0
+    assert problem_work.note_silence() == 1 and problem_work.note_silence() == 0
     c = as_user(world["viewer"])
     got = c.get("/api/products/shop/problems").json()
     assert got["state"] == "stopped" and got["problems"][0]["kind"] == "silence"
@@ -415,9 +508,9 @@ def test_a_worker_that_dies_behind_a_healthy_website_is_a_problem(world, monkeyp
     monkeypatch.setattr(problems, "_started", -10**9)
     report(world, source="web")
     report(world, source="worker")
-    assert problems.note_silence() == 0
+    assert problem_work.note_silence() == 0
     _silent(world, worker=31)
-    assert problems.note_silence() == 1 and problems.note_silence() == 0
+    assert problem_work.note_silence() == 1 and problem_work.note_silence() == 0
     got = as_user(world["viewer"]).get("/api/products/shop/problems").json()
     assert got["state"] == "reporting"
     assert [(p["source"], p["state"]) for p in got["parts"]] == [("web", "reporting"), ("worker", "stopped")]
@@ -435,22 +528,22 @@ def test_when_everything_stops_it_is_one_problem_and_each_part_gets_time_to_retu
     report(world, source="web")
     report(world, source="worker")
     _silent(world, product=40, web=40, worker=40)
-    assert problems.note_silence() == 1
+    assert problem_work.note_silence() == 1
     assert [p["state"] for p in problems.parts_of(ErrorFeed.objects.get())] == ["stopped", "stopped"]
     now = timezone.now()
     report(world, source="web")
-    assert ProductProblem.objects.get().status == "fixed" and problems.note_silence() == 0
+    assert ProductProblem.objects.get().status == "fixed" and problem_work.note_silence() == 0
     later = now + dt.timedelta(minutes=32)
     for at in (now + dt.timedelta(minutes=16), later):
         report(world, source="web", now=at)
-    assert problems.note_silence(later) == 1
+    assert problem_work.note_silence(later) == 1
     assert ProductProblem.objects.get(status="open").source == "worker"
 
 
 def test_a_product_that_does_not_say_is_only_judged_as_a_whole(world, monkeypatch):
     monkeypatch.setattr(problems, "_started", -10**9)
     report(world, problem())
-    assert problems.parts_of(ErrorFeed.objects.get()) == [] and problems.note_silence() == 0
+    assert problems.parts_of(ErrorFeed.objects.get()) == [] and problem_work.note_silence() == 0
     assert ProductProblem.objects.get().source == ""
     report(world, problem(), source="worker")
     assert ProductProblem.objects.get().source == "worker"
@@ -472,7 +565,7 @@ def test_canopy_just_started_calls_nobody_silent(world, monkeypatch):
     report(world)
     ErrorFeed.objects.update(last_report_at=timezone.now() - dt.timedelta(hours=3))
     monkeypatch.setattr(problems, "_started", problems.time.monotonic())
-    assert problems.note_silence() == 0
+    assert problem_work.note_silence() == 0
 
 
 def test_a_test_error_proves_the_line_and_is_neither_a_problem_nor_a_heartbeat(world, product_process):
@@ -480,6 +573,31 @@ def test_a_test_error_proves_the_line_and_is_neither_a_problem_nor_a_heartbeat(w
     feed = ErrorFeed.objects.get()
     assert feed.last_test_at and feed.last_report_at is None and problems.state_of(feed) == "never"
     assert not ProductProblem.objects.exists()
+
+
+# ---- installed copies ----------------------------------------------------------------------
+
+
+def test_an_installed_copys_errors_count_and_its_silence_says_nothing(world, monkeypatch):
+    monkeypatch.setattr(problems, "_started", -10**9)
+    report(world, problem(), source="installed", release="old")
+    feed = ErrorFeed.objects.get()
+    assert ProductProblem.objects.get().source == "installed"
+    assert (feed.last_report_at, feed.parts, feed.release) == (None, {}, "") and problems.state_of(feed) == "never"
+    report(world, source="web")
+    _silent(world, product=31, web=31)
+    report(world, problem(), source="installed")                # a laptop does not make the website alive
+    assert problem_work.note_silence() == 1
+
+
+def test_a_copy_that_was_not_updated_does_not_undo_a_fix(world):
+    report(world, problem(), source="installed")
+    _decide(ProductProblem.objects.get(), "fixed")
+    later = timezone.now() + dt.timedelta(seconds=1)
+    said = {"product": "shop", "source": "installed", "problems": [problem(at=later)]}
+    for outdated, status in ((True, "fixed"), (False, "open")):
+        problem_work.ingest(world["shop"], {**said, "report_id": uuid.uuid4().hex}, outdated=outdated, now=later)
+        assert ProductProblem.objects.get().status == status
 
 
 # ---- the page's routes ---------------------------------------------------------------------
@@ -523,7 +641,7 @@ def test_canopy_reports_its_own_errors_the_same_way(world, settings, monkeypatch
     assert own_errors.install() is False                        # off unless the settings say so
     settings.CANOPY_REPORT_ERRORS, settings.CANOPY_RELEASE = True, "abc123"
     Product.objects.filter(slug="canopy").delete()
-    canopy = Product.objects.create(slug="canopy", name="Canopy", workspace=world["acme"], responder=world["keeper"])
+    canopy = Product.objects.create(slug="canopy", name="Canopy", built_in=True, workspace=world["acme"], responder=world["keeper"])
     assert own_errors.install()
     try:
         _run_job(3)
@@ -537,7 +655,7 @@ def test_canopy_reports_its_own_errors_the_same_way(world, settings, monkeypatch
 def test_canopys_own_page_says_it_is_built_in_and_when_it_last_counted(world):
     now = timezone.now()
     Product.objects.filter(slug="canopy").delete()
-    canopy = Product.objects.create(slug="canopy", name="Canopy", workspace=world["acme"])
+    canopy = Product.objects.create(slug="canopy", name="Canopy", built_in=True, workspace=world["acme"])
     c = as_user(world["owner"])
     got = c.get("/api/products/canopy/connection").json()
     assert (got["built_in"], got["last_report_at"], got["last_report_via"]) == (True, None, "")

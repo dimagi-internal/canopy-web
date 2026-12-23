@@ -61,7 +61,7 @@ client = ProductClient("my-product", canopy_url="https://canopy.dimagi.com",
 # with a product key instead:         ProductClient("my-product", canopy_url=..., key="cprk_...")
 
 monday = date.today() - timedelta(days=date.today().weekday() + 7)   # the last whole week's Monday
-client.propose_areas(open("product-areas.yaml").read())
+client.send_areas(open("product-areas.yaml").read())
 client.report_week(
     monday,
     {"reports": {"requests": 120, "actions": 14, "people": 9, "errors": 1,          # the area's totals
@@ -137,6 +137,18 @@ thread of its own. It never raises and never waits on the network in your code. 
 
 In Django it also says whether the process is the web server or a Celery worker, so canopy notices when one stops and the
 other does not. Elsewhere pass `source="web"` or `source="worker"`.
+
+**A program people install** (a CLI, a desktop app, an agent on their machines) passes `source="installed"`, and names its
+own packages, because it runs from `site-packages` where everything else is a library:
+
+```python
+errors.install(client, release=__version__, source="installed", packages=["my_tool"])
+```
+
+It then reports only when it has errors, and canopy concludes nothing from its silence: people close their laptops. Do not
+ship a product key inside such a program. Give `install` a client of your own with one method, `report_errors(report)`, that
+passes the report through your server, which knows the program already and posts it on. canopy's own runners work this way
+([product-problems.md](product-problems.md) § canopy's own).
 
 Anything else posts to `/errors` every five minutes, **with an empty `problems` when there were none**: a product that
 stops reporting is shown as stopped, not healthy.

@@ -95,6 +95,7 @@ def test_global_pause_sentinel_blocks_claiming(tmp_path, monkeypatch):
     cfg_path.write_text(json.dumps({
         "base_url": "http://x", "token": "t", "runner_id": "r-1",
         "emdash_db": str(tmp_path / "e.db"), "poll_seconds": 1,
+        "report_errors": False,
     }))
     (tmp_path / "PAUSED").touch()  # the sentinel main() watches, next to the config
 
@@ -148,6 +149,7 @@ def test_the_loop_never_fires_schedules(tmp_path, monkeypatch):
     cfg_path.write_text(json.dumps({
         "base_url": "http://x", "token": "t", "runner_id": "r-1",
         "emdash_db": str(tmp_path / "e.db"), "poll_seconds": 1,
+        "report_errors": False,
     }))
     calls = []
 

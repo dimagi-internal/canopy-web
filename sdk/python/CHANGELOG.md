@@ -2,6 +2,18 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.48.0 — 2026-12-23
+
+**canopy being away no longer makes healthy products look stopped, and an installed copy can report.**
+
+- After a report that did not arrive, the reporter tries again within 10 minutes (it waited up to an hour, longer than
+  the 30 minutes after which canopy calls a product stopped). Worth taking for that alone.
+- `errors.install(..., source="installed", packages=["my_tool"])` is for a copy on somebody's own machine: a CLI, a
+  desktop app. It reports only when it has errors, and canopy never calls it stopped. `packages` says which installed
+  packages are the product's own code rather than a library's.
+- `ProductClient.send_areas` is the name of `propose_areas`, which still works: areas apply at once.
+- The contract refuses a word that ends in a newline, and `null` for a field that may be left out.
+
 ## 0.47.0 — 2026-12-23
 
 **canopy notices a background worker that died while the website is fine.**

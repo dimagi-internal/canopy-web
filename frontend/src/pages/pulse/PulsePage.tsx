@@ -57,7 +57,7 @@ export function PulsePage(): JSX.Element {
           <Segmented label="Weeks shown" value={weeks} onChange={(v) => put('weeks', v === DEFAULT_WEEKS ? null : v)} options={RANGES} />
         </div>
       </div>
-      {view === 'products' ? <ProductsView slug={slug} weeks={Number(weeks)} />
+      {view === 'products' ? <ProductsView key={slug} slug={slug} weeks={Number(weeks)} />
         : <Counted slug={slug} weeks={Number(weeks)} view={view} search={search} put={put} />}
     </div>
   )

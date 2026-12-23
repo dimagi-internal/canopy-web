@@ -64,7 +64,7 @@ from apps.agents.models import Agent
 from apps.attention.alerts import DISMISS, Action, Raise
 from apps.workspaces import services as wsvc
 
-from .. import auto_debug
+from .. import auto_debug, investigation_subjects
 from ..models import FailureInvestigation, Runner
 from . import stuck_message
 
@@ -122,7 +122,7 @@ def _what_failed(inv) -> str:
 
 
 def title_for(inv) -> str:
-    if inv.is_product:   # canopy's own line about it: the product, the class and where (`problem_work.summary`)
+    if inv.is_product:   # canopy's own line about it: the product, the class and where (`problem_prompt.summary`)
         said = _first_sentence((inv.sample_note or "").split("\n", 1)[0])
         return f"Needs you — {said}" if inv.status in PERSON_STATUSES else said
     runners = ", ".join(inv.runners or []) or "the fleet"
@@ -147,9 +147,7 @@ def page_path(inv, workspace: str) -> str:
 
 def product_path(inv) -> str:
     """The page of the product whose problem this is, where Fixed and Ignore are."""
-    from apps.products import problem_work  # noqa: PLC0415 — it reaches auto_debug, which imports this module
-
-    return problem_work.page_path(inv)
+    return investigation_subjects.of(inv).page_path(inv)
 
 
 def failed_turns_path(inv) -> str:

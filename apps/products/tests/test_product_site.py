@@ -11,7 +11,7 @@ from canopy_sdk.keys import generate_private_key, public_pem
 from django.contrib.auth import get_user_model
 from django.test import Client
 
-from apps.products.models import AreaWeek, Product, ProductArea
+from apps.products.models import AreaWeek, Product, ProductArea, ProductKey
 from apps.tokens.models import AppCredential
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
@@ -61,7 +61,7 @@ def _code(call):
 
 def test_a_linked_site_sends_its_areas_reports_and_reads_back(acme):
     c = client(acme)
-    assert [a["key"] for a in c.propose_areas(MANIFEST)["new"]] == ["cart"]   # no source code named: none is needed
+    assert [a["key"] for a in c.send_areas(MANIFEST)["new"]] == ["cart"]   # no source code named: none is needed
     assert ProductArea.objects.get().status == ProductArea.CONFIRMED
     assert c.report_week("2026-12-14", {"cart": {"requests": 12}})["stored"] == 1
     assert AreaWeek.objects.get().value == 12
@@ -98,13 +98,13 @@ def test_a_request_is_used_once_and_for_its_own_url_and_body(acme):
         seen.append((method, url, body, headers))
         return _send(method, url, body, headers)
 
-    client(acme, send=record).propose_areas(MANIFEST)
+    client(acme, send=record).send_areas(MANIFEST)
     method, url, body, headers = seen[0]
     status, raw = _send(method, url, body, headers)
     assert status == 401 and b"replayed" in raw
 
     signed = []
-    client(acme, send=lambda *a: signed.append(a) or (200, b"{}")).propose_areas(MANIFEST)
+    client(acme, send=lambda *a: signed.append(a) or (200, b"{}")).send_areas(MANIFEST)
     method, url, body, headers = signed[0]
     status, raw = _send(method, url, body + b" ", headers)
     assert status == 401 and b"wrong_body" in raw
@@ -142,6 +142,32 @@ def test_no_credential_is_a_401(acme):
 def test_requests_are_limited(acme, settings):
     settings.PRODUCT_API_LIMIT = 1
     c = client(acme)
+    c.areas()
+    assert _code(c.areas) == "rate_limited"
+
+
+def test_a_stranger_cannot_use_up_what_a_site_may_send(acme, settings):
+    """Anyone can write a site's name in a token; only a signature that holds counts against the site."""
+    settings.PRODUCT_API_LIMIT = 2
+    calls = iter(range(100))
+
+    def from_elsewhere(method, url, body, headers):
+        parts = urlsplit(url)
+        r = Client().get(parts.path, HTTP_AUTHORIZATION=headers["Authorization"], REMOTE_ADDR=f"203.0.113.{next(calls)}")
+        return r.status_code, r.content
+
+    forged = client(acme, key=generate_private_key("EdDSA"), send=from_elsewhere)
+    assert {_code(forged.areas) for _ in range(6)} != {"rate_limited"}
+    real = client(acme, send=from_elsewhere)
+    real.areas()
+    real.areas()
+    assert _code(real.areas) == "rate_limited"                    # its own, from wherever it calls
+
+
+def test_a_product_keys_requests_are_limited(acme, settings):
+    settings.PRODUCT_API_LIMIT = 1
+    _, raw = ProductKey.mint(acme["product"], by=acme["owner"])
+    c = wire.ProductClient("shop", canopy_url=BASE, key=raw, send=_send)
     c.areas()
     assert _code(c.areas) == "rate_limited"
 

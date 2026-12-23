@@ -11,7 +11,8 @@ can show which areas are busy. Code: `apps/products/`. Routes: `apps/products/ap
 * `Product`: a slug, a name, its owning workspace, its repos, the host site it reports as (`site`). An owner or
   admin adds one (`create_product`) and changes it (`update_product`). The data migration
   `apps/products/migrations/0002_seed_products.py` seeds `canopy` (repos canopy and canopy-web, workspace `strategy`),
-  `connect-labs` and `ace-web` (workspace `connect`), where those workspaces exist.
+  `connect-labs` and `ace-web` (workspace `connect`), where those workspaces exist. One product may be `built_in`:
+  canopy itself, whose usage and errors canopy counts in the process (`Product.own`).
 * `ProductArea`: a kebab-case key (stable; a retired key is never reused), a name and description, a `kind`
   (a `feature` people choose to use, or a `foundation` the features stand on, such as sign-in or agent access), a status
   (`confirmed`, which is live, or `retired`), matchers (`code`, `docs`, `routes`, `mcp_tools`, `events`, `agents`), where it
@@ -43,7 +44,7 @@ is any member of its workspace's.
 A product describes its areas in its own repo, `.canopy/product-areas.yaml` (`manifest.parse`): `product`, `name` and
 `areas`, each with a `key`, a `name`, a `description`, a `kind` (a feature when left out) and its matchers, any of which
 may be left out (a product whose source is not canopy's to see names no `code`). It is kept from the product's code, by
-an agent as a rule, so nobody confirms it: an import (`services.import_manifest`) applies the difference
+an agent as a rule, so nobody confirms it (the product's own name is its owners' to change, on canopy): an import (`services.import_manifest`) applies the difference
 (`manifest.diff`) at once. A new area is added, a changed one changed, one it no longer names retired, and one it
 dropped and names again brought back.
 
@@ -65,7 +66,7 @@ differs from the last import.
 A product reports a week with `POST /api/products/<slug>/area-usage` (operation `post_area_usage`), the payload its
 own `GET /api/analytics/area-usage` returns: counts per area and `unmapped.requests`. The schema forbids every field
 it does not name, so a report carrying an identifying field is refused whole; an unknown metric, a value that is not a
-non-negative int or an error class that is not a class name is refused (`usage.check_report`). `unmapped`'s prefixes
+non-negative int or an error class that is not a class name is refused (`usage.check_week_report`). `unmapped`'s prefixes
 are checked and never stored. Posting a week again replaces the whole week, except a retired area's numbers
 (`usage.store`); a count older than the one held is refused. An area canopy holds no live area for is returned as
 `unknown`, not stored. Each product sends its own last complete week through the product API (below).

@@ -1,14 +1,14 @@
 """The product's own API: what a product sends canopy and reads back, as itself.
 
     IN   POST /api/product/v1/area-usage   one week of its area numbers (counts only; `usage.ingest` checks it)
-         POST /api/product/v1/manifest     its `.canopy/product-areas.yaml`, imported as PROPOSALS its owners decide
-         POST /api/product/v1/errors       the kinds of error it had since its last report, or none (`problems.ingest`)
+         POST /api/product/v1/manifest     its `.canopy/product-areas.yaml`, applied at once (`services.import_manifest`)
+         POST /api/product/v1/errors       the kinds of error it had since its last report, or none (`problem_work.ingest`)
     OUT  GET  /api/product/v1/areas        its areas as canopy holds them (live and retired)
          GET  /api/product/v1/area-usage   its numbers as canopy holds them (`?weeks=1..26`)
 
 The caller speaks for ONE product and no person (`product_auth`): a host site signing with its own key, or a
 product key (`cprk_`, `request.product_key`, set by the bearer middleware, which also confines it to this prefix). It
-can confirm nothing, change nothing confirmed, and read nothing but its own product's areas and numbers. One contract
+can change nothing a person changed in canopy, and read nothing but its own product's areas and numbers. One contract
 for every product: `docs/architecture/products.md` § The product API; how to connect one:
 `docs/architecture/connecting-a-product.md`.
 """
@@ -23,7 +23,7 @@ from apps.api.errors import TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
 
 from . import manifest as mf
-from . import problems, services, usage
+from . import problem_work, problems, services, usage
 from .models import Product
 from .product_auth import ProductAuth
 from .schemas import (
@@ -51,14 +51,6 @@ def _reported(request: HttpRequest) -> None:
                                                               last_report_via=request.auth.via)
 
 
-class ProductActor:
-    """A product acting for itself: no person, no agent (the change log records `via=product:*`)."""
-
-    user = None
-    person = None
-    agent = None
-
-
 @router.post("/v1/area-usage", response={200: AreaUsageStoredOut, **refusals(401, 403, 409, 422, 429)},
              summary="Report one week of this product's area usage (counts only)")
 @gate("product-key", kind="telemetry")
@@ -76,8 +68,7 @@ def product_post_area_usage(request: HttpRequest, payload: AreaUsageIn) -> dict:
         raise ProblemError(422, "The report was not stored", type_=TYPE_VALIDATION,
                            detail=str(getattr(e, "message", e))) from e
     _reported(request)
-    return {"product": p.slug, "week_start": got.week_start, "stored": len(got.rows), "unknown": got.unknown,
-            "complete": got.complete}
+    return got.out(p.slug)
 
 
 @router.post("/v1/manifest", response={200: ManifestImportOut, **refusals(401, 403, 409, 422, 429)},
@@ -89,18 +80,11 @@ def product_post_manifest(request: HttpRequest, payload: ManifestImportIn) -> di
     `retired`). Send it when it changes; the same manifest twice changes nothing."""
     p = _product(request)
     try:
-        got = services.import_manifest(p, ProductActor(), payload.manifest, via="product")
+        got = services.import_manifest(p, services.SystemActor(), payload.manifest, via="product")
     except mf.ManifestError as e:
         raise ProblemError(422, "The manifest was not imported", type_=TYPE_VALIDATION, detail=str(e)) from e
-
     _reported(request)
-
-    def brief(specs):
-        return [{"key": s.key, "name": s.name} for s in specs]
-
-    return {"product": p.slug, "new": brief(got.new), "changed": brief(spec for _, spec in got.changed),
-            "gone": brief(got.gone), "back": brief(got.back), "unchanged": got.unchanged, "retired": got.retired,
-            "kept": got.kept}
+    return got.out(p.slug)
 
 
 @router.post("/v1/errors", response={200: ErrorReportOut, **refusals(401, 403, 409, 422, 429)},
@@ -112,10 +96,11 @@ def product_post_errors(request: HttpRequest, payload: ErrorReportIn) -> dict:
     person or any other field is refused, and the whole report with it. The same `report_id` again counts nothing."""
     p = _product(request)
     try:
-        got = problems.ingest(p, payload.model_dump(exclude_unset=True))
+        got = problem_work.ingest(p, payload.model_dump(exclude_unset=True))
     except problems.ReportRefused as e:
         raise ProblemError(422, "The report was not stored", type_=TYPE_VALIDATION, detail=str(e)) from e
-    return {"product": p.slug, "stored": got.stored, "test": got.test, "again": got.again}
+    _reported(request)
+    return got.out(p.slug)
 
 
 @router.get("/v1/areas", response={200: ProductSelfOut, **refusals(401, 403, 409, 429)},

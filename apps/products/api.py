@@ -15,7 +15,7 @@ from typing import Literal
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db.models import Count, Max
+from django.db.models import Count, Max, Prefetch
 from django.http import HttpRequest
 from django.utils import timezone
 from ninja import Router, Status
@@ -32,7 +32,6 @@ from apps.workspaces import services as wsvc
 
 from . import manifest as mf
 from . import page_routes, problem_work, problems, services, usage
-from .canopy_usage import CANOPY
 from .models import AreaChange, AreaWeek, ErrorFeed, Product, ProductArea, ProductKey, ProductProblem
 from .schemas import (AreaChangeOut, AreaUsageIn, AreaUsageStoredOut,
                       ManifestImportIn, ManifestImportOut, PageViewsIn, PageViewsOut, ProductAreaIn, ProductAreaOut,
@@ -80,17 +79,30 @@ def _names(user_ids) -> dict[int, str]:
 def area_out(a: ProductArea, names: dict[int, str]) -> dict:
     return {"key": a.key, "name": a.name, "description": a.description, "status": a.status,
             "matchers": a.matchers or {}, "provenance": a.provenance, "evidence": a.evidence or [],
-            "kind": a.kind, "added_by": names.get(a.proposed_by_id, ""),
-            "changed_by": names.get(a.decided_by_id, ""), "changed_at": a.decided_at,
+            "kind": a.kind, "added_by": names.get(a.added_by_id, ""),
+            "changed_by": names.get(a.changed_by_id, ""), "changed_at": a.changed_at,
             "entity": f"area:{a.product.slug}/{a.key}"}
 
 
+def _area_changed(a: ProductArea) -> dict:
+    return area_out(a, _names([a.added_by_id, a.changed_by_id]))
+
+
+def products_out(request: HttpRequest, products) -> list[dict]:
+    """`products` (a queryset) with their areas: who may change them and every name read once, however many there are."""
+    found = list(products.prefetch_related(
+        Prefetch("areas", ProductArea.objects.select_related("product").order_by("key"))))
+    areas = [a for p in found for a in p.areas.all()]
+    names = _names([x for a in areas for x in (a.added_by_id, a.changed_by_id)])
+    actor, _why = actor_mod.resolve(request)
+    managed = actor.managed({p.workspace_id for p in found}) if actor is not None else set()
+    return [{"slug": p.slug, "name": p.name, "workspace": p.workspace_id, "repos": list(p.repos or []),
+             "description": p.description, "may_manage": p.workspace_id in managed,
+             "areas": [area_out(a, names) for a in p.areas.all()]} for p in found]
+
+
 def product_out(request: HttpRequest, p: Product) -> dict:
-    areas = list(p.areas.select_related("product").order_by("key"))
-    names = _names([x for a in areas for x in (a.proposed_by_id, a.decided_by_id)])
-    return {"slug": p.slug, "name": p.name, "workspace": p.workspace_id, "repos": list(p.repos or []),
-            "description": p.description, "may_manage": _may_manage(request, p),
-            "areas": [area_out(a, names) for a in areas]}
+    return products_out(request, Product.objects.filter(pk=p.pk))[0]
 
 
 def _refused(e: Exception, title: str = "The area was not changed") -> ProblemError:
@@ -104,7 +116,7 @@ def _refused(e: Exception, title: str = "The area was not changed") -> ProblemEr
 def list_products(request: HttpRequest) -> list[dict]:
     """Every product owned by a workspace in scope (pinned: it and the ones below it you are in; unpinned: your one
     organisation's), each with its areas (live and retired) and whether you may change them."""
-    return [product_out(request, p) for p in services.visible(request.user, wsvc.request_workspace_slugs(request))]
+    return products_out(request, services.visible(request.user, wsvc.request_workspace_slugs(request)))
 
 
 @router.post("/products", response={201: ProductOut, **refusals(403, 409, 422)},
@@ -153,7 +165,7 @@ def get_product_connection(request: HttpRequest, slug: str) -> dict:
     p = _product(request, slug)
     _manager(request, p)
     site = p.site if p.site_id and p.site.revoked_at is None else None
-    built_in = p.slug == CANOPY
+    built_in = p.built_in
     last, via = p.last_report_at, p.last_report_via
     if built_in:
         last = p.reports.filter(source=AreaWeek.CANOPY).aggregate(at=Max("received_at"))["at"]
@@ -205,7 +217,7 @@ def create_product_area(request: HttpRequest, slug: str, payload: ProductAreaIn)
                             provenance=payload.provenance)
     except services.AreaError as e:
         raise _refused(e) from e
-    return Status(201, area_out(a, _names([a.proposed_by_id, a.decided_by_id])))
+    return Status(201, _area_changed(a))
 
 
 @router.patch("/products/{slug}/areas/{key}", response={200: ProductAreaOut, **refusals(403, 404, 409, 422)},
@@ -221,7 +233,7 @@ def update_product_area(request: HttpRequest, slug: str, key: str, payload: Prod
                           matchers=payload.matchers, evidence=payload.evidence, kind=payload.kind)
     except services.AreaError as e:
         raise _refused(e) from e
-    return area_out(a, _names([a.proposed_by_id, a.decided_by_id]))
+    return _area_changed(a)
 
 
 @router.post("/products/{slug}/areas/{key}/retire", response={200: ProductAreaOut, **refusals(403, 404, 409)},
@@ -235,7 +247,7 @@ def retire_product_area(request: HttpRequest, slug: str, key: str) -> dict:
         a = services.retire(_area(p, key), actor)
     except services.AreaError as e:
         raise _refused(e) from e
-    return area_out(a, _names([a.proposed_by_id, a.decided_by_id]))
+    return _area_changed(a)
 
 
 @router.post("/products/{slug}/import", response={200: ManifestImportOut, **refusals(403, 404, 422)},
@@ -252,13 +264,7 @@ def import_product_areas(request: HttpRequest, slug: str, payload: ManifestImpor
         got = services.import_manifest(p, actor, payload.manifest)
     except mf.ManifestError as e:
         raise ProblemError(422, "The manifest was not imported", type_=TYPE_VALIDATION, detail=str(e)) from e
-
-    def brief(specs):
-        return [{"key": s.key, "name": s.name} for s in specs]
-
-    return {"product": p.slug, "new": brief(got.new), "changed": brief(spec for _, spec in got.changed),
-            "gone": brief(got.gone), "back": brief(got.back), "unchanged": got.unchanged, "retired": got.retired,
-            "kept": got.kept}
+    return got.out(p.slug)
 
 
 @router.post("/products/{slug}/area-usage", response={200: AreaUsageStoredOut, **refusals(403, 404, 422)},
@@ -277,8 +283,7 @@ def post_area_usage(request: HttpRequest, slug: str, payload: AreaUsageIn) -> di
     except (usage.UsageError, ValidationError) as e:
         raise ProblemError(422, "The report was not stored", type_=TYPE_VALIDATION,
                            detail=str(getattr(e, "message", e))) from e
-    return {"product": p.slug, "week_start": got.week_start, "stored": len(got.rows), "unknown": got.unknown,
-            "complete": got.complete}
+    return got.out(p.slug)
 
 
 @router.get("/products/{slug}/area-usage", response={200: ProductUsageOut, **refusals(404)},
@@ -297,18 +302,27 @@ def _agent_ref(agent) -> dict | None:
     return {"slug": agent.slug, "name": agent.name or agent.slug} if agent is not None else None
 
 
+def _holder(p: ProductProblem, names: dict[int, str]) -> str:
+    """Who has an open problem now, by name; "" when nobody does."""
+    inv = p.investigation
+    if p.status != p.OPEN or inv is None:
+        return ""
+    if inv.status == inv.ESCALATED:
+        return names.get(inv.handler_id, "")
+    return (inv.agent.name or inv.agent.slug) if inv.agent else ""
+
+
 def _problem_out(p: ProductProblem, names: dict[int, str]) -> dict:
     inv = p.investigation
     person = inv is not None and inv.status == inv.ESCALATED
-    has = names.get(inv.handler_id, "") if person else (inv.agent.name or inv.agent.slug) if inv and inv.agent else ""
-    return {"id": p.pk, "kind": p.kind, "source": p.source, "type": p.type, "file": p.file, "function": p.function, "line": p.line,
-            "area": p.area_key, "frames": p.frames, "request_id": p.request_id, "count": p.count,
+    return {"id": p.pk, "kind": p.kind, "source": p.source, "type": p.type, "file": p.file, "function": p.function,
+            "line": p.line, "area": p.area_key, "frames": p.frames, "request_id": p.request_id, "count": p.count,
             "days": problems.shown_days(p),
             "first_seen_at": p.first_seen_at, "last_seen_at": p.last_seen_at, "first_release": p.first_release,
             "last_release": p.last_release, "status": p.status, "why": p.why, "returns": p.returns,
             "decided_at": p.decided_at, "decided_by": names.get(p.decided_by_id, ""), "decided_note": p.decided_note,
             "waits_for_release": bool(p.fixed_after_release), "investigation": inv.pk if inv else None,
-            "investigation_status": inv.status if inv else "", "held_by": has if p.status == p.OPEN else "",
+            "investigation_status": inv.status if inv else "", "held_by": _holder(p, names),
             "with_person": person, "asked_for": inv.ask if person else ""}
 
 
@@ -334,12 +348,13 @@ def list_product_problems(request: HttpRequest, slug: str,
     shown = list(rows.filter(status=status).select_related("investigation__agent")[:200])
     agent = problem_work.responder(p)
     return {"product": p.slug, "name": p.name, "workspace": p.workspace_id, "may_manage": _may_manage(request, p),
-            "state": problems.state_of(feed), "built_in": p.slug == CANOPY, "parts": problems.parts_of(feed),
+            "state": problems.state_of(feed), "built_in": p.built_in, "parts": problems.parts_of(feed),
             "last_report_at": feed.last_report_at if feed else None,
             "last_test_at": feed.last_test_at if feed else None, "release": feed.release if feed else "",
             "responder": _agent_ref(agent), "responder_chosen": bool(agent and p.responder_id == agent.pk),
             "open": counts.get("open", 0), "fixed": counts.get("fixed", 0), "ignored": counts.get("ignored", 0),
-            "problems": _problems_out(shown)}
+            "full": not counts.get("fixed") and sum(counts.values()) >= problems.MOST_PROBLEMS,
+            "quiet_days": problems.shown_quiet_days(feed), "problems": _problems_out(shown)}
 
 
 @router.post("/products/{slug}/problems/{problem_id}/decide",
@@ -356,7 +371,7 @@ def decide_product_problem(request: HttpRequest, slug: str, problem_id: int, pay
     if row is None:
         raise ProblemError(404, "No such problem", type_=TYPE_NOT_FOUND)
     try:
-        row = problems.decide(row, payload.status, by=actor.user, note=payload.note, next_release=payload.next_release)
+        row = problem_work.decide(row, payload.status, by=actor.user, note=payload.note, next_release=payload.next_release)
     except ValueError as e:
         raise ProblemError(422, "The problem was not changed", type_=TYPE_VALIDATION, detail=str(e)) from e
     return _problems_out([row])[0]

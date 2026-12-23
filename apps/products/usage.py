@@ -1,9 +1,9 @@
-"""Area weeks: storing a product's weekly area numbers (CONTRACT §2) and canopy's own, and reading them back.
+"""Area weeks: storing a product's weekly area numbers and canopy's own, and reading them back.
 
 One writer, `store`: it checks every row (`models.check_week`) before any is written, REPLACES the source's whole week
 (an area or metric the new count leaves out is gone; only a retired area keeps what it had) and records the count
 (`models.AreaReport`), so posting the same week twice leaves one set of numbers. A product's report is checked first by
-`check_report`: the closed metrics only, ints only, error classes that look like class names, a split between people
+`check_week_report`: the closed metrics only, ints only, error classes that look like class names, a split between people
 and agents that is no more than its total, and nothing else; `unmapped` keeps only its request count (its prefixes are
 the product's to read, never stored here)."""
 from __future__ import annotations
@@ -118,8 +118,13 @@ class Checked:
     #: Keys the report named that the product has no area for (not stored: import the manifest first).
     unknown: list[str] = field(default_factory=list)
 
+    def out(self, product_slug: str) -> dict:
+        """As the routes answer (`schemas.AreaUsageStoredOut`)."""
+        return {"product": product_slug, "week_start": self.week_start, "stored": len(self.rows),
+                "unknown": self.unknown, "complete": self.complete}
 
-def check_report(product: Product, report: dict, *, now=None) -> Checked:
+
+def check_week_report(product: Product, report: dict, *, now=None) -> Checked:
     """A product's weekly report (already shaped by its schema) as rows to store. UsageError on anything canopy does
     not take: another product, a week that is not a Monday or has not begun, a key that is not kebab-case, a negative
     or non-int value, an error class that is not a class name, a split that is more than its total, a count made
@@ -168,7 +173,7 @@ def check_report(product: Product, report: dict, *, now=None) -> Checked:
         out.rows.append(Row(v.UNMAPPED, v.REQUESTS, _count(unmapped["requests"], "unmapped.requests")))
     out.counted = Counted(
         at=at, whole=report.get("complete") is not False, definitions=_definitions(report.get("definitions") or {}),
-        counted_from=tuple(sorted({s for s in report.get("source") or [] if v.COUNTED_FROM.match(s)})),
+        counted_from=tuple(sorted({s for s in report.get("source") or [] if v.COUNTED_FROM.fullmatch(s)})),
         areas_version=report.get("areas_version") or "")
     return out
 
@@ -197,7 +202,7 @@ def _definitions(raw: dict) -> dict:
     for metric, said in raw.items():
         if metric not in v.PAYLOAD_METRICS:
             raise UsageError(f"definitions names only {', '.join(v.PAYLOAD_METRICS)}")
-        if not v.MEANING.match(said["means"]):
+        if not v.MEANING.fullmatch(said["means"]):
             raise UsageError(f"definitions.{metric}.means is one line of at most 300 characters, with no address")
         out[metric] = {"version": said["version"], "means": said["means"].strip()}
     return out
@@ -212,7 +217,7 @@ def _count(value, where: str) -> int:
 def ingest(product: Product, report: dict, *, via: str = "", now=None) -> Checked:
     """Check a product's report and store it. One with no number for an area canopy holds changes nothing: it would
     empty the week."""
-    got = check_report(product, report, now=now)
+    got = check_week_report(product, report, now=now)
     if all(r.area == v.UNMAPPED for r in got.rows):
         got.rows = []
     stored = store(product, got.week_start, AreaWeek.PRODUCT, got.rows, counted=replace(got.counted, via=via), now=now)
@@ -294,6 +299,16 @@ def metrics_out(newest: AreaReport | None) -> list[dict]:
              "version": newest.version(m) if newest is not None else 0} for m in v.PAYLOAD_METRICS]
 
 
+def _split_of_week(s: AreaSeries | None, i: int) -> dict[str, dict[str, int]]:
+    """Week `i`'s numbers by whose they are, leaving out an actor with none."""
+    out = {}
+    for actor, by_metric in (s.by_actor if s is not None else {}).items():
+        numbers = {metric: vals[i] for metric, vals in by_metric.items() if vals[i] is not None}
+        if numbers:
+            out[actor] = numbers
+    return out
+
+
 def product_usage(p: Product, weeks: int, *, now=None) -> dict:
     """The last `weeks` (1-`MAX_WEEKS`) Monday weeks of `p`'s area numbers, oldest first, the shape of
     `ProductUsageOut`: every live area (and any area or `_unmapped` row a week holds), each week's metrics, their split
@@ -316,8 +331,7 @@ def product_usage(p: Product, weeks: int, *, now=None) -> dict:
                     "weeks": [{"week_start": m,
                                "metrics": {k: vals[i] for k, vals in (s.values.items() if s else ()) if
                                            vals[i] is not None},
-                               "by_actor": {a: got_ for a, by in (s.by_actor.items() if s else ()) if
-                                            (got_ := {k: vals[i] for k, vals in by.items() if vals[i] is not None})},
+                               "by_actor": _split_of_week(s, i),
                                "error_classes": s.error_classes[i] if s else {}} for i, m in enumerate(mondays)]})
     return {"product": p.slug, "workspace": p.workspace_id, "weeks": mondays, "areas": out,
             "metrics": metrics_out(next((held[(p.slug, m)] for m in reversed(mondays) if (p.slug, m) in held), None)),

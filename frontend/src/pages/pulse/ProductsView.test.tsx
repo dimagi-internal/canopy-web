@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { PulseProductsOut } from '@/api/products'
@@ -41,9 +41,11 @@ const getPulseProducts = vi.fn(async () => DATA)
 const editArea = vi.fn<(p: string, k: string, b: object) => Promise<void>>(async () => {})
 const CHANGE = { area_key: 'cea', action: 'edited', via: 'edit', by: 'Owner', agent: '', by_for: '', at: '2026-12-21T00:00:00Z',
   before: { name: 'Cost', kind: 'feature' }, after: { name: 'CEA', kind: 'feature' } }
+const CHANGES = [CHANGE, { ...CHANGE, action: 'created', via: 'import:new', by: '', before: null }]
+const listAreaChanges = vi.fn(async () => CHANGES)
 const createProduct = vi.fn<(b: object) => Promise<void>>(async () => {})
 const linkProductSite = vi.fn<(p: string, s: string) => Promise<void>>(async () => {})
-const mintProductKey = vi.fn<(p: string, l: string) => Promise<object>>(async () => ({ ...KEY, key: 'cprk_once' }))
+const mintProductKey = vi.fn<(p: string, l: string) => Promise<object>>(async (_, label) => ({ ...KEY, label, key: 'cprk_once' }))
 const revokeProductKey = vi.fn<(p: string, id: number) => Promise<void>>(async () => {})
 const KEY = { id: 7, product: 'connect-labs', label: 'prod', created_by: 'Owner', created_at: '2026-12-21T00:00:00Z',
   last_used_at: null, revoked_at: null }
@@ -58,7 +60,7 @@ vi.mock('@/api/products', async (orig) => ({
   mintProductKey: (p: string, l: string) => mintProductKey(p, l),
   revokeProductKey: (p: string, id: number) => revokeProductKey(p, id),
   editArea: (p: string, k: string, b: object) => editArea(p, k, b),
-  listAreaChanges: async () => [CHANGE, { ...CHANGE, action: 'created', via: 'import:new', by: '', before: null }],
+  listAreaChanges: () => listAreaChanges(),
 }))
 
 const { ProductsView } = await import('./ProductsView')
@@ -71,7 +73,8 @@ describe('ProductsView', () => {
     const row = await screen.findByTestId('pulse-product-area-cea')
     expect(row.textContent).toContain('142')
     expect(row.textContent).toContain('60%')
-    expect(row.textContent).toContain('Spike')
+    expect(row.textContent).toContain('requests')
+    expect(row.textContent).toMatch(/Spike, .*142 vs 25/)
   })
 
   it('reads a foundation by whether it works, not by who uses it', async () => {
@@ -80,7 +83,7 @@ describe('ProductsView', () => {
     expect(group.textContent).not.toContain('Top share')
     const row = screen.getByTestId('pulse-product-area-sign-in')
     expect(row.textContent).toContain('2.1%')          // 3 errors in 142 uses
-    expect(row.textContent).toContain('Failing more')
+    expect(row.textContent).toMatch(/Failing more, .*2 vs 0.5 errors per 100 uses/)
     expect(row.textContent).not.toContain('60%')
   })
 
@@ -101,6 +104,17 @@ describe('ProductsView', () => {
     expect(log.textContent).toContain('CEA added by the product’s own list')
   })
 
+  it('adds an edit made on this page to the history that is open', async () => {
+    renderWithRouter(<ProductsView slug="connect" weeks={8} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'What changed in this list' }))
+    const log = await screen.findByTestId('area-history-connect-labs')
+    listAreaChanges.mockResolvedValueOnce([{ ...CHANGE, action: 'retired' }, ...CHANGES])
+    fireEvent.click(screen.getByRole('button', { name: 'Edit CEA' }))
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('Name'), { target: { value: 'Cost' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(log.textContent).toContain('CEA retired by Owner'))
+  })
+
   it('says how much of the use was agents, and what each number counts', async () => {
     renderWithRouter(<ProductsView slug="connect" weeks={8} />)
     expect((await screen.findByTestId('pulse-product-area-cea')).textContent).toContain('79%')
@@ -117,6 +131,36 @@ describe('ProductsView', () => {
     renderWithRouter(<ProductsView slug="connect" weeks={8} />)
     expect((await screen.findByTestId('pulse-product-connect-labs')).textContent).toContain('has not reported that week')
     expect(screen.getByTestId('pulse-product-area-cea').textContent).not.toMatch(/\d/)
+    expect(within(screen.getByTestId('pulse-product-area-cea')).queryByRole('img')).toBeNull()
+  })
+
+  it('breaks the line at a week nobody reported, instead of drawing it as zero', async () => {
+    const weeks = ['2026-11-23', '2026-11-30', '2026-12-07'].map((start) => ({ start, end: start, partial: false }))
+    const [p] = DATA.products
+    const nobody = [null, null, null]
+    getPulseProducts.mockResolvedValueOnce({ ...DATA, weeks, products: [{ ...p,
+      reports: [report('2026-11-23', 'complete'), report('2026-11-30', 'none'), report('2026-12-07', 'complete')],
+      areas: [{ ...p.areas[0], usage: { ...usage, work: [50, 0, 60], by_people: nobody, by_agents: nobody,
+        people: nobody, errors: nobody, top_share_pct: nobody, flags: [] } }] }] })
+    renderWithRouter(<ProductsView slug="connect" weeks={8} />)
+    const line = within(await screen.findByTestId('pulse-product-area-cea')).getByRole('img')
+    expect(line.querySelectorAll('polyline')).toHaveLength(2)
+  })
+
+  it('explains a product with no areas, and leaves out what would explain numbers it does not have', async () => {
+    getPulseProducts.mockResolvedValueOnce({ ...DATA, products: [{ ...DATA.products[0], areas: [] }] })
+    renderWithRouter(<ProductsView slug="connect" weeks={8} />)
+    expect(await screen.findByText('No areas yet.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Setup guide' })).toBeTruthy()
+    expect(screen.queryByText('What these numbers count')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'What changed in this list' })).toBeNull()
+  })
+
+  it('says there are no products, and that one can be added', async () => {
+    getPulseProducts.mockResolvedValueOnce({ ...DATA, products: [] })
+    renderWithRouter(<ProductsView slug="connect" weeks={8} />)
+    expect(await screen.findByText('No products here yet.')).toBeTruthy()
+    expect(screen.getByText(/Add the first one below/)).toBeTruthy()
   })
 
   it('lets a manager link the host site the product signs with', async () => {
@@ -126,14 +170,43 @@ describe('ProductsView', () => {
     await waitFor(() => expect(linkProductSite).toHaveBeenCalledWith('connect-labs', 'labs-site'))
   })
 
-  it('shows a new key once and revokes one', async () => {
-    renderWithRouter(<ProductsView slug="connect" weeks={8} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'How it reports' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Make a key' }))
-    expect(await screen.findByText('cprk_once')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
-    await waitFor(() => expect(revokeProductKey).toHaveBeenCalledWith('connect-labs', 7))
-    expect(screen.getByText('cprk_once')).toBeTruthy()       // reading the keys again must not lose the one shown once
+  describe('product keys', () => {
+    const openKeys = async () => {
+      renderWithRouter(<ProductsView slug="connect" weeks={8} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'How it reports' }))
+      return screen.findByLabelText('Where the key will live')
+    }
+
+    it('makes a key only once it says where the key will live', async () => {
+      const where = await openKeys()
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Make a key' }).disabled).toBe(true)
+      fireEvent.change(where, { target: { value: 'Shop secrets' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Make a key' }))
+      expect((await screen.findByTestId('new-product-key')).textContent).toContain('The new key for Shop secrets')
+      expect(mintProductKey).toHaveBeenCalledWith('connect-labs', 'Shop secrets')
+    })
+
+    it('keeps a new key on screen until the person has stored it', async () => {
+      fireEvent.change(await openKeys(), { target: { value: 'Shop secrets' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Make a key' }))
+      await screen.findByText('cprk_once')
+      fireEvent.click(screen.getByRole('button', { name: 'How it reports' }))
+      expect(screen.queryByLabelText('Host site')).toBeNull()
+      expect(screen.getByText('cprk_once')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'I have stored it' }))
+      expect(screen.queryByText('cprk_once')).toBeNull()
+    })
+
+    it('revokes a key only after asking about it by name', async () => {
+      const asked = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      await openKeys()
+      fireEvent.click(screen.getByRole('button', { name: 'Revoke prod' }))
+      expect(asked.mock.lastCall?.[0]).toContain('Revoke prod?')
+      expect(revokeProductKey).not.toHaveBeenCalled()
+      asked.mockReturnValue(true)
+      fireEvent.click(screen.getByRole('button', { name: 'Revoke prod' }))
+      await waitFor(() => expect(revokeProductKey).toHaveBeenCalledWith('connect-labs', 7))
+    })
   })
 
   it('adds a product to the workspace', async () => {

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -2566,3 +2567,35 @@ def test_signed_in_reads_a_refusal_not_a_blip(cloud_runner, monkeypatch):
         assert cloud_runner._signed_in() is want, status
 
 
+
+
+# ── its own errors ──────────────────────────────────────────────────────────
+
+
+def test_a_failure_it_logs_and_survives_is_reported_without_its_words(cloud_runner, monkeypatch):
+    from canopy_sdk import errors
+    sent = []
+    monkeypatch.setattr(errors.Reporter, "start", lambda self: None)
+    monkeypatch.setattr(cloud_runner, "_api", lambda method, path, body, **kw: (
+        sent.append((method, path, body)), (200, {}))[1])
+    monkeypatch.setattr(cloud_runner, "_count_error", cloud_runner._count_error)      # put back afterwards
+    try:
+        cloud_runner._report_errors("r-1")
+        for exc in (KeyError("pat@example.org"), OSError("the network"), cloud_runner.ForkError("no such session")):
+            try:
+                raise exc
+            except Exception as caught:
+                cloud_runner._log(f"warn: it failed: {caught}")
+        cloud_runner._log("nothing is wrong here")
+        assert errors._installed.send()
+    finally:
+        errors.uninstall()
+    [(method, path, body)] = sent
+    assert (method, path) == ("POST", "/runners/r-1/errors") and "source" not in body
+    assert [p["type"] for p in body["problems"]] == ["KeyError"] and "pat@" not in str(body)
+
+
+def test_a_clone_without_the_sdk_costs_the_reports_and_nothing_else(cloud_runner, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "canopy_sdk", None)
+    cloud_runner._report_errors("r-1")
+    assert "error reports: off" in capsys.readouterr().out

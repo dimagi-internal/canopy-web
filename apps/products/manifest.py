@@ -1,4 +1,4 @@
-"""A product's area manifest (`.canopy/product-areas.yaml`, CONTRACT §1): read it, check it, and diff it against the
+"""A product's area manifest (`.canopy/product-areas.yaml`): read it, check it, and diff it against the
 areas canopy holds.
 
 The manifest lives in the product's own repo and is written, by an agent as a rule, from reviewing its code and docs. An
@@ -18,8 +18,6 @@ from . import vocabulary as v
 MOST_AREAS = 60
 #: The largest manifest text read, in characters.
 MAX_TEXT = 200_000
-NAME_MAX = 100
-DESCRIPTION_MAX = 500
 
 
 class ManifestError(ValueError):
@@ -46,6 +44,7 @@ class AreaSpec:
 @dataclass(frozen=True)
 class Manifest:
     product: str
+    #: What the file calls the product, for whoever reads the file: canopy keeps the name its owners gave it.
     name: str
     areas: tuple[AreaSpec, ...]
 
@@ -67,22 +66,17 @@ def load(raw) -> dict:
     return got
 
 
-def _text(value, what: str, most: int, *, required: bool = False) -> str:
-    if value is None:
-        value = ""
-    if not isinstance(value, str):
-        raise ManifestError(f"{what} is text")
-    value = " ".join(value.split())
-    if required and not value:
-        raise ManifestError(f"{what} is required")
-    if len(value) > most:
-        raise ManifestError(f"{what} is at most {most} characters")
-    return value
+def _line(value, what: str, most: int, *, required: bool = False) -> str:
+    try:
+        return v.one_line(value, what, most, required=required)
+    except ValueError as e:
+        raise ManifestError(str(e)) from e
 
 
 def parse(raw) -> Manifest:
     """`raw` checked: a kebab-case product slug, and areas each with a unique kebab-case key, a name, a description, a
-    kind (`vocabulary.AREA_KINDS`, a feature when left out) and matchers of the kinds `vocabulary.MATCHER_KINDS` names. ManifestError saying where, otherwise."""
+    kind (`vocabulary.AREA_KINDS`, a feature when left out) and matchers of the kinds `vocabulary.MATCHER_KINDS` names.
+    ManifestError saying where, otherwise."""
     data = load(raw)
     extra = set(data) - {"product", "name", "areas", "description"}
     if extra:
@@ -114,10 +108,10 @@ def parse(raw) -> Manifest:
             matchers = v.check_matchers({k: row[k] for k in v.MATCHER_KINDS if k in row})
         except ValueError as e:
             raise ManifestError(f"areas[{i}] ({key}): {e}") from e
-        specs.append(AreaSpec(key=key, name=_text(row.get("name"), f"areas[{i}].name", NAME_MAX, required=True),
-                              description=_text(row.get("description"), f"areas[{i}].description", DESCRIPTION_MAX),
+        specs.append(AreaSpec(key=key, name=_line(row.get("name"), f"areas[{i}].name", v.NAME_MAX, required=True),
+                              description=_line(row.get("description"), f"areas[{i}].description", v.DESCRIPTION_MAX),
                               matchers=matchers, kind=kind))
-    return Manifest(product=product, name=_text(data.get("name"), "name", NAME_MAX) or product, areas=tuple(specs))
+    return Manifest(product=product, name=_line(data.get("name"), "name", v.NAME_MAX), areas=tuple(specs))
 
 
 def spec_of(area) -> AreaSpec:
@@ -138,6 +132,15 @@ class Diff:
     #: Keys the manifest and the area disagree on, because a person changed the area here: their word stands.
     kept: list[str] = field(default_factory=list)
 
+    def out(self, product_slug: str) -> dict:
+        """As the routes answer (`schemas.ManifestImportOut`)."""
+        def brief(specs):
+            return [{"key": s.key, "name": s.name} for s in specs]
+
+        return {"product": product_slug, "new": brief(self.new), "changed": brief(want for _, want in self.changed),
+                "gone": brief(self.gone), "back": brief(self.back), "unchanged": self.unchanged,
+                "retired": self.retired, "kept": self.kept}
+
 
 def merged(area, spec: AreaSpec) -> AreaSpec:
     """What `area` becomes under `spec`: each field takes the manifest's word, unless a person changed that field here
@@ -157,8 +160,11 @@ def diff(held, manifest: Manifest, *, dropped: frozenset[str] = frozenset()) -> 
     retired = {a.key for a in held if a.status == "retired"}
     for spec in manifest.areas:
         area = by_key.pop(spec.key, None)
+        if spec.key in dropped:
+            out.back.append(spec)
+            continue
         if spec.key in retired:
-            (out.back if spec.key in dropped else out.retired).append(spec if spec.key in dropped else spec.key)
+            out.retired.append(spec.key)
             continue
         if area is None:
             out.new.append(spec)

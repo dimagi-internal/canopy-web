@@ -5,7 +5,8 @@ from __future__ import annotations
 import datetime as dt
 from typing import Literal
 
-from pydantic import Field
+from canopy_sdk import errors as wire
+from pydantic import ConfigDict, Field
 
 from apps.common.schemas import StrictModel
 
@@ -141,7 +142,7 @@ class AreaChangeOut(StrictModel):
     at: dt.datetime
 
 
-# ---- weekly area usage (CONTRACT §2) ----------------------------------------------------------------------------
+# ---- weekly area usage ----------------------------------------------------------------------------
 
 class AreaMetricsIn(StrictModel):
     requests: int | None = Field(None, ge=0, le=v.MAX_VALUE)
@@ -332,37 +333,51 @@ class ProductSelfOut(StrictModel):
     areas: list[ProductSelfAreaOut]
 
 
-class ErrorFrame(StrictModel):
+class _AsSent(StrictModel):
+    """A value is taken as it was sent or refused: "3" is not 3, and nothing is trimmed, as `check_report` has it."""
+
+    model_config = ConfigDict(strict=True, str_strip_whitespace=False)
+
+
+class ErrorFrame(_AsSent):
     """One step of a code path. The product's own files are relative to its root; code canopy cannot name is `other`."""
 
-    file: str = Field(max_length=200)
-    function: str = Field(max_length=150)
-    line: int = Field(ge=0, le=10**6)
+    file: str
+    function: str
+    line: int = Field(ge=0)
 
 
-class ErrorProblemIn(StrictModel):
-    """One kind of error, since the last report. The shapes are `canopy_sdk.errors.check_report`'s: no field here can
-    hold a sentence."""
+class ErrorProblemIn(_AsSent):
+    """One kind of error, since the last report. These are the names and types of the fields; what each may hold, and how
+    long, is `canopy_sdk.errors.check_report`'s to say, for every report however it arrives. No field can hold a
+    sentence."""
 
-    type: str = Field(max_length=150, description="The exception's class, dotted by its module.")
-    file: str = Field(max_length=200)
-    function: str = Field(max_length=150)
-    line: int = Field(ge=0, le=10**6)
-    count: int = Field(ge=1, le=10**9)
-    first_at: str = Field(max_length=40, description="ISO 8601, with a time zone.")
-    last_at: str = Field(max_length=40)
-    area: str = Field("", max_length=64, description="The product area it is in, when the product knows.")
-    request_id: str = Field("", max_length=100)
-    frames: list[ErrorFrame] = Field(max_length=26, description="The latest time's code path, outermost first.")
+    type: str = Field(description="The exception's class, dotted by its module.")
+    file: str
+    function: str
+    line: int = Field(ge=0)
+    count: int = Field(ge=1)
+    first_at: str = Field(description="ISO 8601, with a time zone.")
+    last_at: str
+    area: str = Field("", description="The product area it is in, when the product knows.")
+    request_id: str = ""
+    frames: list[ErrorFrame] = Field(max_length=wire.MAX_FRAMES + 1,
+                                     description="The latest time's code path, outermost first.")
 
 
-class ErrorReportIn(StrictModel):
-    product: str = Field(max_length=64)
-    report_id: str = Field(max_length=32, description="32 hex characters, new for each report and kept for a retry.")
-    release: str = Field("", max_length=64)
-    source: Literal["", "web", "worker"] = Field(
-        "", description="What sent it: a process serving the site, or one working in the background.")
-    problems: list[ErrorProblemIn] = Field(max_length=100)
+class RunnerErrorReportIn(_AsSent):
+    """What a runner says of its errors. Which product and what kind of process it is are not its to say."""
+
+    report_id: str = Field(description="32 hex characters, new for each report and kept for a retry.")
+    release: str = Field("", description="The release that had the errors; for a runner, the commit it was built from.")
+    problems: list[ErrorProblemIn] = Field(max_length=wire.MAX_PROBLEMS)
+
+
+class ErrorReportIn(RunnerErrorReportIn):
+    product: str
+    source: Literal["", "web", "worker", "installed"] = Field(
+        "", description="What sent it: a process serving the site, one working in the background, or a copy installed "
+                        "on somebody's own machine.")
 
 
 class ErrorReportOut(StrictModel):
@@ -372,6 +387,8 @@ class ErrorReportOut(StrictModel):
     test: bool
     # This `report_id` was already counted.
     again: bool
+    # New problems canopy had no room for: it holds as many open ones of this product as it keeps.
+    not_kept: int
 
 
 class ProblemAgentOut(StrictModel):
@@ -383,8 +400,9 @@ class ProductProblemOut(StrictModel):
     id: int
     # `silence` is the product, or the part of it `source` names, having stopped reporting.
     kind: Literal["error", "silence"]
-    # Where the latest one happened: the website, the background worker, or "" when the product did not say.
-    source: Literal["", "web", "worker"]
+    # Where the latest one happened: the website, the background worker, a copy installed on somebody's machine, or ""
+    # when the product did not say.
+    source: Literal["", "web", "worker", "installed"]
     type: str
     file: str
     function: str
@@ -444,6 +462,12 @@ class ProductProblemsOut(StrictModel):
     open: int
     fixed: int
     ignored: int
+    # canopy keeps so many problems of one product, and none of these is fixed, so there is nothing to forget: a new kind
+    # of error is not kept.
+    full: bool
+    # The days (UTC) of the last 30 it was silent for part of: a problem's count on one is not the whole day's.
+    quiet_days: list[dt.date]
+    # The latest of the `status` asked for, at most 200: `open`, `fixed` and `ignored` say how many there are.
     problems: list[ProductProblemOut]
 
 

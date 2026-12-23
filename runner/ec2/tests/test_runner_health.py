@@ -141,7 +141,8 @@ def test_every_package_the_box_imports_moves_the_deployed_sha(cloud_runner, monk
     paths = re.search(r'^\s*PATHS="([^"]+)"', workflow, re.M).group(1).split()
     exposed = []
     monkeypatch.setattr(cloud_runner, "_expose_repo_package",
-                        lambda repo, name, purpose, parent="packages": exposed.append(f"{parent}/{name}"))
+                        lambda repo, name, purpose, parent="packages", folder="": exposed.append(
+                            f"{folder}/{name}" if folder else f"{parent}/{name}"))
     cloud_runner._expose_repo_packages(pathlib.Path("/nowhere"))
     assert exposed
     for pkg in exposed:

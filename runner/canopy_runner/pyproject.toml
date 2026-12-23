@@ -20,6 +20,8 @@ dependencies = [
     # The ACP client the cloud runner drives Claude headless with — the `claude-cli`
     # session runtime (desktop.py) runs the same executor on a laptop.
     "canopy-acp",
+    # The canopy SDK: how the runner reports its own errors, as any product does (error_report.py).
+    "dimagi-canopy",
 ]
 
 [project.optional-dependencies]
@@ -50,6 +52,7 @@ dev = ["cryptography>=42"]
 canopy-cron = { path = "../../packages/canopy_cron", editable = true }
 canopy-transcript = { path = "../../packages/canopy_transcript", editable = true }
 canopy-acp = { path = "../canopy_acp", editable = true }
+dimagi-canopy = { path = "../../sdk/python", editable = true }
 
 [project.scripts]
 canopy-runner = "canopy_runner.main:main"

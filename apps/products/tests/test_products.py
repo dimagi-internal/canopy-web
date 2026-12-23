@@ -8,9 +8,12 @@ import json
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 
 from apps.products import manifest as mf
+from apps.products import services
 from apps.products import vocabulary as v
 from apps.products.models import AreaChange, AreaReport, AreaWeek, Product, ProductArea
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -159,6 +162,49 @@ def test_what_a_person_changed_added_or_retired_an_import_leaves_alone(world):
     imported(world, MANIFEST.replace("name: CEA", "name: Third"))
     cea.refresh_from_db()
     assert cea.name == "Third"
+
+
+@pytest.mark.django_db
+def test_a_manifest_says_what_the_areas_are_and_not_what_the_product_is_called(world):
+    client(world["owner"]).patch("/api/w/connect/products/connect-labs", data=json.dumps({"name": "Labs"}),
+                                 content_type="application/json")
+    imported(world, MANIFEST)
+    world["product"].refresh_from_db()
+    assert (world["product"].name, world["product"].repos) == ("Labs", ["connect-labs"])
+
+
+@pytest.mark.django_db
+def test_an_edit_saves_only_what_it_was_given(world):
+    """Two people edit at once: the second must not put back what the first changed."""
+    held = Product.objects.get(pk=world["product"].pk)
+    Product.objects.filter(pk=held.pk).update(description="Set meanwhile", manifest_sha="f" * 64)
+    services.edit_product(held, name="Labs")
+    now = Product.objects.get(pk=held.pk)
+    assert (now.name, now.description, now.manifest_sha) == ("Labs", "Set meanwhile", "f" * 64)
+
+
+@pytest.mark.parametrize(("pattern", "path", "claims"), [
+    ("shop/pay/**", "shop/pay/cards/api.py", True), ("shop/pay/", "shop/pay/cards/api.py", True),
+    ("shop/pay/", "shop/payroll/api.py", False), ("shop/pay.py", "shop/pay.py", True), ("shop/pay", "shop/pay/x.py", False),
+])
+def test_what_code_a_matcher_claims(pattern, path, claims):
+    assert v.path_matches(pattern, path) is claims
+
+
+@pytest.mark.parametrize("word", ["shop\n", "Shop", "shop--x", "", "a" * 65])
+def test_a_key_is_one_word(word):
+    assert not v.is_key(word) and v.is_key("shop-x")
+
+
+@pytest.mark.django_db
+def test_listing_many_products_costs_no_more_than_listing_one(world, django_assert_max_num_queries):
+    c = client(world["owner"])
+    with CaptureQueriesContext(connection) as one:
+        assert c.get("/api/w/connect/products").status_code == 200
+    for i in range(8):
+        Product.objects.create(slug=f"p{i}", name=f"P{i}", workspace=world["product"].workspace)
+    with django_assert_max_num_queries(len(one)):
+        assert len(c.get("/api/w/connect/products").json()) == 9
 
 
 def test_an_area_is_a_feature_or_a_foundation():

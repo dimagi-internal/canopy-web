@@ -564,6 +564,13 @@ class Client:
         _, payload = self._call("GET", f"/runners/{runner_id}/backfills")
         return (payload or {}).get("backfills", [])
 
+    def post_errors(self, runner_id: str, report: dict) -> tuple[int, dict | None]:
+        """This runner's own errors (error_report.py). Sent once: its reporter tries again itself."""
+        try:
+            return self._call("POST", f"/runners/{runner_id}/errors", report, retry=False)
+        except ClientError as exc:
+            return exc.status or 0, None
+
     def usage_scope(self, runner_id: str) -> dict:
         """{"repos": [...]} — what the usage report scans (canopy-web
         `events.usage.scope`)."""

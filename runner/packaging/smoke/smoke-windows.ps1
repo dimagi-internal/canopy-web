@@ -84,7 +84,7 @@ Check "canopy-runner --version names the stamped sha" {
   $v.Trim()
 }
 Check "bundled python imports the runner and its deps" {
-  & $Py -I -B -c "import canopy_runner, canopy_acp, canopy_cron, canopy_transcript, cryptography, websocket; from canopy_runner import _build_info as b; assert b.SHA == '$($Record.sha)'; assert getattr(b, 'PLATFORM', None) == 'windows-x86_64', b; print('ok')"
+  & $Py -I -B -c "import canopy_runner, canopy_acp, canopy_cron, canopy_transcript, canopy_sdk.errors, cryptography, websocket; from canopy_runner import _build_info as b; assert b.SHA == '$($Record.sha)'; assert getattr(b, 'PLATFORM', None) == 'windows-x86_64', b; print('ok')"
 }
 Check "bundled pythonw.exe present" { Assert (Test-Path (Join-Path $Rt 'python\pythonw.exe')) "missing" }
 Check "bundled node is $($Versions.node.version)" {

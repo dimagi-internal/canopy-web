@@ -83,6 +83,9 @@ class Config:
     # messages per session (a "recent tail", not the full transcript); `_count` caps
     # how many of the top (most-recently-active) sessions get a tail each tick.
     session_tail_limit: int = 8
+    # Tell canopy which kinds of error this runner's own code had (error_report.py): the
+    # kind, where in the code, how often. Never what an error said. False = send none.
+    report_errors: bool = True
     # Cover every reported session (report cap is 30), not just the most-recent few,
     # so a project-grouped list doesn't show tails on some rows and not others. The
     # bounded tail-read (TAIL_BYTES) keeps ~30 transcript reads/tick cheap.
