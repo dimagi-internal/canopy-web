@@ -192,7 +192,8 @@ def _card(user, project) -> str:
     if project.is_specialty:
         lines.append(f"A specialty: a way of working, not a piece of work. Use it when: {project.use_when}")
     if (project.outcome or "").strip():
-        lines.append(f"{'What good looks like' if project.is_specialty else 'Done looks like'}: {project.outcome.strip()}")
+        heading = "What good looks like" if project.is_specialty else "Done looks like"
+        lines.append(f"{heading}: {project.outcome.strip()}")
     rows = work.services_of(project, origin=base_url())
     kb = next((r for r in rows if r["kind"] == "kb"), None)
     if kb and _kb_readable(user, project):
