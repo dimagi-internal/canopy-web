@@ -146,7 +146,9 @@ export function TriggersSection(): JSX.Element {
                       <span className="block text-[11px] text-warning">{row.missed_reason}</span>
                     )}
                     {row.created_by_email && (
-                      <span className="block text-[11px] text-muted-foreground">set up by {row.created_by_email}</span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        {row.created_via_agent ? `set up by ${row.created_via_agent} for ${row.created_by_email}` : `set up by ${row.created_by_email}`}
+                      </span>
                     )}
                     {row.stopped && (
                       <span className="block text-[11px] text-destructive">Stopped: {row.stopped}</span>

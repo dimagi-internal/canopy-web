@@ -85,6 +85,20 @@ def of(user) -> OnBehalf | None:
     return getattr(user, ATTR, None) if user is not None else None
 
 
+def asked_by(user) -> OnBehalf | None:
+    """`of`, for a service function REST and an MCP tool both call: the MCP path notes the
+    login (`remember`) without attaching its person, so work them out from it here, checked
+    exactly as `attach` checks them."""
+    ob = of(user)
+    cred = getattr(user, CREDENTIAL_ATTR, None) if user is not None else None
+    if ob is not None or not cred:
+        return ob
+    try:
+        return _check(user, cred, None, session_login_live=True)
+    except Refused:
+        return None
+
+
 def subject(user):
     """Whose access a decision is judged on: the person the request acts for, else the
     caller itself."""

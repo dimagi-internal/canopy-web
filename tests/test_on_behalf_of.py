@@ -249,3 +249,112 @@ def test_between_the_persons_messages_a_held_session_login_still_works_for_them(
     r = _dispatch(world, bearer, runner_id=None)
     assert r.status_code == 201, r.content
     assert "on_behalf_of" not in Turn.objects.get(pk=r.json()["id"]).origin_ref
+
+
+# --- a trigger an agent sets up in someone's turn is that person's ---------------------------
+
+
+def _schedule(bearer, slug="hal", **body):
+    return Client().post(f"/api/agents/{slug}/schedules/",
+                         {"name": "Daily findings", "prompt": "/hal:turn", "cron": "0 13 * * *", **body},
+                         content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {bearer}")
+
+
+def _fired(schedule):
+    """The turn a slot of it makes, as the clock would stamp it."""
+    from apps.harness import schedule_turns
+
+    by = schedule_turns.schedule_initiator(schedule)
+    return Turn(agent=schedule.agent, initiator_kind=by.kind, initiator_via=by.via, initiator_user=by.user)
+
+
+def test_a_schedule_asked_for_in_a_persons_turn_is_theirs_and_says_the_agent_set_it_up(world):
+    from apps.events.models import Event
+    from apps.harness.models import AgentSchedule
+    from apps.harness.turn_asker import accountable_person, asking_person
+
+    r = _schedule(_login(world, _turn(world)))
+    assert r.status_code == 201, r.content
+    assert (r.json()["created_by_email"], r.json()["created_via_agent"]) == (JJ, "hal")
+    made = AgentSchedule.objects.get(pk=r.json()["id"])
+    assert (made.created_by, made.updated_by) == (world["jj"], world["hal"].user)
+    # Its runs answer to the person, but the person did not ask for each run.
+    assert accountable_person(_fired(made)) == world["jj"]
+    assert asking_person(_fired(made)) is None
+    assert Event.objects.filter(kind="agent.on_behalf.decided", summary__contains="Daily findings").exists()
+
+
+def test_a_schedule_an_agent_sets_up_on_its_own_stays_its_own(world):
+    from apps.harness.models import AgentSchedule
+
+    own = world["hal"].user
+    stored, _ = PersonalToken.create_for_user(user=own, label="canopy-pat")
+    scheduled = _turn(world)
+    Turn.objects.filter(pk=scheduled.pk).update(initiator_kind=who.SYSTEM, initiator_via="schedule:1")
+    unverified = _turn(world, assurance="none")
+    for i, bearer in enumerate([stored, _login(world, scheduled), _login(world, unverified)]):
+        r = _schedule(bearer, name=f"own {i}")
+        assert r.status_code == 201, r.content
+        assert r.json()["created_via_agent"] is None
+        assert AgentSchedule.objects.get(pk=r.json()["id"]).created_by == own
+
+
+def test_a_schedule_for_an_editor_is_bounded_by_them(world):
+    """An editor's schedule runs manual on an agent they do not administer; having the agent
+    set it up for them does not lift that."""
+    from apps.harness import turn_mode
+    from apps.harness.models import AgentSchedule
+
+    r = _schedule(_login(world, _turn(world, by=world["colleague"])))
+    assert r.json()["created_by_email"] == "col@dimagi.com"
+    capped = turn_mode._accountable_cap(_fired(AgentSchedule.objects.get(pk=r.json()["id"])), world["hal"])
+    assert capped is not None and capped.mode == "manual"
+
+
+def test_someone_who_could_not_set_it_up_is_not_recorded_as_its_creator(world):
+    """A trigger recorded to them would never fire (`triggers.refusal`)."""
+    from apps.harness import triggers
+    from apps.harness.models import AgentSchedule
+
+    viewer = User.objects.create_user("v", "v@dimagi.com", "pw")
+    wsvc.ensure_member(world["ws"], viewer, WorkspaceMembership.VIEWER)
+    r = _schedule(_login(world, _turn(world, by=viewer)))
+    assert r.status_code == 201, r.content
+    made = AgentSchedule.objects.get(pk=r.json()["id"])
+    assert (made.created_by, made.created_via_agent) == (world["hal"].user, None)
+    assert triggers.refusal(made) is None
+
+
+def test_asking_for_it_does_not_let_the_agent_set_up_more_than_it_may(world):
+    """jj may set up an auto trigger; hal's own login may not, in jj's turn or out of it."""
+    r = Client().post("/api/agents/hal/triggers/",
+                      {"name": "auto", "prompt": "/hal:turn", "cron": "0 13 * * *", "turn_mode": "auto"},
+                      content_type="application/json",
+                      HTTP_AUTHORIZATION=f"Bearer {_login(world, _turn(world))}")
+    assert r.status_code == 403, r.content
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_schedule_set_up_through_the_mcp_tool_is_the_persons_too(world):
+    """The tool an agent actually calls: MCP notes its login without attaching the person."""
+    from asgiref.sync import async_to_sync
+    from fastmcp.server.auth import AccessToken
+    from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
+
+    from apps.mcp.server import mcp
+    from apps.tokens.principal import resolve_bearer
+
+    own = world["hal"].user
+    bearer = _login(world, _turn(world))
+    token_id = resolve_bearer(bearer).token.pk
+    claims = {"sub": str(own.pk), "user_id": own.pk, "auth_method": "pat", "credential_type": "pat",
+              "token_id": token_id}
+    held = auth_context_var.set(AuthenticatedUser(
+        AccessToken(token="t", client_id="c", scopes=["canopy:user"], claims=claims)))
+    try:
+        made = async_to_sync(mcp.call_tool)("create_schedule", {
+            "slug": "hal", "workspace": world["ws"].slug, "name": "Daily findings",
+            "prompt": "/hal:turn", "cron": "0 13 * * *"}).structured_content
+    finally:
+        auth_context_var.reset(held)
+    assert (made["created_by_email"], made["created_via_agent"]) == (JJ, "hal")

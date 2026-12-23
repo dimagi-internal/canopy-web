@@ -44831,6 +44831,8 @@ export interface components {
             readonly missed_reason: string;
             /** Created By Email */
             readonly created_by_email?: string | null;
+            /** Created Via Agent */
+            readonly created_via_agent?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -45068,6 +45070,8 @@ export interface components {
             readonly missed_reason: string;
             /** Created By Email */
             readonly created_by_email?: string | null;
+            /** Created Via Agent */
+            readonly created_via_agent?: string | null;
             /**
              * Created At
              * Format: date-time
