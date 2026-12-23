@@ -123,6 +123,9 @@ class Grant:
     #: The turn holds an agent task, so a read-only token may also submit that task's result: it is the agent's own
     #: answer, not an act as the asker (`agent_tasks.api` holds it to that one task).
     agent_task: bool = False
+    #: The turn works a managed child for the agent managing it, so a read-only token may also report
+    #: that child's outcome to its parent (`_works_for_its_manager`; `mcp.turn_scope` holds it to its own turns).
+    managed_child: bool = False
 
     def allows_tool(self, name: str) -> bool:
         return any(fnmatch.fnmatchcase(name, g) for g in self.tool_globs)
@@ -183,7 +186,8 @@ def resolve(raw: str) -> Grant | None:
         # Full profile: nothing to list, but still the asker's identity — never
         # the runner's — and only to read: an agent acting for someone else.
         return Grant(turn=current, user=user, all_tools=True, turn_ids=turn_ids, token_id=tok.pk,
-                     read_only=True, agent_task=bool((current.origin_ref or {}).get("agent_task")))
+                     read_only=True, agent_task=bool((current.origin_ref or {}).get("agent_task")),
+                     managed_child=_works_for_its_manager(current, user))
     globs = canopy_tool_globs(profile(agent, current.capability))
     if (current.origin_ref or {}).get("agent_task"):
         # The profile THIS turn runs in, which also reads and answers the task it holds (`with_agent_task`).
@@ -194,6 +198,18 @@ def resolve(raw: str) -> Grant | None:
         return _sensitive_grant(current, agent, globs, user=user, turn_ids=turn_ids,
                                 token_id=tok.pk)
     return Grant(turn=current, user=user, tool_globs=globs, turn_ids=turn_ids, token_id=tok.pk)
+
+
+def _works_for_its_manager(turn: Turn, asker) -> bool:
+    """Whether `turn` runs in a `managed` child session and was asked by the agent managing
+    it. Only then is a report the managing agent's to send; a person's own turn in the
+    child would report in THEIR name, which takes their act-as-you permission."""
+    child = turn.chat_session or turn.canopy_session
+    if asker is None or child is None or not child.parent_session_id or child.owner_agent_id is None:
+        return False
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — cycle: ownership -> harness -> this
+
+    return child.ownership == ownership.MANAGED and child.owner_agent.user_id == asker.pk
 
 
 def _handed_to_session(turn: Turn) -> bool:
