@@ -118,6 +118,7 @@ def _page(m) -> TeamPageOut:
     return TeamPageOut(
         slug=team.slug, name=team.display_name, workspace=team.parent_id or "", role=m.role,
         can_manage=perms.role_allows(m.role, perms.MEMBERS_MANAGE),
-        purpose=team.purpose, people=sorted(people, key=lambda p: p.email), agents=sorted(agent_rows, key=lambda a: a.slug),
+        purpose=team.purpose, people=sorted(people, key=lambda p: p.email),
+        agents=sorted(agent_rows, key=lambda a: a.slug),
         machines=_machines(agents))
 
