@@ -212,6 +212,16 @@ def serving_turn(user, *, session_login_live: bool = False) -> Turn | None:
         return None
 
 
+def serving(user, credential: dict | None):
+    """`serving_turn` for an explicit credential, plus the session a session-scoped login is held for: `(turn,
+    session_id or None)`, or None when the login serves no running turn of its agent."""
+    try:
+        grant, current, _agent = _serving(user, credential, session_login_live=True)
+    except Refused:
+        return None
+    return current, grant.session_id
+
+
 def _check(user, credential: dict | None, email: str | None, *,
            session_login_live: bool = False) -> OnBehalf:
     grant, current, agent = _serving(user, credential, session_login_live=session_login_live)

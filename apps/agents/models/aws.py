@@ -18,8 +18,13 @@ class AgentAwsRoleRequest(models.Model):
     of the agent's workspace, or a canopy superuser, approves it on the approval's page with a
     passkey; approving makes it a grant that lasts `minutes` from then (`expires_at`). Until
     then, or once it is declined, withdrawn, expired or revoked, `aws-credentials` refuses the
-    role to the agent."""
+    role to the agent.
 
+    The request and its grant belong to the one conversation that asked (`asked_from`, `session`, `turn`;
+    `apps/agents/aws_askers.py`), worked out from its login: no other conversation of the agent may use it."""
+
+    #: Who a request belongs to. "" is one filed before this was recorded: it is nobody's.
+    CONVERSATION, PERSON = "conversation", "person"
     PENDING, APPROVED, DECLINED, CANCELLED, EXPIRED, REVOKED = (
         "pending", "approved", "declined", "cancelled", "expired", "revoked")
     STATUSES = (PENDING, APPROVED, DECLINED, CANCELLED, EXPIRED, REVOKED)
@@ -42,6 +47,11 @@ class AgentAwsRoleRequest(models.Model):
     #: The person who asked for the agent; null when the agent's own login asked.
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                      related_name="+")
+    asked_from = models.CharField(max_length=16, blank=True, default="", db_default="")
+    #: The conversation that asked, when it was known then, and the turn it asked in.
+    session = models.ForeignKey("canopy_sessions.Session", null=True, blank=True, on_delete=models.SET_NULL,
+                                related_name="+")
+    turn = models.ForeignKey("harness.Turn", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     approval = models.OneToOneField("approvals.ApprovalRequest", null=True, blank=True, on_delete=models.SET_NULL,
                                     related_name="aws_role_request")
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,

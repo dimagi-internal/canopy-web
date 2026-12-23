@@ -9537,7 +9537,7 @@ export interface paths {
          *     `labs-readwrite` = admin minus guardrails, `labs-config` = app secrets; all fenced), with
          *     the agent stamped on the session (`SourceIdentity=canopy-agent-<slug>`). A fenced role goes to
          *     the agents listed for it, and to another agent only while it holds a live grant a person
-         *     approved (`POST /api/agents/{slug}/aws-role-requests`), for at most the grant's remaining time.
+         *     approved for THIS conversation (`POST /api/agents/{slug}/aws-role-requests`), for at most the grant's remaining time.
          *     404 for a role name canopy-web does not vend; 403 for a browser session, or `approval_required`
          *     (with `request_with`) for a fenced role and no live grant; 502 when AWS refused.
          */
@@ -9561,7 +9561,8 @@ export interface paths {
          * This agent's sealed AWS credentials for a role, for its machine to open
          * @description What this agent's machine can open for `role`: its standing key (`kind: key`, with what to
          *     ask STS), or the session an approver sealed to it for its live sealed grant (`kind: session`).
-         *     404 `no_sealed_source` when neither exists (use `POST aws-credentials`); 409 `session_pending`
+         *     A grant answers only the conversation that asked for it. With neither: 403 `approval_required` for a role
+         *     delivered sealed only, else 404 `no_sealed_source` (use `POST aws-credentials`); 409 `session_pending`
          *     while a sealed grant waits for its approver's browser to hand the session over.
          */
         readonly post: operations["agent_aws_sealed_credentials"];
@@ -9705,9 +9706,12 @@ export interface paths {
          * @description File a request for a role in `settings.CANOPY_AWS_ROLE_AGENTS` (a fenced role), with the
          *     reason and how long it should last. It files an approval (kind `agent.aws_role`) that an owner of
          *     the agent's workspace or a canopy superuser approves on its page (`approval_url`) with a passkey;
-         *     then `POST aws-credentials` vends the role to this agent until the grant ends. 404 for a role
+         *     then `POST aws-credentials` vends the role to this conversation of the agent until the grant ends. 404 for a role
          *     canopy-web does not vend; 422 for a role vended on ask (none today: every role is fenced) or one
-         *     this agent already gets with no approval. While a request for the same role is pending, asking again returns it (200).
+         *     this agent already gets with no approval. The
+         *     request and its grant belong to the conversation that asks, read from its login, or to the person whose own token
+         *     asks; 422 for a login that proves neither. While this asker's request for the same role is pending, asking again
+         *     returns it (200).
          */
         readonly post: operations["request_aws_role"];
         readonly delete?: never;
@@ -44155,6 +44159,8 @@ export interface components {
             readonly Expiration: string;
             /** Rolearn */
             readonly RoleArn: string;
+            /** Grant */
+            readonly grant?: number | null;
         };
         /** AwsCredentialsIn */
         readonly AwsCredentialsIn: {
@@ -44409,6 +44415,18 @@ export interface components {
              * Format: date-time
              */
             readonly created_at: string;
+            /**
+             * Asked From
+             * @default
+             */
+            readonly asked_from: string;
+            /** Session Id */
+            readonly session_id?: string | null;
+            /**
+             * Session Url
+             * @default
+             */
+            readonly session_url: string;
         };
         /** AwsRoleRequestIn */
         readonly AwsRoleRequestIn: {
