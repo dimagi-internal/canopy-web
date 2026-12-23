@@ -339,7 +339,8 @@ def list_product_problems(request: HttpRequest, slug: str,
             "last_test_at": feed.last_test_at if feed else None, "release": feed.release if feed else "",
             "responder": _agent_ref(agent), "responder_chosen": bool(agent and p.responder_id == agent.pk),
             "open": counts.get("open", 0), "fixed": counts.get("fixed", 0), "ignored": counts.get("ignored", 0),
-            "problems": _problems_out(shown)}
+            "full": sum(counts.values()) >= problems.MOST_PROBLEMS,
+            "quiet_days": problems.shown_quiet_days(feed), "problems": _problems_out(shown)}
 
 
 @router.post("/products/{slug}/problems/{problem_id}/decide",

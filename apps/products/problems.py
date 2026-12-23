@@ -171,6 +171,11 @@ def _quiet_days(feed: ErrorFeed, source: str, now: dt.datetime) -> list[str]:
     return sorted(d for d in days if d > oldest)
 
 
+def shown_quiet_days(feed: ErrorFeed | None, now: dt.datetime | None = None) -> list[str]:
+    oldest = ((now or timezone.now()) - dt.timedelta(days=DAYS_SHOWN)).date().isoformat()
+    return [d for d in feed.quiet_days if d > oldest] if feed is not None else []
+
+
 def shown_days(row: ProductProblem, now: dt.datetime | None = None) -> dict[str, int]:
     return _trimmed(row.days, now or timezone.now(), DAYS_SHOWN)
 

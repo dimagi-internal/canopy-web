@@ -69833,6 +69833,10 @@ export interface components {
             readonly fixed: number;
             /** Ignored */
             readonly ignored: number;
+            /** Full */
+            readonly full: boolean;
+            /** Quiet Days */
+            readonly quiet_days: readonly string[];
             /** Problems */
             readonly problems: readonly components["schemas"]["ProductProblemOut"][];
         };
