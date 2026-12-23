@@ -55,6 +55,8 @@ from apps.agents.credentials.delegations import repo_full_name
 from apps.agents.models import Agent, AgentDefinitionRevision, AgentGitRef
 from apps.approvals import services as approvals
 
+from . import checks
+
 logger = logging.getLogger(__name__)
 
 DRAFT, PUBLISHED, SUPERSEDED, DISCARDED = (AgentDefinitionRevision.DRAFT, AgentDefinitionRevision.PUBLISHED,
@@ -225,7 +227,7 @@ def _publish_now(agent: Agent, rev: AgentDefinitionRevision, by, act_as=None,
     rev.acting_agent = act_as.agent if act_as is not None else None
     rev.published_by_agent = admin_agent
     rev.save(update_fields=["status", "published_by", "published_at", "tree", "root_sha256", "commit",
-                            "act_as_grant", "acting_agent", "published_by_agent", "number", "parent"])
+                            "act_as_grant", "acting_agent", "published_by_agent", "number", "parent", "publish_check"])
     if rev.approval_id and not by_approval:
         who = f"{admin_agent.slug} (agent)" if admin_agent is not None else getattr(by, "email", "") or "canopy"
         approvals.supersede(rev.approval_id, by, why=f"Published directly by {who}; no decision is needed.")
@@ -573,7 +575,7 @@ def _merged(agent: Agent, base: AgentDefinitionRevision, live_rev: AgentDefiniti
     return out
 
 
-def publish(agent: Agent, number: int, *, by, expect_root: str = "", act_as=None,
+def publish(agent: Agent, number: int, *, by, expect_root: str = "", act_as=None, skip_checks: bool = False, tested: str = "",
             admin_agent: Agent | None = None, by_approval: bool = False) -> AgentDefinitionRevision:
     """Draft `number` goes live; the old live revision is superseded. A draft made on an
     earlier revision is first brought onto the live one (`_merged`), and takes the next
@@ -595,6 +597,7 @@ def publish(agent: Agent, number: int, *, by, expect_root: str = "", act_as=None
         if behind and rev.parent is None:
             raise Refused(f"revision {number} was drafted on a revision that is no longer live", 409,
                           code="stale_base")
+        drafted_root = rev.root_sha256
         # The generated files say who the agent is NOW (its name, its description) and
         # which revision this is: written again at the moment it goes live, into the
         # commit `main` and `r<N>` name. Its parent is the live commit, its author the
@@ -613,6 +616,19 @@ def publish(agent: Agent, number: int, *, by, expect_root: str = "", act_as=None
             rev.commit = _commit(agent, files, parents=onto + ([rev.commit] if rev.pushed else []), objects=objects,
                                  author=drafted.author if drafted is not None else _author(agent, by, False),
                                  message=rev.message or f"Revision {rev.number}")
+        if checks.needed(editable):
+            content = checks.content_of(editable)
+            ran = bool(tested) and tested == drafted_root
+            if not skip_checks and not checks.passed(rev, content):
+                try:
+                    with transaction.atomic():
+                        return checks.start(agent, rev, content=content, commit=rev.commit, by=by, act_as=act_as,
+                                            admin_agent=admin_agent, by_approval=by_approval)
+                except Refused as exc:
+                    if exc.code != "no_checker" or not (ran or by_approval):
+                        raise
+            if skip_checks or not checks.passed(rev, content):
+                rev.publish_check = checks.untested(by, admin_agent, ran=ran and not skip_checks, asked=skip_checks)
         rev.tree, rev.root_sha256 = tree, root
         return _publish_now(agent, rev, by, act_as, admin_agent, by_approval=by_approval)
 

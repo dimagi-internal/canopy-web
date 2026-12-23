@@ -270,7 +270,7 @@ got = set(os.environ) - {"LC_CTYPE"}
 (pass_ if got == want else fail)(f"a job's environment is exactly the six ({sorted(got)})")
 (pass_ if os.getcwd().endswith("/repo") else fail)(f"a job runs in its export ({os.getcwd()})")
 (pass_ if os.geteuid() != 0 and os.path.basename(os.environ["HOME"]) == "home" else fail)(f"a job runs as uid {os.geteuid()}")
-(pass_ if os.environ["PATH"] == "/usr/local/bin:/usr/bin:/bin" else fail)("a job's PATH is the fixed one")
+(pass_ if os.environ["PATH"] == "/usr/local/bin:/usr/bin:/bin:/opt/canopy-shared/current/bin" else fail)("a job's PATH is the fixed one")
 
 tokens = os.environ["CANOPY_JOB_TOKENS"] + "/self-check.json"
 try:

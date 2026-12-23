@@ -97,6 +97,10 @@ class AgentDefinitionRevision(models.Model):
     published_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                      on_delete=models.SET_NULL, related_name="+")
     published_at = models.DateTimeField(null=True, blank=True)
+    #: The tests run before it goes live (`agent_definitions.checks`): their `status`
+    #: (running, passed, failed, skipped), the `content` and `commit` tested, the `turn` that
+    #: runs them, a `note`, and who asked to publish. Empty when none were asked for.
+    publish_check = models.JSONField(default=dict, blank=True, db_default={})
     #: The agent that did this revision's person's act (create, convert, publish, roll back)
     #: AS that person, under the act-as-you permission `act_as_grant` they approved with
     #: their passkey (`harness.acting_person.person_or_act_as`). `author_user` /

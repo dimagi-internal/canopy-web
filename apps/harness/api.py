@@ -292,12 +292,15 @@ def _tenant_turn_or_404(request: HttpRequest, turn_id: uuid.UUID, *,
     return turn
 
 
+#: What plain jobs a cloud box can run, in its own word.
+JOB_CAPABILITIES = ("jobs", "definition_checks")
+
 #: Capabilities a box REPORTS on heartbeat and never declares at pairing.
-# `jobs` is the box's own word that it can run plain jobs; only its own credential may say it
+# `jobs` and `definition_checks` are the box's own word on the plain jobs it can run; only its own credential may say it
 # (`api_runners_fleet.update_runner_capabilities`), so a pairing person cannot declare it.
 REPORTED_CAPABILITIES = ("profiles", "envelope", "midturn", "isolated", "stored_projects", "sync", "data_mode",
                          "data_mode_hash",
-                         "claude_model", "jobs")
+                         "claude_model", *JOB_CAPABILITIES)
 
 
 def declared_capabilities(caps: dict) -> dict:

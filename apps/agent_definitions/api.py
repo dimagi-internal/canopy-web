@@ -58,13 +58,15 @@ from apps.common import request_context
 from apps.events import audit
 from apps.harness import act_as, acting_person
 from apps.harness.models import Runner, Turn
+from apps.harness.routing import EXECUTING
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import services
+from . import checks, services
 from .schemas import (
     DefinitionActedByOut,
     DefinitionAuthorOut,
+    DefinitionCheckOut,
     DefinitionConvertIn,
     DefinitionDetachIn,
     DefinitionDiffOut,
@@ -73,6 +75,7 @@ from .schemas import (
     DefinitionMovedOut,
     DefinitionOut,
     DefinitionPolicyOut,
+    DefinitionPublishIn,
     DefinitionRevisionOut,
     DefinitionRevisionSummaryOut,
     DefinitionRollbackIn,
@@ -247,6 +250,8 @@ def _summary(rev: AgentDefinitionRevision | None) -> DefinitionRevisionSummaryOu
                       else getattr(rev.published_by, "email", None) if rev.published_by_id else None),
         published_by_agent=rev.published_by_agent.slug if rev.published_by_agent_id else None,
         approval_id=rev.approval_id if rev.status == AgentDefinitionRevision.DRAFT else None,
+        check=(DefinitionCheckOut(status=rev.publish_check["status"], turn_id=rev.publish_check.get("turn"),
+                                  note=rev.publish_check.get("note", "")) if rev.publish_check else None),
         acted_by=_revision_acted_by(rev))
 
 
@@ -548,7 +553,8 @@ def draft_agent_definition(request: HttpRequest, slug: str, payload: DefinitionD
                                                                        **refusals(409, 422)},
              summary="Publish a stored agent's draft: it becomes what its runners run")
 @gate("agent-admin", setting=True)  # a person admin, an act-as agent, or another admin agent; never its own login
-def publish_agent_definition(request: HttpRequest, slug: str, number: int) -> DefinitionRevisionSummaryOut:
+def publish_agent_definition(request: HttpRequest, slug: str, number: int,
+                             payload: DefinitionPublishIn = None) -> DefinitionRevisionSummaryOut:
     """Draft `number` goes live and the old live revision is superseded; the files canopy writes
     itself are rewritten for it, and the agent's skill catalog is read again from it. A draft
     made on an earlier revision is brought onto the live one file by file, and takes the next
@@ -558,17 +564,30 @@ def publish_agent_definition(request: HttpRequest, slug: str, number: int) -> De
     act-as-you permission, read + write, named in `acted_by`); so may ANOTHER agent that
     administers this one, signed in as itself (named in `published_by_agent`). 403 for the
     agent's own login, a caller token, or an agent that is not its admin. An approval the
-    draft waited on is closed as superseded."""
+    draft waited on is closed as superseded.
+
+    A definition with tests (`tests/test_*.py`, or a `check` job in `.canopy/jobs.yaml`) is tested
+    first, on a cloud runner with no credentials: the answer is then still a `draft` whose `check` is
+    `running`, it goes live by itself when they pass, and stays a draft with `check.note` when they
+    fail. When no runner can test it, 409 `no_checker` unless `tested` names the draft's
+    `root_sha256`: the publisher ran them. `skip_checks` publishes without them."""
     agent = agent_for_admin(request, slug)
     _stored_or_409(agent)
     grant, acting = _require_publisher(request, agent, "Publishing a definition")
     before = agent.live_revision.number if agent.live_revision_id else None
     try:
-        rev = services.publish(agent, number, by=request.user, act_as=grant, admin_agent=acting)
+        rev = services.publish(agent, number, by=request.user, act_as=grant, admin_agent=acting,
+                               skip_checks=payload is not None and payload.skip_checks,
+                               tested=payload.tested if payload is not None else "")
     except services.Refused as exc:
         raise _problem(exc) from None
+    if rev.status == AgentDefinitionRevision.DRAFT:
+        audit.note_change(scope=f"agent:{agent.slug}/definition/draft", before={"draft": number},
+                          after={"draft": number, "check": rev.publish_check["status"]})
+        return _summary(_revision_or_404(agent, rev.number))
     audit.note_change(scope=f"agent:{agent.slug}/definition", before={"revision": before},
-                      after={"revision": rev.number, "root_sha256": rev.root_sha256})
+                      after={"revision": rev.number, "root_sha256": rev.root_sha256,
+                             **({"check": rev.publish_check["status"]} if rev.publish_check else {})})
     return _summary(_revision_or_404(agent, rev.number))
 
 
@@ -653,5 +672,23 @@ def get_agent_definition_archive(request: HttpRequest, slug: str, revision: str 
     response["X-Canopy-Workspace"] = agent.workspace_id
     response["X-Canopy-Root-Sha256"] = rev.root_sha256
     response["X-Canopy-Published-At"] = _http_date(rev.published_at or rev.created_at)
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@router.get("/{slug}/definition/checks/{turn_id}/archive",
+            summary="The draft a runner is testing, as a gzip'd tar")
+@gate("runner-holds-agent")  # only the box executing that very check, while it does
+def get_definition_check_archive(request: HttpRequest, slug: str, turn_id: uuid.UUID) -> HttpResponse:
+    """`application/gzip`: the files of the draft whose tests turn `turn_id` runs, as they would
+    go live. Only for the runner executing that turn, with its own token; 404 for anyone else, and
+    once the draft was replaced, discarded or published."""
+    rtok = getattr(request, "runner_token", None)
+    turn = (Turn.objects.filter(pk=turn_id, agent__slug=slug, claimed_by_id=rtok.runner_id, status__in=EXECUTING)
+            .first() if rtok is not None else None)
+    rev = checks.revision_checked_by(turn) if turn is not None else None
+    if rev is None:
+        raise ProblemError(404, "this runner is not testing that draft", type_=TYPE_NOT_FOUND)
+    response = HttpResponse(checks.archive(rev), content_type="application/gzip")
     response["Cache-Control"] = "private, no-store"
     return response

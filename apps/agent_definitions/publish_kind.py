@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
+from apps.agents import definition_store
 from apps.agents.models import Agent, AgentDefinitionRevision
 from apps.approvals.kinds import Described, ExecError, Kind, KindError, register
 from apps.approvals.kinds.agent_admin import agent_recipients
@@ -54,7 +55,7 @@ class AgentDefinitionPublish(Kind):
         return agent, rev
 
     def describe(self, p: Params) -> Described:
-        from . import services  # noqa: PLC0415 — services imports this module
+        from . import checks, services  # noqa: PLC0415 — services imports this module
 
         agent, rev = self._target(p)
         name = agent.display_name
@@ -63,6 +64,9 @@ class AgentDefinitionPublish(Kind):
         plan = [f"{c['status']}: {c['path']}" for c in changed[:40]]
         if len(changed) > 40:
             plan.append(f"… and {len(changed) - 40} more files")
+        if checks.needed(definition_store.files_of(rev)):
+            plan.append("It has tests: a cloud runner runs them first, and it goes live only if they pass. "
+                        "Where none can, your approval publishes it without them")
         plan.append(f"Exact draft: revision {rev.number}, sha256 {rev.root_sha256}")
         plan.append("Read every change: "
                     + scoped_url(agent.workspace, f"/agents/{agent.slug}/definition?revision={rev.number}"))
@@ -93,7 +97,8 @@ class AgentDefinitionPublish(Kind):
             rev = services.publish(agent, rev.number, by=user, expect_root=p.root_sha256, by_approval=True)
         except services.Refused as exc:
             raise ExecError(str(exc)) from exc
-        return {"agent": agent.slug, "revision": rev.number, "root_sha256": rev.root_sha256}
+        # `status` is "draft" while the definition's tests run: it publishes itself when they pass.
+        return {"agent": agent.slug, "revision": rev.number, "root_sha256": rev.root_sha256, "status": rev.status}
 
 
 def request(agent: Agent, rev: AgentDefinitionRevision, *, by, reason: str = ""):

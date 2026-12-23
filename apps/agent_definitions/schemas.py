@@ -110,6 +110,14 @@ class DefinitionDraftIn(StrictModel):
     message: str = Field(default="", max_length=4000)
 
 
+class DefinitionPublishIn(StrictModel):
+    #: Publish without running the definition's own tests. Recorded on the revision.
+    skip_checks: bool = False
+    #: The draft's `root_sha256`, from a publisher who ran its tests on it and saw them pass.
+    #: Believed (and recorded as their word) only when no runner can run them.
+    tested: str = Field(default="", max_length=64)
+
+
 class DefinitionRollbackIn(StrictModel):
     revision: int = Field(ge=1)
     message: str = Field(default="", max_length=4000)
@@ -132,6 +140,17 @@ class DefinitionActedByOut(StrictModel):
     person: str
     #: The act-as-you permission it held ("" once that record is gone).
     act_as_grant: str = ""
+
+
+class DefinitionCheckOut(StrictModel):
+    """The definition's own tests, run before it goes live. While `running` the revision
+    stays a draft, and it publishes itself when they pass."""
+
+    status: Literal["running", "passed", "failed", "skipped"]
+    #: The turn that runs them (its output is the turn's).
+    turn_id: str | None = None
+    #: Why it failed (the last lines printed), or why it is not live although it passed.
+    note: str = ""
 
 
 class DefinitionRevisionSummaryOut(StrictModel):
@@ -158,6 +177,8 @@ class DefinitionRevisionSummaryOut(StrictModel):
     published_by_agent: str | None = None
     #: The approval request an agent's own draft filed, while it waits.
     approval_id: int | None = None
+    #: Its tests, once someone asked to publish it; null when it has none or none were run.
+    check: DefinitionCheckOut | None = None
     #: When an agent created or published this revision AS its person (`published_by`, or
     #: the author of a revision created live), the agent and its permission; else null.
     acted_by: DefinitionActedByOut | None = None
