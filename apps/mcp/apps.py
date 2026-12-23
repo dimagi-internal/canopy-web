@@ -13,6 +13,12 @@ def _log_act_as_call(request, grant, status: int) -> None:
     log_act_as_rest_call(request, grant, status)
 
 
+def _changes_something(tool: str) -> bool:
+    from .api_tools import changes_something  # noqa: PLC0415 — as _is_tool_route: only counting canopy's usage pays for it
+
+    return changes_something(tool)
+
+
 class McpConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "apps.mcp"
@@ -26,3 +32,8 @@ class McpConfig(AppConfig):
         middleware.caller_token_routes = _is_tool_route
         # Every REST request an act-as-you token makes is a call-log row (this app's table).
         middleware.act_as_call_log = _log_act_as_call
+
+        # Canopy's own usage counts the calls that change something; which those are is this server's to say.
+        from apps.products import canopy_usage  # noqa: PLC0415 — as above
+
+        canopy_usage.register_changes_something(_changes_something)

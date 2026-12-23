@@ -6,7 +6,7 @@ workspace (a product's own analytics are product-wide, like any product's; count
 matchers (`vocabulary.matches`, `route_matches`):
 
   requests  canopy MCP calls (`mcp.call`) to a tool the area's `mcp_tools` names
-  actions   of those calls, the ones that change something (`api_tools.changes_something`); runs
+  actions   of those calls, the ones that change something (`register_changes_something`); runs
             of an agent its `agents` names (`turn.enqueued`); facts of a kind its `events` names
   views     page views (`page.view`) of a page its `routes` claims: the route PATTERN, never a URL
   errors    calls that came back an error, and runs that failed or were lost
@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
+from collections.abc import Callable
 
 from django.db.models import Count
 from django.utils import timezone
@@ -32,7 +33,6 @@ from django.utils import timezone
 from apps.canopy_sessions.models import Session
 from apps.events import activity
 from apps.events.models import Activity
-from apps.mcp import api_tools
 
 from . import usage
 from . import vocabulary as v
@@ -60,6 +60,15 @@ def bare_tool(name: str) -> tuple[str, str]:
         if len(parts) == 3:
             return parts[1], parts[2]
     return "", name
+
+
+#: Whether a call to a named MCP tool can change something. `mcp` serves the tools and sits a layer up, so it says.
+_changes_something: Callable[[str], bool]
+
+
+def register_changes_something(answer: Callable[[str], bool]) -> None:
+    global _changes_something
+    _changes_something = answer
 
 
 def is_canopy_server(server: str) -> bool:
@@ -138,7 +147,7 @@ def count_week(areas: list[ProductArea], start: dt.datetime, end: dt.datetime) -
             for a in held:
                 if tool and a.tool(tool):
                     a.add(v.REQUESTS, row, row["n"], over_mcp=True)
-                    a.add(v.ACTIONS, row, row["n"] if api_tools.changes_something(tool) else 0, over_mcp=True)
+                    a.add(v.ACTIONS, row, row["n"] if _changes_something(tool) else 0, over_mcp=True)
                     a.add(v.ERRORS, row, row["n"] if row["meta__ok"] is False else 0, over_mcp=True)
                     a.by(row, row["n"], over_mcp=True)
     if any(a.agents for a in held):
