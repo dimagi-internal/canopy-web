@@ -4,67 +4,18 @@ docs/architecture/mail.md § Team address, docs/architecture/teams.md.
 """
 from __future__ import annotations
 
-import itertools
-from types import SimpleNamespace
-
 import pytest
-from django.contrib.auth.models import User
 
-from apps.agents.models import Agent
 from apps.harness.models import Turn
 from apps.mail import agent_mail, domains, inbound, ses
-from apps.mail.models import MailDomain, MailDomainShare, MailInboundLog, MailMessage, MailRoute, MailThread
-from apps.workspaces import services as wsvc
-from apps.workspaces import teams
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.mail.models import MailInboundLog, MailMessage, MailRoute, MailThread
+from tests.fixtures.mail_team import BOARD, BOSS, world  # noqa: F401 — the fixture
+from tests.fixtures.mail_team import mail as _mail
+from tests.fixtures.mail_team import receive as _receive
 from tests.fixtures.personal_project_world import _client
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
-BOSS = "boss@dimagi.com"
-BOARD = "board@adv.test"
-_n = itertools.count(1)
-
-
-@pytest.fixture()
-def world(settings, monkeypatch):
-    settings.MAIL_ENABLED = True
-    settings.MAIL_AGENT_REPLIES_PER_PERSON = 3
-    settings.MAIL_TEAM_REPLIES_PER_PERSON = 2
-    monkeypatch.setattr(ses, "keep", lambda k: "kept/" + k.split("/", 1)[-1])
-    monkeypatch.setattr(ses, "put_object", lambda *a, **k: None)
-    monkeypatch.setattr(ses, "send_raw", lambda **k: f"ses-{next(_n)}")
-    boss = User.objects.create_user("boss", BOSS, "pw")
-    outsider = User.objects.create_user("orgonly", "orgonly@dimagi.com", "pw")
-    org = Workspace.objects.create(slug="org", display_name="Org", created_by=boss)
-    WorkspaceMembership.objects.create(user=boss, workspace=org, role=WorkspaceMembership.OWNER)
-    WorkspaceMembership.objects.create(user=outsider, workspace=org, role=WorkspaceMembership.OWNER)
-    team = teams.create(org, "Board", by=boss).workspace
-    domain = MailDomain.objects.create(workspace=org, name="adv.test", status="verified")
-    MailDomainShare.objects.create(domain=domain, workspace=org)
-    routes = {}
-    for name in ("paul", "ben", "eric"):
-        login = User.objects.create_user(name, f"{name}@adv.test", "pw")
-        wsvc.ensure_member(team, login)
-        agent = Agent.objects.create(slug=name, name=name.title(), workspace=team, owner=boss, user=login)
-        routes[name] = domains.save_route(domain, local_part=name, kind="agent", agent_slug=name, workspace=team)
-    board = domains.save_route(domain, local_part="board", kind="team", workspace=team)
-    return SimpleNamespace(boss=boss, outsider=outsider, org=org, team=team, domain=domain, routes=routes,
-                           board=board, agent=agent)
-
-
-def _mail(sender, to, cc=(), first=None):
-    i = next(_n)
-    return SimpleNamespace(
-        message_id=f"<m{i}@x>", in_reply_to=first or "", references=[first] if first else [],
-        from_addr=sender, from_name="", to=list(to), cc=list(cc), reply_to=[], subject="The plan", text="hi",
-        html="", attachments=[], automated=False, headers=[])
-
-
-def _receive(parsed):
-    """What SES hands canopy: one notification, its recipients every address on it here."""
-    return {o["recipient"]: o["outcome"]
-            for o in inbound.deliver(parsed, b"raw", "incoming/k", [*parsed.to, *parsed.cc], verdicts={})}
 
 
 def _turns(slug: str) -> list[Turn]:
@@ -78,7 +29,7 @@ def _woken() -> dict[str, int]:
     return out
 
 
-def test_mail_to_the_team_address_reaches_every_agent_as_its_own(world):
+def test_mail_to_the_team_address_reaches_every_agent_as_its_own(world):  # noqa: F811
     got = _receive(_mail(BOSS, [BOARD]))
     assert got == {BOARD: "team:agent=3"}
     assert _woken() == {"ben": 1, "eric": 1, "paul": 1}
@@ -91,7 +42,7 @@ def test_mail_to_the_team_address_reaches_every_agent_as_its_own(world):
     assert ref["mailbox"] == "ben@adv.test" and ref["via"] == BOARD and ref["to"] == [BOARD]
 
 
-def test_an_agent_named_directly_and_through_the_team_is_woken_once(world):
+def test_an_agent_named_directly_and_through_the_team_is_woken_once(world):  # noqa: F811
     got = _receive(_mail(BOSS, ["ben@adv.test", BOARD]))
     assert got["ben@adv.test"] == "agent" and got[BOARD] == "team:agent=2,duplicate=1"
     assert _woken() == {"ben": 1, "eric": 1, "paul": 1}
@@ -102,7 +53,7 @@ def test_an_agent_named_directly_and_through_the_team_is_woken_once(world):
     assert _woken() == {"ben": 2, "eric": 2, "paul": 2}
 
 
-def test_an_agents_own_mail_to_the_team_wakes_the_others_not_itself(world):
+def test_an_agents_own_mail_to_the_team_wakes_the_others_not_itself(world):  # noqa: F811
     ask = _mail(BOSS, [BOARD])
     _receive(ask)
     reply = _mail("paul@adv.test", [BOSS], cc=[BOARD], first=ask.message_id)
@@ -114,7 +65,7 @@ def test_an_agents_own_mail_to_the_team_wakes_the_others_not_itself(world):
     assert MailThread.objects.filter(agent_slug="ben").count() == 1
 
 
-def test_the_agent_chain_limit_still_stops_the_debate(world):
+def test_the_agent_chain_limit_still_stops_the_debate(world):  # noqa: F811
     ask = _mail(BOSS, [BOARD])
     _receive(ask)
     thread = MailThread.objects.get(agent_slug="ben")
@@ -125,7 +76,7 @@ def test_the_agent_chain_limit_still_stops_the_debate(world):
     assert _woken() == {"ben": 1, "eric": 2, "paul": 1}
 
 
-def test_the_team_limit_holds_for_a_copy_that_came_to_the_agents_own_address(world):
+def test_the_team_limit_holds_for_a_copy_that_came_to_the_agents_own_address(world):  # noqa: F811
     ask = _mail(BOSS, [BOARD])
     _receive(ask)
     thread = MailThread.objects.get(agent_slug="ben")
@@ -138,7 +89,7 @@ def test_the_team_limit_holds_for_a_copy_that_came_to_the_agents_own_address(wor
     assert got["ben@adv.test"] == "agent"
 
 
-def test_a_sender_the_agents_do_not_accept_is_handled_as_at_their_own_address(world):
+def test_a_sender_the_agents_do_not_accept_is_handled_as_at_their_own_address(world):  # noqa: F811
     stranger = "someone@else.example"
     _receive(_mail(stranger, ["ben@adv.test"]))
     (direct,) = _turns("ben")
@@ -151,19 +102,19 @@ def test_a_sender_the_agents_do_not_accept_is_handled_as_at_their_own_address(wo
     assert _woken() == {"ben": 1, "eric": 1, "paul": 1}
 
 
-def test_automated_mail_to_the_team_wakes_nobody(world):
+def test_automated_mail_to_the_team_wakes_nobody(world):  # noqa: F811
     m = _mail(BOSS, [BOARD])
     m.automated = True
     assert _receive(m) == {BOARD: "team:automated=3"}
     assert _woken() == {}
 
 
-def test_a_team_with_no_agent_address_drops_the_mail(world):
+def test_a_team_with_no_agent_address_drops_the_mail(world):  # noqa: F811
     MailRoute.objects.filter(kind="agent").update(enabled=False)
     assert _receive(_mail(BOSS, [BOARD])) == {BOARD: "dropped:no-team-agent"}
 
 
-def test_spam_to_the_team_address_goes_to_each_agents_spam_folder(world, monkeypatch):
+def test_spam_to_the_team_address_goes_to_each_agents_spam_folder(world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(ses, "get_object", lambda key: b"From: x@spam.example\r\nTo: board@adv.test\r\n"
                                                        b"Subject: win\r\nMessage-ID: <s@x>\r\n\r\nbuy")
     out = inbound.handle({"notificationType": "Received", "receipt": {
@@ -172,7 +123,7 @@ def test_spam_to_the_team_address_goes_to_each_agents_spam_folder(world, monkeyp
     assert MailThread.objects.filter(spam=True).count() == 3 and _woken() == {}
 
 
-def test_a_reply_all_keeps_the_team_address_and_never_the_agents_own(world):
+def test_a_reply_all_keeps_the_team_address_and_never_the_agents_own(world):  # noqa: F811
     ask = _mail(BOSS, [BOARD])
     _receive(ask)
     thread = MailThread.objects.get(agent_slug="ben")
@@ -193,7 +144,7 @@ def test_a_reply_all_keeps_the_team_address_and_never_the_agents_own(world):
     assert MailMessage.objects.filter(direction="out").order_by("-pk").first().cc == []
 
 
-def test_a_team_has_one_address_and_only_a_team_has_one(world):
+def test_a_team_has_one_address_and_only_a_team_has_one(world):  # noqa: F811
     with pytest.raises(domains.DomainError) as e:
         domains.save_route(world.domain, local_part="council", kind="team", workspace=world.team)
     assert e.value.status == 409 and BOARD in str(e.value)
@@ -207,7 +158,7 @@ def test_a_team_has_one_address_and_only_a_team_has_one(world):
                               enabled=False).pk == world.board.pk
 
 
-def test_the_teams_owner_sets_it_through_the_route_api_and_sees_it(world):
+def test_the_teams_owner_sets_it_through_the_route_api_and_sees_it(world):  # noqa: F811
     world.board.delete()
     c = _client(world.boss)
     r = c.put(f"/api/mail/domains/{world.team.slug}/{world.domain.pk}/routes",
@@ -219,7 +170,7 @@ def test_the_teams_owner_sets_it_through_the_route_api_and_sees_it(world):
     assert any(x["address"] == BOARD for x in listed["items"][0]["routes"])
 
 
-def test_nothing_of_the_team_address_shows_above_the_team(world):
+def test_nothing_of_the_team_address_shows_above_the_team(world):  # noqa: F811
     _receive(_mail(BOSS, [BOARD]))
     assert MailInboundLog.objects.filter(recipient=BOARD, workspace=world.team).exists()
     c = _client(world.outsider)

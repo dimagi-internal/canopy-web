@@ -9,8 +9,10 @@ from apps.agents.models import Agent
 from apps.mail import caller_thread, domains, ses
 from apps.mail.models import MailAttachment, MailMessage, MailRoute, MailThread
 from apps.workspaces import services as wsvc
+from tests.fixtures.mail_team import BOARD, BOSS, world  # noqa: F401 — the fixture
+from tests.fixtures.mail_team import mail as _mail
+from tests.fixtures.mail_team import receive as _receive
 from tests.fixtures.personal_project_world import _client
-from tests.test_mail_team_address import BOARD, BOSS, _mail, _receive, world  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
 
