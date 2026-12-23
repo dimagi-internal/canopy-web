@@ -2,6 +2,16 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.51.0 — 2026-12-23
+
+**A server can sleep while nobody uses it and wake when somebody opens it.**
+
+- `python -m canopy_sdk.ondemand wake-on-visit` writes a CloudFormation template that does this for one server that
+  already exists: a stoppable EC2 instance, or an ECS service of 0 or 1 tasks. A visitor gets a "starting" page that
+  takes them on when the server is ready. The server's own stack is not touched.
+- `WakeOnVisit` lets a program wake it, ask its state, and hold it awake while work runs (`held(...)`).
+- README § Wake on visit. Nothing else in `canopy_sdk.ondemand` changes.
+
 ## 0.50.0 — 2026-12-23
 
 **A stored agent's definition may hold what a GitHub repository may.**

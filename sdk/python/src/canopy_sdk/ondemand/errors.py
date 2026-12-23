@@ -16,3 +16,7 @@ class SSMFailure(OnDemandError):
 
 class SSMTimeout(OnDemandError):
     """An SSM command did not reach a terminal status in time."""
+
+
+class StartTimeout(OnDemandError):
+    """The server did not become ready in time. It may still be starting."""
