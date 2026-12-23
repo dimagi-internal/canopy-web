@@ -147,19 +147,22 @@ export function Sparkline({ values, label, unit = 'weeks' }: {
   const y = (v: number) => SH - 3 - ((v - min) / span) * (SH - 6)
   const runs: string[] = []
   let run: string[] = []
+  // A point on its own is drawn as a line to itself: its round ends make it a dot.
+  const end = () => {
+    if (run.length) runs.push((run.length === 1 ? [...run, ...run] : run).join(' '))
+    run = []
+  }
   values.forEach((v, i) => {
-    if (v === null) {
-      if (run.length) runs.push(run.join(' '))
-      run = []
-    } else run.push(`${x(i).toFixed(1)},${y(v).toFixed(1)}`)
+    if (v === null) end()
+    else run.push(`${x(i).toFixed(1)},${y(v).toFixed(1)}`)
   })
-  if (run.length) runs.push(run.join(' '))
+  end()
   const last = values.length - 1
   const tail = values[last]
   return (
     <svg viewBox={`0 0 ${SW} ${SH}`} className="h-7 w-24 shrink-0" role="img"
          aria-label={`${label}, ${values.length} ${unit}`}>
-      {runs.map((pts) => <polyline key={pts} points={pts} fill="none" className="stroke-primary" strokeWidth={1.5} />)}
+      {runs.map((pts) => <polyline key={pts} points={pts} fill="none" className="stroke-primary" strokeWidth={1.5} strokeLinecap="round" />)}
       {tail !== null && tail !== undefined && (
         <circle cx={x(last)} cy={y(tail)} r={2.5} className="fill-primary" />
       )}

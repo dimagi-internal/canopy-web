@@ -1,6 +1,6 @@
 import { apiV2 } from './client.v2'
 import type { components } from './generated'
-import { ensureOk } from './problem'
+import { ensureOk, unwrap } from './problem'
 
 export type PulseProductsOut = components['schemas']['PulseProductsOut']
 export type PulseProductOut = components['schemas']['PulseProductOut']
@@ -9,8 +9,7 @@ export type PulseProductAreaOut = components['schemas']['PulseProductAreaOut']
 /** The products this workspace's tree owns, their areas and each area's weeks (counts only). */
 export async function getPulseProducts(slug: string, weeks: number): Promise<PulseProductsOut> {
   const res = await apiV2.GET('/api/workspaces/{slug}/pulse/products', { params: { path: { slug }, query: { weeks } } })
-  ensureOk(res, 'Failed to load the products')
-  return res.data as unknown as PulseProductsOut
+  return unwrap(res, 'Failed to load the products') as PulseProductsOut
 }
 
 export type AreaChangeOut = components['schemas']['AreaChangeOut']
@@ -31,8 +30,7 @@ export async function retireArea(product: string, key: string): Promise<void> {
 /** Every change to a product's areas, newest first. */
 export async function listAreaChanges(product: string): Promise<AreaChangeOut[]> {
   const res = await apiV2.GET('/api/products/{slug}/changes', { params: { path: { slug: product }, query: { limit: 50 } } })
-  ensureOk(res, 'Failed to load what changed')
-  return res.data as unknown as AreaChangeOut[]
+  return unwrap(res, 'Failed to load what changed') as AreaChangeOut[]
 }
 
 export type ProductConnectionOut = components['schemas']['ProductConnectionOut']
@@ -48,8 +46,7 @@ export async function createProduct(body: { workspace: string; slug: string; nam
 /** How a product reports to canopy: its host site, its keys, its last report (its managers only). */
 export async function getProductConnection(product: string): Promise<ProductConnectionOut> {
   const res = await apiV2.GET('/api/products/{slug}/connection', { params: { path: { slug: product } } })
-  ensureOk(res, 'Failed to load how the product reports')
-  return res.data as unknown as ProductConnectionOut
+  return unwrap(res, 'Failed to load how the product reports') as ProductConnectionOut
 }
 
 /** Link the host site whose signed requests speak for the product; '' unlinks it. */
@@ -60,15 +57,13 @@ export async function linkProductSite(product: string, site: string): Promise<vo
 
 export async function listProductKeys(product: string): Promise<ProductKeyOut[]> {
   const res = await apiV2.GET('/api/products/{slug}/keys', { params: { path: { slug: product } } })
-  ensureOk(res, 'Failed to load the keys')
-  return res.data as unknown as ProductKeyOut[]
+  return unwrap(res, 'Failed to load the keys') as ProductKeyOut[]
 }
 
 /** A new product key. Its value is in this answer and never again. */
 export async function mintProductKey(product: string, label: string): Promise<ProductKeyMintedOut> {
   const res = await apiV2.POST('/api/products/{slug}/keys', { params: { path: { slug: product } }, body: { label } })
-  ensureOk(res, 'Failed to make a key')
-  return res.data as unknown as ProductKeyMintedOut
+  return unwrap(res, 'Failed to make a key') as ProductKeyMintedOut
 }
 
 export async function revokeProductKey(product: string, id: number): Promise<void> {
@@ -95,8 +90,7 @@ export async function getProductProblems(product: string, status: ProblemStatus)
   const res = await apiV2.GET('/api/products/{slug}/problems', {
     params: { path: { slug: product }, query: { status } },
   })
-  ensureOk(res, 'Failed to load the problems')
-  return res.data as unknown as ProductProblemsOut
+  return unwrap(res, 'Failed to load the problems') as ProductProblemsOut
 }
 
 /** Mark a problem fixed (there and then, or once the product runs a new release), ignored, or open again. */

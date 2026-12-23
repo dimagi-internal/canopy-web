@@ -3,19 +3,14 @@ import { Link } from 'react-router-dom'
 
 import type { PulseAreaOut, PulseAreasOut, PulseWeekOut } from '@/api/pulse'
 import { Td, Th } from '@/components/DataTable'
+import { AreaFlag } from './AreaFlag'
 import { Sparkline } from './PulseLens'
-import { headlineIndex, weekLabel } from './pulseMath'
+import { headlineIndex } from './pulseMath'
 
 // BUSY AREAS: agents, MCP tool families, projects and product areas whose week was far above (or below) the weeks before it.
 // The server flags them (`apps/pulse/areas.py`) and sends the rule's numbers, so this card only says them.
 
 const KIND: Record<PulseAreaOut['kind'], string> = { agent: 'Agent', tool: 'Tools', project: 'Project', area: 'Area' }
-const FLAG: Record<PulseAreaOut['flags'][number]['kind'], { word: string; tone: string }> = {
-  spike: { word: 'Spike', tone: 'text-warning' },
-  growth: { word: 'Growing', tone: 'text-warning' },
-  drop: { word: 'Drop', tone: 'text-muted-foreground' },
-  failing: { word: 'Failing more, errors per 100 uses', tone: 'text-destructive' },
-}
 
 /** One line on what the card flags, from the numbers the server judged by. */
 export function areasRule(a: PulseAreasOut): string {
@@ -62,7 +57,6 @@ function AreaRow({ a, weeks }: { a: PulseAreaOut; weeks: readonly PulseWeekOut[]
   const last = a.flags[a.flags.length - 1]
   const at = Math.max(0, weeks.findIndex((w) => w.start === last?.week))
   const learner = learnerText(a.learners)
-  const flag = last ? FLAG[last.kind] : null
   return (
     <tr data-testid={`pulse-area-${a.kind}-${a.key}`}>
       <Td density="cozy" tone="foreground">
@@ -70,12 +64,7 @@ function AreaRow({ a, weeks }: { a: PulseAreaOut; weeks: readonly PulseWeekOut[]
         {a.href ? <Link to={a.href} className="hover:underline">{a.label}</Link> : a.label}
       </Td>
       <Td density="none">
-        {flag && last && (
-          <span className={flag.tone} title={`Against a baseline of ${last.baseline}`}>
-            {flag.word}, {weekLabel({ start: last.week, end: last.week, partial: false })}
-            <span className="ml-1 tabular-nums text-muted-foreground">{last.value} vs {last.baseline}</span>
-          </span>
-        )}
+        {last && <AreaFlag flag={last} />}
       </Td>
       <Td density="none" numeric align="right">{a.work[at] ?? '—'}</Td>
       <Td density="none" numeric align="right">{a.people[at] ?? '—'}</Td>
