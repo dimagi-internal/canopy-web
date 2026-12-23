@@ -129,6 +129,11 @@ class InboxError(Exception):
     pass
 
 
+class GogFailed(InboxError, subprocess.SubprocessError):
+    """gog ran and could not read the mailbox: Gmail did not answer, or refused the token. A program that failed, so
+    `error_report.NOT_OURS` covers it; a mailbox that stays unreadable shows in the runner's `mailboxes_readable`."""
+
+
 def search_threads(mailbox: str, gog_client: str, query: str = DEFAULT_QUERY,
                    max_threads: int = 15, *, runner=subprocess.run) -> list[dict]:
     try:
@@ -140,9 +145,9 @@ def search_threads(mailbox: str, gog_client: str, query: str = DEFAULT_QUERY,
     except FileNotFoundError as exc:
         raise InboxError("gog not installed") from exc
     except subprocess.TimeoutExpired as exc:
-        raise InboxError("gog gmail search timed out") from exc
+        raise GogFailed("gog gmail search timed out") from exc
     if r.returncode != 0:
-        raise InboxError(r.stderr.strip() or "gog gmail search failed")
+        raise GogFailed(r.stderr.strip() or "gog gmail search failed")
     try:
         return json.loads(r.stdout or "{}").get("threads", []) or []
     except ValueError as exc:

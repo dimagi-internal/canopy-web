@@ -2204,6 +2204,43 @@ def test_a_no_auth_failure_evicts_the_cached_client_so_a_rotated_token_is_reprob
     cloud_runner._INBOX_STAMPS.clear()
 
 
+def test_a_token_refused_in_other_words_stops_being_reported_readable(cloud_runner, monkeypatch):
+    """Google's `invalid_grant` never says "No auth": the next check proves the client again and says it cannot read."""
+    revoked = []
+
+    class _Inbox:
+        @staticmethod
+        def search_threads(account, client, max_threads=15):
+            if revoked:
+                raise RuntimeError('oauth2: "invalid_grant" "Token has been expired or revoked."')
+            return []
+
+        @staticmethod
+        def check_inbox(client, slug, **kw):
+            revoked.append(slug)
+            return _Inbox.search_threads("", "")
+
+    class _Due:
+        @staticmethod
+        def take_pending(): return set()
+        @staticmethod
+        def due(boxes, stamps, **kw): return [s for s in boxes if s not in stamps]
+        @staticmethod
+        def discovered_by(slug, rung): return "poll"
+
+    monkeypatch.setattr(cloud_runner, "_inbox_core", lambda: (_Inbox, _Due))
+    monkeypatch.setattr(cloud_runner, "_agent_mailboxes",
+                        lambda: {"echo": {"account": "echo@dimagi-ai.com", "client": "canopy"}})
+    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    for state in ("_INBOX_STAMPS", "_GOG_CLIENT_LIVE", "_MAILBOX_READABLE"):
+        monkeypatch.setattr(cloud_runner, state, {})
+    cloud_runner._drain_inbox("runner-1")
+    assert cloud_runner.mailboxes_readable() == ["echo@dimagi-ai.com"], "one failed read is not yet an answer"
+    cloud_runner._INBOX_STAMPS.clear()          # the next poll
+    cloud_runner._drain_inbox("runner-1")
+    assert cloud_runner.mailboxes_readable() == []
+
+
 def test_the_drain_probes_only_mailboxes_that_are_due(cloud_runner, monkeypatch):
     probed, checked = [], []
 

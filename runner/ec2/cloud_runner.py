@@ -14517,7 +14517,7 @@ def _agent_mailboxes() -> dict:
 _INBOX_STAMPS: dict = {}
 
 #: account -> the gog client whose token PROVED it can read that mailbox. Filled
-#: by `_resolve_mailbox_clients`, evicted by `_drain_inbox` on a "No auth" failure
+#: by `_resolve_mailbox_clients`, evicted by `_drain_inbox` when a check fails
 #: so a rotated token is re-probed on the next tick rather than mourned forever.
 _GOG_CLIENT_LIVE: dict = {}
 
@@ -14695,10 +14695,12 @@ def _drain_inbox(runner_id: str) -> None:
                          f"left unread ({err})")
             except Exception as exc:  # noqa: BLE001
                 _log(f"inbox {slug}: check failed ({exc})")
-                # A token that stopped authenticating (rotated, revoked) must be
-                # re-probed next time, not presented forever from the cache.
+                # Whatever the failure said, the client is proved again next time:
+                # a token Google refuses is not always worded "No auth", and one
+                # kept in the cache would be presented, and its mailbox reported
+                # readable, forever.
+                _GOG_CLIENT_LIVE.pop(box.get("account"), None)
                 if "no auth" in str(exc).lower():
-                    _GOG_CLIENT_LIVE.pop(box.get("account"), None)
                     _MAILBOX_READABLE[box.get("account")] = False
             finally:
                 # Stamp even on failure, or a broken mailbox is retried every tick.
