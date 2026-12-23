@@ -992,6 +992,8 @@ retire_legacy_caches() {
   done
 }
 
+# (A file linked in two of them counts once, for the first: the plugin copies in
+# /var/lib/canopy-turns are links into the homes.)
 # Where the space is, for the runners' `disk` check: they run as their own users and
 # cannot read the other homes, so root measures them and leaves the answer here.
 # Only when the volume is at warn — du over every home is not free.
@@ -1005,7 +1007,8 @@ record_disk_usage() {
     rm -f "$DISK_USAGE_FILE"
     return 0
   fi
-  for p in "${DISK_USAGE_ROOT%/}"/home/* "${DISK_USAGE_ROOT%/}"/tmp; do
+  for p in "${DISK_USAGE_ROOT%/}"/home/* "${DISK_USAGE_ROOT%/}"/tmp \
+           "${DISK_USAGE_ROOT%/}"/var/lib/canopy-turns "${DISK_USAGE_ROOT%/}"/opt; do
     [ -d "$p" ] && paths+=("$p")
   done
   [ ${#paths[@]} -gt 0 ] || return 0
