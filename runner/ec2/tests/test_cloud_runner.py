@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import subprocess
 import sys
 import threading
 import time
@@ -2659,6 +2660,50 @@ def test_a_runner_that_starts_on_the_clone_before_reports_once_its_clone_is_curr
         assert reporter is not None
         cloud_runner._report_errors("r-1")
         assert errors._installed is reporter      # once: what it has counted is kept
+    finally:
+        errors.uninstall()
+        for name in [n for n in sys.modules if n.split(".")[0] == "canopy_runner"]:
+            monkeypatch.delitem(sys.modules, name)
+
+
+def test_an_updated_runner_does_not_report_with_the_version_before(cloud_runner, monkeypatch, tmp_path):
+    """The clone moves after the daemon starts. The reporter it holds until then leaves out what the version before did."""
+    from canopy_sdk import errors
+    clone = tmp_path / "clone"
+    package = clone / "canopy_runner"
+    package.mkdir(parents=True)
+    real = pathlib.Path(__file__).resolve().parents[2] / "canopy_runner" / "canopy_runner" / "error_report.py"
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(clone), "-c", "user.name=t", "-c", "user.email=t@example.org", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(source):
+        (package / "error_report.py").write_text(source)
+        git("add", "-A")
+        git("commit", "-q", "-m", "a version")
+        return git("rev-parse", "HEAD")
+    git("init", "-q")
+    (package / "__init__.py").write_text("")
+    before = commit(real.read_text().replace("NOT_OURS = (OSError, ", "NOT_OURS = ("))
+    current = commit(real.read_text())
+    assert before != current
+    git("checkout", "-q", "--detach", before)
+    for name in [n for n in sys.modules if n.split(".")[0] == "canopy_runner"]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.syspath_prepend(str(clone))
+    monkeypatch.setattr(errors.Reporter, "start", lambda self: None)
+    monkeypatch.setattr(cloud_runner, "_RUNNER_ID", "r-1")
+    monkeypatch.setattr(cloud_runner, "RUNNER_SRC_DIR", str(clone))
+    monkeypatch.setattr(cloud_runner, "ensure_updater_clone", lambda: None)
+    monkeypatch.setattr(cloud_runner, "build_info", lambda **kw: {"sha": current, "committed_at": 1})
+    monkeypatch.setattr(cloud_runner, "sync_runner_src", lambda: bool(git("checkout", "-q", "--detach", current)) or True)
+    monkeypatch.setattr(cloud_runner, "_count_error", cloud_runner._count_error)      # put back afterwards
+    try:
+        cloud_runner._report_errors("r-1")
+        assert errors._installed is None
+        cloud_runner._run_bootstrap()
+        assert errors._installed._expected(OSError("no network"))
     finally:
         errors.uninstall()
         for name in [n for n in sys.modules if n.split(".")[0] == "canopy_runner"]:
