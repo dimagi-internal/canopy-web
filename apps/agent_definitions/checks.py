@@ -29,7 +29,7 @@ from django.dispatch import receiver
 
 from apps.agents import definition_store as store
 from apps.agents.models import Agent, AgentDefinitionRevision
-from apps.harness import caller_context
+from apps.harness import acting_person
 from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness.claim_reach import turn_reach
@@ -166,12 +166,11 @@ def _settle(turn_pk) -> None:
 
 
 def _still_may(agent: Agent, by, check: dict) -> bool:
-    """An admin of the agent still, or the agent itself on a turn whose ship grant still stands
-    (whoever dispatched it still administers the agent)."""
+    """An admin of the agent still, or the agent itself on a turn whose asker may still change it."""
     if not agent.is_own_login(by):
         return agent.is_admin(by)
     turn = Turn.objects.filter(pk=check["own_turn"], agent=agent).first() if check.get("own_turn") else None
-    return turn is not None and caller_context.ship_grant(turn, agent) is not None
+    return turn is not None and acting_person.may_publish_itself(turn, agent)
 
 
 def _publish(rev: AgentDefinitionRevision, check: dict) -> None:

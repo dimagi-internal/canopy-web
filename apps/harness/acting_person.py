@@ -29,8 +29,8 @@ alone still refuses every act-as token.
 ANOTHER agent's stored definition only (`apps/agent_definitions`): an agent's own login
 (its PAT or OAuth sign-in, or the login canopy-web issued for one of its turns) when that
 agent administers the target agent and is not the target itself (`admin_agent`). An agent
-publishes its OWN definition only on a turn that carries its ship grant (`own_publisher`):
-the turns on which a repo agent may merge its own pull request without asking.
+publishes its OWN definition only on a turn whose asker may change it (`own_publisher`):
+the turns on which a repo agent may merge its own pull request.
 """
 from __future__ import annotations
 
@@ -204,12 +204,9 @@ def admin_agent(request, target: Agent):
 
 def own_publisher(request, target: Agent) -> Turn | None:
     """The turn on which `target`, signed in as itself, may publish its own definition: the turn
-    its login was issued for, when that turn carries `target`'s ship grant
-    (`caller_context._ship_grant`, the one rule: work another agent that administers it
-    dispatched). None on every other turn, and for a login that proves no turn (a stored PAT, an
-    OAuth sign-in): a header naming one is the caller's say-so."""
-    from . import caller_context  # noqa: PLC0415 — it imports the agents app, which imports this module
-
+    its login was issued for, when whoever asked for that turn may change `target`
+    (`may_publish_itself`). None on every other turn, and for a login that proves no turn (a
+    stored PAT, an OAuth sign-in): a header naming one is the caller's say-so."""
     if admin_agent(request, target) != OWN_DEFINITION:
         return None
     cred = getattr(request, "auth_credential", None) or {}
@@ -217,11 +214,35 @@ def own_publisher(request, target: Agent) -> Turn | None:
         return None
     login = TurnAgentToken.objects.select_related("turn", "session").filter(token_id=cred["id"]).first()
     turn = turn_asker._current_turn(login) if login is not None else None
-    if turn is None or turn.agent_id != target.pk or turn.capability:
+    if turn is None or (login.session_id is None and turn.status in Turn.TERMINAL):
         return None
-    if login.session_id is None and turn.status in Turn.TERMINAL:
-        return None
-    return turn if caller_context.ship_grant(turn, target) is not None else None
+    return turn if may_publish_itself(turn, target) else None
+
+
+def may_publish_itself(turn: Turn, target: Agent) -> bool:
+    """May `target` publish its own definition on `turn`? The rule a repo agent pushes to and
+    merges in its own repo under (canopy `agent-core/own-repo.md`): the turn's envelope holds
+    `agent_edit`, which its owner, admins and editors do, and its own schedules. So never a
+    confined or refused turn, or a contact's.
+
+    Canopy also asks what a session's hook cannot see: the asker is verified, no contact's
+    mail set the turn off, and the person behind a turn the agent or canopy started (who a
+    dispatch carried, or who set the schedule up) may change `target` too
+    (`access.may_edit_agent`), so nobody gains by going through a second turn."""
+    from apps.agents import access, roles  # noqa: PLC0415 — the agents app imports this module
+
+    from . import caller_context  # noqa: PLC0415 — it imports the agents app, which imports this module
+
+    agent = turn.acting_agent
+    if agent is None or agent.pk != target.pk or turn.capability or turn.job or turn.initiator_contact_id:
+        return False
+    if not caller_context.is_verified(turn):
+        return False
+    caller_context.acting_cap(turn)
+    if roles.AGENT_EDIT not in caller_context.permissions(turn, target):
+        return False
+    person = turn_asker.asking_person(turn) or turn.initiator_user
+    return person is None or access.may_edit_agent(person, target)
 
 
 def person_act_as_or_admin_agent(request, target: Agent):
@@ -229,8 +250,8 @@ def person_act_as_or_admin_agent(request, target: Agent):
     `(person, None, None)` for a person acting as themselves, `(person, grant, None)` for an
     agent acting AS that person under an act-as-you permission (`person_or_act_as`), or
     `(agent_login, None, agent)` for ANOTHER agent's own login that administers `target`
-    (`admin_agent`), or `(own login, None, target)` for `target` itself on a turn that carries its
-    ship grant (`own_publisher`); else why not (a str). The route still asks that the person administers
+    (`admin_agent`), or `(own login, None, target)` for `target` itself on a turn whose
+    asker may change it (`own_publisher`); else why not (a str). The route still asks that the person administers
     `target` (`Agent.is_admin`), as it does today."""
     got = person_or_act_as(request)
     if not isinstance(got, str):
