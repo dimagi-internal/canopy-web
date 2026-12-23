@@ -16,6 +16,19 @@ NAMED_MAX = 25
 DESCRIPTION_MAX = 240
 
 
+def _no_address(team) -> str:
+    return ""
+
+
+_address_of = _no_address
+
+
+def register_address(fn) -> None:
+    """Mail (a product app, which this may not import) says what a team's own address is, "" for none."""
+    global _address_of  # noqa: PLW0603 — one provider, set once at start-up
+    _address_of = fn
+
+
 def _line(text: str) -> str:
     text = " ".join((text or "").split())
     return text if len(text) <= DESCRIPTION_MAX else text[:DESCRIPTION_MAX - 1].rstrip() + "…"
@@ -27,8 +40,6 @@ def for_agent(agent) -> dict | None:
     team = agent.workspace if agent is not None and agent.workspace_id else None
     if team is None or not team.is_team:
         return None
-    from apps.mail.models import MailRoute  # noqa: PLC0415 — mail imports agents
-
     rows = wsvc.effective_memberships(team)
     agent_of = wsvc.agent_slugs_of([r.user_id for r in rows])
     slugs = set(agent_of.values())
@@ -38,10 +49,8 @@ def for_agent(agent) -> dict | None:
     here.pop(agent.slug, None)
     people = sorted(({"name": r.user.get_full_name().strip() or r.user.email, "email": r.user.email, "role": r.role}
                      for r in rows if r.user_id not in agent_of), key=lambda p: p["email"])
-    address = next((r.address for r in MailRoute.objects.filter(workspace=team, kind=MailRoute.TEAM)
-                    .select_related("domain")), "")
     agents = [{"slug": a.slug, "name": a.display_name, "email": a.email or "", "description": _line(a.description)}
               for _, a in sorted(here.items())]
-    return {"slug": team.slug, "name": team.display_name, "purpose": team.purpose, "address": address,
+    return {"slug": team.slug, "name": team.display_name, "purpose": team.purpose, "address": _address_of(team),
             "people": people[:NAMED_MAX], "agents": agents[:NAMED_MAX],
             "people_count": len(people), "agents_count": len(agents)}

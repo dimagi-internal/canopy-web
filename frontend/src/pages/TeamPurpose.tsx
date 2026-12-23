@@ -34,7 +34,7 @@ export function TeamPurpose({ team, onSaved }: { team: TeamPageOut; onSaved: (te
       {draft === null ? (
         <div className="space-y-1 text-[13px]">
           {purpose ? <p className="whitespace-pre-wrap text-foreground">{purpose}</p>
-            : <p className="text-muted-foreground">Not set. Its agents are told this at the start of every turn.</p>}
+            : <p className="text-muted-foreground">Not set. Its agents are told this every time they start work.</p>}
           {team.can_manage && (
             <button type="button" className="text-primary hover:underline" onClick={() => setDraft(purpose)}>
               {purpose ? 'Edit' : 'Add it'}
