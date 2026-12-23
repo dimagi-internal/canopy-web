@@ -10,7 +10,8 @@ kms_broker.py and aws_broker.py do theirs:
   runner in `/etc/canopy-runner/runners.json`. Any other uid gets an error and nothing else;
 * one JSON line per connection, its body (if any) straight after it, and only these:
 
-      status                                      -> {ok, systemd, supported, job_user, locked, running}
+      status                                      -> {ok, systemd, supported, job_user, locked, running,
+                                                      wedged, uncleared}
       export       {turn, size} + a tar            -> {ok}   take the slot, unpack a new job folder
       write_token  {turn, provider, size} + bytes  -> {ok}   size 0 removes that copy
       start        {turn, slug, run, timeout_seconds} -> frames: output, then the exit
@@ -37,7 +38,8 @@ if the two ever overlapped, and a job's files exist well before and after its pr
 slot runs from `export` to `cleanup`, whoever asks, and only its holder can touch it. The
 connection `export` came in on stays open: that is the hold, and the kernel closes it however its
 runner dies, which stops the job, clears its files and frees the slot. A slot also ends at
-SLOT_MAX_SECONDS. Files that can't be cleared refuse the next `export` until they can. (The
+SLOT_MAX_SECONDS. Files that can't be cleared refuse the next `export` until they can, and
+`status` says `uncleared`, so the box stops reporting jobs. (The
 runners' own box-wide flock, `cloud_runner.JOB_LOCK_FILE`, is what orders them politely.)
 
 **No slot is freed while a process of the uid remains.** Nothing is trusted to have ended: `_free`
@@ -50,6 +52,7 @@ own location. `cloud_runner.py --setup-runners` copies this file to
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import itertools
@@ -100,6 +103,8 @@ SEND_TIMEOUT_SECONDS = 60.0
 #: How much of an export root holds at once: it goes straight to tar.
 STREAM_CHUNK = 1024 * 1024
 MAX_CONNECTIONS = 16
+#: How much of a failed helper's error output goes in the journal: its end, where the reason is.
+STDERR_TAIL = 1000
 HEAD_DEADLINE_SECONDS = 5.0
 BODY_DEADLINE_SECONDS = 120.0
 
@@ -186,8 +191,9 @@ INACCESSIBLE = ("/dev/shm", "/dev/mqueue", "/opt/agents", "/opt/canopy-runner", 
 
 
 #: The metadata address, loopback, and every private range, the VPC's among them. The public
-#: internet stays open: that's what a job is for.
-IP_DENY = ("169.254.169.254", "fd00:ec2::254", "localhost", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+#: internet stays open: that's what a job is for. Loopback by address: `systemd-run` refuses the word
+#: `localhost` in a list (a unit file takes it), and then no unit of this broker's starts at all.
+IP_DENY = ("169.254.169.254", "fd00:ec2::254", "127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
            "100.64.0.0/10", "fe80::/10", "fc00::/7")
 
 
@@ -208,7 +214,7 @@ def job_properties(turn: str, slug: str, timeout_seconds: int, root: str, *, wor
         "RemoveIPC=yes",
         "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes",
         "ProtectControlGroups=yes", "ProtectClock=yes", "ProtectHostname=yes",
-        # `localhost` covers the DNS stub too, so that one address is allowed back: an allow
+        # Loopback covers the DNS stub too, so that one address is allowed back: an allow
         # wins. The stub's other ports, and the box's own address if it isn't private, are
         # closed by the owner rule in `cloud_runner.job_rules`.
         f"IPAddressDeny={' '.join(IP_DENY)}", "IPAddressAllow=127.0.0.53",
@@ -321,8 +327,31 @@ def run_unit(argv, input=None):
 
 def run_unit_pipe(argv):
     """A helper's `systemd-run`, fed as it arrives: an export never sits in root's memory."""
-    return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                             cwd="/")
+
+
+def drain_tail(pipe) -> tuple:
+    """Read `pipe` to its end on a thread, keeping only its last STDERR_TAIL bytes: a tar can complain
+    about every file it holds. (thread, the bytes)."""
+    tail = bytearray()
+
+    def drain():
+        with pipe:
+            while chunk := pipe.read1(65536):
+                tail.extend(chunk)
+                del tail[:-STDERR_TAIL]
+
+    thread = threading.Thread(target=drain, daemon=True)
+    thread.start()
+    return thread, tail
+
+
+def log_helper_failure(name: str, command: list, rc, stderr: bytes) -> None:
+    """What the caller's one sentence leaves out, for whoever reads this service's journal. One line:
+    `repr`, since a job names the files a helper complains about. Never the helper's input."""
+    said = bytes(stderr or b"")[-STDERR_TAIL:].decode("utf-8", "replace").strip()
+    _log(f"helper {command[0]} for {name} failed with exit code {rc}: {said!r}")
 
 
 def spawn_job(argv):
@@ -433,6 +462,8 @@ class JobBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         self._dirty = True
         #: Why a process of the job user survived, while one has.
         self._wedged: str | None = None
+        #: Whether the last clear failed: no export is taken until one works.
+        self._uncleared = False
         #: Every change to the slot or the files under it.
         self._lock = threading.RLock()
         self._helper_seq = itertools.count(1)
@@ -478,20 +509,29 @@ class JobBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         return getattr(self, f"_op_{req['op']}")(req, rest, conn, uid)
 
     def _op_status(self, req, rest, conn, uid) -> dict:
+        """Says so while this box can take no job, and tries again first: a box that has stopped
+        reporting jobs gets no export or cleanup, so nothing else would."""
         state = self.box_state()
+        if self._wedged or self._uncleared:
+            with self._lock:
+                if self._job is None or self._job["gone"]:
+                    self._free(self._job)
         job = self._job
         return {"ok": True, "systemd": state["systemd"], "supported": state["systemd"] >= MIN_SYSTEMD,
                 "job_user": state["job_user"], "locked": state["locked"], "running": job["turn"] if job else "",
-                "wedged": bool(self._wedged)}
+                "wedged": bool(self._wedged), "uncleared": self._uncleared}
 
     def _helper(self, name: str, command: list, input=None, sentence="Couldn't finish that for the job.") -> None:
         """One confined helper, or `Refused`. There's no other way to run it."""
         argv = helper_argv(name, command, root=str(self.root), seq=next(self._helper_seq))
         try:
-            if self.run_unit(argv, input=input).returncode != 0:
-                raise Refused(sentence)
-        except (OSError, subprocess.SubprocessError):
+            done = self.run_unit(argv, input=input)
+        except (OSError, subprocess.SubprocessError) as exc:
+            _log(f"helper {command[0]} for {name} didn't finish: {type(exc).__name__}")
             raise Refused(sentence) from None
+        if done.returncode != 0:
+            log_helper_failure(name, command, done.returncode, done.stderr)
+            raise Refused(sentence)
 
     def _make_job_folder(self, turn: str) -> None:
         """Root makes these, since a unit needs its folder to exist. Safe only because `_free` has just
@@ -590,6 +630,7 @@ class JobBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
                 except Exception as exc:  # noqa: BLE001
                     self._dirty = True
                     _log(f"could not clear the jobs root: {exc}")
+            self._uncleared = self._dirty
             return True
 
     def _release(self, job: dict, why: str) -> None:
@@ -613,12 +654,14 @@ class JobBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     def _feed_export(self, job: dict, rest: bytes, conn, size: int) -> None:
         """Stream the tar to a confined `tar`, a chunk at a time. Its start failing is the export failing."""
-        folder = f"{self.root}/{job['turn']}"
+        command = unpack_argv(f"{self.root}/{job['turn']}/repo")
         try:
-            tar = self.run_unit_pipe(helper_argv(job["turn"], unpack_argv(f"{folder}/repo"), root=str(self.root),
+            tar = self.run_unit_pipe(helper_argv(job["turn"], command, root=str(self.root),
                                                  seq=next(self._helper_seq)))
-        except OSError:
+        except OSError as exc:
+            _log(f"helper {command[0]} for {job['turn']} didn't start: {type(exc).__name__}")
             raise Refused("Couldn't unpack the repo's files.") from None
+        draining, stderr = drain_tail(tar.stderr)
         deadline = time.monotonic() + BODY_DEADLINE_SECONDS
         try:
             data, sent = rest[:size], 0
@@ -639,11 +682,18 @@ class JobBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             if tar.wait(timeout=HELPER_TIMEOUT_SECONDS) != 0:
                 raise Refused("Couldn't unpack the repo's files.")
         except (OSError, subprocess.TimeoutExpired):
+            # A tar that has just died shows first as a broken pipe: a moment, for its own exit code.
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                tar.wait(timeout=1)
             raise Refused("Couldn't unpack the repo's files.") from None
         finally:
-            if tar.poll() is None:
+            ended = tar.poll()
+            if ended is None:
                 tar.kill()
                 tar.wait()
+            if ended:
+                draining.join(timeout=5)
+                log_helper_failure(job["turn"], command, ended, stderr)
 
     def _op_export(self, req, rest, conn, uid) -> None:
         """Take the slot, unpack, answer, and stay on this connection: it is the hold."""

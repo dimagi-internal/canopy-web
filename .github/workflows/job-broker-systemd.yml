@@ -1,0 +1,36 @@
+name: Job broker on systemd
+
+# A plain job, and a stored agent's tests, run in a systemd unit that only root can start, so every
+# other test stubs systemd. This runs the broker on a real one: GitHub's Ubuntu 24.04 machine has the
+# same systemd (255) as our own boxes. Only when that code changes, and not a required check.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/job-broker-systemd.yml'
+      - 'runner/ec2/job_broker.py'
+      - 'runner/ec2/tests/job_broker_on_systemd.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  systemd:
+    name: Job broker on systemd
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      # Where a box keeps it, and the only place of a job's PATH that has one.
+      - name: Put uv where a box has it
+        run: sudo install -D -m 755 "$(command -v uv)" /opt/canopy-shared/current/bin/uv
+      - name: Run the broker's units for real
+        run: |
+          systemctl --version | head -1
+          sudo CANOPY_THROWAWAY_MACHINE=1 /usr/bin/python3 runner/ec2/tests/job_broker_on_systemd.py

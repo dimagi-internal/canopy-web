@@ -324,7 +324,7 @@ def test_archive_check_accepts_an_ordinary_tree(runner):
 # ── the capability ───────────────────────────────────────────────────────────
 
 STATUS = {"ok": True, "systemd": 255, "supported": True, "job_user": True, "locked": False, "running": "",
-          "wedged": False}
+          "wedged": False, "uncleared": False}
 
 
 @pytest.fixture
@@ -351,11 +351,17 @@ def _broker_says(can, monkeypatch, **fields):
 
 
 @pytest.mark.parametrize("fields", [{"locked": True}, {"supported": False, "systemd": 249}, {"job_user": False},
-                                    {"wedged": True}], ids=str)
+                                    {"wedged": True}, {"uncleared": True}], ids=str)
 def test_the_broker_saying_no_stops_the_report(can, monkeypatch, fields):
     """Any locked runner on the box, not just this one: so a job never fails on its first call."""
     _broker_says(can, monkeypatch, **fields)
     assert can._job_can_run() is False
+
+
+def test_a_broker_from_before_uncleared_still_reports(can, monkeypatch):
+    """The runner and the broker on a box update one after the other."""
+    monkeypatch.setattr(can, "_job_broker", lambda op, *a, **k: {k: v for k, v in STATUS.items() if k != "uncleared"})
+    assert can._job_can_run() is True
 
 
 def test_a_broker_that_doesnt_answer_stops_the_report(can, monkeypatch):
