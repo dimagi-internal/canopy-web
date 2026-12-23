@@ -68341,7 +68341,7 @@ export interface components {
         };
         /** BrainRestateIn */
         readonly BrainRestateIn: {
-            readonly judgment: components["schemas"]["BrainJudgmentIn"];
+            readonly judgment: components["schemas"]["BrainRestatedJudgmentIn"];
             /**
              * Title
              * @description New words for its title; blank keeps it.
@@ -68355,6 +68355,45 @@ export interface components {
             readonly body?: {
                 readonly [key: string]: unknown;
             };
+        };
+        /** BrainRestatedJudgmentIn */
+        readonly BrainRestatedJudgmentIn: {
+            /**
+             * Confidence
+             * @description How likely it is that this is real and worth acting on. It is checked: what you call 0.9 should come true nine times in ten.
+             */
+            readonly confidence: number;
+            /**
+             * Basis
+             * @description What the confidence rests on: seen how often, confirmed where, and what is inferred.
+             */
+            readonly basis: string;
+            /**
+             * Stakes
+             * @description high: security, who may see or do what, money, sends outside, or hard to undo.
+             * @enum {string}
+             */
+            readonly stakes: "low" | "high";
+            /**
+             * Route
+             * @description The next step. act: an agent ships the fix itself (never with high stakes). digest: tell people in the next summary. hold: wait to see it again. owner: only a person can decide, asked as `question`.
+             * @enum {string}
+             */
+            readonly route: "act" | "digest" | "hold" | "owner";
+            /**
+             * Question
+             * @description With `owner`: the one decision, as a question a yes or no answers, with what you recommend.
+             * @default
+             */
+            readonly question: string;
+            /** @description A new claim to check. Left out, the one already waiting stays exactly as it was made, its own confidence included, so how often learning is right is still measured on what it said then. */
+            readonly prediction?: components["schemas"]["BrainPredictionIn"] | null;
+            /**
+             * Link
+             * @description The PR or task acting on it, if there is one: its full https:// address. Sent by the run that just emitted the finding, a new link is added and its words stay.
+             * @default
+             */
+            readonly link: string;
         };
         /** BrainBudgetToday */
         readonly BrainBudgetToday: {

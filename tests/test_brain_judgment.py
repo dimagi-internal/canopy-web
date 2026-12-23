@@ -178,6 +178,22 @@ def test_restating_keeps_the_evidence_and_what_was_marked_and_is_logged(w):
     assert _post(w["owner"], out, {"judgment": _j()}).status_code == 422
 
 
+def test_a_restatement_with_no_new_claim_leaves_the_waiting_one_as_it_was_made(w):
+    """Reviewing a finding's confidence must not rewrite what learning said when it made the claim, even once due."""
+    run, [src] = _run(w)
+    out = _emit(run, src)
+    _due(out)
+    out.refresh_from_db()
+    made = out.judgment["prediction"]
+    judged = {k: v for k, v in _j(confidence=0.3, basis="checked on main: mostly fixed").items() if k != "prediction"}
+    r = _post(w["owner"], out, {"judgment": judged})
+    assert r.status_code == 200, r.content
+    got = r.json()["judgment"]
+    assert got["confidence"] == 0.3 and got["prediction"] == made and made["confidence"] == 0.8
+    BrainOutput.objects.filter(pk=out.pk).update(judgment={})                  # one that never had a claim gets none
+    assert _post(w["owner"], out, {"judgment": judged}).json()["judgment"]["prediction"] is None
+
+
 def test_only_the_people_who_act_for_its_audience_restate_a_finding(w):
     run, [src] = _run(w)
     out = _emit(run, src)

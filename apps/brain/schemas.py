@@ -404,10 +404,16 @@ class BrainMarkOut(StrictModel):
     held: bool
 
 
+class BrainRestatedJudgmentIn(BrainJudgmentIn):
+    prediction: BrainPredictionIn | None = Field(
+        None, description="A new claim to check. Left out, the one already waiting stays exactly as it was made, its "
+        "own confidence included, so how often learning is right is still measured on what it said then.")
+
+
 class BrainRestateIn(StrictModel):
     model_config = ConfigDict(extra="forbid")
 
-    judgment: BrainJudgmentIn
+    judgment: BrainRestatedJudgmentIn
     title: str = Field("", max_length=300, description="New words for its title; blank keeps it.")
     body: dict = Field(default_factory=dict, description="Body fields to replace (a null removes one). Not its evidence "
                        "or what was merged into it.")
