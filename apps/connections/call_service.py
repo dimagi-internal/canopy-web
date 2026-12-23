@@ -53,7 +53,18 @@ from apps.common.rate_limit import over
 from apps.common.views_debug import is_machine
 from apps.workspaces.links import base_url
 
-from . import access_sources, calls, choices, declarations, providers, server_key, server_tokens, services, temporary
+from . import (
+    access_sources,
+    agent_logins,
+    calls,
+    choices,
+    declarations,
+    providers,
+    server_key,
+    server_tokens,
+    services,
+    temporary,
+)
 from .models import Connection, ConnectionOperation, ConnectionSurfaceShare
 
 RATE_WINDOW_SECONDS = 60
@@ -184,7 +195,7 @@ def call(request, provider: str, payload) -> dict:
         return _call_on_source(source, user, surface, plan, payload)
     except services.ConnectionError as exc:
         raise _what_to_do(_said_to_this_caller(exc, provider, payload.as_, payload.agent), provider, surface,
-                          payload) from None
+                          payload, user) from None
 
 
 def _pathway(payload) -> str:
@@ -194,11 +205,13 @@ def _pathway(payload) -> str:
 
 
 def _what_to_do(said: services.ConnectionError, provider: str, surface: declarations.Surface,
-                payload) -> services.ConnectionError:
+                payload, user) -> services.ConnectionError:
     """The ONE place a refusal is worded as what the viewer can do about it, by pathway (`_pathway`): on
     canopy-web's, allow the provider (`_ask_for_a_grant`, and the `connect_url` that starts the grant); on the
     extension's, sign in there (`_sign_in_in_the_extension`). The code is kept either way, so a page that reads
-    `not_connected` / `session_ended` as signed out still does. An `as: shared` call is never the viewer's."""
+    `not_connected` / `session_ended` as signed out still does. An `as: shared` call is never the viewer's.
+    For an agent's own login the answer is the agent's connection (`agent_logins.refusal`); the same
+    `connect_url` lands on the page that says where that is made."""
     if payload.as_ != "viewer":
         return said
     if _pathway(payload) == "extension":
@@ -207,7 +220,10 @@ def _what_to_do(said: services.ConnectionError, provider: str, surface: declarat
     # Google's hour (while canopy-web may not use a stored Google), or a grant that renews (Salesforce).
     grant = temporary.renews(provider) or (
         provider in calls.TEMPORARY_ONLY and temporary.supported(provider) and not _server_calls(provider))
-    if grant and temporary.renews(provider):
+    agent = agent_logins.agent_for(user, provider, surface.workspace) if said.code in _GRANT_ANSWERS else None
+    if agent is not None:
+        said = agent_logins.refusal(said, agent, provider)
+    elif grant and temporary.renews(provider):
         said = _ask_for_a_grant(said, provider)
     if said.code == "not_connected" or getattr(said, "connect_again", False):
         start = reverse("connections_start", args=[provider, surface.workspace])
@@ -296,8 +312,9 @@ def _access_source(request, user, provider: str, surface: declarations.Surface,
                    payload) -> access_sources.AccessSource:
     """Where this call's token comes from: the server's ONE branch on how a call is authorised. A token the
     viewer's browser handed over with the call (`BrowserSource`, only on the extension's pathway), else the
-    viewer's own grant for this screen when `_on_temporary` says the call runs on one, else the stored
-    connection the call names (the viewer's own, or an agent's shared with the screen). Every refusal
+    agent's own connection when the viewer is an agent's own login (`agent_logins`), else the viewer's own
+    grant for this screen when `_on_temporary` says the call runs on one, else the stored connection the
+    call names (the viewer's own, or an agent's shared with the screen). Every refusal
     a source can make while being found (none, not allowed, ended) is raised here, before anything is
     spent; everything after is `_call_on_source`, the same for every source."""
     if payload.browser_token or payload.browser_signin:
@@ -309,6 +326,14 @@ def _access_source(request, user, provider: str, surface: declarations.Surface,
             raise services.NotConnected(f"Your {_title(provider)} isn't signed in in the extension.")
         return access_sources.BrowserSource.checked(user, provider, surface, payload.browser_token,
                                                     payload.browser_extra)
+    agent = agent_logins.agent_for(user, provider, surface.workspace) if payload.as_ == "viewer" else None
+    if agent is not None:
+        conn = agent_logins.connection(agent, provider)
+        if conn is None:
+            if not agent.test_vault_key:
+                raise services.NotConnected(f"{agent.slug} has no {provider} connection")
+            conn = _viewer_connection(user, provider, surface)  # the login's test one, while its switch is on
+        return access_sources.ConnectionSource(conn)
     if _on_temporary(user, provider, surface, payload.as_):
         return access_sources.GrantSource.for_screen(user, provider, surface)
     conn = (_shared_connection(user, provider, surface, payload.agent) if payload.as_ == "shared"

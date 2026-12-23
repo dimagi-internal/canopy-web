@@ -55,6 +55,22 @@ describe('AllowAccessPage', () => {
     expect(sent()).not.toHaveProperty('for_app')
   })
 
+  it('for an agent’s own login, says where the agent’s connection is made and offers no form', async () => {
+    listMyConnections.mockResolvedValue({ providers: [{ name: 'salesforce', title: 'Salesforce', workspace: 'w', workspace_name: 'W', configured: true }],
+      connections: [], temporary: [], own_agent: { slug: 'eva', name: 'Eva', workspace: 'w' } })
+    at('/w/w/connections/salesforce/allow?own_agent=eva&return_to=%2Fw%2Fw%2Fapps%2Fsales')
+    const page = await screen.findByTestId('use-the-agents-connection')
+    expect(page.querySelector('form')).toBeNull()
+    expect(screen.getByRole('link', { name: /Eva.s accounts page/ }).getAttribute('href')).toBe('/w/w/agents/eva/settings/accounts')
+    expect(screen.getByRole('link', { name: 'Go back' }).getAttribute('href')).toBe('/w/w/apps/sales')
+  })
+
+  it('a link naming an agent the server does not say I am still shows the ordinary page', async () => {
+    at('/w/w/connections/salesforce/allow?own_agent=eva')
+    expect(await screen.findByRole('heading', { name: 'Use your Salesforce here' })).toBeTruthy()
+    expect(screen.queryByTestId('use-the-agents-connection')).toBeNull()
+  })
+
   it('reads the asking app from for_app', () => {
     expect(appOf('dimagi/sales')).toEqual({ workspace: 'dimagi', key: 'sales' })
     expect(appOf('')).toBeNull()

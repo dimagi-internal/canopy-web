@@ -119,6 +119,9 @@ const MAILBOX_GOOGLE = 'google'
 const BESIDE_GOG = 'Its Google account for Google’s MCP servers and lending, through the workspace’s agents client. '
   + 'Separate from the gog sign-in above, which keeps working.'
 
+/** What the agent's one Salesforce connection covers (apps/connections/agent_logins.py). */
+const oneConnection = (name: string) => `Used by ${name}’s runs, by pages opened as ${name}, and by any agent you lend it to`
+
 function rank(name: string): number {
   return name === 'google' ? 0 : name === 'salesforce' ? 1 : 2
 }
@@ -176,7 +179,7 @@ export function ConnectionRows({ agent, conns, mailboxShown }: { agent: Agent; c
                 testId={`agent-connection-provider-${p.name}`}
                 name={title}
                 pill={{ label: 'Not connected', tone: 'neutral' }}
-                detail={besideGog ? BESIDE_GOG : undefined}
+                detail={besideGog ? BESIDE_GOG : p.name === 'salesforce' ? oneConnection(agent.name || agent.slug) : undefined}
                 action={<ConnectForm label={`Connect ${p.title}`} primary {...start} />}
               />
             ) : null}

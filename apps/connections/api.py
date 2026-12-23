@@ -39,6 +39,7 @@ from apps.workspaces.gates import workspace_for
 from apps.workspaces.links import base_url
 
 from . import (
+    agent_logins,
     call_service,
     choices,
     declarations,
@@ -83,6 +84,7 @@ from .schemas import (
     MyMachineOut,
     NeedsUpdateOut,
     OptionFieldOut,
+    OwnAgentOut,
     ProviderOut,
     ReconnectRequiredIn,
     ScopeChoiceOut,
@@ -338,7 +340,13 @@ def my_connections(request: HttpRequest) -> ConnectionsOut:
                                                         for_app=t.for_app, for_app_title=_app_title(t.for_app),
                                                         account_label=t.account_label,
                                                         expires_at=t.expires_at, renews=bool(t.refresh_token))
-                                     for t in temporary.mine(request.user)])
+                                     for t in temporary.mine(request.user)],
+                          own_agent=_own_agent(request.user))
+
+
+def _own_agent(user) -> OwnAgentOut | None:
+    agent = agent_logins.of_login(user)
+    return None if agent is None else OwnAgentOut(slug=agent.slug, name=agent.name, workspace=agent.workspace_id or "")
 
 
 def _app_title(for_app: str) -> str | None:

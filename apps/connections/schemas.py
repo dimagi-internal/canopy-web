@@ -251,12 +251,21 @@ class TemporaryAccessOut(StrictModel):
                                             "renewed (Google, an hour at most).")
 
 
+class OwnAgentOut(StrictModel):
+    slug: str
+    name: str
+    workspace: str
+
+
 class ConnectionsOut(StrictModel):
     providers: list[ProviderOut]
     connections: list[ConnectionOut]
     temporary: list[TemporaryAccessOut] = Field(
         default_factory=list, description="Access that ends by itself, while it lasts: lent to an agent for turns I "
                                           "start, or allowed for one app's pages or my screens in no app.")
+    own_agent: OwnAgentOut | None = Field(
+        default=None, description="The agent whose own login I am. Pages I open use that agent's connections, made on "
+                                  "its accounts page, not ones of mine. Null for a person.")
 
 
 class BrowserSigninOut(StrictModel):

@@ -43,3 +43,11 @@ describe('sharing a connection', () => {
     expect('revokeConnectionGrant' in connections).toBe(false)
   })
 })
+
+describe('my connections', () => {
+  it('keeps which agent I am, which the allow page reads', async () => {
+    const own_agent = { slug: 'eva', name: 'Eva', workspace: 'w' }
+    GET.mockResolvedValue({ data: { providers: [], connections: [], temporary: [], own_agent }, response: { ok: true } })
+    expect((await connections.listMyConnections()).own_agent).toEqual(own_agent)
+  })
+})

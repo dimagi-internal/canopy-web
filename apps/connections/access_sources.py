@@ -21,7 +21,8 @@ The sources:
   an access token alone for a short while, or, for a provider whose grants renew (`Provider.temporary_renews`),
   for as long as they chose, renewed by its refresh token (`temporary.current`, `temporary.renewed`).
 - `ConnectionSource`: a stored connection canopy-web may open (`server_tokens.access`): the viewer's own with
-  "canopy-web can use this" on, or an agent's shared with the screen. A 401 forgets this minute's token once
+  "canopy-web can use this" on, an agent's shared with the screen, or an agent's own when its own login is the
+  viewer (`agent_logins`). A 401 forgets this minute's token once
   (`server_tokens.forget`).
 - `BrowserSource`: an access token the person's browser handed over with this call (the Dimagi Canopy extension
   holds their sign-in), accepted only when they chose that path (`choices.accepts_browser_tokens`) and the

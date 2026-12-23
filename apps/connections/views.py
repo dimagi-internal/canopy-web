@@ -43,7 +43,8 @@ starts. No vault key is needed, there is no sharing, and it lands back on `retur
 `?connection=<provider>&status=ok`. Reasons of its own: `temporary_unsupported`, for a provider
 that cannot be asked for no refresh token, and `bad_agent`, for a slug not in this workspace.
 `temporary=1&for_screens=1` (and no `for_agent`) keeps it instead for the person's own calls
-from screens (`temporary.for_screens`): how a Drive page gets its access. With
+from screens (`temporary.for_screens`): how a Drive page gets its access (an agent's own login is sent to the
+page that names the agent's connection instead, `agent_logins`). With
 `for_app=<workspace>/<key>` it is for that workspace app's pages alone (the app asks for itself;
 `bad_app` unless the person may open that app, an enabled app in this workspace); without, for the
 person's screens in this workspace that are in no app.
@@ -91,7 +92,7 @@ from ninja.errors import HttpError
 
 from apps.agents.models import Agent
 
-from . import declarations, providers, services, temporary
+from . import agent_logins, declarations, providers, services, temporary
 
 DEFAULT_RETURN = "/settings"
 #: A lend for a while, in minutes: long enough to be used, and no longer than the week an
@@ -187,6 +188,9 @@ def connections_start(request: HttpRequest, provider: str, workspace: str) -> Ht
     for_app = params.get("for_app", "") if screens else ""
     if for_app and not _may_open_app(request, workspace, for_app):
         return _land(request, return_to, provider, "error", "bad_app")
+    # An agent's own login gets no grant of its own: its screens use the agent's connection. The page says so.
+    if screens and (own := agent_logins.agent_for(request.user, provider, workspace)) is not None:
+        return _allow_page(request, workspace, provider, return_to, for_app, own_agent=own.slug)
     # Whose connection it is decides which of the workspace's apps it uses (`services.audience_for`: Google's
     # people or agents client), never a choice made here; the other audience's app never stands in.
     audience = services.audience_for(provider, owner[0])
@@ -306,11 +310,13 @@ def _may_open_app(request: HttpRequest, workspace: str, for_app: str) -> bool:
 
 
 def _allow_page(request: HttpRequest, workspace: str, provider: str, return_to: str,
-                for_app: str = "") -> HttpResponse:
+                for_app: str = "", *, own_agent: str = "") -> HttpResponse:
     """Redirect (under SCRIPT_NAME) to the page where the person chooses how long to allow `provider`,
     for the app that asked (`for_app`) or their screens in no app in `workspace`, carrying `return_to`.
-    That page posts back here with `minutes` (and `for_app`)."""
-    query = urlencode({"return_to": _safe_return_to(return_to), **({"for_app": for_app} if for_app else {})})
+    That page posts back here with `minutes` (and `for_app`). With `own_agent`, the slug of the agent
+    whose own login this is, it says instead where that agent's connection is made (`agent_logins`)."""
+    query = urlencode({"return_to": _safe_return_to(return_to), **({"for_app": for_app} if for_app else {}),
+                       **({"own_agent": own_agent} if own_agent else {})})
     url = (f"{request.META.get('SCRIPT_NAME', '')}/w/{quote(workspace, safe='')}/connections/"
            f"{quote(provider, safe='')}/allow?{query}")
     if not url_has_allowed_host_and_scheme(url, allowed_hosts=set(), require_https=True):
