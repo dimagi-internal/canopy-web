@@ -344,6 +344,50 @@ def test_a_scheduled_turn_binds_its_conversation_into_the_channel_it_names(named
     assert session.metadata["slack_thread"] == f"slack:{TEAM}:C1:{NEW_TS}"
 
 
+def _scheduled_agent_turn(hal) -> Turn:
+    """What a schedule really fires: an AGENT turn, with no `chat_session`. The session it
+    runs in is the one the runner recorded for it (`Turn.canopy_session`)."""
+    from apps.harness import services
+
+    turn, _ = services.enqueue_turn(agent=hal, origin=Turn.ORIGIN_CANOPY_SCHEDULER,
+                                    idempotency_key="sched-agent", prompt="/hal:morning")
+    session = Session.objects.create(workspace=hal.workspace, agent=hal, title="morning",
+                                     origin=Session.ORIGIN_RUNNER)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, canopy_session=session)
+    turn.refresh_from_db()
+    assert turn.chat_session_id is None
+    return turn
+
+
+def test_a_scheduled_agent_turn_binds_the_session_it_runs_in(named, linked, hal_bot, hal):
+    turn = _scheduled_agent_turn(hal)
+    named.ts_seq = [NEW_TS]
+    r = _post(hal_bot, SHARE, {"summary": "Your day.", "channel": "C1", "mode": "bind",
+                               "turn_id": str(turn.pk),
+                               "actions": [{"label": "Book 07:00", "reply": "book 07:00"}]})
+    assert r.status_code == 200, r.content
+    session = turn.canopy_session
+    session.refresh_from_db()
+    assert session.metadata["slack_thread"] == f"slack:{TEAM}:C1:{NEW_TS}"
+
+
+def test_the_session_a_turn_runs_in_is_reached_only_by_its_own_live_scheduled_turn(
+        named, linked, alice, hal_bot, hal):
+    turn = _scheduled_agent_turn(hal)
+    assert share.resolve_turn_session(hal_bot, str(turn.pk)) == (turn.canopy_session, True)
+    # Another login, a finished turn, a turn no schedule fired, another agent's session: none.
+    assert share.resolve_turn_session(a_user("nobody@example.com"), str(turn.pk)) == (None, False)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    assert share.resolve_turn_session(hal_bot, str(turn.pk))[1] is False
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                                           initiator_user=alice)
+    assert share.resolve_turn_session(hal_bot, str(turn.pk))[1] is False
+    other = Agent.objects.create(workspace=hal.workspace, slug="other", name="Other")
+    Turn.objects.filter(pk=turn.pk).update(origin=Turn.ORIGIN_CANOPY_SCHEDULER)
+    Session.objects.filter(pk=turn.canopy_session_id).update(agent=other)
+    assert share.resolve_turn_session(hal_bot, str(turn.pk))[1] is False
+
+
 def test_a_scheduled_bind_must_name_a_channel(named, linked, hal_bot, hal):
     turn = _scheduled_turn(hal)
     r = _post(hal_bot, SHARE, {"summary": "Your day.", "mode": "bind", "turn_id": str(turn.pk)})

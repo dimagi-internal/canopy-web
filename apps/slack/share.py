@@ -23,6 +23,7 @@ import logging
 import time
 from dataclasses import dataclass
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 
@@ -118,6 +119,35 @@ def resolve_session(user, *, session_id: str = "", claude_session_id: str = "",
     return found[0] if found else None
 
 
+def _own_scheduled_session(user, turn_id: str) -> Session | None:
+    """The session a live SCHEDULED agent turn of this login runs in, or None.
+
+    A schedule fires an agent turn, which has no `chat_session`: the session it runs in
+    is the one the runner recorded for it (`Turn.canopy_session`), so
+    `access.own_turn_session` never finds it. Same limits as there (the login of the
+    agent the turn runs as, only while the turn is in flight, only in a workspace that
+    login belongs to), and only for a session of that same agent. Kept to Slack and to
+    schedules: any other agent turn may be running in a session a person started."""
+    from apps.harness.models import Turn  # noqa: PLC0415 — as `resolve_turn_session`
+
+    if not getattr(user, "is_authenticated", False):
+        return None
+    try:
+        turn = (Turn.objects.select_related("agent", "canopy_session__agent")
+                .filter(pk=turn_id, chat_session__isnull=True, canopy_session__isnull=False,
+                        origin=Turn.ORIGIN_CANOPY_SCHEDULER, agent__user_id=user.pk,
+                        status__in=list(Turn.NON_TERMINAL - {Turn.QUEUED}))
+                .first())
+    except (ValueError, ValidationError):  # a malformed id is just "no such turn"
+        return None
+    if turn is None:
+        return None
+    session = turn.canopy_session
+    if session.agent_id != turn.agent_id or session.workspace_id not in wsvc.user_workspace_slugs(user):
+        return None
+    return session
+
+
 def resolve_turn_session(user, turn_id: str, *, visible=None) -> tuple[Session | None, bool]:
     """The conversation of turn `turn_id`, and whether it was reached as the
     caller's OWN live turn (`access.own_turn_session`) rather than by reading it.
@@ -127,7 +157,7 @@ def resolve_turn_session(user, turn_id: str, *, visible=None) -> tuple[Session |
     the ordinary read rule, exactly as if they had named the session."""
     from apps.canopy_sessions import access
 
-    own = access.own_turn_session(user, turn_id)
+    own = access.own_turn_session(user, turn_id) or _own_scheduled_session(user, turn_id)
     if own is not None:
         return own, True
     from apps.harness.models import Turn
