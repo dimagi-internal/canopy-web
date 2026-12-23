@@ -4,11 +4,12 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import subprocess
 
 import pytest
 from canopy_sdk import errors
 
-from canopy_runner import error_report
+from canopy_runner import error_report, inbox
 from canopy_runner.client import Client, ClientError
 from canopy_runner.config import Config
 
@@ -69,6 +70,27 @@ def test_what_a_laptop_meets_every_day_is_not_an_error_of_the_runners(sent):
         except Exception:
             errors.capture()
     assert errors._installed.send() and sent == []                # and no errors means no report at all
+
+
+def _gog_exits_1(cmd, **kw):
+    return subprocess.CompletedProcess(cmd, 1, "", "googleapi: Error 503")
+
+
+def _gog_hangs(cmd, **kw):
+    raise subprocess.TimeoutExpired(cmd, 45)
+
+
+def _gog_says_nonsense(cmd, **kw):
+    return subprocess.CompletedProcess(cmd, 0, "<html>", "")
+
+
+@pytest.mark.parametrize("gog, counted", [(_gog_exits_1, False), (_gog_hangs, False), (_gog_says_nonsense, True)])
+def test_a_gmail_read_that_failed_is_not_an_error_of_the_runners_and_an_unreadable_answer_is(sent, gog, counted):
+    try:
+        inbox.search_threads("a@example.org", "canopy", runner=gog)
+    except inbox.InboxError:
+        errors.capture()
+    assert errors._installed.send() and bool(sent) is counted
 
 
 def test_canopy_dropping_the_live_connection_is_not_an_error_of_the_runners(sent):
