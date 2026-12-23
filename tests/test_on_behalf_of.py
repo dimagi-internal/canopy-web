@@ -337,13 +337,24 @@ def test_asking_for_it_does_not_let_the_agent_set_up_more_than_it_may(world):
 @pytest.mark.django_db(transaction=True)
 def test_a_schedule_set_up_through_the_mcp_tool_is_the_persons_too(world):
     """The tool an agent actually calls: MCP notes its login without attaching the person."""
+    from asgiref.sync import async_to_sync
+    from fastmcp.server.auth import AccessToken
+    from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
+
+    from apps.mcp.server import mcp
     from apps.tokens.principal import resolve_bearer
-    from tests.test_mcp_api_tools import _call, as_claims
 
     own = world["hal"].user
     bearer = _login(world, _turn(world))
     token_id = resolve_bearer(bearer).token.pk
-    with as_claims(sub=str(own.pk), user_id=own.pk, auth_method="pat", credential_type="pat", token_id=token_id):
-        made = _call("create_schedule", {"slug": "hal", "workspace": world["ws"].slug, "name": "Daily findings",
-                                         "prompt": "/hal:turn", "cron": "0 13 * * *"})
+    claims = {"sub": str(own.pk), "user_id": own.pk, "auth_method": "pat", "credential_type": "pat",
+              "token_id": token_id}
+    held = auth_context_var.set(AuthenticatedUser(
+        AccessToken(token="t", client_id="c", scopes=["canopy:user"], claims=claims)))
+    try:
+        made = async_to_sync(mcp.call_tool)("create_schedule", {
+            "slug": "hal", "workspace": world["ws"].slug, "name": "Daily findings",
+            "prompt": "/hal:turn", "cron": "0 13 * * *"}).structured_content
+    finally:
+        auth_context_var.reset(held)
     assert (made["created_by_email"], made["created_via_agent"]) == (JJ, "hal")
