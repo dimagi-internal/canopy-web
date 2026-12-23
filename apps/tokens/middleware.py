@@ -110,7 +110,9 @@ class BearerTokenAuthMiddleware:
                 and not stored_login.is_trade(request)):
             from apps.api.errors import problem_response  # noqa: PLC0415 — only a refusal pays for it, like the file's others
 
-            return problem_response(403, title="Machine signature required", detail=stored_login.REFUSED)
+            refused = problem_response(403, title="Machine signature required", detail=stored_login.REFUSED)
+            stored_login.note_refusal(request, found, refused)
+            return refused
 
         # A runner's own credential (apps/harness/models.RunnerAccessToken), bought
         # with its device key: it signs in as the runner's owner but opens only the

@@ -35,6 +35,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import F
+from django.urls import Resolver404, resolve
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -109,8 +110,30 @@ def agent_for_token(token_id) -> int | None:
 
 def _route(request) -> str:
     match = getattr(request, "resolver_match", None)
+    path = getattr(request, "path_info", "")
+    if match is None and path:  # refused before Django matched a view
+        try:
+            match = resolve(path)
+        except Resolver404:
+            pass
     route = getattr(match, "route", "") if match is not None else ""
     return (route or "(unmatched)")[:300]
+
+
+def note_refusal(request, found, response) -> None:
+    """Record and log a use `must_trade` refused: whatever still needs moving to the trade
+    shows up as one of these. Never raises."""
+    request.auth_credential = found.credential
+    note_request(request, response)
+    try:
+        meta = request.META
+        logger.warning("stored-login refused: agent=%s %s %s reason=%s turn=%s",
+                       getattr(found.user, "email", ""), request.method, _route(request),
+                       clean_reason(meta.get("HTTP_X_CANOPY_LOGIN_FALLBACK", "")) or "-",
+                       (meta.get("HTTP_X_CANOPY_TURN_ID") or "").strip()[:64] if _TURN.match(
+                           (meta.get("HTTP_X_CANOPY_TURN_ID") or "").strip()) else "-")
+    except Exception:  # noqa: BLE001 — a log line must never change the answer
+        logger.exception("stored-login: could not log a refusal")
 
 
 def note_request(request, response) -> None:
