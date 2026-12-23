@@ -633,13 +633,25 @@ def test_a_turns_attachments_are_adopted_and_a_shared_dot_folder_never_stops_it(
     assert asked == [("adopt", "agent"), ("adopt", "dot"), ("adopt", "attachments"), ("spawn", None)]
 
 
-def test_a_turn_that_fell_back_to_the_runner_is_counted(cloud_runner, monkeypatch):
-    monkeypatch.setattr(cloud_runner, "_TURN_USER_FALLBACKS", cloud_runner.collections.deque(maxlen=200))
+def test_a_turn_that_fell_back_to_the_runner_is_counted(cloud_runner, monkeypatch, tmp_path):
+    def new_daemon():
+        monkeypatch.setattr(cloud_runner, "_TURN_USER_FALLBACKS", cloud_runner.collections.deque(maxlen=200))
+        monkeypatch.setattr(cloud_runner, "_TURN_USER_FALLBACKS_LOADED", cloud_runner.threading.Event())
+    monkeypatch.setattr(cloud_runner, "TURN_USER_FALLBACKS_FILE", tmp_path / "fallbacks.json")
+    new_daemon()
     cloud_runner._note_turn_user_fallback(T, cloud_runner._RUNS_AS_THE_RUNNER)     # by design
     assert cloud_runner._turn_user_fallback_note() == ""
     cloud_runner._note_turn_user_fallback(T, "That runner has no home the broker knows.")
     assert "1 recent turn ran as the runner" in cloud_runner._turn_user_fallback_note()
     assert cloud_runner._turn_user_fallback_note(now=time.time() + 2 * 86400) == ""
+    new_daemon()                                                  # a release: still said, and added to
+    assert "1 recent turn ran as the runner" in cloud_runner._turn_user_fallback_note()
+    new_daemon()
+    cloud_runner._note_turn_user_fallback(T, "again")
+    assert "2 recent turns ran as the runner" in cloud_runner._turn_user_fallback_note()
+    (tmp_path / "fallbacks.json").write_text('{"fallbacks": [1, ["x"], null]}')
+    new_daemon()
+    assert cloud_runner._turn_user_fallback_note() == ""          # an unreadable record is none
 
 
 def test_the_runner_can_read_what_a_turn_user_made_private(cloud_runner, tmp_path):

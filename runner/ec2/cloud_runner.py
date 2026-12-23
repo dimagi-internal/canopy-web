@@ -17384,17 +17384,41 @@ def _require_worktree_of(path: pathlib.Path, clone: pathlib.Path) -> None:
 #: (when, turn, why) of the turns that should have run as their agent's own user and ran as the
 #: runner: shown in the `turn_users` check, or isolation would be off for them and nobody told.
 _TURN_USER_FALLBACKS: collections.deque = collections.deque(maxlen=200)
+#: The same on disk: a daemon is replaced at every release, several times a day.
+TURN_USER_FALLBACKS_FILE = IN_FLIGHT_FILE.parent / "turn-user-fallbacks.json"
+
+
+def _load_turn_user_fallbacks() -> None:
+    """The fallbacks earlier daemons saw, once per daemon."""
+    with _TURN_USER_FALLBACKS_LOCK:   # turns fall back on threads of their own
+        if _TURN_USER_FALLBACKS_LOADED.is_set():
+            return
+        kept = [tuple(f) for f in _read_json(TURN_USER_FALLBACKS_FILE).get("fallbacks") or []
+                if isinstance(f, list) and len(f) == 3 and isinstance(f[0], (int, float))]
+        _TURN_USER_FALLBACKS.extendleft(reversed(kept))
+        _TURN_USER_FALLBACKS_LOADED.set()
+
+
+_TURN_USER_FALLBACKS_LOADED = threading.Event()
+_TURN_USER_FALLBACKS_LOCK = threading.Lock()
 TURN_USER_FALLBACK_WINDOW = 24 * 3600
 _RUNS_AS_THE_RUNNER = "a confined or sensitive-data turn runs as the runner"
 
 
 def _note_turn_user_fallback(turn_id: str, why: str) -> None:
     if why != _RUNS_AS_THE_RUNNER:
-        _TURN_USER_FALLBACKS.append((time.time(), str(turn_id)[:8], why[:200]))
+        _load_turn_user_fallbacks()
+        try:
+            with _TURN_USER_FALLBACKS_LOCK:
+                _TURN_USER_FALLBACKS.append((time.time(), str(turn_id)[:8], why[:200]))
+                _write_json_atomic(TURN_USER_FALLBACKS_FILE, {"fallbacks": list(_TURN_USER_FALLBACKS)})
+        except OSError as exc:
+            _log(f"turn {str(turn_id)[:8]}: its fallback is not on record past this daemon ({exc})")
 
 
 def _turn_user_fallback_note(now: float | None = None) -> str:
-    """The last day's fallbacks this daemon has seen, in a sentence, or ""."""
+    """The last day's fallbacks, this daemon's and those before it, in a sentence, or ""."""
+    _load_turn_user_fallbacks()
     now = time.time() if now is None else now
     recent = [f for f in list(_TURN_USER_FALLBACKS) if now - f[0] < TURN_USER_FALLBACK_WINDOW]
     if not recent:
