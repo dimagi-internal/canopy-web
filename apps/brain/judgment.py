@@ -10,7 +10,7 @@ A prediction is marked `held` or not by a later run of the same learner and subj
 told the ones due (`due_for`, in its context). A marked one moves to `scored` with the confidence it was made at, so the
 scorecard says how often each band of confidence is right (`bands`). A pending prediction outlives a repeat (`folded`):
 a finding seen weekly would otherwise never be checked. `restate` is the people's (and an admin agent's) correction of
-an open finding's words and judgment, its evidence left alone."""
+an open finding's words and judgment, its evidence left alone, and its waiting prediction too unless a new one is given."""
 from __future__ import annotations
 
 import datetime as dt
@@ -51,6 +51,8 @@ def stated(data: dict, *, now=None) -> dict:
     today = (now or timezone.now()).date()
     data = _scrub(data)
     p = data["prediction"]
+    if p is None:                                    # a restatement that makes no new claim (`restate`)
+        return {**data, "scored": []}
     check_by = dt.date.fromisoformat(str(p["check_by"]))
     if not today < check_by <= today + dt.timedelta(days=MAX_CHECK_DAYS):
         raise JudgmentError(f"prediction.check_by must be a day after today ({today}) and within {MAX_CHECK_DAYS} days")
@@ -100,7 +102,9 @@ def restate(out: BrainOutput, data: dict, *, title: str = "", body: dict | None 
         if size > MAX_BODY_CHARS and size > before:
             raise JudgmentError(f"the body must stay within {MAX_BODY_CHARS} characters")
         o.title = _scrub(title.strip())[:300] or o.title
-        o.judgment = over(stated(data), o.judgment)
+        new = over(stated(data), o.judgment)
+        # No new claim: the one waiting stays as it was made, or its confidence would be scored as something it wasn't.
+        o.judgment = {**new, "prediction": new["prediction"] or (o.judgment or {}).get("prediction")}
         o.save(update_fields=["title", "body", "judgment", "updated_at"])
     knowledge.after_commit(output_ids=[o.pk])
     return o
