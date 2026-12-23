@@ -479,10 +479,37 @@ def test_an_agents_lent_logins_are_mounted_and_no_others(tb, tmp_path):
 
 def test_a_half_made_farm_is_cleared(tb, tmp_path):
     (tmp_path / ".abc.1.2").mkdir()
-    tb._prune_farms(tmp_path, keep="x")
+    tb._prune_farms(tmp_path)
     assert (tmp_path / ".abc.1.2").is_dir()                       # one being made now
-    tb._prune_farms(tmp_path, keep="x", now=time.time() + tb.FARM_MAKING_SECONDS + 60)
+    tb._prune_farms(tmp_path, now=time.time() + tb.FARM_MAKING_SECONDS + 60)
     assert not (tmp_path / ".abc.1.2").exists()
+
+
+def test_old_farms_go_one_a_pass_and_never_the_last_used(tb, tmp_path):
+    now = time.time()
+    for i in range(5):                                            # f0 was used last, f4 longest ago
+        (tmp_path / f"f{i}" / "0").mkdir(parents=True)
+        os.utime(tmp_path / f"f{i}", (now - i * 60,) * 2)
+    left = lambda: sorted(p.name for p in tmp_path.iterdir())  # noqa: E731
+    tb._prune_farms(tmp_path, now=now)
+    assert len(left()) == 5                                       # all used today
+    later = now + tb.FARM_MIN_AGE_SECONDS + 3600
+    for want in (4, 3, 2, 2):
+        tb._prune_farms(tmp_path, now=later)
+        assert len(left()) == want
+    assert left() == ["f0", "f1"]
+
+
+def test_maintain_removes_old_farms(tb, tmp_path, monkeypatch):
+    root, r, _home, _cwd = _adopted(tb, tmp_path)
+    share = tb.runner_root(root, r["id"]) / "share"
+    now = time.time()
+    for i in range(3):
+        (share / f"f{i}").mkdir(parents=True)
+        os.utime(share / f"f{i}", (now - i,) * 2)
+    tb.maintain(root, lambda: {r["uid"]: r}, run=lambda a, **k: subprocess.CompletedProcess(a, 0, "", ""),
+                now=now + tb.FARM_MIN_AGE_SECONDS + 60)
+    assert sorted(p.name for p in share.iterdir()) == ["f0", "f1"]
 
 
 # ── the runner's half ────────────────────────────────────────────────────────

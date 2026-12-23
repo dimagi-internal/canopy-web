@@ -165,6 +165,42 @@ def test_spawn_writes_the_attempt_and_starts_the_relay_as_the_agent(tb, box, tmp
     assert box.ask({**SPAWN, "cwd": str(home / "work"), "size": len(body)}, body)["unit"] == f"canopy-turn-{T}-2"
 
 
+def test_a_turn_its_runner_stopped_waiting_for_is_not_started(tb, box):
+    # The runner has run it itself by then: this would be a second copy nobody reads.
+    home = tb.turn_home(box.server.root, "dimagi", "ada")
+    home.mkdir(parents=True)
+    made, hung_up = threading.Event(), threading.Event()
+    share = box.server.share
+
+    def slow(*a, **k):
+        made.set()
+        hung_up.wait(10)
+        return share(*a, **k)
+    box.server.share = slow
+    c = socket.socket(socket.AF_UNIX)
+    c.connect(box.sock)
+    c.sendall(json.dumps({**SPAWN, "cwd": str(home), "size": 2}).encode() + b"\n{}")
+    assert made.wait(10)
+    c.close()
+    hung_up.set()
+    # The next request is answered once this one has let go of the lock.
+    box.server.share = share
+    assert box.ask({**SPAWN, "turn": T.replace("0f3c", "1f3c"), "cwd": str(home), "size": 2}, b"{}")["ok"]
+    attempt = tb.turn_dir(box.server.root, "dimagi", T) / "attempt-1"
+    for _ in range(100):
+        if (attempt / "spawn.json").exists() and not (attempt / "env.json").exists():
+            break
+        threading.Event().wait(0.05)
+    assert not (attempt / "env.json").exists()
+    started = [a for c in box.calls if c[0] == "systemd-run" for a in c if a.startswith("--unit=")]
+    assert len(started) == 1 and "1f3c" in started[0]
+
+
+def test_the_runner_waits_longer_for_a_start_than_for_a_signal(cloud_runner):
+    # A first adopt sets an ACL on a whole clone; giving up runs the turn as the runner.
+    assert min(cloud_runner.TURN_BROKER_WAIT[op] for op in ("spawn", "adopt")) >= 120
+
+
 def test_signal_and_clear_reach_only_this_runners_turn(tb, box):
     assert "isn't this runner's" in box.ask({"op": "signal", "turn": T, "attempt": 1, "sig": "KILL"})["error"]
     home = tb.turn_home(box.server.root, "dimagi", "ada")

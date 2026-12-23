@@ -39,6 +39,7 @@ import os
 import pathlib
 import pwd
 import re
+import select
 import shutil
 import socket
 import socketserver
@@ -323,7 +324,10 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
             os.chown(share, 0, 0)
         os.chmod(share, 0o755)
         if (farm / ".done").exists():
-            _prune_farms(share, keep=farm.name, now=now)
+            # Its time is when it was last used: `maintain` removes the ones long unused. Never here:
+            # a farm is 100,000 files, and the turn, its lock held, would wait for them to go.
+            with contextlib.suppress(OSError):
+                os.utime(farm, None if now is None else (now, now))
             return _farm_binds(farm, home)
         ready = _newest_farm(share)
         if ready is not None and _farm_layout(ready) != {*rels, FARM_LAYOUT}:
@@ -334,6 +338,8 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
             return _farm_binds(farm, home) if _make_farm(farm, home, rels, uid, gid, run, runner_id) else []
         threading.Thread(target=_make_farm, args=(farm, home, rels, uid, gid, run, runner_id),
                          daemon=True, name=f"farm-{runner_id}").start()
+        with contextlib.suppress(OSError):
+            os.utime(ready, None if now is None else (now, now))
         return _farm_binds(ready, home)
     except OSError as exc:
         _log(f"runner {runner_id}: no plugin farm ({exc})")
@@ -534,13 +540,20 @@ def _newest_farm(share: pathlib.Path) -> pathlib.Path | None:
     return max(done, key=lambda f: (f / ".done").stat().st_mtime, default=None)
 
 
-def _prune_farms(share: pathlib.Path, *, keep: str, now: float | None = None) -> None:
+def _prune_farms(share: pathlib.Path, *, now: float | None = None) -> None:
+    """Remove ONE farm unused for a day (never the latest used), and any left half made. One a
+    pass: `maintain` has more to do each minute than delete 100,000 files several times over."""
     now = now or time.time()
     farms = sorted((f for f in share.iterdir() if f.is_dir() and not f.is_symlink() and not f.name.startswith(".")),
                    key=lambda f: f.stat().st_mtime, reverse=True)
     for f in farms[FARMS_KEPT:]:
-        if f.name != keep and now - f.stat().st_mtime > FARM_MIN_AGE_SECONDS:
-            shutil.rmtree(f, ignore_errors=True)
+        if now - f.stat().st_mtime > FARM_MIN_AGE_SECONDS:
+            # Out of sight first, so no turn starts on a farm half gone. Cut short, it is one
+            # "being made" below.
+            going = f.with_name(f".{f.name}.{time.time_ns()}")
+            os.rename(f, going)
+            shutil.rmtree(going, ignore_errors=True)
+            break
     # One being made when the broker was restarted: nothing else removes it.
     for f in share.iterdir():
         if f.name.startswith(".") and f.is_dir() and not f.is_symlink() \
@@ -986,6 +999,10 @@ def maintain(root: pathlib.Path, runners, *, run=subprocess.run, now: float | No
                 _log(f"runner {runner['id']}: {state.name}'s folder not closed: {exc}")
         with contextlib.suppress(OSError, KeyError):
             gc_orphans(root, runner, now=now)
+        share = runner_root(root, runner["id"]) / "share"
+        with contextlib.suppress(OSError):
+            if share.is_dir():
+                _prune_farms(share, now=now)
     if time.time() - _TMP_GC["at"] >= TMP_GC_EVERY:
         _TMP_GC["at"] = time.time()
         for runner in runners().values():
@@ -1233,6 +1250,8 @@ def systemd_version(run=subprocess.run) -> int:
 
 class TurnBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
+    #: The connection this thread is answering (`_caller_gone`).
+    _caller = threading.local()
 
     def __init__(self, path: str, *, root: pathlib.Path = TURNS_ROOT, run=subprocess.run,
                  runners=load_runners, uid_of=peer_uid, ensure=ensure_user, grant=grant_runner,
@@ -1247,6 +1266,17 @@ class TurnBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     def dispatch(self, req: dict, body: bytes, runner: dict) -> dict:
         return getattr(self, f"_op_{req['op']}")(req, body, runner)
+
+    def _caller_gone(self) -> bool:
+        """Has whoever asked hung up? A runner that stopped waiting has run the turn itself."""
+        conn = getattr(self._caller, "conn", None)
+        if conn is None:
+            return False
+        try:
+            # select first: a recv on a socket with a timeout waits for it, and then raises.
+            return bool(select.select([conn], [], [], 0)[0]) and conn.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
 
     def _op_status(self, req, body, runner) -> dict:
         version = systemd_version(self.run)
@@ -1307,6 +1337,10 @@ class TurnBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             self._write_owned(attempt / "spawn.json", json.dumps(spec).encode(), uid, gid, 0o640)
             # Only the turn user can read its environment; the relay removes it before it starts.
             self._write_owned(attempt / "env.json", json.dumps(env).encode(), uid, gid, 0o600, acl=False)
+        if self._caller_gone():
+            # Started now, it would be a second copy of the turn with nobody reading it.
+            (attempt / "env.json").unlink(missing_ok=True)
+            raise Refused("The runner stopped waiting for that turn.")
         unit = unit_name(turn, n)
         res = self.run(relay_argv(unit, user, home, attempt, binds, rw, str(seen)), capture_output=True, text=True)
         if res.returncode != 0:
@@ -1454,6 +1488,7 @@ class _Handler(socketserver.BaseRequestHandler):
                 req = validate_request(json.loads(line.decode()))
                 body = (_read_body(conn, rest, req["size"], time.monotonic() + BODY_DEADLINE_SECONDS)
                         if req.get("size") else b"")
+                server._caller.conn = conn
                 reply = server.dispatch(req, body, runner)
             except (ValueError, UnicodeDecodeError):
                 reply = {"error": "That isn't a request."}
