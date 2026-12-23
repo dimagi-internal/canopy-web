@@ -71,6 +71,15 @@ def test_what_a_laptop_meets_every_day_is_not_an_error_of_the_runners(sent):
     assert errors._installed.send() and sent == []                # and no errors means no report at all
 
 
+def test_canopy_dropping_the_live_connection_is_not_an_error_of_the_runners(sent):
+    websocket = pytest.importorskip("websocket")
+    try:
+        raise websocket.WebSocketConnectionClosedException("Connection to remote host was lost.")
+    except websocket.WebSocketException:
+        errors.capture()
+    assert errors._installed.send() and sent == []
+
+
 @pytest.mark.parametrize("answer", [ClientError("down", transient=True), ClientError("no route", status=404)])
 def test_a_report_that_did_not_arrive_waits_and_says_nothing(sent, answer, caplog):
     _fail_in_the_runner()
