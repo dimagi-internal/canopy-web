@@ -33,7 +33,7 @@ class Recorder:
 
 
 def _apply(cr, tmp_path, server, *, boot=False, idle=True, hands_off=0, signalled=None, stale=False,
-           shared_stale=False):
+           shared_stale=False, aws_stale=False):
     # `hand_off`, `kill` and the `*_stale` checks are ALWAYS stubbed: RUNNERS' homes and the broker's
     # folder are real paths on a runner box, and the real ones would find, and signal, that
     # box's own supervisor, or read its installed broker.
@@ -42,7 +42,8 @@ def _apply(cr, tmp_path, server, *, boot=False, idle=True, hands_off=0, signalle
                     fetch=lambda: server, idle=lambda u: idle,
                     hand_off=lambda u: hands_off if u["id"] == "dimagi" else 0,
                     kill=lambda pid, sig: (signalled if signalled is not None else []).append((pid, sig)),
-                    broker_stale=lambda: stale, shared_stale=lambda: shared_stale)
+                    broker_stale=lambda: stale, shared_stale=lambda: shared_stale,
+                    aws_stale=lambda: aws_stale)
     return run
 
 
@@ -181,6 +182,45 @@ def test_the_box_wide_pieces_are_installed_when_a_feature_needs_them(cloud_runne
     _apply(cloud_runner, tmp_path, {}, stale=True)                           # no turn users: left alone
     _apply(cloud_runner, tmp_path, {}, stale=True)
     assert ("tb", "1") not in seen
+
+
+def test_an_old_aws_broker_is_replaced_on_a_busy_box_even_with_no_features(cloud_runner, monkeypatch, tmp_path):
+    ran = []
+    monkeypatch.setattr(cloud_runner, "install_aws_broker", lambda **kw: ran.append(1))
+    server = {"fleet-1-a": {"locked": False, "allow": [], "features": {}}}
+    _apply(cloud_runner, tmp_path, server, boot=True, aws_stale=True)
+    assert ran == []                                # root's setup installs it at boot
+    _apply(cloud_runner, tmp_path, server, idle=False)
+    assert ran == []
+    _apply(cloud_runner, tmp_path, server, idle=False, aws_stale=True)
+    assert ran == [1]
+
+
+def test_aws_broker_stale_reads_the_code_the_running_unit_was_started_from(cloud_runner, monkeypatch, tmp_path):
+    """The unit `aws_broker.py --install` really writes is what this check reads."""
+    import importlib.util
+    import pathlib
+
+    src = pathlib.Path(cloud_runner.__file__).resolve().parent
+    monkeypatch.setattr(cloud_runner, "SYSTEMD_DIR", tmp_path)
+    monkeypatch.setattr(cloud_runner, "_broker_refs", lambda run: ["ref"])
+    out = {"now": lambda n: (src / n).read_text()}
+    monkeypatch.setattr(cloud_runner, "_git_root", lambda _show, what, run=None: subprocess.CompletedProcess(
+        [], 0, out["now"](what.rsplit("/", 1)[-1]), ""))
+    assert cloud_runner.aws_broker_stale() is False                     # not installed: not ours to say
+    spec = importlib.util.spec_from_file_location("aws_broker_for_stale", src / "aws_broker.py")
+    ab = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ab)
+    unit = tmp_path / "canopy-aws-broker.service"
+    ab.install(run=lambda *a, **k: None, unit_path=unit)
+    assert cloud_runner.aws_broker_stale() is False
+    unit.write_text(unit.read_text().split("\n", 1)[1])                 # a unit from before it named its code
+    assert cloud_runner.aws_broker_stale() is True
+    ab.install(run=lambda *a, **k: None, unit_path=unit)
+    out["now"] = lambda n: (src / n).read_text() + "# newer\n"
+    assert cloud_runner.aws_broker_stale() is True
+    out["now"] = lambda n: ""
+    assert cloud_runner.aws_broker_stale() is False                     # unreadable: leave it
 
 
 def test_turn_broker_stale_compares_the_installed_copy_with_this_boxs_code(cloud_runner, monkeypatch, tmp_path):
