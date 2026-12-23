@@ -64,6 +64,9 @@ READ_ONLY_REFUSAL = (
 
 #: The one write a read-only token may make beside those: the result of the agent task its turn holds.
 SUBMIT_TASK_RESULT = "submit_agent_task_result"
+#: And, in a managed child session, its report to the conversation managing it: what canopy tells
+#: that session to call when it finishes (`caller_tokens._works_for_its_manager`).
+REPORT_BACK = "report_back_to_parent"
 
 
 def read_only(tool) -> bool:
@@ -97,6 +100,9 @@ def _allowed(name: str, claims: dict, tool=None) -> bool:
             return True
         # The answer to the agent task this turn holds is the agent's own, not an act as the asker.
         if name == SUBMIT_TASK_RESULT and claims.get("agent_task"):
+            return True
+        # A managed child's report to the agent that asked for the work.
+        if name == REPORT_BACK and claims.get("managed_child"):
             return True
         return tool is not None and read_only(tool)
     return any(fnmatch.fnmatchcase(name, g) for g in claims.get("tool_globs") or [])
@@ -186,6 +192,12 @@ class TurnScopeMiddleware(Middleware):
                 asked = str((context.message.arguments or {}).get("turn_id") or "")
                 if asked not in set(claims.get("turn_ids") or []):
                     raise Refusal("turn not found")
+            # A read-only token's report runs as the managing agent, which may report for
+            # every child it manages: hold it to this conversation, named by turn alone.
+            if name == REPORT_BACK and claims.get("read_only"):
+                args = context.message.arguments or {}
+                if args.get("session_id") or str(args.get("turn_id") or "") not in set(claims.get("turn_ids") or []):
+                    raise Refusal("report for this session only: give your own turn_id and no session_id")
         return await call_next(context)
 
 

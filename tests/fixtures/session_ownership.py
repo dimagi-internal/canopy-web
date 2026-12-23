@@ -62,6 +62,20 @@ def _managed_child(w):
     return Session.objects.get(pk=r.json()["id"])
 
 
+def _dispatched_turn(child, w, **fields):
+    """The live turn a runner runs in a dispatched child: it names the session it made. The
+    turn that dispatched it is over: a managed child outlives it."""
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    return Turn.objects.create(**{"canopy_session": child, "agent": w["hal"], "origin": Turn.ORIGIN_API,
+                                  "prompt": "build it", "status": Turn.RUNNING, "ownership": "managed",
+                                  "idempotency_key": uuid.uuid4().hex, "initiator_kind": "user",
+                                  "initiator_user": w["ada_login"], **fields})
+
+
+def _reports_in_parent(w):
+    return Turn.objects.filter(chat_session=w["parent"], prompt__startswith="REPORT BACK")
+
+
 def _orphan(w, *, reply="All done, PR merged.", turn_status=Turn.DONE, reported=True):
     """A managed child whose parent turn is over, quiet for two days after one turn of work.
     `reported`: it reported back as finished after that turn (the case the reaper closes)."""
