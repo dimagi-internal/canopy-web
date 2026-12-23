@@ -653,7 +653,9 @@ jobs:
           # behind it. The guard marker picks them: a new guard needs no edit here.
           uv run pytest -n auto -q -m "guard and not slow_guard and not needs_migrations"
           if [ -n "$CHANGED" ]; then
-            uv run pytest -n auto -q -m "not needs_migrations" $CHANGED
+            # Exit 5 is "nothing to run": a changed file whose every test is skipped or
+            # deselected here (the contract suite needs a live server). Not a failure.
+            uv run pytest -n auto -q -m "not needs_migrations" $CHANGED || [ $? -eq 5 ]
           fi
 
   # The frontend half of the PR's fast checks: type-check the SPA and run the
