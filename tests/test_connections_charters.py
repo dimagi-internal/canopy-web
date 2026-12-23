@@ -179,6 +179,28 @@ def test_an_old_or_offline_holder_blocks_no_share_and_keeps_its_place(world):
     assert [n["runner"] for n in sharing.share_state(conn, world.person)["needs_update"]] == ["echo-cloud"]
 
 
+def test_a_retired_machine_is_never_said_to_need_an_update(world):
+    """A replaced machine will never update: naming it only buries the ones that will."""
+    charter = _charter(world, world.fleet_box)
+    conn = world.shared(world.persons(), agents=[world.echo], charters=[charter])
+    _old_and_asleep("echo-cloud")
+    assert [n["runner"] for n in rcpt.needs_update(conn)] == ["echo-cloud"]
+    Runner.objects.filter(name="echo-cloud").update(status=Runner.RETIRED)
+    assert "echo-cloud" in {k.runner.name for k in rcpt.holders(conn)}
+    assert rcpt.needs_update(conn) == []
+
+
+def test_a_replaced_fleet_machine_is_not_listed_as_holding_it(world):
+    from apps.connections.api import _holders
+
+    conn = world.shared(world.persons(), agents=[world.echo], charters=[_charter(world, world.fleet_box)])
+    box = world.fleet_box.runner
+    Runner.objects.filter(pk=box.pk).update(fleet=RunnerFleet.objects.get())
+    assert box.name in _holders(conn)
+    Runner.objects.filter(pk=box.pk).update(status=Runner.RETIRED)
+    assert box.name not in _holders(conn)
+
+
 def test_a_machine_too_old_for_charters_is_told_to_update_and_reads_it_once_it_has(world):
     from apps.connections import keeper
     from apps.connections.wire import WireError

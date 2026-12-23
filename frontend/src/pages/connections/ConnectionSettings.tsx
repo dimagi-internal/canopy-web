@@ -33,22 +33,21 @@ export function reconnectHref(state: ShareStateOut, workspace: string, returnTo:
     + (state.owner_turns_only ? '&owner_turns_only=1' : ''))
 }
 
-/** Which account this is, first on the page: whoever has it acts as this account. Then the limits it was made
- *  with, since they say how long and for whom anyone can use it. */
+/** What the page's title does not say about the account: which it is, when it has no label, and the limits it was
+ *  made with (how long, and for whom, anyone can use it). Nothing at all for most connections. */
 export function ConnectionAccount({ share }: { share: ConnectionShare }): JSX.Element | null {
   const { state, opened } = share
   if (!state) return null
   const expires = state.expires_at ? new Date(state.expires_at) : null
+  if (state.account_label && !expires && !state.owner_turns_only) return null
   return (
-    <Section id="connection-account-section" title="Account" description="Whoever this is shared with acts as this account when they use it.">
+    <Section id="connection-account-section" title={state.account_label ? 'Limits' : 'Account'}>
       <div className="space-y-3">
-        <div data-testid="connection-account">
-          <p className="text-sm font-medium text-foreground">Connected as {state.account_label || opened?.account.account_id || state.account_id}</p>
-          {state.account_label && opened && (
-            <p className="text-[12px] text-muted-foreground">Account ID: {opened.account.account_id}</p>
-          )}
-          {opened?.account.instance_url && <p className="text-[12px] text-muted-foreground">{opened.account.instance_url}</p>}
-        </div>
+        {!state.account_label && (
+          <p data-testid="connection-account" className="text-sm font-medium text-foreground">
+            Connected as {opened?.account.account_id || state.account_id}
+          </p>
+        )}
         {(expires || state.owner_turns_only) && (
           <ul data-testid="lend-limits" className="list-disc space-y-1 rounded border border-border bg-muted/40 p-3 pl-7 text-[13px] text-foreground">
             {expires && (
@@ -133,7 +132,6 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
         <Section
           id="connection-elsewhere"
           title="Also usable from"
-          description="Besides the agents above: your own computers, and canopy-web's project screens and apps. Changing either asks for your passkey."
         >
           <div className="space-y-4">
         {!ownerAgent && (
@@ -205,7 +203,6 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
       <Section
         id="connection-settings"
         title="Manage"
-        description="Security notices, how it is encrypted, and signing in again or removing it."
       >
         <div className="space-y-4">
         {reconnected && (
@@ -213,7 +210,11 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
         )}
 
         {checks && checks.leftOut.length > 0 && (
-          <ul data-testid="left-out" className="space-y-1 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
+          <details data-testid="left-out" open={checks.unvouched.length > 0} className="rounded border border-border bg-muted/40 p-3 text-[13px] text-foreground">
+            <summary className="cursor-pointer">
+              {checks.leftOut.length === 1 ? '1 runner is left out' : `${checks.leftOut.length} runners are left out`}
+            </summary>
+            <ul className="mt-1 space-y-1">
             {checks.leftOut.map((d) => (
               <li key={`${d.agent_id}:${d.target}`}>
                 {d.runner_name || 'A computer'} <span className="font-mono text-[12px] text-muted-foreground">{fingerprint(d.target)}</span> is left out: {d.why}.
@@ -227,7 +228,8 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
                 </Button>
               </li>
             )}
-          </ul>
+            </ul>
+          </details>
         )}
         {checks && checks.vouchers.length > 0 && !checks.changed && (
           <div data-testid="vouchers" className="space-y-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
@@ -256,9 +258,25 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
           </p>
         )}
 
+        <div className="flex flex-wrap items-center gap-3">
+          <a href={reconnect} className={buttonVariants({ size: 'sm', variant: 'outline' })}>Reconnect</a>
+          {confirmDisconnect ? (
+            <>
+              <span className="text-[13px] text-foreground">Disconnect it? Nobody can use it after this.</span>
+              <Button size="sm" variant="destructive" onClick={() => void disconnect()}>Disconnect</Button>
+              <Button size="sm" variant="outline" onClick={() => setConfirmDisconnect(false)}>Keep it</Button>
+            </>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => setConfirmDisconnect(true)}>Disconnect…</Button>
+          )}
+        </div>
+        {disconnectError && <p role="alert" className="text-[13px] text-destructive">{disconnectError}</p>}
         <details className="text-[13px] text-muted-foreground">
-          <summary className="cursor-pointer">Encryption details</summary>
+          <summary className="cursor-pointer">Technical details</summary>
           <div className="mt-1 space-y-2">
+            <p>Account ID: {opened?.account.account_id || state.account_id}</p>
+            {opened?.account.instance_url && <p>{opened.account.instance_url}</p>}
+            <p>Workspace: {workspace}</p>
             {checks?.format && (
               <p data-testid="share-format">
                 {checks.format.v === 3
@@ -275,24 +293,6 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
             )}
           </div>
         </details>
-
-        <p className="text-[12px] text-muted-foreground">
-          Reconnect signs in to the account again, keeping its limits: after a password change, or to grant more
-          access. Disconnect removes it for everyone it is shared with.
-        </p>
-        <div className="flex flex-wrap items-center gap-3">
-          <a href={reconnect} className={buttonVariants({ size: 'sm', variant: 'outline' })}>Reconnect</a>
-          {confirmDisconnect ? (
-            <>
-              <span className="text-[13px] text-foreground">Disconnect it? Nobody can use it after this.</span>
-              <Button size="sm" variant="destructive" onClick={() => void disconnect()}>Disconnect</Button>
-              <Button size="sm" variant="outline" onClick={() => setConfirmDisconnect(false)}>Keep it</Button>
-            </>
-          ) : (
-            <Button size="sm" variant="outline" onClick={() => setConfirmDisconnect(true)}>Disconnect…</Button>
-          )}
-        </div>
-        {disconnectError && <p role="alert" className="text-[13px] text-destructive">{disconnectError}</p>}
         </div>
       </Section>
     </>

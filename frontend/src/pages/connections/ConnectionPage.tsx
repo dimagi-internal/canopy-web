@@ -83,8 +83,7 @@ export function ConnectionPage(): JSX.Element | null {
       title={capitalised(words)}
       context="Connector"
       status={<span data-testid="connection-status" className={`rounded px-1.5 py-0.5 text-[11px] ${status.warn ? 'bg-warning/15 text-warning' : 'bg-success/15 text-success'}`}>{status.text}</span>}
-      subtitle={owner ? `${ownerName}'s own connection, in ${workspace}. You can lend it to other agents you administer.`
-        : `Your own connection, in ${workspace}. Choose which agents, computers and screens may use it.`}
+      subtitle="Anyone you share this with acts as this account."
       actions={<Link to={returnTo} className="text-primary hover:underline">Done</Link>}
     >
       <div className="max-w-2xl space-y-4" data-testid="connection-page" aria-busy={busy}>

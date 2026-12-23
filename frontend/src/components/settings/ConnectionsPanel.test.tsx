@@ -111,7 +111,7 @@ describe('ConnectionsPanel', () => {
     expect(link?.getAttribute('href')).toContain('/connections/c1?')
   })
 
-  it('names a sleeping laptop on an older canopy as keeping the account until it updates, and still offers Share again', async () => {
+  it('folds the runners that need a newer canopy into one line, and still offers Share again', async () => {
     listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({
       id: 'c1', statement: { version: 3, agents: ['eva', 'ben'], my_computers: [], endorsers: [] },
       unreachable: [{ agent: 'ben', reason: 'share_again' }],
@@ -121,11 +121,21 @@ describe('ConnectionsPanel', () => {
       ],
     })] })
     at('/settings')
-    expect(await screen.findByText('jj-mbp-cdp is offline, on canopy 0.2.1025: it keeps the account and picks up the '
-      + 'change when it updates to canopy 0.2.1034 or later.')).toBeTruthy()
-    expect(screen.getByText(/^haldimagi-mbp-cdp is offline, on an older canopy: it keeps the account/)).toBeTruthy()
+    expect(await screen.findByText('2 runners need a canopy update before they can use this')).toBeTruthy()
+    expect(screen.getByText('jj-mbp-cdp: offline, on canopy 0.2.1025 (needs 0.2.1034)')).toBeTruthy()
+    expect(screen.getByText('haldimagi-mbp-cdp: offline, canopy version not reported (needs 0.2.1034)')).toBeTruthy()
+    expect((screen.getByTestId('needs-update') as HTMLDetailsElement).open).toBe(false)
     const line = screen.getByText(/ben can't use it yet: share again with your passkey\./)
     expect(line.querySelector('a')?.textContent).toBe('Share again')
+  })
+
+  it('says how many runners hold it, and names them only when opened, once there are many', async () => {
+    listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({
+      id: 'c1', statement: { version: 1, agents: ['eva'], my_computers: [], endorsers: [] }, holders: ['b1', 'b2', 'b3', 'b4'],
+    })] })
+    at('/settings')
+    expect(await screen.findByText('Held by 4 runners')).toBeTruthy()
+    expect((screen.getByTestId('holders') as HTMLDetailsElement).open).toBe(false)
   })
 
   it('names the owner_changed refusal exactly', async () => {
