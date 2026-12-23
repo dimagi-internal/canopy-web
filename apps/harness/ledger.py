@@ -329,6 +329,15 @@ def iter_transcript_lines(turn: Turn):
         yield pending.decode("utf-8", errors="replace")
 
 
+def no_messages_note(turn: Turn) -> str:
+    """Why a turn's reading view is empty: an empty list alone reads as "it did nothing"."""
+    note = "This turn kept no readable transcript; that does not mean it did nothing."
+    session_id = turn.chat_session_id or getattr(turn, "canopy_session_id", None)
+    if session_id:
+        note += f" Read its session instead: {session_id}."
+    return note
+
+
 def transcript_messages(
     turn: Turn, *, max_messages: int = TRANSCRIPT_VIEW_MAX_MESSAGES
 ) -> tuple[list[dict], bool]:

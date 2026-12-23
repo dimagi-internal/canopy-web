@@ -647,6 +647,8 @@ class TurnMessagesOut(Schema):
     #: The view stopped at services.TRANSCRIPT_VIEW_MAX_MESSAGES; the raw
     #: transcript route has the rest.
     truncated: bool
+    #: Why `messages` is empty and where to read instead; "" when it is not.
+    note: str = ""
 
 
 class TranscriptAppendOut(Schema):
