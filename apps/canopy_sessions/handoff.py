@@ -390,13 +390,17 @@ def move_notice(h: SessionHandoff) -> str:
     """The one line the person reads when their conversation moves: where to, why when
     it is a machine being replaced, and whether the unsaved work came with it. Fleet
     names, never a runner's full name."""
-    from apps.harness.models import RunnerLeave  # noqa: PLC0415 — only a move's prompt needs it
+    from apps.harness.models import RunnerFleetReplacement, RunnerLeave  # noqa: PLC0415 — only a move's prompt needs it
 
     source, target = h.source_runner, h.target_runner
     same = bool(source and target and source.fleet_id and source.fleet_id == target.fleet_id)
     from .cap_pause import is_cap_pause  # noqa: PLC0415 — cap_pause reaches transfer_requests -> this
 
-    why = (" while the old one is replaced"
+    idle = same and RunnerFleetReplacement.objects.filter(
+        fleet_id=source.fleet_id, instance_id=source.instance_id,
+        status__in=RunnerFleetReplacement.OPEN, reason=RunnerFleetReplacement.IDLE).exists()
+    why = (" because the old one had been idle and is being shut down" if idle else
+           " while the old one is replaced"
            if same and RunnerLeave.objects.filter(runner=source).exists() else
            f" because {source.name} hit its Claude usage cap" if source is not None and is_cap_pause(source)
            else "")

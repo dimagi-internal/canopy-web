@@ -165,6 +165,37 @@ def test_a_shallow_target_fetches_a_commit_older_than_its_cut(origin, tmp_path):
     assert git(wt, "rev-parse", "HEAD") == old_head
 
 
+@pytest.mark.parametrize("restored_by_an_old_runner", [False, True])
+def test_a_second_move_off_a_shallow_box_carries_only_the_work(origin, tmp_path, monkeypatch,
+                                                               restored_by_an_old_runner):
+    """The restore fetches the commit with its history into a clone whose main is cut, so
+    the next capture took the repo's whole history for unpushed work."""
+    seed = clone(origin, tmp_path / "seed2")
+    for n in range(6):
+        (seed / "app.py").write_text(f"print({n})\n")
+        git(seed, "commit", "-q", "-am", f"later {n}")
+    git(seed, "push", "-q", "origin", "main")
+    src = clone(origin, tmp_path / "source")
+    git(src, "checkout", "-q", "--detach", "HEAD~3")
+    archive, _ = handoff.capture(src)
+    shallow = tmp_path / "shallow-clone"
+    git(tmp_path, "clone", "-q", "--depth", "1", f"file://{origin}", str(shallow))
+    wt = tmp_path / "shallow-wt"
+    git(shallow, "worktree", "add", "-q", "--detach", str(wt), "origin/main")
+    with monkeypatch.context() as m:
+        if restored_by_an_old_runner:
+            m.setattr(handoff, "_whole_history", lambda *a, **k: False)
+        assert handoff.restore(wt, archive)["ok"]
+        assert handoff._is_shallow(wt) is restored_by_an_old_runner
+    (wt / "new.txt").write_text("work\n")
+    git(wt, "add", "new.txt")
+    git(wt, "commit", "-q", "-m", "real work")
+    archive, m = handoff.capture(wt)
+    assert m["carried_commits"] == 1
+    report = handoff.restore(target_worktree(origin, tmp_path), archive)
+    assert report["ok"], report
+
+
 def test_clean_tree_restores_just_the_branch(origin, tmp_path):
     src = clone(origin, tmp_path / "source")
     archive, m = handoff.capture(src)

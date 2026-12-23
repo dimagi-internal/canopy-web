@@ -46,6 +46,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path, PurePosixPath
 
 from . import platform_jobs
@@ -194,6 +195,12 @@ def capture(worktree: Path, *, transcript: Path | None = None,
     # pushed, are on origin no more, and the target could not get them.
     base = _default_branch_ref(worktree)
     carried = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", base) or 0) if base else local
+    if carried and _is_shallow(worktree) and _whole_history(worktree, None, tries=1, timeout=60):
+        # In a shallow clone main's history is cut, so commits that ARE on it count as
+        # local work, all the way back to the first one: a clean checkout packed the
+        # repo's whole history and went over the cap.
+        local = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", "--remotes") or 0)
+        carried = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", base) or 0) if base else local
 
     staged = _git(worktree, "diff", "--cached", "--binary", text=False).stdout
     unstaged = _git(worktree, "diff", "--binary", text=False).stdout
@@ -646,6 +653,27 @@ def _has_commit(worktree: Path, sha: str) -> bool:
     return _git(worktree, "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode == 0
 
 
+def _is_shallow(worktree: Path) -> bool:
+    return _out(worktree, "rev-parse", "--is-shallow-repository", check=False) == "true"
+
+
+def _whole_history(worktree: Path, env, *, tries: int = 4, timeout: float = 180) -> bool:
+    """Fetch the history a shallow clone was cut from. Whether the clone is whole now.
+    Worktrees of one clone share its lock, so a restore beside this one may hold it, or
+    may have done the work already: hence the retries."""
+    env = {**(os.environ if env is None else env), "GIT_TERMINAL_PROMPT": "0"}  # fail, never wait for a login
+    for n in range(tries):
+        if n:
+            time.sleep(2 * n)
+        if not _is_shallow(worktree):
+            return True
+        try:
+            _git(worktree, "fetch", "--quiet", "--unshallow", "origin", env=env, timeout=timeout, check=False)
+        except (subprocess.TimeoutExpired, OSError):
+            return False
+    return not _is_shallow(worktree)
+
+
 def _deepen(worktree: Path, head: str, env, report: dict) -> None:
     """Get `head` from origin into a clone that does not have it yet. A plain `fetch`
     does not: a SHALLOW clone (a cloud box clones with little history) never reaches
@@ -656,8 +684,13 @@ def _deepen(worktree: Path, head: str, env, report: dict) -> None:
     if _git(worktree, "fetch", "--quiet", "origin", head, env=env, check=False).returncode == 0 \
             and _has_commit(worktree, head):
         report["notes"].append(f"fetched {head[:12]} from origin by its sha (this clone is shallow)")
+        # That brought the commit's own history but left main's cut, so the next transfer
+        # could not tell the two meet (`capture`). Best effort: the work is here either way.
+        if _is_shallow(worktree) and not _whole_history(worktree, env):
+            report["notes"].append("could not fetch main's full history; the next transfer may "
+                                   "carry more than its own work")
         return
-    if _out(worktree, "rev-parse", "--is-shallow-repository", check=False) == "true":
+    if _is_shallow(worktree):
         if _git(worktree, "fetch", "--quiet", "--unshallow", "origin", env=env, timeout=600,
                 check=False).returncode == 0:
             report["notes"].append("fetched this clone's full history from origin to reach "
