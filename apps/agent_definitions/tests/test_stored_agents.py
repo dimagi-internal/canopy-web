@@ -575,12 +575,11 @@ def test_catalog_lists_it_from_its_canopy_repository(w, agent):
     assert SLUG not in {p["name"] for p in plugins.catalog(w["outsider"])["plugins"]}
 
 
-def test_no_ship_grant(w, agent):
+def test_no_github_repo_of_its_own(w, agent):
     from apps.harness import caller_context
 
-    assert caller_context._agent_repo(agent) == ""
-    turn = Turn.objects.create(agent=agent, origin="api", prompt="x", idempotency_key="t9")
-    assert caller_context._ship_grant(turn, agent, "admin") is None
+    # None, not "": "" says the repo is not known, and closes every repo to an asker who may not edit it.
+    assert caller_context._agent_repo(agent) is None
 
 
 def test_skill_history_comes_from_published_revisions(w, agent):

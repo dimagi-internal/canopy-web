@@ -29,7 +29,8 @@ alone still refuses every act-as token.
 ANOTHER agent's stored definition only (`apps/agent_definitions`): an agent's own login
 (its PAT or OAuth sign-in, or the login canopy-web issued for one of its turns) when that
 agent administers the target agent and is not the target itself (`admin_agent`). An agent
-never publishes its own definition, whatever role its login holds.
+publishes its OWN definition only on a turn that carries its ship grant (`own_publisher`):
+the turns on which a repo agent may merge its own pull request without asking.
 """
 from __future__ import annotations
 
@@ -201,12 +202,35 @@ def admin_agent(request, target: Agent):
     return acting
 
 
+def own_publisher(request, target: Agent) -> Turn | None:
+    """The turn on which `target`, signed in as itself, may publish its own definition: the turn
+    its login was issued for, when that turn carries `target`'s ship grant
+    (`caller_context._ship_grant`, the one rule: work another agent that administers it
+    dispatched). None on every other turn, and for a login that proves no turn (a stored PAT, an
+    OAuth sign-in): a header naming one is the caller's say-so."""
+    from . import caller_context  # noqa: PLC0415 — it imports the agents app, which imports this module
+
+    if admin_agent(request, target) != OWN_DEFINITION:
+        return None
+    cred = getattr(request, "auth_credential", None) or {}
+    if cred.get("type") != kinds.PAT or not cred.get("id"):
+        return None
+    login = TurnAgentToken.objects.select_related("turn", "session").filter(token_id=cred["id"]).first()
+    turn = turn_asker._current_turn(login) if login is not None else None
+    if turn is None or turn.agent_id != target.pk or turn.capability:
+        return None
+    if login.session_id is None and turn.status in Turn.TERMINAL:
+        return None
+    return turn if caller_context.ship_grant(turn, target) is not None else None
+
+
 def person_act_as_or_admin_agent(request, target: Agent):
     """Who may publish or roll back `target`'s stored definition on this request:
     `(person, None, None)` for a person acting as themselves, `(person, grant, None)` for an
     agent acting AS that person under an act-as-you permission (`person_or_act_as`), or
     `(agent_login, None, agent)` for ANOTHER agent's own login that administers `target`
-    (`admin_agent`); else why not (a str). The route still asks that the person administers
+    (`admin_agent`), or `(own login, None, target)` for `target` itself on a turn that carries its
+    ship grant (`own_publisher`); else why not (a str). The route still asks that the person administers
     `target` (`Agent.is_admin`), as it does today."""
     got = person_or_act_as(request)
     if not isinstance(got, str):
@@ -214,6 +238,8 @@ def person_act_as_or_admin_agent(request, target: Agent):
     if act_as_grant(request) is not None:
         return got
     acting = admin_agent(request, target)
+    if acting == OWN_DEFINITION and own_publisher(request, target) is not None:
+        return request.user, None, target
     if isinstance(acting, str):
         return got if acting == "not_an_agent" else acting
     return request.user, None, acting
