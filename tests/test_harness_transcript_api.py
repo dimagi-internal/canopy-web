@@ -306,13 +306,24 @@ def test_messages_parses_the_transcript_into_readable_turns(owner_client, agent)
     ]
     assert body["messages"][-1]["plaintext"] == "Nothing to do."
     assert body["truncated"] is False
+    assert body["note"] == ""
 
 
 def test_messages_is_empty_for_a_turn_with_no_transcript(owner_client, agent):
     turn_id = _enqueue(owner_client)
     resp = owner_client.get(f"/api/harness/turns/{turn_id}/messages")
     assert resp.status_code == 200
-    assert resp.json() == {"messages": [], "truncated": False}
+    body = resp.json()
+    assert (body["messages"], body["truncated"]) == ([], False)
+    assert "kept no readable transcript" in body["note"]
+
+
+def test_messages_names_the_session_of_a_turn_with_no_transcript(owner_client, workspace, agent, owner):
+    session = Session.objects.create(workspace=workspace, agent=agent, created_by=owner)
+    turn = Turn.objects.create(chat_session=session, prompt="hi")
+    body = owner_client.get(f"/api/harness/turns/{turn.pk}/messages").json()
+    assert body["messages"] == []
+    assert str(session.pk) in body["note"]
 
 
 def test_messages_is_cut_short_and_says_so(owner_client, agent):

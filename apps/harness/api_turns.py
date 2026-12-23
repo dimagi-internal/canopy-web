@@ -452,13 +452,15 @@ def append_turn_transcript(request: HttpRequest, turn_id: uuid.UUID, payload: Tr
 def read_turn_messages(request: HttpRequest, turn_id: uuid.UUID):
     """The turn's retained transcript parsed into messages (user, assistant,
     tool use, tool result), with secrets scrubbed. Bounded: `truncated` is true
-    when the view stopped early. Empty for a turn that kept no transcript."""
+    when the view stopped early. Empty for a turn that kept no transcript:
+    `note` then says so, and names the session to read instead if it has one."""
     # Same gate as the raw route below — a transcript is a LOG
     # (turn_access.can_read_turn_content). Parsing is bounded
     # (services.TRANSCRIPT_VIEW_MAX_MESSAGES) and reads the blob incrementally.
     turn = turn_content_or_404(request, turn_id)
     messages, truncated = ledger.transcript_messages(turn)
-    return {"messages": messages, "truncated": truncated}
+    return {"messages": messages, "truncated": truncated,
+            "note": "" if messages else ledger.no_messages_note(turn)}
 
 
 @router.get("/turns/{turn_id}/transcript", summary="Raw retained JSONL for a turn")
