@@ -7547,10 +7547,11 @@ def _oom_kills() -> int | None:
     return None
 
 
-def _pressure(resource: str) -> float | None:
-    """The share of the last minute in which something waited for `resource` (cpu, memory, io)."""
+def _pressure(resource: str, over: str = "avg60") -> float | None:
+    """The share of the last minute (or of `over`: avg10, avg300) in which something waited for
+    `resource` (cpu, memory, io)."""
     try:
-        m = re.search(r"^some .*?avg60=([\d.]+)", (PROC_ROOT / "pressure" / resource).read_text(), re.M)
+        m = re.search(rf"^some .*?{over}=([\d.]+)", (PROC_ROOT / "pressure" / resource).read_text(), re.M)
         return float(m.group(1)) if m else None
     except (OSError, ValueError):
         return None
@@ -15070,13 +15071,26 @@ def _record_session_resume(runner_id: str, turn: dict, cli_session_id: str) -> N
 # ACP adapter (600-700 MB measured) plus whatever the agent runs — a test suite,
 # an npm build. On a small box (e.g. 3.8 GB, no swap) a flat cap of 4 runs out
 # of memory, and each kernel OOM kill takes every in-flight turn down with it.
-# So the default cap is derived from the box's RAM,
-# and a claim is skipped while available memory is below a floor.
-#: Memory one turn is budgeted at, for deriving the default cap.
-TURN_MEMORY_BUDGET_KB = int(os.environ.get("TURN_MEMORY_BUDGET_KB", str(1536 * 1024)))
-#: Don't START a turn below this much MemAvailable — the turns already running
-#: need it more than a new one does.
+#
+# So the box decides from its memory AS IT IS, not from a count: a turn holds anything from
+# 0.7 GB to 11 GB, so no number of turns is right. It starts one when the memory free now
+# holds that turn and still leaves the floor (`_claimable_kb`), and work is not already
+# waiting on memory (`_memory_stalled`). Both are read for the whole machine, so several
+# runners on one share it without agreeing on anything. A turn it does not take stays queued
+# for a sibling, and grows the fleet. What a running turn then uses is not limited: a spike is
+# the kernel's to absorb (swap) or end (`OOMPolicy=continue`: the process, not the turn).
+#: What a new turn holds soon after it starts, before any work of its own.
+NEW_TURN_KB = int(os.environ.get("NEW_TURN_KB", str(1024 * 1024)))
+#: A turn younger than this may not hold that yet, so what it still lacks counts as taken.
+#: Without it a burst of claims would all be judged on the same free memory.
+NEW_TURN_SECONDS = 90.0
+#: Left free beside a new turn, for the ones already running.
 CLAIM_MIN_AVAILABLE_KB = int(os.environ.get("CLAIM_MIN_AVAILABLE_KB", str(1024 * 1024)))
+#: No new turn while something waited on memory for this share (%) of the last 10 seconds.
+CLAIM_MAX_MEMORY_WAIT_PCT = float(os.environ.get("CLAIM_MAX_MEMORY_WAIT_PCT", "10"))
+#: Only a guard against a runaway (`MAX_CONCURRENT_TURNS`): well below what any turn holds, so
+#: memory says no first.
+TURN_CEILING_KB = 512 * 1024
 
 
 def _read_meminfo() -> str:
@@ -15097,19 +15111,43 @@ def _meminfo_kb(meminfo: str, key: str) -> int | None:
 
 
 def _default_max_concurrent(meminfo: str) -> int:
-    """One turn per TURN_MEMORY_BUDGET_KB of RAM, at least 1; 4 (the old flat
-    default) when the box's memory can't be read."""
+    """The runaway guard: one turn per TURN_CEILING_KB of RAM, at least 1. 4 when the box's
+    memory can't be read, as nothing else then holds it back."""
     total = _meminfo_kb(meminfo, "MemTotal")
     if not total:
         return 4
-    return max(1, total // TURN_MEMORY_BUDGET_KB)
+    return max(1, total // TURN_CEILING_KB)
+
+
+def _still_growing_kb() -> int:
+    """What the turns that just started have yet to take of NEW_TURN_KB each."""
+    now = time.monotonic()
+    with _TURNS_LOCK:
+        young = [t for t, at in _STARTED_AT.items() if now - at < NEW_TURN_SECONDS]
+    with _TURN_MEMORY_LOCK:
+        held = [int((_TURN_MEMORY.get(t) or {}).get("now_kb") or 0) for t in young]
+    return sum(max(0, NEW_TURN_KB - kb) for kb in held)
+
+
+def _claimable_kb() -> int | None:
+    """Memory a new turn could have: free now, less what turns that just started will still
+    take. None when it cannot be read."""
+    avail = _meminfo_kb(_read_meminfo(), "MemAvailable")
+    return None if avail is None else avail - _still_growing_kb()
 
 
 def _memory_headroom_ok() -> bool:
-    """Enough MemAvailable to start another turn. Unknown never blocks — the cap
+    """Room for one more turn beside the floor. Unknown never blocks — the ceiling
     still applies, and a box that can't read /proc must keep working."""
-    avail = _meminfo_kb(_read_meminfo(), "MemAvailable")
-    return avail is None or avail >= CLAIM_MIN_AVAILABLE_KB
+    room = _claimable_kb()
+    return room is None or room >= NEW_TURN_KB + CLAIM_MIN_AVAILABLE_KB
+
+
+def _memory_stalled() -> float | None:
+    """The share of the last 10 seconds something waited on memory, when that is too much to
+    add a turn to; else None (also when the kernel does not say)."""
+    waited = _pressure("memory", "avg10")
+    return waited if waited is not None and waited >= CLAIM_MAX_MEMORY_WAIT_PCT else None
 
 
 #: Don't START a turn with less than this free on the root volume (DISK_PATH). A turn
@@ -15299,6 +15337,8 @@ MAX_CONCURRENT_TURNS = int(os.environ.get("MAX_CONCURRENT_TURNS", "")
 
 _TURNS_LOCK = threading.Lock()
 _IN_FLIGHT: dict[str, object] = {}
+#: When each turn this daemon started did (monotonic). Not one it adopted: that has its memory.
+_STARTED_AT: dict[str, float] = {}
 
 
 def _in_flight_ids() -> list[str]:
@@ -15348,8 +15388,14 @@ def claim_gate(*, now: float | None = None) -> tuple[bool, str, str]:
         reason, why = "turn_cap", (f"at turn cap {len(in_flight)}/{MAX_CONCURRENT_TURNS} "
                                    f"(in flight: {', '.join(t[:8] for t in in_flight)})")
     elif not _memory_headroom_ok():
-        reason, why = "memory", (f"{(avail or 0) / _GIB_KB:.1f} GiB free < "
-                                 f"{CLAIM_MIN_AVAILABLE_KB / _GIB_KB:.1f} GiB floor ({load})")
+        growing = _still_growing_kb()
+        reason, why = "memory", (
+            f"{(avail or 0) / _GIB_KB:.1f} GiB free"
+            + (f", {growing / _GIB_KB:.1f} of it for turns just started," if growing else "")
+            + f" < the {(NEW_TURN_KB + CLAIM_MIN_AVAILABLE_KB) / _GIB_KB:.1f} GiB a new turn needs ({load})")
+    elif (waited := _memory_stalled()) is not None:
+        reason, why = "memory", (f"work here waited on memory {waited:.0f}% of the last 10s "
+                                 f"({free}, {load})")
     elif not _disk_headroom_ok():
         disk_free = _disk_free_bytes() or 0
         reason, why = "disk", (f"{DISK_PATH} has {disk_free / 1024 ** 3:.1f} GiB free < "
@@ -18283,6 +18329,7 @@ def _adopt_one(runner_id: str, d: pathlib.Path, summary: dict) -> None:
         _ADOPTED.discard(turn_id)
         with _TURNS_LOCK:
             _IN_FLIGHT.pop(turn_id, None)
+            _STARTED_AT.pop(turn_id, None)
         _log(f"adopt: could not start a worker for {turn_id[:8]}: {exc}")
         _unstage_connections(turn_id)
         proc = None
@@ -18429,6 +18476,7 @@ def _adopt_turn(runner_id: str, turn_id: str, state: dict) -> None:
             _adopted_cleanup(turn_id, state)
         with _TURNS_LOCK:
             _IN_FLIGHT.pop(turn_id, None)
+            _STARTED_AT.pop(turn_id, None)
         _clear_stop(turn_id)
 
 
@@ -19074,6 +19122,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
         _TURN_ENV.relay_turn = ""
         with _TURNS_LOCK:
             _IN_FLIGHT.pop(turn_id, None)
+            _STARTED_AT.pop(turn_id, None)
         _clear_stop(turn_id)
 
 
@@ -19084,6 +19133,7 @@ def _start_turn(runner_id: str, turn: dict) -> bool:
         if len(_IN_FLIGHT) >= MAX_CONCURRENT_TURNS:
             return False
         _IN_FLIGHT[turn_id] = None
+        _STARTED_AT[turn_id] = time.monotonic()
     adoptable = adoptable_turn(turn)
     if adoptable or turn.get("job"):
         # Before anything is built: a restart during the setup is then reported
@@ -19341,7 +19391,7 @@ def _maybe_drain_mint(runner_id: str) -> None:
 
 def run_over_rest(runner_id: str) -> None:
     _log(f"polling {BASE_URL} every {POLL_SECONDS}s (REST fallback), "
-         f"up to {MAX_CONCURRENT_TURNS} concurrent turns")
+         f"as many turns as memory holds (at most {MAX_CONCURRENT_TURNS})")
     while not _stop:
         # Every in-flight turn rides the heartbeat so the server renews all of
         # their leases — with concurrency, reporting only the newest would let
@@ -19395,7 +19445,7 @@ def run_over_rest(runner_id: str) -> None:
             # At the cap between the check and the start — rare, and the server
             # re-offers the turn on the next claim, so nothing is lost.
             _log(f"turn {turn_id[:8]}: at concurrency cap, will re-claim")
-        # No sleep on a successful claim: drain the queue as fast as the cap allows.
+        # No sleep on a successful claim: drain the queue as fast as the gate allows.
 
 
 # ── WebSocket control channel (RC2) ─────────────────────────────────────────
@@ -19577,8 +19627,8 @@ def _drain(ws, runner_id: str, max_turns: int = 20) -> int:
     heartbeating. Whatever is left is picked up by the next poll tick.
 
     Since turns now DISPATCH rather than run inline, this counts turns started,
-    and `MAX_CONCURRENT_TURNS` is the real throttle — the loop stops claiming
-    once the cap is reached and resumes as workers finish.
+    and `claim_gate` is the real throttle — the loop stops claiming once the box
+    has no room for another and resumes when it does.
     """
     ran = 0
     while ran < max_turns and not _stop:

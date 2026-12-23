@@ -211,8 +211,9 @@ fi
 # The fleet's own stack, its seed and its members: `up` only. `keys` leaves them as they are.
 if [[ "$CMD" == "up" ]]; then
 INSTANCE_TYPE="${INSTANCE_TYPE:-m7i.xlarge}"
-# Turns one member runs at once — what cloud_runner.py itself works out from RAM
-# (one per 1.5 GiB) — so canopy-web knows what one more member absorbs.
+# Turns one more member is expected to absorb (one per 1.5 GiB), so canopy-web knows how many
+# to start for the turns waiting. An estimate for growing, not a limit: a member takes what its
+# memory holds (cloud_runner.py's `claim_gate`).
 MEM=$("${AWS[@]}" ec2 describe-instance-types --instance-types "$INSTANCE_TYPE" \
         --query 'InstanceTypes[0].MemoryInfo.SizeInMiB' --output text) || die "no instance type $INSTANCE_TYPE"
 MEMBER_TURNS=$(( MEM / 1536 )); (( MEMBER_TURNS >= 1 )) || MEMBER_TURNS=1

@@ -47,7 +47,59 @@ def test_short_memory_names_free_against_the_floor(box, monkeypatch):
     monkeypatch.setattr(box, "_read_meminfo", lambda: _MEMINFO.format(avail=629_146))
     claiming, reason, detail = box.claim_gate(now=50.0)
     assert (claiming, reason) == (False, "memory")
-    assert detail == "not claiming for <1m: 0.6 GiB free < 1.0 GiB floor (0/4 turns in flight)"
+    assert detail == "not claiming for <1m: 0.6 GiB free < the 2.0 GiB a new turn needs (0/4 turns in flight)"
+
+
+def test_memory_not_a_count_says_how_many_turns_run(box, monkeypatch):
+    """A 16 GB box refused an eleventh turn with 7 GB free."""
+    big = "MemTotal:       16077824 kB\nMemAvailable:    {avail} kB\n"
+    cap = box._default_max_concurrent(big)
+    monkeypatch.setattr(box, "MAX_CONCURRENT_TURNS", cap)
+    _in_flight(box, *(f"t{i}" for i in range(14)))
+    monkeypatch.setattr(box, "_read_meminfo", lambda: big.format(avail=7 * 1024 * 1024))
+    assert box.claim_gate()[0] is True
+    # The same turns, now holding more: the box takes no other.
+    monkeypatch.setattr(box, "_read_meminfo", lambda: big.format(avail=1536 * 1024))
+    assert box.claim_gate()[:2] == (False, "memory")
+
+
+def test_a_burst_is_not_judged_on_memory_its_first_turns_will_take(box, monkeypatch):
+    monkeypatch.setattr(box, "MAX_CONCURRENT_TURNS", 30)
+    monkeypatch.setattr(box, "_TURN_MEMORY", {})
+    monkeypatch.setattr(box, "_run_turn", lambda *a, **k: None)
+    monkeypatch.setattr(box, "adoptable_turn", lambda turn: False)
+    monkeypatch.setattr(box, "_api", lambda *a, **k: (200, None))
+    # 3 GiB free: one turn and the floor fit; a second would need what the first will hold.
+    started = 0
+    while box.claim_gate()[0]:
+        assert box._start_turn("r1", {"id": f"turn-{started}"})
+        started += 1
+    assert started == 2
+    assert "2.0 of it for turns just started" in box.claim_gate()[2]
+    # What a turn already holds is in the free figure, so it is not counted twice.
+    box._TURN_MEMORY.update({f"turn-{i}": {"now_kb": box.NEW_TURN_KB} for i in range(2)})
+    assert box.claim_gate()[0] is True
+    # Nor is a turn's share kept for ever when nothing measures it.
+    box._TURN_MEMORY.clear()
+    for t in box._STARTED_AT:
+        box._STARTED_AT[t] -= box.NEW_TURN_SECONDS
+    assert box.claim_gate()[0] is True
+
+
+def test_no_new_turn_while_work_waits_on_memory(box, monkeypatch, tmp_path):
+    (tmp_path / "pressure").mkdir()
+    reading = tmp_path / "pressure" / "memory"
+    monkeypatch.setattr(box, "PROC_ROOT", tmp_path)
+    monkeypatch.setattr(box, "CLAIM_MAX_MEMORY_WAIT_PCT", 10.0)
+    line = "some avg10={} avg60=0.50 avg300=0.10 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+    reading.write_text(line.format("17.72"))
+    claiming, reason, detail = box.claim_gate(now=5.0)
+    assert (claiming, reason) == (False, "memory")
+    assert "waited on memory 18% of the last 10s" in detail
+    reading.write_text(line.format("3.10"))
+    assert box.claim_gate()[0] is True
+    reading.unlink()  # a kernel that does not say never blocks
+    assert box.claim_gate()[0] is True
 
 
 def test_a_refused_token_and_an_unknown_data_mode_are_named(box, monkeypatch):
