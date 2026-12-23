@@ -22,7 +22,7 @@ import { PageHeader } from '@/components/PageHeader'
 
 /**
  * A STORED agent's definition (docs/architecture/stored-agents.md): the files of its
- * live revision and of its one draft, the draft's changes against live, and every
+ * live revision and of its drafts (one per branch), what the chosen draft changes, and every
  * revision. Publish and Rollback show only to whoever the server lets publish
  * (`can_publish`: the agent's owner and admins, or another agent that administers it);
  * Discard to anyone who may draft. A revision another agent published as an admin names it.
@@ -83,7 +83,8 @@ export function AgentDefinitionSection(): JSX.Element {
     )
   }
 
-  const draft = def?.draft ?? null
+  const drafts = def?.drafts ?? []
+  const shown = drafts.find((d) => d.number === selected) ?? drafts[0]
   return (
     <div className="max-w-6xl px-6 py-8">
       <PageHeader title="Definition" />
@@ -106,12 +107,23 @@ export function AgentDefinitionSection(): JSX.Element {
                 {def.live ? <RevisionLine rev={def.live} /> : 'none'}
               </Td>
             </Tr>
-            <Tr rule="bottom">
-              <Th>Draft</Th>
-              <Td>
-                {draft ? (
-                  <div className="flex flex-wrap items-center gap-2">
+            {drafts.length === 0 && (
+              <Tr rule="bottom">
+                <Th>Draft</Th>
+                <Td>
+                  <span className="text-muted-foreground">
+                    No draft. Propose one with <code>canopy agent definition edit</code>, or push a branch.
+                  </span>
+                </Td>
+              </Tr>
+            )}
+            {drafts.map((draft) => (
+              <Tr key={draft.number} rule="bottom">
+                <Th>Draft</Th>
+                <Td>
+                  <div className="flex flex-wrap items-center gap-2" data-testid={`definition-draft-${draft.branch}`}>
                     <RevisionLine rev={draft} />
+                    <code className="text-[11px]">{draft.branch}</code>
                     {draft.approval_id && (
                       <Link className="text-primary hover:underline"
                         to={scopedPath(agent.workspace ?? '', `/approvals/${draft.approval_id}`)}>
@@ -120,29 +132,25 @@ export function AgentDefinitionSection(): JSX.Element {
                     )}
                     {def.can_publish && (
                       <Button size="sm" disabled={Boolean(busy)}
-                        onClick={() => void act('publish', () => publishRevision(agent.slug, draft.number))}>
-                        {busy === 'publish' ? 'Publishing…' : 'Publish'}
+                        onClick={() => void act(`publish-${draft.number}`, () => publishRevision(agent.slug, draft.number))}>
+                        {busy === `publish-${draft.number}` ? 'Publishing…' : 'Publish'}
                       </Button>
                     )}
                     {def.can_draft && (
                       <Button size="sm" variant="outline" disabled={Boolean(busy)}
-                        onClick={() => void act('discard', () => discardRevision(agent.slug, draft.number))}>
-                        {busy === 'discard' ? 'Discarding…' : 'Discard'}
+                        onClick={() => void act(`discard-${draft.number}`, () => discardRevision(agent.slug, draft.number))}>
+                        {busy === `discard-${draft.number}` ? 'Discarding…' : 'Discard'}
                       </Button>
                     )}
                   </div>
-                ) : (
-                  <span className="text-muted-foreground">
-                    No draft. Propose one with <code>canopy agent definition edit</code>.
-                  </span>
-                )}
-              </Td>
-            </Tr>
+                </Td>
+              </Tr>
+            ))}
           </tbody>
         </table>
       )}
 
-      {draft && <DraftDiff slug={agent.slug} draft={draft.number} />}
+      {shown && <DraftDiff slug={agent.slug} draft={shown.number} branch={shown.branch} />}
 
       {selected > 0 && (
         <FileBrowser
@@ -222,7 +230,7 @@ function RevisionLine({ rev }: { rev: DefinitionRevisionSummaryOut }): JSX.Eleme
   )
 }
 
-function DraftDiff({ slug, draft }: { slug: string; draft: number }): JSX.Element {
+function DraftDiff({ slug, draft, branch }: { slug: string; draft: number; branch: string }): JSX.Element {
   const [diff, setDiff] = useState<DefinitionDiffOut | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -235,7 +243,7 @@ function DraftDiff({ slug, draft }: { slug: string; draft: number }): JSX.Elemen
   }, [slug, draft])
   return (
     <section className="mb-6" data-testid="definition-draft-diff">
-      <h3 className="mb-2 text-sm font-semibold text-foreground">Draft changes against live</h3>
+      <h3 className="mb-2 text-sm font-semibold text-foreground">What draft {draft} ({branch}) changes</h3>
       {error && <p className="text-[13px] text-destructive">{error}</p>}
       {diff?.files.map((f) => (
         <details key={f.path} className="mb-2 rounded border border-border" open={diff.files.length <= 3}>

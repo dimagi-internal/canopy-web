@@ -1,5 +1,5 @@
 // A stored agent's definition (apps/agent_definitions; docs/architecture/stored-agents.md):
-// its revisions, the one draft, publish / discard / rollback, and creating one.
+// its revisions, its drafts, publish / discard / rollback, and creating one.
 import { apiV2 } from './client.v2'
 import { ApiError } from './problem'
 import type { components } from './generated'

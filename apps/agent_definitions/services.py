@@ -2,10 +2,12 @@
 back, export, detach.
 
 Every revision is a commit in the agent's canopy-hosted git repository
-(`apps.agents.definition_git`): a draft is the commit on `refs/heads/draft`; publishing
-writes the generated files into a commit on the live one, moves `refs/heads/main` to it
-and tags it `r<N>`. Editing a stored definition changes what runs with the agent's vault
-and credentials, so:
+(`apps.agents.definition_git`): a draft is the commit on its own branch, and there may be
+several; publishing writes the generated files into a commit on the live one (first
+bringing a draft made on an earlier revision onto it, file by file), moves
+`refs/heads/main` to it and tags it `r<N>`. A draft is made through the API or by
+`git push` to its branch. Editing a stored definition changes what runs with the agent's
+vault and credentials, so:
 
 * every write goes through the file policy (`canopy_sdk.agent_definition.check_tree`): a
   tree holds any file a repository may (code, hooks, MCP servers, binaries), never a
@@ -35,6 +37,7 @@ import contextlib
 import difflib
 import io
 import logging
+import re
 
 from canopy_agent_factory import AgentSpec
 from canopy_sdk import agent_definition as policy
@@ -42,6 +45,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
+from dulwich.refs import check_ref_format
 
 from apps.agents import definition_git as git
 from apps.agents import definition_store as store
@@ -125,18 +129,22 @@ def _author(agent: Agent, by, by_agent: bool) -> bytes:
     return git.person_author(by)
 
 
-def _commit(agent: Agent, files: dict[str, tuple[bytes, bool]], *, parent: str, author: bytes,
+def _commit(agent: Agent, files: dict[str, tuple[bytes, bool]], *, parents: list[str], author: bytes,
             message: str, objects: git.AgentObjectStore | None = None) -> str:
     """Write `files` as a commit on `parent` into the agent's repository; return its sha.
     Moves no ref."""
     objects = objects or store.object_store(agent)
-    sha = git.make_commit(objects, tree=git.write_tree(objects, files), parents=[parent] if parent else [],
+    sha = git.make_commit(objects, tree=git.write_tree(objects, files), parents=parents,
                           author=author, message=message)
+    _flush(objects)
+    return sha
+
+
+def _flush(objects) -> None:
     try:
         objects.flush()
     except git.GitError as exc:
         raise Refused(str(exc), exc.status, code=exc.code) from None
-    return sha
 
 
 def _refuse_exported(agent: Agent) -> None:
@@ -159,8 +167,37 @@ def live(agent: Agent) -> AgentDefinitionRevision | None:
     return agent.live_revision
 
 
-def draft(agent: Agent) -> AgentDefinitionRevision | None:
-    return AgentDefinitionRevision.objects.filter(agent=agent, status=DRAFT).first()
+def drafts(agent: Agent):
+    """The agent's open drafts, newest first: at most one per branch."""
+    return AgentDefinitionRevision.objects.filter(agent=agent, status=DRAFT).order_by("-number")
+
+
+def draft(agent: Agent, branch: str = "") -> AgentDefinitionRevision | None:
+    """The open draft on `branch`, or the newest one."""
+    rows = drafts(agent)
+    return (rows.filter(branch=branch) if branch else rows).first()
+
+
+#: The branch a draft is on when nobody names one.
+DEFAULT_BRANCH = "draft"
+_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
+
+
+def _writable_branch(agent: Agent, branch: str) -> str:
+    """`branch`, when a draft may be on it; else Refused."""
+    ref = git.BRANCH_PREFIX + branch
+    if ref == git.MAIN:
+        raise Refused("main is the live definition: put the change on another branch, then publish it with "
+                      "`canopy agent definition publish`", 409, code="protected_branch")
+    if ref == git.IMPORTED:
+        raise Refused("imported is the history that came from GitHub and never moves", 409, code="protected_branch")
+    if not _BRANCH.fullmatch(branch) or not check_ref_format(ref.encode("utf-8")):
+        raise Refused(f"{branch!r} is not a branch name", 422, code="bad_branch")
+    clash = next((n for n in git.refs_of(agent.pk) if n.startswith(f"{ref}/") or ref.startswith(f"{n}/")), None)
+    if clash is not None:  # git keeps a branch as a file: `a` and `a/b` cannot both be fetched
+        raise Refused(f"{branch} cannot exist beside the branch {clash.removeprefix(git.BRANCH_PREFIX)}", 409,
+                      code="bad_branch")
+    return branch
 
 
 def revision(agent: Agent, number: int) -> AgentDefinitionRevision | None:
@@ -169,13 +206,15 @@ def revision(agent: Agent, number: int) -> AgentDefinitionRevision | None:
 
 def _publish_now(agent: Agent, rev: AgentDefinitionRevision, by, act_as=None,
                  admin_agent: Agent | None = None, *, by_approval: bool = False) -> AgentDefinitionRevision:
-    """Make `rev` live: `refs/heads/main` and `refs/tags/r<N>` name its commit, and the
-    draft ref goes. `act_as`: the act-as-you permission an agent did it under, as `by`;
+    """Make `rev` live: `refs/heads/main` and `refs/tags/r<N>` name its commit, and a
+    draft's branch goes. `act_as`: the act-as-you permission an agent did it under, as `by`;
     `admin_agent`: the agent whose own login `by` is, publishing as itself (both recorded
     on the revision). An approval the draft still waits on is closed as superseded, unless
     that approval is what is publishing it (`by_approval`). The caller holds the agent's
     lock."""
     previous = agent.live_revision
+    if rev.status == DRAFT:
+        git.delete_ref(agent.pk, git.BRANCH_PREFIX + rev.branch)
     if previous is not None and previous.pk != rev.pk:
         previous.status = SUPERSEDED
         previous.save(update_fields=["status"])
@@ -186,13 +225,12 @@ def _publish_now(agent: Agent, rev: AgentDefinitionRevision, by, act_as=None,
     rev.acting_agent = act_as.agent if act_as is not None else None
     rev.published_by_agent = admin_agent
     rev.save(update_fields=["status", "published_by", "published_at", "tree", "root_sha256", "commit",
-                            "act_as_grant", "acting_agent", "published_by_agent"])
+                            "act_as_grant", "acting_agent", "published_by_agent", "number", "parent"])
     if rev.approval_id and not by_approval:
         who = f"{admin_agent.slug} (agent)" if admin_agent is not None else getattr(by, "email", "") or "canopy"
         approvals.supersede(rev.approval_id, by, why=f"Published directly by {who}; no decision is needed.")
     git.set_ref(agent.pk, git.MAIN, rev.commit)
     git.set_ref(agent.pk, git.tag_ref(rev.number), rev.commit)
-    git.delete_ref(agent.pk, git.DRAFT)
     agent.live_revision = rev
     agent.save(update_fields=["live_revision", "updated_at"])
     store.refresh_skill_catalog(agent)
@@ -213,23 +251,24 @@ def _after_publish(agent_pk: int) -> None:
 def _new_revision(agent: Agent, *, editable: dict[str, tuple[bytes, bool]], message: str, status: str,
                   parent: AgentDefinitionRevision | None, by, by_agent: bool = False,
                   turn=None, parent_commit: str = "", act_as=None,
-                  admin_agent: Agent | None = None) -> AgentDefinitionRevision:
+                  admin_agent: Agent | None = None, branch: str = DEFAULT_BRANCH) -> AgentDefinitionRevision:
     """A new revision, committed on `parent`'s commit (or `parent_commit`, for a first
     revision with history behind it): live at once when `status` is published, else the
-    agent's draft (`refs/heads/draft`)."""
+    draft on `branch`."""
     number = _next_number(agent)
     files, tree, root = _full_tree(agent, number, editable, parent)
     message = (message or "").strip()[:4000]
-    commit = _commit(agent, files, parent=parent.commit if parent is not None else parent_commit,
+    behind = parent.commit if parent is not None else parent_commit
+    commit = _commit(agent, files, parents=[behind] if behind else [],
                      author=_author(agent, by, by_agent), message=message or f"Revision {number}")
     rev = AgentDefinitionRevision.objects.create(
         agent=agent, number=number, parent=parent, tree=tree, root_sha256=root, commit=commit,
         message=message, author_user=by if getattr(by, "pk", None) else None,
-        author_agent_turn=turn, by_agent=by_agent, status=DRAFT)
+        author_agent_turn=turn, by_agent=by_agent, status=status, branch=branch)
     if status == PUBLISHED:
         _publish_now(agent, rev, by, act_as, admin_agent)
     else:
-        git.set_ref(agent.pk, git.DRAFT, commit)
+        git.set_ref(agent.pk, git.BRANCH_PREFIX + branch, commit)
     return rev
 
 
@@ -324,10 +363,7 @@ def _import_history(agent: Agent, history) -> str:
     objects = store.object_store(agent)
     for obj in history.objects:
         objects.add_object(obj)
-    try:
-        objects.flush()
-    except git.GitError as exc:
-        raise Refused(str(exc), exc.status, code=exc.code) from None
+    _flush(objects)
     git.set_ref(agent.pk, git.IMPORTED, history.tip)
     return history.tip
 
@@ -403,9 +439,10 @@ def _withdraw(rev: AgentDefinitionRevision, by) -> None:
 
 
 def create_draft(agent: Agent, *, base: int, changes: list[dict], message: str, by, by_agent: bool,
-                 turn=None, asks_approval: bool | None = None) -> AgentDefinitionRevision:
-    """Create the agent's one draft, or replace it: `changes` applied to the LIVE revision
-    `base`. A base that is not live is `stale_base` (409). A draft that `asks_approval`
+                 turn=None, asks_approval: bool | None = None,
+                 branch: str = DEFAULT_BRANCH) -> AgentDefinitionRevision:
+    """Create the draft on `branch`, or replace it: `changes` applied to the LIVE revision
+    `base`. Drafts on other branches stay. A base that is not live is `stale_base` (409). A draft that `asks_approval`
     (default: an agent's draft, `by_agent`) files an approval request to the agent's owner
     and admins; an admin agent that may publish the draft itself asks for none."""
     if not changes:
@@ -419,7 +456,7 @@ def create_draft(agent: Agent, *, base: int, changes: list[dict], message: str, 
         if base != live_rev.number:
             raise Refused(f"revision {base} is not live; the live revision is {live_rev.number}", 409,
                           code="stale_base")
-        old = draft(agent)
+        old = draft(agent, _writable_branch(agent, branch))
         if old is not None:
             _discard(old, by)
         editable = _apply(live_rev, changes)
@@ -427,18 +464,120 @@ def create_draft(agent: Agent, *, base: int, changes: list[dict], message: str, 
             # The transaction is undone, and the draft this one would have replaced stays.
             raise Refused("these changes leave the definition exactly as it is live", 422, code="no_change")
         rev = _new_revision(agent, editable=editable, message=message, status=DRAFT,
-                            parent=live_rev, by=by, by_agent=by_agent, turn=turn)
+                            parent=live_rev, by=by, by_agent=by_agent, turn=turn, branch=branch)
         if by_agent if asks_approval is None else asks_approval:
-            from . import publish_kind  # noqa: PLC0415 — publish_kind imports this module
-
-            rev.approval = publish_kind.request(agent, rev, by=by, reason=message)
-            rev.save(update_fields=["approval"])
+            _ask_approval(agent, rev, by, message)
     return rev
+
+
+def _ask_approval(agent: Agent, rev: AgentDefinitionRevision, by, message: str) -> None:
+    from . import publish_kind  # noqa: PLC0415 — publish_kind imports this module
+
+    rev.approval = publish_kind.request(agent, rev, by=by, reason=message)
+    rev.save(update_fields=["approval"])
+
+
+def push_branch(agent: Agent, branch: str, *, old: str, new: str, pack, by, by_agent: bool, turn=None,
+                asks_approval: bool = False) -> AgentDefinitionRevision:
+    """A `git push` of commit `new` to `branch`: that branch's draft, replacing any earlier
+    one. `pack` is the push's objects (`definition_git.read_pack`); `old` is what the pusher
+    believes the branch names ("" for a new one), and anything else is `fetch_first`. The
+    commit is kept as pushed. It must build on a published revision, which becomes the
+    draft's parent; every new commit is held to the secret scan, and the tip to the whole
+    file policy."""
+    with transaction.atomic():
+        agent = _locked(agent)
+        _movable(agent)
+        _writable_branch(agent, branch)
+        ref = git.BRANCH_PREFIX + branch
+        if git.ref(agent.pk, ref) != old:
+            raise Refused(f"{branch} changed since you fetched it; fetch first", 409, code="fetch_first")
+        objects = store.object_store(agent)
+        try:
+            git.take_push(objects, pack, new)
+        except git.GitError as exc:
+            raise Refused(str(exc), exc.status, code=exc.code, problems=exc.problems) from None
+        published = {r.commit: r for r in AgentDefinitionRevision.objects.filter(
+            agent=agent, status__in=(PUBLISHED, SUPERSEDED))}
+        number = git.newest_ancestor(objects, new, {c: r.number for c, r in published.items() if c})
+        if number is None:
+            raise Refused("the branch does not build on a published revision: start it from main", 422,
+                          code="unrelated_history")
+        parent = next(r for r in published.values() if r.number == number)
+        files = git.files_at(objects, new)
+        editable = _editable_only(files, agent.slug)
+        # Every blob was scanned when it arrived, with this push or before it.
+        problems = policy.check_tree(_rows(editable), slug=agent.slug, scanned=editable.keys())
+        if problems:
+            raise _policy_refusal(problems)
+        if editable == _editable_only(store.files_of(parent, objects), agent.slug):
+            raise Refused(f"the branch holds the same files as revision {number}", 422, code="no_change")
+        _flush(objects)
+        previous = draft(agent, branch)
+        if previous is not None:
+            _discard(previous, by)
+        tree = store.tree_of(files)
+        message = objects[new.encode("ascii")].message.decode("utf-8", errors="replace").strip()[:4000]
+        rev = AgentDefinitionRevision.objects.create(
+            agent=agent, number=_next_number(agent), parent=parent, tree=tree, root_sha256=policy.manifest_root(tree),
+            commit=new, message=message, author_user=by, author_agent_turn=turn, by_agent=by_agent, status=DRAFT,
+            branch=branch, pushed=True)
+        git.set_ref(agent.pk, ref, new)
+        if asks_approval:
+            _ask_approval(agent, rev, by, message)
+    return rev
+
+
+def delete_branch(agent: Agent, branch: str, *, old: str, by) -> AgentDefinitionRevision:
+    """`git push --delete`: discard the draft on `branch`."""
+    with transaction.atomic():
+        agent = _locked(agent)
+        _movable(agent)
+        _writable_branch(agent, branch)
+        rev = draft(agent, branch)
+        if rev is None or rev.commit != old:
+            raise Refused(f"{branch} changed since you fetched it; fetch first", 409, code="fetch_first")
+        _discard(rev, by)
+    return rev
+
+
+def _merged(agent: Agent, base: AgentDefinitionRevision, live_rev: AgentDefinitionRevision,
+            mine: dict[str, tuple[bytes, bool]], objects) -> dict[str, tuple[bytes, bool]]:
+    """`mine` (a draft made on `base`) brought onto `live_rev`, file by file: a file only one
+    side changed is taken from that side. One both changed differently is a `conflict`."""
+    def comparable(files: dict[str, tuple[bytes, bool]]) -> dict[str, tuple[bytes, bool]]:
+        # canopy's own keys (the version line) written alike, so they are never the difference.
+        files = _editable_only(files, agent.slug)
+        written = store.generated_files(agent, 0, files)
+        return {**files, **{p: written[p] for p in policy.merged_paths()}}
+
+    old, theirs, mine = (comparable(store.files_of(base, objects)), comparable(store.files_of(live_rev, objects)),
+                         comparable(mine))
+    out, conflicts = {}, []
+    for path in sorted(old.keys() | theirs.keys() | mine.keys()):
+        was, live_file, my_file = old.get(path), theirs.get(path), mine.get(path)
+        if my_file != was and live_file not in (was, my_file):
+            conflicts.append(path)
+            continue
+        chosen = live_file if my_file == was else my_file
+        if chosen is not None:
+            out[path] = chosen
+    if conflicts:
+        raise Refused(f"revision {live_rev.number} went live since this was drafted and changed the same files: "
+                      f"{', '.join(conflicts[:10])}. Draft them again on it, or merge main into the branch with git "
+                      "and push", 409, code="conflict",
+                      problems=[{"path": p, "code": "conflict", "message": "changed here and in the live revision"}
+                                for p in conflicts])
+    if out == theirs:
+        raise Refused("everything in this draft is already live: discard it", 409, code="no_change")
+    return out
 
 
 def publish(agent: Agent, number: int, *, by, expect_root: str = "", act_as=None,
             admin_agent: Agent | None = None, by_approval: bool = False) -> AgentDefinitionRevision:
-    """Draft `number` goes live; the old live revision is superseded. `admin_agent`: the
+    """Draft `number` goes live; the old live revision is superseded. A draft made on an
+    earlier revision is first brought onto the live one (`_merged`), and takes the next
+    number when a later one is already live, so numbers only go up. `admin_agent`: the
     agent whose own login `by` is, publishing as an admin of `agent`. `by_approval`: the
     draft's own approval request is publishing it, and closes itself."""
     with transaction.atomic():
@@ -451,20 +590,27 @@ def publish(agent: Agent, number: int, *, by, expect_root: str = "", act_as=None
             raise Refused(f"revision {number} is {rev.status}, not a draft", 409, code="not_draft")
         if expect_root and rev.root_sha256 != expect_root:
             raise Refused(f"revision {number} changed since it was asked for", 409, code="changed")
-        if agent.live_revision_id is not None and rev.parent_id != agent.live_revision_id:
+        live_rev = agent.live_revision
+        behind = live_rev is not None and rev.parent_id != live_rev.pk
+        if behind and rev.parent is None:
             raise Refused(f"revision {number} was drafted on a revision that is no longer live", 409,
                           code="stale_base")
         # The generated files say who the agent is NOW (its name, its description) and
         # which revision this is: written again at the moment it goes live, into the
-        # commit `main` and `r<N>` name. Its parent is the live commit the draft was made
-        # on, its author the draft's.
+        # commit `main` and `r<N>` name. Its parent is the live commit, its author the
+        # draft's; a pushed branch's own commits stay behind it, as merging it would.
         objects = store.object_store(agent)
         editable = _editable_only(store.files_of(rev, objects), agent.slug)
+        if behind:
+            editable = _merged(agent, rev.parent, live_rev, editable, objects)
+            rev.parent = live_rev
+        if live_rev is not None and rev.number < live_rev.number:
+            rev.number = _next_number(agent)
         files, tree, root = _full_tree(agent, rev.number, editable, rev)
-        if root != rev.root_sha256 or not rev.commit:
+        if behind or root != rev.root_sha256 or not rev.commit:
             drafted = objects[rev.commit.encode("ascii")] if rev.commit else None
-            live_commit = agent.live_revision.commit if agent.live_revision_id else ""
-            rev.commit = _commit(agent, files, parent=live_commit, objects=objects,
+            onto = [live_rev.commit] if live_rev is not None and (behind or not rev.pushed) else []
+            rev.commit = _commit(agent, files, parents=onto + ([rev.commit] if rev.pushed else []), objects=objects,
                                  author=drafted.author if drafted is not None else _author(agent, by, False),
                                  message=rev.message or f"Revision {rev.number}")
         rev.tree, rev.root_sha256 = tree, root
@@ -489,12 +635,13 @@ def _discard(rev: AgentDefinitionRevision, by) -> None:
     _withdraw(rev, by)
     rev.status = DISCARDED
     rev.save(update_fields=["status"])
-    git.delete_ref(rev.agent_id, git.DRAFT)
+    git.delete_ref(rev.agent_id, git.BRANCH_PREFIX + rev.branch)
 
 
 def rollback(agent: Agent, number: int, *, by, message: str = "", act_as=None,
              admin_agent: Agent | None = None) -> AgentDefinitionRevision:
-    """A NEW revision whose files are revision `number`'s, published. History is kept.
+    """A NEW revision whose files are revision `number`'s, published. History is kept, and
+    so are open drafts.
     `admin_agent`: the agent whose own login `by` is, rolling back as an admin of `agent`."""
     with transaction.atomic():
         agent = _locked(agent)
@@ -504,9 +651,6 @@ def rollback(agent: Agent, number: int, *, by, message: str = "", act_as=None,
         old = AgentDefinitionRevision.objects.filter(agent=agent, number=number).first()
         if old is None or old.status not in (PUBLISHED, SUPERSEDED):
             raise Refused(f"revision {number} was never published", 409, code="not_published")
-        pending = draft(agent)
-        if pending is not None:
-            _discard(pending, by)
         return _new_revision(agent, editable=_editable_only(store.files_of(old), agent.slug),
                              message=message or f"Roll back to revision {number}", status=PUBLISHED,
                              parent=agent.live_revision, by=by, act_as=act_as,
@@ -519,8 +663,7 @@ def rollback(agent: Agent, number: int, *, by, message: str = "", act_as=None,
 def _moved(agent: Agent, repo: str, ref: str, by) -> None:
     """The agent now runs from github.com/`repo` @ `ref`; canopy's repository stays as a
     read-only archive. The caller holds the agent's lock."""
-    pending = draft(agent)
-    if pending is not None:
+    for pending in drafts(agent):
         _discard(pending, by)
     agent.source = Agent.REPO
     agent.repo_url = f"https://github.com/{repo}"

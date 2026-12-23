@@ -5,7 +5,7 @@ What is pinned, each with its refusal:
   `main` and `r<N>` name, a draft is `refs/heads/draft`, history is parented;
 - `tree`, `root_sha256` and the archive still answer as they did (older CLIs read them);
 - `definition.git_url` is on the agent detail, `/runtime`, the definition and resolve;
-- the smart HTTP endpoint serves reads only: no receive-pack for anyone; only a PAT
+- the smart HTTP endpoint serves reads (a push: `test_git_push.py`); only a PAT
   (a person's with read, or the agent's own login) or a runner token whose box may hold
   the agent; contact, caller (confined) and other tokens are refused like none; a
   runner never sees a draft or the imported history; the token is never logged;
@@ -25,7 +25,6 @@ import uuid
 
 import pytest
 from django.test import Client
-from dulwich.protocol import pkt_line
 
 from apps.agent_definitions import services
 from apps.agents import definition_git as git
@@ -210,23 +209,31 @@ def test_no_token_is_a_401_that_makes_git_ask(w, agent, settings):
     assert _info_refs(_basic("not-a-token")).status_code == 401
 
 
-def test_nobody_may_push_whatever_they_hold(w, agent):
-    token = pat_token(w["owner"])
-    for headers in ({}, _basic(token)):
-        r = _info_refs(headers, service="git-receive-pack")
-        assert r.status_code == 200
+def _push_refs(headers):
+    return _info_refs(headers, service="git-receive-pack")
+
+
+def test_who_may_push(w, agent):
+    """The people and logins that may draft over the API, by a PAT only."""
+    for who in ("owner", "editor", "bot"):
+        r = _push_refs(_basic(pat_token(w[who])))
+        assert r.status_code == 200 and b"report-status" in r.content, (who, r.content)
         assert r["Content-Type"] == "application/x-git-receive-pack-advertisement"
-        assert pkt_line(b"ERR " + services_push_refused()) in r.content
-        post = Client().post(f"/git/scouts/{SLUG}.git/git-receive-pack", data=b"0000",
-                             content_type="application/x-git-receive-pack-request", **headers)
-        assert post.status_code == 403 and b"canopy agent definition edit" in post.content
-    assert _refs(agent) == {git.MAIN: agent.live_revision.commit, git.tag_ref(1): agent.live_revision.commit}
-
-
-def services_push_refused() -> bytes:
-    from apps.agent_definitions import git_http
-
-    return (git_http.PUSH_REFUSED + "\n").encode()
+    assert b"ERR " in _push_refs(_basic(pat_token(w["viewer"]))).content  # reads it, may not change it
+    assert _push_refs(_basic(pat_token(w["outsider"]))).status_code == 404
+    assert _push_refs({}).status_code == 401
+    runner, _ = _runner_client(w["owner"], w["ws"], agent)
+    assert runner.get(f"/git/scouts/{SLUG}.git/info/refs?service=git-receive-pack").status_code in (401, 403)
+    # A browser session is never a credential here, so no page can push with one.
+    signed_in = _browser(w["owner"])
+    assert signed_in.get(f"/git/scouts/{SLUG}.git/info/refs?service=git-receive-pack").status_code == 401
+    post = signed_in.post(f"/git/scouts/{SLUG}.git/git-receive-pack", data=b"0000",
+                          content_type="application/x-git-receive-pack-request")
+    assert post.status_code == 401
+    # The same gate holds on the write itself.
+    post = Client().post(f"/git/scouts/{SLUG}.git/git-receive-pack", data=b"0000",
+                         content_type="application/x-git-receive-pack-request", **_basic(pat_token(w["viewer"])))
+    assert post.status_code == 403
 
 
 def test_the_dumb_protocol_and_other_paths_are_not_served(w, agent):
