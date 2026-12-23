@@ -18,8 +18,8 @@ vi.mock('@/api/workspaces', () => ({ listWorkspaces, listRequestableWorkspaces }
 vi.mock('@/api/guests', () => ({ listGuestWorkspaces: vi.fn().mockResolvedValue([]) }))
 vi.mock('./pages/home/HomePage', () => ({ HomePage: () => <p>Home page</p> }))
 
-const { RootRedirect, TenantRedirect, HomeRoute } = await import('./router')
-const { Routes, Route } = await import('react-router-dom')
+const { RootRedirect, TenantRedirect, HomeRoute, SessionsRedirect } = await import('./router')
+const { Routes, Route, useLocation } = await import('react-router-dom')
 const { WorkspaceProvider } = await import('@/workspace/WorkspaceProvider')
 // Dynamic too: the helper imports the workspace provider, and so the mocked API above.
 const { renderApp } = await import('@/testing/render')
@@ -91,5 +91,33 @@ describe('a one-app member lands in their app', () => {
     listWorkspaces.mockResolvedValue([])
     renderAt('/home', null)
     expect(await screen.findByText('Home page')).toBeTruthy()
+  })
+})
+
+/** Slack, push and mail links, and join links, carry a session's workspace address. */
+describe('a session address opens in /ide', () => {
+  afterEach(cleanup)
+
+  function Where() {
+    const { pathname, search, hash } = useLocation()
+    return <p data-testid="where">{pathname + search + hash}</p>
+  }
+
+  it.each([
+    ['/w/acme/sessions/s1?x=1#m2', '/ide/s1?x=1#m2'],
+    ['/w/acme/chat/s1', '/ide/s1'],
+    ['/w/acme/sessions?agent=hal', '/ide?agent=hal'],
+    ['/w/acme/chat', '/ide'],
+  ])('%s → %s', async (from, to) => {
+    renderApp(
+      <Routes>
+        {['sessions', 'sessions/:id', 'chat', 'chat/:id'].map((p) => (
+          <Route key={p} path={`/w/:workspace/${p}`} element={<SessionsRedirect />} />
+        ))}
+        <Route path="*" element={<Where />} />
+      </Routes>,
+      { at: from, me: makeMe({}) },
+    )
+    expect((await screen.findByTestId('where')).textContent).toBe(to)
   })
 })

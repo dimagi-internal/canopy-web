@@ -111,6 +111,21 @@ describe('/ide closing the open session', () => {
     expect(screen.getByTestId('ide-row-a')).toBeTruthy()
   })
 
+  it('?agent= lists everyone\'s sessions with that agent, past your saved filters, until "Show all"', async () => {
+    const saved = JSON.stringify({ filters: { hiddenSources: ['agent:hal'] } })
+    store.set('canopy.ide.v1', saved)
+    chat.listSessions.mockResolvedValue([
+      { ...session('a', 1, 'hal'), agent_slug: 'hal', started_by_you: false },
+      { ...session('b', 2), agent_slug: 'echo' },
+    ])
+    await open('/ide?agent=hal')
+    expect(screen.queryByTestId('ide-row-b')).toBeNull()
+    fireEvent.click(screen.getByTestId('ide-show-all'))
+    expect(await screen.findByTestId('ide-row-b')).toBeTruthy()
+    expect(screen.queryByTestId('ide-row-a')).toBeNull()
+    expect(JSON.parse(store.get('canopy.ide.v1') ?? '{}').filters.hiddenSources).toEqual(['agent:hal'])
+  })
+
   describe('on a phone', () => {
     beforeEach(() => {
       vi.stubGlobal('matchMedia', (query: string) => ({

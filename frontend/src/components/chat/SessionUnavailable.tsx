@@ -1,13 +1,10 @@
-import { Link, useParams } from 'react-router-dom'
-import { scopedPath } from '@/lib/scopedLinks'
+import { Link } from 'react-router-dom'
 
 /** A session this viewer cannot read at all — it does not exist, or it is private
  *  to someone else — and nothing was cached to show. A final state: no spinner, no
  *  "Reconnecting…", no composer to type into a conversation that is not there. The
  *  server's own reason stays one click away for whoever is debugging it. */
 export function SessionUnavailable({ reason }: { reason: string }) {
-  const { workspace } = useParams()
-  const back = workspace ? scopedPath(workspace, '/sessions') : '/sessions'
   return (
     <div
       className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center"
@@ -17,7 +14,7 @@ export function SessionUnavailable({ reason }: { reason: string }) {
       <p className="max-w-md text-sm text-muted-foreground">
         It doesn’t exist, or it’s private to someone else.
       </p>
-      <Link to={back} className="text-sm font-medium text-primary hover:underline">
+      <Link to="/ide" className="text-sm font-medium text-primary hover:underline">
         Back to sessions
       </Link>
       <details className="max-w-md text-left text-xs text-muted-foreground">
@@ -32,8 +29,6 @@ export function SessionUnavailable({ reason }: { reason: string }) {
  *  expired login — which says nothing about whether it exists. So it is not the
  *  final screen above: it says the load failed and offers another try. */
 export function SessionLoadFailed({ reason, onRetry }: { reason: string; onRetry: () => void }) {
-  const { workspace } = useParams()
-  const back = workspace ? scopedPath(workspace, '/sessions') : '/sessions'
   return (
     <div
       className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center"
@@ -51,7 +46,7 @@ export function SessionLoadFailed({ reason, onRetry }: { reason: string; onRetry
         >
           Retry
         </button>
-        <Link to={back} className="text-sm font-medium text-primary hover:underline">
+        <Link to="/ide" className="text-sm font-medium text-primary hover:underline">
           Back to sessions
         </Link>
       </div>

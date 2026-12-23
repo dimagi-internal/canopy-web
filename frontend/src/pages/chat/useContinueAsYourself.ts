@@ -2,12 +2,11 @@ import { useCallback, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ApiError } from '@/api/problem'
 import { continueSession, type ChatSession } from '@/api/chat'
-import { scopedPath } from '@/lib/scopedLinks'
 
 /**
  * "Work on this myself": from a conversation confined to its caller, start your own session with the
  * same agent, carrying what you typed, and open it. If it fails, your words go back in the box (`putBack`)
- * beside why. `sessionPath` is where the new session opens (/ide keeps it in /ide).
+ * beside why. `sessionPath` is where the new session opens (default: /ide).
  */
 export function useContinueAsYourself(sessionId: string, sessionPath?: (s: ChatSession) => string) {
   const navigate = useNavigate()
@@ -27,7 +26,7 @@ export function useContinueAsYourself(sessionId: string, sessionPath?: (s: ChatS
     setError(null)
     try {
       const mine = await continueSession(sessionId, text)
-      navigate(sessionPath ? sessionPath(mine) : scopedPath(mine.workspace, `/sessions/${encodeURIComponent(mine.id)}`))
+      navigate(sessionPath ? sessionPath(mine) : `/ide/${encodeURIComponent(mine.id)}`)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not start your session. Your words are still in the box.')
       returnWords(text)

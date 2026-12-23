@@ -26,7 +26,6 @@ import {
   type FleetFields,
   type RepoChoice,
 } from './runnerEligibility'
-import { scopedPath } from '../../lib/scopedLinks'
 import { cliLabel } from '../../lib/clis'
 import { offeredForNewSessions } from '../../lib/newSessionAgents'
 import { CREATE_BUTTON, CreatePlus } from '@/components/CreateButton'
@@ -144,7 +143,7 @@ export function NewChatMenu({
             setSelectedRunnerId('')
             onCreated(s)
           } else {
-            navigate(scopedPath(s.workspace, `/sessions/${s.id}`))
+            navigate(`/ide/${s.id}`)
           }
         })
         .catch((err: unknown) => {

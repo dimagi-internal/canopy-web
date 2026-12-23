@@ -11,7 +11,6 @@ import {
 import { forkSession, type ChatSession } from '@/api/chat'
 import type { RunnerOut } from '@/api/harness'
 import { canFork, turnIndexAt } from '@/components/chat/MessageContextMenu'
-import { scopedPath } from '@/lib/scopedLinks'
 import { ApiError } from '@/api/problem'
 
 type MessageMenu = { x: number; y: number; turnIndex: number; copyText: string; canFork: boolean }
@@ -45,7 +44,7 @@ export function keepsNativeMenu(e: Pick<ReactMouseEvent, 'target' | 'nativeEvent
 
 /** A message's actions, from its hover bar or its right-click menu: Copy, and
  *  "Fork from here" where the runner can cut one. `sessionPath` is where the
- *  fork opens (/ide keeps it in /ide); the default is its chat page. */
+ *  fork opens; the default is /ide. */
 export function useMessageFork(
   sessionId: string,
   runnerName: string | null | undefined,
@@ -88,7 +87,7 @@ export function useMessageFork(
       navigate(
         sessionPath
           ? sessionPath(fork)
-          : scopedPath(fork.workspace, `/sessions/${encodeURIComponent(fork.id)}`),
+          : `/ide/${encodeURIComponent(fork.id)}`,
       )
     } catch (err) {
       setForkError(err instanceof ApiError ? err.message : 'Could not fork this session')

@@ -40,7 +40,7 @@ describe('PageHeader', () => {
       [
         '../pages/home/HomePage.tsx', '../pages/AgentsPage.tsx', '../pages/agents/*Section.tsx',
         '../pages/work/TasksPage.tsx', '../pages/projects/ProjectsPage.tsx', '../pages/WorkspaceAppsPage.tsx',
-        '../pages/ChatListPage.tsx', '../components/chat/ChatSessionsPanel.tsx', '../pages/ActivityPage.tsx',
+        '../components/chat/ChatSessionsPanel.tsx', '../pages/ActivityPage.tsx',
         '../pages/SettingsPage.tsx', '../pages/SettingsLayout.tsx', '../pages/WorkspaceSettingsPage.tsx',
         '../components/agents/AgentLeftNav.tsx',
       ],

@@ -12,7 +12,7 @@ areas:
     description: Talking to an agent in a chat, and the session list where every conversation, laptop or cloud, is found, shared and handed over.
     code: [apps/canopy_sessions/**, frontend/src/pages/chat/**, frontend/src/pages/SessionsPage.tsx]
     docs: [docs/architecture/chat-sessions.md, docs/architecture/chat-sessions-recording-and-transfer.md]
-    routes: [/w/:workspace/sessions, /sessions, /w/:workspace/threads]
+    routes: [/ide, /sessions, /w/:workspace/threads]
     mcp_tools: ["*session*", "*thread*", continue_session, report_back_to_parent]
     events: [chat.*]
   - key: agent-turns
@@ -132,7 +132,7 @@ areas:
     description: What needs a person now - the home page, the supervisor feed and the approvals waiting on them.
     code: [apps/attention/**, apps/approvals/**, frontend/src/pages/home/**, frontend/src/pages/SupervisorPage.tsx]
     docs: [docs/architecture/approvals.md]
-    routes: [/home, /supervisor, /approvals, /w/:workspace/approvals, /ide]
+    routes: [/home, /supervisor, /approvals, /w/:workspace/approvals]
     mcp_tools: ["*attention*", "*approval*", "*handoff*"]
   - key: workspaces-access
     kind: foundation

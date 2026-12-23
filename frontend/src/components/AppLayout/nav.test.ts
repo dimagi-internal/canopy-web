@@ -58,9 +58,9 @@ describe('NAV', () => {
     expect(workspace.kind).toBe('menu')
   })
 
-  it('scopes every Agents entry to the workspace — no silent cross-workspace twin', () => {
+  it('scopes every Agents entry to the workspace, except Sessions, which spans them all', () => {
     const agents = NAV.find((e) => e.kind === 'menu' && e.label === 'Agents')
-    expect(agents?.kind === 'menu' && agents.items.every((i) => i.tenant)).toBe(true)
+    expect(agents?.kind === 'menu' && agents.items.filter((i) => !i.tenant).map((i) => i.path)).toEqual(['/ide'])
   })
 })
 
@@ -85,7 +85,7 @@ describe('resolveNav', () => {
   it('omits tenant items before the workspace resolves, rather than linking to /w//…', () => {
     const nav = resolveNav({ isAuthed: true, active: null })
     const hrefs = nav.flatMap((e) => entryItems(e).map((i) => i.href))
-    expect(hrefs).toEqual(['/home'])
+    expect(hrefs).toEqual(['/home', '/ide'])
   })
 
   it('shows an anonymous visitor no nav at all', () => {
@@ -119,7 +119,7 @@ describe('active entry', () => {
   it('marks exactly one entry for any route the header owns', () => {
     const expected: Record<string, string> = {
       '/home': 'Home',
-      '/w/connect/sessions/abc': 'Agents',
+      '/ide/abc': 'Agents',
       '/w/connect/agents/hal/turns': 'Agents',
       '/w/connect/agents/new': 'Agents',
       '/w/connect/activity': 'Agents',
@@ -164,7 +164,6 @@ describe('switchWorkspacePath', () => {
     expect(switchWorkspacePath('/w/dimagi/settings/topology/runners', 'm')).toBe('/w/m/settings/topology')
     // A page about one thing names something of the old workspace: its list instead.
     expect(switchWorkspacePath('/w/dimagi/agents/hal/settings', 'm')).toBe('/w/m/agents')
-    expect(switchWorkspacePath('/w/dimagi/sessions/abc', 'm')).toBe('/w/m/sessions')
     expect(switchWorkspacePath('/w/dimagi/threads/7', 'm')).toBe('/w/m/huddles')
     expect(switchWorkspacePath('/w/dimagi/connections/abc/share', 'm')).toBe('/w/m/settings')
     expect(switchWorkspacePath('/w/dimagi', 'm')).toBe('/w/m/agents')

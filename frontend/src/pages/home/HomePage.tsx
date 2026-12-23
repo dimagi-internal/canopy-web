@@ -503,21 +503,6 @@ function KindBadge({ kind }: { kind: string }): JSX.Element {
   )
 }
 
-/** On a computer a session opens in /ide (the tree beside the chat); on a
- *  phone, in its chat page. `md` is where the account menu starts offering IDE. */
-function useDesktop(): boolean {
-  const query = '(min-width: 768px)'
-  const [desktop, setDesktop] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(query).matches)
-  useEffect(() => {
-    const mq = window.matchMedia?.(query)
-    if (!mq) return
-    const on = () => setDesktop(mq.matches)
-    mq.addEventListener('change', on)
-    return () => mq.removeEventListener('change', on)
-  }, [])
-  return desktop
-}
-
 // Which session groups are folded — a per-browser convenience, so storage that
 // throws (private window) just means everything starts open.
 const COLLAPSED_KEY = 'canopy.home.collapsed.v1'
@@ -562,10 +547,9 @@ function SessionRow({ s, workspaceName, showAgent = true }: {
   /** Off inside an agent's own group, where its name is the heading. */
   showAgent?: boolean
 }): JSX.Element {
-  const desktop = useDesktop()
   const state = sessionState(s)
   const label = sessionLabel(s)
-  const to = desktop ? `/ide/${s.id}` : scopedPath(s.workspace, `/sessions/${s.id}`)
+  const to = `/ide/${s.id}`
   return (
     <div
       className="grid grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-2 border-t border-border py-1.5 pl-5 pr-3 text-[13px] hover:bg-muted sm:grid-cols-[8px_minmax(0,1fr)_auto_auto_minmax(2.25rem,auto)]"

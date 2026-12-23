@@ -83,7 +83,7 @@ afterEach(() => {
   forgetAll()
 })
 
-const page = () => renderWithRouter(<ChatPage compact />, { at: '/ide/s1', path: '/ide/:id' })
+const page = () => renderWithRouter(<ChatPage />, { at: '/ide/s1', path: '/ide/:id' })
 
 describe('the composer before you type', () => {
   it('refused: says why, how to fix it and who can, above the input, and holds the send', async () => {
@@ -133,7 +133,7 @@ describe("a conversation confined to its caller, opened by someone who has the w
   const ALLOWED = { session_context: {}, withheld: '', turn_context: { access: 'full', refusal: null } }
   const pageWithSessions = () => renderWithRouter(
     <Routes>
-      <Route path="/ide/:id" element={<ChatPage compact sessionPath={(s) => `/opened/${s.id}`} />} />
+      <Route path="/ide/:id" element={<ChatPage sessionPath={(s) => `/opened/${s.id}`} />} />
       <Route path="/opened/:id" element={<p>opened</p>} />
     </Routes>,
     { at: '/ide/s1' },

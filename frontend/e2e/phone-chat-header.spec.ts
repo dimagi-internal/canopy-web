@@ -25,7 +25,9 @@ test('a long title and a long status leave the session menu in reach', async ({ 
       })
     },
   )
+  // The address Slack, push and mail links carry opens it in /ide.
   await page.goto(`/w/dimagi/sessions/${id}`)
+  await expect(page).toHaveURL(new RegExp(`/ide/${id}$`))
   await expect(page.getByTestId('chat-runner-fleet')).toBeVisible()
   await expect(page.getByTestId('session-title')).toContainText('Clarify the vault keys')
   if (process.env.PHONE_SHOTS) await page.screenshot({ path: `${process.env.PHONE_SHOTS}/chat-header.png` })
