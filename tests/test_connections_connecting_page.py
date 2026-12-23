@@ -7,22 +7,33 @@ import re
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.test import Client
 from django.urls import reverse
 
 from apps.connections.models import Connection
 from apps.connections.providers.google import GoogleProvider
 from apps.connections.providers.salesforce import SalesforceProvider
-from tests.fixtures.connections import FakeGoogle, FakeSF
-from tests.test_connections_connect import World
+from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.connections import FakeGoogle, FakeSF, sf_app, vault_key
 
 pytestmark = pytest.mark.django_db
 
 
-def test_a_browser_sees_the_page_first_and_its_reload_connects():
-    world = World()
-    c = Client()
-    c.force_login(world.person)
+@pytest.fixture
+def c() -> Client:
+    """Signed in as a member of `w`, which has a Salesforce app."""
+    person = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
+    vault_key(person)
+    ws = Workspace.objects.create(slug="w", display_name="W", created_by=person)
+    WorkspaceMembership.objects.create(workspace=ws, user=person, role=WorkspaceMembership.EDITOR)
+    sf_app(ws)
+    client = Client()
+    client.force_login(person)
+    return client
+
+
+def test_a_browser_sees_the_page_first_and_its_reload_connects(c):
     with FakeSF():
         start = c.get(reverse("connections_start", args=["salesforce", "w"]), {"return_to": "/settings"})
         state = parse_qs(urlparse(start["Location"]).query)["state"][0]
@@ -39,20 +50,14 @@ def test_a_browser_sees_the_page_first_and_its_reload_connects():
     assert Connection.objects.count() == 1
 
 
-def test_the_page_escapes_what_the_address_carries():
-    world = World()
-    c = Client()
-    c.force_login(world.person)
+def test_the_page_escapes_what_the_address_carries(c):
     page = c.get(reverse("connections_callback", args=["salesforce", "w"]),
                  {"code": '"><script>x</script>', "state": "s"},
                  headers={"Sec-Fetch-Mode": "navigate"}).content.decode()
     assert "<script" not in page
 
 
-def test_a_declined_sign_in_lands_without_the_page():
-    world = World()
-    c = Client()
-    c.force_login(world.person)
+def test_a_declined_sign_in_lands_without_the_page(c):
     r = c.get(reverse("connections_callback", args=["salesforce", "w"]), {"error": "access_denied", "state": "s"},
               headers={"Sec-Fetch-Mode": "navigate"})
     assert r.status_code == 302
