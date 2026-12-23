@@ -288,7 +288,7 @@ def factory_files(agent: Agent, *, mandate: str, stakeholders: str = "", author)
     with contextlib.redirect_stderr(io.StringIO()):  # the factory warns when there is no mailbox
         rendered = render(AgentSpec(
             slug=agent.slug, display_name=agent.name, mandate=mandate, mailbox=agent.email or "",
-            google_account=agent.google_account or "",
+            google_account=agent.google_account or "", canopy_hosted=True,
             stakeholders=stakeholders, author_name=(author.get_full_name() or author.email) if author else "canopy",
             author_email=(author.email if author else store.CANOPY_EMAIL)))
     return {path: (content.encode("utf-8"), path.endswith(".py") or path.startswith("bin/"))

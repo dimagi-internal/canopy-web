@@ -391,11 +391,11 @@ requires-dist = [{ name = "canopy-transcript", editable = "packages/canopy_trans
 
 [[package]]
 name = "canopy-agent-factory"
-version = "1.3.0"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a7/f8/9b34b1bcf7045bc255d5e5309536cc09f5ddc6b0272610d2b013a5377f66/canopy_agent_factory-1.3.0.tar.gz", hash = "sha256:9409685df0a5534de0efbd02149827348c8600cfd4055e794391a56be02aeae2", size = 26519, upload-time = "2026-11-09T18:07:36.684Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c3/e8/30be521ba05aac31eb8cda2ab3276c2581497170bb66cf7407ac2fdd629e/canopy_agent_factory-1.4.0.tar.gz", hash = "sha256:c1811ba02634189108b7138b3a68244f0b13c6b1ec21b70b99dc22d3c07731c9", size = 27990, upload-time = "2026-12-23T15:48:32.277Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3d/cd/e022b5e94aa042f548df41a8f3fce6230277f93b3976cad2e231d34dd668/canopy_agent_factory-1.3.0-py3-none-any.whl", hash = "sha256:a5f85b632383a7bbde16dcf39f78a75c07d1831056da600e1c8fbcc1d2ef1ccd", size = 20610, upload-time = "2026-11-09T18:07:35.464Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/05/4261133403384f12a1c22dae8c003f7c1889cc85525c3412641039b99da8/canopy_agent_factory-1.4.0-py3-none-any.whl", hash = "sha256:87ca7b39464c0a59d9c3efc34cee7e591d17fd13257325082367d15233ffebb8", size = 21611, upload-time = "2026-12-23T15:48:31.299Z" },
 ]
 
 [[package]]
@@ -555,7 +555,7 @@ requires-dist = [
     { name = "ag-ui-protocol", specifier = ">=1.0,<2.0" },
     { name = "anthropic", marker = "extra == 'dev'", specifier = ">=2.24,<3.0" },
     { name = "boto3", specifier = ">=1.34,<2.0" },
-    { name = "canopy-agent-factory", specifier = ">=1.3,<2" },
+    { name = "canopy-agent-factory", specifier = ">=1.4,<2" },
     { name = "canopy-agent-runs", editable = "packages/canopy_agent_runs" },
     { name = "canopy-cron", editable = "packages/canopy_cron" },
     { name = "canopy-kb", editable = "packages/canopy_kb" },

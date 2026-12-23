@@ -60,6 +60,10 @@ def test_creating_a_stored_agent_publishes_the_factory_as_revision_1(w, agent):
     assert not any(p.startswith((".github/", "scripts/")) for p in paths)
     # The scripts and the test its instructions name are really there, runnable.
     assert {"bin/_env.py", "tests/test_docs_current_state.py"} <= paths
+    # They say how it changes itself here, not on GitHub.
+    claude = store.read_file(rev, "CLAUDE.md").decode()
+    assert "canopy agent definition publish" in claude and "→ PR →" not in claude
+    assert b"gh pr checks" not in store.read_file(rev, "skills/shipping/SKILL.md")
     assert rev.tree["bin/_env.py"]["executable"] and rev.tree[f"bin/{SLUG}-email"]["executable"]
     assert rev.root_sha256 == sdk.manifest_root(rev.tree)
     # The whole tree passes canopy's own check.
