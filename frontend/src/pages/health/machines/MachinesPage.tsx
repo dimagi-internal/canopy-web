@@ -156,7 +156,7 @@ function Fleet({ fleet, workspace, search, onZoom }: {
       <Agents fleet={fleet} />
       <PluginServers servers={fleet.servers} />
       <p className="text-[12px] text-muted-foreground">
-        Each cloud machine records itself once a minute; a shaded stretch is time nothing was recorded.
+        Each cloud machine records itself once a minute; a line stops where a machine was off or sent nothing.
         History is kept {fleet.keep_days} days. {firstWords(fleet.machines)}
       </p>
     </div>

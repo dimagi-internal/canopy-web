@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type JSX, type KeyboardEvent } from 'react'
 
 import { useTimeRangeSelect, type ChartSync, type TimeSelection } from './timeRangeSelection'
-import { gaps, momentLabel, tickLabel, timeTicks, unbroken } from './timeScale'
+import { momentLabel, tickLabel, timeTicks, unbroken } from './timeScale'
 
 /** Where the plot sits inside the chart's box; what is drawn under a chart lines up by these. */
 export const PLOT_LEFT = 52
@@ -29,8 +29,6 @@ interface Props {
   marks?: readonly { t: number; label: string }[]
   onSelect?: (range: TimeSelection) => void
   height?: number
-  /** Shade the time nothing was recorded in. Off for a thing that simply was not running then. */
-  shadeGaps?: boolean
   /** What the caption says while nothing is pointed at. */
   summary?: string
 }
@@ -49,10 +47,10 @@ export function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
 
 /** Values over time on one axis. Pointing at a moment reads it out in the caption of every
  *  chart sharing `sync`; dragging across chooses that range. Arrow keys move the moment.
- *  Time in which nothing was recorded is shaded, never drawn through. */
+ *  The line breaks where nothing was recorded, never drawn through. */
 export function TimeChart({
   title, points, series, startMs, endMs, stepMs, max, format, sync, limit, marks = [], onSelect,
-  height = 120, shadeGaps = true, summary,
+  height = 120, summary,
 }: Props): JSX.Element {
   const [box, width] = useWidth()
   const { hover: pointed, selection } = useSyncExternalStore(sync.subscribe, sync.get, sync.get)
@@ -102,22 +100,29 @@ export function TimeChart({
     return { s, line, area }
   })
   const ticks = timeTicks(startMs, endMs, Math.max(2, Math.floor((right - PLOT_LEFT) / 90)))
-  const holes = shadeGaps ? gaps(points, stepMs, endMs) : []
+  // Marks this close share the first one's label: two would print over each other.
+  const labelled = new Set<number>()
+  let lastLabel = -Infinity
+  for (const m of [...marks].sort((a, b) => a.t - b.t)) if (x(m.t) - lastLabel >= 44) { labelled.add(m.t); lastLabel = x(m.t) }
   const say = (v: number | null | undefined) => (v == null ? '—' : format(v))
 
   return (
-    <figure className="m-0" data-testid={`time-chart-${title}`}>
-      <figcaption className="flex min-h-5 flex-wrap items-baseline justify-between gap-x-3 text-[12px]">
-        <span className="font-medium text-foreground">{title}</span>
-        <span className="flex flex-wrap items-baseline gap-x-3 tabular-nums text-muted-foreground" aria-live="off">
-          {hover !== null
-            ? <span>{shown ? momentLabel(shown.t) : `${momentLabel(hover)}: nothing recorded`}</span>
-            : summary && <span>{summary}</span>}
-          {(series.length > 1 || shown) && series.map((s) => (
+    <figure className="m-0 min-w-0" data-testid={`time-chart-${title}`}>
+      {/* Pointing changes the words here and never the size, so no chart below moves: one line for
+          the moment, and a value slot per line that is there whether or not it is filled. */}
+      <figcaption className="mb-1 text-[12px] tabular-nums text-muted-foreground" aria-live="off">
+        <span className="flex h-5 items-baseline justify-between gap-x-3">
+          <span className="min-w-0 truncate font-medium text-foreground">{title}</span>
+          <span className="max-w-[65%] shrink-0 truncate">
+            {hover === null ? summary : shown ? momentLabel(shown.t) : `${momentLabel(hover)}: no data`}
+          </span>
+        </span>
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          {series.map((s) => (
             <span key={s.key} className="inline-flex items-center gap-1">
               <svg width="10" height="8" aria-hidden="true"><line x1="0" x2="10" y1="4" y2="4" strokeWidth="2.5" className={s.stroke} /></svg>
-              {shown && <span className="font-medium text-foreground">{say(shown.v[s.key])}</span>}
               {s.label}
+              <span className="min-w-[4.5em] font-medium text-foreground">{shown && say(shown.v[s.key])}</span>
             </span>
           ))}
         </span>
@@ -128,10 +133,6 @@ export function TimeChart({
              style={{ touchAction: 'pan-y' }} onKeyDown={onKey} onPointerDown={onPointerDown}
              onPointerMove={(e) => point(e.clientX, e.currentTarget)} onPointerLeave={() => sync.set({ hover: null })}
              onBlur={() => sync.set({ hover: null })}>
-          {holes.map((g) => (
-            <rect key={g.from} x={x(g.from)} width={Math.max(0, x(g.to) - x(g.from))} y={top} height={bottom - top}
-                  className="fill-muted" data-testid="time-chart-gap"><title>Nothing recorded</title></rect>
-          ))}
           {[0, max / 2, max].map((v) => (
             <g key={v}>
               <line x1={PLOT_LEFT} x2={right} y1={y(v)} y2={y(v)} className="stroke-border" />
@@ -156,7 +157,7 @@ export function TimeChart({
           {marks.map((m) => (
             <g key={m.t} className="stroke-destructive">
               <line x1={x(m.t)} x2={x(m.t)} y1={top} y2={bottom} strokeWidth={1.5} />
-              <text x={x(m.t) + 4} y={top + 9} stroke="none" className="fill-foreground text-[10px]">{m.label}</text>
+              {labelled.has(m.t) && <text x={x(m.t) + 4} y={top + 9} stroke="none" className="fill-foreground text-[10px]">{m.label}</text>}
             </g>
           ))}
           {selection && (

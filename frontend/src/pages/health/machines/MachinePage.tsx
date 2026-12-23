@@ -176,7 +176,7 @@ function TurnFacts({ turn, frame }: {
           </span>)}
       </dl>
       {points.length > 0
-        ? <TimeChart {...frame} startMs={startMs} endMs={endMs} shadeGaps={false} title="This run’s memory" points={points} height={100} format={size}
+        ? <TimeChart {...frame} startMs={startMs} endMs={endMs} title="This run’s memory" points={points} height={100} format={size}
                      max={Math.ceil(most(points.map((p) => p.v.mb)) / 512) * 512}
                      series={[{ key: 'mb', label: 'held', stroke: 'stroke-info', fill: 'fill-info' }]} />
         : <p className="text-muted-foreground">

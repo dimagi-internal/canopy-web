@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { TimeChart } from './TimeChart'
 import { createChartSync, gestureIntent, selectionFromDrag } from './timeRangeSelection'
-import { gaps, timeTicks, unbroken } from './timeScale'
+import { timeTicks, unbroken } from './timeScale'
 
 afterEach(() => cleanup())
 
@@ -12,11 +12,9 @@ const MIN = 60_000
 const at = (m: number, v: number | null) => ({ t: m * MIN, v: { a: v } })
 
 describe('time in which nothing was recorded', () => {
-  it('breaks the line and is named, and the step still filling is not a hole', () => {
+  it('breaks the line', () => {
     const pts = [at(0, 1), at(1, 1), at(5, 1), at(6, 1)]
     expect(unbroken(pts, MIN).map((r) => r.length)).toEqual([2, 2])
-    expect(gaps(pts, MIN, 8 * MIN)).toEqual([{ from: 2 * MIN, to: 5 * MIN }])
-    expect(gaps(pts, MIN, 30 * MIN)).toHaveLength(2)
   })
 })
 
@@ -55,6 +53,20 @@ describe('TimeChart', () => {
     expect(screen.getAllByText('20 MB', { selector: 'figcaption *' })).toHaveLength(2)
     fireEvent.keyDown(svg, { key: 'ArrowRight' })
     expect(screen.getAllByText('—')).toHaveLength(2)
+  })
+  it('keeps the same caption pieces when pointed at, so nothing below it moves', () => {
+    render(<TimeChart {...props} title="One" sync={createChartSync()} />)
+    const caption = document.querySelector('figcaption')!
+    const shape = () => [...caption.querySelectorAll('*')].map((e) => `${e.tagName}.${e.getAttribute('class')}`)
+    const before = shape()
+    fireEvent.keyDown(screen.getByRole('img'), { key: 'ArrowRight' })
+    expect(caption.textContent).toContain('10 MB')
+    expect(shape()).toEqual(before)
+  })
+  it('labels marks that sit together once', () => {
+    render(<TimeChart {...props} title="One" sync={createChartSync()}
+                      marks={[{ t: 1000, label: 'killed' }, { t: 2000, label: 'killed' }, { t: 2 * MIN, label: 'killed' }]} />)
+    expect(screen.getAllByText('killed')).toHaveLength(2)
   })
   it('hands over the range a drag covered, and none when it is abandoned', () => {
     const onSelect = vi.fn()
