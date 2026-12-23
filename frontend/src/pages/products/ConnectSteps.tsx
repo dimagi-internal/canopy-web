@@ -27,7 +27,7 @@ export function ConnectSteps({ page }: { page: ProductProblemsOut }): JSX.Elemen
           <ProductConnection product={page.product} workspace={page.workspace} />
         </li>
         <li>
-          Install <code>dimagi-canopy</code> 0.51 or newer and start it with the product. It covers web requests and
+          Install <code>dimagi-canopy</code> 0.49 or newer and start it with the product. It covers web requests and
           background jobs, and errors your code catches and logs.
           <pre className="mt-1 overflow-x-auto rounded-md bg-muted p-2 text-[12px] text-foreground">{INSTALL(page.product)}</pre>
         </li>

@@ -125,7 +125,6 @@ def test_being_refused_is_not_a_problem_but_an_upstream_refusal_is(reporter, cli
     for cls in (Http404, PermissionDenied, NotForYou, Quiet, KeyboardInterrupt):
         errors.capture(cls("no"))
     logging.getLogger("django.security.DisallowedHost").error("bad host")
-    logging.getLogger("sentry_sdk.errors").error("Internal error in sentry_sdk")
     errors.capture(AuthenticationError("no"))
     (p,) = _sent(reporter, client)
     assert p["type"].endswith("AuthenticationError")

@@ -2,13 +2,6 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
-## 0.51.0 — 2026-12-23
-
-**A dropped Sentry upload is not your product's error.**
-
-- Sentry's own log lines (`sentry_sdk.*`) are no longer counted. They reached the reporter before Sentry's own filter
-  dropped them, so one failed upload showed as an error in the product.
-
 ## 0.50.0 — 2026-12-23
 
 **A stored agent's definition may hold what a GitHub repository may.**
