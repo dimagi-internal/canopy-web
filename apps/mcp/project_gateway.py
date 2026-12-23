@@ -38,12 +38,15 @@ import logging
 
 from asgiref.sync import sync_to_async
 from canopy_kb.tools import ORIGINAL_TOOL, _base_tools
+from django.db import transaction
 from django.db.models import Q
 from apps.common import thread_context as _thread_context
 from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.providers.base import Provider
 from fastmcp.tools.base import Tool, ToolResult
 
+from .audit import _write_audit_sync
 from .projects import _call, _current_user, off_the_shared_thread, readable_project
 from .refusals import Refusal
 
@@ -212,13 +215,20 @@ def _card(user, project) -> str:
     skills = [r for r in rows if r["kind"] == "skill"]
     listed = {r["name"] for r in skills}
     skills += [{"name": n, "description": e["description"]} for n, e in sorted(stored.items()) if n not in listed]
-    if skills:
+    if skills and project.is_specialty:
+        lines.append("\nSkills. The guide only points at these, so before you start load the one that fits the work: "
+                     f'project_skill("{project.address}", "<skill>")')
+    elif skills:
         lines.append("\nSkills (read one with project_skill when the work needs it):")
+    if skills:
         lines += [f"- {r['name']}" + (f" — {r['description']}" if r["description"] else "") for r in skills]
-    if live is not None:
+    files = sorted((live.tree or {}).items()) if live is not None else []
+    if project.is_specialty:  # the guide is above, and project_skill names each skill's own files
+        files = [(path, entry) for path, entry in files if path != "README.md" and not path.startswith("skills/")]
+    if files:
         lines.append(f"\nFiles (revision {live.number}; read one with project_file, project="
                      f'"{project.address}"; a script runs through its interpreter, e.g. python3):')
-        lines += [f"- {path} ({entry.get('size', 0)} bytes)" for path, entry in sorted((live.tree or {}).items())]
+        lines += [f"- {path} ({entry.get('size', 0)} bytes)" for path, entry in files]
     servers = [r for r in rows if r["kind"] == "mcp"]
     if servers:
         lines.append("\nShared MCP servers (canopy does not load these; add one if the work needs it):")
@@ -252,17 +262,45 @@ def _list_projects(query: str) -> str:
     return "\n".join(lines) + "\n\nOpen one with open_project(\"<workspace>/<handle>\")."
 
 
+def _record_use(user, project, tool: str, what: str = "") -> None:
+    """A call-log row for a specialty opened or a skill of it loaded: its page counts them
+    (`apps/agents/specialty_upkeep.py`), and nothing else can tell whether adopting it
+    changed anything. An ordinary project is not recorded: it may be personal, and the log
+    is read by its workspace's admins. Never raises."""
+    if not project.is_specialty:
+        return
+    try:
+        token = get_access_token()
+        claims = (token.claims if token is not None else None) or {}
+        with transaction.atomic():
+            _write_audit_sync(user_id=user.pk, tool=tool, workspace=project.workspace_id, ok=True, error="",
+                              args_summary=f"{project.address} {what}".strip(),
+                              acting_agent=str(claims.get("acting_agent") or ""),
+                              act_as_grant=str(claims.get("act_as_grant") or ""))
+    except Exception:  # noqa: BLE001 — the count must not cost the caller the guide
+        log.exception("could not record %s of %s", tool, project.address)
+
+
 def _open(ref: str) -> str:
     user = _need_user()
-    return _card(user, _resolve(user, ref))
+    project = _resolve(user, ref)
+    card = _card(user, project)
+    _record_use(user, project, "open_project")
+    return card
 
 
 def _skill(project_ref: str, skill: str) -> str:
     user = _need_user()
     project = _resolve(user, project_ref)
+    name = (skill or "").strip().lower()
+    text = _skill_text(project, name)
+    _record_use(user, project, "project_skill", name)
+    return text
+
+
+def _skill_text(project, name: str) -> str:
     from apps.agents import project_files  # noqa: PLC0415 — models: imported before apps load
 
-    name = (skill or "").strip().lower()
     svc = project.served.filter(kind="skill", name=name).first()
     if svc is None:
         live = project_files.live(project)
@@ -276,7 +314,7 @@ def _skill(project_ref: str, skill: str) -> str:
             return f"# {name} ({project.address}, files revision {live.number})\n\n{text}{tail}"
         names = ", ".join(sorted(set(project.served.filter(kind="skill").values_list("name", flat=True))
                                  | set(stored))) or "none"
-        raise Refusal(f"{project.address} has no skill {skill!r} (its skills: {names})")
+        raise Refusal(f"{project.address} has no skill {name!r} (its skills: {names})")
     if svc.instructions:
         return f"# {svc.name} ({project.address})\n\n{svc.instructions}"
     return (f"{svc.name} ({project.address}) has no instructions in canopy yet; they live at {svc.url}. "

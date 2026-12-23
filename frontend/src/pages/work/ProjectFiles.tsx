@@ -19,6 +19,7 @@ import {
 } from '@/api/work'
 import { Section } from '@/components/objectPage/settingsLayout'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { SpecialtyGuide } from './SpecialtyGuide'
 
 const CHANGE_TONE: Record<string, string> = {
   added: 'text-success',
@@ -94,6 +95,29 @@ export function ProjectFiles({ workspace, handle, specialty = false }: {
     }
   }
 
+  const liveFiles = live && (
+    <div className="overflow-x-auto rounded-lg border border-border bg-card" data-testid="project-files-live">
+      <table className="w-full text-[13px]">
+        <thead>
+          <Tr rule="bottom" head="label">
+            <Th density="snug">Revision {live.number}{live.published_by ? `, published by ${live.published_by}` : ''}</Th>
+            <Th density="snug" align="right">Size</Th>
+          </Tr>
+        </thead>
+        <tbody>
+          {live.files.map((f) => (
+            <Tr rule="bottom-last" top key={f.path}>
+              <Td density="roomy">
+                <FileText workspace={workspace} handle={handle} path={f.path} revision={live.number} />
+              </Td>
+              <Td density="roomy" tone="muted" align="right" nowrap>{f.size.toLocaleString()} B</Td>
+            </Tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+
   return (
     <Section
       id="project-files"
@@ -142,27 +166,16 @@ export function ProjectFiles({ workspace, handle, specialty = false }: {
           </div>
         </div>
       )}
-      {live ? (
-        <div className="overflow-x-auto rounded-lg border border-border bg-card" data-testid="project-files-live">
-          <table className="w-full text-[13px]">
-            <thead>
-              <Tr rule="bottom" head="label">
-                <Th density="snug">Revision {live.number}{live.published_by ? `, published by ${live.published_by}` : ''}</Th>
-                <Th density="snug" align="right">Size</Th>
-              </Tr>
-            </thead>
-            <tbody>
-              {live.files.map((f) => (
-                <Tr rule="bottom-last" top key={f.path}>
-                  <Td density="roomy">
-                    <FileText workspace={workspace} handle={handle} path={f.path} revision={live.number} />
-                  </Td>
-                  <Td density="roomy" tone="muted" align="right" nowrap>{f.size.toLocaleString()} B</Td>
-                </Tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {live && specialty ? (
+        <>
+          <SpecialtyGuide workspace={workspace} handle={handle} live={live} skills={data.skills} use={data.use} />
+          <details>
+            <summary className="mb-1.5 cursor-pointer text-[13px] text-muted-foreground">All files ({live.files.length})</summary>
+            {liveFiles}
+          </details>
+        </>
+      ) : live ? (
+        liveFiles
       ) : (
         <p className="text-[13px] text-muted-foreground">
           Nothing published yet. Its people, or its lead and member agents, draft files

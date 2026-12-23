@@ -193,23 +193,30 @@ export function AgentsPicker({
   directory,
   onChange,
   disabled,
+  label = 'Agents',
+  menuLabel = 'Agents working on it',
+  empty = 'No other agents',
 }: {
   slugs: readonly string[]
   lead?: string | null
   directory: Directory
   onChange: (slugs: string[]) => void
   disabled?: boolean
+  label?: string
+  menuLabel?: string
+  /** Said when only the lead agent is on it. */
+  empty?: string
 }): JSX.Element {
   const others = slugs.filter((s) => s !== lead)
   const on = new Set(slugs)
   const trigger: ReactNode = others.length ? (
     <AgentList slugs={others} />
   ) : (
-    <span className="text-foreground-subtle">No other agents</span>
+    <span className="text-foreground-subtle">{empty}</span>
   )
   return (
-    <Picker label="Agents" disabled={disabled} trigger={trigger}>
-      <DropdownMenuLabel>Agents working on it</DropdownMenuLabel>
+    <Picker label={label} disabled={disabled} trigger={trigger}>
+      <DropdownMenuLabel>{menuLabel}</DropdownMenuLabel>
       {directory.agents
         .filter((a) => a.slug !== lead)
         .map((a) => (

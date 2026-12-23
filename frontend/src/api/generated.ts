@@ -12506,12 +12506,14 @@ export interface paths {
         };
         readonly get?: never;
         /**
-         * Make or replace a project's draft of its files
-         * @description `{base, changes: [{path, content | null}], message}`: the changes are made on the
-         *     live revision `base` (0 while nothing is live) and replace any earlier draft. Written by
-         *     the people and agents the project's vault opens to: its lead, members and admins, an
-         *     owner of its workspace, and its lead and member agents. Nothing runs until it is
-         *     published. Every file is held to the policy
+         * Make a project's draft of its files, or add to the one waiting
+         * @description `{base, changes: [{path, content | null}], message, onto?}`: the changes are made on the
+         *     live revision `base` (0 while nothing is live). One draft waits at a time: when there is
+         *     one already, name it in `onto` to add your changes to it, or discard it first (409
+         *     `draft_waiting` says whose it is). A specialty's draft that you may not publish becomes a
+         *     task for its lead agent. Written by the people and agents the project's vault opens to:
+         *     its lead, members and admins, an owner of its workspace, and its lead and member agents.
+         *     Nothing runs until it is published. Every file is held to the policy
          *     (`policy` on `GET …/files/`): text only, no executable, nothing shaped like a secret.
          */
         readonly put: operations["put_project_files_draft"];
@@ -48878,6 +48880,7 @@ export interface components {
              * @default false
              */
             readonly may_set_person_publishes: boolean;
+            readonly use?: components["schemas"]["SpecialtyUseOut"] | null;
         };
         /** ProjectFilesRevisionOut */
         readonly ProjectFilesRevisionOut: {
@@ -48914,6 +48917,34 @@ export interface components {
             readonly description: string;
             /** Files */
             readonly files: readonly string[];
+        };
+        /** SpecialtyAgentUseOut */
+        readonly SpecialtyAgentUseOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Opened */
+            readonly opened: number;
+            /** Loaded */
+            readonly loaded: number;
+        };
+        /**
+         * SpecialtyUseOut
+         * @description How often a specialty was opened, and its skills loaded, over the last `days`
+         *     (`apps/agents/specialty_upkeep.py`).
+         */
+        readonly SpecialtyUseOut: {
+            /** Days */
+            readonly days: number;
+            /** Opened */
+            readonly opened: number;
+            /** Loaded */
+            readonly loaded: number;
+            /** Skills */
+            readonly skills: {
+                readonly [key: string]: number;
+            };
+            /** Agents */
+            readonly agents: readonly components["schemas"]["SpecialtyAgentUseOut"][];
         };
         /** ProjectFilesRevisionSummaryOut */
         readonly ProjectFilesRevisionSummaryOut: {
@@ -48952,6 +48983,8 @@ export interface components {
         readonly ProjectFilesDraftIn: {
             /** Base */
             readonly base: number;
+            /** Onto */
+            readonly onto?: number | null;
             /** Changes */
             readonly changes: readonly components["schemas"]["ProjectFileChangeIn"][];
             /**

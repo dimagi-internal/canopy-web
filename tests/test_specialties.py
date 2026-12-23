@@ -14,16 +14,19 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents import project_files as pf
-from apps.agents import specialties
+from apps.agents import specialties, specialty_upkeep
 from apps.agents.credentials import workspace_vaults
 from apps.agents.credentials.zk import ZkError
-from apps.agents.models import Agent, AgentProject, ProjectService, Vault
+from apps.agents.models import Agent, AgentProject, AgentTask, ProjectService, Vault
 from apps.harness import caller_context
 from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness import turn_asker
 from apps.harness.models import Turn
+from apps.mcp import project_gateway
+from apps.mcp.models import MCPAuditLog
 from apps.mcp.project_gateway import _card
+from apps.mcp.refusals import Refusal
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_named as _user
@@ -275,3 +278,114 @@ def test_an_agent_is_refused_one_more_than_its_turn_can_name(w, monkeypatch):
     r = _patch(w.lead, member_agents=["hal", "eva"])
     assert r.status_code == 409, r.content
     assert "eva" in r.json()["detail"]
+
+
+def test_switching_one_back_on_keeps_to_the_same_limit(w, monkeypatch):
+    monkeypatch.setattr(specialties, "HELD_MAX", 1)
+    w.project.member_agents.add(w.eva)
+    assert _patch(w.lead, status="paused").status_code == 200
+    AgentProject.objects.create(name="Designer", workspace=w.ws, handle="designer", owner_user=w.lead, agent=w.jarvis,
+                                kind=AgentProject.SPECIALTY, use_when="making a screen").member_agents.add(w.eva)
+    r = _patch(w.lead, status="active")
+    assert r.status_code == 409 and "eva" in r.json()["detail"]
+    w.project.refresh_from_db()
+    assert w.project.status == "paused"
+    w.project.member_agents.remove(w.eva)
+    assert _patch(w.lead, status="active").status_code == 200
+
+
+# -- drafts ----------------------------------------------------------------------------
+
+def _draft(user, path, content, message="m", **body):
+    return Client().put(f"{URL}files/draft", content_type="application/json", **_pat(user), data={
+        "base": 0, "message": message, "changes": [{"path": path, "content": content}], **body})
+
+
+def test_a_waiting_draft_is_added_to_and_never_replaced_unseen(w):
+    w.project.member_agents.add(w.eva)
+    first = _draft(w.eva_login, "skills/review/SKILL.md", SKILL, message="eva's review skill").json()["number"]
+    for user in (w.hal_login, w.eva_login):  # its own author too: an agent's sessions share a login
+        r = _draft(user, "README.md", "Hello.\n")
+        assert r.status_code == 409 and r.json()["error"] == "draft_waiting", r.content
+        assert "eva's review skill" in r.json()["title"] and f"onto={first}" in r.json()["title"]
+    r = _draft(w.hal_login, "README.md", "Hello.\n", message="a guide", onto=first + 7)
+    assert r.status_code == 409 and r.json()["error"] == "stale_onto"
+    r = _draft(w.hal_login, "README.md", "Hello.\n", message="a guide", onto=first)
+    assert r.status_code == 200, r.content
+    assert [f["path"] for f in r.json()["files"]] == ["README.md", "skills/review/SKILL.md"]
+    assert "a guide" in r.json()["message"] and "eva's review skill" in r.json()["message"]
+    assert pf.revision(w.project, first).status == "discarded"
+
+
+def _draft_tasks(w):
+    return list(AgentTask.objects.filter(project=w.project).order_by("pk"))
+
+
+def test_a_draft_its_author_may_not_publish_is_one_task_for_the_lead_agent(w):
+    w.project.member_agents.add(w.eva)
+    first = _draft(w.eva_login, "README.md", "One.\n", message="say it plainly").json()["number"]
+    [task] = _draft_tasks(w)
+    assert (task.agent, task.status) == (w.hal, AgentTask.TODO)
+    assert f"draft {first}" in task.title and "say it plainly" in task.notes
+    second = _draft(w.eva_login, "README.md", "Two.\n", onto=first).json()["number"]
+    [task] = _draft_tasks(w)
+    assert f"draft {second}" in task.title
+    r = Client().post(f"{URL}files/draft/{second}/publish", data={}, content_type="application/json",
+                      **_pat(w.hal_login))
+    assert r.status_code == 200, r.content
+    assert _draft_tasks(w)[0].status == AgentTask.DONE
+
+
+def test_a_discarded_draft_closes_its_task_and_the_leads_own_makes_none(w):
+    w.project.member_agents.add(w.eva)
+    n = _draft(w.eva_login, "README.md", "One.\n").json()["number"]
+    assert Client().delete(f"{URL}files/draft/{n}", **_pat(w.eva_login)).status_code == 200
+    assert [t.status for t in _draft_tasks(w)] == [AgentTask.DECLINED]
+    assert _draft(w.hal_login, "README.md", "Two.\n").status_code == 200
+    assert len(_draft_tasks(w)) == 1
+
+
+def test_a_draft_is_kept_when_its_task_cannot_be_made(w, monkeypatch):
+    w.project.member_agents.add(w.eva)
+    monkeypatch.setattr(specialty_upkeep.services, "create_tasks", lambda *a, **k: 1 / 0)
+    assert _draft(w.eva_login, "README.md", "One.\n").status_code == 200
+    assert pf.draft(w.project) is not None
+
+
+# -- is it used --------------------------------------------------------------------------
+
+def test_the_card_puts_loading_a_skill_first_and_lists_no_file_twice(w):
+    _publish(w)
+    card = _card(w.lead, w.project)
+    assert 'project_skill("dimagi/programmer", "<skill>")' in card
+    assert "SKILL.md" not in card and "Files (revision" not in card
+
+
+def test_opening_and_loading_are_counted_for_the_agents_on_it(w, monkeypatch):
+    w.project.member_agents.add(w.eva)
+    _publish(w)
+    for user, calls in ((w.eva_login, [("open", ""), ("skill", "review"), ("skill", "nope")]), (w.editor, [("open", "")])):
+        monkeypatch.setattr(project_gateway, "_current_user", lambda user=user: user)
+        for what, skill in calls:
+            if what == "open":
+                project_gateway._open("dimagi/programmer")
+            elif skill == "nope":
+                with pytest.raises(Refusal):
+                    project_gateway._skill("dimagi/programmer", skill)
+            else:
+                project_gateway._skill("dimagi/programmer", skill)
+    MCPAuditLog.objects.create(tool="open_project", args_summary="dimagi/programmer-two", user=w.eva_login)
+    old = MCPAuditLog.objects.create(tool="open_project", args_summary="dimagi/programmer", user=w.eva_login)
+    MCPAuditLog.objects.filter(pk=old.pk).update(created_at=timezone.now() - dt.timedelta(days=31))
+    use = Client().get(f"{URL}files/", **_pat(w.lead)).json()["use"]
+    assert use == {"days": 30, "opened": 2, "loaded": 1, "skills": {"review": 1}, "agents": [
+        {"slug": "eva", "opened": 1, "loaded": 1}, {"slug": "hal", "opened": 0, "loaded": 0}]}
+
+
+def test_an_ordinary_project_is_not_counted(w, monkeypatch):
+    _publish(w)
+    AgentProject.objects.filter(pk=w.project.pk).update(kind="project")
+    monkeypatch.setattr(project_gateway, "_current_user", lambda: w.lead)
+    project_gateway._open("dimagi/programmer")
+    assert not MCPAuditLog.objects.exists()
+    assert Client().get(f"{URL}files/", **_pat(w.lead)).json()["use"] is None

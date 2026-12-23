@@ -1,9 +1,8 @@
 """A project's files over REST: read them, draft a change, publish, discard, roll back.
 
-The rules are `project_files` (module docstring): anyone who may change the project
-drafts; only a person who may change who is on it (`project_members.may_manage`),
-acting as themselves, publishes or rolls back, because what is published runs in its
-member agents' turns with the project's vault. Doc: `docs/architecture/project-files.md`.
+The rules are `project_files` (module docstring): the people and agents the project's vault
+opens to draft, publish and roll back, because what is published runs in its member agents'
+turns with that vault. Doc: `docs/architecture/project-files.md`.
 """
 from __future__ import annotations
 
@@ -24,7 +23,7 @@ from apps.tokens import kinds
 from apps.workspaces import links
 
 from . import project_files as pf
-from . import project_members
+from . import project_members, specialty_upkeep
 from .gates import project_ws_or_404
 from .models import Agent, ProjectFilesRevision
 from .schemas import (
@@ -167,7 +166,8 @@ def get_project_files(request: HttpRequest, workspace: str, handle: str) -> Proj
         skills=[{"name": n, **e} for n, e in sorted(pf.skills(live_rev).items())],
         may_draft=editor, may_publish=_may_publish(request, project), policy=list(pf.EDITABLE_GLOBS),
         person_publishes=pf.person_publishes(project), person_publishes_set=project.files_person_publishes,
-        may_set_person_publishes=_may_set(request, project))
+        may_set_person_publishes=_may_set(request, project),
+        use=specialty_upkeep.use(project) if project.is_specialty else None)
 
 
 @router.get(f"{_BASE}/revisions/", response=list[ProjectFilesRevisionSummaryOut],
@@ -205,16 +205,18 @@ def get_project_file(request: HttpRequest, workspace: str, handle: str, path: st
 
 
 @router.put(f"{_BASE}/draft", response={200: ProjectFilesRevisionOut, **refusals(403, 409, 422)},
-            summary="Make or replace a project's draft of its files")
+            summary="Make a project's draft of its files, or add to the one waiting")
 # the people and agents its vault opens to (`_writer`): a person on it, or its lead or a member agent's login
 @gate("agent-login", "self", "project-member", kind="content")
 def put_project_files_draft(request: HttpRequest, workspace: str, handle: str,
                             payload: ProjectFilesDraftIn) -> ProjectFilesRevisionOut:
-    """`{base, changes: [{path, content | null}], message}`: the changes are made on the
-    live revision `base` (0 while nothing is live) and replace any earlier draft. Written by
-    the people and agents the project's vault opens to: its lead, members and admins, an
-    owner of its workspace, and its lead and member agents. Nothing runs until it is
-    published. Every file is held to the policy
+    """`{base, changes: [{path, content | null}], message, onto?}`: the changes are made on the
+    live revision `base` (0 while nothing is live). One draft waits at a time: when there is
+    one already, name it in `onto` to add your changes to it, or discard it first (409
+    `draft_waiting` says whose it is). A specialty's draft that you may not publish becomes a
+    task for its lead agent. Written by the people and agents the project's vault opens to:
+    its lead, members and admins, an owner of its workspace, and its lead and member agents.
+    Nothing runs until it is published. Every file is held to the policy
     (`policy` on `GET …/files/`): text only, no executable, nothing shaped like a secret."""
     project = project_ws_or_404(request, workspace, handle)
     why = _writer(request, project)
@@ -224,9 +226,11 @@ def put_project_files_draft(request: HttpRequest, workspace: str, handle: str,
                            type_=TYPE_FORBIDDEN, members={"error": "not_a_writer", "reason": why})
     try:
         rev = pf.create_draft(project, base=payload.base, message=payload.message, by=request.user,
-                              changes=[c.model_dump() for c in payload.changes])
+                              changes=[c.model_dump() for c in payload.changes], onto=payload.onto)
     except pf.Refused as exc:
         raise _problem(exc) from None
+    if not _may_publish(request, project):
+        specialty_upkeep.draft_waits(project, rev, request.user)
     return _revision_out(rev)
 
 
@@ -256,6 +260,7 @@ def publish_project_files(request: HttpRequest, workspace: str, handle: str, num
                       summary=f"published revision {rev.number} of {project.address}'s files")
     if kind == AGENT:
         _record_agent_publish(project, rev, who, what="published")
+    specialty_upkeep.draft_settled(project, request.user, published=True)
     return _revision_out(rev)
 
 
@@ -272,9 +277,11 @@ def discard_project_files_draft(request: HttpRequest, workspace: str, handle: st
     if rev.author_user_id != getattr(request.user, "pk", None) and not _may_publish(request, project):
         raise HttpError(403, "a draft is discarded by whoever wrote it, or by someone who may publish it")
     try:
-        return _revision_out(pf.discard(project, number))
+        rev = pf.discard(project, number)
     except pf.Refused as exc:
         raise _problem(exc) from None
+    specialty_upkeep.draft_settled(project, request.user, published=False)
+    return _revision_out(rev)
 
 
 @router.post(f"{_BASE}/revisions/{{number}}/rollback", response={200: ProjectFilesRevisionOut,
@@ -298,6 +305,7 @@ def rollback_project_files(request: HttpRequest, workspace: str, handle: str, nu
                       summary=f"rolled {project.address}'s files back to revision {number} (now {rev.number})")
     if kind == AGENT:
         _record_agent_publish(project, rev, who, what=f"rolled back to revision {number}, as")
+    specialty_upkeep.draft_settled(project, request.user, published=False)  # a rollback discards a waiting draft
     return _revision_out(rev)
 
 
