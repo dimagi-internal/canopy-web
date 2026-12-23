@@ -6,9 +6,11 @@ import fnmatch
 import json
 import os
 import pathlib
+import shutil
 import socket
 import struct
 import subprocess
+import sys
 import time
 
 import pytest
@@ -126,7 +128,7 @@ JOB_DIR = f"/var/lib/canopy-jobs/{T}"
     "ProtectClock=yes", "ProtectHostname=yes", "RestrictSUIDSGID=yes", "RestrictRealtime=yes",
     "PrivateDevices=yes", "ProtectProc=invisible", "ProcSubset=pid", "CapabilityBoundingSet=",
     "RestrictAddressFamilies=AF_INET AF_INET6",
-    "IPAddressDeny=169.254.169.254 fd00:ec2::254 localhost 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 "
+    "IPAddressDeny=169.254.169.254 fd00:ec2::254 127.0.0.0/8 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 "
     "100.64.0.0/10 fe80::/10 fc00::/7",
     "IPAddressAllow=127.0.0.53", "KillMode=control-group", "RuntimeMaxSec=900", "MemoryMax=2G", "MemorySwapMax=0",
     "CPUQuota=100%", "TasksMax=256", "LimitFSIZE=5G", "TimeoutStopSec=10s", f"WorkingDirectory={JOB_DIR}/repo",
@@ -342,7 +344,7 @@ def test_a_request_that_is_not_json_is_refused(box):
 def test_status_answers(box):
     got = _ask(box, {"op": "status"})
     assert got == {"ok": True, "systemd": 255, "supported": True, "job_user": True, "locked": False, "running": "",
-                   "wedged": False}
+                   "wedged": False, "uncleared": False}
 
 
 def _hold(h, turn, data):
@@ -491,6 +493,31 @@ def test_files_that_couldnt_be_cleared_refuse_the_next_export(box, tmp_path, mon
     assert "error" in got and not (tmp_path / T2).exists()
     monkeypatch.setattr(box.server, "run_unit", real)
     assert _hold(box, T2, data)[1]["ok"] and not (tmp_path / T).exists()
+
+
+def test_files_that_couldnt_be_cleared_are_said_and_tried_again(box, tmp_path, monkeypatch, capsys):
+    """A box that reports no jobs gets no export or cleanup, so `status` is what tries again."""
+    c, _ = _hold(box, T, _tar(tmp_path, a="1"))
+    assert _ask(box, {"op": "status"})["uncleared"] is False   # a held slot's files are no failure
+    real = box.run_unit
+    monkeypatch.setattr(box.server, "run_unit",
+                        lambda argv, input=None: subprocess.CompletedProcess(argv, 1, b"", b"Failed to parse IP\n"))
+    c.close()
+    assert _wait(lambda: box.server._uncleared)
+    assert _ask(box, {"op": "status"})["uncleared"] is True and (tmp_path / T).exists()
+    assert f"helper chmod for {T} failed with exit code 1: 'Failed to parse IP'" in capsys.readouterr().out
+    monkeypatch.setattr(box.server, "run_unit", real)
+    assert _ask(box, {"op": "status"})["uncleared"] is False and not (tmp_path / T).exists()
+
+
+def test_an_unpack_that_fails_says_why_in_the_journal(box, tmp_path, monkeypatch, capsys):
+    """The end of what it said, and its exit code, however much it said first."""
+    monkeypatch.setattr(box.server, "run_unit_pipe", lambda argv: subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stderr.write('x' * 300000 + 'the reason'); sys.exit(3)"],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE))
+    assert _hold(box, T, _tar(tmp_path, a="1" * 200000))[1] == {"error": "Couldn't unpack the repo's files."}
+    said = [ln for ln in capsys.readouterr().out.splitlines() if "helper tar" in ln]
+    assert len(said) == 1 and "exit code 3" in said[0] and "the reason" in said[0] and len(said[0]) < 1200
 
 
 def test_a_stale_slot_times_out_with_the_jobs_maximum_and_is_cleared(jb, box, tmp_path, monkeypatch):
@@ -909,3 +936,16 @@ def test_the_broker_stays_stdlib_only():
     names = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import)}
     names |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
     assert names <= set(sys.stdlib_module_names)
+
+
+def test_systemd_run_itself_accepts_every_property(jb):
+    """`systemd-run` parses properties its own way, and refuses some values a unit file takes. As an
+    ordinary user it parses them all, and is then refused the unit; so this starts nothing."""
+    if os.geteuid() == 0 or not shutil.which("systemd-run"):
+        pytest.skip("needs systemd-run, and not to be root")
+    argv = _argv(jb, run=("/bin/true",))
+    argv.insert(1, "--no-ask-password")
+    said = subprocess.run(argv, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL).stderr
+    if "Failed to connect to bus" in said or "Failed to create bus connection" in said:
+        pytest.skip("no system bus here")
+    assert "Failed to start transient service unit" in said, said

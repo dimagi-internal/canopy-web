@@ -10051,6 +10051,9 @@ def _job_can_run() -> bool:
         if status.get(key) is not want:
             _job_cap_say("why", f"jobs: this box can't run them: {why}")
             return False
+    if status.get("uncleared"):   # not in the list above: a broker from before this says nothing of it
+        _job_cap_say("why", "jobs: this box can't run them: an earlier job's files couldn't be removed")
+        return False
     _job_cap_say("why", "")
     return True
 

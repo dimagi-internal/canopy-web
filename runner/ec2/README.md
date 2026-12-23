@@ -913,8 +913,12 @@ ever not apply):
   `canopy-job`, which has less than the turn has already. It could also take the box's slot and
   sit on it, holding off jobs for up to 121 minutes: a nuisance, not a way in.
 
-**Manual check on a real box** (none of this can be proved from `_job_can_run`, or from a test
-without systemd). Run this once as root on a new box, and after any change to its setup:
+**On real systemd in CI**: `.github/workflows/job-broker-systemd.yml` runs `tests/job_broker_on_systemd.py`
+as root when the broker changes: an export, a token, a job, a definition's tests and a clear, each in its
+real unit. A failed helper's exit code and the end of its error output are in `journalctl -u canopy-job-broker`.
+
+**Manual check on a real box** (none of this can be proved from `_job_can_run`; CI has no box's files or
+brokers to refuse). Run this once as root on a new box, and after any change to its setup:
 
 ```bash
 sudo bash /opt/canopy-runner/job-broker/job_self_check.sh

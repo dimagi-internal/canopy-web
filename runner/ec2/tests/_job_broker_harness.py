@@ -92,7 +92,7 @@ class Harness:
     def run_unit_pipe(self, argv):
         tail, cwd = self._tail(argv)
         return subprocess.Popen(tail, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, cwd=cwd)
+                                stderr=subprocess.PIPE, cwd=cwd)
 
     def no_processes(self):
         self.pgrep_calls += 1
