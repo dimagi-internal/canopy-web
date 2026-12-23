@@ -228,3 +228,15 @@ def test_the_person_deletes_their_page_and_a_bystander_cannot(world):
     assert row.summary == {} and row.summary_written_at is None
     page = _client(world["owner"]).get(f"/api/w/connect{BASE}jj@dimagi.com/").json()
     assert page["summary_state"] == "not_written"
+
+
+def test_the_team_page_opens_whatever_made_someone_a_participant(world):
+    """The API names the sources itself: one the model gained and it did not (`checkin`) was a 500."""
+    person = contacts.person_for(user=world["sophie"])
+    client = _client(world["owner"])
+    for source, _ in ProjectParticipant.SOURCE_CHOICES:
+        ProjectParticipant.objects.update_or_create(project=world["project"], person=person,
+                                                    defaults={"source": source})
+        response = client.get("/api/w/connect/agents/hal/projects/P1/team/")
+        assert response.status_code == 200, source
+        assert source in {c["source"] for c in response.json()["contributors"]}, source

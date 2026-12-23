@@ -45531,7 +45531,7 @@ export interface components {
              * @description How they joined (a participant row's source), or `idea`: not a participant, but an idea's own evidence (its human why, or the turn that raised it) names them.
              * @enum {string}
              */
-            readonly source: "fact" | "turn" | "manual" | "summary" | "review" | "backing" | "reply" | "idea";
+            readonly source: "fact" | "turn" | "manual" | "summary" | "review" | "backing" | "reply" | "checkin" | "idea";
             /**
              * Since
              * Format: date-time
