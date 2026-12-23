@@ -49,11 +49,12 @@ Verify you can operate end-to-end in THIS environment, then report.
    reporting is indistinguishable from a box that could not reach the control
    plane — which is the exact failure the drill exists to detect.
 
-   Report as YOURSELF: your own canopy token comes first, and the operator's
-   workbench token is only a fallback for an agent that has no login of its own.
+   Report as YOURSELF, with the login canopy gives you here. Never read a login
+   out of a file, and never use a person's: if canopy has none for you, that is
+   what is wrong with this environment.
 
-   TOKEN="${{CANOPY_WEB_PAT:-$(sed -n 's/^CANOPY_WEB_PAT=//p' ~/.{agent_slug}/.env 2>/dev/null | head -1)}}"
-   TOKEN="${{TOKEN:-$(cat ~/.claude/canopy/workbench-token 2>/dev/null || echo "${{CANOPY_TOKEN:-$CANOPY_PAT}}")}}"
+   TOKEN="$(canopy agent token --slug {agent_slug} 2>/dev/null)"
+   TOKEN="${{TOKEN:-$CANOPY_WEB_PAT}}"
    curl -s -X POST "{report_url}" \\
      -H "Authorization: Bearer $TOKEN" \\
      -H "Content-Type: application/json" \\
