@@ -655,9 +655,11 @@ class Runner(models.Model):
 
     @property
     def is_available(self) -> bool:
-        """Can this runner take work RIGHT NOW — online (fresh heartbeat) AND
-        self-reported ready. The cascade's availability probe."""
-        return self.live_status == Runner.ONLINE and self.ready
+        """Can this runner take work RIGHT NOW — online (fresh heartbeat), self-reported
+        ready AND, for a fleet member, in service: a spare heartbeats for minutes before
+        AWS stops it, and the claim refuses it. The cascade's availability probe."""
+        return (self.live_status == Runner.ONLINE and self.ready
+                and (self.fleet_id is None or self.power == self.POWER_ON))
 
     @property
     def wakeable(self) -> bool:

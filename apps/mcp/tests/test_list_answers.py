@@ -53,3 +53,36 @@ def test_only_list_tools_are_shortened():
     for name, method in (("get_task", "GET"), ("list_messages", "GET"), ("list_tasks", "POST"),
                          ("read_turn_messages", "GET")):
         assert not list_answers.is_list_tool(name, method)
+
+
+def _session(n, text="word " * 600):
+    return {"id": "s", "has_more_before": False, "oldest_loaded_turn_index": 0, "messages": [
+        {"turn_index": i, "role": ("user", "tool_use", "tool_result", "assistant")[i % 4], "plaintext": text,
+         "content": {}} for i in range(n)]}
+
+
+def test_a_session_tail_that_fits_is_untouched():
+    assert list_answers.shorten_session(_session(4)) is None
+
+
+def test_a_long_session_tail_keeps_its_newest_rows_and_moves_the_cursor():
+    got = list_answers.shorten_session(_session(60))
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    kept = [m["turn_index"] for m in got["messages"]]
+    assert kept == list(range(kept[0], 60)) and kept[0] > 0
+    assert got["oldest_loaded_turn_index"] == kept[0] and got["has_more_before"] is True
+    assert f"`before` {kept[0]}" in got["shortened"]
+    said = [m["plaintext"] for m in got["messages"] if m["role"] in ("user", "assistant")]
+    assert said and all("characters]" not in p for p in said)  # what was said is never clipped
+
+
+def test_one_huge_newest_row_is_clipped_not_dropped():
+    got = list_answers.shorten_session(_session(1, "x" * 90_000))
+    assert len(got["messages"]) == 1 and _len(got) <= list_answers.MAX_LIST_CHARS
+
+
+def test_only_the_default_session_read_is_a_tail():
+    assert list_answers.is_session_tail("canopy_sessions_get_session", {"session_id": "s"})
+    for name, args in (("canopy_sessions_get_session", {"view": "conversation"}),
+                       ("canopy_sessions_get_session", {"full": True}), ("get_task", {})):
+        assert not list_answers.is_session_tail(name, args)

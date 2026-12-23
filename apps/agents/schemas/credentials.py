@@ -165,7 +165,8 @@ class AgentCredentialAlertOut(StrictModel):
     occurrences: int = 1
     #: Who asked: client, User-Agent, session headers, the caller's reason for sending
     #: no device proof, and what `turn_id` names (`turn`: agent, origin, status,
-    #: runner, chat session, who started it). Never a value.
+    #: runner, chat session, who started it), and `login`: whether canopy issued the login
+    #: used to one machine (`turn`/`session`, with it) or it is the stored one. Never a value.
     context: dict = {}
     #: The same, with `at` and `detail`, for each repeat inside the hour (capped).
     repeats: list[dict] = []

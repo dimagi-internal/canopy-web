@@ -46,7 +46,7 @@ def load_assignment_rows(agent_ids) -> tuple[dict, dict]:
         RunnerAssignment.objects.filter(agent_id__in=agent_ids, enabled=True)
         # declared_flags: `assignment_rows_for` reads each runner's flags when a
         # turn carries requirements, and must not query per runner.
-        .select_related("runner").prefetch_related("runner__declared_flags").order_by("rank")
+        .select_related("runner", "runner__leave").prefetch_related("runner__declared_flags").order_by("rank")
     )
     rows = list(rows)
     prime_machine_runners([row.runner for row in rows])
@@ -413,6 +413,13 @@ def holds_a_job(runner: Runner) -> bool:
 CASCADE_GRACE_SECONDS = 60
 
 
+def _comes_first(better: Runner) -> bool:
+    """Whether a better-ranked box holds a turn back: it is available and not leaving. The
+    claim gives a leaving box (`RunnerLeave`) only the sessions it keeps, so waiting for it
+    would park the turn until the grace. The rows load `leave`, so this asks no query."""
+    return better.is_available and getattr(better, "leave", None) is None
+
+
 def assignment_allows_for_agent(runner: Runner, agent_id, turn: Turn,
                                  defaults: dict, priorities: dict, now) -> bool:
     """False when this runner is not in the agent's list FOR THIS TURN'S SOURCE;
@@ -432,7 +439,7 @@ def assignment_allows_for_agent(runner: Runner, agent_id, turn: Turn,
         return False
     if (now - turn.created_at) >= dt.timedelta(seconds=CASCADE_GRACE_SECONDS):
         return True
-    return not any(r.is_available and not _yields_to(r, runner) for rank, r in rows if rank < mine)
+    return not any(_comes_first(r) and not _yields_to(r, runner) for rank, r in rows if rank < mine)
 
 
 def in_agent_order(runner: Runner, agent_id, turn: Turn, defaults: dict, priorities: dict) -> bool:
@@ -563,7 +570,7 @@ def load_workspace_orders(ws_ids) -> dict:
         return out
     rows = (
         WorkspaceRunnerOrder.objects.filter(workspace_id__in=ws_ids, enabled=True)
-        .select_related("runner", "runner__owner").prefetch_related("runner__declared_flags")
+        .select_related("runner", "runner__owner", "runner__leave").prefetch_related("runner__declared_flags")
         .exclude(runner__status=Runner.RETIRED).order_by("rank")
     )
     rows = list(rows)
@@ -621,7 +628,7 @@ def _cascade_allows(runner: Runner, rows: list, turn: Turn, now) -> bool:
         return False
     if (now - turn.created_at) >= dt.timedelta(seconds=CASCADE_GRACE_SECONDS):
         return True
-    return not any(r.is_available for r in rows[:mine])
+    return not any(_comes_first(r) for r in rows[:mine])
 
 
 def repo_order_allows(runner: Runner, turn: Turn, orders: dict, now) -> bool:
