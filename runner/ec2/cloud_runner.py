@@ -1089,12 +1089,12 @@ def _disk_largest() -> str:
         doc = json.loads(DISK_USAGE_FILE.read_text())
         if time.time() - float(doc.get("at") or 0) > DISK_USAGE_MAX_AGE_SECONDS:
             return ""
-        rows = [(str(p), int(n)) for p, n in doc.get("largest") or []][:4]
+        rows = [(str(p), int(n)) for p, n in doc.get("largest") or []][:6]
+        missed = [str(p) for p in doc.get("missed") or []][:4]
     except (OSError, ValueError, TypeError):
         return ""
-    if not rows:
-        return ""
-    return "; largest: " + ", ".join(f"{p} {n / 1024 ** 3:.1f} GiB" for p, n in rows)
+    return (("; largest: " + ", ".join(f"{p} {n / 1024 ** 3:.1f} GiB" for p, n in rows) if rows else "")
+            + ("; took too long to measure: " + ", ".join(missed) if missed else ""))
 
 
 def _disk_pct() -> float:
@@ -1377,7 +1377,10 @@ def _yield_to_turns() -> bool:
     that always has a turn running would otherwise never be swept, and turns die on a
     full disk (cloud-ec2-live held 7 of 20 slots busy at 96% with no sweep at all; a fleet
     machine sat at 81% with 54 GB in its runners' homes, waiting for an idle moment). What
-    it may then remove is no younger than `_busy_floor`, and nothing a turn has (`_in_use`)."""
+    it may then remove is no younger than `_busy_floor`, and nothing a turn has (`_in_use`).
+    An agent's own user's sweep (`sweep_home_main`) stops for any process of that user's."""
+    if _HOME_SWEEP["on"]:
+        return _another_process_of_mine()
     return bool(_in_flight_ids()) and _disk_pct() < DISK_WARN_PCT
 
 
@@ -1415,6 +1418,8 @@ def _turn_dirs() -> set[pathlib.Path]:
 def _in_use(path: pathlib.Path, cutoff: float) -> bool:
     """While a turn runs: is `path` a running turn's, does a process stand in it, or was it
     just handed to a turn (`_mark_used`)? True when that cannot be told. Always False with no turn running."""
+    if _HOME_SWEEP["on"]:
+        return _another_process_of_mine()
     if not _in_flight_ids():
         return False
     dirs = _process_dirs()
@@ -1441,6 +1446,35 @@ def _remove_tree(path: pathlib.Path) -> None:
     else:
         with contextlib.suppress(OSError):
             path.unlink()
+
+
+#: On in `--sweep-home`: this process is an agent's own user, not the runner, and knows no turns.
+_HOME_SWEEP = {"on": False}
+
+
+def _another_process_of_mine(proc: pathlib.Path = pathlib.Path("/proc")) -> bool:
+    """Does this user run anything but this process? True when that cannot be told."""
+    me, uid = str(os.getpid()), os.getuid()
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return True
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            if pid != me and os.stat(proc / pid).st_uid == uid:
+                return True
+    return me not in pids
+
+
+def sweep_home_main() -> int:
+    """`cloud_runner.py --sweep-home`: the scratch sweep over an agent's own home, run as that
+    agent's user in a sandbox like its turns' (`turn_broker.sweep_home_argv`), between its turns.
+    The same rules as the runner's sweep over WORK_DIR, so git work that exists nowhere else
+    stays. Its chats' folders are the runner's to sweep, not looked at here. Prints one JSON line."""
+    _HOME_SWEEP["on"] = True
+    out = sweep_scratch()
+    print(json.dumps({"freed": out["freed"], "kept": [k["reason"][:200] for k in out["kept"]][:20]}))
+    return 0
 
 
 def _protected_paths() -> set[pathlib.Path]:
@@ -1475,7 +1509,7 @@ def _scratch_candidates(now: float) -> list[tuple[pathlib.Path, float]]:
             out.append((entry, SCRATCH_MAX_AGE_SECONDS))
     sessions = pathlib.Path(WORK_DIR) / "sessions"
     with contextlib.suppress(OSError):
-        for entry in sorted(sessions.iterdir()):
+        for entry in sorted(sessions.iterdir()) if not _HOME_SWEEP["on"] else []:
             if _swept_dir(entry) and not entry.name.startswith("."):
                 out.append((entry, SESSION_DIR_MAX_AGE_SECONDS))
     for entry in _work_dir_entries(protected):
@@ -2106,6 +2140,7 @@ def _box_feature_checks() -> None:
                       + f" (checked {_ago(time.time() - float(rep.get('at') or 0))} ago)")
             tally = _turn_user_tally()
             detail += f". Turns {tally}" if tally else ""
+            detail += _home_sweeps_note()
             fell_back = _turn_user_fallback_note()
             _set_check("turn_users", "fail" if not rep.get("ok") else "warn" if fell_back else "ok",
                        detail + (f". {fell_back}" if fell_back else ""))
@@ -17545,6 +17580,22 @@ def _turn_user_tally(now: float | None = None) -> str:
                                  f"as the runner by design: {by_design}" if by_design else "") if s)
 
 
+def _home_sweeps_note() -> str:
+    """What the turn broker's sweeps of the agents' own homes last did (`turn_broker.sweep_homes`)."""
+    try:
+        doc = json.loads((pathlib.Path(TURN_USERS_ROOT) / (RUNNER_INSTANCE or "default") / "sweeps.json").read_text())
+        rows = {str(slug): (int(r["freed"]), int(r["kept"]), str(r.get("error") or "")) for slug, r in doc.items()}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return ""
+    if not rows:
+        return ""
+    kept = ", ".join(f"{slug} {k}" for slug, (_f, k, _e) in sorted(rows.items()) if k)
+    failed = ", ".join(f"{slug} ({e[:80]})" for slug, (_f, _k, e) in sorted(rows.items()) if e)
+    return (f". Agents' own work folders: {len(rows)} swept, {sum(f for f, _k, _e in rows.values()) / 2**20:.0f} MB freed"
+            + (f"; old folders kept for unsaved git work: {kept}" if kept else "")
+            + (f"; not swept: {failed}" if failed else ""))
+
+
 def _turn_user_fallback_note(now: float | None = None) -> str:
     """The last day's fallbacks, this daemon's and those before it, in a sentence, or ""."""
     _load_turn_user_fallbacks()
@@ -20006,6 +20057,8 @@ if __name__ == "__main__":
         sys.exit(_runners_cli(sys.argv[1:]))
     if sys.argv[1:2] == ["--turn-host"]:
         sys.exit(turn_host_main(sys.argv[2]))
+    if sys.argv[1:2] == ["--sweep-home"]:
+        sys.exit(sweep_home_main())
     if sys.argv[1:2] != ["--daemon"] and os.environ.get("RUNNER_SUPERVISOR", "1") != "0":
         # The unit's main process (see "turns that outlive the daemon").
         sys.exit(supervise_main())
