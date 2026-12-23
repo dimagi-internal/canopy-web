@@ -67,7 +67,9 @@ jobs:
   test-backend:
     name: Backend pytest (${{ matrix.shard }}/2)
     if: github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
+    # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours.
+    # Never for a fork's pull request.
+    runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_HEAVY_RUNNER) || 'ubuntu-latest' }}
     # Two shards, not three: the org runs at most 20 jobs at once, and three queue runs
     # of 12 jobs each left jobs waiting 10-25 min for a runner to do 4-5 min of work.
     # Each job pays ~1 min of setup, so fewer, longer jobs finish sooner overall.
@@ -214,7 +216,9 @@ jobs:
   test-backend-postgres:
     name: Backend pytest (PostgreSQL)
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours.
+    # Never for a fork's pull request.
+    runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_HEAVY_RUNNER) || 'ubuntu-latest' }}
     # This job is the merge queue's critical path, and its cost is the walk-back migration tests
     # (`-m needs_migrations`): each re-renders the project state for every operation it replays, about a minute
     # apiece and growing with every model. So each is deleted once its migration deploys (CLAUDE.md § Migrations).
@@ -883,7 +887,9 @@ jobs:
   test-e2e:
     name: Browser specs (${{ matrix.suite }})
     if: github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
+    # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours.
+    # Never for a fork's pull request.
+    runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 25
     permissions:
       contents: read
