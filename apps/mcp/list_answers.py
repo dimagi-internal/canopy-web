@@ -6,7 +6,9 @@ harmful first: empty fields go, then long text is clipped (each clip says how mu
 out), then lists and objects inside a row become a count, and only then are rows cut from the end. `shortened` beside the rows says what was done
 and how to read the rest. An answer that fits is untouched.
 
-Lists only. A tool that reads one thing, or the words of a conversation, answers in full.
+A session's default tail (`SESSION_TOOL` with no `view` and not `full`) is shortened too
+(`shorten_session`): it is a window with a cursor already, so it starts later and says so.
+Any other tool that reads one thing, or the words of a conversation, answers in full.
 """
 from __future__ import annotations
 
@@ -20,6 +22,12 @@ MAX_LIST_CHARS = 45_000
 STEPS = ((1000, False), (300, False), (300, True), (120, True))
 #: Lists whose rows ARE the content someone came to read.
 WHOLE = frozenset({"list_messages", "list_steps"})
+
+#: The session read whose default answer is the transcript's tail.
+SESSION_TOOL = "canopy_sessions_get_session"
+#: How long a tool call's or result's string may be in a tail that does not fit.
+TOOL_ROW_CHARS = 1000
+_TOOL_ROLES = ("tool_use", "tool_result")
 
 _LIST_NAME = re.compile(r"(?:^|_)list_")
 _EMPTY = (None, "", [], {})
@@ -88,3 +96,33 @@ def shorten(answer: dict) -> dict | None:
     note = (f"This list was too long for one answer: {'; '.join(did)}. Ask for less (a filter, or `limit` where "
             "the tool has one), or read one row with its own tool, to get everything. Never write clipped text back.")
     return {**answer, key: rows, "shortened": note}
+
+
+def is_session_tail(name: str, args: dict) -> bool:
+    return name == SESSION_TOOL and not args.get("view") and not args.get("full")
+
+
+def shorten_session(answer: dict) -> dict | None:
+    """A session's default tail made to fit, or None when it already does.
+
+    Tool calls and results are clipped first, then the oldest rows go: the cursor moves with
+    them, so `list_messages` reads on from where this starts. The newest row always stays."""
+    rows = answer.get("messages")
+    if not isinstance(rows, list) or not rows or _size(answer) <= MAX_LIST_CHARS:
+        return None
+    room = MAX_LIST_CHARS - _size({**answer, "messages": []}) - 500  # the note
+    clipped = [_clip(r, TOOL_ROW_CHARS) if r.get("role") in _TOOL_ROLES else r for r in rows]
+    kept, used = [], 2
+    for row in reversed(clipped):
+        used += _size(row) + 2
+        if used > room:
+            break
+        kept.append(row)
+    kept = kept[::-1] or [_clip(clipped[-1], TOOL_ROW_CHARS)]
+    oldest = kept[0]["turn_index"]
+    cut = len(rows) - len(kept)
+    note = (f"This session's tail was too long for one answer: tool calls and results over {TOOL_ROW_CHARS} characters "
+            f"are clipped{f', and the {cut} oldest rows are left out' if cut else ''}. Earlier rows: `list_messages` "
+            f"with `before` {oldest}. Only what people typed: `view` \"userinput\".")
+    return {**answer, "messages": kept, "oldest_loaded_turn_index": oldest,
+            "has_more_before": bool(cut) or bool(answer.get("has_more_before")), "shortened": note}
