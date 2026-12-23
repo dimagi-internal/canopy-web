@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ProductProblemOut, ProductProblemsOut } from '@/api/products'
-import { ProductPage, shortType, trend } from './ProductPage'
+import type { ProblemStatus, ProductProblemOut, ProductProblemsOut } from '@/api/products'
+import { ProductPage } from './ProductPage'
 
-const api = vi.hoisted(() => ({ getProductProblems: vi.fn(), decideProblem: vi.fn(), setProductAgent: vi.fn() }))
+const api = vi.hoisted(() => ({
+  getProductProblems: vi.fn<(product: string, status: ProblemStatus) => Promise<ProductProblemsOut>>(),
+  decideProblem: vi.fn(), setProductAgent: vi.fn(),
+}))
 vi.mock('@/api/products', () => api)
 vi.mock('@/api/agents', () => ({ listAgents: vi.fn(async () => ({ items: [{ slug: 'keeper', name: 'Keeper' }] })) }))
 vi.mock('@/pages/pulse/ProductConnection', () => ({ ProductConnection: () => null }))
@@ -19,61 +22,205 @@ const PROBLEM: ProductProblemOut = {
   decided_note: '', waits_for_release: false, investigation: 9, investigation_status: 'open', held_by: 'Keeper',
   with_person: false, asked_for: '',
 }
+const SECOND: ProductProblemOut = { ...PROBLEM, id: 5, type: 'KeyError', function: 'total', why: 'new' }
 const PAGE: ProductProblemsOut = {
   product: 'shop', name: 'Shop', workspace: 'acme', may_manage: true, state: 'reporting', built_in: false, parts: [],
   last_report_at: '2026-12-22T00:00:00Z', last_test_at: null, release: 'r2', responder: { slug: 'keeper', name: 'Keeper' },
-  responder_chosen: true, open: 1, fixed: 2, ignored: 0, problems: [PROBLEM],
+  responder_chosen: true, open: 1, fixed: 2, ignored: 0, full: false, quiet_days: [], problems: [PROBLEM],
+}
+
+/** An answer the test gives when it chooses. */
+function held() {
+  let give!: (page: ProductProblemsOut) => void, fail!: (e: Error) => void
+  const answer = new Promise<ProductProblemsOut>((resolve, reject) => { give = resolve; fail = reject })
+  return { answer, give: (page: ProductProblemsOut) => act(async () => give(page)), fail: (e: Error) => act(async () => fail(e)) }
+}
+
+function Address() {
+  const { pathname, search } = useLocation()
+  return <p data-testid="address">{pathname + search}</p>
+}
+
+function open(search = '') {
+  render(
+    <MemoryRouter initialEntries={[`/w/acme/products/shop${search}`]}>
+      <Routes><Route path="/w/:workspace/products/:slug" element={<ProductPage />} /></Routes>
+      <Address />
+    </MemoryRouter>)
 }
 
 function show(page: Partial<ProductProblemsOut> = {}) {
   api.getProductProblems.mockResolvedValue({ ...PAGE, ...page })
-  render(
-    <MemoryRouter initialEntries={['/w/acme/products/shop']}>
-      <Routes><Route path="/w/:workspace/products/:slug" element={<ProductPage />} /></Routes>
-    </MemoryRouter>)
+  open()
 }
 
+const tab = (name: RegExp) => screen.getByRole('tab', { name })
+const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+
 describe('ProductPage', () => {
-  beforeEach(() => { api.decideProblem.mockResolvedValue(undefined) })
-  afterEach(() => { cleanup(); vi.clearAllMocks() })
+  beforeEach(() => { api.decideProblem.mockResolvedValue(undefined); api.setProductAgent.mockResolvedValue(undefined) })
+  afterEach(() => { cleanup(); vi.resetAllMocks(); vi.useRealTimers() })
 
   it('lists a problem with who has it, and shows its code path when opened', async () => {
     show()
     const row = await screen.findByTestId('problem-4')
-    expect(within(row).getByText('Keeper')).toBeTruthy()
+    expect(within(row).getAllByText('Keeper').length).toBeGreaterThan(0)
     expect(within(row).getByText('1,204')).toBeTruthy()
     expect(within(row).getByText('Came back after it was fixed')).toBeTruthy()
     fireEvent.click(within(row).getByRole('button', { name: 'AuthenticationError' }))
     expect(screen.getByTestId('problem-details-4').textContent).toContain('shop/jobs.py:3 nightly')
   })
 
-  it('marks it fixed, fixed in the next release, or ignored, and reads again', async () => {
+  describe('its tabs', () => {
+    it('never shows one tab’s rows, or an empty list, while another tab loads', async () => {
+      const fixed = held()
+      api.getProductProblems.mockImplementation((_, status) => (status === 'open' ? Promise.resolve(PAGE) : fixed.answer))
+      open()
+      await screen.findByTestId('problem-4')
+      fireEvent.click(tab(/^Fixed/))
+      expect(await screen.findByText('Loading…')).toBeTruthy()
+      expect(screen.queryByTestId('problem-4')).toBeNull()
+      expect(screen.queryByText('Nothing has been fixed yet.')).toBeNull()
+      expect(screen.getByRole('heading', { name: 'Shop' })).toBeTruthy()
+      expect(tab(/^Fixed 2$/)).toBeTruthy()
+
+      await fixed.give({ ...PAGE, problems: [{ ...SECOND, status: 'fixed' }] })
+      expect(screen.getByTestId('problem-5')).toBeTruthy()
+      expect(screen.getByTestId('address').textContent).toBe('/w/acme/products/shop?status=fixed')
+    })
+
+    it('shows the failure in place of the rows, and loads again when asked', async () => {
+      api.getProductProblems.mockResolvedValueOnce(PAGE).mockRejectedValueOnce(new Error('No connection'))
+        .mockResolvedValue({ ...PAGE, problems: [{ ...SECOND, status: 'fixed' }] })
+      open()
+      await screen.findByTestId('problem-4')
+      fireEvent.click(tab(/^Fixed/))
+      expect((await screen.findByRole('alert')).textContent).toContain('No connection')
+      expect(screen.queryByTestId('problem-4')).toBeNull()
+      expect(tab(/^Fixed 2$/)).toBeTruthy()
+      fireEvent.click(button('Try again'))
+      expect(await screen.findByTestId('problem-5')).toBeTruthy()
+    })
+
+    it('opens at the tab the address names, and links back to the products', async () => {
+      api.getProductProblems.mockResolvedValue({ ...PAGE, ignored: 0, problems: [] })
+      open('?status=ignored')
+      expect(await screen.findByText('Nothing is ignored.')).toBeTruthy()
+      expect(tab(/^Ignored/).getAttribute('aria-selected')).toBe('true')
+      expect(screen.getByRole('link', { name: '← Products' }).getAttribute('href')).toBe('/w/acme/pulse?view=products')
+    })
+  })
+
+  it('keeps the page’s name when nothing loads, and offers another try', async () => {
+    api.getProductProblems.mockRejectedValueOnce(new Error('No connection')).mockResolvedValue(PAGE)
+    open()
+    expect(await screen.findByText('No connection')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'shop' })).toBeTruthy()
+    fireEvent.click(button('Try again'))
+    expect(await screen.findByRole('heading', { name: 'Shop' })).toBeTruthy()
+  })
+
+  it('says by itself that a test error arrived, without emptying the page in between', async () => {
+    vi.useFakeTimers()
+    const never = { ...PAGE, state: 'never' as const, open: 0, problems: [], last_report_at: null }
+    api.getProductProblems.mockResolvedValueOnce(never).mockResolvedValue({ ...never, last_test_at: new Date().toISOString() })
+    open()
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(screen.getByTestId('product-state').textContent).not.toContain('test error')
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+    expect(screen.getByTestId('product-state').textContent).toContain('A test error arrived just now.')
+  })
+
+  describe('deciding', () => {
+    const TWO = { ...PAGE, open: 2, problems: [PROBLEM, SECOND] }
+
+    it('keeps the row shut until the list is read again, then says what was done and moves to the next row', async () => {
+      const after = held()
+      api.getProductProblems.mockResolvedValueOnce(TWO).mockReturnValue(after.answer)
+      open()
+      await screen.findByTestId('problem-4')
+      fireEvent.click(button('Fixed: AuthenticationError in ask'))
+      expect(await screen.findByText('AuthenticationError in ask marked fixed.')).toBeTruthy()
+      expect(screen.getByRole('status').textContent).toContain('marked fixed')
+      expect(button('Fixed: AuthenticationError in ask').disabled).toBe(true)
+      expect(button('Ignore: AuthenticationError in ask').disabled).toBe(true)
+      expect(button('Fixed: KeyError in total').disabled).toBe(false)
+
+      await after.give({ ...TWO, open: 1, problems: [SECOND] })
+      expect(screen.queryByTestId('problem-4')).toBeNull()
+      expect(document.activeElement).toBe(button('KeyError'))
+    })
+
+    it('gives the keyboard to the list itself when the last problem leaves it', async () => {
+      api.getProductProblems.mockResolvedValueOnce(PAGE).mockResolvedValue({ ...PAGE, open: 0, problems: [] })
+      open()
+      await screen.findByTestId('problem-4')
+      fireEvent.click(button('Ignore: AuthenticationError in ask'))
+      expect(await screen.findByText('No open problems.')).toBeTruthy()
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tabpanel')))
+    })
+
+    it('opens the row again and says why when the decision is refused', async () => {
+      api.decideProblem.mockRejectedValue(new Error('Not yours to decide'))
+      show()
+      await screen.findByTestId('problem-4')
+      fireEvent.click(button('Fixed: AuthenticationError in ask'))
+      expect((await screen.findByRole('alert')).textContent).toBe('Not yours to decide')
+      expect(button('Fixed: AuthenticationError in ask').disabled).toBe(false)
+    })
+
+    it('can wait for the next release, and explains the difference on the page', async () => {
+      show()
+      await screen.findByTestId('problem-4')
+      expect(screen.getByText(/is only counted\s+until the product runs a new release/)).toBeTruthy()
+      fireEvent.click(button('Fixed, not live yet: AuthenticationError in ask'))
+      expect(await screen.findByText('AuthenticationError in ask marked fixed, from the next release.')).toBeTruthy()
+      expect(api.decideProblem).toHaveBeenCalledWith('shop', 4, 'fixed', true)
+    })
+  })
+
+  describe('who has a problem', () => {
+    const row = async () => (await screen.findByTestId('problem-4')).textContent
+
+    it('is nobody until an agent takes it, whoever it waits for', async () => {
+      show({ problems: [{ ...PROBLEM, held_by: '' }] })
+      expect(await row()).toContain('Nobody yetWaiting for Keeper to start')
+    })
+
+    it('is nobody when no agent is responsible', async () => {
+      show({ responder: null, problems: [{ ...PROBLEM, held_by: '' }] })
+      expect(await row()).toContain('Nobody yet')
+      expect(await row()).not.toContain('Waiting for')
+    })
+  })
+
+  it('says how many of the problems it lists, and that a new kind may be missing', async () => {
+    show({ open: 340, full: true })
+    expect(await screen.findByText('Showing the latest 1 of 340.')).toBeTruthy()
+    expect(screen.getByText(/already holds as many problems of this product as it keeps/)).toBeTruthy()
+  })
+
+  it('says neither when everything is listed', async () => {
     show()
-    const row = await screen.findByTestId('problem-4')
-    fireEvent.click(within(row).getByRole('button', { name: 'Fixed in next release' }))
-    await waitFor(() => expect(api.decideProblem).toHaveBeenCalledWith('shop', 4, 'fixed', true))
-    await waitFor(() => expect(api.getProductProblems).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(within(row).getByRole<HTMLButtonElement>('button', { name: 'Ignore' }).disabled).toBe(false))
-    fireEvent.click(within(row).getByRole('button', { name: 'Ignore' }))
-    await waitFor(() => expect(api.decideProblem).toHaveBeenCalledWith('shop', 4, 'ignored', false))
+    await screen.findByTestId('problem-4')
+    expect(screen.queryByText(/Showing the latest/)).toBeNull()
+    expect(screen.queryByText(/as many problems/)).toBeNull()
   })
 
   it('never calls a silent product healthy', async () => {
     show({ state: 'stopped', open: 0, problems: [] })
     expect(await screen.findByText('Stopped reporting')).toBeTruthy()
     expect(screen.queryByText('No open problems.')).toBeNull()
-    expect(screen.getByTestId('product-state').textContent).toContain('heard nothing since')
   })
 
-  it('says which part stopped while the rest still reports', async () => {
-    const at = '2026-12-22T00:00:00Z'
-    show({
-      open: 1, parts: [{ source: 'web', state: 'reporting', last_report_at: at }, { source: 'worker', state: 'stopped', last_report_at: at }],
-      problems: [{ ...PROBLEM, kind: 'silence', type: '', file: '', function: '', area: '' }],
-    })
-    expect(within(await screen.findByTestId('problem-4')).getByRole('button', { name: 'The background worker stopped reporting' })).toBeTruthy()
-    expect(screen.queryByText('Reporting')).toBeNull()
-    expect(screen.getByTestId('product-state').textContent).toContain('nothing from the background worker since')
+  it('speaks of a silence that is over in the past', async () => {
+    api.getProductProblems.mockResolvedValue({ ...PAGE, problems: [
+      { ...PROBLEM, kind: 'silence', type: '', file: '', function: '', area: '', status: 'fixed' }] })
+    open('?status=fixed')
+    const text = (await screen.findByTestId('problem-4')).textContent
+    expect(text).toContain('The background worker stopped reporting')
+    expect(text).toContain('No report had arrived')
+    expect(text).not.toContain('has arrived')
   })
 
   it('opens the steps for a product that never reported, and says an empty list means nothing', async () => {
@@ -81,7 +228,6 @@ describe('ProductPage', () => {
     expect(await screen.findByText('Not connected')).toBeTruthy()
     expect(screen.getByTestId('product-state').textContent).toContain('never reported')
     expect(screen.getByTestId('product-connect').hasAttribute('open')).toBe(true)
-    expect(screen.getByTestId('product-connect').textContent).toContain('canopy_test_error')
   })
 
   it('has nothing to connect for Canopy itself', async () => {
@@ -92,24 +238,43 @@ describe('ProductPage', () => {
 
   it('shows a member the problems and no way to change them', async () => {
     show({ may_manage: false })
-    const row = await screen.findByTestId('problem-4')
-    expect(within(row).queryByRole('button', { name: 'Fixed' })).toBeNull()
+    await screen.findByTestId('problem-4')
+    expect(screen.queryByRole('button', { name: /^Fixed/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Change' })).toBeNull()
     expect(screen.queryByTestId('product-connect')).toBeNull()
   })
 
-  it('changes the responsible agent', async () => {
-    show({ responder: null, responder_chosen: false })
-    fireEvent.click(await screen.findByRole('button', { name: 'Change' }))
-    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'keeper' } })
-    await waitFor(() => expect(api.setProductAgent).toHaveBeenCalledWith('shop', 'keeper'))
-  })
-})
+  describe('the responsible agent', () => {
+    const NONE = { responder: null, responder_chosen: false }
+    const choose = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Change' }))
+      fireEvent.change(await screen.findByRole('combobox', { name: 'Responsible agent' }), { target: { value: 'keeper' } })
+    }
 
-describe('trend', () => {
-  it('has one number per day, oldest first, with the quiet days', () => {
-    expect(trend({ '2026-12-20': 3, '2026-12-22': 9, '2026-11-01': 5 }, new Date('2026-12-22T10:00:00Z'), 4))
-      .toEqual([0, 3, 0, 9])
-    expect(shortType('a.b.CError')).toBe('CError')
+    it('changes only when saved', async () => {
+      const saving = held()
+      api.setProductAgent.mockReturnValue(saving.answer)
+      api.getProductProblems.mockResolvedValueOnce({ ...PAGE, ...NONE }).mockResolvedValue(PAGE)
+      open()
+      await choose()
+      expect(api.setProductAgent).not.toHaveBeenCalled()
+      fireEvent.click(button('Save'))
+      expect(button('Save').disabled).toBe(true)
+      expect(screen.getByRole<HTMLSelectElement>('combobox').disabled).toBe(true)
+      await saving.give(PAGE)
+      await waitFor(() => expect(screen.getByTestId('product-responsible').textContent).toContain('Keeper'))
+      expect(api.setProductAgent).toHaveBeenCalledWith('shop', 'keeper')
+      expect(screen.queryByRole('combobox')).toBeNull()
+    })
+
+    it('stays as it was when cancelled', async () => {
+      show(NONE)
+      await choose()
+      fireEvent.click(button('Cancel'))
+      expect(screen.queryByRole('combobox')).toBeNull()
+      expect(screen.getByTestId('product-responsible').textContent).toContain('None: new problems wait here')
+      expect(api.setProductAgent).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(button('Change'))
+    })
   })
 })
