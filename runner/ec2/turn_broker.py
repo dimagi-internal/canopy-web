@@ -33,6 +33,7 @@ Off unless the runner's env sets RUNNER_TURN_USERS=1 (cloud_runner.TURN_USERS).
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -232,9 +233,12 @@ PLUGIN_SHARE = (".claude/plugins/cache", ".claude/plugins/data/*/node-deps", ".l
                 # Files: which plugins are installed and on, so the turn's Claude Code loads them.
                 ".claude/settings.json", ".claude/plugins/installed_plugins.json",
                 ".claude/plugins/known_marketplaces.json")
-#: Farms kept per runner (the newest), and how old another must be before it goes: a running
-#: turn has its farm mounted, and removing the files under a mount pulls them from the turn.
+#: Farms kept per runner (the newest). Any other goes once no running turn has it mounted (removing
+#: the files under a mount pulls them from the turn) and none has started on it for a while. Kept
+#: longer, each held on to the plugin versions the runner had removed since: 40 of them, in a day.
 FARMS_KEPT = 2
+FARM_UNUSED_SECONDS = 30 * 60
+#: The same, when what is mounted cannot be read.
 #: Which way of making a farm made this one: a farm made another way is never reused or served.
 FARM_LAYOUT = "v:3"
 FARM_MIN_AGE_SECONDS = 24 * 3600
@@ -540,24 +544,56 @@ def _newest_farm(share: pathlib.Path) -> pathlib.Path | None:
     return max(done, key=lambda f: (f / ".done").stat().st_mtime, default=None)
 
 
-def _prune_farms(share: pathlib.Path, *, now: float | None = None) -> None:
-    """Remove ONE farm unused for a day (never the latest used), and any left half made. One a
+def farms_mounted(share: pathlib.Path, *, proc: pathlib.Path = pathlib.Path("/proc")) -> set[str] | None:
+    """The farms any process on this machine has mounted, by name; None when that cannot be known.
+    Matched on the end of the path: a mount names its source from the top of its filesystem."""
+    pattern = re.compile(rf"/{re.escape(share.parent.name)}/{re.escape(share.name)}/([^/\s]+)")
+    found: set[str] = set()
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return None
+    if not pids:
+        return None
+    for pid in pids:
+        try:
+            found.update(pattern.findall((proc / pid / "mountinfo").read_text()))
+        except (FileNotFoundError, ProcessLookupError):
+            continue   # it ended
+        except OSError as exc:
+            if exc.errno in (errno.EINVAL, errno.ESRCH):
+                continue   # ending: it has no mounts left
+            return None
+    return found
+
+
+def _alive(pid: str) -> bool:
+    return pid.isdigit() and os.path.exists(f"/proc/{pid}")
+
+
+def _prune_farms(share: pathlib.Path, *, now: float | None = None, mounted=farms_mounted) -> None:
+    """Remove ONE farm no turn uses (never the latest used), and any left half made. One a
     pass: `maintain` has more to do each minute than delete 100,000 files several times over."""
     now = now or time.time()
     farms = sorted((f for f in share.iterdir() if f.is_dir() and not f.is_symlink() and not f.name.startswith(".")),
                    key=lambda f: f.stat().st_mtime, reverse=True)
-    for f in farms[FARMS_KEPT:]:
-        if now - f.stat().st_mtime > FARM_MIN_AGE_SECONDS:
+    old = farms[FARMS_KEPT:]
+    in_use = mounted(share) if old else None
+    for f in reversed(old):
+        age = FARM_MIN_AGE_SECONDS if in_use is None else FARM_UNUSED_SECONDS
+        if f.name not in (in_use or ()) and now - f.stat().st_mtime > age:
             # Out of sight first, so no turn starts on a farm half gone. Cut short, it is one
             # "being made" below.
             going = f.with_name(f".{f.name}.{time.time_ns()}")
             os.rename(f, going)
             shutil.rmtree(going, ignore_errors=True)
             break
-    # One being made when the broker was restarted: nothing else removes it.
+    # One being made (".<farm>.<pid>.<thread>") when its process ended, a restarted broker or a
+    # finished self check: nothing else removes it.
     for f in share.iterdir():
+        maker = f.name.split(".")[2:3] if f.name.count(".") == 3 else []
         if f.name.startswith(".") and f.is_dir() and not f.is_symlink() \
-                and now - f.stat().st_mtime > FARM_MAKING_SECONDS:
+                and (now - f.stat().st_mtime > FARM_MAKING_SECONDS or (maker and not _alive(maker[0]))):
             shutil.rmtree(f, ignore_errors=True)
 
 
@@ -976,6 +1012,53 @@ def sync_turn_egress(turn_uid: int, runner_uid: int, locked: bool, *, run=subpro
         except OSError as exc:
             if locked:
                 raise Refused(f"Couldn't set the turn user's egress ({exc}).") from None
+
+
+#: A turn user's own download caches: trimmed this often, when no process of its is running, to
+#: these sizes. Every agent has a home of its own, so a machine holds one of each per agent.
+CACHES_EVERY = 3600
+CACHE_LIMITS = ("--npm-max-mb", "200", "--uv-max-mb", "500", "--unused-days", "3")
+
+
+def uid_running(uid: int, *, proc: pathlib.Path = pathlib.Path("/proc")) -> bool:
+    """Has this user a process? True when it cannot be known."""
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return True
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            if os.stat(proc / pid).st_uid == uid:
+                return True
+    return not pids
+
+
+def trim_caches(root: pathlib.Path, runners, *, run=subprocess.run, running=uid_running,
+                script: pathlib.Path | None = None) -> list[str]:
+    """Trim each idle agent's caches (prune_caches.py, installed beside this file) AS ITS TURN
+    USER: the home is that user's to write, so root follows nothing in it. -> whose were trimmed."""
+    script = script or pathlib.Path(os.path.abspath(__file__)).with_name("prune_caches.py")
+    if not script.is_file():
+        return []
+    done = []
+    path = f"{SHARED_PREFIX}/current/bin:/usr/local/bin:/usr/bin:/bin"
+    for runner in runners().values():
+        homes = runner_root(root, runner["id"]) / "home"
+        for home in sorted(homes.iterdir()) if homes.is_dir() else []:
+            try:
+                pw = pwd.getpwnam(turn_user(runner["id"], home.name))
+            except KeyError:
+                continue
+            if running(pw.pw_uid):
+                continue
+            try:
+                run(["/usr/bin/python3", "-I", str(script), "--home", str(home), "--idle", *CACHE_LIMITS],
+                    user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], cwd="/", capture_output=True, timeout=900,
+                    env={"HOME": str(home), "PATH": path, "LANG": "C.UTF-8"})
+                done.append(home.name)
+            except (OSError, subprocess.SubprocessError) as exc:
+                _log(f"runner {runner['id']}: {home.name}'s caches not trimmed: {exc}")
+    return done
 
 
 def maintain(root: pathlib.Path, runners, *, run=subprocess.run, now: float | None = None) -> None:
@@ -1524,6 +1607,15 @@ def serve(path: str = SOCKET_PATH) -> None:
                 _log(f"maintain: {type(exc).__name__}: {exc}")
             time.sleep(60)
     threading.Thread(target=_maintain, daemon=True, name="maintain").start()
+
+    def _trim():   # its own loop: it takes minutes, and `maintain` keeps the turn users' egress
+        while True:
+            try:
+                trim_caches(server.root, server.runners, run=server.run)
+            except Exception as exc:  # noqa: BLE001
+                _log(f"caches: {type(exc).__name__}: {exc}")
+            time.sleep(CACHES_EVERY)
+    threading.Thread(target=_trim, daemon=True, name="caches").start()
     server.serve_forever()
 
 

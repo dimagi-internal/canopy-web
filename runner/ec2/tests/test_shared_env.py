@@ -545,12 +545,14 @@ def test_the_turn_broker_ships_with_the_shared_env_reader(cloud_runner, monkeypa
     monkeypatch.setattr(cloud_runner, "CANOPY_WEB_REPO_DIR", str(repo))
     monkeypatch.setattr(cloud_runner, "TURN_BROKER_DIR", tmp_path / "tb")
     monkeypatch.setattr(cloud_runner, "_broker_refs", lambda run: ["abc"])
-    shown = {"abc:runner/ec2/turn_broker.py": "#tb\n", "abc:runner/ec2/shared_env.py": "#se\n"}
+    shown = {"abc:runner/ec2/turn_broker.py": "#tb\n", "abc:runner/ec2/shared_env.py": "#se\n",
+             "abc:runner/ec2/prune_caches.py": "#pc\n"}
     monkeypatch.setattr(cloud_runner, "_git_root", lambda op, ref, run=None: subprocess.CompletedProcess(
         [], 0 if ref in shown else 128, shown.get(ref, ""), ""))
     run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", "")  # noqa: E731
     assert cloud_runner.install_turn_broker({"RUNNER_TURN_USERS": "1"}, run=run) is True
     assert (tmp_path / "tb" / "shared_env.py").read_text() == "#se\n"
+    assert (tmp_path / "tb" / "prune_caches.py").read_text() == "#pc\n"
 
 
 def test_a_claude_code_hold_is_installed_instead_of_the_latest(se):

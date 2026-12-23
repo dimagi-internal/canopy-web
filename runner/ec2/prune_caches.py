@@ -199,6 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep-newest", type=int, default=KEEP_NEWEST)
     ap.add_argument("--npm-max-mb", type=int, default=NPM_MAX_MB)
     ap.add_argument("--uv-max-mb", type=int, default=UV_MAX_MB)
+    ap.add_argument("--unused-days", type=float, default=UNUSED_DAYS)
     ap.add_argument("--idle", action="store_true",
                     help="no turn is running: caches past their cap may be cleared outright")
     ap.add_argument("--dry-run", action="store_true")
@@ -207,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     freed = 0
     for step in (lambda: prune_plugins(home, keep_newest=args.keep_newest, dry_run=args.dry_run),
                  lambda: prune_npm(home, max_mb=args.npm_max_mb, dry_run=args.dry_run),
-                 lambda: prune_unused(home, dry_run=args.dry_run)):
+                 lambda: prune_unused(home, days=args.unused_days, dry_run=args.dry_run)):
         try:
             freed += step() or 0
         except Exception as exc:  # noqa: BLE001 — a prune must never fail bootstrap

@@ -493,11 +493,68 @@ def test_old_farms_go_one_a_pass_and_never_the_last_used(tb, tmp_path):
     left = lambda: sorted(p.name for p in tmp_path.iterdir())  # noqa: E731
     tb._prune_farms(tmp_path, now=now)
     assert len(left()) == 5                                       # all used today
-    later = now + tb.FARM_MIN_AGE_SECONDS + 3600
-    for want in (4, 3, 2, 2):
-        tb._prune_farms(tmp_path, now=later)
+    later = now + tb.FARM_UNUSED_SECONDS + 600
+    tb._prune_farms(tmp_path, now=later, mounted=lambda s: None)
+    assert len(left()) == 5                                       # mounts unknown: a day, as before
+    for want in (4, 3, 3):
+        tb._prune_farms(tmp_path, now=later, mounted=lambda s: {"f3"})
         assert len(left()) == want
+    assert left() == ["f0", "f1", "f3"]                           # a running turn has f3
+    tb._prune_farms(tmp_path, now=later, mounted=lambda s: set())
     assert left() == ["f0", "f1"]
+
+
+def test_the_farms_turns_have_mounted_are_read_from_their_mounts(tb, tmp_path):
+    share, proc = tmp_path / "canopy-turns" / "dimagi" / "share", tmp_path / "proc"
+    line = "9 8 259:1 /lib/canopy-turns/{}/share/{}/0 /home/x/.claude ro - ext4 /dev/root rw\n"
+    for pid, text in (("10", line.format("dimagi", "aaa")), ("11", ""),
+                      ("12", line.format("dimagi", "bbb") + line.format("other", "ccc"))):
+        (proc / pid).mkdir(parents=True)
+        (proc / pid / "mountinfo").write_text(text)
+    (proc / "13").mkdir()                                         # one that has just ended
+    assert tb.farms_mounted(share, proc=proc) == {"aaa", "bbb"}
+    assert tb.farms_mounted(share, proc=tmp_path / "none") is None
+
+
+def test_a_farm_half_made_by_a_process_that_ended_is_cleared(tb, tmp_path):
+    (tmp_path / f".abc.{os.getpid()}.1").mkdir()
+    (tmp_path / ".abc.999999999.1").mkdir()
+    tb._prune_farms(tmp_path)
+    assert [p.name for p in tmp_path.iterdir()] == [f".abc.{os.getpid()}.1"]
+
+
+def test_an_idle_agents_caches_are_trimmed_as_its_own_user(tb, tmp_path, monkeypatch):
+    root = tmp_path / "turns"
+    for slug in ("ada", "eva", "gone"):
+        (tb.runner_root(root, "dimagi") / "home" / slug).mkdir(parents=True)
+    uids = {"ct-dimagi-ada": 901, "ct-dimagi-eva": 902}
+    monkeypatch.setattr(tb.pwd, "getpwnam", lambda n: type("P", (), {"pw_uid": uids[n], "pw_gid": uids[n]}))
+    script = tmp_path / "prune_caches.py"
+    calls = []
+    trim = lambda: tb.trim_caches(root, lambda: {1: {"id": "dimagi"}}, script=script,  # noqa: E731
+                                  running=lambda uid: uid == 902, run=lambda a, **k: calls.append((a, k)))
+    assert trim() == []                                           # not installed: nothing
+    script.write_text("")
+    assert trim() == ["ada"]                                      # eva is running; "gone" has no user
+    argv, kw = calls[0]
+    home = str(tb.runner_root(root, "dimagi") / "home" / "ada")
+    assert (kw["user"], kw["group"], kw["extra_groups"]) == (901, 901, []) and kw["env"]["HOME"] == home
+    assert argv[argv.index("--home") + 1] == home and "--idle" in argv
+
+
+def test_the_trimmer_takes_the_brokers_limits(tb, tmp_path):
+    old = tmp_path / ".npm" / "_npx" / "x"
+    old.mkdir(parents=True)
+    (old / "f").write_text("x")
+    os.utime(old / "f", (1, 1))
+    res = subprocess.run([sys.executable, "-I", str(EC2 / "prune_caches.py"), "--home", str(tmp_path), "--idle",
+                          *tb.CACHE_LIMITS], env={"HOME": str(tmp_path), "PATH": "/nonexistent"},
+                         capture_output=True, text=True)
+    assert res.returncode == 0 and not old.exists(), res.stdout + res.stderr
+
+
+def test_a_user_with_a_process_is_running(tb):
+    assert tb.uid_running(os.getuid()) and not tb.uid_running(987654321)
 
 
 def test_maintain_removes_old_farms(tb, tmp_path, monkeypatch):
