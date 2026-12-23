@@ -101,6 +101,12 @@ jobs:
             # looking exactly as healthy as a clean one.
             if [ "$STATUS" = "DETECTION_FAILED" ]; then
               echo "::error::$STACK drift detection FAILED — CloudFormation could not complete it. This proves nothing about drift; it is not the same as clean."
+              # CloudFormation's own words for why: which resource, and what it was
+              # refused. The log is public, so account numbers are masked.
+              aws cloudformation describe-stack-drift-detection-status \
+                --stack-drift-detection-id "$ID" \
+                --query DetectionStatusReason --output text \
+                | sed -E 's/[0-9]{12}/<account>/g'
               FAILED=1
             elif [ "$STATUS" = "DETECTION_IN_PROGRESS" ]; then
               echo "::error::$STACK drift detection timed out still IN_PROGRESS after the poll loop. This proves nothing about drift; it is not the same as clean."
