@@ -324,6 +324,19 @@ def _count_error() -> None:
 _REPORTS_ERRORS = False
 
 
+class CanopyCliFailed(subprocess.SubprocessError):
+    """The canopy CLI ran and said no, or could not reach canopy. A program that failed, so `error_report.NOT_OURS`
+    covers it; the caller's log line, health check or the turn's own note says why."""
+
+
+def _cli_failure(res: subprocess.CompletedProcess) -> Exception:
+    """What to raise for a canopy CLI run that gave no usable answer, in the CLI's own words. A CLI that crashed, or
+    ended well and answered something unreadable, is canopy's own defect: a RuntimeError, which is counted."""
+    said = " ".join((res.stderr or "").split())      # never stdout: some of these commands print credentials there
+    ours = res.returncode == 0 or "Traceback (most recent call last)" in (res.stderr or "")
+    return (RuntimeError if ours else CanopyCliFailed)(said[-300:] or f"exit {res.returncode}")
+
+
 def _clone_is_this_version() -> bool:
     """Is the clone at the commit this daemon was installed from? Yes when no stamp says which commit that is."""
     sha = build_info()["sha"]
@@ -2875,7 +2888,7 @@ def _stage_delegated_google(slug: str, *, now: float | None = None) -> list[str]
                                   "--delegated", account], env=env, capture_output=True, text=True,
                                  timeout=120)
             if res.returncode != 0:
-                raise RuntimeError(" ".join((res.stderr or "").split())[-300:] or f"exit {res.returncode}")
+                raise _cli_failure(res)
         except Exception as exc:  # noqa: BLE001 — the turn runs; it is told by the CLI's refusal
             _log(f"warn: {slug}: could not stage the Google account {account} delegated to it ({exc})")
     _open_staged(slug)
@@ -3245,7 +3258,7 @@ def _connection_mcp(runner_id: str, turn_id: str, slug: str, staged) -> tuple[st
                    AGENT_ROOT=AGENT_ROOT)
         res = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=CONNECTION_MCP_TIMEOUT_SECONDS)
         if res.returncode != 0:
-            raise RuntimeError((res.stderr or res.stdout or f"exit {res.returncode}").strip())
+            raise _cli_failure(res)
         body = json.loads((res.stdout or "").strip().splitlines()[-1])
     except Exception as exc:  # noqa: BLE001 — never cost the turn its start
         reason = " ".join(str(exc).split())[-300:]
@@ -5793,7 +5806,7 @@ def _cred_env_doc(slug: str, turn_id: str, *, outside_turn: bool = False) -> dic
                          capture_output=True, text=True, timeout=_AGENT_ENV_TIMEOUT_SECONDS + 200)
     doc = json.loads((res.stdout or "").strip().splitlines()[-1]) if res.returncode == 0 else None
     if not isinstance(doc, dict) or not isinstance(doc.get("values"), dict):
-        raise RuntimeError(" ".join((res.stderr or "").split())[-300:] or f"exit {res.returncode}")
+        raise _cli_failure(res)
     return doc
 
 
@@ -12698,7 +12711,7 @@ def _run_vault_cli(runner_id: str) -> dict:
     lines = (res.stdout or "").strip().splitlines()
     doc = json.loads(lines[-1]) if res.returncode == 0 and lines else None
     if not isinstance(doc, dict) or not isinstance(doc.get("values"), dict):
-        raise RuntimeError(" ".join((res.stderr or "").split())[-300:] or f"exit {res.returncode}")
+        raise _cli_failure(res)
     return doc
 
 
@@ -12746,7 +12759,7 @@ def _run_seal_cli(runner_id: str, values: dict) -> dict:
     lines = (res.stdout or "").strip().splitlines()
     doc = json.loads(lines[-1]) if res.returncode == 0 and lines else None
     if not isinstance(doc, dict) or not isinstance(doc.get("names"), list):
-        raise RuntimeError(" ".join((res.stderr or "").split())[-300:] or f"exit {res.returncode}")
+        raise _cli_failure(res)
     return doc
 
 

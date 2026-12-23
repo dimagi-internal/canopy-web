@@ -2634,6 +2634,34 @@ def test_a_failure_it_logs_and_survives_is_reported_without_its_words(cloud_runn
     assert [p["type"] for p in body["problems"]] == ["KeyError"] and "pat@" not in str(body)
 
 
+@pytest.mark.parametrize("code, out, err, counted", [
+    (1, "", "Error: could not reach canopy-web for eva's credentials", []),
+    (3, "", "", []),
+    (1, "", "Traceback (most recent call last):\n  KeyError: 'values'", ["RuntimeError"]),
+    (0, "{}", "", ["RuntimeError"]),
+])
+def test_a_canopy_cli_that_says_no_is_not_the_runners_error_and_one_that_breaks_is(
+        cloud_runner, monkeypatch, code, out, err, counted):
+    from canopy_sdk import errors
+    sent = []
+    monkeypatch.setattr(errors.Reporter, "start", lambda self: None)
+    monkeypatch.setattr(cloud_runner, "_api", lambda method, path, body, **kw: (sent.append(body), (200, {}))[1])
+    monkeypatch.setattr(cloud_runner, "_count_error", cloud_runner._count_error)      # put back afterwards
+    monkeypatch.setattr(cloud_runner, "_bearer", lambda min_life=0: "")
+    monkeypatch.setattr(cloud_runner, "_TURN_VALUES", {})
+    monkeypatch.setattr(cloud_runner, "_TURN_ENV_ERRORS", {})
+    try:
+        cloud_runner._report_errors("r-1")
+        monkeypatch.setattr(cloud_runner.subprocess, "run",
+                            lambda argv, **kw: subprocess.CompletedProcess(argv, code, out, err))
+        assert cloud_runner._turn_values("eva") is None
+        assert cloud_runner._TURN_ENV_ERRORS["eva"] == (" ".join(err.split()) or f"exit {code}")
+        errors._installed.send()
+    finally:
+        errors.uninstall()
+    assert [p["type"] for body in sent for p in body["problems"]] == counted
+
+
 def test_a_runner_that_starts_on_the_clone_before_reports_once_its_clone_is_current(cloud_runner, monkeypatch, tmp_path):
     """Its first start after an update, and a new box's: the packages arrive with the sync, not before it."""
     from canopy_sdk import errors
