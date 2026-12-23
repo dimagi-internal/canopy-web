@@ -3,7 +3,7 @@
 The e2e suite proves the mechanism against a local server with seeded users.
 This proves the same thing where it actually has to work — labs — using two
 credentials that exist independently of any test fixture: a human's workbench
-PAT and ACE's own agent PAT.
+PAT and ACE's own login (`canopy agent token`).
 
 Reports, rather than asserts, so it is equally useful before and after a deploy:
 `presence.joined` should carry the participant, not only a user_id.
@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -29,12 +30,10 @@ def _read(path: str) -> str:
 
 
 def _ace_pat() -> str:
-    env = os.path.expanduser("~/.claude/plugins/data/ace-ace/.env")
-    with open(env) as fh:
-        for line in fh:
-            if line.startswith("CANOPY_WEB_PAT="):
-                return line.split("=", 1)[1].strip().strip('"').strip("'")
-    raise SystemExit("no CANOPY_WEB_PAT for ace")
+    r = subprocess.run(["canopy", "agent", "token", "--slug", "ace"], capture_output=True, text=True, timeout=30)
+    if r.returncode or not r.stdout.strip():
+        raise SystemExit(f"canopy has no login for ace here: {r.stderr.strip()[-300:]}")
+    return r.stdout.strip()
 
 
 def api(method: str, path: str, token: str, body=None):

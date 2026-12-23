@@ -209,13 +209,13 @@ def test_done_drill_turn_keeps_a_report_it_already_got(django_user_model):
     assert d.outcome == RunnerDrill.OUTCOME_PASS and d.summary == "all green"
 
 
-def test_drill_prompt_prefers_the_agents_own_token(django_user_model):
+def test_drill_prompt_reports_with_the_login_canopy_gives_the_agent(django_user_model):
+    """Never a login read out of a file (the stored one works from anywhere it is copied to),
+    and never the person's whose machine it is."""
     _drilled(django_user_model)
     prompt = Turn.objects.get(origin=Turn.ORIGIN_API).prompt
-    own = prompt.index("CANOPY_WEB_PAT")
-    borrowed = prompt.index("workbench-token")
-    assert own < borrowed
-    assert "~/.hal/.env" in prompt
+    assert "canopy agent token --slug hal" in prompt
+    assert ".env" not in prompt and "workbench-token" not in prompt and "CANOPY_TOKEN" not in prompt
 
 
 def test_the_signed_report_link_lets_any_login_report_that_run_and_only_that_run(django_user_model):
