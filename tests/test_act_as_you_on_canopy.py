@@ -36,7 +36,7 @@ from apps.canopy_sessions.models import Session
 from apps.common.token_hash import hash_token
 from apps.contacts.models import Contact
 from apps.events.models import Event
-from apps.harness import act_as, caller_tokens, turn_agent_tokens
+from apps.harness import act_as, caller_tokens, turn_agent_tokens, turn_asker
 from apps.harness.models import ActAsGrant, Runner, RunnerAssignment, Turn
 from apps.mcp import api_tools
 from apps.mcp.auth import CanopyPATVerifier
@@ -783,6 +783,67 @@ def test_in_a_chat_a_colleagues_message_ends_a_waiting_request(w):
     Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
     _chat_turn(w, session, by=w["col"], status=Turn.DONE)
     assert _status(login, gid).json()["status"] == "expired"
+
+
+def _notice(w, session, *, accountable=None):
+    """A turn canopy itself queues in a chat, as `child_signals` does when a session this chat started asks,
+    answers or goes idle."""
+    turn = _chat_turn(w, session, status=Turn.DONE)
+    Turn.objects.filter(pk=turn.pk).update(initiator_kind="system", initiator_via="child_idle",
+                                           initiator_user=accountable or w["jj"])
+    return turn
+
+
+def test_in_a_chat_canopys_own_notices_do_not_end_the_permission(w):
+    session = _chat(w)
+    turn = _chat_turn(w, session)
+    login = _login(w, turn)
+    gid = _ask(login, scope="read").json()["id"]
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    _notice(w, session)
+    assert _status(login, gid).json()["status"] == "pending"
+    _approve(w, gid, "read")
+    token = _status(login, gid).json()["token"]
+    _notice(w, session)
+    _notice(w, session)
+    assert Client().get("/api/me/attention/", **bearer_headers(token)).status_code == 200
+
+
+def test_the_news_the_permission_outlives_is_every_kind_canopy_sends():
+    from apps.canopy_sessions import child_failed, child_signals, lineage_api
+
+    assert set(turn_asker.CHILD_NEWS_VIAS) == {
+        child_signals.VIA_ASKED, child_signals.VIA_ANSWERED, child_signals.VIA_IDLE, child_failed.VIA,
+        lineage_api.REPORT_VIA, lineage_api.RELAY_VIA}
+
+
+def test_a_scheduled_turn_in_the_chat_still_ends_the_permission(w):
+    session = _chat(w)
+    turn = _chat_turn(w, session)
+    login = _login(w, turn)
+    gid = _ask(login, scope="read").json()["id"]
+    _approve(w, gid, "read")
+    token = _status(login, gid).json()["token"]
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    scheduled = _notice(w, session)
+    Turn.objects.filter(pk=scheduled.pk).update(initiator_via="schedule")
+    assert Client().get("/api/me/attention/", **bearer_headers(token)).status_code == 401
+
+
+def test_a_notice_does_not_hide_that_someone_else_or_an_agent_spoke_last(w):
+    for who_spoke in ("colleague", "agent"):
+        session = _chat(w)
+        turn = _chat_turn(w, session)
+        login = _login(w, turn)
+        gid = _ask(login, scope="read").json()["id"]
+        _approve(w, gid, "read")
+        token = _status(login, gid).json()["token"]
+        Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+        other = _chat_turn(w, session, by=w["col"], status=Turn.DONE)
+        if who_spoke == "agent":
+            Turn.objects.filter(pk=other.pk).update(initiator_kind="agent", initiator_user=w["eva"].user)
+        _notice(w, session)
+        assert Client().get("/api/me/attention/", **bearer_headers(token)).status_code == 401, who_spoke
 
 
 def test_a_turn_outside_the_chat_or_another_agent_cannot_collect_it(w):
