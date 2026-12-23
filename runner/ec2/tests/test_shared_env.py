@@ -214,7 +214,10 @@ def test_lock_down_takes_write_and_setuid_away_and_keeps_exec(se, tmp_path):
     f.write_text("a")
     x.write_text("b")
     os.chmod(f, 0o666)
-    os.chmod(x, 0o4777)
+    try:
+        os.chmod(x, 0o4777)
+    except PermissionError:
+        pytest.skip("this process may not make a setuid file (an agent's turn on a runner box); CI can")
     os.chmod(root / "d", 0o777)
     assert se.audit(root, uid=os.getuid())          # writable by others: found
     se.lock_down(root, chown=False)

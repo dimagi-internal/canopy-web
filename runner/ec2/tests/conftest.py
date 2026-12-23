@@ -51,6 +51,11 @@ _BOX_DIR = tempfile.mkdtemp(prefix="no-live-runner-")
 atexit.register(shutil.rmtree, _BOX_DIR, ignore_errors=True)
 for _name in LIVE_RUNNER_ENV + ("RUNNER_TURN_USERS", "RUNNER_TURN_USERS_AGENTS", "RUNNER_SHARED_ENV"):
     os.environ.pop(_name, None)
+# What the runner tells one turn about itself. A test that builds a turn's environment starts
+# from this process's, so inside an agent's turn it would find that turn's values in it.
+LIVE_TURN_ENV = ("CANOPY_AGENT_ENV_FILE",)
+for _name in LIVE_TURN_ENV:
+    os.environ.pop(_name, None)
 # A turn's shell also carries its agent's real credentials, and a failing assertion about an
 # environment prints that environment into the turn's transcript. So no test sees one.
 SECRET_ENV_SUFFIXES = ("TOKEN", "SECRET", "PASSWORD", "_KEY", "_PAT")
