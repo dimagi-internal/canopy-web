@@ -102,6 +102,10 @@ class ConnectionOut(StrictModel):
         default_factory=list,
         description="What the grant allows at the provider (e.g. `api`, `refresh_token`).",
     )
+    reaches: list[str] = Field(
+        default_factory=list,
+        description="The same in a few words for a person (e.g. `Gmail`, `Drive (read only)`). Empty when the "
+                    "provider's scopes have no such names.")
     needs_reconnect: bool = Field(description="The stored grant can no longer mint a token; connect again.")
     state: Literal["unshared", "active", "revoking"] = Field(
         description="`unshared`: sealed to its owner only, so no agent or computer can use it yet (share it); "
@@ -150,7 +154,7 @@ class ConnectionOut(StrictModel):
                                     "the switch is on and the key can't be read right now, so nobody can say; "
                                     "nothing needs doing.")
     provider_calls: bool = Field(
-        default=False, description="canopy-web can be used for this connection, so it has a \"Used by canopy-web\" "
+        default=False, description="canopy-web can be used for this connection, so it has a \"Project screens\" "
                                    "switch: canopy-web makes calls for the provider (Salesforce; not Google), it "
                                    "is not lent with limits (`expires_at`, `owner_turns_only`), and canopy-web has "
                                    "a key set up or the switch is already on.")

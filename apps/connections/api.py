@@ -141,6 +141,11 @@ def _agent_provider_rows(agent: Agent) -> list[ProviderOut]:
             for c in providers.CLASSES.values()]
 
 
+def _reaches(conn: Connection) -> list[str]:
+    cls = providers.CLASSES.get(conn.provider)
+    return cls.reach_of(tuple(conn.scopes.split())) if cls else []
+
+
 def _missing_scopes(conn: Connection) -> list[ScopeChoiceOut]:
     # What the app asks for now that this grant lacks: an admin chose a scope after
     # it was connected. Labelled from the provider's menu (else the scope itself).
@@ -259,6 +264,7 @@ def _out_raw(conn: Connection, *, usable: bool, granted_from: str | None = None,
         id=conn.pk, provider=conn.provider, title=services.audience_title(conn.provider, conn.app.audience),
         workspace=conn.app.workspace_id, workspace_name=conn.app.workspace.display_name,
         account_label=conn.account_label, instance_url=conn.instance_url, scopes=conn.scopes.split(),
+        reaches=_reaches(conn),
         needs_reconnect=conn.needs_reconnect, usable=usable, missing_scopes=_missing_scopes(conn),
         state=conn.state, statement=_statement(conn, lent=lent), holders=_holders(conn, lent=lent),
         waiting=[WaitingOut(agent=w["agent"], runner=w["runner"]) for w in rcpt.waiting(conn, pairs=pairs)

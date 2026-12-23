@@ -51,6 +51,7 @@ export function AgentScreenShares({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [adding, setAdding] = useState(false)
 
   const load = useCallback(() => {
     listSurfaceShares(connectionId).then(setShares).catch((e) => {
@@ -105,6 +106,7 @@ export function AgentScreenShares({
       setNotice(`${preview.title} may now use ${agentName}’s account for what is listed.`)
       setPreview(null)
       setPick('')
+      setAdding(false)
       load()
     } catch (e) {
       if (e instanceof ApiError && e.code === 'declaration_changed') {
@@ -135,11 +137,14 @@ export function AgentScreenShares({
   const ref = cut < 0 ? '' : pick.slice(cut + 1)
 
   if (hidden || shares === null) return null
+  // Off with nothing approved: the switch above already says so.
+  if (!serverUse && shares.length === 0 && !error) return null
 
   return (
-    <div className="space-y-2 border-t border-border pt-2" data-testid={`screen-shares-${connectionId}`}>
-      <p className="text-[12px] font-medium text-foreground">Project screens that may use {agentName}’s account</p>
-      <p className="text-[12px] text-muted-foreground">Anyone who can open that screen acts as {agentName} in Salesforce.</p>
+    <div className="space-y-2" data-testid={`screen-shares-${connectionId}`}>
+      {(shares.length > 0 || adding) && (
+        <p className="text-[12px] text-muted-foreground">Anyone who can open one of these acts as {agentName} in Salesforce.</p>
+      )}
       {error && <p className="text-[12px] text-destructive">{error}</p>}
       {notice && <p role="status" className="text-[12px] text-success">{notice}</p>}
       {shares.map((s) => (
@@ -164,8 +169,13 @@ export function AgentScreenShares({
           )}
         </div>
       ))}
-      {!serverUse ? (
-        <p className="text-[12px] text-warning">Turn on Used by canopy-web first.</p>
+      {!serverUse ? null : !adding && !preview ? (
+        <p className="flex flex-wrap items-center gap-x-1.5 text-[12px]">
+          {shares.length === 0 && <><span>No screen uses it yet</span><span aria-hidden="true">·</span></>}
+          <button type="button" className="text-primary hover:underline" onClick={() => { setAdding(true); setNotice('') }}>
+            Add a screen
+          </button>
+        </p>
       ) : (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -180,6 +190,7 @@ export function AgentScreenShares({
               {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
             <Button size="sm" variant="outline" disabled={!pick || busy} onClick={() => look(kind, ref)}>Look at what it asks for</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setAdding(false); setPreview(null); setPick('') }}>Cancel</Button>
           </div>
           {preview && (
             <div className="rounded border border-border bg-muted/40 p-2">

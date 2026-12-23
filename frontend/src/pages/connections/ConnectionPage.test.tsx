@@ -521,7 +521,7 @@ describe('ConnectionPage: project screens and apps', () => {
     expect(unlock).toHaveBeenCalledTimes(1)
   })
 
-  it('from "Used by canopy-web → Turn on": says the steps, and asks for no passkey by itself', async () => {
+  it('from "Project screens → Turn on": says the steps, and asks for no passkey by itself', async () => {
     withServer()
     open('?return_to=%2Fsettings%2Fconnections&turn_on=canopy-web')
     expect((await screen.findByTestId('turn-on-steps')).textContent).toMatch(/tick Project screens and apps below/)

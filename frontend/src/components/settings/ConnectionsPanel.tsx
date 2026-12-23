@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import {
   connectionStartPath,
@@ -87,7 +87,7 @@ export function ConnectionsPanel() {
         <h2 className="text-sm font-semibold text-foreground">Connectors</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Accounts you sign in to here are sealed to your vault key, so canopy cannot read them
-          {data.connections.some((c) => c.server_use) ? ', except any with Used by canopy-web on.' : '.'} You choose which
+          {data.connections.some((c) => c.server_use) ? ', except any with Project screens on.' : '.'} You choose which
           of your agents and enrolled computers may use each one.
         </p>
       </div>
@@ -283,21 +283,26 @@ export function missingScopes(c: ConnectionOut): string {
   return (c.missing_scopes ?? []).map((s) => s.label || s.scope).join(', ')
 }
 
-/** What the grant allows at the provider, shared with the agent panel. */
-export function Scopes({ c }: { c: ConnectionOut }) {
-  const scopes = c.scopes ?? []
-  if (scopes.length === 0) return null
-  return <p className="text-[12px] text-muted-foreground">Scopes: {scopes.join(', ')}</p>
+/** One line of an account's summary: a short label, then the answer. */
+export function Fact({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
+  return (
+    <div data-testid={testId} className="grid gap-x-3 text-[12px] sm:grid-cols-[7rem_1fr]">
+      <span className="text-muted-foreground">{label}</span>
+      <div className="min-w-0 space-y-1 text-foreground">{children}</div>
+    </div>
+  )
+}
+
+/** What the account reaches, in words; the provider's own scope names are under Details. */
+export function Reach({ c }: { c: ConnectionOut }) {
+  const reaches = c.reaches ?? []
+  return reaches.length === 0 ? null : <Fact label="Can reach">{reaches.join(', ')}</Fact>
 }
 
 export function lastUsed(c: ConnectionOut): string {
-  return c.last_used_at ? `Last used ${new Date(c.last_used_at).toLocaleDateString()}` : 'Not used yet'
-}
-
-/** The row's second line: the account's API host when the provider has one per
- *  account (Salesforce's instance URL; a fixed-host provider sends none), then use. */
-export function detailLine(c: ConnectionOut): string {
-  return [c.instance_url, lastUsed(c)].filter(Boolean).join(' · ')
+  if (!c.last_used_at) return 'Not used yet'
+  const at = new Date(c.last_used_at)
+  return `Last used ${at.toDateString() === new Date().toDateString() ? 'today' : at.toLocaleDateString()}`
 }
 
 /** The connection's own page, where lending, taking off, "use on my computers" and re-sharing all happen
@@ -312,8 +317,6 @@ export function listed(cs: readonly ConnectionOut[]): ConnectionOut[] {
 }
 
 const shareLink = 'text-primary hover:underline'
-/** Up to this many runners that hold it are named in the row; more are folded under their count. */
-const HOLDERS_INLINE = 3
 
 const CLASSICAL = 'Classical (P-256)'
 const CLASSICAL_WHY = 'Shared with classical P-256 keys. Sharing it again moves it to RSA-4096 once everything it '
@@ -340,7 +343,7 @@ type OwnerAgent = { slug: string; name?: string }
  * that are not recipients (nobody the owner listed vouched for them, or a listed endorser left)
  * are not in this view, so the connection's page explains them and this links to it.
  */
-export function SharingStatus(props: { c: ConnectionOut; returnTo: string; canChange?: boolean; onChanged?: () => void; owner?: OwnerAgent }) {
+export function SharingStatus(props: { c: ConnectionOut; returnTo: string; canChange?: boolean; onChanged?: () => void; owner?: OwnerAgent; screens?: ReactNode }) {
   const { c, canChange = true } = props
   return (
     <>
@@ -352,12 +355,17 @@ export function SharingStatus(props: { c: ConnectionOut; returnTo: string; canCh
   )
 }
 
-function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
-  c: ConnectionOut; returnTo: string; canChange?: boolean; onChanged?: () => void; owner?: OwnerAgent
+function Sharing({ c, returnTo, canChange = true, onChanged, owner, screens }: {
+  c: ConnectionOut; returnTo: string; canChange?: boolean; onChanged?: () => void; owner?: OwnerAgent; screens?: ReactNode
 }) {
   if (!c.usable) return null
   if (c.needs_reconnect) {
-    return <p className="text-[12px] text-warning">{c.provider_calls ? DEAD_SIGN_IN : 'Reconnect required.'}</p>
+    return (
+      <>
+        <p className="text-[12px] text-warning">{c.provider_calls ? DEAD_SIGN_IN : 'Reconnect required.'}</p>
+        {c.provider_calls && screens && <Fact label={USED_BY}>{screens}</Fact>}
+      </>
+    )
   }
   const only = canChange ? null : (
     <span className="block">
@@ -376,7 +384,7 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
           {`The last reconnect didn't finish, so ${name} can't use it. Reconnect to fix it.`}
           {only}
         </p>
-        <UsedByCanopyWeb c={c} href={href} canChange={canChange} onChanged={onChanged} />
+        <UsedByCanopyWeb c={c} href={href} canChange={canChange} onChanged={onChanged}>{screens}</UsedByCanopyWeb>
       </>
     )
   }
@@ -402,55 +410,89 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
             {only}
           </p>
         )}
-        <UsedByCanopyWeb c={c} href={href} canChange={canChange} onChanged={onChanged} />
+        <UsedByCanopyWeb c={c} href={href} canChange={canChange} onChanged={onChanged}>{screens}</UsedByCanopyWeb>
       </>
     )
   }
-  const agents = (c.statement?.agents ?? []).filter((a) => a !== owner?.slug)
   const machines = c.my_machines ?? []
-  const holders = c.holders ?? []
   const waiting = c.waiting ?? []
+  const shared = sharedWith(c, owner?.slug)
   return (
-    <div className="space-y-0.5 text-[12px] text-muted-foreground">
-      {agents.length > 0 && <p>Lent to: {agents.join(', ')}</p>}
-      {(c.team_shares ?? []).length > 0 && <p>Shared with: {(c.team_shares ?? []).map((t) => t.name).join(', ')}</p>}
-      <TeamsWaiting c={c} href={href} canChange={canChange} />
-      <LentTools c={c} onChanged={onChanged} />
+    <div className="space-y-1 text-[12px] text-muted-foreground">
+      <Fact label="Shared with" testId="shared-with">
+        {shared.length > 0 ? shared.join('; ') : owner ? 'Nobody' : 'No agents'}
+        {canChange && <> · <Link to={href} aria-label="Change who can use it" className={shareLink}>Change</Link></>}
+      </Fact>
       {machines.length > 0 && (
-        <p>Used on your computers: {machines.map((m) => `${m.name || 'Unnamed computer'} (${m.fingerprint})`).join(', ')}</p>
+        <Fact label="Your computers">{machines.map((m) => `${m.name || 'Unnamed computer'} (${m.fingerprint})`).join(', ')}</Fact>
       )}
-      {holders.length > 0 && holders.length <= HOLDERS_INLINE && <p>Held by: {holders.join(', ')}</p>}
-      {holders.length > HOLDERS_INLINE && (
-        <details data-testid="holders">
-          <summary className="cursor-pointer">Held by {holders.length} runners</summary>
-          <p className="mt-1">{holders.join(', ')}</p>
-        </details>
-      )}
+      <UsedByCanopyWeb c={c} href={href} canChange={canChange} onChanged={onChanged}>{screens}</UsedByCanopyWeb>
+      <TeamsWaiting c={c} href={href} canChange={canChange} />
       {(c.unreachable ?? []).map((u) => (
         <p key={u.agent} className="text-warning" data-testid="cant-use">
           {agentCantUse(u.agent, u.reason)}{' '}
           {canChange && <Link to={href} className={shareLink}>{u.reason === 'unvouched' ? 'Confirm runners' : u.reason === 'share_again' ? 'Share again' : 'Open it'}</Link>}
         </p>
       ))}
-      <NeedsUpdate runners={c.needs_update ?? []} />
       {waiting.length > 0 && (
-        <>
-          <p className="text-warning">
-            Waiting for a machine that holds it: {waiting.map((w) => (w.agent ? `${w.runner} (${w.agent})` : w.runner)).join(', ')}
-          </p>
-          {canChange && <p><Link to={href} className={shareLink}>Give waiting machines a copy</Link></p>}
-        </>
-      )}
-      <UsedByCanopyWeb c={c} href={href} canChange={canChange} onChanged={onChanged} />
-      {canChange ? (
-        <p className="flex flex-wrap gap-x-3">
-          <Link to={href} className={shareLink}>Change who can use it</Link>
-          <Link to={href} className={shareLink}>Open to check its machines</Link>
-          {c.v3_ready && <Link to={href} className={shareLink}>Re-share to upgrade</Link>}
+        <p className="text-warning">
+          Waiting for a machine that holds it: {waiting.map((w) => (w.agent ? `${w.runner} (${w.agent})` : w.runner)).join(', ')}
+          {canChange && <> · <Link to={href} className={shareLink}>Give waiting machines a copy</Link></>}
         </p>
-      ) : only}
-      {canChange && c.v3_ready && <p>{UPGRADE_WHY}</p>}
+      )}
+      {only}
     </div>
+  )
+}
+
+/** Who has it, each with what it may do: teams first, then agents lent it on their own. */
+function sharedWith(c: ConnectionOut, owner?: string): string[] {
+  const teamShares = c.team_shares ?? []
+  const viaTeam = new Set(teamShares.flatMap((t) => t.agents ?? []))
+  const tools = new Map((c.agent_tools ?? []).map((t) => [t.agent, t.tool_classes ?? []] as const))
+  const may = (sets: readonly (readonly string[])[]) => {
+    const words = new Set(sets.map(presetWords))
+    return words.size === 0 ? '' : words.size === 1 ? `: ${[...words][0]}` : ': access differs by agent'
+  }
+  const ofAgents = (slugs: readonly string[]) => slugs.flatMap((a) => (tools.has(a) ? [tools.get(a)!] : []))
+  return [
+    ...teamShares.map((t) => {
+      const n = t.agents?.length ?? 0
+      return `${t.name}${n ? ` (${n} ${n === 1 ? 'agent' : 'agents'})` : ''}${may(ofAgents(t.agents ?? []))}`
+    }),
+    ...(c.statement?.agents ?? []).filter((a) => a !== owner && !viaTeam.has(a)).map((a) => `${a}${may(ofAgents([a]))}`),
+  ]
+}
+
+function presetWords(classes: readonly string[]): string {
+  const at = presetOf(classes)
+  return (at < 0 ? classes.join(', ') || 'nothing' : TOOL_PRESETS[at].label).toLowerCase()
+}
+
+/** Everything about a connection nobody needs at a glance, folded: each agent's own access, the runners that
+ *  hold it, and the provider's own names for the account and its permissions. */
+export function ConnectionDetails({ c, returnTo, canChange = true, onChanged }: {
+  c: ConnectionOut; returnTo: string; canChange?: boolean; onChanged?: () => void
+}) {
+  const scopes = c.scopes ?? []
+  const holders = c.holders ?? []
+  const active = c.usable && !c.needs_reconnect && c.state === 'active' && !c.granted_from
+  const on = c.usable && !c.granted_from && c.provider_calls && c.server_use
+  const upgrade = active && canChange && c.v3_ready
+  if (!c.instance_url && !scopes.length && !(active && (holders.length || c.agent_tools?.length || c.needs_update?.length)) && !on && !upgrade) return null
+  return (
+    <details className="text-[12px] text-muted-foreground" data-testid="connection-details">
+      <summary className="w-fit cursor-pointer hover:text-foreground">Details</summary>
+      <div className="mt-1 space-y-1.5 border-l border-border pl-3">
+        {active && <LentTools c={c} onChanged={onChanged} />}
+        {active && holders.length > 0 && <Fact label="Held by">{holders.join(', ')}</Fact>}
+        {active && <NeedsUpdate runners={c.needs_update ?? []} />}
+        {c.instance_url && <Fact label="Address"><span className="break-all">{c.instance_url}</span></Fact>}
+        {scopes.length > 0 && <Fact label="Permissions"><span className="break-all">{scopes.map((s) => s.replace(GOOGLE_SCOPE, '')).join(', ')}</span></Fact>}
+        {on && <p>{USED_BY_WHY}</p>}
+        {upgrade && <p>{UPGRADE_WHY} <Link to={sharePath(c, returnTo)} className={shareLink}>Re-share to upgrade</Link></p>}
+      </div>
+    </details>
   )
 }
 
@@ -491,13 +533,13 @@ function LentTools({ c, onChanged }: { c: ConnectionOut; onChanged?: () => void 
     }
   }
   return (
-    <div className="space-y-0.5">
+    <Fact label="Each agent may">
       {rows.map((r) => {
         const at = presetOf(r.tool_classes)
         const id = `lent-tools-${c.id}-${r.agent}`
         return (
           <p key={r.agent} className="flex flex-wrap items-center gap-2">
-            <label htmlFor={id}>{r.agent} may use its tools:</label>
+            <label htmlFor={id} className="min-w-28">{r.agent}</label>
             <select
               id={id}
               className="rounded border border-border bg-background px-1 py-0.5 text-[12px]"
@@ -512,28 +554,30 @@ function LentTools({ c, onChanged }: { c: ConnectionOut; onChanged?: () => void 
         )
       })}
       {error && <p role="alert" className="text-warning">{error}</p>}
-    </div>
+    </Fact>
   )
 }
 
-const USED_BY = 'Used by canopy-web'
+/** Google writes each permission as an address; its last part is the name. */
+const GOOGLE_SCOPE = /^https:\/\/www\.googleapis\.com\/auth\//
+const USED_BY = 'Project screens'
 const NOT_WORKING = 'Not working'
-const USED_BY_WHY = 'With this on, project screens and apps can use this account with nobody present. '
+const USED_BY_WHY = 'With Project screens on, projects and apps can use this account with nobody present. '
   + 'If canopy-web were ever hacked, this account could be taken until you disconnect it.'
 const UNREACHED = "canopy-web couldn't be reached when this was connected. Connect again to fix it."
 const UNREACHED_SHARED = "canopy-web can't open this sign-in. Share it again to fix it; connecting again would stop your machines."
 const UNREACHABLE_NOW = "canopy-web can't be reached right now. Nothing needs doing; this usually clears on its own."
 const DEAD_SIGN_IN = 'Reconnect required. This sign-in stopped working, so nothing can use it until you connect it again.'
-const NEEDS_PASSKEY = 'Changing this needs your passkey.'
 
 /**
- * "Used by canopy-web": whether project screens and apps may use this account. Shown only for a
- * provider canopy-web makes calls for. Off is the one change made here: on an unshared connection
- * nothing is signed, so it is a plain switch. Anything else (turning it on, or off once shared)
- * needs a signed share, so it links to Share and says a passkey is needed there; none is asked here.
+ * "Project screens": whether canopy-web may use this account for project screens and apps, then, for an agent's
+ * account, which screens (`children`). Shown only for a provider canopy-web makes calls for. Off is the one change
+ * made here: on an unshared connection nothing is signed, so it is a plain switch. Anything else (turning it on,
+ * or off once shared) needs a signed share, so it links to the connection's page, which says what it means and
+ * asks for the passkey.
  */
-function UsedByCanopyWeb({ c, href, canChange, onChanged }: {
-  c: ConnectionOut; href: string; canChange: boolean; onChanged?: () => void
+function UsedByCanopyWeb({ c, href, canChange, onChanged, children }: {
+  c: ConnectionOut; href: string; canChange: boolean; onChanged?: () => void; children?: ReactNode
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -557,9 +601,8 @@ function UsedByCanopyWeb({ c, href, canChange, onChanged }: {
     }
   }
   return (
-    <div className="space-y-0.5 text-[12px] text-muted-foreground">
-      <p className="flex flex-wrap items-center gap-x-2">
-        <span className="font-medium text-foreground">{USED_BY}</span>
+    <Fact label={USED_BY}>
+      <p className="flex flex-wrap items-center gap-x-1.5">
         {canChange && stuck && c.state === 'unshared' ? (
           <>
             <span>{NOT_WORKING}</span>
@@ -577,6 +620,7 @@ function UsedByCanopyWeb({ c, href, canChange, onChanged }: {
         ) : (
           <>
             <span>{stuck ? NOT_WORKING : on ? 'On' : 'Off'}</span>
+            {canChange && <span aria-hidden="true">·</span>}
             {canChange && (
               <Link to={on || stuck ? href : `${href}&turn_on=canopy-web`} aria-label={`${on || stuck ? 'Turn off' : 'Turn on'} ${USED_BY}`} className={shareLink}>
                 {on || stuck ? 'Turn off' : 'Turn on'}
@@ -586,11 +630,10 @@ function UsedByCanopyWeb({ c, href, canChange, onChanged }: {
         )}
       </p>
       {stuck && <p className="text-warning">{c.state === 'active' ? UNREACHED_SHARED : UNREACHED}</p>}
-      {unknown && <p>{UNREACHABLE_NOW}</p>}
-      <p>{USED_BY_WHY}</p>
-      {canChange && !((on || stuck) && c.state === 'unshared') && <p>{NEEDS_PASSKEY}</p>}
+      {unknown && <p className="text-muted-foreground">{UNREACHABLE_NOW}</p>}
       {error && <p role="alert" className="text-destructive">{error}</p>}
-    </div>
+      {children}
+    </Fact>
   )
 }
 
@@ -639,12 +682,12 @@ function ProviderSection({
         const reconnect = c.usable && (c.needs_reconnect || missing !== '')
         return (
           <div key={c.id} className="flex items-center justify-between gap-4 rounded border border-border bg-muted/40 p-2.5">
-            <div className="text-[13px]">
+            <div className="min-w-0 flex-1 space-y-1 text-[13px]">
               <p className="font-medium text-foreground">{c.account_label}<ClassicalBadge c={c} /></p>
               <p className="text-[12px] text-muted-foreground">
-                {[nameWorkspaces && c.usable ? `In ${workspaceLabel(c)}` : '', detailLine(c)].filter(Boolean).join(' · ')}
+                {[nameWorkspaces && c.usable ? `In ${workspaceLabel(c)}` : '', lastUsed(c)].filter(Boolean).join(' · ')}
               </p>
-              <Scopes c={c} />
+              <Reach c={c} />
               {!c.usable ? (
                 <p className="text-[12px] text-warning">
                   You are no longer in {workspaceLabel(c)}, so this connection no longer works. Disconnect it.
@@ -655,6 +698,7 @@ function ProviderSection({
                   {!c.needs_reconnect && missing && <p className="text-[12px] text-warning">Reconnect to allow: {missing}</p>}
                 </>
               )}
+              <ConnectionDetails c={c} returnTo={returnTo} onChanged={onChanged} />
             </div>
             <div className="flex shrink-0 items-center gap-2">
               {reconnect && <ConnectLink label="Reconnect" href={startPath(c.workspace ?? '')} />}

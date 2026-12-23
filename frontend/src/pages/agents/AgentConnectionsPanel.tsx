@@ -9,7 +9,7 @@ import {
 } from '@/api/connections'
 import { getCsrfToken } from '@/api/base'
 import { ApiError } from '@/api/problem'
-import { ConnectOutcome, Scopes, SharingStatus, detailLine, disconnected, listed, missingScopes, sharePath } from '@/components/settings/ConnectionsPanel'
+import { ConnectionDetails, ConnectOutcome, Reach, SharingStatus, disconnected, lastUsed, listed, missingScopes, sharePath } from '@/components/settings/ConnectionsPanel'
 import { Button } from 'canopy-ui/ui'
 import { AccountRow } from '@/pages/agents/AccountRow'
 import { roleAllows } from '@/lib/workspaceRoles'
@@ -279,7 +279,7 @@ function ConnectionRow({
       testId={`agent-connection-${c.id}`}
       name={title}
       pill={pill}
-      detail={c.account_label}
+      detail={[c.account_label, lastUsed(c), lent && `Lent by ${c.granted_from}`].filter(Boolean).join(' · ')}
       action={
         !lent ? (
           <>
@@ -296,11 +296,7 @@ function ConnectionRow({
         ) : null
       }
     >
-      <p>
-        {detailLine(c)}
-        {lent && <> · Lent by {c.granted_from}</>}
-      </p>
-      <Scopes c={c} />
+      <Reach c={c} />
       {unfinished ? (
         <p className="text-warning" data-testid="unfinished">
           {`Signed in as ${c.account_label}, but ${name} can't use it until `}
@@ -319,18 +315,20 @@ function ConnectionRow({
           : missing ? <p className="text-warning">Its owner must reconnect to allow: {missing}</p> : null
       ) : (
         <>
-          <SharingStatus c={c} returnTo={returnTo} canChange={canChange} onChanged={onChanged} owner={agent} />
+          <SharingStatus
+            c={c}
+            returnTo={returnTo}
+            canChange={canChange}
+            onChanged={onChanged}
+            owner={agent}
+            screens={c.provider_calls ? (
+              <AgentScreenShares connectionId={c.id} agentName={name} workspace={c.workspace ?? ''} serverUse={!!c.server_use} />
+            ) : null}
+          />
           {!c.needs_reconnect && missing && <p className="text-warning">Reconnect to allow: {missing}</p>}
         </>
       )}
-      {!lent && !unfinished && c.usable && c.provider_calls && (
-        <AgentScreenShares
-          connectionId={c.id}
-          agentName={agent.name || agent.slug}
-          workspace={c.workspace ?? ''}
-          serverUse={!!c.server_use}
-        />
-      )}
+      <ConnectionDetails c={c} returnTo={returnTo} canChange={canChange} onChanged={onChanged} />
     </AccountRow>
   )
 }

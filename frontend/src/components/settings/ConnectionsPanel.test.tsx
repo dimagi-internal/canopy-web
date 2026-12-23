@@ -129,13 +129,13 @@ describe('ConnectionsPanel', () => {
     expect(line.querySelector('a')?.textContent).toBe('Share again')
   })
 
-  it('says how many runners hold it, and names them only when opened, once there are many', async () => {
+  it('keeps the runners that hold it folded under Details', async () => {
     listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({
       id: 'c1', statement: { version: 1, agents: ['eva'], my_computers: [], endorsers: [] }, holders: ['b1', 'b2', 'b3', 'b4'],
     })] })
     at('/settings')
-    expect(await screen.findByText('Held by 4 runners')).toBeTruthy()
-    expect((screen.getByTestId('holders') as HTMLDetailsElement).open).toBe(false)
+    expect(await screen.findByText('b1, b2, b3, b4')).toBeTruthy()
+    expect((screen.getByTestId('connection-details') as HTMLDetailsElement).open).toBe(false)
   })
 
   it('names the owner_changed refusal exactly', async () => {
@@ -144,10 +144,11 @@ describe('ConnectionsPanel', () => {
     expect(await screen.findByText('This account is connected with a vault key that is not yours now. Disconnect it first, then connect again.')).toBeTruthy()
   })
 
-  it('shows what the grant allows', async () => {
-    listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ scopes: ['api', 'refresh_token'] })] })
+  it('says what it can reach in words, with the provider’s own names under Details', async () => {
+    listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ scopes: ['https://www.googleapis.com/auth/gmail.send', 'x/drive.readonly'], reaches: ['Gmail', 'Drive (read only)'] })] })
     at('/settings')
-    expect(await screen.findByText('Scopes: api, refresh_token')).toBeTruthy()
+    expect((await screen.findByText('Gmail, Drive (read only)')).closest('details')).toBeNull()
+    expect(screen.getByText('gmail.send, x/drive.readonly').closest('details')?.open).toBe(false)
   })
 
   it('offers Reconnect when the grant needs it', async () => {
@@ -314,9 +315,9 @@ describe('ConnectionsPanel', () => {
         })],
       })
       at('/settings')
-      expect(await screen.findByText('Lent to: eva, echo')).toBeTruthy()
-      expect(screen.getByText('Used on your computers: Laptop (aaaa bbbb)')).toBeTruthy()
-      expect(screen.getByText('Held by: eva box')).toBeTruthy()
+      expect((await screen.findByTestId('shared-with')).textContent).toBe('Shared witheva; echo · Change')
+      expect(screen.getByText('Laptop (aaaa bbbb)')).toBeTruthy()
+      expect(screen.getByText('eva box').closest('details')).toBeTruthy()
       expect(href('Change who can use it')).toBe(SHARE)
       expect(screen.queryByText(/Not shared yet/)).toBeNull()
     })
@@ -331,13 +332,31 @@ describe('ConnectionsPanel', () => {
       })
       setGrantTools.mockResolvedValue({})
       at('/settings')
-      const echo = (await screen.findByLabelText('echo may use its tools:')) as HTMLSelectElement
+      const echo = (await screen.findByLabelText('echo')) as HTMLSelectElement
       expect(echo.selectedOptions[0].textContent).toBe('Read only')
       // A mix no preset names is shown as it is, never silently re-labelled.
-      const eva = screen.getByLabelText('eva may use its tools:') as HTMLSelectElement
+      const eva = screen.getByLabelText('eva') as HTMLSelectElement
       expect(eva.selectedOptions[0].textContent).toBe('read, reach')
       fireEvent.change(echo, { target: { value: '1' } })
       await waitFor(() => expect(setGrantTools).toHaveBeenCalledWith('c9', 'echo', ['read', 'change']))
+    })
+
+    it('sums up each team and lent agent once, with what they may do', async () => {
+      const tools = (agent: string, ...tool_classes: string[]) => ({ agent, tool_classes })
+      listMyConnections.mockResolvedValue({
+        providers: [PROVIDER],
+        connections: [conn({
+          statement: { version: 2, agents: ['ann', 'ben', 'cat', 'dan', 'echo'], my_computers: [], endorsers: [] },
+          team_shares: [
+            { team: 'board', name: 'Board', agents: ['ann', 'ben'], waiting: [], waiting_count: 0 },
+            { team: 'ops', name: 'Ops', agents: ['cat', 'dan'], waiting: [], waiting_count: 0 },
+          ],
+          agent_tools: [tools('ann', 'read'), tools('ben', 'read'), tools('cat', 'read'), tools('dan', 'read', 'change'), tools('echo', 'read')],
+        })],
+      })
+      at('/settings')
+      expect((await screen.findByTestId('shared-with')).textContent)
+        .toBe('Shared withBoard (2 agents): read only; Ops (2 agents): access differs by agent; echo: read only · Change')
     })
 
     it('names the machines still waiting and sends Give waiting machines a copy to the share page', async () => {
@@ -346,15 +365,16 @@ describe('ConnectionsPanel', () => {
         connections: [conn({ waiting: [{ agent: 'eva', runner: 'eva box' }, { agent: '', runner: 'Laptop' }] })],
       })
       at('/settings')
-      expect(await screen.findByText('Waiting for a machine that holds it: eva box (eva), Laptop')).toBeTruthy()
+      expect(await screen.findByText(/^Waiting for a machine that holds it: eva box \(eva\), Laptop/)).toBeTruthy()
       expect(href('Give waiting machines a copy')).toBe(SHARE)
     })
 
-    it('always offers a neutral way to check a shared connection’s machines', async () => {
+    it('has one link to the connection’s page, where everything about it is changed', async () => {
       listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn()] })
       at('/settings')
-      expect(await screen.findByRole('link', { name: 'Open to check its machines' })).toBeTruthy()
-      expect(href('Open to check its machines')).toBe(SHARE)
+      expect(await screen.findByRole('link', { name: 'Change who can use it' })).toBeTruthy()
+      expect(href('Change who can use it')).toBe(SHARE)
+      expect(screen.getAllByRole('link').filter((a) => a.getAttribute('href') === SHARE)).toHaveLength(1)
     })
 
     it('marks a connection still shared with classical keys, and only that one', async () => {
@@ -399,11 +419,10 @@ describe('ConnectionsPanel', () => {
   })
 })
 
-describe('ConnectionsPanel: Used by canopy-web', () => {
-  const WHY = 'With this on, project screens and apps can use this account with nobody present. '
+describe('ConnectionsPanel: Project screens', () => {
+  const WHY = 'With Project screens on, projects and apps can use this account with nobody present. '
     + 'If canopy-web were ever hacked, this account could be taken until you disconnect it.'
-  const PASSKEY = 'Changing this needs your passkey.'
-  const sw = () => screen.queryByRole('switch', { name: 'Used by canopy-web' }) as HTMLButtonElement | null
+  const sw = () => screen.queryByRole('switch', { name: 'Project screens' }) as HTMLButtonElement | null
 
   beforeEach(() => { turnOffServerUse.mockResolvedValue(conn()) })
 
@@ -414,7 +433,7 @@ describe('ConnectionsPanel: Used by canopy-web', () => {
     })
     at('/settings')
     await screen.findByText('jj@dimagi.com')
-    expect(screen.queryByText(/Used by canopy-web/)).toBeNull()
+    expect(screen.queryByText(/Project screens/)).toBeNull()
     expect(screen.queryByText(WHY)).toBeNull()
   })
 
@@ -425,35 +444,31 @@ describe('ConnectionsPanel: Used by canopy-web', () => {
     at('/settings')
     expect(await screen.findByText(WHY)).toBeTruthy()
     expect(sw()?.getAttribute('aria-checked')).toBe('true')
-    expect(screen.queryByText(PASSKEY)).toBeNull()
     fireEvent.click(sw()!)
     await waitFor(() => expect(turnOffServerUse).toHaveBeenCalledWith(7))
     await waitFor(() => expect(listMyConnections).toHaveBeenCalledTimes(2))
   })
 
-  it('turning off a shared one goes to Share, with the passkey sentence', async () => {
+  it('turning off a shared one goes to Share', async () => {
     listMyConnections.mockResolvedValue({
       providers: [PROVIDER], connections: [conn({ state: 'active', provider_calls: true, server_use: true, server_reachable: true })],
     })
     at('/settings/connections')
     expect(await screen.findByText(WHY)).toBeTruthy()
     expect(sw()).toBeNull()
-    expect(screen.getByText(PASSKEY)).toBeTruthy()
-    const a = screen.getByRole('link', { name: 'Turn off Used by canopy-web' })
+    const a = screen.getByRole('link', { name: 'Turn off Project screens' })
     expect(a.getAttribute('href')).toBe('/w/w/connections/7?return_to=%2Fsettings%2Fconnections')
     expect(turnOffServerUse).not.toHaveBeenCalled()
   })
 
-  it.each(['unshared', 'active'])('turning it on (%s) always goes to Share, with the passkey sentence', async (state) => {
+  it.each(['unshared', 'active'])('turning it on (%s) always goes to Share', async (state) => {
     listMyConnections.mockResolvedValue({
       providers: [PROVIDER], connections: [conn({ state, provider_calls: true, server_use: false })],
     })
     at('/settings/connections')
-    expect(await screen.findByText(WHY)).toBeTruthy()
-    expect(sw()).toBeNull()
-    expect(screen.getByText(PASSKEY)).toBeTruthy()
-    const a = screen.getByRole('link', { name: 'Turn on Used by canopy-web' })
+    const a = await screen.findByRole('link', { name: 'Turn on Project screens' })
     expect(a.getAttribute('href')).toBe('/w/w/connections/7?return_to=%2Fsettings%2Fconnections&turn_on=canopy-web')
+    expect(sw()).toBeNull()
     expect(turnOffServerUse).not.toHaveBeenCalled()
   })
 
@@ -480,7 +495,7 @@ describe('ConnectionsPanel: Used by canopy-web', () => {
     expect(screen.getByText('Not working')).toBeTruthy()
     expect(screen.queryByText('Off')).toBeNull()
     expect(screen.queryByText('On')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Turn off Used by canopy-web' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off Project screens' }))
     await waitFor(() => expect(turnOffServerUse).toHaveBeenCalledWith(7))
   })
 
@@ -491,7 +506,7 @@ describe('ConnectionsPanel: Used by canopy-web', () => {
     })
     at('/settings')
     expect(await screen.findByText('Not working')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Turn off Used by canopy-web' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Turn off Project screens' })).toBeTruthy()
     expect(screen.getByText("canopy-web can't open this sign-in. Share it again to fix it; connecting again would stop your machines.")).toBeTruthy()
     expect(screen.queryByText(/Connect again to fix it/)).toBeNull()
   })
@@ -519,7 +534,7 @@ describe('ConnectionsPanel: Used by canopy-web', () => {
       })
       at('/settings')
       expect(await screen.findByText(CLEARS)).toBeTruthy()
-      expect(screen.getByRole('switch', { name: 'Used by canopy-web' }).getAttribute('aria-checked')).toBe('true')
+      expect(screen.getByRole('switch', { name: 'Project screens' }).getAttribute('aria-checked')).toBe('true')
       expect(screen.queryByText(/Not shared yet/)).toBeNull()
       expect(screen.getByText(/No agents or computers can use it yet/)).toBeTruthy()
       expect(screen.queryByText(/Project screens and apps can use it/)).toBeNull()
@@ -533,18 +548,18 @@ describe('ConnectionsPanel: Used by canopy-web', () => {
     })
     at('/settings')
     expect(await screen.findByText(/Not shared yet: no agent or computer can use it/)).toBeTruthy()
-    expect(screen.queryByText('Used by canopy-web')).toBeNull()
+    expect(screen.queryByText('Project screens')).toBeNull()
     expect(screen.queryByRole('switch')).toBeNull()
     expect(screen.getByText(/sealed to your vault key, so canopy cannot read them\. You choose/)).toBeTruthy()
   })
 
-  it('does not claim canopy cannot read an account that has Used by canopy-web on', async () => {
+  it('does not claim canopy cannot read an account that has Project screens on', async () => {
     listMyConnections.mockResolvedValue({
       providers: [PROVIDER],
       connections: [conn({ state: 'unshared', provider_calls: true, server_use: true, server_reachable: true })],
     })
     at('/settings')
-    expect(await screen.findByText(/so canopy cannot read them, except any with Used by canopy-web on\./)).toBeTruthy()
+    expect(await screen.findByText(/so canopy cannot read them, except any with Project screens on\./)).toBeTruthy()
   })
 
   it('a dead sign-in says what that means where canopy-web can use one', async () => {

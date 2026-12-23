@@ -78,6 +78,13 @@ class GoogleProvider(Provider):
         f"{_SCOPE}documents": "Read and change documents",
         f"{_SCOPE}drive.file": "Create files in Drive (and use only those)",
     }
+    scope_areas = {
+        **{f"{_SCOPE}gmail.{s}": "Gmail" for s in ("readonly", "compose", "send", "modify")},
+        **{f"{_SCOPE}calendar.{s}": "Calendar" for s in ("readonly", "events")},
+        **{f"{_SCOPE}drive.{s}": "Drive" for s in ("readonly", "metadata", "file")},
+        f"{_SCOPE}documents": "Docs",
+        f"{_SCOPE}spreadsheets": "Sheets",
+    }
     rotates_refresh_token = False
     # Revoking at Google ends every token of that account on this OAuth client, so
     # a grant refused at connect is only dropped: other connections may hold one.

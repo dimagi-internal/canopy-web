@@ -177,6 +177,8 @@ class Provider:
     required_scopes: ClassVar[tuple[str, ...]] = ()
     # Extra scopes a workspace may choose, scope -> what to call it in the UI.
     scope_choices: ClassVar[Mapping[str, str]] = {}
+    # What a scope reaches, scope -> a word or two for the account's row ("Gmail"); see `reach_of`.
+    scope_areas: ClassVar[Mapping[str, str]] = {}
     option_fields: ClassVar[tuple[OptionField, ...]] = ()
     # Options that say WHICH authorization server the client belongs to: like the
     # client id, they cannot change while connections were made with the app.
@@ -382,6 +384,16 @@ class Provider:
         body = self._token({"grant_type": "refresh_token", "refresh_token": refresh_token}, "refresh",
                            allow_redirects=False)
         return self._token_response(body)
+
+    @classmethod
+    def reach_of(cls, granted: tuple[str, ...]) -> list[str]:
+        """What a grant reaches, as a person says it: each area once, in `scope_areas` order, "(read only)" when
+        every scope held for it ends `.readonly`. Empty when the provider names no area for them."""
+        areas: dict[str, list[str]] = {}
+        for scope, area in cls.scope_areas.items():
+            if scope in granted:
+                areas.setdefault(area, []).append(scope)
+        return [f"{a} (read only)" if all(s.endswith(".readonly") for s in held) else a for a, held in areas.items()]
 
     def missing_scopes(self, granted: tuple[str, ...]) -> tuple[str, ...]:
         """The required scopes a grant lacks: the provider's own required ones
