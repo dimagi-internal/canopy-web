@@ -10,10 +10,19 @@ already treats a CLI behind the plugin as a fault it refreshes (`canopy.cli`,
 runner/ec2/cloud_runner.py); this is the laptop half.
 
 In the background, at start and every CHECK_SECONDS: update the canopy marketplace,
-compare `canopy --version` with the plugin manifest, and when the CLI is BEHIND, run the
-reinstall canopy's own doctor names (`uv tool install --reinstall --force <clone>`).
-Only behind: a CLI ahead of the clone is a developer's install and is left alone. No
-CLI at all is left alone too — installing it is setup's job, not a refresh's.
+compare `canopy --version` with the plugin manifest, and when the CLI is BEHIND, reinstall
+it from the clone. Only behind: a CLI ahead of the clone is a developer's install and is
+left alone.
+
+A failed update must leave the old CLI working. `uv tool install --reinstall --force`
+removes the installed tool BEFORE it builds the new one, so a build that fails deletes the
+command; `uv tool upgrade --reinstall` builds first. So a working CLI that came from this
+clone is upgraded, and only one from elsewhere, or one that does not run, is installed over.
+
+No CLI at all is left alone — installing it is setup's job — unless this updater lost it: a
+marker (`~/.canopy/cli-reinstall.json`) is written before each reinstall and removed once a
+CLI is there after it. Marker and no CLI means a reinstall failed or was cut off, and the
+next check puts the command back, with what was installed beside it.
 
 Fail-open everywhere: no uv, no clone, a reinstall that fails (on Windows a running
 canopy.exe cannot be replaced) — each is one log line, and the next check tries again.
@@ -131,8 +140,38 @@ def versions(home: Optional[Path] = None, run: Runner = subprocess.run, *, now: 
     return dict(out)
 
 
+def _marker(home: Path) -> Path:
+    return home / ".canopy" / "cli-reinstall.json"
+
+
+def _mark(home: Path, with_args: list[str]) -> None:
+    try:
+        _marker(home).parent.mkdir(parents=True, exist_ok=True)
+        _marker(home).write_text(json.dumps({"with": with_args}), encoding="utf-8")
+    except OSError:
+        logger.debug("could not write the canopy CLI reinstall marker", exc_info=True)
+
+
+def _unmark(home: Path) -> None:
+    try:
+        _marker(home).unlink(missing_ok=True)
+    except OSError:
+        logger.debug("could not remove the canopy CLI reinstall marker", exc_info=True)
+
+
+def _lost(home: Path) -> Optional[list[str]]:
+    """The `--with` arguments of a reinstall that never finished; None when there is none."""
+    try:
+        kept = json.loads(_marker(home).read_text(encoding="utf-8")).get("with")
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [str(a) for a in kept] if isinstance(kept, list) else []
+
+
 def check(home: Optional[Path] = None, run: Runner = subprocess.run) -> str:
-    """One check; returns what it did ("current", "refreshed", or why it skipped)."""
+    """One check; returns what it did ("current", "refreshed", "restored", or why it skipped)."""
     home = home or Path.home()
     env = _env(home)
     from .desktop import claude_cli
@@ -150,28 +189,43 @@ def check(home: Optional[Path] = None, run: Runner = subprocess.run) -> str:
     if not want:
         return "no canopy marketplace clone"
     cli = canopy_cli(home)
-    if cli is None:
+    lost = _lost(home) if cli is None else None
+    if cli is None and lost is None:
         return "no canopy CLI"
-    have = _parse(_version_of([cli, "--version"], run, env))
+    have = _parse(_version_of([cli, "--version"], run, env)) if cli is not None else ()
     if have and have >= want:
+        _unmark(home)
         return "current"
     uv = _uv(home)
     if uv is None:
         logger.warning("canopy CLI %s is behind the plugin %s, and there is no uv to reinstall it",
                        ".".join(map(str, have)) or "?", ".".join(map(str, want)))
         return "no uv"
+    clone = marketplace_clone(home)
+    # Keep what was installed beside canopy (the KB engine, readers): a bare install drops
+    # every `--with` (cli_extras). An upgrade keeps them by itself.
+    extras = lost if lost is not None else cli_extras.with_args(home)
+    source = cli_extras.source_dir(home)
+    if have and source and Path(source) == clone:
+        cmd = [uv, "tool", "upgrade", "--reinstall", "canopy"]
+    else:
+        cmd = [uv, "tool", "install", "--reinstall", "--force", *extras, str(clone)]
+    _mark(home, extras)
     try:
-        # Keep what was installed beside canopy (the KB engine, readers): a bare reinstall
-        # drops every `--with` (cli_extras).
-        out = run([uv, "tool", "install", "--reinstall", "--force",
-                   *cli_extras.with_args(home), str(marketplace_clone(home))],
-                  capture_output=True, text=True, timeout=TIMEOUT, env=env, **no_window())
+        out = run(cmd, capture_output=True, text=True, timeout=TIMEOUT, env=env, **no_window())
     except (OSError, subprocess.SubprocessError) as e:
         logger.warning("canopy CLI reinstall failed (%s)", e)
         return "reinstall failed"
+    finally:
+        if canopy_cli(home) is not None:
+            _unmark(home)
     if out.returncode != 0:
         logger.warning("canopy CLI reinstall failed: %s", (out.stderr or out.stdout)[-400:])
         return "reinstall failed"
+    if lost is not None:
+        logger.info("canopy CLI restored at %s: an earlier reinstall had removed it",
+                    ".".join(map(str, want)))
+        return "restored"
     logger.info("canopy CLI %s -> %s (reinstalled from the marketplace clone)",
                 ".".join(map(str, have)) or "?", ".".join(map(str, want)))
     return "refreshed"

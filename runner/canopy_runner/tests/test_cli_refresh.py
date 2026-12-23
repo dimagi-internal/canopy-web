@@ -124,3 +124,58 @@ def test_versions_fail_open_to_unknown(box, monkeypatch):
     monkeypatch.setattr(cli_refresh, "canopy_cli", lambda home: None)
     got = cli_refresh.versions(home=box / "nowhere", run=_runner("0.2.1", []), now=1.0)
     assert got == {"canopy_version": "", "canopy_plugin_version": ""}
+
+
+def _receipt(box, monkeypatch, directory, extra=""):
+    tools = box / "tools"
+    monkeypatch.setenv("UV_TOOL_DIR", str(tools))
+    (tools / "canopy").mkdir(parents=True)
+    (tools / "canopy/uv-receipt.toml").write_text(
+        f"[tool]\nrequirements = [{{ name = \"canopy\", directory = '{directory}' }}{extra}]\n")
+
+
+def test_a_working_cli_from_the_clone_is_upgraded_so_a_failed_build_keeps_it(box, monkeypatch):
+    """`uv tool install --reinstall` removes the old tool before it builds the new one."""
+    _receipt(box, monkeypatch, box / ".claude/plugins/marketplaces/canopy")
+    calls = []
+    assert cli_refresh.check(home=box, run=_runner("0.2.685", calls)) == "refreshed"
+    assert calls[-1][1:] == ["tool", "upgrade", "--reinstall", "canopy"]
+
+
+def test_a_cli_from_elsewhere_or_that_does_not_run_is_installed_over(box, monkeypatch):
+    _receipt(box, monkeypatch, "/somewhere/else")
+    calls = []
+    cli_refresh.check(home=box, run=_runner("0.2.685", calls))
+    assert calls[-1][1:3] == ["tool", "install"]
+    (box / "tools/canopy/uv-receipt.toml").unlink()
+    (box / "tools/canopy").rmdir()
+    (box / "tools").rmdir()
+    _receipt(box, monkeypatch, box / ".claude/plugins/marketplaces/canopy")
+    cli_refresh.check(home=box, run=_runner("", calls))
+    assert calls[-1][1:3] == ["tool", "install"]
+
+
+def test_a_cli_a_failed_reinstall_removed_is_put_back_with_its_extras(box, monkeypatch):
+    _receipt(box, monkeypatch, "/somewhere/else", ', { name = "openpyxl" }')
+    cli = box / ".local/bin/canopy"
+    monkeypatch.setattr(cli_refresh, "canopy_cli", lambda home: str(cli) if cli.exists() else None)
+
+    def fails(cmd, **kw):
+        if cmd[-1] == "--version":
+            return subprocess.CompletedProcess(cmd, 0, "canopy 0.2.685", "")
+        cli.unlink(missing_ok=True)
+        (box / "tools/canopy/uv-receipt.toml").unlink(missing_ok=True)
+        return subprocess.CompletedProcess(cmd, 1, "", "build failed")
+    assert cli_refresh.check(home=box, run=fails) == "reinstall failed"
+    assert cli_refresh.check(home=box, run=fails) == "reinstall failed"  # still tried again
+    calls = []
+
+    def works(cmd, **kw):
+        calls.append(cmd)
+        cli.write_text("")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    assert cli_refresh.check(home=box, run=works) == "restored"
+    assert calls[-1][1:7] == ["tool", "install", "--reinstall", "--force", "--with", "openpyxl"]
+    # Put back, so a person who removes it later is not overruled.
+    cli.unlink()
+    assert cli_refresh.check(home=box, run=works) == "no canopy CLI"

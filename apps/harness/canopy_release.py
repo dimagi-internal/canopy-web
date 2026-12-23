@@ -199,9 +199,11 @@ def rsa_writer(health: dict | None, now: datetime) -> RsaWriter:
         plugin = str(health.get("canopy_plugin_version") or "").strip()
         if parse(plugin):
             return RsaWriter("no_cli", "", reported_at, (
-                f"no canopy CLI: its runner reports canopy plugin {plugin}, but no `canopy` command "
-                "answered on it (a box from the downloadable installer has none). It passes on no "
-                "vault keys, so the guard never refuses it; `canopy update` would not change that."))
+                f"no canopy CLI: the `canopy` command is missing or not working on this computer (its "
+                f"canopy plugin, {plugin}, is separate). It passes on no vault keys, so the guard never "
+                "refuses it. If it was set up with the command, put it back with `uv tool install "
+                "--reinstall --force ~/.claude/plugins/marketplaces/canopy`; one set up with the "
+                "downloadable installer never had it and needs nothing."))
         return RsaWriter("behind", "", reported_at,
                          "reports no canopy version (its runner is too old to say): run `canopy update` on it")
     return RsaWriter("behind", have, reported_at,
