@@ -36,7 +36,7 @@ from django.http import HttpRequest, HttpResponse
 from ninja import Router, Status
 from ninja.errors import HttpError
 
-from apps.agents import access, creation
+from apps.agents import access, creation, mailbox
 from apps.agents import definition_store as store
 from apps.agents.creation import RESERVED_SLUGS, NoOwnerError, creating_owner
 from apps.agents.gates import agent_for_admin, agent_for_edit, agent_for_read
@@ -278,6 +278,10 @@ def create_stored_agent(request: HttpRequest, payload: StoredAgentIn) -> Status:
     owner; 403 `no_owner` when neither may create agents in the workspace. 409 `exists` when
     the slug is taken.
 
+    `mailbox` becomes the agent's address, in its settings and in its files; one on a mail
+    domain the workspace hosts also gets its route when the caller may manage the
+    workspace's mail (`mailbox_route` says what happened).
+
     With `files`, revision 1 is the scaffold with those files laid over it, held to the file
     policy, and the files canopy writes itself rewritten: one the policy refuses refuses the
     create (422 `policy` with `problems`), or with `drop_refused` is left out and listed in
@@ -301,6 +305,7 @@ def create_stored_agent(request: HttpRequest, payload: StoredAgentIn) -> Status:
         raise ProblemError(409, f"The slug '{slug}' is taken", type_=TYPE_CONFLICT,
                            detail="Agent slugs are unique across canopy. Pick another name.",
                            members={"error": "exists"})
+    email, google = _address(payload.mailbox, "mailbox"), _address(payload.google_account, "google_account")
     files: dict[str, tuple[bytes, bool]] = {}
     for f in payload.files:
         if f.path in files:
@@ -324,9 +329,11 @@ def create_stored_agent(request: HttpRequest, payload: StoredAgentIn) -> Status:
             slug=slug, name=payload.name.strip(), mandate=payload.mandate.strip(),
             stakeholders=payload.stakeholders.strip(), workspace=home,
             owner=owner, by=request.user, act_as=grant, files=files, bundle=bundle,
-            message=payload.message.strip(), drop_refused=payload.drop_refused)
+            message=payload.message.strip(), drop_refused=payload.drop_refused,
+            email=email, google_account=google)
     except services.Refused as exc:
         raise _problem(exc) from None
+    route = mailbox.ensure_route(agent, by=request.user) if email else "none"
     rev = agent.live_revision
     audit.note_change(scope=f"agent:{agent.slug}/definition", before=None,
                       after={"source": "stored", "revision": rev.number, "root_sha256": rev.root_sha256},
@@ -337,7 +344,16 @@ def create_stored_agent(request: HttpRequest, payload: StoredAgentIn) -> Status:
     return Status(201, StoredAgentOut(slug=agent.slug, name=agent.name, workspace=agent.workspace_id,
                                       revision=rev.number, root_sha256=rev.root_sha256,
                                       owner=getattr(agent.owner, "email", "") or "", acted_by=_acted_by(grant),
-                                      dropped=dropped))
+                                      dropped=dropped, mailbox=agent.email or "", mailbox_route=route))
+
+
+def _address(value: str, field: str) -> str:
+    """`value` as an email address ("" stays ""), or 422."""
+    value = value.strip()
+    local, _, domain = value.rpartition("@")
+    if value and (not local or not domain or "@" in local or any(c.isspace() for c in value)):
+        raise ProblemError(422, f"{field} is not an email address", type_=TYPE_VALIDATION)
+    return value
 
 
 def _decode(b64: str, path: str) -> bytes:

@@ -3,8 +3,9 @@
     GET /plugins/marketplace.json  -> `catalog(user)`: marketplace `canopy-agents`
 
 ONE CATALOG PER PERSON, NOT PER WORKSPACE. It covers every
-agent with a github.com repo in every workspace the caller is a member of, at
-any role, across all their organisations, so the install name does not depend
+agent with a definition Claude Code can fetch (a github.com repo, or a stored
+agent's canopy-hosted one) in every workspace the caller is a member of, at any
+role, across all their organisations, so the install name does not depend
 on which workspace an agent lives in, and survives the agent moving.
 
 PLUGINS, NOT INSTANCES. The catalog lists CODE. Two `Agent` rows (in two
@@ -15,12 +16,18 @@ source (repo, ref), and named from the plugin's own `plugin.json` name (falling
 back to the repo name), never from `Agent.slug`. Which instance a person works
 with (workspace, vault, config) is the agent's own setup command's job.
 
-CANOPY NEVER LENDS GITHUB ACCESS. Each entry is a `github` plugin source, which
+CANOPY NEVER LENDS GITHUB ACCESS. A repo agent's entry is a `github` plugin source, which
 Claude Code fetches with the installing person's OWN git credentials. canopy
 only decides which plugins to LIST; whether you can INSTALL one is decided by
 GitHub — you need read access to the agent's repo. The only GitHub read canopy
 makes is an ANONYMOUS fetch of `plugin.json` for the entry's name (it succeeds
 for a public repo; a private one falls back to the repo name).
+
+A STORED AGENT IS A `url` SOURCE: its canopy-hosted repository (`definition_store.git_url`),
+named by its slug, which is the name canopy writes into its plugin.json. Git signs in to
+it as the installing person (`canopy workspace connect` registers the credential helper),
+and the repository is served to the same people this catalog lists it to: the members
+of the agent's workspace.
 
 UPDATES. Claude Code tracks the repo itself: it computes a plugin's version from
 `plugin.json`'s `version`, else the entry's, else the commit sha, and updates an
@@ -37,10 +44,12 @@ from dataclasses import dataclass, field
 import requests
 from django.core.cache import cache
 
+from apps.agents import definition_store
 from apps.agents.credentials.delegations import agent_repo
+from apps.agents.definition import agent_definition_key
 from apps.agents.models import Agent
-from apps.workspaces import services as wsvc
 from apps.workspaces import links as wslinks
+from apps.workspaces import services as wsvc
 
 logger = logging.getLogger(__name__)
 
@@ -64,18 +73,17 @@ def catalog_url() -> str:
 
 
 def member_agents(user) -> list[Agent]:
-    """Agents with a github.com repo in any workspace `user` belongs to, oldest first.
+    """Agents with a github.com repo, or a published stored definition, in any workspace
+    `user` belongs to, oldest first.
 
     Membership is `user_workspace_slugs`: direct memberships at any role, plus
     the descendants of workspaces they own (the only access the tree grants)."""
     slugs = wsvc.user_workspace_slugs(user)
     if not slugs:
         return []
-    # A stored agent is in no catalog: a laptop gets it with `canopy agent use`, which
-    # materializes it (docs/architecture/stored-agents.md).
-    agents = (Agent.objects.filter(workspace_id__in=slugs).exclude(repo_url="").exclude(source=Agent.STORED)
+    agents = (Agent.objects.filter(workspace_id__in=slugs).exclude(repo_url="", source=Agent.REPO)
               .order_by("created_at", "slug"))
-    return [a for a in agents if agent_repo(a)]
+    return [a for a in agents if (a.live_revision_id if a.is_stored else agent_repo(a))]
 
 
 def _ref(agent: Agent) -> str:
@@ -85,12 +93,18 @@ def _ref(agent: Agent) -> str:
 
 def source_key(agent: Agent) -> tuple[str, str]:
     """What identifies a plugin: its repo and ref ("" = the default branch).
-    (`Agent` has no plugin subdirectory; every agent repo has its plugin at the root.)"""
+    (`Agent` has no plugin subdirectory; every agent repo has its plugin at the root.)
+    A stored agent's definition is its own, so it is always its own plugin."""
+    if agent.is_stored:
+        return agent_definition_key(agent), ""
     return agent_repo(agent).lower(), _ref(agent)
 
 
 def plugin_source(agent: Agent) -> dict:
-    """The `github` source for `agent`'s repo — fetched with the user's own git."""
+    """Where Claude Code fetches `agent`'s plugin, with the user's own git: its `github`
+    repo, or a stored agent's canopy-hosted repository."""
+    if agent.is_stored:
+        return {"source": "url", "url": definition_store.git_url(agent)}
     source = {"source": "github", "repo": agent_repo(agent)}
     if _ref(agent):
         source["ref"] = _ref(agent)
@@ -109,7 +123,9 @@ def _raw_get(url: str):
 
 def plugin_name(agent: Agent) -> str:
     """The plugin's own `plugin.json` name, read anonymously and cached; else the
-    repo name."""
+    repo name. A stored agent's is its slug: canopy writes that plugin.json."""
+    if agent.is_stored:
+        return _safe_name(agent.slug)
     repo = agent_repo(agent)
     fallback = _safe_name(repo.split("/", 1)[1])
     ref = _ref(agent) or "HEAD"
@@ -184,19 +200,20 @@ def entry(plugin: _Plugin) -> dict:
 
 
 def plugin_refs(user) -> dict[int, dict]:
-    """`{agent id: {"repo", "name"}}` for every agent in the user's catalog —
+    """`{agent id: {"repo", "name"}}` for every agent in the user's catalog that has a
+    GitHub repo (a stored agent has none to name) —
     the SAME names the catalog lists (fork qualification included), so the
     agents API and `marketplace.json` cannot disagree on what to install."""
     return {a.id: {"repo": agent_repo(p.first), "name": p.name}
-            for p in plugins_for(user) for a in p.instances}
+            for p in plugins_for(user) if not p.first.is_stored for a in p.instances}
 
 
 def plugin_ref(agent: Agent, refs: dict[int, dict] | None = None) -> dict | None:
     """The plugin `agent` is an instance of, as its caller's catalog names it,
-    or None when it has no github.com repo (it is not in any catalog)."""
+    or None when it has no github.com repo."""
     if refs is not None and agent.id in refs:
         return refs[agent.id]
-    if not agent.repo_url or not agent_repo(agent):
+    if agent.is_stored or not agent.repo_url or not agent_repo(agent):
         return None
     return {"repo": agent_repo(agent), "name": plugin_name(agent)}
 
@@ -208,6 +225,7 @@ def catalog(user) -> dict:
         "name": MARKETPLACE_NAME,
         "owner": {"name": "canopy", "url": wslinks.public_url("/")},
         "description": ("The canopy agents in your workspaces, as Claude Code plugins. "
-                        "Installing one needs your own read access to its GitHub repo."),
+                        "Installing one kept on GitHub needs your own read access to its repo; "
+                        "one kept in canopy needs only your canopy sign-in."),
         "plugins": [entry(p) for p in plugins_for(user)],
     }

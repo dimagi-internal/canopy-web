@@ -6222,6 +6222,10 @@ export interface paths {
          *     owner; 403 `no_owner` when neither may create agents in the workspace. 409 `exists` when
          *     the slug is taken.
          *
+         *     `mailbox` becomes the agent's address, in its settings and in its files; one on a mail
+         *     domain the workspace hosts also gets its route when the caller may manage the
+         *     workspace's mail (`mailbox_route` says what happened).
+         *
          *     With `files`, revision 1 is the scaffold with those files laid over it, held to the file
          *     policy, and the files canopy writes itself rewritten: one the policy refuses refuses the
          *     create (422 `policy` with `problems`), or with `drop_refused` is left out and listed in
@@ -37511,6 +37515,16 @@ export interface components {
             readonly acted_by?: components["schemas"]["DefinitionActedByOut"] | null;
             /** Dropped */
             readonly dropped?: readonly string[];
+            /**
+             * Mailbox
+             * @default
+             */
+            readonly mailbox: string;
+            /**
+             * Mailbox Route
+             * @default none
+             */
+            readonly mailbox_route: string;
         };
         /** DefinitionNewFileIn */
         readonly DefinitionNewFileIn: {
@@ -37541,6 +37555,16 @@ export interface components {
             readonly stakeholders: string;
             /** Workspace */
             readonly workspace: string;
+            /**
+             * Mailbox
+             * @default
+             */
+            readonly mailbox: string;
+            /**
+             * Google Account
+             * @default
+             */
+            readonly google_account: string;
             /** Files */
             readonly files?: readonly components["schemas"]["DefinitionNewFileIn"][];
             /** Bundle B64 */

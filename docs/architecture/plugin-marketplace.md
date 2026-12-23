@@ -13,18 +13,24 @@ listed; it stays publicly installable from GitHub because it is what gives a new
 the token this catalog needs. The catalog is not at `/agents/marketplace.json` because
 `/agents/*` is the SPA's redirect.
 
-A **stored agent** (its repository hosted by canopy, not GitHub; [stored-agents.md](stored-agents.md)) is in no catalog: `services.member_agents` leaves it out, and a laptop gets it with `canopy agent use <slug>`, which clones its live revision from canopy and installs it from that directory.
+A **stored agent** (its repository hosted by canopy, not GitHub; [stored-agents.md](stored-agents.md))
+is listed once it has a live revision: a **`url` source** on its canopy-hosted git
+repository (`definition_store.git_url`), named by its slug. That repository is served to
+the members of the agent's workspace, the same people the catalog lists it to, and git signs in
+as the installing person: `canopy workspace connect` (run by `/canopy:setup`) registers
+`canopy agent definition credential` as git's credential helper for canopy's host.
+`canopy agent use <slug>` installs from a local clone instead and needs no catalog.
 
 ## Rules
 
 1. **One catalog per person, not per workspace.** Membership decides what is *listed*
    (`wsvc.user_workspace_slugs`: direct membership at any role plus the descendants of
    a workspace you own). A person with no memberships gets a valid, empty catalog.
-2. **canopy never lends GitHub access.** Every entry is a **`github` plugin source** on
+2. **canopy never lends GitHub access.** Every repo agent's entry is a **`github` plugin source** on
    the agent's repo (`services.plugin_source`), which Claude Code fetches with the
    installing person's **own** git credentials, so installing needs their own read
    access to the repo; being listed is not being able to install. canopy builds no
-   archives and holds no plugin bytes. Its one GitHub read is **anonymous**: it fetches
+   archives. Its one GitHub read is **anonymous**: it fetches
    `.claude-plugin/plugin.json` from `raw.githubusercontent.com` for the entry's name
    (`services.plugin_name`, cached 1 hour); a private repo falls back to the repo name,
    so keep the plugin name equal to the repo name.
@@ -38,8 +44,8 @@ A **stored agent** (its repository hosted by canopy, not GitHub; [stored-agents.
    `<name>--<owner>-<repo>[--<ref>]` and logged (`services.plugins_for`); nothing is
    dropped. Which instance a local install binds to is chosen at setup by the agent's
    own `/<plugin>:setup`, not by the catalog; secrets live in the agent's Canopy vault,
-   which the catalog never names. `GET /api/agents/` carries `plugin: {repo, name}` from
-   the same function (`services.plugin_refs`), so the two cannot disagree.
+   which the catalog never names. `GET /api/agents/` carries `plugin: {repo, name}` for
+   repo agents from the same function (`services.plugin_refs`), so the two cannot disagree.
 4. **A plugin sits at its repo's root** (`.claude-plugin/plugin.json`): `Agent` has no
    subdirectory field.
 5. `Agent.repo_ref` blank or `main` omits `ref` from the source, so Claude Code follows
@@ -54,7 +60,7 @@ self-enforcing, which is why `LoginRequiredMiddleware` admits the path). Send
 `canopy-web-mcp-headers.js` sends to `/api/mcp/` (`BearerTokenAuthMiddleware` resolves
 it); a delegated token also works; a contact token or a confined session's `cct_…`
 token has no user and gets a 401. The header is needed for `marketplace.json` only;
-plugins come from GitHub via the user's git (SSH key, or `gh auth login && gh auth
+GitHub-hosted plugins come from GitHub via the user's git (SSH key, or `gh auth login && gh auth
 setup-git`). Users with no GitHub SSH key set `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`:
 installs and updates do not fall back to HTTPS on their own.
 
