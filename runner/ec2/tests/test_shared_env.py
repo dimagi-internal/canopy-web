@@ -174,12 +174,35 @@ def test_as_root_every_command_runs_as_the_build_user(se):
     assert se.as_build_user(run, None) is run
 
 
-def test_only_two_generations_are_kept(se, tmp_path):
+def test_only_two_generations_are_kept(se, tmp_path, monkeypatch):
+    monkeypatch.setattr(se, "generations_running", lambda prefix: set())
     world = World(se)
     names = [_build(se, tmp_path, world, force=True, now=1_800_000_000 + i * 10)["built"] for i in range(4)]
     left = sorted(p.name for p in (tmp_path / "shared" / "gens").iterdir())
     assert left == sorted(names[-2:])
     assert se.current_gen(tmp_path / "shared").name == names[-1]
+
+
+@pytest.mark.parametrize("running, kept", [("oldest", {0, 2, 3}), (None, {0, 1, 2, 3})])
+def test_a_generation_a_turn_runs_from_is_kept(se, tmp_path, monkeypatch, running, kept):
+    monkeypatch.setattr(se, "generations_running", lambda prefix: None)   # cannot be known: keep all
+    world = World(se)
+    names = [_build(se, tmp_path, world, force=True, now=1_800_000_000 + i * 10)["built"] for i in range(4)]
+    se.prune_generations(tmp_path / "shared", running=lambda p: {names[0]} if running else None)
+    assert {p.name for p in (tmp_path / "shared" / "gens").iterdir()} == {names[i] for i in kept}
+
+
+def test_the_generations_running_are_read_from_processes(se, tmp_path):
+    prefix, proc = tmp_path / "shared", tmp_path / "proc"
+    for pid, exe, cmd in (("10", prefix / "gens" / "G1" / "node" / "bin" / "node", "node\0x"),
+                          ("11", "/usr/bin/python3", f"python3\0{prefix}/gens/G2/bin/canopy\0mcp"),
+                          ("12", "/usr/bin/bash", "bash")):
+        (proc / pid).mkdir(parents=True)
+        (proc / pid / "exe").symlink_to(exe)
+        (proc / pid / "cmdline").write_text(cmd)
+    (proc / "13").mkdir()                                         # one that has just ended
+    assert se.generations_running(prefix, proc=proc) == {"G1", "G2"}
+    assert se.generations_running(prefix, proc=tmp_path / "none") is None
 
 
 # ── read-only, and proved so ────────────────────────────────────────────────
