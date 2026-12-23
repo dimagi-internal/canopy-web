@@ -1,11 +1,13 @@
-import type { JSX } from 'react'
+import { useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
 
 import { getPulseProducts, type PulseProductOut } from '@/api/products'
 import type { PulseWeekOut } from '@/api/pulse'
+import { EmptyState } from '@/components/EmptyState'
 import { useLoad } from '@/hooks/useLoad'
 import { scopedPath } from '@/lib/scopedLinks'
-import { AreaHistory, ProductAreas } from './ProductAreas'
+import { AreaHistory } from './AreaEditing'
+import { ProductAreas, wasReported } from './ProductAreas'
 import { AddProduct, ProductConnection } from './ProductConnection'
 import { headlineIndex, weekLabel } from './pulseMath'
 
@@ -13,15 +15,17 @@ import { headlineIndex, weekLabel } from './pulseMath'
 // busy-areas rule (`apps/pulse/products.py`). The areas themselves are `ProductAreas.tsx`.
 
 export function ProductsView({ slug, weeks }: { slug: string; weeks: number }): JSX.Element {
-  const { data, error, reload } = useLoad(() => getPulseProducts(slug, weeks), [slug, weeks])
+  // Kept while another range loads, or a key that is shown only once would go with the card it is on.
+  const { data, error, reload } = useLoad(() => getPulseProducts(slug, weeks), [slug, weeks], { keepData: true })
   const failed = error && <p className="text-[13px] text-destructive">{error.message}</p>
   if (!data) return failed || <p className="text-[13px] text-muted-foreground">Loading…</p>
   return (
     <div className="space-y-6" data-testid="pulse-products">
       {failed}
       {data.products.length === 0 && (
-        <p className="text-[13px] text-muted-foreground" data-testid="pulse-products-empty">
-          No product is owned by a workspace here.</p>
+        <EmptyState title="No products here yet.">
+          A product is anything people use that a workspace here owns. {data.may_add && 'Add the first one below.'}
+        </EmptyState>
       )}
       {data.products.map((p) => <Product key={p.slug} p={p} weeks={data.weeks} onChanged={reload} />)}
       {data.may_add && <AddProduct workspace={slug} onAdded={reload} />}
@@ -31,9 +35,8 @@ export function ProductsView({ slug, weeks }: { slug: string; weeks: number }): 
 
 /** What the reader should know about week `at` before reading its numbers; '' when it was counted whole. */
 export function weekCaveat(p: PulseProductOut, at: number): string {
-  const r = p.reports[at]
-  if (!r || r.state === 'none') return 'It has not reported that week.'
-  return r.state === 'partial' ? 'Part of that week is missing from its count.' : ''
+  if (!wasReported(p, at)) return 'It has not reported that week.'
+  return p.reports[at].state === 'partial' ? 'Part of that week is missing from its count.' : ''
 }
 
 const METRIC_WORD: Record<string, string> = {
@@ -55,6 +58,8 @@ function Meanings({ p }: { p: PulseProductOut }): JSX.Element {
         <dt className="text-foreground">By agents</dt>
         <dd>How much of the use was AI agents or other software, including one working for a person, rather than people
           using it themselves.</dd>
+        <dt className="text-foreground">Flag</dt>
+        <dd>A week far from the ones before it: its number against theirs.</dd>
       </dl>
     </details>
   )
@@ -65,6 +70,7 @@ function Product({ p, weeks, onChanged }: {
 }): JSX.Element {
   const at = headlineIndex(weeks)
   const caveat = weekCaveat(p, at)
+  const [edits, setEdits] = useState(0)
   return (
     <section aria-label={p.name} className="space-y-3 rounded-lg border border-border bg-card p-4"
              data-testid={`pulse-product-${p.slug}`}>
@@ -80,10 +86,15 @@ function Product({ p, weeks, onChanged }: {
           {caveat && <span className="text-warning"> {caveat}</span>}
         </p>
       </header>
-      <ProductAreas p={p} at={at} since={weeks[Math.max(0, at - 1)]?.start ?? ''} onChanged={onChanged} />
-      <Meanings p={p} />
-      <AreaHistory product={p.slug} />
-      {p.may_manage && <ProductConnection product={p.slug} workspace={p.workspace} />}
+      <ProductAreas p={p} at={at} since={weeks[Math.max(0, at - 1)]?.start ?? ''}
+                    onChanged={() => { setEdits(edits + 1); onChanged() }} />
+      {p.areas.length > 0 && (
+        <>
+          <Meanings p={p} />
+          <AreaHistory product={p.slug} edits={edits} />
+        </>
+      )}
+      {p.may_manage && <ProductConnection product={p.slug} workspace={p.workspace} folded />}
     </section>
   )
 }
