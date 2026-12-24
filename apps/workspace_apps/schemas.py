@@ -7,6 +7,8 @@ from typing import Any, Literal
 from ninja import Schema
 from pydantic import Field
 
+from apps.agents.schemas import ZkStateOut
+
 
 class StoreAppOut(Schema):
     key: str
@@ -185,6 +187,54 @@ class InstallationOut(InstallationSummaryOut):
     #: The app roles an app member may be invited to or given here (`access.app_member_roles`), for
     #: someone who maintains the app; empty otherwise.
     app_member_roles: list[str] = []
+    #: This app has encrypted collections the caller's roles read (`sealed.py`): its live pages open with
+    #: the app's key, in the browser (`GET …/vault`).
+    needs_key: bool = False
+
+
+class AppVaultVersionOut(Schema):
+    """The live version, for the holder deciding whether it may open the data."""
+    number: int
+    note: str = ""
+    published_by: str = ""
+    published_at: datetime | None = None
+    #: What it changed about who can see and do what (`AppVersion.reach_changes`).
+    reach_changes: list[str] = []
+
+
+class AppVaultOut(Schema):
+    """The key of an app's encrypted collections (`sealed.py`): ciphertext and public keys only."""
+    zk: ZkStateOut
+    #: The data key new records are sealed under (0: encryption is not set up yet).
+    data_key: int
+    #: Records saved before their collection was encrypted, and records under an earlier data key.
+    clear: int
+    stale: int
+    version: AppVaultVersionOut
+
+
+class ToResealOut(Schema):
+    id: int
+    collection: str
+    updated_at: str
+    #: As stored: the fields, or the sealed record.
+    data: dict[str, Any]
+
+
+class ResealRecordIn(Schema):
+    id: int
+    #: The sealed record and the `_updated_at` it was read at.
+    input: dict[str, Any]
+
+
+class ResealIn(Schema):
+    records: list[ResealRecordIn]
+
+
+class ResealOut(Schema):
+    done: int
+    clear: int
+    stale: int
 
 
 class PublicAppOut(Schema):

@@ -151,6 +151,16 @@ def _rosters(agents) -> dict[int, list[dict]]:
     return out
 
 
+#: An app vault -> the people who may hold its key. The app layer above registers it
+#: (`on_app_members`); with none registered, an app vault has no members.
+_APP_MEMBERS = None
+
+
+def on_app_members(fn) -> None:
+    global _APP_MEMBERS
+    _APP_MEMBERS = fn
+
+
 def _linked(link: VaultLink, out: dict[int, Membership], rosters: dict, licenses: dict,
             attached: dict) -> None:
     """`rosters` and `licenses`: by agent id, for every agent being read; `attached`: by vault
@@ -419,6 +429,9 @@ def _members_of(vaults: list[Vault]) -> dict[int, dict[int, Membership]]:
                 _add(out, row.user, row.role, "direct")
         for link in links[vault.pk]:
             _linked(link, out, rosters, licenses, attached)
+        if vault.kind == Vault.APP and _APP_MEMBERS is not None:
+            for user in _APP_MEMBERS(vault):
+                _add(out, user, MEMBER, "app")
         found[vault.pk] = out
     agents_logins = not_a_person({uid for out in found.values() for uid in out})
     for out in found.values():

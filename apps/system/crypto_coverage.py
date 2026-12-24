@@ -209,7 +209,7 @@ def report() -> dict:
     for w in (AgentVaultWrap.objects.exclude(kind="recovery").select_related("device_key").iterator()):
         if current_kv.get(w.agent_id) == w.kv:
             vaults[vault_of_agent(w.agent_id)]["wraps"].add(w.wrap.get("alg", "unknown"), _wrap_principal(w))
-    ws_kv = dict(Vault.objects.filter(kind=Vault.WORKSPACE).values_list("pk", "kv"))
+    ws_kv = dict(Vault.objects.exclude(kind=Vault.AGENT).values_list("pk", "kv"))
     for w in VaultKeyWrap.objects.exclude(kind="recovery").select_related("device_key").iterator():
         if ws_kv.get(w.vault_id) == w.kv:
             vaults[f"vault:{w.vault_id}"]["wraps"].add(w.wrap.get("alg", "unknown"), _wrap_principal(w))

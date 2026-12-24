@@ -33,23 +33,28 @@ from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
 from apps.agents import app_entries
+from apps.agents.credentials.zk import ZkError
 from apps.agents.models import Agent, AgentGrant
+from apps.agents.route_refusals import zk_problem
+from apps.agents.schemas import ZkEnableIn, ZkRotateIn, ZkValuesIn, ZkWrapsIn
 from apps.api.auth import session_auth
 from apps.api.errors import TYPE_RATE_LIMIT, ProblemError
 from apps.api.route_gates import gate
 from apps.connections import declarations
 from apps.embedding.audit import client_ip
+from apps.passkeys import stepup
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace
 
-from . import access, bundles, guide, services
+from . import access, bundles, guide, sealed, services
 from . import ai as app_ai
 from . import tasks as app_tasks
 from .models import LIVE, AppInstallation, AppRoleGrant, AppVersion
 from .schemas import (
     AppAgentOut,
+    AppVaultOut,
     ActionIn,
     AiCompleteIn,
     BulkActionIn,
@@ -75,12 +80,15 @@ from .schemas import (
     PageOut,
     PublicAppOut,
     ReleaseIn,
+    ResealIn,
+    ResealOut,
     RollbackIn,
     SetupIn,
     SetupOut,
     StoreAppDetailOut,
     StoreAppOut,
     TaskActionIn,
+    ToResealOut,
     VersionOut,
 )
 
@@ -178,9 +186,13 @@ def _schema(m: dict) -> dict:
     return {name: {"label": c.get("label", name), "title_field": c["title_field"],
                    "fields": {k: {x: f[x] for x in ("type", "label", "help", "required", "hidden", "options",
                                                      "option_labels", "hidden_options", "collection", "accept",
-                                                     "max_mb", "origin", "read") if x in f}
+                                                     "max_mb", "origin", "read",
+                                                     # the page checks these itself: the server sees no value
+                                                     *(("default", "max", "min", "max_kb") if c.get("encrypted") else ()))
+                                  if x in f}
                               for k, f in c["fields"].items()},
-                   "public_fields": (c.get("public") or {}).get("fields")}
+                   "public_fields": (c.get("public") or {}).get("fields"),
+                   **({"encrypted": True} if c.get("encrypted") else {})}
             for name, c in m["collections"].items()} | {
         "_actions": {k: {"input": a["input"], "role": a["role"], "label": a["label"], "enabled": a["enabled"],
                          "collection": a["collection"], "op": a["op"], "params": a.get("params") or {},
@@ -230,7 +242,9 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
                            draft=draft, connections=m.get("connections") or [],
                            manifest=m if maintain else None, agents=_offered_agents(inst, maintain),
                            host_events=m.get("host_events") or [],
-                           app_member_roles=access.app_member_roles(m) if maintain else [])
+                           app_member_roles=access.app_member_roles(m) if maintain else [],
+                           needs_key=space == LIVE and any(services.may_read(m["collections"][c], roles)
+                                                           for c in sealed.collections(m)))
 
 
 def _offered_agents(inst: AppInstallation, maintain: bool) -> list[AppAgentOut]:
@@ -908,6 +922,104 @@ def download_workspace_app_file(request: HttpRequest, workspace: str, key: str, 
     response["X-Content-Type-Options"] = "nosniff"
     response["Cache-Control"] = "private, no-store"
     return response
+
+
+# --- the key of an app's encrypted collections (sealed.py) ------------------------------------
+
+
+def _keyed_app(request: HttpRequest, workspace: str, key: str, *, write: bool = False) -> AppInstallation:
+    """An app with encrypted collections, for someone who may hold its key: 404 when it has none, 403 without a
+    role that reads them. A write needs a passkey confirmation in the browser, never a token."""
+    inst = _installation(request, workspace, key, guest_ok=True)
+    if inst.vault_id is None or not sealed.collections(inst.manifest):
+        raise HttpError(404, "this app has no encrypted data")
+    if not sealed.is_eligible(inst, request.user):
+        raise HttpError(403, "you have no role here that opens this app's encrypted data")
+    if write:
+        stepup.require_recent_step_up(request)
+    return inst
+
+
+def _keyed(fn, inst: AppInstallation, **kwargs):
+    try:
+        return fn(inst, **kwargs)
+    except ZkError as exc:
+        raise zk_problem(exc) from exc
+    except services.Refused as exc:
+        raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
+
+
+def _vault_state(inst: AppInstallation, user) -> AppVaultOut:
+    inst = AppInstallation.objects.select_related("vault__workspace", "live__published_by").get(pk=inst.pk)
+    return AppVaultOut(**sealed.state(inst, user))
+
+
+@router.get("/workspace-apps/{workspace}/{key}/vault", response=AppVaultOut,
+            summary="The key of an app's encrypted data: who holds it, who waits, and its ciphertext")
+@gate("member", "app-guest", step_up="ciphertext and public keys only, which canopy-web cannot open")
+def get_workspace_app_vault(request: HttpRequest, workspace: str, key: str) -> AppVaultOut:
+    """For someone holding an app role that reads an encrypted collection. The values open only in the browser of a
+    person who holds a copy of the key."""
+    return _vault_state(_keyed_app(request, workspace, key), request.user)
+
+
+@router.post("/workspace-apps/{workspace}/{key}/vault/enable", response=AppVaultOut,
+             summary="Set up an app's encryption: its first key, made in your browser")
+@gate("member", "app-guest", setting=True, step_up=True,
+      viewer_write="the app role that reads the encrypted data decides who may hold its key, not the workspace role")
+def enable_workspace_app_vault(request: HttpRequest, workspace: str, key: str, payload: ZkEnableIn) -> AppVaultOut:
+    inst = _keyed_app(request, workspace, key, write=True)
+    _keyed(sealed.enable, inst, kv=payload.kv, wraps=payload.wraps, values=payload.values, user=request.user)
+    return _vault_state(inst, request.user)
+
+
+@router.post("/workspace-apps/{workspace}/{key}/vault/wraps", response=AppVaultOut,
+             summary="Let people waiting for an app's key in, from your own copy")
+@gate("member", "app-guest", setting=True, step_up=True,
+      viewer_write="only someone who already holds the app's key can pass it on, to someone the app's roles admit")
+def add_workspace_app_vault_wraps(request: HttpRequest, workspace: str, key: str, payload: ZkWrapsIn) -> AppVaultOut:
+    inst = _keyed_app(request, workspace, key, write=True)
+    _keyed(sealed.let_in, inst, kv=payload.kv, wraps=payload.wraps, user=request.user)
+    return _vault_state(inst, request.user)
+
+
+@router.post("/workspace-apps/{workspace}/{key}/vault/rotate", response=AppVaultOut,
+             summary="Change an app's key: a new vault key and data key for those who still qualify")
+@gate("member", "app-guest", setting=True, step_up=True,
+      viewer_write="only someone who already holds the app's key can replace it")
+def rotate_workspace_app_vault(request: HttpRequest, workspace: str, key: str, payload: ZkRotateIn) -> AppVaultOut:
+    inst = _keyed_app(request, workspace, key, write=True)
+    _keyed(sealed.rotate, inst, new_kv=payload.new_kv, wraps=payload.wraps, values=payload.values, user=request.user)
+    return _vault_state(inst, request.user)
+
+
+@router.put("/workspace-apps/{workspace}/{key}/vault/approved-version", response=AppVaultOut,
+            summary="Record, under the app's key, the live version allowed to open its data")
+@gate("member", "app-guest", setting=True, step_up=True,
+      viewer_write="only someone who already holds the app's key can write this value")
+def approve_workspace_app_version(request: HttpRequest, workspace: str, key: str, payload: ZkValuesIn) -> AppVaultOut:
+    inst = _keyed_app(request, workspace, key, write=True)
+    _keyed(sealed.approve_version, inst, kv=payload.kv, values=payload.values, user=request.user)
+    return _vault_state(inst, request.user)
+
+
+@router.get("/workspace-apps/{workspace}/{key}/vault/reseal", response=list[ToResealOut],
+            summary="Records still to be sealed under the app's current key")
+@gate("member", "app-guest")
+def list_workspace_app_reseal(request: HttpRequest, workspace: str, key: str) -> list[ToResealOut]:
+    inst = _keyed_app(request, workspace, key)
+    return [ToResealOut(**r) for r in _keyed(sealed.to_reseal, inst, user=request.user)]
+
+
+@router.post("/workspace-apps/{workspace}/{key}/vault/reseal", response=ResealOut,
+             summary="Replace records with the same ones sealed under the app's current key")
+@gate("member", "app-guest", kind="content",
+      viewer_write="needs a copy of the app's key; it replaces a record only with a sealed one, as it was read")
+def reseal_workspace_app_records(request: HttpRequest, workspace: str, key: str, payload: ResealIn) -> ResealOut:
+    inst = _keyed_app(request, workspace, key)
+    return ResealOut(**_keyed(sealed.reseal, inst, records=payload.records, user=request.user))
 
 
 # --- role grants ------------------------------------------------------------------------------

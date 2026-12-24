@@ -7,7 +7,8 @@ the surfaces where a mistake exposes data or hands out power:
 
 * roles — added, removed, or held by a different workspace capability;
 * reading — a collection's `read`/`read_also`, a field's `read`, a `scope`, a collection
-  that stops being `personal`;
+  that stops being `personal` or `encrypted`, and a new unencrypted collection in an app that
+  encrypts (where its pages could copy what they opened);
 * the public — public and private-link pages, public projections, public and
   link actions (what a visitor can submit), private links;
 * acting — an action's role;
@@ -72,6 +73,8 @@ def changes(old: dict, new: dict) -> list[str]:
             scoped.append(label)
         if a.get("personal") and not b.get("personal"):
             out.append(f"opens {label} to everyone who reads it: each person's records were their own")
+        if a.get("encrypted") and not b.get("encrypted"):
+            out.append(f"stops encrypting {label}: new records would be readable by canopy and its database")
         fo, fn = a.get("fields") or {}, b.get("fields") or {}
         for f in sorted(set(fo) & set(fn)):
             if fo[f].get("read") != fn[f].get("read"):
@@ -88,6 +91,8 @@ def changes(old: dict, new: dict) -> list[str]:
     for c in sorted(set(cn) - set(co)):
         if cn[c].get("public"):
             out.append(f"adds {cn[c].get('label') or c}, shown publicly")
+        if any(s.get("encrypted") for s in co.values()) and not cn[c].get("encrypted"):
+            out.append(f"adds {cn[c].get('label') or c}, stored unencrypted beside the app's encrypted data")
     # Pages outside the workspace, and who reaches member pages.
     po = {p["slug"]: p for p in old.get("pages") or []}
     for p in new.get("pages") or []:

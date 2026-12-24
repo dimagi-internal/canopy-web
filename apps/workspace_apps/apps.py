@@ -33,6 +33,10 @@ class WorkspaceAppsConfig(AppConfig):
         from .agent_host import Host  # noqa: PLC0415 — models: registry not ready at load
 
         app_entries.register(Host())
+        # Who may hold the key of an app's encrypted collections: vaults are framework, the app's roles are ours.
+        from apps.agents.credentials import vault_members  # noqa: PLC0415 — models: registry not ready at load
+
+        vault_members.on_app_members(_vault_members)
         # Jobs a person approves: the kind (approvals is framework and may not import a product app),
         # what an approved one opens, and the clock that keeps one running.
         from . import jobs_kind  # noqa: PLC0415 — needs the app registry ready
@@ -47,8 +51,19 @@ def _connection_surface(request, ref):
     return connection_surface(request, ref)
 
 
+def _vault_members(vault):
+    from .sealed import people  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    return people(vault)
+
+
 def _app_removed(sender, instance, **kwargs):
-    """Every way an app can go: a key can be installed again, and must not inherit what was approved."""
+    """Every way an app can go: a key can be installed again, and must not inherit what was approved.
+    Its encrypted records are gone, so their keys go too."""
+    if instance.vault_id:
+        from apps.agents.models import Vault  # noqa: PLC0415 — models: registry not ready at load
+
+        Vault.objects.filter(pk=instance.vault_id, kind=Vault.APP).delete()
     from apps.connections import declarations  # noqa: PLC0415 — the registry of what a screen is
 
     declarations.share_target_removed("app", f"{instance.workspace_id}/{instance.key}")
