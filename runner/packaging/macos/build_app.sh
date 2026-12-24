@@ -19,6 +19,11 @@
 # With none of them the app is ad-hoc signed (codesign -s -) so it runs on the
 # machine that built it, and the DMG is plain.
 #
+# SIGNING_REHEARSAL=1 (pull requests, on GitHub's machines only) runs the same signing
+# steps with a throwaway self-signed certificate, so the hardened runtime, the
+# entitlements and the certificate import are exercised by every PR's smoke test. The
+# record still says signed=false.
+#
 # Never touches ~/Applications or launchd: unlike runner/menubar/build.sh (the
 # developer path, which installs and relaunches the app) this only builds files.
 set -euo pipefail
@@ -33,6 +38,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
 BRAND="$REPO/assets/brand"
 ENTITLEMENTS="$HERE/runtime.entitlements"
+APP_ENTITLEMENTS="$HERE/app.entitlements"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 APP="$OUT/Canopy Runner.app"
 DMG="$OUT/Canopy-Runner-$PLATFORM.dmg"
@@ -110,9 +116,38 @@ macho_files() {
     | awk -F/ '{ print NF "\t" $0 }' | sort -rn -k1,1 | cut -f2-
 }
 
+REHEARSAL=false
+if [ "${SIGNING_REHEARSAL:-}" = 1 ] && [ -z "${MACOS_CERTIFICATE_P12_BASE64:-}" ]; then
+  # It trusts its certificate system-wide, so never on a person's Mac.
+  [ "${GITHUB_ACTIONS:-}" = true ] || { echo "SIGNING_REHEARSAL runs only on GitHub Actions" >&2; exit 2; }
+  echo "==> signing rehearsal: a throwaway self-signed certificate (this build is NOT signed)"
+  REHEARSAL=true
+  MACOS_SIGNING_IDENTITY="Canopy signing rehearsal"
+  MACOS_CERTIFICATE_PASSWORD="$(uuidgen)"
+  cat > "$WORK/rehearsal.cnf" <<CNF
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = $MACOS_SIGNING_IDENTITY
+[ext]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+CNF
+  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config "$WORK/rehearsal.cnf" \
+    -keyout "$WORK/rehearsal.key" -out "$WORK/rehearsal.pem" 2>/dev/null
+  /usr/bin/openssl pkcs12 -export -inkey "$WORK/rehearsal.key" -in "$WORK/rehearsal.pem" \
+    -passout "pass:$MACOS_CERTIFICATE_PASSWORD" -out "$WORK/rehearsal.p12"
+  sudo security add-trusted-cert -d -r trustRoot -p codeSign \
+    -k /Library/Keychains/System.keychain "$WORK/rehearsal.pem"
+  MACOS_CERTIFICATE_P12_BASE64="$(base64 -i "$WORK/rehearsal.p12")"
+fi
+
 if [ -n "${MACOS_CERTIFICATE_P12_BASE64:-}" ] && [ -n "${MACOS_CERTIFICATE_PASSWORD:-}" ] \
    && [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
-  echo "==> import the Developer ID certificate into a temporary keychain"
+  echo "==> import the signing certificate into a temporary keychain"
   KEYCHAIN="$WORK/signing.keychain-db"
   KC_PASS="$(uuidgen)"
   echo "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$WORK/cert.p12"
@@ -138,13 +173,13 @@ if [ -n "${MACOS_CERTIFICATE_P12_BASE64:-}" ] && [ -n "${MACOS_CERTIFICATE_PASSW
     | xargs -0 -n 40 "${SIGN[@]}" --entitlements "$ENTITLEMENTS"
   "${SIGN[@]}" "$APP/Contents/Resources/runtime/bin/canopy-device-key"
   echo "==> sign the app"
-  "${SIGN[@]}" "$APP"
+  "${SIGN[@]}" --entitlements "$APP_ENTITLEMENTS" "$APP"
   codesign --verify --strict --verbose=2 "$APP"
-  SIGNED=true
+  [ "$REHEARSAL" = true ] || SIGNED=true
 else
   echo "==> no signing secrets — ad-hoc signature only (this build is NOT signed)"
   codesign --force --sign - "$APP/Contents/Resources/runtime/bin/canopy-device-key"
-  codesign --force --sign - "$APP"
+  codesign --force --sign - --entitlements "$APP_ENTITLEMENTS" "$APP"
   codesign --verify --strict "$APP"
 fi
 
@@ -189,7 +224,7 @@ ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
 # No -quiet: it also hides why hdiutil failed.
 hdiutil create -volname "Canopy Runner" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
-if [ "$SIGNED" = true ]; then
+if [ -n "$KEYCHAIN" ]; then
   codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$MACOS_SIGNING_IDENTITY" "$DMG"
 fi
 if [ "$NOTARIZED" = true ]; then
