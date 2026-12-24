@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from canopy_transcript import BLOCK_STRIDE, contract
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef, Q, Subquery
+from django.db.models import BooleanField, ExpressionWrapper, F, OuterRef, Q, Subquery
 from django.db.models.fields.json import KT
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -474,80 +474,110 @@ def with_driving_turn(sessions):
     )
 
 
-def with_team_mail(sessions):
-    """`sessions` annotated with the team email each came from (`team_mail.bundle_of`): the first
-    turn that drove it on mail a team address fanned out (`origin_ref.via`, apps/mail). Every
-    agent's copy carries the same Message-ID, and a later round lands in the same sessions."""
-    first = (staleness.driving_turns().filter(origin=Turn.ORIGIN_EMAIL, origin_ref__has_key="via")
-             .order_by("created_at"))
-    return sessions.annotate(
-        _team_mail_via=Subquery(first.values(v=KT("origin_ref__via"))[:1]),
-        _team_mail_message=Subquery(first.values(v=KT("origin_ref__message_id"))[:1]),
-        _team_mail_team=F("workspace__display_name"),
-    )
-
-
 def with_seen_by(sessions, viewer):
     """`sessions` annotated `_seen_at`: when `viewer` last opened each (`SessionSeen`)."""
     return sessions.annotate(_seen_at=Subquery(
         SessionSeen.objects.filter(session=OuterRef("pk"), user=viewer).values("seen_at")[:1]))
 
 
-def with_prompt_blocked(sessions):
-    """`sessions` annotated with `_prompt_blocked`: its newest turn FAILED because the
-    emdash session's prompt held unsent text (the runner posts a `collision` status
-    event, then fails the turn undelivered). The feed then offers "Discard it and
-    send" (`SendIn.clear_prompt`) on that card only — never as a standing button."""
-    from apps.harness import drills  # noqa: PLC0415 — drills reaches harness services
-
-    newest = staleness.driving_turns().order_by("-created_at")
+def _with_turns(sessions, *, reply: bool):
+    """`sessions` annotated with WHICH turns say what a list row tells: the first claimed one
+    (`_first_turn`, `staleness.first_driving_turn`), the last one a runner claimed (`_claimed_turn`),
+    the first that came on mail a team address fanned out (`_mail_turn`) and, for the feed, the newest
+    (`_newest_turn`). Ids only, each found once: `prime_page` then reads those turns, where a column
+    apiece was a correlated subquery that found the same turn again (fifteen for every row)."""
+    turns = staleness.driving_turns()
+    # `origin_ref.via`: apps/mail stamps every agent's copy with it, and a later round lands in the
+    # same sessions.
+    mail = turns.filter(origin=Turn.ORIGIN_EMAIL, origin_ref__has_key="via").order_by("created_at")
     sessions = sessions.annotate(
-        _newest_turn=Subquery(newest.values("pk")[:1]),
-        _newest_turn_status=Subquery(newest.values("status")[:1]),
-        _newest_turn_at=Subquery(newest.values("created_at")[:1]),
-        _newest_turn_finished_at=Subquery(newest.values("finished_at")[:1]),
+        _first_turn=Subquery(staleness.first_driving_turn().values("pk")[:1]),
+        _claimed_turn=Subquery(turns.exclude(claimed_by=None).order_by("-claimed_at").values("pk")[:1]),
+        _mail_turn=Subquery(mail.values("pk")[:1]),
+        _team_mail_team=F("workspace__display_name"),
     )
     return sessions.annotate(
-        _prompt_collision=Exists(TurnEvent.objects.filter(
-            turn_id=OuterRef("_newest_turn"), kind="status", payload__status="collision")),
-        # Somebody pressed stop on the newest turn: `cancel_requested` on a running one, a
-        # status event naming who (`by`) on a queued one (`harness.services.stopped_by`).
-        _newest_turn_stopped=Exists(TurnEvent.objects.filter(turn_id=OuterRef("_newest_turn")).filter(
-            Q(kind="cancel_requested") | Q(kind="status", payload__has_key="by"))),
-        # It answered mail, on its own. In a team email's session that is `feed.ANSWERED_BY_EMAIL`:
-        # not asked of `via`, since a reply-all names each agent too, and that copy has none.
-        _newest_turn_auto_mail=Exists(Turn.objects.filter(
-            pk=OuterRef("_newest_turn"), origin=Turn.ORIGIN_EMAIL, turn_mode="auto", status=Turn.DONE)),
-        _newest_turn_drill=Exists(drills.drill_turns().filter(pk=OuterRef("_newest_turn"))),
+        _newest_turn=Subquery(turns.order_by("-created_at").values("pk")[:1])) if reply else sessions
+
+
+def _turn_facts(ids) -> dict:
+    """{turn id: what a list row says of it}, one query for a page's turns."""
+    from apps.harness import drills  # noqa: PLC0415 — drills reaches harness services
+
+    rows = Turn.objects.filter(pk__in=ids).annotate(
+        by_agent=ExpressionWrapper(staleness.started_by_agent_q(), output_field=BooleanField()),
+        drill=ExpressionWrapper(drills.drill_turn_q(), output_field=BooleanField()),
+        via=KT("origin_ref__via"), message=KT("origin_ref__message_id"),
     )
+    return {r["pk"]: r for r in rows.values(
+        "pk", "turn_mode", "origin", "status", "created_at", "finished_at", "claimed_by__name",
+        "by_agent", "drill", "via", "message")}
+
+
+def _turn_marks(ids) -> tuple[set, set]:
+    """(collided, stopped) among these turns, one query for a page's newest ones. Collided: the emdash
+    session's prompt held unsent text (the runner posts a `collision` status event, then fails the turn
+    undelivered). Stopped: somebody pressed stop, `cancel_requested` on a running one, a status event
+    naming who (`by`) on a queued one (`harness.services.stopped_by`)."""
+    collided, stopped = set(), set()
+    events = TurnEvent.objects.filter(turn_id__in=ids).filter(
+        Q(kind="cancel_requested") | Q(kind="status", payload__has_key="by")
+        | Q(kind="status", payload__status="collision"))
+    for turn, kind, payload in events.values_list("turn_id", "kind", "payload"):
+        if kind == "cancel_requested" or "by" in payload:
+            stopped.add(turn)
+        if kind == "status" and payload.get("status") == "collision":
+            collided.add(turn)
+    return collided, stopped
 
 
 def prime_page(rows, *, reply: bool, viewer=None) -> list:
-    """A ranked, clamped page of sessions given `with_opening`'s and `with_driving_turn`'s annotations (and,
-    for the feed, `with_last_reply`'s and what `feed.attention` reads) in ONE query over
-    the page: correlated subqueries asked of the rows the list SHOWS, not of every row it
-    ranked. `viewer`: whose `SessionSeen` the rows carry (`_seen_at`)."""
+    """A ranked, clamped page of sessions given what `session_out` reads beyond its own row: the
+    opening (`with_opening`), the first claimed turn's mode, origin and starter and the last claimed
+    one's runner (`with_driving_turn`'s names), and the team email it came from (`team_mail.bundle_of`).
+    For the feed also `with_last_reply`'s and what `feed.attention` reads of the newest turn, with
+    `_prompt_blocked`: that turn FAILED because the session's prompt held unsent text, so the feed
+    offers "Discard it and send" (`SendIn.clear_prompt`) on that card only. A few queries for the page,
+    asked of the rows the list SHOWS, not of every row it ranked. `viewer`: whose `SessionSeen` the
+    rows carry (`_seen_at`)."""
     rows = list(rows)
     if not rows:
         return rows
-    names = ["_opening", "_turn_mode", "_turn_origin", "_turn_by_agent", "_turn_runner_name",
-             "_team_mail_via", "_team_mail_message", "_team_mail_team"]
-    qs = with_team_mail(with_driving_turn(with_opening(Session.objects.filter(pk__in=[s.pk for s in rows]))))
+    names = ["_opening", "_first_turn", "_claimed_turn", "_mail_turn", "_team_mail_team"]
+    qs = _with_turns(with_opening(Session.objects.filter(pk__in=[s.pk for s in rows])), reply=reply)
     if reply:
-        qs = with_prompt_blocked(with_last_reply(qs))
-        names += ["_last_speaker", "_last_reply", "_newest_turn", "_newest_turn_status", "_newest_turn_at",
-                  "_newest_turn_finished_at", "_prompt_collision", "_newest_turn_stopped", "_newest_turn_auto_mail",
-                  "_newest_turn_drill"]
+        qs = with_last_reply(qs)
+        names += ["_newest_turn", "_last_speaker", "_last_reply"]
         if getattr(viewer, "pk", None) is not None:
             qs = with_seen_by(qs, viewer)
             names.append("_seen_at")
     got = {r["pk"]: r for r in qs.values("pk", *names)}
+    pk = Turn._meta.pk.to_python  # the annotation is a raw subquery value: text on SQLite
+    roles = ("_first_turn", "_claimed_turn", "_mail_turn", *(("_newest_turn",) if reply else ()))
+    turn_of = {(sid, role): pk(row[role]) for sid, row in got.items() for role in roles if row[role] is not None}
+    facts = _turn_facts(set(turn_of.values())) if turn_of else {}
+    newest = {t for (_, role), t in turn_of.items() if role == "_newest_turn"}
+    collided, stopped = _turn_marks(newest) if newest else (set(), set())
     for s in rows:
         row = got.get(s.pk, {})
         for name in names:
             setattr(s, name, row.get(name))
+        first, claimed, mail, last = (
+            facts.get(turn_of.get((s.pk, role))) or {}
+            for role in ("_first_turn", "_claimed_turn", "_mail_turn", "_newest_turn"))
+        s._turn_mode, s._turn_origin = first.get("turn_mode"), first.get("origin")
+        s._turn_by_agent, s._turn_runner_name = first.get("by_agent"), claimed.get("claimed_by__name")
+        s._team_mail_via, s._team_mail_message = mail.get("via"), mail.get("message")
         if reply:
-            s._prompt_blocked = bool(row.get("_prompt_collision")) and row.get("_newest_turn_status") == Turn.FAILED
+            s._newest_turn_status, s._newest_turn_at = last.get("status"), last.get("created_at")
+            s._newest_turn_finished_at = last.get("finished_at")
+            s._newest_turn_stopped = last.get("pk") in stopped
+            s._newest_turn_drill = bool(last.get("drill"))
+            # It answered mail, on its own. In a team email's session that is `feed.ANSWERED_BY_EMAIL`:
+            # not asked of `via`, since a reply-all names each agent too, and that copy has none.
+            s._newest_turn_auto_mail = (
+                last.get("origin"), last.get("turn_mode"), last.get("status")) == (Turn.ORIGIN_EMAIL, "auto", Turn.DONE)
+            s._prompt_blocked = last.get("pk") in collided and last.get("status") == Turn.FAILED
     if reply:
         # Who holds a fault on each (`feed.Facts.investigation`): one query for the page.
         from . import faults  # noqa: PLC0415 — faults reads feed, which reads this module

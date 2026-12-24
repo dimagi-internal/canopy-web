@@ -509,3 +509,36 @@ def test_ranking_reads_no_tail(world):
     assert [r["last_reply"] for r in rows if r["agent_spoke_last"]] == ["a0"]
     tails = [q["sql"] for q in ctx.captured_queries if '"canopy_sessions_runnerbinding"."tail"' in q["sql"]]
     assert len(tails) == 1 and 'FROM "canopy_sessions_runnerbinding"' in tails[0], tails  # not the list's own read
+
+
+def test_a_page_finds_each_turn_a_row_tells_of_once(world):
+    """Prod: the page's query found a session's first and newest turn again for every column it wanted
+    of them, fifteen subqueries a row. It finds which turns, then reads those turns."""
+    for i in range(3):
+        _session(world, i, world["live"])
+    c = Client()
+    c.force_login(world["jj"])
+    with CaptureQueriesContext(connection) as ctx:
+        rows = c.get("/api/me/sessions/?reply=true").json()
+    assert {(r["turn_origin"], r["turn_runner_name"]) for r in rows} == {(Turn.ORIGIN_CANOPY_WEB_CHAT, "live")}
+    page = [q["sql"] for q in ctx.captured_queries if '"_opening"' in q["sql"]]
+    assert len(page) == 1
+    assert page[0].count('FROM "harness_turn"') == 4, page[0]  # first, last claimed, team mail, newest
+
+
+def test_open_sessions_are_all_the_read_rule_judges(world):
+    """`state=active` is inside the read rule's own subquery, not only beside it: the rule was judged
+    for every session a workspace ever held, and the archived ones dropped after."""
+    _session(world, 0, world["live"])
+    c = Client()
+    c.force_login(world["jj"])
+
+    def rule(path):
+        with CaptureQueriesContext(connection) as ctx:
+            assert c.get(path).status_code == 200
+        sql = next(q["sql"] for q in ctx.captured_queries
+                   if "canopy_sessions_sessionparticipant" in q["sql"] and '"handoff_to_id"' in q["sql"])
+        return sql.count(""""status" = 'active'""")
+
+    assert rule("/api/me/sessions/") == 2
+    assert rule("/api/me/sessions/?state=all") == 0

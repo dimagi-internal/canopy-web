@@ -897,12 +897,14 @@ def _tenant_slugs(user) -> set:
     return set(wsvc.user_workspace_slugs(user))
 
 
-def readable_sessions(user, *, workspace_slugs=None, brain: bool = False):
+def readable_sessions(user, *, workspace_slugs=None, brain: bool = False, among: Q | None = None):
     """Every session `user` may read — the tenant gate AND the legs, and the brain's
     project leg too with `brain=True` (`visible_session_q`: only a surface that scrubs).
 
     `workspace_slugs` narrows further (a pinned `/api/w/{ws}/` route); it can
-    never widen past the caller's own workspaces.
+    never widen past the caller's own workspaces. `among` narrows it too: a condition on the
+    session itself (`status`) the caller filters by anyway, put inside the rule so the legs are
+    judged for those sessions and not for every one a workspace ever held.
     """
     if not getattr(user, "is_authenticated", False):
         return Session.objects.none()
@@ -910,6 +912,8 @@ def readable_sessions(user, *, workspace_slugs=None, brain: bool = False):
     if workspace_slugs is not None:
         slugs &= set(workspace_slugs)
     legs = Session.objects.filter(tenant_q(user, slugs)).filter(visible_session_q(user, brain=brain))
+    if among is not None:
+        legs = legs.filter(among)
     # A semi-join, not the legs' joins plus DISTINCT: the legs OR across participants,
     # bindings and agents, so joined in place one session came back once per matching
     # row and DISTINCT ran over every column a caller annotates — the session list's
