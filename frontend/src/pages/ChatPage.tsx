@@ -30,6 +30,7 @@ import {
   type JoinRequest,
 } from '@/api/chat'
 import { ChatSessionMenu } from '@/components/chat/ChatSessionMenu'
+import { ParentSessionLink } from '@/components/chat/ParentSessionLink'
 import { OpenInSlackButton } from '@/components/chat/OpenInSlackButton'
 import { SlackThreadChip } from '@/components/chat/SlackThreadChip'
 import { MessageContextMenu } from '@/components/chat/MessageContextMenu'
@@ -515,6 +516,9 @@ function ChatPageInner({
         {id && meta?.delayed && (
           <DelayedMark id={id} workspace={meta.workspace} delayed={meta.delayed} testPrefix="session-delayed" />
         )}
+        {meta?.parent_session_id && (
+          <ParentSessionLink parentId={meta.parent_session_id} fork={Boolean(meta.provenance?.forked_from)} />
+        )}
         {metaError && <span className="min-w-0 truncate text-xs text-muted-foreground">· {metaError}</span>}
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 md:ml-auto">
@@ -576,6 +580,7 @@ function ChatPageInner({
               memory={meta?.sensitive ? null : memory}
               toolRows={toolRows}
               onToolRowsChange={setToolRows}
+              askAboutLabel={meta && !meta.sensitive ? title : undefined}
             />
           )}
         </div>
