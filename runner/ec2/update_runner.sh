@@ -993,13 +993,14 @@ retire_legacy_caches() {
 }
 
 # Where the space is, by agent and session (`cloud_runner.py --measure-disk`). Started, not
-# waited for: it reads every folder's size and may take minutes, at the lowest priority. A
+# waited for: it reads every folder's size and may take minutes, at the lowest `nice`. No
+# CPUWeight=1 as well: on a busy machine that is no CPU at all, and it never finished. A
 # second one while it runs is refused by the unit's name; how often is its own to decide.
 record_disk_usage() {
   command -v systemd-run >/dev/null || return 0
   [ -f "$RUNNER_HOME/cloud_runner.py" ] || return 0
   systemd-run --quiet --collect --no-ask-password --unit=canopy-disk-usage --property=Nice=19 \
-    --property=IOSchedulingClass=idle --property=CPUWeight=1 --property=RuntimeMaxSec=1500 \
+    --property=IOSchedulingClass=idle --property=RuntimeMaxSec=1500 \
     -- /usr/bin/python3 "$RUNNER_HOME/cloud_runner.py" --measure-disk >/dev/null 2>&1 || true
 }
 
