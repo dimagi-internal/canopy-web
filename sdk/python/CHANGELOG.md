@@ -2,6 +2,15 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.51.1 — 2026-12-24
+
+**A sleeping server's page no longer says who is holding it awake, or why it failed to start.**
+
+- The waker's answers through the load balancer, which anybody can ask for, carry only what the waiting page reads:
+  `state`, `ready`, `for_s` and `usual_s`. They also carried `held_by` (names of programs, hosts or people) and
+  `problem`. A program that calls the function still gets everything.
+- To have it, write the template again and update each waker's stack.
+
 ## 0.51.0 — 2026-12-23
 
 **A server can sleep while nobody uses it and wake when somebody opens it.**

@@ -27,6 +27,9 @@ DORMANT = {"Field": "http-header",
 #: CloudWatch shows a request a few minutes late. Before a stop, the path is taken and this long is
 #: waited, so a request made just before is counted and a visitor meanwhile gets the server back at once.
 DRAIN_S = 240
+#: What anybody on the internet may be told: only what the page reads. Who holds the server, and why it failed, is for
+#: the programs allowed to call the function.
+PUBLIC = ("state", "ready", "for_s", "usual_s")
 
 
 class Waker:
@@ -238,16 +241,19 @@ class Waker:
         headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
         method, asked = event.get("httpMethod", "GET"), headers.get("x-ondemand", "")
         if asked == "wake" and method == "POST" and not BOTS.search(headers.get("user-agent") or "bot"):
-            return self._json(200, self.wake("visit"))
+            return self._status(self.wake("visit"))
         if asked:
             at, last = self._cached  # many open pages ask; one look every few seconds is enough
-            return self._json(200, last if last and self.now() - at < 4 else self.reconcile())
+            return self._status(last if last and self.now() - at < 4 else self.reconcile())
         if "text/html" not in headers.get("accept", ""):
             return self._json(503, {"error": "asleep", "message": f"{self.title} is asleep. Open it in a browser to "
                                                                   "start it, or use its waker."})
         page = PAGE.replace("@TITLE@", html.escape(self.title)).replace("@USUAL@", str(self.typical_s)).replace(
             "@SENT@", "false" if method in ("GET", "HEAD") else "true")
         return self._answer(503, page, "text/html; charset=utf-8", {"Retry-After": "60"})
+
+    def _status(self, status):
+        return self._json(200, {k: status[k] for k in PUBLIC})
 
     def _json(self, status, body):
         return self._answer(status, json.dumps(body), "application/json", {})
