@@ -138,6 +138,15 @@ test('an encrypted app: set up, written, let in, updated and re-keyed, with noth
     await a.getByTestId('app-key-lock').click()
     await a.getByTestId('app-key-unlock').click()
     await expect(text(a)).toHaveText(`rows: ${SECRET}`, { timeout: 20_000 })
+
+    // Left alone, it locks itself.
+    await a.clock.install()
+    await a.reload()
+    await a.getByTestId('app-key-unlock').click()
+    await expect(text(a)).toHaveText(`rows: ${SECRET}`, { timeout: 20_000 })
+    await a.clock.fastForward('16:00')
+    await expect(a.getByTestId('app-key-gate')).toContainText('Locked after 15 minutes without use')
+    await expect(a.locator('iframe[title="Home"]')).toHaveCount(0)
   } finally {
     await api(a, 'DELETE', at)
   }
