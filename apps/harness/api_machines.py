@@ -25,8 +25,11 @@ MAX_HOURS = machine_samples.KEEP_DAYS * 24
 def post_machine_samples(request: HttpRequest, runner_id: uuid.UUID, payload: MachineSamplesIn):
     """What this cloud runner's machine was doing, one entry a minute: memory, processor,
     disk, and what its turns held. Numbers and program names, never content. A sample sent
-    twice is kept once; one from a computer, or with a clock far off, is not kept."""
-    return MachineSamplesOut(kept=machine_samples.record(runner_or_404(request, runner_id), payload.samples))
+    twice is kept once; one from a computer, or with a clock far off, is not kept. `warnings`
+    are the runner's own warnings since the last send, for canopy-web's log."""
+    runner = runner_or_404(request, runner_id)
+    machine_samples.log_warnings(runner, payload.warnings)
+    return MachineSamplesOut(kept=machine_samples.record(runner, payload.samples))
 
 
 def _range(hours: float, until: dt.datetime | None) -> tuple[dt.datetime, dt.datetime]:

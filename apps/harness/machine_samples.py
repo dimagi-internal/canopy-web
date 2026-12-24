@@ -11,6 +11,7 @@ that is not theirs.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import math
 from collections import defaultdict
 
@@ -19,7 +20,10 @@ from django.utils import timezone
 
 from . import fleet_replacements, machine_disk, machine_names, turn_access
 from .models import MachineSample, Runner, Turn
+from .runner_requirements import is_sensitive_data_box
 from .turn_queries import visible_turns_qs
+
+runner_log = logging.getLogger("canopy.runner")
 
 KEEP_DAYS = 30
 #: A box buffers what it could not send; older than this it is not history but a wrong clock.
@@ -55,6 +59,16 @@ def record(runner: Runner, samples, now=None) -> int:
             disk_use=s.disk_use and s.disk_use.model_dump(mode="json")))
     MachineSample.objects.bulk_create(rows, ignore_conflicts=True)
     return len(rows)
+
+
+def log_warnings(runner: Runner, warnings) -> None:
+    """Write what a box's runner warned of to canopy-web's log, which outlives the box. Nothing
+    from a computer, which is its owner's, or from a box for sensitive data."""
+    if runner.kind != Runner.CLOUD or is_sensitive_data_box(runner):
+        return
+    for w in warnings:
+        runner_log.warning("%s", w.said or w.where, extra={
+            "runner": runner.name, "where": w.where, "error": w.error, "count": w.count})
 
 
 def prune(now=None) -> int:

@@ -64,6 +64,7 @@ bootstrap_agents.sh (see runner/ec2/README.md), not this file directly.
 from __future__ import annotations
 
 import abc
+import ast
 import base64
 import codecs
 import collections
@@ -81,6 +82,7 @@ import http.client
 import importlib
 import inspect
 import io
+import itertools
 import json
 import os
 import pathlib
@@ -311,11 +313,107 @@ _stop = False
 _SHUTTING_DOWN = False
 
 
-def _log(msg: str) -> None:
+def _log(msg: str, *, level: str = "", said: str = "") -> None:
     """Every line this daemon says. One said while an exception is being handled counts that exception in the error
-    report (`_report_errors`): here the log line IS where a failure that was survived shows."""
-    print(f"[cloud-runner] {msg}", flush=True)
+    report (`_report_errors`): here the log line IS where a failure that was survived shows.
+
+    `level` is "info" or "warning"; left out, the line is a warning when it says something went wrong. A warning is
+    also kept for canopy-web's own log (`_keep_warning`), which outlives this box; `said` is what it says there
+    when `msg` was built somewhere else."""
+    exc = sys.exc_info()[1]
+    if not level:
+        level = "warning" if _WENT_WRONG.search(msg) or (exc and str(exc) and str(exc)[:80] in msg) else "info"
+    # systemd reads a leading <4> as the line's priority and drops it: `journalctl -p warning` finds these.
+    print(f"{'<4>' if level == 'warning' and _TO_JOURNAL else ''}[cloud-runner] {msg}", flush=True)
     _count_error()
+    if level == "warning":
+        _keep_warning(sys._getframe(1), exc, said)
+
+
+_TO_JOURNAL = bool(os.environ.get("JOURNAL_STREAM"))
+_WENT_WRONG = re.compile(r"^(warn|FATAL|GAVE UP)\b|\b(failed|FAILED|could not|cannot|REFUSED|refused|not delivered)\b")
+
+# The journal dies with the box, and boxes are replaced daily, so a warning is also sent to canopy-web with the
+# minute's machine sample, which writes it to its log (`canopy.runner`, docs/architecture/logging.md). What an error
+# said, or a value nobody vetted, never leaves the box: only the words written in THIS file, the names in
+# `_SAFE_NAMES` when they hold one plain word, and the exception's class.
+_WARNINGS: dict[tuple[str, str, str], int] = {}
+#: Re-entrant: the stop handler logs, and may interrupt the thread that holds it.
+_WARNINGS_LOCK = threading.RLock()
+#: Different warnings kept between two sends. More are counted under one line, so a flood stays small and shows.
+WARNINGS_KEPT = 100
+_SAFE_NAMES = frozenset({"slug", "agent", "turn_id", "tid", "status", "attempts", "attempt", "provider", "method",
+                         "streak", "unit"})
+_PLAIN_WORD = re.compile(r"[\w.-]{1,64}")
+try:
+    _SOURCE_STAMP = os.stat(__file__).st_mtime_ns
+except OSError:
+    _SOURCE_STAMP = 0
+
+
+def _keep_warning(frame, exc: BaseException | None, said: str = "") -> None:
+    """Count this warning for the next send. Never raises: a record must not cost what it records."""
+    if SENSITIVE_DATA_MODE:
+        return
+    try:
+        where = f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}"
+        error = type(exc).__name__ if exc else ""
+        if isinstance(getattr(exc, "code", None), int):
+            error += f" {exc.code}"
+        key = (where, (said or _fixed_words(frame))[:400], error[:80])
+        with _WARNINGS_LOCK:
+            if key not in _WARNINGS and len(_WARNINGS) >= WARNINGS_KEPT:
+                key = ("cloud_runner.py:0", "more kinds of warning than are kept", "")
+            _WARNINGS[key] = _WARNINGS.get(key, 0) + 1
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _fixed_words(frame) -> str:
+    """The message of the `_log(...)` call `frame` is at, as this file writes it: `could not stage {slug}'s login
+    ({exc})` with only the safe names filled in. "" when the file changed under the running daemon."""
+    if frame.f_code.co_filename != __file__ or os.stat(__file__).st_mtime_ns != _SOURCE_STAMP:
+        return ""
+    first, last, start, end = next(itertools.islice(frame.f_code.co_positions(), frame.f_lasti // 2, None))
+    with open(__file__, "rb") as fh:
+        lines = list(itertools.islice(fh, first - 1, last))
+    lines[-1] = lines[-1][:end]     # before the start is cut: a one-line call is both
+    lines[0] = lines[0][start:]
+    call = ast.parse(b"".join(lines).decode(), mode="eval").body
+
+    def words(node) -> str:
+        if isinstance(node, ast.Constant):
+            return str(node.value)
+        if isinstance(node, ast.JoinedStr):
+            return "".join(words(part) for part in node.values)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return words(node.left) + words(node.right)
+        value = node.value if isinstance(node, ast.FormattedValue) else node
+        name = value.value if isinstance(value, ast.Subscript) else value     # `turn_id[:8]`: the whole id
+        if isinstance(name, ast.Name) and name.id in _SAFE_NAMES:
+            held = str(frame.f_locals.get(name.id, ""))
+            if _PLAIN_WORD.fullmatch(held):
+                return held
+        return "{" + ast.unparse(value)[:40] + "}"
+
+    return words(call.args[0])
+
+
+def _warnings_waiting() -> list[dict]:
+    with _WARNINGS_LOCK:
+        return [{"where": w, "said": s, "error": e, "count": n} for (w, s, e), n in _WARNINGS.items()]
+
+
+def _warnings_sent(sent: list[dict]) -> None:
+    """Forget what canopy-web has; one said again meanwhile stays, with what was not in that send."""
+    with _WARNINGS_LOCK:
+        for w in sent:
+            key = (w["where"], w["said"], w["error"])
+            left = _WARNINGS.get(key, 0) - w["count"]
+            if left > 0:
+                _WARNINGS[key] = left
+            else:
+                _WARNINGS.pop(key, None)
 
 
 def _count_error() -> None:
@@ -7837,15 +7935,17 @@ class _MachineSampler:
 
 
 def _send_machine_samples(runner_id: str) -> None:
-    waiting = list(_MACHINE_SAMPLES)
-    if not waiting:
+    waiting, warned = list(_MACHINE_SAMPLES), _warnings_waiting()
+    if not waiting and not warned:
         return
-    status, _ = _api("POST", f"/runners/{runner_id}/machine-samples", {"samples": waiting}, quiet=True)
+    status, _ = _api("POST", f"/runners/{runner_id}/machine-samples",
+                     {"samples": waiting, **({"warnings": warned} if warned else {})}, quiet=True)
     # A refusal of these (422), or a canopy-web that does not know the route (404), will not
     # change by asking again with more; anything else is tried again with the next minute's.
     if status == 200 or status in (404, 422):
         for _ in waiting:
             _MACHINE_SAMPLES.popleft()
+        _warnings_sent(warned)
 
 
 def _watch_machine(runner_id: str) -> None:
@@ -7865,6 +7965,10 @@ def _watch_machine(runner_id: str) -> None:
             _send_machine_samples(runner_id)
         except Exception as exc:  # noqa: BLE001 — a measurement never costs the box anything
             _log(f"warn: could not record the machine: {exc}")
+    try:
+        _send_machine_samples(runner_id)    # what was said since the last minute, before the daemon ends
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def start_machine_watch(runner_id: str) -> None:
@@ -17541,7 +17645,9 @@ def _lifecycle(turn_id: str, event: str, *, post: bool = True, **fields) -> None
     record = {"turn": str(turn_id), "event": event,
               **{k: v for k, v in fields.items() if v not in (None, "")}}
     try:
-        _log("turn-lifecycle " + json.dumps(record, sort_keys=True, default=str))
+        wrong = event in ("lost", "lease_renew_failed")
+        _log("turn-lifecycle " + json.dumps(record, sort_keys=True, default=str), level="warning" if wrong else "info",
+             said=f"turn {turn_id} {event}" + (f" http={int(fields['http'])}" if fields.get("http") else ""))
     except Exception:  # noqa: BLE001
         pass
     if not post or not turn_id:

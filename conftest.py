@@ -21,7 +21,23 @@ None) must keep seeing an empty database.
 """
 from __future__ import annotations
 
+import socket
+
 import pytest
+
+# No test reaches the real canopy, whatever address its environment names: an agent's turn carries
+# production's, and a test that forgot to fake a call sent it there (seen as 401s in production's log).
+_REAL_LOOKUP = socket.getaddrinfo
+
+
+def _no_production(host, *args, **kwargs):
+    name = host.decode() if isinstance(host, bytes) else str(host or "")
+    if name == "dimagi.com" or name.endswith(".dimagi.com"):
+        raise socket.gaierror(f"a test may not reach {name}: fake the call")
+    return _REAL_LOOKUP(host, *args, **kwargs)
+
+
+socket.getaddrinfo = _no_production
 
 # Fixtures more than one suite shares live in tests/fixtures/<area>.py and are
 # registered here, so no test module imports another one (a guard enforces it:
