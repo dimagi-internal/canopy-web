@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from apps.brain import opinions, scorecard
 from apps.brain.models import BrainOutput, BrainRun, OutputOpinion
+from apps.oauth_server.models import OAuthClient, OAuthGrant
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.brain_findings import finding_world
@@ -55,13 +56,14 @@ def test_only_someone_who_may_read_it_may_say(w):
 
 
 def test_a_token_that_only_speaks_for_a_person_has_no_opinion(w):
-    from tests.test_brain_person_only import _as, _oauth, _pat
-
     out = finding(w)
-    assert say(w["owner"], out, True, **_as(_oauth(w["owner"]))).status_code == 403
+    app = OAuthClient.objects.create(client_id="c", client_name="Claude", redirect_uris=[])
+    grant = OAuthGrant.objects.create(client=app, user=w["owner"])
+    theirs, _ = PersonalToken.create_for_user(user=w["owner"], label="oauth", ttl=dt.timedelta(hours=1), oauth_grant=grant)
+    own, _ = PersonalToken.create_for_user(user=w["owner"], label="cli")
+    assert say(w["owner"], out, True, HTTP_AUTHORIZATION=f"Bearer {theirs}").status_code == 403
     assert not OutputOpinion.objects.exists()
-    assert say(w["owner"], out, True, **_as(_pat(w["owner"]))).status_code == 200
-    assert PersonalToken.objects.exists()
+    assert say(w["owner"], out, True, HTTP_AUTHORIZATION=f"Bearer {own}").status_code == 200
 
 
 def test_done_is_not_the_same_as_stopped(w):
