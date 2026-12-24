@@ -9594,10 +9594,20 @@ def _github_turn_env(runner_id: str, turn: dict) -> dict:
         # canopy-web never hands the agent's GitHub token to a read outside a turn.
         if body.get("repo"):
             env[AGENT_REPO_ENV] = str(body["repo"])
-        return env
+        return {**env, **_github_problem_env(body)}
     _log(f"turn {turn_id[:8]}: no GitHub identity (HTTP {status}) — pushes and pull requests "
          f"will fail; the agent's owner lends one at the agent's Settings → External accounts → GitHub")
-    return {"CANOPY_REQUESTED_BY": requested_by}
+    return {"CANOPY_REQUESTED_BY": requested_by, **_github_problem_env(body)}
+
+
+#: canopy-web's words for why this turn's GitHub token is of no use (expired, or sealed only to
+#: machines that are gone) and who fixes it: in the turn's env, so the agent can say so too.
+GITHUB_PROBLEM_ENV = "CANOPY_GITHUB_PROBLEM"
+
+
+def _github_problem_env(body: dict | None) -> dict:
+    problem = " ".join(str((body or {}).get("problem") or "").split())[:400]
+    return {GITHUB_PROBLEM_ENV: problem} if problem else {}
 
 
 def _delegated_value(slug: str, name: str) -> str:
@@ -11374,8 +11384,8 @@ def _require_agent_clone(slug: str, repo: str) -> None:
     if not repo or (pathlib.Path(AGENT_ROOT) / slug / ".git").exists():
         return
     why = (_HEALTH.get(f"clone.{slug}") or {}).get("detail") or "no reason on record"
-    raise AgentNotHere(f"{slug} could not start: this machine has no copy of its repo ({repo}) "
-                       f"and could not make one: {why[:400]}")
+    raise AgentNotHere(f"{slug} could not start, because this machine could not download its repo "
+                       f"({repo}): {why[:500]}")
 
 
 def _clone_agent_repo(slug: str, env: dict | None) -> None:
@@ -11389,10 +11399,11 @@ def _clone_agent_repo(slug: str, env: dict | None) -> None:
     # Each outcome is a health check (`clone.<slug>`) as well as a log line: the log is
     # on this box only, and a turn whose clone failed ends `done` with nothing to show,
     # so the runner page is the one place the reason can be read.
+    problem = str(env.get(GITHUB_PROBLEM_ENV) or "")
     if not token:
-        _set_check(f"clone.{slug}", "warn",
-                   "this turn brought no GitHub token, so its agent repo was not cloned — "
-                   "the agent's owner or an admin delegates one (settings → External accounts → GitHub)")
+        _set_check(f"clone.{slug}", "warn", problem or
+                   "this turn brought no GitHub token, so its agent repo was not cloned — the agent's owner or "
+                   "an admin adds one, or adds it again (settings → External accounts → GitHub)")
         return
     if not _GITHUB_REPO.match(repo):
         _set_check(f"clone.{slug}", "warn", f"canopy-web named no plain GitHub repo for {slug} ({repo[:80]!r})")
@@ -11407,7 +11418,7 @@ def _clone_agent_repo(slug: str, env: dict | None) -> None:
             why = _git_reason(r.stderr or r.stdout)
             _log(f"warn: agent {slug}: clone of {repo} with the turn's GitHub identity failed: {why}")
             _set_check(f"clone.{slug}", "fail",
-                       f"clone of {repo} with the turn's GitHub identity failed: {why}")
+                       problem or f"clone of {repo} with the turn's GitHub identity failed: {why}")
         else:
             _set_check(f"clone.{slug}", "ok", f"cloned {repo} with the turn's GitHub identity")
     except Exception as exc:  # noqa: BLE001 — prepare still runs and reports
