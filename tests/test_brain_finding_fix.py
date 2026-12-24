@@ -152,3 +152,48 @@ def test_a_learner_with_no_operator_asks_nobody_by_itself(w):
     r = _as(w["owner"]).post(_url(w), content_type="application/json")
     assert r.status_code == 422
     assert _ask(w, agent="ada").status_code == 200                              # until they name one
+
+
+QUESTION = "Should agents keep the closed cards? I recommend no."
+
+
+def _judge(w, **judgment):
+    BrainOutput.objects.filter(pk=w["finding"].pk).update(judgment={"confidence": 0.9, "stakes": "low", **judgment})
+
+
+def _prompt(got):
+    return Turn.objects.filter(chat_session_id=got["session_id"]).latest("created_at").prompt
+
+
+def test_a_yes_goes_to_the_agent_as_the_persons_with_the_question_kept_as_data(w):
+    _judge(w, route="owner", question=QUESTION)
+    plan = _as(w["owner"]).get(_url(w)).json()
+    assert plan["question"] == QUESTION and plan["label"] == "Yes, ask Ada to do it"
+    assert "answered yes" in plan["brief"] and "answered yes" not in plan["check"]["brief"]
+    got = _ask(w, answers=plan["question"], note="Keep the ones from this week.").json()
+    prompt = _prompt(got)
+    fence_end = prompt.index("</finding-")
+    assert prompt.index(QUESTION) < fence_end < prompt.index("answered yes")   # what a run wrote is never outside it
+    assert prompt.count(QUESTION) == 1 and prompt.endswith("added: Keep the ones from this week.")
+
+
+def test_a_yes_to_words_that_changed_since_is_refused_and_starts_nothing(w):
+    _judge(w, route="owner", question="Should agents delete every closed card? I recommend yes.")
+    r = _ask(w, answers=QUESTION)
+    assert r.status_code == 409 and "changed" in r.json()["detail"]
+    w["finding"].refresh_from_db()
+    assert w["finding"].status == "open" and not Session.objects.filter(agent=w["ada"]).exists()
+
+
+def test_asking_without_an_answer_tells_the_agent_the_question_is_still_open(w):
+    _judge(w, route="owner", question=QUESTION)
+    prompt = _prompt(_ask(w).json())
+    assert "still open" in prompt and "answered yes" not in prompt
+
+
+def test_a_project_tasks_own_words_reach_the_agent(w):
+    """A project's task or risk says what it is in `summary`, not `what_happened`."""
+    BrainOutput.objects.filter(pk=w["finding"].pk).update(
+        kind="task", body={"summary": "The weekly run stops at its size cap.", "first_step": "Measure it once."})
+    brief = _as(w["owner"]).get(_url(w)).json()["brief"]
+    assert "The weekly run stops at its size cap." in brief and "Measure it once." in brief

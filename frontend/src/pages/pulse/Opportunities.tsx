@@ -100,7 +100,9 @@ function Card({ ws, o, onChange }: {
       {fix && <Clamped label="Fix" words={fix} />}
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
         {status === 'open' ? <>
-          {f.may_request_fix && f.fixer && (
+          {f.needs === 'answer' ? (
+            <Link className={buttonVariants({ size: 'sm' })} to={scopedPath(ws, `/brain?tab=findings&finding=${f.id}`)}>Answer its question</Link>
+          ) : f.may_request_fix && f.fixer && (
             <Button size="sm" disabled={busy} onClick={() => void run(async () => (await askFix(ws, f.id)).output as BrainOutput)}>
               Ask {fixer} to fix this
             </Button>
