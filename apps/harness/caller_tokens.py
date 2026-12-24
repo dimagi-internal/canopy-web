@@ -7,6 +7,7 @@ import re
 import secrets
 from dataclasses import dataclass, field
 
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.agents import sensitive_data
@@ -28,6 +29,9 @@ AFTER_FINISH = dt.timedelta(minutes=10)
 #: token minutes into the work. A cloud runner finishes when the work does and
 #: never writes this note.
 _HANDED_TO_SESSION = re.compile(r"^created session '[^']+'")
+#: How a laptop turn ends while its session works on: its reply came back (DONE), or its
+#: runner missed heartbeats (LOST). A stopped or failed turn holds nothing.
+_SESSION_WORKS_ON = frozenset({Turn.DONE, Turn.LOST})
 #: The MCP server name as Claude Code mounts it — `mcp__<mount>canopy-web__<tool>`.
 _SERVER = "canopy-web__"
 
@@ -172,12 +176,31 @@ def reading_run(user, credential: dict | None) -> Turn | None:
     return turn if turn_context.for_turn(turn, turn.acting_agent).access == turn_context.FULL else None
 
 
+def rest_refusal(raw: str) -> str:
+    """Why REST refuses this token (`tokens.middleware`), as one clause: the cause that
+    applied, so whoever holds it knows whether another turn, or MCP, would help."""
+    tok = CallerToken.objects.select_related("turn", "chat_session").filter(token_hash=_hash(raw or "")).first()
+    grant, why = _judge(tok)
+    if grant is None:
+        return why
+    if grant.sensitive or not grant.all_tools:
+        return "its turn is confined (use MCP)"
+    return "its turn was not asked by a canopy user"
+
+
 def _resolve_row(tok: CallerToken | None) -> Grant | None:
+    return _judge(tok)[0]
+
+
+def _judge(tok: CallerToken | None) -> tuple[Grant | None, str]:
+    """The grant behind a token row and "", or None and why there is none."""
     from apps.agents.published_profiles import profile
 
     now = timezone.now()
-    if tok is None or tok.expires_at <= now:
-        return None
+    if tok is None:
+        return None, "canopy did not issue it"
+    if tok.expires_at <= now:
+        return None, "it expired"
     if tok.chat_session_id:
         turns = Turn.objects.filter(chat_session_id=tok.chat_session_id)
         current = turns.select_related("agent", "chat_session__agent", "initiator_user") \
@@ -186,34 +209,36 @@ def _resolve_row(tok: CallerToken | None) -> Grant | None:
     else:
         current, turn_ids = tok.turn, {str(tok.turn_id)}
     if current is None:
-        return None
+        return None, "its conversation has no turn"
     if not current.capability and not tok.scoped:
         # A confined session's conversation should only ever hold confined turns;
         # if the current one is not, this token stands for nothing. (A SCOPED
         # token is the full-profile kind: a full turn is exactly what it serves.)
-        return None
+        return None, "it is a confined turn's, and its conversation's current turn is not confined"
     if current.status in Turn.TERMINAL and current.finished_at and \
-            current.finished_at < now - AFTER_FINISH and not _handed_to_session(current):
-        return None
+            current.finished_at < now - AFTER_FINISH and not _handed_to_session(current) \
+            and not (tok.scoped and _session_works_on(current)):
+        return None, ("its turn ended, and no live laptop session of that turn is still at work "
+                      "(a new message in the conversation starts a new turn)")
     if not current.capability and sensitivity.is_sensitive(current):
-        return None             # a sensitive turn runs confined, or its token is nothing
+        return None, "its turn is sensitive"    # it runs confined, or its token is nothing
     agent = current.acting_agent
     if agent is None:
         # A project's session acts as its CURRENT asker, re-checked on every call
         # (a later turn in the chat by someone unverified stands for no one).
         user = _project_asker(current) if tok.scoped else None
         if user is None:
-            return None
-        return Grant(turn=current, user=user, all_tools=True, turn_ids=turn_ids, token_id=tok.pk)
+            return None, "its conversation no longer has a verified asker"
+        return Grant(turn=current, user=user, all_tools=True, turn_ids=turn_ids, token_id=tok.pk), ""
     user = current.initiator_user if current.initiator_user_id else None
     if user is not None and not user.is_active:
-        return None
+        return None, "its asker's canopy account is not active"
     if not current.capability:
         # Full profile: nothing to list, but still the asker's identity — never
         # the runner's — and only to read: an agent acting for someone else.
         return Grant(turn=current, user=user, all_tools=True, turn_ids=turn_ids, token_id=tok.pk,
                      read_only=True, agent_task=bool((current.origin_ref or {}).get("agent_task")),
-                     managed_child=_works_for_its_manager(current, user))
+                     managed_child=_works_for_its_manager(current, user)), ""
     globs = canopy_tool_globs(profile(agent, current.capability))
     if (current.origin_ref or {}).get("agent_task"):
         # The profile THIS turn runs in, which also reads and answers the task it holds (`with_agent_task`).
@@ -221,9 +246,10 @@ def _resolve_row(tok: CallerToken | None) -> Grant | None:
 
         globs = canopy_tool_globs(turn_context.of_turn(current, agent).profile.as_envelope())
     if sensitivity.is_sensitive(current):
-        return _sensitive_grant(current, agent, globs, user=user, turn_ids=turn_ids,
-                                token_id=tok.pk)
-    return Grant(turn=current, user=user, tool_globs=globs, turn_ids=turn_ids, token_id=tok.pk)
+        grant = _sensitive_grant(current, agent, globs, user=user, turn_ids=turn_ids,
+                                 token_id=tok.pk)
+        return grant, "" if grant is not None else "its turn's profile no longer handles sensitive data"
+    return Grant(turn=current, user=user, tool_globs=globs, turn_ids=turn_ids, token_id=tok.pk), ""
 
 
 def _works_for_its_manager(turn: Turn, asker) -> bool:
@@ -242,6 +268,27 @@ def _handed_to_session(turn: Turn) -> bool:
     """The turn finished by starting a laptop session that is still doing its work: its
     token lives as long as the token itself (LIFETIME), not AFTER_FINISH past the start."""
     return turn.status == Turn.DONE and bool(_HANDED_TO_SESSION.match(turn.result_note or ""))
+
+
+def _session_works_on(turn: Turn) -> bool:
+    """Whether the laptop session this ended turn ran in is still live, on the runner that ran
+    it, and still its asker's: the session's own background jobs wake it after the turn is over.
+    The rule an agent's session login is held by (`turn_agent_tokens.live_session`), plus the
+    asker: a token with no chat names its own turn's, so it ends once anyone else has
+    started a later turn in that session. The token's own LIFETIME still bounds it."""
+    from .turn_agent_tokens import live_conversation  # noqa: PLC0415 — cycle: canopy_sessions -> harness -> this
+
+    if turn.status not in _SESSION_WORKS_ON:
+        return False
+    session = live_conversation(turn)
+    if session is None:
+        return False
+    in_session = Q(chat_session=session) | Q(canopy_session=session)
+    if turn.session_key:
+        in_session |= Q(claimed_by_id=turn.claimed_by_id, session_key=turn.session_key)
+    later = Turn.objects.filter(in_session, created_at__gt=turn.created_at)
+    return not later.exclude(initiator_user_id=turn.initiator_user_id,
+                             initiator_user_id__isnull=False).exists()
 
 
 def _sensitive_grant(current: Turn, agent, globs: list[str], **kw) -> Grant | None:

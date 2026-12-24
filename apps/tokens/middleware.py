@@ -496,8 +496,7 @@ def _authenticate_caller_token(request: HttpRequest, raw: str) -> HttpResponse |
         return _sign_in_own_thread(request, grant, login)
     if grant is None or not grant.all_tools or grant.sensitive or grant.user is None:
         return problem_response(401, detail=(
-            "this caller token does not reach REST: it has expired, its conversation no "
-            "longer has a verified asker, or its turn is confined (use MCP)"))
+            f"this caller token does not reach REST: {caller_tokens.rest_refusal(raw)}"))
     routes = caller_token_routes
     if not caller_tokens.reads_its_chat_secrets(grant, request) and (
             routes is None or not routes(request.method, request.path_info)):
