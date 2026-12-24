@@ -108,12 +108,12 @@ class SessionConsumer(AsyncJsonWebsocketConsumer):
         # The evidence for deleting the native wire. canopy's own clients ask
         # for AG-UI, but a tab open across a deploy, an
         # un-upgraded ace-web, or any `canopy-ui` consumer below 0.9 still asks
-        # for native. When this line has said `native` for nobody over a full
+        # for native, and only that is logged. When this line has been absent for a full
         # week, the native branch of `send_json` has no callers and can go —
         # the canopy FRAMES stay regardless, as the in-memory model both ends
         # already share. Grep: `canopy_sessions.protocol`.
-        log.info("canopy_sessions.protocol negotiated=%s",
-                 AGUI_PROTOCOL if self.agui_mode else "native")
+        if not self.agui_mode:
+            log.info("canopy_sessions.protocol negotiated=native")
 
     async def send_json(self, content, close=False):
         """Every frame leaves through here, which is why the projection lives here.

@@ -8,10 +8,13 @@ request to re-run its bootstrap.
 """
 from __future__ import annotations
 
+import logging
+
 import pytest
 from django.test import Client
 from django.utils import timezone
 
+from apps.common import log_every
 from apps.harness import runners
 from apps.harness.models import Runner
 
@@ -66,10 +69,26 @@ def test_a_runner_that_never_reports_health_is_unknown_not_healthy(owner_and_run
     assert out["health_checks"] is None
 
 
-def test_malformed_health_is_rejected(owner_and_runner):
+def test_malformed_health_is_dropped_and_logged_and_the_beat_stands(owner_and_runner, caplog):
+    """The beat renews a running turn's lease: a report nobody can read must not cost it."""
     _, r, c = owner_and_runner
-    resp = _beat(c, r, health={"checks": [{"name": "x", "status": "maybe"}]})
-    assert resp.status_code == 422
+    assert _beat(c, r, health=HEALTH).status_code == 200
+    before = Runner.objects.get(pk=r.pk)
+    log_every._last.clear()
+    with caplog.at_level(logging.WARNING, logger="apps.harness"):
+        for _ in range(3):
+            resp = _beat(c, r, health={"checks": [{"name": "x", "status": "maybe"}]})
+            assert resp.status_code == 200
+    after = Runner.objects.get(pk=r.pk)
+    assert after.health == before.health and after.last_heartbeat_at > before.last_heartbeat_at
+    assert [m for m in caplog.messages if "health" in m] == ["runner health report dropped: checks:literal_error"]
+
+
+def test_a_box_with_a_hundred_agents_reports_all_its_checks(owner_and_runner):
+    _, r, c = owner_and_runner
+    checks = [{"name": f"{kind}.agent-{n}", "status": "ok"} for n in range(100) for kind in ("env", "clone", "zk")]
+    assert _beat(c, r, health={"checks": checks}).status_code == 200
+    assert len(Runner.objects.get(pk=r.pk).health["checks"]) == 300
 
 
 def test_refresh_is_pending_until_the_box_bootstraps_after_it(owner_and_runner):

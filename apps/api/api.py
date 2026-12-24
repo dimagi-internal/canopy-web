@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import inspect
 import logging
+import re
 
 from django.core.exceptions import RequestDataTooBig
 from django.db import DataError
@@ -217,14 +218,30 @@ def _on_problem_error(request: HttpRequest, exc: ProblemError) -> HttpResponse:
         instance=request.path,
         extras=exc.problem_extras,
     )
+    request.refusal = exc.problem_type
     response = _problem_response(request, problem, getattr(exc, "problem_members", None))
     for name, value in (getattr(exc, "problem_headers", None) or {}).items():
         response[name] = value
     return response
 
 
+#: A part of a refused field's address that is a field name, not something the caller typed.
+_FIELD_NAME = re.compile(r"^[a-z][a-z_]{0,39}$")
+
+
+def _refused_fields(errors) -> str:
+    """Which fields failed and how (`health.checks:too_long`), for the log: names of our
+    own fields and pydantic's error types, never what was sent."""
+    out = []
+    for error in list(errors or [])[:5]:
+        where = [str(p) if _FIELD_NAME.match(str(p)) else "<x>" for p in error.get("loc") or ()]
+        out.append(f"{'.'.join(where[2:] or where)}:{error.get('type', '')}")
+    return " ".join(out)
+
+
 @api.exception_handler(ValidationError)
 def _on_validation_error(request: HttpRequest, exc: ValidationError) -> HttpResponse:
+    request.refusal = _refused_fields(exc.errors)
     problem = Problem(
         type=TYPE_VALIDATION,
         title="Request validation failed",

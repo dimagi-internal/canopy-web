@@ -12,13 +12,19 @@ when it has none.
 """
 from __future__ import annotations
 
+import logging
+
 from django.db import transaction
 from django.db.models import Q
 from pydantic import ValidationError
 
+from apps.common import log_every
+
 from . import latency, memory_use, routing, services
 from .models import Runner, Turn
 from .schemas import HeartbeatIn, TurnFinishIn
+
+logger = logging.getLogger(__name__)
 
 #: The statuses a RUNNER may finish a turn with. `missed` is the scheduler's.
 RUNNER_FINISH_STATUSES = (Turn.DONE, Turn.FAILED, Turn.CANCELLED)
@@ -58,6 +64,8 @@ def parse_heartbeat_frame(frame: dict) -> HeartbeatIn:
         try:
             HeartbeatIn.model_validate({name: frame[name]})
         except ValidationError:
+            if log_every.due(f"runner-beat:{name}"):
+                logger.warning("runner beat field dropped: %s did not parse", name)
             continue
         good[name] = frame[name]
     return HeartbeatIn.model_validate(good)

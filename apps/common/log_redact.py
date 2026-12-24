@@ -53,6 +53,14 @@ def path_template(path, request=None) -> str:
     return "/".join(s if (not s or _WORD.match(s)) else FOLDED for s in path.split("/"))
 
 
+class DropConnectionNoise(logging.Filter):
+    """Drop uvicorn's "connection open" / "connection closed" pair: one of each per
+    WebSocket, naming neither the socket nor the caller. Its handshake line stays."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.msg not in ("connection open", "connection closed")
+
+
 def _request_path(request) -> str:
     return str(getattr(request, "path", "") or "")
 

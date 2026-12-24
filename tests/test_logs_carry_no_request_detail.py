@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import pathlib
 import subprocess
 import sys
@@ -21,6 +20,7 @@ from django.utils.log import log_response
 
 from apps.common.log_format import JsonFormatter
 from apps.common.log_redact import RedactRequestDetail, path_template
+from tests.fixtures.production_settings import production_env
 
 pytestmark = pytest.mark.guard
 
@@ -109,11 +109,9 @@ def test_a_matched_route_logs_its_template():
 
 
 def test_production_logging_wires_the_filter_and_silences_the_access_log():
-    env = {**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings.production",
-           "ALLOWED_HOSTS": "example.com", "SECRET_KEY": "a-real-strong-secret-value-not-the-default"}
     out = subprocess.run(
         [sys.executable, "-c", "import json; from django.conf import settings; print(json.dumps(settings.LOGGING))"],
-        env=env, capture_output=True, text=True, cwd=ROOT,
+        env=production_env(), capture_output=True, text=True, cwd=ROOT,
     )
     assert out.returncode == 0, out.stderr
     config = json.loads(out.stdout.strip().splitlines()[-1])

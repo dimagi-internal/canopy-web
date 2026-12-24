@@ -1,4 +1,4 @@
-"""WhiteNoise, with three changes.
+"""WhiteNoise, with four changes.
 
 1. ``/`` is NOT answered from ``frontend/dist/index.html``. WhiteNoise runs before
    sessions and auth, so it cannot know whether the visitor is signed in, and that
@@ -17,6 +17,8 @@
    nothing: the files are public (``/assets/`` is on the login allowlist) and do not
    read the header; the page's data still comes only from the parent page's REST calls,
    as the viewer.
+4. Under ASGI a file is sent chunk by chunk (``apps/common/streaming.py``) rather than
+   read whole into memory first, with a warning per file in the log.
 """
 from __future__ import annotations
 
@@ -24,7 +26,11 @@ from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 from whitenoise.middleware import WhiteNoiseMiddleware
 
+from apps.common import streaming
+
 ASSETS_PREFIX = "/assets/"
+#: How much of a file is read at a time (each read is a hop to the request's thread).
+CHUNK_BYTES = 256 * 1024
 
 
 def asset_preflight(request: HttpRequest) -> HttpResponse | None:
@@ -55,6 +61,14 @@ class CanopyWhiteNoiseMiddleware(WhiteNoiseMiddleware):
         site_assets = settings.SITE_DIST_DIR / "site"
         if site_assets.is_dir():
             self.add_files(str(site_assets), prefix="site/")
+
+    @staticmethod
+    def serve(static_file, request):
+        response = WhiteNoiseMiddleware.serve(static_file, request)
+        file = response.file_to_stream
+        blocks = iter(lambda: file.read(CHUNK_BYTES), b"") if file is not None else ()
+        response.streaming_content = streaming.chunks(request, blocks)
+        return response
 
     def __call__(self, request):
         if request.path_info == "/":

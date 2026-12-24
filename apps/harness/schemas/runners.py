@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import uuid
 from dataclasses import asdict
 from typing import Literal
@@ -10,11 +11,15 @@ from canopy_sdk import contract
 from django.conf import settings
 from django.utils import timezone
 from ninja import Schema
-from pydantic import Field
+from pydantic import Field, ValidationError, field_validator
+
+from apps.common import log_every
 
 from .. import canopy_release, machine_names, runner_behind, runner_refresh, stored_agents
 from .. import clis as cli_vocab
 from ..runner_requirements import is_sensitive_data_box
+
+logger = logging.getLogger(__name__)
 
 
 class OpenSessionReason(Schema):
@@ -118,13 +123,14 @@ class HealthCheck(Schema):
     should know" (a CLI behind its plugin); `fail` is "this feature
     is off" (a package that did not import, so no transcripts)."""
 
-    name: str = Field(max_length=64)
+    name: str = Field(max_length=200)   # `clone.<agent slug>`
     status: Literal["ok", "warn", "fail"]
     detail: str = Field(default="", max_length=2000)
 
 
 class RunnerHealthIn(Schema):
-    checks: list[HealthCheck] = Field(default_factory=list, max_length=64)
+    # A box reports several checks for each agent it runs, so this grows with them.
+    checks: list[HealthCheck] = Field(default_factory=list, max_length=2000)
     # Runner-clock epochs. `bootstrapped_at` discharges a refresh request
     # (Runner.refresh_pending), so it must be the time the LAST bootstrap
     # finished — not when this check list was built.
@@ -1166,6 +1172,20 @@ class HeartbeatIn(Schema):
     # as `projects`, so a beat from a path that does not build the list (a lease
     # renewer) cannot wipe it.
     health: RunnerHealthIn | None = None
+
+    @field_validator("health", mode="wrap")
+    @classmethod
+    def _bad_health_costs_only_itself(cls, value, handler):
+        """A health report that does not parse is dropped, never the beat with it: the
+        beat renews the running turns' leases and hears their stops. It shows as a
+        report that has gone stale, and as this line once an hour."""
+        try:
+            return handler(value)
+        except ValidationError as exc:
+            what = " ".join(f"{e['loc'][0] if e['loc'] else ''}:{e['type']}" for e in exc.errors()[:3])
+            if log_every.due(f"runner-health:{what}"):
+                logger.warning("runner health report dropped: %s", what)
+            return None
     # The mailboxes this box PROVED it can read (a token that answered a search),
     # lowercased. Same absent-is-not-empty rule as `projects`: None = not
     # reported this beat (an older runner, or a beat from a path that does not

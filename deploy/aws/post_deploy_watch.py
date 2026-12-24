@@ -49,9 +49,9 @@ FILTER_PATTERN = (
 
 _DJANGO_REQUEST_ERROR = re.compile(r'"severity":\s*"ERROR",\s*"logger":\s*"django\.request"')
 
-# name -> (predicate over one log line, a human label). Each traceback is several
-# log events (uvicorn writes one per line), so a category matches ONE line of it:
-# the exception line, not its frames.
+# name -> (predicate over one log line, a human label). canopy-web's own lines and
+# uvicorn's are one JSON object each, traceback included; "traceback" counts the bare
+# ones, from a process that died before logging was set up or outside it.
 CATEGORIES: dict[str, tuple] = {
     "pool_timeout": (
         lambda m: "psycopg_pool.PoolTimeout:" in m or ("PoolTimeout" in m and '"severity": "ERROR"' in m),
