@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 from typing import Any
+from uuid import UUID
 
 from pydantic import Field
 
@@ -62,6 +63,28 @@ class VaultSetupOut(StrictModel):
 
 
 
+class AppKeyCopyIn(StrictModel):
+    vault_id: UUID
+    #: The app key's version this copy is of.
+    kv: int
+    #: The app's key, wrapped in the browser to the NEW vault key.
+    wrap: dict[str, Any]
+
+
+class AppKeyCopyOut(StrictModel):
+    vault_id: UUID
+    #: What the wrap is bound to.
+    binding_id: str
+    #: The app's name and workspace.
+    name: str
+    workspace: str
+    kv: int
+    #: Opens only with the caller's vault key.
+    wrap: dict[str, Any]
+    #: The other people who hold this app's key. None: only the caller can open its data.
+    others: list[str]
+
+
 class VaultKeysetIn(StrictModel):
     #: EC P-256 PUBLIC JWK {kty, crv, x, y}.
     public_jwk: dict[str, Any]
@@ -78,6 +101,11 @@ class VaultKeysetIn(StrictModel):
     #: es256 signature over `canopy-vault/v3/rsa-key|<user id>|<P-256 jkt>|rsa-oaep-4096|<RSA
     #: kid>`. Omitted: the stored RSA key is kept (dropped with a replaced P-256 key).
     rsa: dict[str, Any] | None = None
+    #: With `replace`: the caller's copies of apps' keys (`GET /app-keys`), wrapped to the new
+    #: key and stored in the same transaction.
+    app_copies: list[AppKeyCopyIn] = []
+    #: Replace the key even though an app's data that only the caller can open is then lost.
+    leave_app_data: bool = False
 
 
 class VaultRsaKeyIn(StrictModel):

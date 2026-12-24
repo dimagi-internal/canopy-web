@@ -25,7 +25,7 @@ cannot be passed off as another one (`frontend/src/workspaceApps/sealedCalls.ts`
 `apps/workspace_apps/encrypted_records.py::_envelope`).
 
 The page around the sandbox seals and opens records (`AppFrame` → `sealedCalls`). The opened key lives in that page's
-memory: a reload, or **Lock**, forgets it, and one passkey touch opens it again.
+memory: a reload, **Lock**, or 15 minutes with the tab hidden forgets it, and one passkey touch opens it again.
 
 ## Who can open it
 
@@ -43,6 +43,10 @@ memory: a reload, or **Lock**, forgets it, and one passkey touch opens it again.
 - **Someone who loses the role** is refused at once by the server. The app's bar then asks a holder to change the key: a
   new vault key and a new data key, copies for the holders who still qualify, and every record sealed again in batches
   (`encrypted_records.rotate`, `reseal`). What that person already saw, they saw.
+- **Someone who replaces their own vault key keeps their copies.** No keeper passes an app's key on, so their browser
+  opens each copy with the old key and sends it wrapped to the new one, stored in the same transaction
+  (`apps/agents/credentials/app_keys.py`). When they are the only holder and cannot open the old key, the replacement
+  is refused (409 `app_data_at_stake`) until they accept, in so many words, that the data is lost.
 
 ## What an app gives up
 

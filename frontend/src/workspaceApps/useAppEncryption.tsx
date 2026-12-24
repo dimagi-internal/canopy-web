@@ -11,10 +11,14 @@ import type { Unlocked } from '@/vault/operations'
 import { usePersonTrust } from '@/vault/PersonTrustPrompt'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
 
+/** How long the app stays open in a tab nobody is looking at. */
+export const LOCK_AFTER_MS = 15 * 60 * 1000
+
 /**
  * The key of an app with encrypted collections, for its live member pages (docs/architecture/app-encryption.md):
  * set it up, wait to be let in, unlock it, look at a new version before it opens the data, let others in and
- * change the key. The opened key lives in this hook's state only: a reload, or Lock, forgets it.
+ * change the key. The opened key lives in this hook's state only: a reload, Lock, or 15 minutes with the tab
+ * hidden forgets it.
  *
  * `gate` stands in for the page until the key is open and the live version is one a holder approved; `bar`
  * sits above the page after that. Both null for an app that needs no key.
@@ -48,6 +52,31 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
     setLeft(0)
     if (on) void load()
   }, [on, load])
+
+  // A tab left behind locks itself. Checked again on the way back: a sleeping laptop runs no timers.
+  const isOpen = open !== null
+  useEffect(() => {
+    if (!isOpen) return
+    let left = 0
+    let timer = 0
+    const changed = () => {
+      window.clearTimeout(timer)
+      if (document.hidden) {
+        left = Date.now()
+        timer = window.setTimeout(() => setOpen(null), LOCK_AFTER_MS)
+      } else if (left && Date.now() - left >= LOCK_AFTER_MS) {
+        setOpen(null)
+      } else {
+        left = 0
+      }
+    }
+    changed()
+    document.addEventListener('visibilitychange', changed)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', changed)
+    }
+  }, [isOpen])
 
   if (!on || !app) return { appKey: null, gate: null, bar: null }
 

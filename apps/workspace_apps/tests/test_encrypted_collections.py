@@ -368,6 +368,76 @@ def test_resealing_never_changes_a_record_already_under_the_current_key(ledger):
     assert AppRecord.objects.get(pk=row["id"]).data["_sealed"] == row["_sealed"]
 
 
+# --- a holder replaces their own vault key ---------------------------------------------------
+
+
+def _replace_vault_key(who, priv, **body):
+    """`who`'s browser puts `priv` in place of their vault key, sealed by a passphrase."""
+    seal = ref.seal_user_key_2skd(os.urandom(32), str(who.user.pk), "a passphrase", os.urandom(16), os.urandom(16), os.urandom(12))
+    return who.client.put("/api/vault/keyset", {"public_jwk": ref.jwk(priv.public_key()), "replace": True,
+                                                "seals": [seal], **body}, content_type=J)
+
+
+def _carried(who, priv, to=None):
+    """`who`'s copy of the app's key, opened with their vault key and wrapped to the new one, `priv`."""
+    [held] = who.client.get("/api/vault/app-keys").json()
+    assert held["binding_id"] == who.bind
+    vk = ref.unwrap_ecdh_es(held["wrap"], who.priv, ref.member_info(who.bind, held["kv"], str(who.user.pk)))
+    return {"vault_id": held["vault_id"], "kv": held["kv"],
+            "wrap": who.wrap(vk, held["kv"], pub=(to or priv).public_key())["wrap"]}
+
+
+def _new_key():
+    return ec.generate_private_key(ec.SECP256R1())
+
+
+def test_the_only_holder_does_not_lose_the_data_unasked(ledger):
+    row = _add(ledger, {"title": MARK})
+    [held] = ledger.me.client.get("/api/vault/app-keys").json()
+    assert (held["name"], held["workspace"], held["others"]) == ("Ledger", "dimagi", [])
+    r = _replace_vault_key(ledger.me, _new_key())
+    assert (r.status_code, r.json()["error"]) == (409, "app_data_at_stake"), r.content
+    assert "Ledger" in r.json()["detail"]
+    _, dks = ledger.me.open()  # their key and their copy are as they were
+    assert ledger.me.read(dks, row) == {"title": MARK}
+    assert _replace_vault_key(ledger.me, _new_key(), leave_app_data=True).status_code == 200
+    assert not VaultKeyWrap.objects.filter(vault=ledger.inst.vault).exists()
+
+
+def test_a_copy_sent_with_the_new_vault_key_opens_the_same_data(ledger):
+    row = _add(ledger, {"title": MARK})
+    priv = _new_key()
+    r = _replace_vault_key(ledger.me, priv, app_copies=[_carried(ledger.me, priv)])
+    assert r.status_code == 200, r.content
+    ledger.me.priv = priv
+    _, dks = ledger.me.open()
+    assert ledger.me.read(dks, row) == {"title": MARK}
+
+
+def test_a_copy_that_would_not_fit_the_new_key_changes_nothing(ledger):
+    priv, other = _new_key(), _new_key()
+    good = _carried(ledger.me, priv)
+    for bad in ([_carried(ledger.me, priv, to=other) | {"kv": 7}], [good, good],
+                [good | {"vault_id": "00000000-0000-0000-0000-000000000000"}]):
+        assert _replace_vault_key(ledger.me, priv, app_copies=bad).status_code in (409, 422)
+        ledger.me.open()
+
+
+def test_with_another_holder_a_new_vault_key_waits_to_be_let_in(ledger):
+    _give(ledger.inst, ledger.admin, ledger.admin)
+    boss = Holder(ledger.inst, ledger.admin, _keyset(ledger.admin))
+    r = ledger.me.client.post(f"{V}/wraps", {"kv": 1, "wraps": [
+        ledger.me.wrap(ledger.vk, 1, ledger.admin, boss.priv.public_key())]}, content_type=J)
+    assert r.status_code == 200, r.content
+    assert ledger.me.client.get("/api/vault/app-keys").json()[0]["others"] == [ledger.admin.email]
+    assert boss.client.get("/api/vault/app-keys").json()[0]["others"] == [ledger.me.user.email]
+    assert _replace_vault_key(ledger.me, _new_key()).status_code == 200
+    pending = boss.client.get(V).json()["zk"]["pending"]
+    assert str(ledger.me.user.pk) in [p["target"] for p in pending]
+    # Now the last one: someone waiting is not someone who can let them back in.
+    assert _replace_vault_key(boss, _new_key()).status_code == 409
+
+
 # --- turning it on and off -------------------------------------------------------------------
 
 
