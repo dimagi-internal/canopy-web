@@ -24,7 +24,7 @@ from apps.workspaces import services as wsvc
 
 from . import alerts
 from .models import Alert, AlertEvent
-from .schemas import AlertActIn, AlertActionOut, AlertEventOut, AlertOut
+from .schemas import AlertActIn, AlertActionOut, AlertEventOut, AlertHandOffIn, AlertOut
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +82,8 @@ def _out(alert: Alert, user, organisation: str, actions: list[alerts.Action]) ->
         last_notify=_last_notify(alert),
         handler_agent=alert.handler_agent.slug if alert.handler_agent_id and alert.handler_agent else "",
         handler_email=alert.handler_user.email if alert.handler_user_id and alert.handler_user else "",
-        needs_you=alerts.needs_you(alert, user, actions) if actions else alerts.NO,
+        needs_you=(alerts.needs_you(alert, user, actions) if alert.status == Alert.OPEN else alerts.NO),
+        overdue=alerts.overdue(alert),
     )
 
 
@@ -91,11 +92,11 @@ def _visible(request: HttpRequest, alert_id: int) -> Alert:
     they are in, and — open — they are offered an action, or — dismissed — they
     are offered dismiss."""
     user = request.user
-    alert = (Alert.objects.select_related("closed_by", "handler_agent", "handler_user")
+    alert = (Alert.objects.select_related("closed_by", "handler_agent__owner", "handler_user")
              .filter(pk=alert_id, workspace_id__in=wsvc.request_member_slugs(request)).first())
     if alert is not None:
         if alert.status == Alert.OPEN:
-            ok = bool(_offered(alert, user))
+            ok = bool(_offered(alert, user)) or alerts.held_by(alert, user)
         elif alert.status == Alert.DISMISSED:
             ok = _dismiss_offered(alert, user)
         else:
@@ -109,7 +110,7 @@ def _history_visible(request: HttpRequest, alert_id: int) -> Alert:
     """History is the audit trail (it must outlive the alert): visible when the
     workspace is the caller's and the source offers them any action, whatever
     the alert's status."""
-    alert = (Alert.objects.select_related("closed_by", "handler_agent", "handler_user")
+    alert = (Alert.objects.select_related("closed_by", "handler_agent__owner", "handler_user")
              .filter(pk=alert_id, workspace_id__in=wsvc.request_member_slugs(request)).first())
     if alert is not None:
         try:
@@ -129,7 +130,7 @@ def _organisation(alert: Alert) -> str:
 @gate("self")
 def list_alerts(request: HttpRequest, scope: str | None = None,
                 status: Literal["open", "dismissed"] = "open") -> list[AlertOut]:
-    """Open alerts you are offered an action on, in the workspaces you are in,
+    """Open alerts you are offered an action on (an agent also gets the ones it has), in the workspaces you are in,
     most severe first (`blocking`, `action`, `setup`), then most recently raised
     (`first_seen_at`), then id — a stable order, since every reconciled alert
     shares the tick's `last_seen_at`. `scope` keeps
@@ -147,7 +148,7 @@ def list_alerts(request: HttpRequest, scope: str | None = None,
     def read() -> list[AlertOut]:
         slugs = wsvc.request_workspace_slugs(request)
         qs = (Alert.objects.filter(workspace_id__in=slugs, status=status)
-              .select_related("closed_by", "handler_agent", "handler_user"))
+              .select_related("closed_by", "handler_agent__owner", "handler_user"))
         if status == Alert.DISMISSED:
             qs = qs.filter(closed_at__gte=timezone.now() - DISMISSED_WINDOW)
         roots = wsvc.tree_roots({a.workspace_id for a in qs}) if slugs else {}
@@ -157,7 +158,7 @@ def list_alerts(request: HttpRequest, scope: str | None = None,
                 continue
             if status == Alert.OPEN:
                 actions = _offered(a, user)
-                if not actions:
+                if not actions and not (actions is not None and alerts.held_by(a, user)):
                     continue
             else:
                 if not _dismiss_offered(a, user):
@@ -188,6 +189,32 @@ def act_on_alert(request: HttpRequest, id: int, payload: AlertActIn) -> AlertOut
     except ValueError as e:  # a source's perform refusing; act rolled it back
         raise ProblemError(409, "Action failed", type_=TYPE_CONFLICT, detail=str(e),
                            members={"code": "action-failed"}) from e
+    return _after(request, alert)
+
+
+@router.post("/{id}/hand-off", response=AlertOut, summary="Give an alert you have to a person")
+@gate("self", kind="action")  # only the own login of the agent that has it; checked again under the lock
+def hand_off_alert(request: HttpRequest, id: int, payload: AlertHandOffIn) -> AlertOut:
+    """For the agent that has the alert, when only a person can finish it. `what_to_do` is the one
+    thing they are asked to do, and they are told once. `to_email` defaults to the person the
+    alert is most likely for, else your owner; they must be able to close it. 404 unless it is
+    with you; 422 says why it cannot be handed to them. A failed turn or a product's problem is
+    handed on through its investigation (`hand_off_failure_investigation`)."""
+    alert = _visible(request, id)
+    if not alerts.held_by(alert, request.user):
+        raise ProblemError(404, "Alert not found", type_=TYPE_NOT_FOUND)
+    to = None
+    if payload.to_email:
+        to = get_user_model().objects.filter(email__iexact=payload.to_email.strip(), is_active=True).first()
+        if to is None or wsvc.member_role(to, alert.workspace_id) is None:
+            raise ProblemError(422, "No such member", detail=f"{payload.to_email} is not a member of "
+                                                             f"{alert.workspace_id}")
+    try:
+        alerts.hand_off(alert, ask=payload.what_to_do, to=to, by=request.user)
+    except alerts.ActionNotOffered as e:
+        raise _not_offered(str(e)) from e
+    except ValueError as e:
+        raise ProblemError(422, "Not handed off", detail=str(e)) from e
     return _after(request, alert)
 
 
@@ -222,5 +249,5 @@ def _not_offered(detail: str) -> ProblemError:
 
 def _after(request: HttpRequest, alert: Alert) -> AlertOut:
     """The alert as it now stands, with what the caller may still do on it."""
-    alert = Alert.objects.select_related("closed_by", "handler_agent", "handler_user").get(pk=alert.pk)
+    alert = Alert.objects.select_related("closed_by", "handler_agent__owner", "handler_user").get(pk=alert.pk)
     return _out(alert, request.user, _organisation(alert), _offered(alert, request.user) or [])

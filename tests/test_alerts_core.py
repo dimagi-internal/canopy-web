@@ -401,6 +401,16 @@ def test_every_registered_source_declares_a_closing_action():
         assert mod.SEVERITY in Alert.SEVERITY_RANK, f"{path} has unknown severity {mod.SEVERITY!r}"
 
 
+def test_every_registered_source_says_who_has_its_alerts():
+    """An agent by default; a person only where just a person can fix it. Something blocking
+    is never left to an agent alone, who tells nobody."""
+    for path in alerts.SOURCES:
+        mod = import_module(path)
+        assert getattr(mod, "HANDLER", None) in alerts.HANDLERS, f"{path} must say who has its alerts (HANDLER)"
+        assert not (mod.HANDLER == alerts.AGENT and mod.SEVERITY == Alert.BLOCKING), \
+            f"{path} is blocking: tell a person, or name the agent in its raise"
+
+
 # --- inform: someone the condition affects, told once, who does not handle it ----------
 
 def test_inform_tells_each_person_once_per_key_in_their_own_words(source, ws, owner, monkeypatch,

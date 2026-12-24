@@ -61,6 +61,7 @@ logger = logging.getLogger(__name__)
 
 KIND = "stuck_message"
 SEVERITY = "action"
+HANDLER = "source"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = (DISMISS.id,)
 

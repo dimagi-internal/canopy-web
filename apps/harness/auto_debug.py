@@ -59,9 +59,10 @@ canopy-web, silent. Then exactly one of:
   failure starts nothing: its investigation is `held` and a warn event is
   logged. There is deliberately NO "breaker tripped" turn — that turn would be
   the cap's own overflow. Instead the next debug turn the caps allow lists every
-  held (and debugger_failed) investigation, and they ride along in it. No timer
-  drains the hold: a held item moves only when a later failure is let through,
-  so the hold can never generate work on its own.
+  held (and debugger_failed) investigation, and they ride along in it. What no
+  later failure picked up is in the agent's next alert turn (`alert_work`), whose
+  own cap is one batched turn per agent per half day: the hold cannot start more
+  than that, and cannot be forgotten either.
 * SKIPPED OUTRIGHT: readiness drills (their own report is the answer), a human's
   stop or a delivery collision the human resolved (not a fault), a message held
   back because the session is on a dialog the sender can answer, turns outside

@@ -23,6 +23,16 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
 - `handler_agent` / `handler_user` — who has it: an agent working it (shown,
   **silent**: nobody is notified), a person it was handed to (told once, on the
   hand-off), or neither (the people holding a closing action).
+- **Every kind says who has it first** (`HANDLER` in its module, held by the registry test):
+  `agent` goes to the workspace's steward agent (`apps/harness/alert_work.py::steward_for`, the fleet's
+  debugger where its login is a member), `people` is for what only a person can do (a passkey, a
+  login, a yes) and for anything `blocking`, `source` names the agent or person itself. A steward
+  that finds only a person can finish one hands it over with the one thing it asks of them
+  (`hand_off_alert`), and it stays with them across ticks. With no steward, the people who can close it have it.
+- **An agent that has an alert is made to look, and cannot sit on it.** `alert_work.start_waiting`
+  (on the tick) starts one batched turn per agent for the alerts nothing has started on; its docstring
+  has the caps. One not started in `START_WITHIN`, or not closed or handed on in `FINISH_WITHIN`, is
+  `overdue`: it stops counting as handled and needs that agent's owner now.
 - **`needs_you`** (`alerts.needs_you`, on every row) says whether the alert is THIS viewer's:
   `now` (handed to them, or nobody has it and it is blocking or a decision), `later` (nobody
   has it, nothing is stopped), `no` (an agent or someone else has it). Every count and list

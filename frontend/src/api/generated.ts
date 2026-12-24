@@ -20513,7 +20513,7 @@ export interface paths {
         };
         /**
          * Alerts that need you
-         * @description Open alerts you are offered an action on, in the workspaces you are in,
+         * @description Open alerts you are offered an action on (an agent also gets the ones it has), in the workspaces you are in,
          *     most severe first (`blocking`, `action`, `setup`), then most recently raised
          *     (`first_seen_at`), then id — a stable order, since every reconciled alert
          *     shares the tick's `last_seen_at`. `scope` keeps
@@ -20549,6 +20549,30 @@ export interface paths {
          *     changed.
          */
         readonly post: operations["act_on_alert"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/me/alerts/{id}/hand-off": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Give an alert you have to a person
+         * @description For the agent that has the alert, when only a person can finish it. `what_to_do` is the one
+         *     thing they are asked to do, and they are told once. `to_email` defaults to the person the
+         *     alert is most likely for, else your owner; they must be able to close it. 404 unless it is
+         *     with you; 422 says why it cannot be handed to them. A failed turn or a product's problem is
+         *     handed on through its investigation (`hand_off_failure_investigation`).
+         */
+        readonly post: operations["hand_off_alert"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -62380,11 +62404,26 @@ export interface components {
              * @enum {string}
              */
             readonly needs_you: "now" | "later" | "no";
+            /**
+             * Overdue
+             * @default false
+             */
+            readonly overdue: boolean;
         };
         /** AlertActIn */
         readonly AlertActIn: {
             /** Action */
             readonly action: string;
+        };
+        /** AlertHandOffIn */
+        readonly AlertHandOffIn: {
+            /** What To Do */
+            readonly what_to_do: string;
+            /**
+             * To Email
+             * @default
+             */
+            readonly to_email: string;
         };
         /** AlertEventOut */
         readonly AlertEventOut: {
@@ -100118,6 +100157,32 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["AlertActIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AlertOut"];
+                };
+            };
+        };
+    };
+    readonly hand_off_alert: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AlertHandOffIn"];
             };
         };
         readonly responses: {

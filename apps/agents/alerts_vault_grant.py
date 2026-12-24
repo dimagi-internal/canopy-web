@@ -40,6 +40,7 @@ from .models import ZkGrantNotice
 
 KIND = "vault_grant_waiting"
 SEVERITY = "blocking"
+HANDLER = "source"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("grant", "dismiss")
 

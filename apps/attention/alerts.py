@@ -16,6 +16,12 @@ framework app never imports a product app. A source module exposes:
   with no actions does not see the alert. A source opts into the shared dismiss
   by including `DISMISS`.
 - `perform(alert, user, action_id) -> None` — runs a handler action.
+- `HANDLER: str` — who has an alert of this kind when it is raised, one of `HANDLERS`:
+  `agent` (the workspace's steward agent, `steward`: something an agent can fix or find the
+  right person for), `people` (only a person can: a passkey, a login, a yes), or `source`
+  (its raises name the agent or person themselves). A registry test holds that every kind
+  says so, and that a `blocking` kind is never left to an agent alone.
+- `default_person(alert)` — optional, `agent` kinds: the person it is most likely for.
 - `DECISION: bool` — optional; True when the alert asks the viewer for their own yes or no
   (`needs_you`).
 
@@ -27,15 +33,17 @@ runs.
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib import import_module
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.html import escape
+from django.utils.module_loading import import_string
 
 from apps.events import services as events
 from apps.events.models import Event
@@ -79,6 +87,20 @@ SOURCES: list[str] = [
 ]
 
 
+#: `HANDLER`'s values.
+AGENT, PEOPLE, SOURCE = "agent", "people", "source"
+HANDLERS = (AGENT, PEOPLE, SOURCE)
+#: Dotted paths into the app that runs agents (this framework imports no product app):
+#: the agent that takes a workspace's `agent` alerts, and what starts an agent's turn on them.
+STEWARD = "apps.harness.alert_work.steward_for"
+WORKER = "apps.harness.alert_work.start_waiting"
+#: An agent that has not started on an alert in this long, or has not closed it or handed it
+#: on this long after starting, no longer keeps it to itself (`overdue`).
+START_WITHIN = dt.timedelta(hours=24)
+FINISH_WITHIN = dt.timedelta(days=3)
+#: `Raise.work`: what the source knows of its handler's work, where it starts that itself.
+TO_START, STARTED, NOTHING_OWED = "to_start", "started", "nothing_owed"
+
 FINGERPRINT_MAX = Alert._meta.get_field("fingerprint").max_length
 TITLE_MAX = Alert._meta.get_field("title").max_length
 
@@ -113,6 +135,9 @@ class Raise:
     change of handler is an `assigned` event, and a change TO a person notifies
     that person once, with `ask` as the first line of what they are sent.
 
+    `work` is for a source that starts its handler's work itself: `TO_START`, `STARTED`, or
+    `NOTHING_OWED` (its handler is only waiting, for a deploy say). "" leaves it to `WORKER`.
+
     `inform` names people who are told but do not handle it (`Inform`): the
     framework's one notification path, for someone the condition affects.
     """
@@ -127,6 +152,7 @@ class Raise:
     handler_agent: int | None = None
     handler_user: int | None = None
     ask: str = ""
+    work: str = ""
     inform: tuple[Inform, ...] = ()
 
     def __post_init__(self):
@@ -283,7 +309,9 @@ def _assign(alert: Alert, r: Raise, at, *, created: bool) -> None:
     if not created and (alert.handler_agent_id, alert.handler_user_id) == (agent_id, user_id):
         return
     alert.handler_agent_id, alert.handler_user_id = agent_id, user_id
-    alert.save(update_fields=["handler_agent", "handler_user"])
+    alert.handler_since = at if (agent_id or user_id) else None
+    alert.work_started_at = None
+    alert.save(update_fields=["handler_agent", "handler_user", "handler_since", "work_started_at"])
     if agent_id is None and user_id is None:
         if not created:
             _log(alert, AlertEvent.ASSIGNED, at=at, payload={"agent": None, "user": None, "ask": ""})
@@ -293,6 +321,39 @@ def _assign(alert: Alert, r: Raise, at, *, created: bool) -> None:
     if user_id is not None:
         pk = alert.pk
         transaction.on_commit(lambda: _notify_handler(pk, user_id, r.ask))
+
+
+def _with_handler(source, r: Raise, alert: Alert | None, *, fresh: bool) -> Raise:
+    """`r` with whoever has an `agent` kind's alert: the steward when it is new or came back,
+    and after that whoever it is with now, so a tick never takes it back from the person the
+    agent handed it to. No steward for the workspace leaves it to the people who can close it."""
+    if getattr(source, "HANDLER", PEOPLE) != AGENT or r.handler_agent is not None or r.handler_user is not None:
+        return r
+    kept = alert is not None and (alert.handler_agent_id or _still_here(alert))
+    if kept and not fresh:
+        return replace(r, handler_agent=alert.handler_agent_id, handler_user=alert.handler_user_id)
+    steward = import_string(STEWARD)(r.workspace)
+    return replace(r, handler_agent=steward.pk) if steward is not None else r
+
+
+def _still_here(alert: Alert) -> bool:
+    """Can the person it was handed to still act in its workspace? One who left has nothing."""
+    person = alert.handler_user if alert.handler_user_id else None
+    return person is not None and person.is_active and wsvc.member_role(person, alert.workspace_id) is not None
+
+
+def _note_work(alert: Alert, work: str, at, *, changed: bool) -> None:
+    """Keep `handler_since` / `work_started_at` true to what the source says (`Raise.work`)."""
+    since, started = alert.handler_since, alert.work_started_at
+    if since is None and (alert.handler_agent_id or alert.handler_user_id):
+        since = at  # had it before these were kept
+    if work == NOTHING_OWED or (work == STARTED and started is None):
+        started = at
+    elif work == TO_START and changed:
+        started = None
+    if (since, started) != (alert.handler_since, alert.work_started_at):
+        alert.handler_since, alert.work_started_at = since, started
+        alert.save(update_fields=["handler_since", "work_started_at"])
 
 
 def _notify_handler(alert_pk: int, user_id: int, ask: str) -> None:
@@ -308,6 +369,7 @@ def _notify_handler(alert_pk: int, user_id: int, ask: str) -> None:
 
 def _upsert(kind: str, severity: str, r: Raise, now) -> None:
     fingerprint = r.digest()
+    source = source_for(kind)
     fields = dict(workspace_id=r.workspace, scopes=list(r.scopes), severity=severity, title=r.title[:TITLE_MAX],
                   body=r.body, url=r.url, fingerprint=fingerprint)
     with transaction.atomic():
@@ -321,7 +383,9 @@ def _upsert(kind: str, severity: str, r: Raise, now) -> None:
                     alert = Alert.objects.create(kind=kind, subject_key=r.subject_key, first_seen_at=now,
                                                  last_seen_at=now, **fields)
                     _log(alert, AlertEvent.RAISED, at=now)
+                    r = _with_handler(source, r, None, fresh=True)
                     _assign(alert, r, now, created=True)
+                    _note_work(alert, r.work, now, changed=True)
                     _inform(alert, r.inform, now)
                 return
             except IntegrityError:
@@ -352,7 +416,9 @@ def _upsert(kind: str, severity: str, r: Raise, now) -> None:
             _log(alert, event, at=now, payload={"fingerprint": fingerprint})
         if alert.status == Alert.OPEN:
             # A dismissed alert keeps whoever had it; it is re-handed when it reopens.
+            r = _with_handler(source, r, alert, fresh=event == AlertEvent.REOPENED)
             _assign(alert, r, now, created=event == AlertEvent.REOPENED)
+            _note_work(alert, r.work, now, changed=event is not None)
             _inform(alert, r.inform, now)
 
 
@@ -460,6 +526,55 @@ def visible_actions(alert: Alert, user) -> list[Action]:
 NOW, LATER, NO = "now", "later", "no"
 
 
+def overdue(alert: Alert, now=None) -> bool:
+    """Has the agent that has it not started in `START_WITHIN`, or not closed it or handed it
+    on in `FINISH_WITHIN`? Then it is no longer left to that agent alone (`needs_you`)."""
+    if alert.status != Alert.OPEN or alert.handler_agent_id is None or alert.handler_since is None:
+        return False
+    now = now or timezone.now()
+    if alert.work_started_at is None:
+        return now - alert.handler_since > START_WITHIN
+    return now - alert.work_started_at > FINISH_WITHIN
+
+
+def held_by(alert: Alert, user) -> bool:
+    """Is `user` the own login of the agent that has this alert?"""
+    return alert.handler_agent_id is not None and alert.handler_agent.is_own_login(user)
+
+
+def hand_off(alert: Alert, *, ask: str, to=None, by) -> Alert:
+    """The agent that has an `agent` kind's alert gives it to a person, with the one thing
+    they are asked to do. `to` defaults to the source's `default_person`, else the agent's
+    owner. They must be able to close it. They are told once; ticks leave it with them."""
+    ask = " ".join((ask or "").split())
+    if not ask:
+        raise ValueError("say what they are asked to do: ask must not be empty")
+    source = source_for(alert.kind)
+    if getattr(source, "HANDLER", PEOPLE) != AGENT:
+        raise ValueError(f"a {alert.kind} alert is handed on where its own work is, not here")
+    if to is None:
+        likely = getattr(source, "default_person", lambda _alert: None)(alert)
+        to = next((p for p in (likely, alert.handler_agent.owner) if p is not None and _may_close(alert, p)), None)
+        if to is None:
+            raise ValueError("nobody obvious can close this one: name the person in to_email")
+    elif not _may_close(alert, to):
+        raise ValueError(f"{to.email} cannot close this alert; hand it to someone who can")
+    with transaction.atomic():
+        row = _locked(alert)
+        if row.status != Alert.OPEN or not held_by(row, by):
+            raise ActionNotOffered(f"alert {row.pk} is not with you any more")
+        _assign(row, Raise(subject_key=row.subject_key, workspace=row.workspace_id, title=row.title, url=row.url,
+                           scopes=tuple(row.scopes), handler_user=to.pk, ask=ask[:300]), timezone.now(),
+                created=False)
+    _sync(alert, row)
+    return alert
+
+
+def _may_close(alert: Alert, user) -> bool:
+    return (user.is_active and wsvc.member_role(user, alert.workspace_id) is not None
+            and any(a.closes for a in visible_actions(alert, user)))
+
+
 def needs_you(alert: Alert, user, actions: list[Action]) -> str:
     """Does this open alert need `user`? The one rule every screen reads, so a count can
     never say more than the notifications do: what someone else has is not yours.
@@ -468,11 +583,18 @@ def needs_you(alert: Alert, user, actions: list[Action]) -> str:
       or asks for your decision (a source with `DECISION = True`).
     - `later`: nobody has it and you can close it, but nothing is stopped by it.
     - `no`: an agent or another person has it, or you cannot close it.
+
+    An agent that is `overdue` on it no longer counts as having it, and its owner is asked now.
     """
     if alert.handler_user_id is not None:
         return NOW if alert.handler_user_id == user.pk else NO
-    if alert.handler_agent_id is not None or not any(a.closes for a in actions):
+    if held_by(alert, user):
+        return NOW
+    late = overdue(alert)
+    if (alert.handler_agent_id is not None and not late) or not any(a.closes for a in actions):
         return NO
+    if late and alert.handler_agent.owner_id == user.pk:
+        return NOW
     if alert.severity == Alert.BLOCKING or getattr(source_for(alert.kind), "DECISION", False):
         return NOW
     return LATER
@@ -599,6 +721,10 @@ def tick(now=None) -> None:
         except Exception:  # noqa: BLE001 — expiry of one source must not stop notifications
             logger.exception("alerts tick: stale expiry for source %s failed", path)
     notify_new_blocking(now)
+    try:
+        import_string(WORKER)(now)
+    except Exception:  # noqa: BLE001 — an agent's turn not starting shows as `overdue`; the clock goes on
+        logger.exception("alerts tick: could not start agents on the alerts they have")
 
 
 def _expire_stale(mod, now) -> None:
