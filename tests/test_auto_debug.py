@@ -11,6 +11,7 @@ import uuid
 from unittest import mock
 
 import pytest
+from django.db.models import F
 from django.test import override_settings
 from django.utils import timezone
 
@@ -489,7 +490,8 @@ def test_the_debuggers_own_fix_not_holding_gets_one_more_debug_turn_then_a_perso
         inv = FailureInvestigation.objects.get()
         state = inv.status
         _finish_debug_turns()
-        _debug_turns().update(created_at=timezone.now() - dt.timedelta(hours=2))   # past REPEAT_WINDOW
+        # Past REPEAT_WINDOW, each keeping its place: one shared time would leave their order open.
+        _debug_turns().update(created_at=F("created_at") - dt.timedelta(hours=2))
         if state == FailureInvestigation.OPEN:
             auto_debug.resolve(inv, note=note, by=login, fix_commit=FIX, fix_committed_at=fixed_at, pr="#2808")
         return state
