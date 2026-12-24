@@ -98,7 +98,8 @@ installed last runs it, and switching never re-pairs.
 - **`publish`:** runs on `main` only, after every build and smoke has passed:
   - Assumes `secrets.AWS_ROLE_ARN`.
   - Uploads to `s3://labs-jj-canopy-web-attachments-858923557655/runner-releases/<sha>/` and writes `manifest.json` last.
-  - The role can only `PutObject`, so it uses conditional writes (`If-None-Match: *`). If any file for that sha already exists, the run ends green with a notice. Dispatching with `force` rebuilds and overwrites everything, manifest included.
+  - The role can only `PutObject`, so it uses conditional writes (`If-None-Match: *`). If any file for that sha already exists, the run ends green with a notice. Dispatching with `force` rebuilds and overwrites everything, manifest included, and so does re-running a run's failed jobs once every platform passes.
+  - GitHub sometimes has no Apple-silicon machine free, and the release goes out without macOS. `runner-release-retry.yml` re-runs those jobs until one is.
   - An `AccessDenied` fails with an error naming the IAM grant in `deploy/aws/deploy_roles.py`, which a human applies.
 
 A published release does nothing until a deploy whose image names that sha is

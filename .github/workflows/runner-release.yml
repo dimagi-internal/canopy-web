@@ -316,9 +316,11 @@ jobs:
   # publishers would race for it and the loser's platform would never be listed.
   # A platform that failed is left out of that sha's manifest (manifest.py
   # --allow-partial) and canopy-web serves no download for it at that sha; the next
-  # runner commit publishes both again. Re-running only the failed platform's jobs
-  # cannot add it to an already-published sha (the first existing object stops the
-  # upload) — dispatch with force=true for that.
+  # runner commit publishes both again. Re-running the failed platform's jobs adds it:
+  # a re-run in which EVERY platform passed rewrites the whole release (the platform
+  # that was not re-run uploads the same bytes, from this run's own artifact). A re-run
+  # that is still partial never overwrites. runner-release-retry.yml re-runs a job
+  # GitHub had no machine for.
   publish:
     name: Publish to S3
     needs: [resolve, build-macos, build-windows, smoke-macos, smoke-windows]
@@ -337,7 +339,10 @@ jobs:
       cancel-in-progress: false
     env:
       SHA: ${{ needs.resolve.outputs.sha }}
-      FORCE: ${{ inputs.force == true && 'true' || 'false' }}
+      FORCE: >-
+        ${{ (inputs.force == true || (github.run_attempt > 1
+        && needs.smoke-macos.result == 'success' && needs.smoke-windows.result == 'success'))
+        && 'true' || 'false' }}
       MACOS_OK: ${{ needs.smoke-macos.result == 'success' }}
       WINDOWS_OK: ${{ needs.smoke-windows.result == 'success' }}
     steps:
