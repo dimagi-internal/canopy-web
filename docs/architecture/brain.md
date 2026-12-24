@@ -60,6 +60,12 @@ its own: a run's `brain_read` and `brain_emit`, the project readers' leg and the
 project is not a learning use and asks neither (`associate.may_look`). Coaching does not go through `explain` (`coaching_allows`), so the setting
 does not stop coaching. Nothing is cached; a change is the next request's answer.
 
+**An organisation learns only from its own affairs** (`apps/brain/elsewhere.py`). A session held here that worked on an
+app, project or task of a workspace under another root is read by no learner, coach or learning-mode reader here
+(`BrainSource.elsewhere`, reason `about_another_organisation`): consent is judged by where a session was held, so
+without this one organisation would learn the other's affairs from a person who is in both. It closes later reads and
+withdraws nothing already learned. The other organisation does not read it either: a session is its own workspace's.
+
 A source is judged where its session is NOW: the session's workspace is read live (`_facts`, and the listing's SQL),
 never the workspace its source last saw, so a session moved to another workspace is judged there at once.
 
@@ -162,7 +168,9 @@ agent), so narrowing a learner's audience closes those legs and a learner with n
 `memory` outputs are always theirs. The legs:
 `individual` by the person, their coaches (the same rule as reading their sessions, and only outputs made in the
 workspaces they coach, `access.coach_scope`) and their manager; `memory` by
-the person; `project` by the project's readers; `system` by canopy admins and the owners and admins of the output's workspace
+the person; `project` by the project's readers, or only its people when it keeps its learning to them
+(`AgentProject.learning_people_only`, `project_learning_q`; `PUT …/learning/audience`), which holds for the sessions
+tied to it too; `system` by canopy admins and the owners and admins of the output's workspace
 (`perms.BRAIN_MANAGE`; inherited roles count, so an ancestor's owner or admin sees a descendant's findings and a
 sub-workspace's or a sibling's never sees them; this leg opens to the person as themselves and to an admin agent in its
 own turn (`actor.of`: where its login and its turn's person both manage, `Actor.managed`), never an agent's stored token
@@ -180,7 +188,7 @@ too and are not MCP tools; setting a line names "no such member" alike for an un
 ## Reading as a project's reader (`apps/brain/readers.py`)
 
 A session `core`-tied to a project is readable, as a seventh leg of the session ACL (`access._brain_project_q`), by
-every PERSON who may read that project, when `eligible_sources` passes it for `project-readers`. Never an agent's login
+every PERSON who may read that project's learning (`project_learning_q`), when `eligible_sources` passes it for `project-readers`. Never an agent's login
 (an agent reads a project's sessions through a brain run) and never a request held to a turn's reach (a caller token).
 The leg is opt-in per surface (`access.visible_session_q(brain=True)`): only the session list and search, `GET /{id}`,
 its scroll-back and human inputs, and the brain's project listing carry it. Every other surface (turn prompts, ledgers

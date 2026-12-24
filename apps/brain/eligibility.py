@@ -114,6 +114,7 @@ class _Facts:
     session: object
     workspace: str
     open: bool
+    elsewhere: bool
     stored: tuple
     excluded: frozenset
 
@@ -127,7 +128,7 @@ def _facts(source) -> _Facts | None:
     # The session's workspace, read live like everything else about it (a session moved since the last refresh is
     # judged where it is now, never where its source last saw it).
     workspace = source.session.workspace_id if source.session is not None else source.workspace_id
-    return _Facts(source.session, workspace, source.state == BrainSource.OPEN,
+    return _Facts(source.session, workspace, source.state == BrainSource.OPEN, source.elsewhere,
                   tuple(source.participants.all()), frozenset(source.exclusions.values_list("user_id", flat=True)))
 
 
@@ -144,6 +145,8 @@ def explain(source=None, capability=None, purpose: str = "", subject=None, *, cl
     reason = participants.sealed_reason(facts.session)
     if reason:
         return _no(f"sealed:{reason}")
+    if facts.elsewhere:
+        return _no("about_another_organisation")
     if not learning_reads.is_on(facts.workspace):
         return _no("learning_reads_off")
     slug = ""
@@ -255,7 +258,8 @@ def _sources(cls: str, *, slug: str, purpose: str, kinds, subject=None):
     on = learning_reads.on_slugs()                                          # "Learning reads", as `explain` asks it
     if not on:
         return none
-    qs = (BrainSource.objects.filter(kind__in=kinds, state=BrainSource.OPEN, session__workspace_id__in=on,
+    qs = (BrainSource.objects.filter(kind__in=kinds, state=BrainSource.OPEN, elsewhere=False,
+                                     session__workspace_id__in=on,
                                      session__isnull=False, session__contact__isnull=True,
                                      session__content_deleted_at__isnull=True)
           .exclude(session__metadata__has_key=rr.METADATA_KEY)

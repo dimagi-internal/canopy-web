@@ -12,7 +12,7 @@ from apps.workspaces.teams import ELSEWHERE
 from apps.workspaces.tree import current as current_tree
 
 from .. import participants, work
-from ..models import Agent, AgentProject, AgentTask, ProjectShare, TaskRelation
+from ..models import Agent, AgentProject, AgentTask, ProjectMember, ProjectShare, TaskRelation
 
 
 def agent_projects_q(agent: Agent):
@@ -42,6 +42,18 @@ def project_read_q(user, prefix: str = "") -> Q:
     on_it = AgentProject.member_agents.through.objects.filter(agent__user=user).values("agentproject_id")
     return (q | Q(**{f"{prefix}owner_user": user}) | Q(**{f"{prefix}agent__user": user})
             | Q(**{f"{prefix}pk__in": on_it}))
+
+
+def project_learning_q(user) -> Q:
+    """The projects whose LEARNING `user` reads: what a learner made about one, and the sessions tied to it. Those they
+    read (`project_read_q`), less a `learning_people_only` one they are not on: its lead, the people added to it by
+    name and its agents' logins. Never wider than reading the project."""
+    q = Q(learning_people_only=False)
+    if getattr(user, "is_authenticated", False):
+        on_it = AgentProject.member_agents.through.objects.filter(agent__user=user).values("agentproject_id")
+        q |= (Q(owner_user=user) | Q(agent__user=user) | Q(pk__in=on_it)
+              | Q(pk__in=ProjectMember.objects.filter(user=user).values("project_id")))
+    return project_read_q(user) & q
 
 
 def task_read_q(user, prefix: str = "") -> Q:

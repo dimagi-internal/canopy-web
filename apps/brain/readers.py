@@ -3,7 +3,7 @@
 **The project leg.** A session tied to a project by a `core` `SourceLink`, whose source passes
 `eligible_sources` for the built-in `project-readers` feature (every human in it agreed to the
 `project` class, none excluded it, nothing sealed), is readable, read-only, by every PERSON who may read
-that project (`agents.services.projects.project_read_q`), and only a project of the session's own workspace. Never
+that project's learning (`agents.services.projects.project_learning_q`), and only a project of the session's own workspace. Never
 an agent's login: an agent reads a project's sessions through a brain run (`brain_read`), not through the session ACL. `canopy_sessions.access` asks `project_q`
 and `audience` asks `project_reader_ids`; both answer only for sessions of a workspace with "Learning reads" on
 (`learning_reads`, through `eligible_sources`).
@@ -19,8 +19,9 @@ import logging
 from django.db.models import CharField, Exists, OuterRef, Q
 from django.db.models.functions import Cast
 
+from apps.agents import project_members
 from apps.agents.models import Agent, AgentProject
-from apps.agents.services.projects import project_read_q
+from apps.agents.services.projects import project_learning_q
 from apps.events import services as events
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
@@ -49,7 +50,7 @@ def project_q(user) -> Q:
     if not learning_reads.any_on() or not getattr(user, "is_authenticated", False) or is_agent_login(user):
         return Q(pk__in=[])
     # A project of the session's OWN workspace only: a link left from before a move never opens a read elsewhere.
-    readable = (AgentProject.objects.filter(project_read_q(user)).annotate(key=Cast("pk", CharField()))
+    readable = (AgentProject.objects.filter(project_learning_q(user)).annotate(key=Cast("pk", CharField()))
                 .filter(key=OuterRef("subject"), workspace_id=OuterRef("source__session__workspace_id")))
     eligible = eligible_sources(PROJECT_READERS, READ).values("session_id")
     return Q(pk__in=_core_links().filter(Exists(readable), source__session_id__in=eligible)
@@ -58,8 +59,8 @@ def project_q(user) -> Q:
 
 def project_reader_ids(session) -> set[int]:
     """Everyone the project leg lets read `session`: the readers of each project it is `core`-tied to,
-    when its source is eligible. A workspace project's readers are the workspace's members; a personal
-    one's is its lead. Never an agent's login (`project_q`). For `audience`, which holds this equal to
+    when its source is eligible. A workspace project's readers are the workspace's members, or only
+    its people when it keeps its learning to them; a personal one's is its lead. Never an agent's login (`project_q`). For `audience`, which holds this equal to
     the ACL."""
     if not learning_reads.any_on():
         return set()
@@ -73,7 +74,7 @@ def project_reader_ids(session) -> set[int]:
         if project is None or project.workspace_id != session.workspace_id:
             continue
         if not project.is_personal:
-            out |= members
+            out |= members & set(project_members.members(project)) if project.learning_people_only else members
             continue
         if project.owner_user_id in members:
             out.add(project.owner_user_id)
