@@ -648,9 +648,10 @@ installed — 33 canopy, 24 ace, ~9 GB — plus npm/uv caches). Now:
     The caches are `.claude/plugins/cache`, `.cache/uv`, `.cache/ms-playwright` and
     `.npm/_cacache`; never work, keys or config;
   - it starts `cloud_runner.py --measure-disk` (unit `canopy-disk-usage`, idle priority, never
-    waited for): one `du` that says what each agent and session holds, into
+    waited for): a `du` per agent that says what each agent and session holds, into
     `/opt/canopy-runner/disk-usage-<runner>.json` (readable by that runner only). At most every
-    25 min, and never more than a twentieth of the time. The runner sends it with its next machine
+    25 min, 10 min a pass, and never more than a sixth of the time; a machine too full for one
+    pass is finished by the next ones (`disk-parts.json`). The runner sends it with its next machine
     sample (`MachineSample.disk_use`, kept 30 days; the machine's page draws it), and at ≥ 80% the
     `disk` check names the largest. How it went: `journalctl -u canopy-disk-usage`.
 

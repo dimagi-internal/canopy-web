@@ -123,7 +123,8 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   openness is never observed, so a manual-mode one stays open until closed) quiet for
   `SESSION_QUIET_CLOSE_AFTER` (default 72 hours: a weekend's quiet) — no activity, no turn created
   or finished — is archived through `control.archive_session`, history kept. Never one with a turn queued, running or waiting on a
-  person, a dialog up, a handoff or `needs_judgment` open, a managed child, a Slack thread, a
+  person, a dialog up, a handoff (unless a person made it to themselves when they started the
+  session, `ownership.own_handoff_q`: nobody is waiting) or `needs_judgment` open, a managed child, a Slack thread, a
   learning run's conversation, or a sensitive one (`housekeeping.quiet_candidates_q`).
 * **Housekeeping is testable by hand, through the clock's own function**
   (`apps/canopy_sessions/housekeeping.py`, module docstring). The reaper
