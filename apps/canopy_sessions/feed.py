@@ -47,6 +47,10 @@ review all read that way), and every push about a session (`apps.push.services`)
 
 PRECEDENCE, first match wins (`move_of` is written in this order):
 
+  0. done    the newest turn is a readiness check (READINESS_CHECK): canopy checking a box,
+             whose result is on the runner's page. Running, finished or failed, it is
+             nobody's move; `running` still says a turn is in flight. A person who writes
+             in it afterwards makes a newer turn, and it is theirs like any other
   1. working runner paused/offline AND a dialog or an open turn is held up there
              ("waiting for <runner>": nothing anyone does in the session lands until
              the box is back, so it is the box's, not the session's)
@@ -158,6 +162,8 @@ NOTHING_SAID = "nothing said yet"
 #: `why` of a session whose agent just answered mail to its team's address. /ide keeps it in
 #: its tree though Done is hidden there (`ANSWERED_BY_EMAIL`, frontend/src/pages/ide/ideTree.ts).
 ANSWERED_BY_EMAIL = "answered by email"
+#: `why` of a session that is canopy checking whether a box can run an agent (`harness.drills`).
+READINESS_CHECK = "readiness check"
 #: `why` of a managed child whose agent put its question to the conversation managing it.
 ASKED_PARENT = "blocked: asked the session managing it"
 #: `why` of the person's own unsent text blocking their message.
@@ -223,6 +229,8 @@ class Facts:
     asked_parent: bool = False
     #: A team email's session (`transcript_read.with_team_mail`) whose newest turn answered mail in auto mode.
     answered_team_mail: bool = False
+    #: The newest turn is a readiness check (`harness.drills.drill_turns`).
+    readiness_check: bool = False
 
 
 def _verdict(move: str, why: str = "", *, qualifier: str = "", blocking: bool = False,
@@ -273,6 +281,9 @@ def qualifier_of(f: Facts) -> str:
 def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
     """`{move, why, qualifier, blocking, running, delayed}` in the module's precedence (the docstring's table)."""
     now = now or timezone.now()
+    # 0. canopy checking a box: never anyone's to answer, whatever became of it.
+    if f.readiness_check:
+        return _verdict(DONE, READINESS_CHECK, running=f.in_flight)
     parked = f.runner_status is not None and f.runner_status != Runner.ONLINE
     # 1. A box that cannot move holds up a dialog or a turn: its owner fixes the box.
     if parked and (f.waiting_on_you or f.turn_open):
@@ -479,6 +490,7 @@ def facts_of(session, binding, *, waiting_on_you: bool, agent_spoke_last: bool, 
         asked_parent=bool(getattr(session, "_asked_parent", False)),
         answered_team_mail=bool(getattr(session, "_team_mail_via", None)
                                 and getattr(session, "_newest_turn_auto_mail", False)),
+        readiness_check=bool(getattr(session, "_newest_turn_drill", False)),
     )
 
 
