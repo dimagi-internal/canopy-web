@@ -523,16 +523,16 @@ def with_prompt_blocked(sessions):
 
 
 def prime_page(rows, *, reply: bool, viewer=None) -> list:
-    """A ranked, clamped page of sessions given `with_driving_turn`'s annotations (and,
+    """A ranked, clamped page of sessions given `with_opening`'s and `with_driving_turn`'s annotations (and,
     for the feed, `with_last_reply`'s and what `feed.attention` reads) in ONE query over
     the page: correlated subqueries asked of the rows the list SHOWS, not of every row it
     ranked. `viewer`: whose `SessionSeen` the rows carry (`_seen_at`)."""
     rows = list(rows)
     if not rows:
         return rows
-    names = ["_turn_mode", "_turn_origin", "_turn_by_agent", "_turn_runner_name",
+    names = ["_opening", "_turn_mode", "_turn_origin", "_turn_by_agent", "_turn_runner_name",
              "_team_mail_via", "_team_mail_message", "_team_mail_team"]
-    qs = with_team_mail(with_driving_turn(Session.objects.filter(pk__in=[s.pk for s in rows])))
+    qs = with_team_mail(with_driving_turn(with_opening(Session.objects.filter(pk__in=[s.pk for s in rows]))))
     if reply:
         qs = with_prompt_blocked(with_last_reply(qs))
         names += ["_last_speaker", "_last_reply", "_newest_turn", "_newest_turn_status", "_newest_turn_at",
@@ -898,6 +898,19 @@ def with_activity(sessions):
     The one SQL spelling, for the session list and the workspace health dashboard."""
     return sessions.annotate(_last_msg_at=last_message_at()).annotate(
         _activity=Coalesce("runner_binding__last_interacted_at", "_last_msg_at", "created_at"))
+
+
+def prime_last_message(rows) -> list:
+    """`rows` (sessions in hand, each with its `runner_binding` read), each given `_last_msg_at` where
+    `last_activity_at` needs it: a row whose runner reports its activity never asks. One read for
+    the lot, instead of a subquery per row of the list's own query."""
+    rows = list(rows)
+    ask = [s for s in rows if getattr(getattr(s, "runner_binding", None), "last_interacted_at", None) is None]
+    at = dict(Session.objects.filter(pk__in=[s.pk for s in ask]).annotate(_last_msg_at=last_message_at())
+              .values_list("pk", "_last_msg_at")) if ask else {}
+    for s in ask:
+        s._last_msg_at = at.get(s.pk)
+    return rows
 
 
 def last_activity_at(session, binding):
