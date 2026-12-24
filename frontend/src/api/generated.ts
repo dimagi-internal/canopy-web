@@ -19274,6 +19274,27 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/turns/unclaimable/mine": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Queued turns no online runner can claim, in every workspace you are in
+         * @description The same list as a user-level view, each organisation read on its own: what the
+         *     supervisor page shows. Oldest first.
+         */
+        readonly get: operations["list_my_unclaimable_turns"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/turns/": {
         readonly parameters: {
             readonly query?: never;
@@ -97997,6 +98018,26 @@ export interface operations {
         };
     };
     readonly list_unclaimable_turns: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["UnclaimableTurnOut"][];
+                };
+            };
+        };
+    };
+    readonly list_my_unclaimable_turns: {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;

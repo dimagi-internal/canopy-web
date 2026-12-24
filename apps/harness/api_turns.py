@@ -106,6 +106,16 @@ def list_unclaimable_turns(request: HttpRequest):
     return rows
 
 
+@router.get("/turns/unclaimable/mine", response=list[UnclaimableTurnOut],
+            summary="Queued turns no online runner can claim, in every workspace you are in")
+@gate("member", "session-acl", "turn-content")  # list_unclaimable_turns per organisation
+def list_my_unclaimable_turns(request: HttpRequest):
+    """The same list as a user-level view, each organisation read on its own: what the
+    supervisor page shows. Oldest first."""
+    rows = wsvc.each_organisation(request, lambda: list_unclaimable_turns(request))
+    return sorted(rows, key=lambda r: r["created_at"])
+
+
 @router.post("/turns/", response={200: TurnOut, 201: TurnOut, **refusals(422)})
 @gate("agent.work", kind="turn")  # agent and project turns alike
 def enqueue_turn(request: HttpRequest, payload: TurnIn):
