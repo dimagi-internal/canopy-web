@@ -34,6 +34,7 @@ function googleWords(m: string, path: string): LineWords {
   }
   if (m === 'GET' && path === 'files') return { words: 'List files in Drive' }
   if (m === 'GET' && /^files\/[^/]+$/.test(path)) return { words: 'Read file details in Drive' }
+  if (m === 'GET' && /^files\/[^/]+\/content$/.test(path)) return { words: 'Read what is in your files in Drive' }
   if (m === 'GET' && /^files\/[^/]+\/listLabels$/.test(path)) return { words: "Read files' labels in Drive" }
   if (m === 'POST' && /^files\/[^/]+\/modifyLabels$/.test(path)) return { words: "Change files' labels in Drive" }
   return { words: 'Other Google access:', code: `${m} ${path}` }

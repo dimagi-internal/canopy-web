@@ -137,7 +137,7 @@ SALESFORCE_RULES = _rules(
 )
 
 # Google, the viewer's own account only (`VIEWER_ONLY`), on its short-lived access (`TEMPORARY_ONLY`):
-# Drive v3 file metadata and labels (no content, no sharing); reads of Gmail, Calendar, Sheets and
+# Drive v3 file metadata and labels, and a file's own bytes (never sharing); reads of Gmail, Calendar, Sheets and
 # Docs; and the writes the Sales app's screens make (the chrome-sales port): a Gmail draft (a new
 # message or a reply; never a send), Sheets values written or appended and a spreadsheet's own
 # batchUpdate, a Doc's batchUpdate, and a new Drive file (Compose's outreach Doc). Every write is a
@@ -148,6 +148,9 @@ GOOGLE_RULES = _rules(
     ("GET", "files/{id}", "read", "files"),
     ("GET", "files/{id}/listLabels", "read", "labels"),
     ("POST", "files/{id}/modifyLabels", "write", "labels"),
+    # A file's bytes, at most `call_service.MAX_RESPONSE_BYTES`, answered as base64 (`is_content`). Its own
+    # path, so a screen declares it by name: `files/*` is a file's details and never what is in it.
+    ("GET", "files/{id}/content", "read", "content"),
     # A new file's metadata (an empty Doc: Compose's outreach drafts). Never content: no upload root.
     ("POST", "files", "write", "files"),
     # Gmail: the viewer's address, a search, one message, one thread.
@@ -200,10 +203,19 @@ GOOGLE_QUERY_NAMES_BY_API = {
 }
 
 
+# A file's contents take no choices of their own: `alt=media` is added by `build_url` alone.
+_CONTENT_QUERY_NAMES = frozenset({"supportsAllDrives"})
+
+
 def google_api(path: object) -> str:
     """Which Google API a path is for: its first segment when that names one, else Drive."""
     first = path.split("/", 1)[0] if isinstance(path, str) else ""
     return first if first in GOOGLE_API_ROOTS else "drive"
+
+
+def is_content(found: Match) -> bool:
+    """Whether the call answers with a file's bytes rather than JSON."""
+    return found.rule.name == "content"
 
 
 # Objects a screen may read but never write, whatever a view declares: who people
@@ -265,9 +277,15 @@ def check_query(query: object, provider: str = "salesforce", path: str | None = 
             raise NotAllowed("The query must be a set of names and text values.")
         if key.strip().lower() == "_httpmethod":
             raise NotAllowed("Screens may not change the method of a call.")
-        if provider == "google" and key not in GOOGLE_QUERY_NAMES_BY_API[google_api(path)]:
+        if provider == "google" and key not in _google_names(path):
             raise NotAllowed(f"Screens may not send {key[:40]!r} to Google.")
     return dict(query)
+
+
+def _google_names(path: str | None) -> frozenset[str]:
+    if google_api(path) == "drive" and path and path.endswith("/content"):
+        return _CONTENT_QUERY_NAMES
+    return GOOGLE_QUERY_NAMES_BY_API[google_api(path)]
 
 
 def _fits(pattern: str, segments: list[str], placeholders: dict[str, re.Pattern]) -> bool:
@@ -351,6 +369,8 @@ def build_url(provider: str, instance_url: str, path: str, query: object, *, met
         if instance_url not in (None, ""):
             raise NotAllowed("This connection's Google address cannot be used.")
         api = google_api(allowed.path)
+        if is_content(allowed):  # Drive spells it as the file itself, asked for as media
+            return f"{DRIVE_API_ROOT}/files/{quote(segments[1], safe='')}?" + urlencode({"alt": "media", **params})
         root, rest = (DRIVE_API_ROOT, segments) if api == "drive" else (GOOGLE_API_ROOTS[api], segments[1:])
         tokens = allowed.rule.pattern.split("/")[len(segments) - len(rest):]
         url = f"{root}/" + "/".join(_quote_google(seg, tok) for seg, tok in zip(rest, tokens))

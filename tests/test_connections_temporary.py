@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.common.encryption import decrypt_secret, encrypt_secret
-from apps.connections import keeper, services, temporary
+from apps.connections import declarations, keeper, services, temporary
 from apps.connections.models import Connection, ConnectionApp, TemporaryAccess
 from apps.connections.providers import google as _google
 from apps.harness import initiator as who
@@ -335,3 +335,30 @@ def test_settings_show_the_inherited_app_and_save_the_choice(world, child):
     assert rows["google", "people"]["configured"] is False and rows["google", "people"]["inherited_from"] == "w"
     assert rows["google", "agents"]["inherited_from"] is None   # each audience is shared (or not) on its own
     assert rows["salesforce", ""]["inherited_from"] is None
+
+
+def _app_connect(world, fake, monkeypatch, granted):
+    """An app that only reads Drive, in a workspace whose Google app is also chosen for mail."""
+    s = "https://www.googleapis.com/auth/"
+    world.app.scopes = f"{s}gmail.modify {s}drive.readonly"
+    world.app.save(update_fields=["scopes"])
+    surface = declarations.Surface(kind="app", ref="box", workspace="w", revision=1, declared=[
+        {"provider": "google", "as": "viewer", "reads": [{"method": "GET", "path": "files/*/content"}], "writes": []}])
+    monkeypatch.setitem(declarations._surfaces, "app", lambda request, ref: surface)
+    fake.granted = f"openid {s}userinfo.email{granted}"
+    start = world.client.get(START, {"temporary": "1", "for_screens": "1", "for_app": "w/box", "return_to": "/w/w/x"})
+    state = parse_qs(urlparse(start["Location"]).query)["state"][0]
+    return world.client.get(CALLBACK, {"code": "c", "state": state})
+
+
+def test_an_apps_hour_needs_only_the_permissions_it_asked_for(world, fake, monkeypatch):
+    resp = _app_connect(world, fake, monkeypatch, " https://www.googleapis.com/auth/drive.readonly")
+    assert "status=ok" in resp["Location"], resp["Location"]
+    row = TemporaryAccess.objects.get()
+    assert row.for_app == "w/box" and "gmail" not in row.scopes
+
+
+def test_an_apps_hour_without_the_permission_it_asked_for_is_refused(world, fake, monkeypatch):
+    resp = _app_connect(world, fake, monkeypatch, "")
+    assert "reason=insufficient_scope" in resp["Location"], resp["Location"]
+    assert not TemporaryAccess.objects.exists()

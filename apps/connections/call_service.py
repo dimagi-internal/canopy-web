@@ -28,6 +28,7 @@ line. Neither says what was asked or answered, only where.
 """
 from __future__ import annotations
 
+import base64
 import json
 import re
 import threading
@@ -661,7 +662,8 @@ def _ask(provider: str, matched: calls.Match, query: dict, body, got: server_tok
     too_large, no_answer = False, False
     status, raw = 0, b""
     # Identity: a decoder can sit on bytes across many socket reads, and the deadline is checked per read.
-    headers = {**dict(extra), "Authorization": f"Bearer {got.token}", "Accept": "application/json",
+    headers = {**dict(extra), "Authorization": f"Bearer {got.token}",
+               "Accept": "*/*" if calls.is_content(matched) else "application/json",
                "Accept-Encoding": "identity"}
     try:
         resp = requests.request(matched.rule.method, url, allow_redirects=False, stream=True,
@@ -759,8 +761,11 @@ def _answer(status: int, raw: bytes, provider: str, matched: calls.Match, sent: 
     """What goes back, with Salesforce's `limits` when it sent them. JSON the renderer can't write
     quickly (nesting too deep) is refused here, where a sentence can still be said: the renderer's
     slow fallback is for stored data, not a provider's answer. A provider limiting calls is refused as
-    `provider_rate_limited` (`_limited`)."""
+    `provider_rate_limited` (`_limited`). A file's contents (`calls.is_content`) go back as they came, in
+    base64, whatever they are: they pass through here and are kept, read and logged nowhere."""
     extra = {"limits": sent.limits} if sent.limits else {}
+    if calls.is_content(matched) and status == 200:
+        return {"status": status, "body": {"base64": base64.b64encode(raw).decode("ascii"), "size": len(raw)}}
     if not raw:
         _limited(status, None, provider, sent)
         return {"status": status, "body": None, **extra}

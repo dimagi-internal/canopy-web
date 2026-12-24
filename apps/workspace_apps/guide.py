@@ -82,7 +82,8 @@ e.connect_url: a button that calls canopy.navigate(e.connect_url) asks the viewe
 tab. Only on a member's page, never a public one and never a draft's test copy.
 GOOGLE DRIVE: the same calls with provider "google" reach the VIEWER's own Drive (as "viewer" only),
 relative to https://www.googleapis.com/drive/v3/: reads GET files, GET files/<id>, GET
-files/<id>/listLabels; write POST files/<id>/modifyLabels (a click, as any write). Declare paths
+files/<id>/listLabels, and GET files/<id>/content, a file's bytes: body {base64, size}, at most 5 MB (a
+native Google Doc or Sheet has none: use docs/ or sheets/); write POST files/<id>/modifyLabels (a click, as any write). Declare paths
 with * for the id (files/*/modifyLabels). Query names are limited to Drive's listing ones (q,
 pageSize, pageToken, fields, orderBy, spaces, corpora, driveId, supportsAllDrives,
 includeItemsFromAllDrives, includeLabels, maxResults). GOOGLE READS: the same account's Gmail,
@@ -94,7 +95,8 @@ sheets/<id>/values:batchGet (query ranges); GET docs/<id>. GOOGLE WRITES (a clic
 sheets/<id>:batchUpdate, docs/<id>:batchUpdate, files; declare a custom method as *:verb
 (sheets/*/values/*:append). Each API takes only its own query names.
 It runs only on an hour of access the viewer grants (never a stored connection): without one the
-rejection has e.connect_url, as above.
+rejection has e.connect_url, as above. Google is asked only for the permissions this app's declared calls
+need, so declare no call the app doesn't make. A file read this way passes through canopy and is not kept.
 
 BROWSER EXTENSION: when the manifest declares `browser` for a member page, the Dimagi Canopy
 extension's side panel shows that page beside a matching tab, and there canopy.browser is set

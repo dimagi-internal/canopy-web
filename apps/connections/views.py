@@ -93,7 +93,7 @@ from ninja.errors import HttpError
 
 from apps.agents.models import Agent
 
-from . import agent_logins, declarations, providers, services, temporary
+from . import agent_logins, declarations, providers, screen_scopes, services, temporary
 
 DEFAULT_RETURN = "/settings"
 #: A lend for a while, in minutes: long enough to be used, and no longer than the week an
@@ -187,7 +187,8 @@ def connections_start(request: HttpRequest, provider: str, workspace: str) -> Ht
     screens = short_lived and params.get("for_screens") == "1" and not for_agent
     # What a grant for screens is for: one app (it asks for itself), or the screens in no app.
     for_app = params.get("for_app", "") if screens else ""
-    if for_app and not _may_open_app(request, workspace, for_app):
+    app_page = _app_surface(request, workspace, for_app) if for_app else None
+    if for_app and app_page is None:
         return _land(request, return_to, provider, "error", "bad_app")
     # An agent's own login gets no grant of its own: its screens use the agent's connection. The page says so.
     if screens and (own := agent_logins.agent_for(request.user, provider, workspace)) is not None:
@@ -217,11 +218,14 @@ def connections_start(request: HttpRequest, provider: str, workspace: str) -> Ht
             if temporary.grant_length(provider, params.get("minutes")) is None:
                 return _land(request, return_to, provider, "error", "bad_duration")
             grant_minutes = int(params["minutes"]) if params.get("minutes") else None
+        # An app's pages ask only for what their own calls need of the scopes this workspace's app has.
+        scopes = (screen_scopes.needed(app_page, provider, tuple(app.extra_scopes)) if app_page is not None else None)
         # The callback is the app's own workspace's: the one registered at the provider.
         return HttpResponseRedirect(services.begin(
             request.session, app=app, owner=owner, redirect_uri=_redirect_uri(request, provider, app.workspace_id),
             return_to=return_to, for_agent=for_agent, temporary=True, for_screens=screens,
-            surface_workspace=workspace, grant_minutes=grant_minutes, for_app=for_app))
+            surface_workspace=workspace, grant_minutes=grant_minutes, for_app=for_app,
+            scopes=scopes))
     try:
         services.owner_keyset(owner[0], owner_obj, request.user)
     except services.ConnectionError as e:  # no vault key: nothing to seal to, so nothing is begun
@@ -301,7 +305,7 @@ def connections_callback(request: HttpRequest, provider: str, workspace: str) ->
                    and services.person_may_use(request.user, parked.get("surface_workspace") or workspace))
         # A grant for one app: the person may still open that app (it may have been switched off meanwhile).
         if allowed and parked.get("for_app"):
-            allowed = _may_open_app(request, parked.get("surface_workspace") or workspace, parked["for_app"])
+            allowed = _app_surface(request, parked.get("surface_workspace") or workspace, parked["for_app"]) is not None
     if not allowed:
         services.spend(request.session, state)  # nothing exchanged, nothing stored
         return _land(request, return_to, provider, "error", "forbidden")
@@ -330,17 +334,16 @@ def connections_callback(request: HttpRequest, provider: str, workspace: str) ->
     return _connected(request, workspace, conn, return_to, for_agent=parked.get("for_agent") or "")
 
 
-def _may_open_app(request: HttpRequest, workspace: str, for_app: str) -> bool:
-    """Whether `for_app` (`"<workspace>/<key>"`) is an app of THIS workspace whose pages the person may open:
-    the same check every call from that app's pages makes (`declarations.resolve_surface`)."""
+def _app_surface(request: HttpRequest, workspace: str, for_app: str) -> declarations.Surface | None:
+    """The pages of `for_app` (`"<workspace>/<key>"`), when it is an app of THIS workspace whose pages the person
+    may open, else None: the same check every call from that app's pages makes (`declarations.resolve_surface`)."""
     ws, _, key = for_app.partition("/")
     if ws != workspace or not key:
-        return False
+        return None
     try:
-        declarations.resolve_surface(request, {"kind": "app", "workspace": ws, "key": key})
+        return declarations.resolve_surface(request, {"kind": "app", "workspace": ws, "key": key})
     except (HttpError, LookupError):
-        return False
-    return True
+        return None
 
 
 def _allow_page(request: HttpRequest, workspace: str, provider: str, return_to: str,

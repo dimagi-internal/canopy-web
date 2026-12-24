@@ -229,6 +229,18 @@ describe('the same read again', () => {
     expect(client.request).toHaveBeenCalledTimes(2)
   })
 
+  it("a Drive file's contents are asked for each time, never kept", async () => {
+    const declared = [{ provider: 'google', as: 'viewer', reads: [{ method: 'GET', path: 'files/*' }, { method: 'GET', path: 'files/*/content' }], writes: [] }]
+    const { calls, client } = setup({ active: false, ctx: { declared } })
+    const file = { provider: 'google', method: 'GET', path: 'files/abc/content' }
+    await calls.handle(file)
+    await calls.handle(file)
+    expect(client.request).toHaveBeenCalledTimes(2)
+    await calls.handle({ ...file, path: 'files/abc' })
+    await calls.handle({ ...file, path: 'files/abc' })
+    expect(client.request).toHaveBeenCalledTimes(3)
+  })
+
   it('shares one in flight, and a different query is its own read', async () => {
     const { calls, client } = setup({ active: false })
     await Promise.all([calls.handle(READ), calls.handle(READ), calls.handle({ ...READ, query: { q: 'other' } })])

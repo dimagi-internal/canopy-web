@@ -141,7 +141,8 @@ def complete(session, *, provider: str, workspace, code: str, state: str, redire
     except providers.ProviderError as e:
         code = "wrong_account" if e.code == "wrong_account" else "provider_error"
         raise refuse(code, str(e)) from None
-    missing = p.missing_scopes(token.scopes)
+    asked = None if parked.get("scopes") is None else tuple(parked["scopes"])
+    missing = p.missing_scopes(token.scopes, asked)
     if missing:
         raise refuse("insufficient_scope", f"{p.title} did not grant {', '.join(missing)}", missing=" ".join(missing))
 
@@ -162,7 +163,7 @@ def complete(session, *, provider: str, workspace, code: str, state: str, redire
         row, _ = TemporaryAccess.objects.update_or_create(
             **key,
             defaults={"app": app, "provider": provider, "account_id": ident.account_id, "account_label": ident.label,
-                      "scopes": " ".join(token.scopes or p.requested_scopes()),
+                      "scopes": " ".join(token.scopes or p.requested_scopes(asked)),
                       "token": encrypt_secret(token.access_token),
                       "refresh_token": encrypt_secret(token.refresh_token) if token.refresh_token else "",
                       "instance_url": instance_url,

@@ -20,6 +20,11 @@ describe('describeLine', () => {
     expect(describeLine(line)).toBe(text)
   })
 
+  it('says plainly when a screen reads what is in files, not only their details', () => {
+    expect(describeLine({ method: 'GET', path: 'files/*/content' }, 'you', 'google')).toBe('Read what is in your files in Drive')
+    expect(describeLine({ method: 'GET', path: 'files/*' }, 'you', 'google')).toBe('Read file details in Drive')
+  })
+
   it('says whose records a search reaches', () => {
     expect(describeLine({ method: 'GET', path: 'query' }, 'eva')).toBe('Search any record eva can see')
   })

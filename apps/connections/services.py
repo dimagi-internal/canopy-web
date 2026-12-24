@@ -646,7 +646,7 @@ def _pkce_pair() -> tuple[str, str]:
 def begin(session, *, app: ConnectionApp, owner: Owner, redirect_uri: str, return_to: str = "",
           lend_minutes: int | None = None, owner_turns_only: bool = False, for_agent: str = "",
           temporary: bool = False, for_screens: bool = False, surface_workspace: str = "",
-          grant_minutes: int | None = None, for_app: str = "") -> str:
+          grant_minutes: int | None = None, for_app: str = "", scopes: tuple[str, ...] | None = None) -> str:
     """Park a PKCE verifier, a CSRF `state` and `app` in the session; return the
     authorize URL (with `app`'s client). `lend_minutes` and `owner_turns_only` are the
     limits the connection will carry (`complete`); `for_agent` is the slug the share
@@ -656,7 +656,8 @@ def begin(session, *, app: ConnectionApp, owner: Owner, redirect_uri: str, retur
     screens are when it is not the app's own workspace (a sub-workspace using its parent's app,
     `app_serving`): the callback checks the person may still use THAT workspace. `grant_minutes` is how
     long a temporary grant lasts, as the person chose it (`temporary.grant_length`). `for_app` is what a
-    grant for screens is for (`TemporaryAccess.for_app`): one workspace app, or "" for screens in no app.
+    grant for screens is for (`TemporaryAccess.for_app`): one workspace app, or "" for screens in no app;
+    `scopes` the chosen scopes that app's pages need (`screen_scopes.needed`; None: all of them).
 
     The verifier never leaves the server; only its S256 challenge goes to the
     provider, so an intercepted `code` cannot be exchanged by anyone else.
@@ -678,10 +679,12 @@ def begin(session, *, app: ConnectionApp, owner: Owner, redirect_uri: str, retur
                       "temporary": temporary, "for_screens": bool(temporary and for_screens),
                       "for_app": for_app if temporary and for_screens else "",
                       "surface_workspace": surface_workspace or app.workspace_id,
-                      "grant_minutes": grant_minutes if temporary else None}
+                      "grant_minutes": grant_minutes if temporary else None,
+                      "scopes": None if scopes is None else list(scopes)}
     session[SESSION_KEY] = pending  # reassigned so a Django session marks itself modified
     owner_obj = (Agent if kind == "agent" else get_user_model()).objects.filter(pk=owner_id).first()
-    return p.authorize_url(state, redirect_uri, challenge, owner_kind=kind, owner=owner_obj, temporary=temporary)
+    return p.authorize_url(state, redirect_uri, challenge, owner_kind=kind, owner=owner_obj, temporary=temporary,
+                           only=scopes)
 
 
 def pending_for(session, state: str) -> dict | None:
