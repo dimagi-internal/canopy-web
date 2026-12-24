@@ -43,8 +43,19 @@ class MachineSampleIn(Schema):
     outside_turns: list[ProgramMemoryIn] = Field(default=[], max_length=20)
 
 
+class RunnerWarningIn(Schema):
+    """A warning this box's runner logged since its last send, and how often. The runner's own
+    fixed words, never what an error said (`runner/ec2/cloud_runner.py::_keep_warning`)."""
+
+    where: str = Field(max_length=100)  # file:line
+    said: str = Field("", max_length=400)
+    error: str = Field("", max_length=80)  # the exception's class
+    count: int = Field(1, ge=1, le=10**9)
+
+
 class MachineSamplesIn(Schema):
     samples: list[MachineSampleIn] = Field(max_length=500)
+    warnings: list[RunnerWarningIn] = Field(default=[], max_length=500)
 
 
 class MachineSamplesOut(Schema):

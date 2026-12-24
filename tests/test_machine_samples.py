@@ -165,3 +165,22 @@ def test_a_fleets_stopped_spare_is_a_spare_not_a_silent_machine(cloud):
     Runner.objects.filter(pk=runner.pk).update(power=Runner.POWER_ON)
     (m,) = client.get("/api/harness/machines/").json()["machines"]
     assert m["state"] == "silent"
+
+
+def test_what_a_box_warned_of_is_in_canopys_own_log(cloud, caplog):
+    """The box's journal dies with the box. Not from a person's computer, nor a box for sensitive data."""
+    *_, runner, client = cloud
+    warned = [{"where": "cloud_runner.py:7", "said": "warn: could not stage hal's login", "error": "OSError", "count": 3}]
+
+    def send():
+        caplog.clear()
+        resp = client.post(f"/api/harness/runners/{runner.pk}/machine-samples", {"samples": [], "warnings": warned},
+                           content_type="application/json")
+        assert resp.status_code == 200, resp.content
+        return [(r.getMessage(), r.runner, r.where, r.error, r.count) for r in caplog.records if r.name == "canopy.runner"]
+
+    assert send() == [("warn: could not stage hal's login", runner.name, "cloud_runner.py:7", "OSError", 3)]
+    Runner.objects.filter(pk=runner.pk).update(capabilities={"data_mode": "sensitive_data"})
+    assert send() == []
+    Runner.objects.filter(pk=runner.pk).update(capabilities={}, kind=Runner.EMDASH)
+    assert send() == []

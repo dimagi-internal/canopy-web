@@ -21,6 +21,19 @@ Every response carries `X-Request-Id`; a caller may send its own. Add `--query` 
 Logs Insights query and change it by hand. What happened to a *turn* or a *session* is not in
 these logs: it is on the turn's page (its ledger) and in `/api/events/`.
 
+## What a machine's runner warned of
+
+A cloud machine is replaced about daily and its journal goes with it, so a runner also sends its
+warnings to canopy-web with the call it makes every minute (`POST /runners/{id}/machine-samples`),
+and canopy-web writes them here as `canopy.runner`: `runner`, `where` (file and line), `message`,
+`error` (the exception's class) and `count` (how often since the last send).
+
+Only the runner's own fixed words are sent, with a plain name or id filled in; what an error said
+shows as `{exc}`. The whole text is in the machine's journal while it lives
+(`journalctl -u canopy-runner -p warning`). A person's computer and a machine for sensitive data
+send nothing. In `runner/ec2/cloud_runner.py`, `_log` decides that a line is a warning from its
+words; pass `level=` when they mislead.
+
 ## What a line holds
 
 | Field | On | Meaning |

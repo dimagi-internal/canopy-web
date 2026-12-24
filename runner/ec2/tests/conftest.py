@@ -40,6 +40,8 @@ atexit.register(shutil.rmtree, _STANDIN_DIR, ignore_errors=True)
 # needs one of these sets it itself (monkeypatch + `load_cloud_runner`).
 LIVE_RUNNER_ENV = (
     "CANOPY_RUNNER_INSTANCE", "CANOPY_RUNNER_SUPERVISED", "CANOPY_SERVES_KIND", "CANOPY_SERVES_AGENT",
+    # The real canopy-web: a test that forgot to fake a call reached production from every agent's turn.
+    "CANOPY_BASE_URL", "CANOPY_WEB_API_URL", "JOURNAL_STREAM",
     "RUNNER_NAME", "RUNNER_HOST", "RUNNER_WORKSPACE", "RUNNER_AGENTS", "AGENT_SLUGS", "RUNNER_PROJECTS",
     "RUNNER_SESSIONS", "RUNNER_EXECUTOR", "RUNNER_DATA_MODE", "RUNNER_EGRESS", "CANOPY_EGRESS_PORT",
     "WORK_DIR", "AGENT_ROOT", "RUNNER_TOKEN_FILE", "IN_FLIGHT_FILE", "RUNNER_SRC_DIR",

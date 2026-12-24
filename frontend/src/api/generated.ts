@@ -18636,7 +18636,8 @@ export interface paths {
          * Post Machine Samples
          * @description What this cloud runner's machine was doing, one entry a minute: memory, processor,
          *     disk, and what its turns held. Numbers and program names, never content. A sample sent
-         *     twice is kept once; one from a computer, or with a clock far off, is not kept.
+         *     twice is kept once; one from a computer, or with a clock far off, is not kept. `warnings`
+         *     are the runner's own warnings since the last send, for canopy-web's log.
          */
         readonly post: operations["post_machine_samples"];
         readonly delete?: never;
@@ -58656,6 +58657,11 @@ export interface components {
         readonly MachineSamplesIn: {
             /** Samples */
             readonly samples: readonly components["schemas"]["MachineSampleIn"][];
+            /**
+             * Warnings
+             * @default []
+             */
+            readonly warnings: readonly components["schemas"]["RunnerWarningIn"][];
         };
         /** ProgramMemoryIn */
         readonly ProgramMemoryIn: {
@@ -58663,6 +58669,30 @@ export interface components {
             readonly name: string;
             /** Mb */
             readonly mb: number;
+        };
+        /**
+         * RunnerWarningIn
+         * @description A warning this box's runner logged since its last send, and how often. The runner's own
+         *     fixed words, never what an error said (`runner/ec2/cloud_runner.py::_keep_warning`).
+         */
+        readonly RunnerWarningIn: {
+            /** Where */
+            readonly where: string;
+            /**
+             * Said
+             * @default
+             */
+            readonly said: string;
+            /**
+             * Error
+             * @default
+             */
+            readonly error: string;
+            /**
+             * Count
+             * @default 1
+             */
+            readonly count: number;
         };
         /** TurnMemoryIn */
         readonly TurnMemoryIn: {
