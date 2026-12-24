@@ -327,10 +327,13 @@ class Vault(models.Model):
     An AGENT vault's secrets and wraps are still stored on the agent
     (`AgentCredential`, `AgentVaultWrap`); this row holds who may open them. A
     WORKSPACE vault (any number per workspace) keeps its own: `VaultSecret`,
-    `VaultKeyWrap`, and the agents it serves are its `VaultAttachment` rows."""
+    `VaultKeyWrap`, and the agents it serves are its `VaultAttachment` rows. An APP
+    vault holds the data keys of one app's encrypted collections
+    (`apps/workspace_apps/encrypted_records.py`): people only, who the app says they are
+    (`vault_members.on_app_members`), never a machine, a keeper or a link."""
 
-    AGENT, WORKSPACE = "agent", "workspace"
-    KIND_CHOICES = [(AGENT, "Agent vault"), (WORKSPACE, "Workspace vault")]
+    AGENT, WORKSPACE, APP = "agent", "workspace", "app"
+    KIND_CHOICES = [(AGENT, "Agent vault"), (WORKSPACE, "Workspace vault"), (APP, "App vault")]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="vaults")
@@ -378,7 +381,7 @@ class Vault(models.Model):
             models.UniqueConstraint(fields=["workspace", "name"], name="one_workspace_vault_per_name",
                                     condition=models.Q(kind="workspace")),
             models.CheckConstraint(condition=(models.Q(kind="agent", agent__isnull=False)
-                                              | models.Q(kind="workspace", agent__isnull=True)),
+                                              | models.Q(kind__in=["workspace", "app"], agent__isnull=True)),
                                    name="vault_agent_iff_agent_kind"),
         ]
 

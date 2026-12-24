@@ -147,6 +147,7 @@ EXCLUDED_PATTERNS: dict[str, str] = {
     r"^/api/storyboards/[^/]+/share$": "minting a share token",
     r"^/api/slack-config/[^/]+/config-token$": "a Slack configuration token",
     r"^/api/workspaces/[^/]+/vaults(/|$)": "workspace vaults: their values, members and keys",
+    r"^/api/workspace-apps/[^/]+/[^/]+/vault(/|$)": "the key of an app's encrypted data",
     r"^/api/workspaces/[^/]+/host-sites(/|$)": "host sites and the keys they sign visitors with",
     r"^/api/brain/(learning-reads|learners|targets|flags|why|state)(/|$)|^/api/brain/outputs/[^/]+/status$":
         "managing canopy learning: a person as themselves or an admin agent in its own turn (apps/brain/actor.py)",

@@ -1,0 +1,472 @@
+"""Encrypted collections: records the server stores and cannot open, and who may hold the app's key.
+
+The key and the records are made with the vault's reference crypto (docs/vault/zk-v1), so what these tests
+open is what a person's browser would, and nothing the server holds opens anything."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+from types import SimpleNamespace
+
+import pytest
+from django.db import connection
+
+from apps.agents import app_entries
+from apps.agents.credentials import vault_members, workspace_vaults
+from apps.agents.models import Vault, VaultKeyWrap, VaultSecret
+from apps.passkeys.models import UserVaultKeyset
+from apps.passkeys.testing import give_vault_key, grant_step_up
+from apps.workspace_apps import manifest as mf
+from apps.workspace_apps import encrypted_records, services, template_diff
+from apps.workspace_apps.agent_host import Host
+from apps.workspace_apps.models import AppInstallation, AppRecord, AppRecordEvent, AppRoleGrant
+from apps.workspaces.models import WorkspaceMembership
+from cryptography.hazmat.primitives.asymmetric import ec
+from tests.fixtures.vault_zk import ref
+from tests.fixtures.workspace_apps import BASE, J, _act, _client, _user
+
+pytestmark = pytest.mark.django_db
+
+APP = {
+    "key": "ledger", "name": "Ledger", "version": "1",
+    "roles": {"keeper": {"description": "Reads and writes the ledger"}},
+    "collections": {
+        "entry": {"read": "keeper", "encrypted": True,
+                  "fields": {"title": {"type": "text", "required": True}, "amount": {"type": "number"},
+                             "rows": {"type": "json", "max_kb": 256}}},
+        "note": {"read": "member", "fields": {"body": {"type": "text"}}},
+    },
+    "actions": {
+        "add_entry": {"role": "keeper", "op": "create", "collection": "entry", "input": ["title", "amount", "rows"]},
+        "edit_entry": {"role": "keeper", "op": "update", "collection": "entry", "input": ["title", "amount", "rows"]},
+        "drop_entry": {"role": "keeper", "op": "delete", "collection": "entry", "bulk": True},
+        "add_note": {"role": "member", "op": "create", "collection": "note", "input": ["body"]},
+    },
+    "pages": [{"slug": "home", "title": "Home", "audience": "member", "role": "keeper",
+               "code": "function View() { return <div/>; }"}],
+    "fixtures": {"entry": [{"title": "Sample", "amount": 1}]},
+}
+S = f"{BASE}/ledger"
+V = f"{S}/vault"
+MARK = "PLAINTEXT-MARKER-71"
+
+
+def _with(change, m=APP):
+    m = copy.deepcopy(m)
+    change(m)
+    return m
+
+
+def _install(world, m=APP):
+    r = _client(world["admin"]).post("/api/workspace-apps/dimagi/", {"manifest": m}, content_type=J)
+    assert r.status_code == 201, r.content
+    return AppInstallation.objects.get(workspace_id="dimagi", key="ledger")
+
+
+def _give(inst, user, by):
+    AppRoleGrant.objects.create(installation=inst, user=user, role="keeper", granted_by=by)
+
+
+def _keyset(user):
+    priv = give_vault_key(user)
+    UserVaultKeyset.objects.filter(user=user).update(seals=[{"alg": "recovery"}])
+    return priv
+
+
+def _browser(user):
+    c = _client(user)
+    grant_step_up(c)
+    return c
+
+
+class Holder:
+    """One person's browser: their key, and what they opened with it."""
+
+    def __init__(self, inst, user, priv):
+        self.user, self.priv, self.client = user, priv, _browser(user)
+        self.bind = workspace_vaults.binding_id(inst.vault)
+
+    def wrap(self, vk, kv, user=None, pub=None):
+        user = user or self.user
+        return {"kind": "member", "target": str(user.pk), "wrap": ref.wrap_ecdh_es(
+            vk, pub or self.priv.public_key(), ref.member_info(self.bind, kv, str(user.pk)),
+            ec.generate_private_key(ec.SECP256R1()), os.urandom(12))}
+
+    def value(self, vk, name, kv, plain):
+        return {"name": name, "value_zk": ref.encrypt_value(vk, self.bind, name, kv, plain, os.urandom(12))}
+
+    def set_up(self):
+        vk, dk = os.urandom(32), os.urandom(32)
+        return vk, dk, self.client.post(f"{V}/enable", {"kv": 1, "wraps": [self.wrap(vk, 1)], "values": [
+            self.value(vk, "~data-key-1", 1, ref.b64u(dk)),
+            self.value(vk, "~approved-version", 1, json.dumps({"version": 1}))]}, content_type=J)
+
+    def open(self):
+        """(vault key, {n: data key}) from what the server serves, or an error when this person has no copy."""
+        z = self.client.get(V).json()["zk"]
+        mine = [w for w in z["wraps"] if w["target"] == str(self.user.pk) and w["kv"] == z["kv"]]
+        assert mine, "no copy of the key"
+        vk = ref.unwrap_ecdh_es(mine[0]["wrap"], self.priv, ref.member_info(self.bind, z["kv"], str(self.user.pk)))
+        return vk, {int(n.rsplit("-", 1)[1]): ref.unb64u(ref.decrypt_value(vk, self.bind, n, z["kv"], v))
+                    for n, v in z["values"].items() if n.startswith("~data-key-")}
+
+    def seal(self, dk, n, data, uid=None, collection="entry", **extra):
+        uid = uid or ref.b64u(os.urandom(16))
+        return {"_sealed": ref.encrypt_value(dk, self.bind, f"~record/{collection}/{uid}", n, json.dumps(data),
+                                             os.urandom(12)), "_uid": uid, "_dk": n, **extra}
+
+    def read(self, dks, row, collection="entry"):
+        return json.loads(ref.decrypt_value(dks[row["_dk"]], self.bind, f"~record/{collection}/{row['_uid']}",
+                                            row["_dk"], row["_sealed"]))
+
+    def rows(self):
+        r = self.client.get(f"{S}/query?collection=entry&limit=2000")
+        assert r.status_code == 200, r.content
+        return r.json()
+
+
+@pytest.fixture()
+def ledger(world):
+    inst = _install(world)
+    _give(inst, world["editor"], world["admin"])
+    me = Holder(inst, world["editor"], _keyset(world["editor"]))
+    vk, dk, r = me.set_up()
+    assert r.status_code == 200, r.content
+    inst.refresh_from_db()
+    return SimpleNamespace(inst=inst, me=me, vk=vk, dk=dk, **world)
+
+
+def _add(w, data, **kw):
+    r = _act(w.me.client, "add_entry", w.me.seal(w.dk, 1, data, **kw), base=S)
+    assert r.status_code == 200, r.content
+    return r.json()
+
+
+# --- what the server holds -------------------------------------------------------------------
+
+
+def test_a_record_is_ciphertext_everywhere_in_the_database_and_opens_for_the_holder(ledger):
+    row = _add(ledger, {"title": MARK, "amount": 12.5})
+    edited = _act(ledger.me.client, "edit_entry", ledger.me.seal(
+        ledger.dk, 1, {"title": f"{MARK}-2"}, uid=row["_uid"], _updated_at=row["updated_at"]), record=row["id"], base=S)
+    assert edited.status_code == 200, edited.content
+    _, dks = ledger.me.open()
+    assert [ledger.me.read(dks, r) for r in ledger.me.rows()] == [{"title": f"{MARK}-2"}]
+    with connection.cursor() as cur:
+        for table in ("workspace_apps_apprecord", "workspace_apps_apprecordevent", "agents_vaultsecret"):
+            cur.execute(f"SELECT * FROM {table}")  # noqa: S608 — the three names above
+            assert MARK not in str(cur.fetchall()), table
+    events = list(AppRecordEvent.objects.filter(record_ref=row["id"]).values_list("op", "changes", "actor_label"))
+    assert {(op, who) for op, _, who in events} == {("create", ledger.editor.email), ("update", ledger.editor.email)}
+    assert all(c == {} for _, c, _ in events)
+
+
+@pytest.mark.parametrize("body", [
+    {"title": MARK},
+    {"_sealed": MARK, "_uid": "a" * 22, "_dk": 1},
+    {"_sealed": "zk1:AAAA", "_uid": "a" * 22, "_dk": 1},
+    {"_sealed": "zk1:" + "A" * 80, "_uid": "short", "_dk": 1},
+    {"_sealed": "zk1:" + "A" * 80, "_uid": "a" * 22, "_dk": 1, "title": MARK},
+])
+def test_anything_but_a_sealed_record_is_refused(ledger, body):
+    assert _act(ledger.me.client, "add_entry", body, base=S).status_code == 422
+    assert not AppRecord.objects.filter(installation=ledger.inst, space="live").exists()
+
+
+def test_nothing_is_stored_before_encryption_is_set_up(world):
+    inst = _install(world)
+    _give(inst, world["editor"], world["admin"])
+    r = _act(_client(world["editor"]), "add_entry", {"title": MARK}, base=S)
+    assert r.status_code == 409 and "not set up" in r.content.decode()
+    assert not AppRecord.objects.filter(installation=inst, space="live").exists()
+
+
+def test_two_people_changing_one_record_never_lose_a_change(ledger):
+    row = _add(ledger, {"title": "a"})
+    seal = lambda t, at: ledger.me.seal(ledger.dk, 1, {"title": t}, uid=row["_uid"], _updated_at=at)  # noqa: E731
+    first = _act(ledger.me.client, "edit_entry", seal("b", row["updated_at"]), record=row["id"], base=S)
+    assert first.status_code == 200
+    late = _act(ledger.me.client, "edit_entry", seal("c", row["updated_at"]), record=row["id"], base=S)
+    assert late.status_code == 409
+    assert _act(ledger.me.client, "edit_entry", ledger.me.seal(ledger.dk, 1, {"title": "x"}, uid=row["_uid"]),
+                record=row["id"], base=S).status_code == 409  # one that does not say what it read
+    _, dks = ledger.me.open()
+    assert ledger.me.read(dks, ledger.me.rows()[0]) == {"title": "b"}
+
+
+def test_a_delete_and_a_bulk_delete_need_no_key(ledger):
+    ids = [_add(ledger, {"title": str(i)})["id"] for i in range(3)]
+    assert _act(ledger.me.client, "drop_entry", {}, record=ids[0], base=S).status_code == 200
+    r = ledger.me.client.post(f"{S}/actions/drop_entry/bulk", {"records": ids[1:]}, content_type=J)
+    assert r.json()["done"] == ids[1:] and ledger.me.rows() == []
+
+
+def test_the_server_refuses_to_match_or_order_on_what_it_cannot_read(ledger):
+    q = f"{S}/query?collection=entry"
+    assert ledger.me.client.get(f'{q}&where={{"title":"a"}}').status_code == 422
+    assert ledger.me.client.get(f"{q}&order=amount").status_code == 422
+    row = _add(ledger, {"title": "a"})
+    assert [r["id"] for r in ledger.me.client.get(f'{q}&where={{"id":{row["id"]}}}').json()] == [row["id"]]
+
+
+def test_a_draft_keeps_its_sample_records_clear_and_apart(ledger):
+    services.start_draft(ledger.inst, user=ledger.admin)
+    d = services.open_draft(ledger.inst)
+    rows = _client(ledger.admin).get(f"{S}/query?collection=entry&draft={d.pk}").json()
+    assert [r["title"] for r in rows] == ["Sample"]
+
+
+# --- who may hold the key --------------------------------------------------------------------
+
+
+def test_a_role_alone_opens_nothing_until_a_holder_lets_them_in(ledger):
+    """An admin can give themselves the role; that makes them wait, not read."""
+    _add(ledger, {"title": MARK})
+    _give(ledger.inst, ledger.admin, ledger.admin)
+    boss = Holder(ledger.inst, ledger.admin, _keyset(ledger.admin))
+    z = boss.client.get(V).json()["zk"]
+    assert [p["target"] for p in z["pending"]] == [str(ledger.admin.pk)]
+    with pytest.raises(AssertionError, match="no copy"):
+        boss.open()
+    # Nor can they write themselves a copy of a key of their own, replace the key, or approve a version.
+    fake = os.urandom(32)
+    assert boss.client.post(f"{V}/wraps", {"kv": 1, "wraps": [boss.wrap(fake, 1)]}, content_type=J).status_code == 403
+    values = [boss.value(fake, n, 2, "x") for n in ("~data-key-1", "~data-key-2", "~approved-version")]
+    assert boss.client.post(f"{V}/rotate", {"new_kv": 2, "wraps": [boss.wrap(fake, 2)], "values": values},
+                            content_type=J).status_code == 403
+    assert boss.client.put(f"{V}/approved-version", {"kv": 1, "values": [
+        {**boss.value(fake, "~approved-version", 1, "x"), "expect": ""}]}, content_type=J).status_code == 403
+    assert boss.client.post(f"{V}/reseal", {"records": []}, content_type=J).status_code == 403
+
+    r = ledger.me.client.post(f"{V}/wraps", {"kv": 1, "wraps": [
+        ledger.me.wrap(ledger.vk, 1, ledger.admin, boss.priv.public_key())]}, content_type=J)
+    assert r.status_code == 200, r.content
+    _, dks = boss.open()
+    assert boss.read(dks, boss.rows()[0]) == {"title": MARK}
+
+
+def test_someone_without_the_role_sees_no_key_and_no_record(ledger):
+    for user in (ledger.viewer, ledger.admin):
+        c = _browser(user)
+        assert c.get(V).status_code == 403
+        assert c.get(f"{S}/query?collection=entry").status_code == 403
+        assert not c.get(S).json()["needs_key"]
+    assert _client(ledger.outsider).get(V).status_code == 404
+    assert ledger.me.client.get(S).json()["needs_key"]
+
+
+def test_an_agents_login_and_a_machine_never_qualify(ledger):
+    from apps.agents.models import Agent
+
+    login = _user("robot")
+    WorkspaceMembership.objects.create(user=login, workspace=ledger.ws, role=WorkspaceMembership.EDITOR)
+    Agent.objects.create(slug="robot", name="Robot", workspace=ledger.ws, owner=ledger.admin, user=login)
+    _give(ledger.inst, login, ledger.admin)
+    give_vault_key(login)
+    assert login.pk not in vault_members.member_ids(ledger.inst.vault)
+    assert workspace_vaults.eligible_device_keys(ledger.inst.vault) == []
+    wrap = {"kind": "device", "target": "0" * 8 + "-0000-4000-8000-" + "0" * 12, "wrap": {"alg": "ecdh-es"}}
+    assert ledger.me.client.post(f"{V}/wraps", {"kv": 1, "wraps": [wrap]}, content_type=J).status_code == 422
+
+
+def test_a_key_change_takes_a_passkey_and_never_a_token(ledger, world):
+    c = _client(ledger.editor)
+    r = c.post(f"{V}/wraps", {"kv": 1, "wraps": []}, content_type=J)
+    assert r.status_code == 403 and r.json()["error"] == "step_up_required"
+
+
+def test_an_app_vault_is_in_no_workspace_vault_list_or_route(ledger):
+    _add(ledger, {"title": "a"})
+    c = _browser(ledger.admin)
+    assert c.get("/api/workspaces/dimagi/vaults").json() == []
+    assert c.get(f"/api/vaults/{ledger.inst.vault_id}/zk?values=true").status_code == 404
+
+
+def test_an_agent_is_told_it_cannot_read_or_write_it(ledger):
+    host = Host()
+    assert host.describe("dimagi", "ledger", ledger.editor)["collections"]["entry"]["encrypted"] is True
+    with pytest.raises(app_entries.Refused, match="encrypted"):
+        host.query("dimagi", "ledger", ledger.editor, collection="entry", where=None, order="", limit=10)
+    with pytest.raises(app_entries.Refused, match="encrypted"):
+        host.act("dimagi", "ledger", ledger.editor, None, action="add_entry", record=None, input={"title": "x"},
+                 params=None)
+
+
+# --- changing the key ------------------------------------------------------------------------
+
+
+def _rotate(w, me=None, wraps=None):
+    me = me or w.me
+    old, dks = me.open()
+    z = me.client.get(V).json()
+    vk, dk, n, kv = os.urandom(32), os.urandom(32), z["data_key"] + 1, z["zk"]["kv"] + 1
+    values = [me.value(vk, f"~data-key-{i}", kv, ref.b64u(k)) for i, k in dks.items()]
+    values += [me.value(vk, f"~data-key-{n}", kv, ref.b64u(dk)), me.value(vk, "~approved-version", kv, '{"version": 1}')]
+    r = me.client.post(f"{V}/rotate", {"new_kv": kv, "wraps": wraps(vk, kv) if wraps else [me.wrap(vk, kv)],
+                                       "values": values}, content_type=J)
+    return vk, dk, n, r
+
+
+def _reseal_all(me, dks, n):
+    for _ in range(5):
+        todo = me.client.get(f"{V}/reseal").json()
+        if not todo:
+            return
+        records = []
+        for t in todo:
+            d = t["data"]
+            plain = me.read(dks, d) if "_sealed" in d else d
+            records.append({"id": t["id"], "input": me.seal(dks[n], n, plain, uid=d.get("_uid"), _updated_at=t["updated_at"])})
+        r = me.client.post(f"{V}/reseal", {"records": records}, content_type=J)
+        assert r.status_code == 200, r.content
+        out = r.json()
+    return out
+
+
+def test_someone_removed_keeps_a_key_that_opens_nothing_after_the_change(ledger):
+    row = _add(ledger, {"title": "before"})
+    _give(ledger.inst, ledger.admin, ledger.admin)
+    ex = Holder(ledger.inst, ledger.admin, _keyset(ledger.admin))
+    ledger.me.client.post(f"{V}/wraps", {"kv": 1, "wraps": [
+        ledger.me.wrap(ledger.vk, 1, ledger.admin, ex.priv.public_key())]}, content_type=J)
+    kept_vk, kept = ex.open()
+    AppRoleGrant.objects.filter(installation=ledger.inst, user=ledger.admin).delete()
+    assert ex.client.get(V).status_code == 403
+    assert ledger.me.client.get(V).json()["zk"]["rotation_recommended"]
+
+    vk, dk, n, r = _rotate(ledger)
+    assert r.status_code == 200, r.content
+    assert (r.json()["data_key"], r.json()["stale"]) == (2, 1)
+    # A page still on the old data key cannot save under it.
+    assert _act(ledger.me.client, "add_entry", ledger.me.seal(ledger.dk, 1, {"title": "x"}), base=S).status_code == 409
+    _, dks = ledger.me.open()
+    _reseal_all(ledger.me, dks, n)
+    stored = AppRecord.objects.get(pk=row["id"]).data
+    assert stored["_dk"] == 2 and ledger.me.read({2: dk}, stored) == {"title": "before"}
+    for key in (kept[1], kept_vk):
+        with pytest.raises(Exception):  # noqa: B017, PT011 — whatever the cipher raises
+            ref.decrypt_value(key, ex.bind, f"~record/entry/{stored['_uid']}", 2, stored["_sealed"])
+    names = set(VaultSecret.objects.filter(vault=ledger.inst.vault).values_list("name", flat=True))
+    assert names == {"~data-key-2", "~approved-version"}  # the old data key went with its last record
+
+
+def test_a_key_change_may_not_leave_out_a_holder_who_still_qualifies(ledger):
+    _give(ledger.inst, ledger.admin, ledger.admin)
+    boss = Holder(ledger.inst, ledger.admin, _keyset(ledger.admin))
+    ledger.me.client.post(f"{V}/wraps", {"kv": 1, "wraps": [
+        ledger.me.wrap(ledger.vk, 1, ledger.admin, boss.priv.public_key())]}, content_type=J)
+    assert _rotate(ledger)[3].status_code == 422
+    assert VaultKeyWrap.objects.filter(vault=ledger.inst.vault, kv=1).count() == 2
+
+
+def test_resealing_never_changes_a_record_already_under_the_current_key(ledger):
+    row = _add(ledger, {"title": "a"})
+    r = ledger.me.client.post(f"{V}/reseal", {"records": [{"id": row["id"], "input": ledger.me.seal(
+        ledger.dk, 1, {"title": "b"}, uid=row["_uid"], _updated_at=row["updated_at"])}]}, content_type=J)
+    assert r.json()["done"] == 0
+    assert AppRecord.objects.get(pk=row["id"]).data["_sealed"] == row["_sealed"]
+
+
+# --- turning it on and off -------------------------------------------------------------------
+
+
+def test_records_saved_before_are_sealed_and_their_history_emptied(world):
+    clear = _with(lambda m: m["collections"]["entry"].pop("encrypted"))
+    inst = _install(world, clear)
+    _give(inst, world["editor"], world["admin"])
+    c = _client(world["editor"])
+    for i in range(2):
+        assert _act(c, "add_entry", {"title": f"{MARK}{i}"}, base=S).status_code == 200
+    gone = _act(c, "add_entry", {"title": f"{MARK}-gone"}, base=S).json()["id"]
+    assert _act(c, "drop_entry", {}, record=gone, base=S).status_code == 200
+
+    services.release(inst, manifest=_with(lambda m: m.update(version="2")), user=world["admin"], may_widen=True)
+    inst.refresh_from_db()
+    me = Holder(inst, world["editor"], _keyset(world["editor"]))
+    _, dk, r = me.set_up()
+    assert (r.status_code, r.json()["clear"]) == (200, 2)
+    before = dict(AppRecord.objects.filter(installation=inst).values_list("pk", "updated_at"))
+    _reseal_all(me, {1: dk}, 1)
+    assert sorted(me.read({1: dk}, r)["title"] for r in me.rows()) == [f"{MARK}0", f"{MARK}1"]
+    assert dict(AppRecord.objects.filter(installation=inst).values_list("pk", "updated_at")) == before
+    assert MARK not in str(list(AppRecord.objects.filter(installation=inst).values()))
+    events = AppRecordEvent.objects.filter(installation=inst)
+    assert MARK not in str(list(events.values())) and events.count() == 4
+
+
+def test_a_version_cannot_stop_encrypting_what_is_stored(ledger):
+    clear = _with(lambda m: (m["collections"]["entry"].pop("encrypted"), m.update(version="2")))
+    assert any("stops encrypting" in c for c in template_diff.changes(mf.validate(APP), mf.validate(clear)))
+    row = _add(ledger, {"title": "a"})
+    with pytest.raises(services.Refused, match="holds encrypted records"):
+        services.release(ledger.inst, manifest=clear, user=ledger.admin, may_widen=True)
+    _act(ledger.me.client, "drop_entry", {}, record=row["id"], base=S)
+    services.release(ledger.inst, manifest=clear, user=ledger.admin, may_widen=True)
+
+
+def test_a_new_unencrypted_place_beside_encrypted_data_is_an_admins_to_publish():
+    more = _with(lambda m: m["collections"].update(copy={"read": "keeper", "fields": {"x": {"type": "text"}}}))
+    assert any("stored unencrypted" in c for c in template_diff.changes(mf.validate(APP), mf.validate(more)))
+
+
+def test_a_holder_approves_a_version_and_a_stale_approval_is_refused(ledger):
+    services.release(ledger.inst, manifest=_with(lambda m: m.update(version="2")), user=ledger.admin, may_widen=True)
+    z = ledger.me.client.get(V).json()
+    assert z["version"]["number"] == 2
+    held = z["zk"]["values"]["~approved-version"]
+    assert json.loads(ref.decrypt_value(ledger.vk, ledger.me.bind, "~approved-version", 1, held)) == {"version": 1}
+    put = lambda expect: ledger.me.client.put(f"{V}/approved-version", {"kv": 1, "values": [  # noqa: E731
+        {**ledger.me.value(ledger.vk, "~approved-version", 1, '{"version": 2}'), "expect": expect}]}, content_type=J)
+    from apps.agents.credentials.vault_engine import value_digest
+
+    assert put(value_digest(held)).status_code == 200
+    assert put(value_digest(held)).status_code == 409
+    other = {"kv": 1, "values": [{**ledger.me.value(ledger.vk, "~data-key-1", 1, "x"), "expect": ""}]}
+    assert ledger.me.client.put(f"{V}/approved-version", other, content_type=J).status_code == 422
+
+
+def test_removing_the_app_removes_its_key(ledger):
+    vault = ledger.inst.vault_id
+    assert _client(ledger.admin).delete(S).status_code == 204
+    assert not Vault.objects.filter(pk=vault).exists()
+
+
+def test_a_subject_export_says_what_it_could_not_search(ledger):
+    out = services.subject_export(ledger.inst, email="someone@dimagi.com")
+    assert out["not_searched_encrypted"] == ["entry"]
+
+
+def test_people_follows_the_roles_that_read(world):
+    inst = _install(world)
+    assert encrypted_records.people(inst.vault) == []
+    _give(inst, world["viewer"], world["admin"])
+    assert [u.pk for u in encrypted_records.people(inst.vault)] == [world["viewer"].pk]
+
+
+# --- the manifest ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("change", "says"), [
+    (lambda m: m["collections"]["entry"].update(read="member"), "role of its own"),
+    (lambda m: m["collections"]["entry"].update(public={"fields": ["title"]}), "no public projection"),
+    (lambda m: m["collections"]["entry"].update(personal=True), "not personal"),
+    (lambda m: m["collections"]["entry"]["fields"].update(doc={"type": "file"}), "holds no files"),
+    (lambda m: m["collections"]["entry"]["fields"].update(n={"type": "ref", "collection": "note"}), "number field"),
+    (lambda m: m["collections"]["note"]["fields"].update(e={"type": "ref", "collection": "entry"}), "number field"),
+    (lambda m: m["collections"]["entry"]["fields"]["title"].update(read="keeper"), "one key opens"),
+    (lambda m: m["actions"]["add_entry"].update(role="member"), "one that reads it"),
+    (lambda m: m["actions"]["edit_entry"].update(input=["title"], set={"amount": 1}), "runs on the server"),
+    (lambda m: m["actions"]["edit_entry"].update(when={"title": "a"}), "runs on the server"),
+    (lambda m: m["actions"]["add_note"].update(then=[{"op": "create", "collection": "entry", "set": {"title": "a"}}]),
+     "cannot write an encrypted"),
+    (lambda m: m.update(retention=[{"name": "old", "collection": "entry", "after_days": 9, "anonymize": ["title"]}]),
+     "only deletes"),
+])
+def test_what_needs_the_server_to_read_is_refused(change, says):
+    with pytest.raises(ValueError, match=says):
+        mf.validate(_with(change))
+
+
+def test_retention_may_delete_by_age(ledger):
+    mf.validate(_with(lambda m: m.update(retention=[{"name": "old", "collection": "entry", "after_days": 9, "delete": True}])))

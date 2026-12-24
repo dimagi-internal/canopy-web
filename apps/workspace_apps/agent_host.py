@@ -14,7 +14,7 @@ import datetime as dt
 from apps.agents import app_entries
 from apps.workspaces import permissions as perms
 
-from . import access, services
+from . import access, encrypted_records, services
 from . import tasks as app_tasks
 from .models import AppInstallation
 
@@ -44,6 +44,12 @@ def _call(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except services.Refused as exc:
         raise app_entries.Refused(str(exc)) from exc
+
+
+def _refuse_encrypted(inst: AppInstallation, collection: str) -> None:
+    if collection in encrypted_records.collections(inst.manifest):
+        raise app_entries.Refused(f"'{collection}' is encrypted: it opens only in the browser of a person who holds the "
+                                  "app's key, on the app's own page. No agent can read or write it")
 
 
 def _date(value: str, name: str):
@@ -91,7 +97,7 @@ class Host:
         inst = _inst(workspace, key)
         roles = _roles(inst, user)
         m = services.manifest_for(inst, LIVE)
-        collections = {name: {"label": c.get("label", name),
+        collections = {name: {"label": c.get("label", name), **({"encrypted": True} if c.get("encrypted") else {}),
                               "fields": {f: {x: c["fields"][f][x] for x in ("type", "label", "options")
                                              if x in c["fields"][f]}
                                          for f in services.readable(c, roles)}}
@@ -116,6 +122,7 @@ class Host:
         roles = _roles(inst, user)
         if where is not None and not isinstance(where, dict):
             raise ValueError("where is an object of field equalities")
+        _refuse_encrypted(inst, collection)
         return _call(services.query, inst, roles=roles, collection=collection, where=where or {},
                      order=order or "-created_at", limit=max(1, min(int(limit or 50), MAX_ROWS)), space=LIVE,
                      user=user)
@@ -124,6 +131,7 @@ class Host:
             input: dict | None, params: dict | None) -> dict:
         inst = _inst(workspace, key)
         roles = _roles(inst, user)
+        _refuse_encrypted(inst, (inst.manifest["actions"].get(action) or {}).get("collection", ""))
         return _call(services.act, inst, roles=roles, action=action, record_id=record, input=input or {},
                      user=user, space=LIVE, params=params, acting_agent=agent)
 

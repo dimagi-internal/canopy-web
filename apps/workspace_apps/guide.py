@@ -36,6 +36,10 @@ pages x-…, so a template update can never collide with them)
   {"op":"set_setting","key":"careers_intro","value":"…"}          the app's settings (see manifest.settings)
   {"op":"add_public_field","collection":"job","field":"x_salary_band"}   show your own field publicly (needs admin)
   {"op":"add_collection","key":"x_reference","collection":{"label":"Reference","read":"recruiter","fields":{…}}}
+      "encrypted": true on a collection of sensitive data (money, health): records are sealed in the browser under a
+      key only people hold, so canopy, its admins and agents (you included) cannot read them. The page's code is the
+      same. It gives up what needs the server to read a field: files, refs, public pages, emails, `set`/`then`/`when`,
+      jobs. NEVER write your own encryption, passphrase or key screen into a page: use this.
   {"op":"add_action","key":"x_add_reference","action":{"role":"recruiter","op":"create","collection":"x_reference","input":[…]}}
   {"op":"add_role","key":"x_hiring_manager","capability":null,"description":"…"}  (granted by name; needs admin)
   {"op":"fill_slot","page":"candidate","slot":"sidebar","key":"references","code":"function Fill({ record, app }) { … }"}

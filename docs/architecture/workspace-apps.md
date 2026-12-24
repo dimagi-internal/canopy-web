@@ -247,6 +247,11 @@ caches a page keeps as it goes, the way a browser extension keeps its own storag
 A page loads its store once (`app.query("person_store", {limit: 2000})`) and saves a key with
 `app.act("store_put", {input: {key, value}})`; deleting is a `delete` action on the record's id.
 
+## Encrypted collections
+
+`"encrypted": true` keeps a collection's records sealed under a key only people hold: canopy-web stores what it cannot
+read, and the page opens it after a passkey. [app-encryption.md](app-encryption.md).
+
 ## Acting on one project's tasks (`apps/workspace_apps/tasks.py`)
 
 An app may declare `tasks` (`manifest.py::_validate_tasks`): the app role that reads, and named
