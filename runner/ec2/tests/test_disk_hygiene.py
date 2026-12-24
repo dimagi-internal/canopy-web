@@ -212,27 +212,93 @@ def _at(cloud_runner, monkeypatch, pct: int, record: dict | None, tmp_path) -> d
     monkeypatch.setattr(cloud_runner.shutil, "disk_usage",
                         lambda p: Usage(total, total * pct // 100, total - total * pct // 100))
     monkeypatch.setattr(cloud_runner, "_slow_checks", lambda: None)
-    path = tmp_path / "disk-usage.json"
+    monkeypatch.setattr(cloud_runner, "DISK_USAGE_DIR", tmp_path)
     if record is not None:
-        path.write_text(json.dumps(record))
-    monkeypatch.setattr(cloud_runner, "DISK_USAGE_FILE", path)
+        cloud_runner._disk_usage_file("").write_text(json.dumps(record))
     return {c["name"]: c for c in cloud_runner.health_report()["checks"]}["disk"]
 
 
+USE = {"agents": [{"agent": "ada", "sessions_mb": 20 * 1024, "caches_mb": 15 * 1024, "other_mb": 0}],
+       "sessions": [], "session_count": 0, "shared_mb": 8 * 1024, "folders": [{"name": "/tmp", "mb": 12 * 1024}]}
+
+
 def test_a_full_disk_says_where_the_space_is(cloud_runner, monkeypatch, tmp_path):
-    """A runner cannot read the other homes; root's update tick measured them."""
-    import time
-    record = {"at": time.time(), "pct": 89,
-              "largest": [["/home/ubuntu", 35 * 2**30], ["/tmp", 12 * 2**30], ["/home/cu-dimagi", 8 * 2**30]]}
-    disk = _at(cloud_runner, monkeypatch, 89, record, tmp_path)
+    """A runner cannot read its agents' homes; root measured them."""
+    disk = _at(cloud_runner, monkeypatch, 89, {"at": time.time(), **USE}, tmp_path)
     assert disk["status"] == "warn"
-    assert "largest: /home/ubuntu 35.0 GiB, /tmp 12.0 GiB, /home/cu-dimagi 8.0 GiB" in disk["detail"]
+    assert "largest: ada 35.0 GiB, /tmp 12.0 GiB, the runner's own files 8.0 GiB" in disk["detail"]
 
 
-def test_a_folder_too_slow_to_measure_is_named(cloud_runner, monkeypatch, tmp_path):
-    import time
-    record = {"at": time.time(), "pct": 89, "largest": [["/tmp", 2**30]], "missed": ["/var/lib/x"]}
-    assert "too long to measure: /var/lib/x" in _at(cloud_runner, monkeypatch, 89, record, tmp_path)["detail"]
+def _fill(path: pathlib.Path, mb: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * mb * 2**20)
+
+
+SID, SID2 = "633a89ff-fa04-415b-aef9-c0998e0bc027", "c42638ab-f910-4ad0-9375-6350019dd297"
+
+
+@pytest.fixture
+def machine(cloud_runner, monkeypatch, tmp_path):
+    """A machine of one runner: ada's folders on root's side, and an older chat in the runner's home."""
+    turns, home = tmp_path / "turns", tmp_path / "home" / "cu-dimagi"
+    ada = turns / "dimagi" / "agents" / "ada"
+    _fill(ada / "session" / SID / "deep" / "er" / "video.mp4", 30)
+    _fill(ada / "transcripts" / f"-home-cu-dimagi-work-sessions-{SID}" / "a.jsonl", 4)
+    _fill(ada / "tmp" / f"-home-cu-dimagi-work-sessions-{SID}" / "tmp" / "b", 6)
+    _fill(ada / "agent" / "_" / "clone", 5)
+    _fill(turns / "dimagi" / "home" / "ada" / ".cache" / "uv" / "w", 7)
+    _fill(turns / "dimagi" / "home" / "ada" / "notes", 3)
+    os.link(turns / "dimagi" / "home" / "ada" / ".cache" / "uv" / "w", ada / "session" / SID / "linked")
+    _fill(turns / "dimagi" / "share" / "p", 2)
+    _fill(home / "work" / "sessions" / SID2 / "f", 21)
+    _fill(home / ".local" / "f", 9)
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(turns))
+    monkeypatch.setattr(cloud_runner, "DISK_USAGE_DIR", tmp_path)
+    monkeypatch.setattr(cloud_runner, "RUNNER_INSTANCE", "dimagi")
+    monkeypatch.setattr(cloud_runner, "_disk_runners", lambda: [{"id": "dimagi", "home": str(home), "gid": os.getgid()}])
+    return tmp_path
+
+
+def _near(got: int, want: int) -> bool:
+    return want <= got <= want + 1      # a folder itself takes a few KB
+
+
+def test_the_disk_is_measured_by_agent_and_session(cloud_runner, monkeypatch, machine):
+    real = cloud_runner._du
+    monkeypatch.setattr(cloud_runner, "_du", lambda paths, limit: real([p for p in paths if str(machine) in p], limit))
+    assert cloud_runner.measure_disk_main() == 0
+    doc = cloud_runner._disk_usage()
+    (ada,) = doc["agents"]
+    assert ada["agent"] == "ada" and doc["session_count"] == 2 and not doc["partial"]
+    # A file linked from two places counts once, for the session.
+    assert _near(ada["sessions_mb"], 47) and _near(ada["caches_mb"], 0) and _near(ada["other_mb"], 8)
+    assert [(s["session"], s["agent"]) for s in doc["sessions"]] == [(SID, "ada"), (SID2, "")]
+    assert _near(doc["sessions"][0]["mb"], 47) and _near(doc["sessions"][1]["mb"], 21)
+    assert _near(doc["shared_mb"], 11)
+    assert cloud_runner._disk_usage_file("dimagi").stat().st_mode & 0o007 == 0, "not every user's to read"
+    # Not again until it is due, and later still when one took long.
+    monkeypatch.setattr(cloud_runner, "_du", lambda *a: pytest.fail("measured again at once"))
+    assert cloud_runner.measure_disk_main() == 0
+
+
+def test_a_measurement_cut_short_keeps_what_it_has_and_says_so(cloud_runner, monkeypatch, tmp_path):
+    du = tmp_path / "bin" / "du"
+    du.parent.mkdir()
+    du.write_text("#!/bin/sh\nprintf '2048\\t/x/a\\n'\nexec sleep 30\n")
+    du.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{du.parent}:{os.environ['PATH']}")
+    assert cloud_runner._du(["/x"], 0.5) == ({"/x/a": 2048}, True)
+
+
+def test_a_measurement_goes_with_one_sample_only(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_runner, "DISK_USAGE_DIR", tmp_path)
+    file = cloud_runner._disk_usage_file("")
+    file.write_text(json.dumps({"at": time.time(), "took_s": 40, "partial": False, **USE}))
+    sampler = cloud_runner._MachineSampler()
+    assert sampler.sample()["disk_use"]["agents"] == USE["agents"]
+    assert "disk_use" not in sampler.sample()
+    file.write_text(json.dumps({"at": 1, **USE}))
+    assert "disk_use" not in cloud_runner._MachineSampler().sample()
 
 
 def test_what_the_agents_sweeps_did_is_reported(cloud_runner, monkeypatch, tmp_path):
@@ -248,13 +314,12 @@ def test_what_the_agents_sweeps_did_is_reported(cloud_runner, monkeypatch, tmp_p
 
 def test_a_stale_or_missing_record_is_not_quoted(cloud_runner, monkeypatch, tmp_path):
     assert "largest" not in _at(cloud_runner, monkeypatch, 89, None, tmp_path)["detail"]
-    old = {"at": 1, "pct": 89, "largest": [["/home/ubuntu", 35 * 2**30]]}
+    old = {"at": 1, **USE}
     assert "largest" not in _at(cloud_runner, monkeypatch, 89, old, tmp_path)["detail"]
 
 
 def test_a_disk_below_warn_does_not_read_the_record(cloud_runner, monkeypatch, tmp_path):
-    import time
-    record = {"at": time.time(), "pct": 89, "largest": [["/home/ubuntu", 35 * 2**30]]}
+    record = {"at": time.time(), **USE}
     disk = _at(cloud_runner, monkeypatch, 50, record, tmp_path)
     assert disk["status"] == "ok" and "largest" not in disk["detail"]
 

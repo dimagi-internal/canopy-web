@@ -9,6 +9,7 @@ export type MachineDetailOut = S['MachineDetailOut']
 export type MachineOut = S['MachineOut']
 export type MachinePointOut = S['MachinePointOut']
 export type MachineTurnOut = S['MachineTurnOut']
+export type MachineDiskOut = S['MachineDiskOut']
 
 /** `until` null is "up to now". */
 export interface MachineRange { hours: number; until: string | null }

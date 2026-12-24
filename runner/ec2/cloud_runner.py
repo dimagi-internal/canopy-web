@@ -85,6 +85,7 @@ import json
 import os
 import pathlib
 import pty
+import pwd
 import re
 import secrets
 import select
@@ -1089,27 +1090,182 @@ def _disk_check() -> None:
         _set_check("disk", "ok", detail)
 
 
-#: Where the space is, measured by root's update tick (update_runner.sh
-#: record_disk_usage) while the volume is at warn: a runner cannot read the
-#: other homes, and its sweep reaches only its own files — so a warning whose space
-#: sits elsewhere (e.g. 35 GB in the home of a user from before several runners)
-#: says where. Older than two ticks and it is not quoted.
-DISK_USAGE_FILE = pathlib.Path(os.environ.get("DISK_USAGE_FILE", str(RUNNER_HOME / "disk-usage.json")))
-DISK_USAGE_MAX_AGE_SECONDS = 2 * 3600
+# ── where the disk's space is, by agent and session ────────────────────────────
+# Root measures (`--measure-disk`, started by the update tick, update_runner.sh
+# record_disk_usage): a runner cannot read its agents' own homes. One `du`, at the lowest
+# priority, so a file linked from several places (uv's cache, a venv) counts once, for the
+# first folder that holds it. Each runner's answer goes to a file only it can read, and with
+# its next machine sample to canopy-web (`MachineSample.disk_use`).
+
+DISK_USAGE_DIR = pathlib.Path(os.environ.get("DISK_USAGE_DIR", str(RUNNER_HOME)))
+#: Older than this and it is neither quoted nor sent.
+DISK_USAGE_MAX_AGE_SECONDS = 3 * 3600
+#: Measured at most this often, and never for more than a twentieth of the time.
+DISK_USAGE_EVERY_SECONDS = 25 * 60
+DISK_USAGE_LIMIT_SECONDS = 20 * 60
+#: The sessions sent one by one: this many, and none smaller.
+DISK_SESSIONS_MAX = 100
+DISK_SESSION_MIN_MB = 20
+#: The folders of a home that hold downloads and tools, which can be fetched again.
+_CACHE_FOLDERS = frozenset({".cache", ".npm", ".local", ".bun", ".cargo", ".rustup", ".gradle", ".nvm"})
+_SESSION_ID = re.compile(r"(?:^|-work-sessions-)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
+
+
+def _disk_usage_file(runner: str) -> pathlib.Path:
+    return DISK_USAGE_DIR / f"disk-usage-{runner or 'default'}.json"
+
+
+def _disk_runners() -> list[dict]:
+    """{id, home, gid} of each runner on this machine; one, on a box of a single runner."""
+    rows = [r for r in _read_json(RUNNERS_FILE).get("runners") or [] if isinstance(r, dict) and r.get("id")]
+    out = []
+    for r in rows or [{"id": "default", "user": os.environ.get("LEGACY_USER", "ubuntu")}]:
+        user = str(r.get("user") or f"cu-{r['id']}")
+        with contextlib.suppress(KeyError):
+            pw = pwd.getpwnam(user)
+            out.append({"id": str(r["id"]), "home": str(r.get("home") or pw.pw_dir), "gid": pw.pw_gid})
+    return out
+
+
+def _du(paths: list[str], limit: float) -> tuple[dict[str, int], bool]:
+    """({folder: KiB} three levels down from each of `paths`, whether it was cut short). Read as
+    it is printed, so what was measured before the limit is kept."""
+    sizes: dict[str, int] = {}
+    if not paths:
+        return sizes, False
+    proc = subprocess.Popen(["du", "-x", "-k", "--max-depth=3", "--", *paths], stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True, errors="replace")
+    timer = threading.Timer(limit, proc.kill)
+    timer.start()
+    try:
+        for line in proc.stdout:
+            kb, _, path = line.rstrip("\n").partition("\t")
+            if kb.isdigit():
+                sizes[path] = int(kb)
+        proc.wait()
+    finally:
+        timer.cancel()
+    return sizes, proc.returncode < 0   # du also exits 1 when a file went meanwhile
+
+
+def _disk_use(runner: dict, sizes: dict[str, int], folders: list[str]) -> dict:
+    """What `runner`'s agents and sessions hold, in MB, from the machine's `sizes`."""
+    agents: dict[str, dict[str, int]] = {}
+    sessions: dict[str, list] = {}
+    root, home = pathlib.Path(TURN_USERS_ROOT) / runner["id"], pathlib.Path(runner["home"])
+    placed = 0
+
+    def put(slug: str, kind: str, kb: int, session: str = "") -> None:
+        nonlocal placed
+        placed += kb
+        if slug:
+            row = agents.setdefault(slug, {"sessions": 0, "caches": 0, "other": 0})
+            row[kind] += kb
+        if session:
+            held = sessions.setdefault(session, [slug, 0])
+            held[0], held[1] = held[0] or slug, held[1] + kb
+
+    def under(base: pathlib.Path, depth: int):
+        cut = str(base).rstrip("/") + "/"
+        for path, kb in sizes.items():
+            if path.startswith(cut):
+                parts = path[len(cut):].split("/")
+                if len(parts) == depth:
+                    yield parts, kb
+
+    whole = lambda base: sum(kb for _p, kb in under(base, 1))  # noqa: E731
+    # …/agents/<slug>/<kind>/<name>: its clone, its chats, their transcripts and /tmp.
+    for (slug, _kind, name), kb in under(root / "agents", 3):
+        m = _SESSION_ID.search(name)
+        put(slug, "sessions" if m else "other", kb, m.group(1) if m else "")
+    held = {slug: sum(row.values()) for slug, row in agents.items()}
+    for (slug,), kb in under(root / "agents", 1):
+        put(slug, "other", max(0, kb - held.get(slug, 0)))
+    # …/home/<slug>: the agent's own home.
+    cached: dict[str, int] = {}
+    for (slug, name), kb in under(root / "home", 2):
+        if name in _CACHE_FOLDERS:
+            cached[slug] = cached.get(slug, 0) + kb
+            put(slug, "caches", kb)
+    for (slug,), kb in under(root / "home", 1):
+        put(slug, "other", max(0, kb - cached.get(slug, 0)))
+    # The runner's own home: chats and agents that never ran as a user of their own.
+    in_home = placed
+    for (_w, _s, name), kb in under(home, 3):
+        if (_w, _s) in (("work", "sessions"), (".claude", "projects")) and (m := _SESSION_ID.search(name)):
+            put("", "sessions", kb, m.group(1))
+        elif (_w, _s) == ("work", "agents"):
+            put(name, "other", kb)
+    for (top, slug), kb in under(home, 2):
+        if top == "agents":
+            put(slug, "other", kb)
+    in_home = placed - in_home
+    mb = lambda kb: kb // 1024  # noqa: E731
+    ordered = sorted(sessions.items(), key=lambda kv: -kv[1][1])
+    return {
+        "agents": [{"agent": slug, **{f"{k}_mb": mb(v) for k, v in row.items()}}
+                   for slug, row in sorted(agents.items(), key=lambda kv: -sum(kv[1].values()))],
+        "sessions": [{"session": sid, "agent": slug, "mb": mb(kb)} for sid, (slug, kb) in ordered[:DISK_SESSIONS_MAX]
+                     if mb(kb) >= DISK_SESSION_MIN_MB],
+        "session_count": len(sessions),
+        # Every agent's: the runner's own home, and the plugins its agents share.
+        "shared_mb": mb(max(0, whole(home) - in_home) + sizes.get(str(root / "share"), 0)),
+        "folders": [{"name": f, "mb": mb(sizes[f])} for f in folders if f in sizes],
+    }
+
+
+def measure_disk_main() -> int:
+    """`cloud_runner.py --measure-disk`, as root: write each runner's `disk_use`."""
+    started, runners = time.time(), _disk_runners()
+    last = _read_json(_disk_usage_file(runners[0]["id"])) if runners else {}
+    age = started - float(last.get("at") or 0)
+    if not runners or age < max(DISK_USAGE_EVERY_SECONDS, 20 * float(last.get("took_s") or 0)):
+        return 0
+    mine = {r["home"].rstrip("/") for r in runners}
+    folders = [str(p) for p in (*sorted(pathlib.Path("/home").glob("*")), pathlib.Path("/tmp"), pathlib.Path("/opt"))
+               if str(p) not in mine and p.is_dir()]
+    paths = []
+    for r in runners:
+        root = pathlib.Path(TURN_USERS_ROOT) / r["id"]
+        paths += [str(root / "agents"), str(root / "home"), str(root / "share"), r["home"].rstrip("/")]
+    sizes, partial = _du([p for p in paths if os.path.isdir(p)] + folders, DISK_USAGE_LIMIT_SECONDS)
+    took = round(time.time() - started, 1)
+    for r in runners:
+        doc = {"at": int(started), "took_s": took, "partial": partial, **_disk_use(r, sizes, folders)}
+        path = _disk_usage_file(r["id"])
+        tmp = path.with_suffix(".new")
+        # Its sessions and agents are that runner's to know, not every user's on the machine.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(doc, fh)
+        with contextlib.suppress(PermissionError):   # a test is not root
+            os.chown(tmp, -1, r["gid"])
+        os.replace(tmp, path)
+        _log(f"disk: runner {r['id']}: {len(doc['agents'])} agents and {doc['session_count']} sessions "
+             f"measured in {took:.0f} s{' (cut short)' if partial else ''}")
+    return 0
+
+
+def _disk_usage() -> dict:
+    """This runner's newest measurement, or {} when there is none lately."""
+    doc = _read_json(_disk_usage_file(RUNNER_INSTANCE))
+    try:
+        return doc if time.time() - float(doc.get("at") or 0) <= DISK_USAGE_MAX_AGE_SECONDS else {}
+    except (TypeError, ValueError):
+        return {}
 
 
 def _disk_largest() -> str:
-    """"; largest: /home/ubuntu 35.0 GiB, /tmp 12.1 GiB, …" from root's record, or ""."""
+    """"; largest: ada 35.0 GiB, /tmp 12.1 GiB, …" from root's measurement, or ""."""
+    doc = _disk_usage()
     try:
-        doc = json.loads(DISK_USAGE_FILE.read_text())
-        if time.time() - float(doc.get("at") or 0) > DISK_USAGE_MAX_AGE_SECONDS:
-            return ""
-        rows = [(str(p), int(n)) for p, n in doc.get("largest") or []][:6]
-        missed = [str(p) for p in doc.get("missed") or []][:4]
-    except (OSError, ValueError, TypeError):
+        rows = [(a["agent"], a["sessions_mb"] + a["caches_mb"] + a["other_mb"]) for a in doc.get("agents") or []]
+        rows += [(f["name"], f["mb"]) for f in doc.get("folders") or []]
+        rows.append(("the runner's own files", doc.get("shared_mb") or 0))
+        rows = sorted((r for r in rows if r[1]), key=lambda r: -r[1])[:6]
+    except (KeyError, TypeError):
         return ""
-    return (("; largest: " + ", ".join(f"{p} {n / 1024 ** 3:.1f} GiB" for p, n in rows) if rows else "")
-            + ("; took too long to measure: " + ", ".join(missed) if missed else ""))
+    return "; largest: " + ", ".join(f"{name} {mb / 1024:.1f} GiB" for name, mb in rows) if rows else ""
 
 
 def _disk_pct() -> float:
@@ -7623,6 +7779,7 @@ class _MachineSampler:
         self._ticks = _cpu_ticks()
         self._ooms = _oom_kills()
         self._least: int | None = None
+        self._disk_use_at = 0
 
     def look(self) -> None:
         avail = _meminfo_kb(_read_meminfo(), "MemAvailable")
@@ -7664,6 +7821,11 @@ class _MachineSampler:
             "oom_kills": None if ooms is None or self._ooms is None else max(0, ooms - self._ooms),
         }
         self._ticks, self._ooms, self._least = ticks, ooms, None
+        # With the first sample after each measurement (every half hour), not with every one.
+        use = _disk_usage()
+        if use.get("at", 0) > self._disk_use_at:
+            self._disk_use_at = use["at"]
+            facts["disk_use"] = {k: v for k, v in use.items() if k != "at"}
         return {
             "at": int(time.time()),
             **{k: v for k, v in facts.items() if v is not None},
@@ -20273,6 +20435,8 @@ if __name__ == "__main__":
         sys.exit(_runners_cli(sys.argv[1:]))
     if sys.argv[1:2] == ["--turn-host"]:
         sys.exit(turn_host_main(sys.argv[2]))
+    if sys.argv[1:2] == ["--measure-disk"]:
+        sys.exit(measure_disk_main())
     if sys.argv[1:2] == ["--sweep-home"]:
         sys.exit(sweep_home_main())
     if sys.argv[1:2] != ["--daemon"] and os.environ.get("RUNNER_SUPERVISOR", "1") != "0":

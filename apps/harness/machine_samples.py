@@ -17,7 +17,7 @@ from collections import defaultdict
 from django.db.models import Avg, Count, FloatField, Func, IntegerField, Max, Min, OuterRef, Q, Subquery, Sum
 from django.utils import timezone
 
-from . import fleet_replacements, machine_names, turn_access
+from . import fleet_replacements, machine_disk, machine_names, turn_access
 from .models import MachineSample, Runner, Turn
 from .turn_queries import visible_turns_qs
 
@@ -47,11 +47,12 @@ def record(runner: Runner, samples, now=None) -> int:
             continue
         if not now - LATE <= at <= now + EARLY:
             continue
-        facts = s.model_dump(exclude={"at", "turn_memory", "outside_turns"})
+        facts = s.model_dump(exclude={"at", "turn_memory", "outside_turns", "disk_use"})
         rows.append(MachineSample(
             runner=runner, at=at, **facts,
             turn_memory=[[str(t.turn), t.mb] for t in s.turn_memory],
-            outside_turns=[[p.name, p.mb] for p in s.outside_turns]))
+            outside_turns=[[p.name, p.mb] for p in s.outside_turns],
+            disk_use=s.disk_use and s.disk_use.model_dump(mode="json")))
     MachineSample.objects.bulk_create(rows, ignore_conflicts=True)
     return len(rows)
 
@@ -295,12 +296,15 @@ def fleet(request, runners, since, until) -> dict:
     for t in turns:
         ran[t["claimed_by_id"]] += 1
     states = fleet_replacements.machine_states([r for r in runners if r.status != Runner.RETIRED])
+    disks, seen = machine_disk.newest(ids), machine_disk.visible_agents(request)
     machines = []
     for key, members in group(runners).items():
         if all(r.status == Runner.RETIRED and r.pk not in series for r in members):
             continue
-        machines.append(_machine(key, members, states, series, newest, first, since, until,
-                                 sum(ran[r.pk] for r in members)))
+        row = _machine(key, members, states, series, newest, first, since, until,
+                       sum(ran[r.pk] for r in members))
+        row["disk_largest"] = machine_disk.largest([disks[r.pk] for r in members if r.pk in disks], seen)
+        machines.append(row)
     return {"since": since, "until": until, "step_seconds": step, "keep_days": KEEP_DAYS,
             "machines": machines, "agents": _agents(turns), "servers": _servers(turns)}
 
@@ -354,6 +358,7 @@ def detail(request, key: str, runners, since, until) -> dict:
         "machine": _machine(key, runners,
                             fleet_replacements.machine_states([r for r in runners if r.status != Runner.RETIRED]),
                             _series(ids, since, until, step), newest, _first(ids), since, until, total),
+        "disk": machine_disk.detail(request, ids, since, until, step),
         "turns": [_turn_row(t, lines) for t in turns], "turns_cut": total > len(turns),
         "outside_turns": [{"name": n, "mb": mb}
                           for n, mb in sorted(outside.items(), key=lambda kv: -kv[1])],

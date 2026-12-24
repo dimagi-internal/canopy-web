@@ -13,6 +13,7 @@ import { usePolled } from '@/hooks/usePolled'
 import { runnerHref, scopedPath } from '@/lib/scopedLinks'
 import { statusWord } from '@/lib/statusWords'
 import { HealthViews } from '../HealthViews'
+import { MachineDisk } from './MachineDisk'
 import { MachineRangeBar, useMachineRange } from './MachineRangeBar'
 import { TurnLanes } from './TurnLanes'
 import { chartPoints, DISK_FLOOR_MB, machineState, memoryTop, memoryUse, MEMORY_FLOOR_MB, MEMORY_LINES, most, peakOf, percent, recorded, size } from './machineWords'
@@ -99,6 +100,8 @@ function Machine({ d, onZoom }: { d: MachineDetailOut; onZoom: (s: TimeSelection
                        series={[{ key: 'turns', label: 'running', stroke: 'stroke-info', fill: 'fill-info' }]} />
           </div>
         )}
+
+      <MachineDisk disk={d.disk ?? null} frame={frame} />
 
       <section aria-label="Runs">
         <h3 className="text-[13px] font-semibold text-foreground">What ran</h3>
