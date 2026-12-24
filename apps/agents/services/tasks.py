@@ -267,6 +267,16 @@ def _plain_links(links) -> list:
     return out
 
 
+def _agent_must_ask(task: AgentTask) -> None:
+    """An agent parks a card on a person only with something they can answer: an open
+    ask, in words. A bare "waiting on you" told them nothing to do and never ended."""
+    if task.waiting_on_user_id is not None and not (task.ask_is_open and task.ask_body.strip()):
+        raise ValueError(
+            "waiting_on_email needs the one thing you are asking them: send ask_body (one question they can answer "
+            "in a line, or what you want approved) with ask_kind question or review. If there is nothing to ask, "
+            "leave waiting_on_email out and carry on, or close the task")
+
+
 class AssigneeError(ValueError):
     """An assignee canopy cannot give the task to: an unknown person or agent,
     or one outside the task's workspace."""
@@ -353,6 +363,8 @@ def create_tasks(agent: Agent | None, payloads: list[dict], *, workspace: str = 
         ask_kind = p.get("ask_kind") or AgentTask.ASK_NONE
         if ask_kind not in _ASK_KINDS:
             raise ValueError(f"ask_kind must be review|question, got {ask_kind!r}")
+        if not ask_kind and p.get("waiting_on_email") and (p.get("ask_body") or "").strip():
+            ask_kind = AgentTask.ASK_QUESTION  # words for a named person are a question unless they say review
         if p.get("links"):
             fields["links"] = _plain_links(p["links"])
         # An unknown project reference files the task nowhere rather than failing
@@ -404,6 +416,8 @@ def create_tasks(agent: Agent | None, payloads: list[dict], *, workspace: str = 
                 except AssigneeError:
                     assignee_agent = None  # nobody asked for it, so it is no reason to refuse the task
         _refuse_outsiders(project, agent=assignee_agent, people=(assignee_user, waiting_on))
+        if own_login is not None or (agent is not None and agent.is_own_login(by_user)):
+            _agent_must_ask(AgentTask(waiting_on_user=waiting_on, ask_kind=ask_kind, ask_body=fields.get("ask_body", "")))
         kind = _kind(p.get("kind"))
         if kind == AgentTask.IDEA:
             _require_words(p.get("human_why"))
@@ -558,8 +572,11 @@ def patch_task(task: AgentTask, data, *, by_user=None, by_agent=None) -> AgentTa
     if "waiting_on_email" in data:
         task.waiting_on_user = _workspace_member(task.workspace_id, data["waiting_on_email"],
                                                  instead="assigned")
+    _apply_ask(task, data)
     _apply_report(task, data, was_next=was_next, was_assigned=was_assigned, was_status=was_status,
                   by_agent=by_agent)
+    if by_agent is not None and "waiting_on_email" in data and task.status not in _ENDED:
+        _agent_must_ask(task)
     if "assignee" in data and data["assignee"] is not None:
         task.agent, task.assignee_user = resolve_assignee(task.workspace_id, data["assignee"], task.project)
     if data.get("position") is not None:
@@ -638,6 +655,23 @@ def patch_task(task: AgentTask, data, *, by_user=None, by_agent=None) -> AgentTa
     return task
 
 
+def _apply_ask(task: AgentTask, data: dict) -> None:
+    """Open, reword or close the card's ask from a PATCH. New words open it again (an
+    answered ask is history: `TaskEvent`); `ask_kind: ""` closes it."""
+    kind, body = data.get("ask_kind"), (data.get("ask_body") or "").strip()
+    if kind == AgentTask.ASK_NONE and not body:
+        if task.ask_is_open:
+            task.ask_closed_at = timezone.now()
+        return
+    if not kind and not body:
+        return
+    if not body and not task.ask_body.strip():
+        raise ValueError("an ask needs words: send ask_body")
+    task.ask_kind = kind or (task.ask_kind if task.ask_is_open else AgentTask.ASK_QUESTION)
+    task.ask_body = body or task.ask_body
+    task.ask_closed_at = None
+
+
 def _apply_report(task: AgentTask, data: dict, *, was_next: str, was_assigned: str, was_status: str,
                   by_agent=None) -> None:
     """What a PATCH that reports on a card changes beyond the fields it names.
@@ -647,7 +681,7 @@ def _apply_report(task: AgentTask, data: dict, *, was_next: str, was_assigned: s
     - Ending the card (done or declined) closes its ask and ends its wait: a
       finished card waits on nobody.
     - The agent writing a new next step or a new `assigned`, with the wait not
-      restated (`waiting_on_email` absent), ends the wait. The card moved on, and
+      restated (`waiting_on_email` absent), ends the wait and the question asked with it. The card moved on, and
       a wait nobody re-confirmed is how "waiting on X" outlived the step it was
       about. The answer names who it was (`stopped_waiting_on`). Still waiting?
       Send `waiting_on_email` again with the new step. A
@@ -670,6 +704,8 @@ def _apply_report(task: AgentTask, data: dict, *, was_next: str, was_assigned: s
             or ("assigned" in data and task.assigned != was_assigned)):
         task.stopped_waiting_on = task.waiting_on_user.email  # said in the answer: the agent may not have meant it
         task.waiting_on_user = None
+        if task.ask_kind == AgentTask.ASK_QUESTION and task.ask_is_open and not data.get("ask_body"):
+            task.ask_closed_at = now
 
 
 def _tell_agent_it_ended(task: AgentTask, *, by_user=None, by_agent=None) -> None:
