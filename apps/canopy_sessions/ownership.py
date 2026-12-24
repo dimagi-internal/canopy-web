@@ -790,6 +790,19 @@ def with_handed_at(rows):
         .order_by("-at").values("at")[:1]))
 
 
+def own_handoff_q() -> Q:
+    """A handoff someone made to THEMSELVES when they started the session (a person's own
+    `canopy agent dispatch --handoff`): nobody else asked them for anything, so nothing waits
+    on them. Not one a board card made: its approver starts it, but an agent asked. Nor one
+    handed over again since."""
+    E = SessionOwnershipEvent
+    log = E.objects.filter(session=OuterRef("pk"))
+    return (Q(ownership=HANDOFF)
+            & Exists(log.filter(kind=E.CREATED, actor=OuterRef("handoff_to")))
+            & ~Exists(log.filter(kind__in=[E.HAND_OFF, E.TAKE_OVER]))
+            & ~Exists(staleness.driving_turns().filter(raised_from_task__isnull=False)))
+
+
 def stale_handoffs(rows, now=None):
     """Of `rows`: open handoffs (not a person's own branch or fork) handed more than
     `SESSION_HANDOFF_STALE` ago and untouched since: no turn on them after the handoff

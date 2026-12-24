@@ -16,6 +16,7 @@ import pytest
 from django.test import override_settings
 from django.utils import timezone
 
+from apps.agents.models import AgentTask
 from apps.canopy_sessions import housekeeping, ownership
 from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionOwnershipEvent
 from apps.harness import runner_requirements as rr
@@ -210,6 +211,36 @@ def test_what_waits_on_someone_or_is_protected_is_never_closed_quiet(w, cloud, c
         Session.objects.filter(pk=s.pk).update(reap_state=ownership.NEEDS_JUDGMENT)
     if case == "laptop":
         Runner.objects.filter(pk=cloud.pk).update(kind=Runner.EMDASH)
+    assert housekeeping.close_quiet(dry_run=False) == []
+    s.refresh_from_db()
+    assert s.status == Session.ACTIVE
+
+
+def _handed_at_birth(s, *, to, by):
+    s.ownership, s.handoff_to, s.handoff_reason = ownership.HANDOFF, to, "kept here for you to see"
+    s.save()
+    ownership.born(s, actor=by)
+
+
+def test_a_quiet_session_someone_handed_to_themselves_is_closed(w, cloud):
+    s = _quiet(w, cloud)
+    _handed_at_birth(s, to=w["jj"], by=w["jj"])
+    assert [r.session.pk for r in housekeeping.close_quiet(dry_run=False)] == [s.pk]
+    s.refresh_from_db()
+    assert s.status == Session.ARCHIVED
+    last = ownership.log_of(s)[-1]
+    assert (last["kind"], last["from_ownership"]) == ("reaped", ownership.HANDOFF)
+
+
+@pytest.mark.parametrize("case", ["by_an_agent", "from_a_card", "handed_again"])
+def test_a_handoff_someone_else_asked_for_stays_open(w, cloud, case):
+    s = _quiet(w, cloud)
+    _handed_at_birth(s, to=w["jj"], by=None if case == "by_an_agent" else w["jj"])
+    if case == "from_a_card":
+        card = AgentTask.objects.create(agent=w["hal"], title="Approve the deploy")
+        Turn.objects.filter(chat_session=s).update(raised_from_task=card)
+    if case == "handed_again":
+        ownership._log(s, SessionOwnershipEvent.HAND_OFF, before=ownership.HANDOFF, reason="your call")
     assert housekeeping.close_quiet(dry_run=False) == []
     s.refresh_from_db()
     assert s.status == Session.ACTIVE

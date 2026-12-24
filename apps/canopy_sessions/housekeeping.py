@@ -8,8 +8,9 @@ runnable by hand with a dry run, each with a kill switch.
   one stays open until someone closes it) that has been quiet `SESSION_QUIET_CLOSE_AFTER` (72 h; no
   activity, no turn created or finished) is archived through the reaper's own close
   (`control.archive_session`, history kept). Never one with a turn queued, running or waiting on
-  a person, a dialog up, a handoff or a `needs_judgment` decision open, a managed child (the
-  orphan reaper's), a Slack thread, a learning run's own conversation, or a sensitive one.
+  a person, a dialog up, a handoff (unless someone's to themselves, `ownership.own_handoff_q`)
+  or a `needs_judgment` decision open, a managed child (the orphan reaper's), a Slack thread, a
+  learning run's own conversation, or a sensitive one.
 * **The turn-end settle** — `settle`: a TOP-LEVEL session whose last turn ran unattended
   (`staleness.unattended_q`) is archived when clearly done (`reap_state=settled`), handed
   to the person accountable for the work when its last reply asks something (a
@@ -242,11 +243,13 @@ def quiet_close_after() -> timedelta | None:
 
 def quiet_candidates_q() -> Q:
     """A top-level session a cloud runner holds that nothing waits on: open, no ownership
-    (a handoff waits on its person, a managed child is the orphan reaper's), no decision
+    (a handoff waits on its person, a managed child is the orphan reaper's) or handed by
+    someone to themselves (`ownership.own_handoff_q`), no decision
     left for a person, no dialog up, not bound to a Slack thread (a reply into a closed
     thread is not delivered) and not a learning run's own conversation."""
     no_dialog = Q(runner_binding__pending_question__isnull=True) | Q(runner_binding__pending_question={})
-    return (Q(parent_session__isnull=True) & Q(parent_turn__isnull=True) & Q(ownership="")
+    return (Q(parent_session__isnull=True) & Q(parent_turn__isnull=True)
+            & (Q(ownership="") | ownership.own_handoff_q())
             & ~Q(status=Session.ARCHIVED) & ~Q(reap_state=ownership.NEEDS_JUDGMENT)
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
             & staleness.cloud_held_q() & no_dialog)
@@ -284,8 +287,8 @@ def close_quiet(*, dry_run: bool, session_ids=None, workspace_slugs=None, actor=
                     control.archive_session(session, by=ownership.REAPER, user=actor)
                     session.reap_state, session.reaped_at = ownership.REAPED, now
                     Session.objects.filter(pk=session.pk).update(reap_state=ownership.REAPED, reaped_at=now)
-                    ownership._log(session, SessionOwnershipEvent.REAPED, before="", actor=actor,
-                                   reason=why, system=ownership.SYS_REAPER)
+                    ownership._log(session, SessionOwnershipEvent.REAPED, before=session.ownership,
+                                   actor=actor, reason=why, system=ownership.SYS_REAPER)
             except Exception:  # noqa: BLE001 — one row must not stop the sweep
                 logger.exception("quiet close could not close %s", session.pk)
                 continue
