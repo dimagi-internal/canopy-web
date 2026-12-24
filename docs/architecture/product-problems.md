@@ -84,7 +84,8 @@ On in production (`CANOPY_REPORT_ERRORS`), release `CANOPY_RELEASE` (the commit,
 is handed to `problem_work.ingest` in the process rather than over HTTP, and checked the same. Which product is canopy's own is
 `Product.built_in`, never its name; its page offers nothing to connect. An MCP call canopy refuses
 (a 4xx, a scope, a rate limit) raises `apps/mcp/refusals.py::Refusal`, logged as a warning, so it is not counted; a plain
-`ToolError` is.
+`ToolError` is. A site tool's refusal (no permission from the person, off the page) is one too; the codes in
+`apps/mcp/tools/site.py::FAULTS` (the site did not answer, canopy has no key) are counted.
 
 **Its runners** report through the same client (`canopy_runner/error_report.py`, `runner/ec2/cloud_runner.py`), each with the
 runner identity it already has: `POST /api/harness/runners/{id}/errors` (`apps/products/runner_errors.py`). The release is
