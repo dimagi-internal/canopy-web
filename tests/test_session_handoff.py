@@ -303,6 +303,30 @@ def test_a_task_packed_at_last_closes_only_when_it_held_no_work(ctx, over, close
         assert "restore it into the session" in alerts[0].body
 
 
+@pytest.mark.parametrize("over, closes", [(CLEAN, True), ({**CLEAN, "untracked_files": ["notes.md"]}, False)])
+def test_a_pack_an_older_instance_recorded_is_finished_by_the_migration(ctx, over, closes):
+    """An instance older than 0092 recorded the pack and left the task kept as unpackable."""
+    import importlib
+
+    from django.apps import apps as registry
+
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    _could_not_pack(ctx, h)
+    SessionHandoff.objects.filter(pk=h.pk).update(
+        capture_status=SessionHandoff.CAPTURED, manifest=_manifest(**over))
+    _newer_code(ctx)
+    assert _due(ctx) == [], "packed, so never asked for again"
+    importlib.import_module("apps.canopy_sessions.migrations.0093_finish_late_packs").forwards(registry, None)
+    h.refresh_from_db()
+    if closes:
+        (due,) = _due(ctx)
+        assert due["close"] and not due["capture"]
+    else:
+        assert h.close_status == SessionHandoff.KEPT and "restore it into the session" in h.close_error
+
+
 def test_a_source_with_no_worktree_at_all_closes_and_holds_nothing(ctx):
     """No worktree means no work that could be lost: the task is not kept as "the only
     copy", so it never holds a machine that is being emptied."""
