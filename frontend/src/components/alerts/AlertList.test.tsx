@@ -77,14 +77,13 @@ describe('AlertList', () => {
     const row = within(ask)
     expect(row.getByText('Your decision')).toBeTruthy()
     expect(row.getByRole('img', { name: 'your decision' })).toBeTruthy()
-    // The buttons are the answer, without the "closes" hint fixes carry.
+    // The buttons are the answer.
     const approve = row.getByRole('button', { name: 'Approve' })
     expect(approve.className).toContain('bg-primary')
     expect(row.getByRole('button', { name: 'Decline' }).className).not.toContain('bg-primary')
-    expect(row.queryByText('closes')).toBeNull()
   })
 
-  it('renders one line per alert with closes tags', async () => {
+  it('renders one line per alert, with a plain kind and no closing hints', async () => {
     loadAlerts.mockResolvedValue([
       alert({}),
       alert({ id: 2, kind: 'turn_failure', severity: 'action', title: '4 turns failed on cloud-ec2-2',
@@ -97,15 +96,14 @@ describe('AlertList', () => {
     expect(loadAlerts).toHaveBeenCalledWith('workspace:dimagi', 'open')
 
     const first = within(rows[0])
-    expect(first.getByText('Runner credential')).toBeTruthy()
+    expect(first.getByText('Claude sign-in')).toBeTruthy()
     expect(first.getByText('The "hal" token on cloud-ec2-2 is signed out')).toBeTruthy()
-    expect(within(first.getByRole('button', { name: /Re-mint token/ })).getByText('closes')).toBeTruthy()
-    expect(within(first.getByRole('button', { name: /Ask the owner/ })).getByText('stays open')).toBeTruthy()
+    expect(first.queryByText('closes')).toBeNull()
     // Dismiss is the ×, never a labelled button.
     expect(first.queryByRole('button', { name: /^Dismiss$/ })).toBeNull()
     expect(first.getByRole('button', { name: 'Dismiss for everyone' })).toBeTruthy()
 
-    expect(within(rows[1]).getByText('Failures')).toBeTruthy()
+    expect(within(rows[1]).getByText('Problem')).toBeTruthy()
     expect(within(rows[1]).queryByRole('button', { name: 'Dismiss for everyone' })).toBeNull()
   })
 
@@ -147,8 +145,7 @@ describe('AlertList', () => {
 
     const link = await screen.findByRole('link', { name: /Set up routing/ })
     expect(link.getAttribute('href')).toBe('/w/dimagi/agents/muse/settings')
-    expect(within(link).getByText('stays open')).toBeTruthy()
-    expect(screen.getByText('Agent routing')).toBeTruthy()
+    expect(screen.getByText('Agent setup')).toBeTruthy()
     // Following it is logged (fire-and-forget), and the row stays: a link runs nothing.
     fireEvent.click(link)
     expect(actOnAlert).toHaveBeenCalledWith(1, 'route')
