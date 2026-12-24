@@ -52,6 +52,8 @@ class AgentsConfig(AppConfig):
         ticks.register("agents.vault_mint_expiry", agent_mints.sweep_expired, 60)
         ticks.register("agents.pat_rotation", _pat_rotation, pat_rotation.interval_s, dedupe=False)
         ticks.register("agents.skill_catalog", _skill_catalog, 5 * 60)
+        # A card nobody answered goes back to its agent (services/stale_waits.py).
+        ticks.register("agents.stale_waits", _stale_waits, 60 * 60)
         # Each auto recurring task's instance for the period that has begun (idempotent per period,
         # so a tick that runs twice, or late, makes each one once).
         ticks.register("agents.recurrence", _recurrence, 10 * 60)
@@ -143,6 +145,12 @@ def _skill_catalog() -> None:
     from . import skill_catalog  # noqa: PLC0415 — a tick job: imported when it runs, once the app registry is ready
 
     skill_catalog.refresh_all()
+
+
+def _stale_waits() -> None:
+    from .services import stale_waits  # noqa: PLC0415 — a tick job: imported when it runs, once the app registry is ready
+
+    stale_waits.return_unanswered()
 
 
 def _recurrence() -> None:

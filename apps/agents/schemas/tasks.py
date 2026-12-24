@@ -770,7 +770,13 @@ class AgentTaskPatch(StrictModel):
     #: does not know is refused rather than silently dropped — the free-text
     #: `assigned` is where an unknown counterpart belongs, and a wait that
     #: looks routed but reaches nobody is the failure this field exists to end.
+    #: An AGENT's write must carry an open ask with it (`ask_body`): 422 without.
     waiting_on_email: str | None = Field(default=None, max_length=254)
+    #: The one thing you ask the person it waits on, in words they can answer in a line.
+    #: New words open the ask again. `ask_kind` is `question` unless you say `review`
+    #: ("should I do this?"); `""` with no words closes the ask.
+    ask_body: str | None = None
+    ask_kind: Literal["", "review", "question"] | None = None
     #: Who does it: a member's email, an agent's slug (`agent:<slug>`), or `""`
     #: for nobody. Giving it to an agent starts nothing; approving does.
     assignee: str | None = Field(default=None, max_length=254)

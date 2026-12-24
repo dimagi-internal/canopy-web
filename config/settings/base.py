@@ -957,6 +957,9 @@ CANOPY_AUTO_DEBUG = env.bool("CANOPY_AUTO_DEBUG", default=True)
 CANOPY_AUTO_DEBUG_AGENT = env("CANOPY_AUTO_DEBUG_AGENT", default="ada")
 CANOPY_AUTO_DEBUG_MAX_PER_HOUR = env.int("CANOPY_AUTO_DEBUG_MAX_PER_HOUR", default=3)
 CANOPY_AUTO_DEBUG_MAX_PER_DAY = env.int("CANOPY_AUTO_DEBUG_MAX_PER_DAY", default=10)
+# A task nobody answered goes back to its agent (apps/agents/services/stale_waits.py).
+# false leaves such tasks waiting on the person.
+CANOPY_RETURN_STALE_WAITS = env.bool("CANOPY_RETURN_STALE_WAITS", default=True)
 CANOPY_AUTO_DEBUG_LOST = env.bool("CANOPY_AUTO_DEBUG_LOST", default=False)
 
 # --- canopy's own errors, as the product `canopy` (apps/products/own_errors.py) ---

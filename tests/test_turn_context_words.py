@@ -88,6 +88,7 @@ EXISTING_FIELDS = frozenset({
     "FailureInvestigationOut.ask", "FailureInvestigationDetailOut.ask", "HandOffInvestigationIn.ask", "SessionReviewOfferOut.ask",
     "AgentTaskDetailOut.ask_body", "AgentTaskDetailOut.ask_closed_at", "AgentTaskDetailOut.ask_kind",
     "AgentTaskDetailOut.ask_open", "AgentTaskIn.ask_body", "AgentTaskIn.ask_kind", "AgentTaskOut.ask_body",
+    "AgentTaskPatch.ask_body", "AgentTaskPatch.ask_kind",
     "AgentTaskOut.ask_closed_at", "AgentTaskOut.ask_kind", "AgentTaskOut.ask_open", "TaskCreateIn.ask_body",
     "TaskCreateIn.ask_kind", "TaskDetailOut.ask_body", "TaskDetailOut.ask_closed_at", "TaskDetailOut.ask_kind",
     "TaskDetailOut.ask_open", "TriageOut.ask_kind",

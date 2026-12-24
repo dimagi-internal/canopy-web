@@ -231,6 +231,8 @@ def act(task: AgentTask, *, action: str, comment: str = "", by: str, by_user=Non
     if action not in (AgentTaskAction.SNOOZE, AgentTaskAction.NUDGE):
         # A person deciding, answering or handing back says where the card stands.
         task.reported_at = timezone.now()
+    if not by_agent_itself:
+        task.waits_lapsed = 0
     if status:
         task.status = status
     elif runs_on_approve and turns:
