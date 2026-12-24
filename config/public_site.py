@@ -21,7 +21,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from django.conf import settings
-from django.http import FileResponse, HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse
 
 from config.static_cache import REVALIDATE
 
@@ -69,6 +69,6 @@ def serve(request: HttpRequest) -> HttpResponse | None:
     index = page_file(request.path)
     if index is None:
         return None
-    response = FileResponse(open(index, "rb"), content_type="text/html; charset=utf-8")
+    response = HttpResponse(index.read_bytes(), content_type="text/html; charset=utf-8")
     response["Cache-Control"] = REVALIDATE
     return response

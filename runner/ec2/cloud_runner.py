@@ -18757,7 +18757,9 @@ def adopt_turns(runner_id: str) -> dict:
             _log(f"adopt: could not take over {d.name[:8]}: {exc}")
     _log(f"adopt: {len(summary['adopted'])} turn(s) adopted [{', '.join(summary['adopted'])}]; "
          f"{len(summary['reported'])} reported failed [{', '.join(summary['reported'])}]; "
-         f"{len(summary['swept'])} swept [{', '.join(summary['swept'])}]")
+         f"{len(summary['swept'])} swept [{', '.join(summary['swept'])}]",
+         level="warning" if summary["reported"] else "info",
+         said=f"adopt: {len(summary['reported'])} turn(s) of the previous daemon reported failed")
     return summary
 
 
@@ -19722,7 +19724,10 @@ def _keep_vaults(version: int | None = None) -> None:
     text = ((out.stdout or "") + (out.stderr or "")).strip()
     # Say it once: the same "waiting" every pass is noise, a grant is news.
     if text and (text != _KEEP_STATE["last"] or "granted:" in text):
-        _log("vault keeper: " + text.replace("\n", " | ")[:1500])
+        errors = sum(line.strip().startswith("error:") for line in text.splitlines())
+        failed = errors or getattr(out, "returncode", 0) != 0
+        _log("vault keeper: " + text.replace("\n", " | ")[:1500], level="warning" if failed else "info",
+             said=f"vault keeper: the pass ended with {errors} error(s)")
     _KEEP_STATE["last"] = text
     _KEEP_STATE["kept"] = version if getattr(out, "returncode", 0) == 0 else None
 

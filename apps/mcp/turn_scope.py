@@ -73,7 +73,7 @@ def read_only(tool) -> bool:
     """A tool that only reads: its MCP annotation says so (`api_tools._annotations`
     sets it for every GET route; a hand-written tool declares it)."""
     ann = getattr(tool, "annotations", None)
-    return bool(ann is not None and getattr(ann, "readOnlyHint", False))
+    return bool(ann is not None and getattr(ann, "read_only_hint", False))
 
 
 def _allowed(name: str, claims: dict, tool=None) -> bool:

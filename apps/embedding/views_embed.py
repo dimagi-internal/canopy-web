@@ -35,7 +35,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from django.conf import settings
-from django.http import FileResponse, Http404, HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse
 from django.urls import get_script_prefix
 from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.http import require_GET
@@ -369,6 +369,6 @@ def embed_widget_js(request: HttpRequest) -> HttpResponse:
             status=503,
             content_type="text/plain",
         )
-    response = FileResponse(open(path, "rb"), content_type="text/javascript")
+    response = HttpResponse(path.read_bytes(), content_type="text/javascript")
     response["Cache-Control"] = "no-cache"
     return response

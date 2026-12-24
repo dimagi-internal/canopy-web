@@ -54,7 +54,8 @@ words; pass `level=` when they mislead.
   turn), or a measurement (`canopy.db_stats`).
 - **DEBUG**: off in production.
 
-Libraries that write a line per call (httpx, dulwich, the MCP server) are held at WARNING.
+Libraries that write a line per call (httpx, dulwich, the MCP server) are held at WARNING. An MCP
+tool that said no is a WARNING (`fastmcp`), one that crashed an ERROR.
 
 ## Rules for a new line
 

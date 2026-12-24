@@ -167,7 +167,7 @@ def test_a_scoped_token_lists_every_read_and_runs_each_as_the_asker(w):
     # The page's site too (`site_call`): it acts as the asker under the act-as-you
     # permission THEY granted from the page (their host grant), refused without one.
     page = {"invoke_page_action", "read_page_state", "list_page_actions", "site_call"}
-    assert all((t.annotations and t.annotations.readOnlyHint) or t.name in page for t in tools)
+    assert all((t.annotations and t.annotations.read_only_hint) or t.name in page for t in tools)
     assert not {"enqueue_turn", "create_tasks", "canopy_sessions_send"} & names
     # Driving the asker's own open page is allowed: it runs in their tab, as them.
     assert {"invoke_page_action", "read_page_state", "list_page_actions"} <= names
