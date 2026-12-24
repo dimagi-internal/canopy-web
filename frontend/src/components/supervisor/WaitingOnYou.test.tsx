@@ -100,7 +100,7 @@ describe('WaitingOnYou', () => {
     const review = task({ key: 'CON-2', ask_kind: 'review', ask_open: true })
     show(<WaitingOnYou tasks={[parked, review]} canEdit={() => false} onChanged={() => {}} />)
     expect(currentPageState()).toMatchObject({
-      backing_tool: 'list_my_tasks', visible_ids: ['CON-2', 'CON-1'], filters: { waiting: 'me' },
+      backing_tool: 'page_reviewWaitingTasks', visible_ids: ['CON-2', 'CON-1'], filters: { waiting: 'me' },
     })
   })
 

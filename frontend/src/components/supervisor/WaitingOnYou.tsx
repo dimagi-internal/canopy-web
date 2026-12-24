@@ -9,6 +9,7 @@ import { useActiveWorkspace } from '@/workspace/WorkspaceProvider'
 import { describeSelection } from '@/widget/pageState'
 import { usePageState } from '@/widget/usePageState'
 import { TASK_RESOURCE, useResource } from '@/widget/useResource'
+import { TASKS_ACTION } from './useSupervisorReads'
 
 // The fleet's "Waiting on you" — every task across the agents you can see with an
 // open ask, or parked on you, in every workspace you are in
@@ -55,7 +56,7 @@ export function WaitingOnYou({
   usePageState(
     () =>
       describeSelection({
-        backingTool: 'list_my_tasks',
+        backingTool: `page_${TASKS_ACTION}`,
         resource: TASK_RESOURCE,
         ids: keys,
         filters: { waiting: 'me' },
