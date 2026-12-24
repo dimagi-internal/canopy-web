@@ -172,22 +172,14 @@ export async function acknowledgeFlag(ws: string, id: number): Promise<void> {
 
 export type BrainOutputStatus = 'open' | 'accepted' | 'dismissed' | 'done'
 
-/** Say where a finding stands (its audience's actors only: a system finding's workspace owners and admins). */
-export async function setOutputStatus(ws: string, id: number, status: BrainOutputStatus): Promise<BrainOutput> {
+/** Say where a finding stands, and `why` in your own words, which its learner's next runs are told (its audience's actors only: a system finding's workspace owners and admins). */
+export async function setOutputStatus(ws: string, id: number, status: BrainOutputStatus, why = ''): Promise<BrainOutput> {
   const res = await apiV2.POST('/api/brain/outputs/{output_id}/status', {
     params: { path: { output_id: id } },
-    body: { status },
+    body: why ? { status, why } : { status },
     headers: pin(ws),
   })
   return unwrap(res, 'Could not change its status') as BrainOutput
-}
-
-/** Your own yes or no to "was this useful to you?"; null takes it back. It changes nothing about the finding. */
-export async function sayOutputUseful(ws: string, id: number, useful: boolean | null): Promise<BrainOutput> {
-  const res = await apiV2.PUT('/api/brain/outputs/{output_id}/useful', {
-    params: { path: { output_id: id } }, body: { useful }, headers: pin(ws),
-  })
-  return unwrap(res, 'Could not save that') as BrainOutput
 }
 
 export type BrainFixPlan = components['schemas']['BrainOutputFixPlanOut']
@@ -202,11 +194,11 @@ export async function getFixPlan(ws: string, id: number, agent = ''): Promise<Br
   return unwrap(res, 'Could not load what asking does') as BrainFixPlan
 }
 
-/** Ask an agent to fix a finding (it becomes Being fixed) or to check whether it is already fixed (it stays as it is):
+/** Ask an agent to fix a finding (it becomes Being fixed), check whether it is already fixed or talk it over (it stays as it is):
  * your conversation with that agent about it. `answers` is the question you say yes to, as you read it; `note` is
  * anything else you tell the agent. */
 export async function askFix(ws: string, id: number, body: {
-  agent?: string; purpose?: 'fix' | 'check'; answers?: string; note?: string
+  agent?: string; purpose?: 'fix' | 'check' | 'talk'; answers?: string; note?: string
 } = {}): Promise<BrainFixStarted> {
   const res = await apiV2.POST('/api/brain/outputs/{output_id}/fix', {
     params: { path: { output_id: id } },

@@ -21,15 +21,15 @@ from django.utils import timezone
 
 from apps.agents.models import Agent, Vault, VaultKeyWrap
 from apps.canopy_sessions import handoff, runner_leave
-from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
+from apps.canopy_sessions.models import HandoffArchive, RunnerBinding, Session, SessionHandoff
 from apps.events.models import Activity
 from apps.harness import fleet_replacements, fleets
 from apps.harness.alerts import runner_fleet as alert
 from apps.harness.models import (
     FleetHold,
     Runner,
-    RunnerAssignment,
     RunnerAccountList,
+    RunnerAssignment,
     RunnerDeviceKey,
     RunnerFleet,
     RunnerFleetReplacement,
@@ -541,6 +541,30 @@ def test_a_full_fleet_waits_for_room(w, aws):
     assert w.row().status == Row.STARTING
 
 
+def test_a_due_machine_nobody_needs_goes_without_starting_another(w, aws):
+    """On 24 Dec 2026 an idle machine reached its age, and a third one was started to replace it."""
+    new = w.machine(NEW)
+    aws.desired = 2
+    s, _ = w.session(w.old[0], "open")
+    w.ask()
+    w.tick(dt.timedelta(minutes=31))
+    row = w.row()
+    assert (row.status, row.replacement_instance_id) == (Row.DRAINING, NEW) and ("desired", 3) not in aws.calls
+    w.tick(dt.timedelta(minutes=31))
+    assert RunnerBinding.objects.get(session=s).runner_id == new[0].pk
+
+
+def test_a_due_machine_nobody_needs_goes_before_an_older_one_that_works(w, aws):
+    w.machine(NEW)
+    aws.desired = 2
+    w.session(w.old[0], "busy", running=True)
+    w.ask()  # OLD, asked first
+    w.ask(NEW)
+    w.tick(dt.timedelta(minutes=31))
+    assert w.row(NEW).status == Row.DRAINING and w.row().status == Row.WAITING
+    assert ("desired", 3) not in aws.calls
+
+
 def test_a_held_runner_fleet_starts_nothing(w, aws):
     FleetHold.objects.update_or_create(defaults={"held": True})
     w.ask()
@@ -603,6 +627,24 @@ def test_kept_work_holds_only_its_own_machine(w, aws):
     w.tick(dt.timedelta(minutes=31))
     assert w.row(NEW).reason == Row.IDLE
     assert not Row.objects.filter(fleet=w.fleet, instance_id=OLD).exists()
+
+
+@pytest.mark.parametrize(("manifest", "goes"), [({"untracked_files": ["a.md"], "skipped": []}, True),
+                                                ({"skipped": [{"path": "big.csv", "why": "over 5 MB"}]}, False)])
+def test_kept_work_canopy_web_holds_whole_keeps_no_machine(w, aws, manifest, goes):
+    """Packed late, it is stored here until a person decides: its machine need not wait for them.
+    One that left a file behind still holds the only copy of it."""
+    new = w.machine(NEW)
+    aws.desired = 2
+    w.session(new[0], "open")
+    moved, _ = w.session(new[0], "moved")
+    h = SessionHandoff.objects.create(session=moved, source_runner=w.old[0], target_runner=new[0],
+                                      source_session_key="moved", capture_status=SessionHandoff.CAPTURED,
+                                      close_status=SessionHandoff.KEPT, manifest=manifest, settled_at=timezone.now())
+    HandoffArchive.objects.create(handoff=h, data=b"x")
+    assert (runner_leave.owes(w.old[0]) == (0, [])) is goes
+    w.tick(dt.timedelta(minutes=31))
+    assert Row.objects.filter(fleet=w.fleet, instance_id=OLD).exists() is goes
 
 
 def test_idle_removal_skips_a_machine_still_owing_a_transfer(w, aws):

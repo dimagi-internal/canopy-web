@@ -194,15 +194,6 @@ def test_a_pack_that_failed_still_wakes_nobody_and_keeps_the_old_task(ctx):
     assert "NO SNAPSHOT" in h.turn.prompt and "too big" in h.turn.prompt
 
 
-def test_a_chat_an_agents_own_turns_drive_still_starts_at_once(ctx):
-    s = _session(ctx)
-    Turn.objects.create(workspace=ctx.ws, project="p", canopy_session=s, status=Turn.DONE,
-                        origin=Turn.ORIGIN_API, idempotency_key="agent-run")
-    _leave(ctx.old, ctx.new, ctx.user)
-    h = _pack(s)
-    assert not h.parked and h.turn is not None
-
-
 def test_a_message_to_a_chat_parked_on_a_box_retired_for_good_is_not_held(ctx):
     s, h = _parked(ctx)
     Runner.objects.filter(pk=ctx.new.pk).update(status=Runner.RETIRED)
@@ -213,3 +204,22 @@ def test_a_message_to_a_chat_parked_on_a_box_retired_for_good_is_not_held(ctx):
     assert not h.parked and h.turn is None
     assert HandoffArchive.objects.filter(handoff=h).exists(), "still there to restore on demand"
     assert _turns(s).get().pk == msg.pk
+
+
+def test_undecided_work_is_held_for_a_month(ctx):
+    _parked(ctx)
+    SessionHandoff.objects.update(close_status=SessionHandoff.KEPT, quiet=False)
+    assert _age(29, settled_at=None)
+    assert not _age(31, settled_at=None)
+
+
+@pytest.mark.parametrize(("ref", "wakes"), [({}, False), ({"thread_key": "alarm"}, True), ({"thread_id": "m1"}, True)])
+def test_a_one_off_agent_chat_moves_quietly_and_a_thread_that_goes_on_does_not(ctx, ref, wakes):
+    """A dispatched task's chat has no later turn but a message in it. A mail thread's next turn
+    never touches the chat itself, so nothing would put its saved work in."""
+    s = _session(ctx)
+    Turn.objects.create(workspace=ctx.ws, project="p", canopy_session=s, status=Turn.DONE, origin_ref=ref,
+                        origin=Turn.ORIGIN_API, idempotency_key="agent-run")
+    _leave(ctx.old, ctx.new, ctx.user)
+    assert _pack(s).parked is not wakes
+    assert _turns(s).exists() is wakes

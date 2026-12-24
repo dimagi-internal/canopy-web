@@ -1404,6 +1404,11 @@ def _validate_encrypted(collections: dict, actions: dict, links: dict, retention
     sealed = {c for c, spec in collections.items() if spec.get("encrypted")}
     if not sealed:
         return
+    # One key opens them all, so whoever may read one may read every one.
+    if len({frozenset((collections[c]["read"], *(collections[c].get("read_also") or []))) for c in sealed}) > 1:
+        _fail("collections", f"{', '.join(sorted(sealed))} are encrypted under the app's one key, so the same roles must "
+                             "read each of them (`read` and `read_also`): put data for other people in an app of "
+                             "its own")
     for cname, spec in collections.items():
         for fname, f in spec["fields"].items():
             where = f"collections.{cname}.fields.{fname}"

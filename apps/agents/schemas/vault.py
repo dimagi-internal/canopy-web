@@ -21,6 +21,9 @@ class ZkWrapIn(StrictModel):
     kind: ZkWrapKind
     target: str | None = None
     wrap: dict[str, Any]
+    #: A `member` wrap: the thumbprint of the vault key it was made for. 409 `zk_recipient_changed`
+    #: when that is no longer their key (a copy to the old one would open for nobody).
+    recipient_jkt: str | None = None
 
 
 class ZkValueIn(StrictModel):

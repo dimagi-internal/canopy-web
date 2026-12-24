@@ -122,8 +122,8 @@ export async function approveAppVersion(workspace: string, key: string, body: Js
   return unwrap(res, "Could not approve the version") as AppVault;
 }
 
-export async function getAppReseal(workspace: string, key: string): Promise<Json<"AppToResealOut">[]> {
-  const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}/vault/reseal", { params: { path: P(workspace, key) } });
+export async function getAppReseal(workspace: string, key: string, after = 0): Promise<Json<"AppToResealOut">[]> {
+  const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}/vault/reseal", { params: { path: P(workspace, key), query: { after } } });
   return Array.from(unwrap(res, "Could not read the records to encrypt")) as Json<"AppToResealOut">[];
 }
 

@@ -1010,9 +1010,10 @@ def approve_workspace_app_version(request: HttpRequest, workspace: str, key: str
 @router.get("/workspace-apps/{workspace}/{key}/vault/reseal", response=list[AppToResealOut],
             summary="Records still to be sealed under the app's current key")
 @gate("member", "app-guest")
-def list_workspace_app_reseal(request: HttpRequest, workspace: str, key: str) -> list[AppToResealOut]:
+def list_workspace_app_reseal(request: HttpRequest, workspace: str, key: str, after: int = 0) -> list[AppToResealOut]:
+    """A page of them, by id, past `after`."""
     inst = _keyed_app(request, workspace, key)
-    return [AppToResealOut(**r) for r in _keyed(encrypted_records.to_reseal, inst, user=request.user)]
+    return [AppToResealOut(**r) for r in _keyed(encrypted_records.to_reseal, inst, user=request.user, after=after)]
 
 
 @router.post("/workspace-apps/{workspace}/{key}/vault/reseal", response=AppResealOut,

@@ -1,8 +1,6 @@
-"""Does learning work for the people it is for: what they say of it, and what its own record says.
+"""Does learning work for the people it is for: what its own record says. Nobody is asked: what people do with a
+finding, and the reason they give (`findings.set_status`, `why`), say it.
 
-* **Useful**: one person's yes or no to "was this useful to you?" on an output they may read (`say`). Theirs alone: an
-  agent has no opinion here, since the agent that runs a learner also decides most of its findings, and a learner graded
-  by its operator says nothing. It changes no status; the scorecard counts it (`counts`).
 * **Since it was done** (`after`): `came_back` (a later finding repeats it), `watching` (done less than `WATCH_DAYS` ago)
   or `quiet` (not seen again since). Done says a fix went out, not that the problem stopped.
 * **Record** (`records`): of the predictions the same learner made as sure as this one and checked since, how many held.
@@ -15,33 +13,12 @@ from collections import defaultdict
 from django.utils import timezone
 
 from . import findings, judgment, outputs
-from .models import BrainOutput, OutputOpinion
+from .models import BrainOutput
 
 WATCH_DAYS = 14
 #: The fewest checked predictions a record is shown for.
 LEAST = 5
 CAME_BACK, WATCHING, QUIET = "came_back", "watching", "quiet"
-
-
-def say(user, out: BrainOutput, useful: bool | None) -> None:
-    """`user` found `out` useful, did not, or (None) takes back what they said."""
-    if useful is None:
-        OutputOpinion.objects.filter(output=out, user=user).delete()
-    else:
-        OutputOpinion.objects.update_or_create(output=out, user=user, defaults={"useful": useful})
-
-
-def mine(user, rows) -> dict[int, bool]:
-    """What `user` said of each of `rows`, where they said anything."""
-    return dict(OutputOpinion.objects.filter(user=user, output__in=[o.pk for o in rows]).values_list("output_id", "useful"))
-
-
-def counts(rows) -> dict[int, tuple[int, int]]:
-    """`{output: (useful, not useful)}` over everyone who said."""
-    got: dict[int, list[int]] = defaultdict(lambda: [0, 0])
-    for pk, useful in OutputOpinion.objects.filter(output__in=[o.pk for o in rows]).values_list("output_id", "useful"):
-        got[pk][0 if useful else 1] += 1
-    return {pk: (yes, no) for pk, (yes, no) in got.items()}
 
 
 def after(rows, now=None) -> dict[int, str]:

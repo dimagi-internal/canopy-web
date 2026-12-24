@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Button } from 'canopy-ui/ui'
-import { getKeyset, type VaultKeysetOut } from '@/api/vault'
+import { getKeyset, myAppKeys, type AppKeyCopy, type VaultKeysetOut } from '@/api/vault'
 import { myKeyCopies, type MyKeyCopy } from '@/api/chat'
+import { onlyMine, openAppKeys } from '@/vault/appKeyCopies'
 import { atStake, atStakeLost, replaceKeepingConversations } from '@/vault/conversationCopies'
 import { readNewKeyImpact, type NewKeyImpact } from '@/vault/newKeyImpact'
 import {
@@ -19,7 +20,7 @@ import { passphraseProblem } from '@/vault/zk'
  * lost everything that opens the current one. It asks whether they can still unlock the
  * current key: if so, the old key signs for the new one (a succession), keepers give the
  * new key every vault the old one had, and nobody has to confirm it; their private
- * conversations are carried over too. If not, it is a fresh start: it says what that costs
+ * conversations and their copies of apps' keys are carried over too. If not, it is a fresh start: it says what that costs
  * (which vaults, who can let them back in), and works with a passkey that gives no PRF
  * output (the new key is then sealed by a new passphrase, and the old key is never asked for).
  */
@@ -45,6 +46,8 @@ export function NewVaultKey({ userId, passkeyOk, prompt, onCreated, onCancel }: 
   onCancel: () => void
 }) {
   const [copies, setCopies] = useState<MyKeyCopy[] | null>(null)
+  const [apps, setApps] = useState<AppKeyCopy[] | null>(null)
+  const [leaveApps, setLeaveApps] = useState(false)
   const [impact, setImpact] = useState<NewKeyImpact | null>(null)
   const [carry, setCarry] = useState<Carry | null>(null)
   const [noPrf, setNoPrf] = useState(false)
@@ -59,6 +62,10 @@ export function NewVaultKey({ userId, passkeyOk, prompt, onCreated, onCancel }: 
       .then((c) => !cancelled && setCopies(c))
       .catch((e: unknown) => !cancelled && setError(`Could not list your private conversations, so nothing was changed: ${
         e instanceof Error ? e.message : 'the request failed'}.`))
+    myAppKeys()
+      .then((a) => !cancelled && setApps(a))
+      .catch((e: unknown) => !cancelled && setError(`Could not list the apps whose encrypted data you can open, so nothing was changed: ${
+        e instanceof Error ? e.message : 'the request failed'}.`))
     readNewKeyImpact(userId)
       .then((i) => !cancelled && setImpact(i))
       .catch(() => !cancelled && setImpact({ vaults: [], unread: ['your vaults'] }))
@@ -71,10 +78,12 @@ export function NewVaultKey({ userId, passkeyOk, prompt, onCreated, onCancel }: 
   const problem = pass1 ? passphraseProblem(pass1) : null
   const mismatch = pass2 !== '' && pass1 !== pass2
   const passphraseReady = !withPassphrase || (pass1 !== '' && !problem && pass1 === pass2)
-  const ready = copies !== null && impact !== null && passphraseReady && carry !== null
+  const lostApps = carry === 'without' ? onlyMine(apps ?? []) : []
+  const ready = copies !== null && apps !== null && impact !== null && passphraseReady && carry !== null
+    && (!lostApps.length || leaveApps)
 
   const create = async () => {
-    if (!ready || copies === null) return
+    if (!ready || copies === null || apps === null) return
     const canUnlock = carry === 'carry'
     const carrying = copies.length > 0 && canUnlock
     setBusy(true)
@@ -96,13 +105,14 @@ export function NewVaultKey({ userId, passkeyOk, prompt, onCreated, onCancel }: 
     const openOld = async () => (old ??= await unlockOld())
     const makeNew = async () => {
       const vouch = canUnlock ? await openOld() : null
+      const keep = { open: vouch ? await openAppKeys(apps, vouch) : [], leave: !canUnlock && leaveApps }
       if (withPassphrase) {
-        const out = await createVaultKeyWithPassphrase(pass1, true, vouch)
+        const out = await createVaultKeyWithPassphrase(pass1, true, vouch, keep)
         made = true
         secretKey = out.secretKey
         return out
       }
-      const out = await createVaultKeyWithPasskey(true, undefined, vouch)
+      const out = await createVaultKeyWithPasskey(true, undefined, vouch, keep)
       made = true
       return out
     }
@@ -169,6 +179,23 @@ export function NewVaultKey({ userId, passkeyOk, prompt, onCreated, onCancel }: 
         </div>
       )}
 
+      {apps !== null && apps.length > 0 && (
+        <div className="space-y-1" data-testid="new-key-apps">
+          <p className="text-foreground">You hold a key to the encrypted data of:</p>
+          <ul className="space-y-1">
+            {apps.map((a) => (
+              <li key={a.vault_id}>
+                <span className="text-foreground">{a.name}</span>
+                <span className="text-muted-foreground"> ({a.workspace}): </span>
+                {a.others.length
+                  ? <span className="text-muted-foreground">{a.others.join(', ')} can let you back in.</span>
+                  : <span className="font-medium text-warning">only you can open it.</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {copies !== null && (
         <fieldset className="space-y-1" data-testid="new-key-conversations">
           <legend className="whitespace-pre-line text-muted-foreground">
@@ -192,6 +219,7 @@ export function NewVaultKey({ userId, passkeyOk, prompt, onCreated, onCancel }: 
             <p className="text-muted-foreground" data-testid="new-key-succession-note">
               Your current key signs for the new one, so you keep every vault: keepers pass each one on to the new key
               and nobody has to confirm it.
+              {!!apps?.length && ' Your keys to apps’ encrypted data come with you.'}
             </p>
           )}
           {carry === 'without' && (
@@ -199,6 +227,16 @@ export function NewVaultKey({ userId, passkeyOk, prompt, onCreated, onCancel }: 
               An owner or admin of each vault above confirms your new key before you get it back.
               {copies.length > 0 && ' Your private conversations stay as they are for everyone else. Anyone in each conversation can give you a fresh copy (People → Give key).'}
             </p>
+          )}
+          {lostApps.length > 0 && (
+            <label className="flex items-start gap-2 text-destructive">
+              <input type="checkbox" checked={leaveApps} disabled={busy} onChange={(e) => setLeaveApps(e.target.checked)}
+                     data-testid="new-key-lose-apps" />
+              <span>
+                I understand that everything in {lostApps.map((a) => a.name).join(', ')} is lost for good. Nobody, canopy
+                included, can open it again. A recovery code you saved opens your current key: use that instead if you have it.
+              </span>
+            </label>
           )}
         </fieldset>
       )}

@@ -441,7 +441,7 @@ count. `tests/test_brain_workspace_scope.py` pins each role's slice.
 - **Pages.** It opens on the findings (`frontend/src/pages/BrainFindings.tsx`, one finding in `BrainFinding.tsx`), in a group per thing
   it needs next (brain-findings.md § What a finding needs next). A quote names a source id, mapped to a
   session only through `source_sessions` (sessions the viewer reads, `api_admin._cited`). The decision on a finding is
-  done, dismissed, or **ask an operator to fix it** (`apps/brain/fixes.py`): the person's own conversation with
+  done, dismissed, or **ask an operator to fix it or talk it over** (`apps/brain/fixes.py`): the person's own conversation with
   `fixes.fixer`, never an agent of another organisation since the brief carries what the run read, the plan shown
   before it starts. "Setup and audit" (`?tab=setup`) holds the **learner scorecard** (the `scorecard` module
   docstring): counts over the findings the viewer may read (`outputs.visible_to`), never wider.
@@ -515,7 +515,7 @@ schedule, `brain_read`, the learned set and `brain_emit`'s fold by key are those
   /api/brain/capabilities/`, or a row in `registry.LEARNERS` for a built-in one; dark until enabled), its audience its
   class's or narrower; then its lens row and paragraph in `brain-learn` (the kinds it emits, each body's shape, what not
   to emit); then its operators and entry (`configure_learner`, or `registry.PRESETS` for a built-in), a target, and Run
-  now. What people say was useful to them (brain-findings.md) is how it earns its keep.
+  now. What people do with its findings, and the reason they give (brain-findings.md), is how it earns its keep.
 
 
 ## Limits

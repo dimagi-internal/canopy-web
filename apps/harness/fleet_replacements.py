@@ -227,7 +227,10 @@ def step(view: View) -> tuple[list[str], bool]:
             row.fleet = fleet
             return _ACTIVE[row.status](view, row, here)
         _note_due(view)
-        for row in fleet.replacements.filter(status=Row.WAITING).order_by("created_at"):
+        waiting = list(fleet.replacements.filter(status=Row.WAITING).order_by("created_at"))
+        # One the others can stand in for goes first: that frees a place for the next one's
+        # replacement, and needs no machine of its own.
+        for row in sorted(waiting, key=lambda r: not _stand_in(view, r.instance_id)):
             row.fleet = fleet
             if row.instance_id not in here:
                 _end(row, Row.GONE, now)
@@ -269,10 +272,10 @@ def _start(view: View, row: Row) -> tuple[list[str], bool] | None:
         why = "another machine is coming or going"
     elif held := _held_work(view.in_service[row.instance_id]):
         why = held
+    elif to := _stand_in(view, row.instance_id):
+        # The fleet does not need it: emptied onto one already here, and no machine is started.
+        return _drain_to(view, row, to)
     elif desired >= fleet.max_members:
-        # Room, without one more machine: it is idle, and another can take what it holds.
-        if to := _idle_target(view, row.instance_id) or _spare_target(view, row.instance_id):
-            return _drain_to(view, row, to)
         why = (f"all {fleet.max_members} machines the fleet may run are in service: it starts when one is "
                "no longer needed, or at once if you raise the most it may run")
     if why:
@@ -573,6 +576,11 @@ def _spare_target(view: View, iid: str) -> str:
         if not not_ready(rs, view.machines.get(i, []), lag=False):
             return i
     return ""
+
+
+def _stand_in(view: View, iid: str) -> str:
+    """A machine already in service that can take over from `iid` now, "" when there is none."""
+    return _idle_target(view, iid) or _spare_target(view, iid) if view.in_service.get(iid) else ""
 
 
 def spare(view: View) -> str:
