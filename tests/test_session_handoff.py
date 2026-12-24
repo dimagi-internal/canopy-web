@@ -300,7 +300,7 @@ def test_a_task_packed_at_last_closes_only_when_it_held_no_work(ctx, over, close
         assert due["close"] and not due["capture"] and alerts == []
     else:
         assert _due(ctx) == [] and h.close_status == SessionHandoff.KEPT
-        assert "restore it into the session" in alerts[0].body
+        assert "restore it into the session" in alerts[0].details and "Save anything you need" in alerts[0].body
 
 
 def test_a_source_with_no_worktree_at_all_closes_and_holds_nothing(ctx):
@@ -415,8 +415,7 @@ def test_a_failed_restore_keeps_the_source_open_and_raises_an_alert(ctx):
     assert h.restore_status == SessionHandoff.MISMATCH and h.close_status == SessionHandoff.KEPT
     assert _due(ctx) == []
     (raised,) = alerts_handoff.reconcile(timezone.now())
-    assert raised.title == ('A session started by jj@dimagi.com ("export-audit") was left open on '
-                            "haldimagi-mbp-cdp after its transfer")
+    assert raised.title == 'An old copy of a session started by jj@dimagi.com ("export-audit") is still open'
     alert = SimpleNamespace(subject_key=raised.subject_key)
     assert [a.id for a in alerts_handoff.actions(alert, ctx.user)] == ["close", "dismiss"]
     alerts_handoff.perform(alert, ctx.user, "close")
@@ -462,7 +461,7 @@ def test_a_close_that_keeps_failing_is_an_alert_not_a_silent_column(ctx):
                                            "after the delete"},
                content_type="application/json")
     (raised,) = alerts_handoff.reconcile(timezone.now())
-    assert "keeps failing" in raised.title and "still in the sidebar" in raised.body
+    assert "will not close" in raised.title and "still in the sidebar" in raised.details
     (due,) = _due(ctx)
     assert due["close"] and "still in the sidebar" in due["close_error"], "it keeps retrying"
 

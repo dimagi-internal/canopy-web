@@ -60,6 +60,7 @@ def reconcile(now) -> list[Raise]:
         # exact but say nothing; the key stays in the body).
         source = runner_label(h.source_runner) if h.source_runner_id else "the old computer"
         what = session_label(h.session)
+        what = f"a {what[2:]}" if what.startswith("A ") else what   # mid-sentence
         failed = h.close_status == SessionHandoff.PENDING
         out.append(Raise(
             subject_key=f"handoff:{h.pk}",
