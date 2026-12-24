@@ -13,7 +13,7 @@ The fix closes the connection when the lookup returns (`database_sync_to_async`)
 test below holds `max_size` long-lived "streams" open, then asks for one more connection:
 with the plain wrapper the pool is exhausted; with the closing one it is not.
 
-PostgreSQL only (a psycopg pool); CI runs it in `Backend pytest (PostgreSQL)`.
+PostgreSQL only (a psycopg pool); CI runs it in `Backend pytest`.
 """
 from __future__ import annotations
 

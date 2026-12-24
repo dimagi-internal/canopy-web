@@ -114,7 +114,7 @@ def _requests_leave_the_tests_transaction_open(monkeypatch):
     inside a test's transaction it closes (autocommit is off). The test Client disconnects it
     around its own requests; MCP tools that call the REST API through `api_tools._django_app`
     (`async_to_sync` from the test, so on the test's thread) get no such care. On SQLite's
-    in-memory database close() is ignored, so only the PostgreSQL nightly saw it: every later
+    in-memory database close() is ignored, so only PostgreSQL shows it: every later
     query in the test failed with "the connection is closed". A connection inside a
     transaction is left alone; a live server's own thread is never in one, so it still
     closes as in production."""
@@ -129,6 +129,52 @@ def _requests_leave_the_tests_transaction_open(monkeypatch):
             original(self)
 
     monkeypatch.setattr(BaseDatabaseWrapper, "close_if_unusable_or_obsolete", close_unless_in_a_transaction)
+
+
+#: Tables a transactional test's clean-up leaves alone: the schema's own rows, the same for every test.
+_KEPT_ON_FLUSH = {"django_migrations", "django_content_type", "auth_permission", "django_site"}
+
+
+def _empty_the_tables_with_rows(connection) -> None:
+    """Django's flush for a test that commits, without its cost on PostgreSQL: that TRUNCATEs all
+    ~400 tables and rebuilds every permission, over a second a test. A test writes to a few tables,
+    so ask which hold a row and delete from those. The deletes skip foreign key triggers, since
+    everything that could refer to a deleted row goes with it."""
+    quote = connection.ops.quote_name
+    tables = [t for t in connection.introspection.django_table_names(only_existing=True, include_views=False)
+              if t not in _KEPT_ON_FLUSH]
+    with connection.cursor() as cursor:
+        cursor.execute(" UNION ALL ".join(
+            f"SELECT {i} WHERE EXISTS (SELECT 1 FROM {quote(t)})" for i, t in enumerate(tables)))
+        with_rows = [tables[i] for (i,) in cursor.fetchall()]
+        if with_rows:
+            cursor.execute("SET session_replication_role = replica")
+            cursor.execute("; ".join(f"DELETE FROM {quote(t)}" for t in with_rows))
+            cursor.execute("SET session_replication_role = DEFAULT")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _transactional_tests_clean_up_cheaply():
+    try:
+        from django.db import connections
+        from django.test import TransactionTestCase
+    except Exception:  # a suite with no Django (runner/*) has nothing to patch
+        yield
+        return
+    original = TransactionTestCase._fixture_teardown
+
+    def teardown(self):
+        # TestCase has its own teardown (a rollback), so only a test that commits comes here.
+        names = list(self._databases_names(include_mirrors=False))
+        if self.available_apps is None and all(connections[n].vendor == "postgresql" for n in names):
+            for name in names:
+                _empty_the_tables_with_rows(connections[name])
+        else:
+            original(self)
+
+    TransactionTestCase._fixture_teardown = teardown
+    yield
+    TransactionTestCase._fixture_teardown = original
 
 
 @pytest.fixture(autouse=True)

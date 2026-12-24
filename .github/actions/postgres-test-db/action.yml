@@ -1,0 +1,45 @@
+name: PostgreSQL test database
+description: >-
+  Give a job the migrated test database: restore main's newest dump, apply whatever
+  migrations it lacks, then clone one copy per xdist worker. The job supplies the
+  service (pgvector/pgvector:pg18, postgres/postgres on localhost:5432).
+
+inputs:
+  workers:
+    description: How many xdist workers need a copy (test_canopy_web_gw0 and up); 0 for none.
+    default: "0"
+  build-only:
+    description: "'true' on a push to main: build and save the dump only when main lacks it."
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # A pure function of the migrations, the settings and the pinned dependencies.
+    - name: Restore the migrated test DB
+      id: testdb
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: /tmp/testdb.dump
+        key: pg-testdb-v3-${{ hashFiles('apps/**/migrations/*.py', 'sdk/python/src/**/migrations/*.py', 'config/settings/*.py', 'uv.lock', 'pyproject.toml') }}
+        # A change that adds a migration takes main's newest dump and applies only
+        # what it lacks (a push to main still replays them all).
+        restore-keys: pg-testdb-v3-
+        lookup-only: ${{ inputs.build-only == 'true' }}
+
+    - name: Build the test DB
+      if: inputs.build-only != 'true' || steps.testdb.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        HIT: ${{ steps.testdb.outputs.cache-hit }}
+        MATCHED: ${{ steps.testdb.outputs.cache-matched-key }}
+        FROM_NOTHING: ${{ inputs.build-only }}
+        WORKERS: ${{ inputs.workers }}
+      run: bash scripts/ci_postgres_test_db.sh
+
+    - name: Save the migrated test DB
+      if: inputs.build-only == 'true' && steps.testdb.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: /tmp/testdb.dump
+        key: ${{ steps.testdb.outputs.cache-primary-key }}

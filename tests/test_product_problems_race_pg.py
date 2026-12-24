@@ -6,7 +6,7 @@ SQLite has no row locks, so these interleavings cannot happen in the rest of the
 * they start one turn, not one each;
 * a person's decision made while reports are being counted stands.
 
-Skipped on SQLite; CI's `Backend pytest (PostgreSQL)` job runs it.
+Skipped on SQLite; CI's `Backend pytest` job runs it.
 """
 from __future__ import annotations
 
