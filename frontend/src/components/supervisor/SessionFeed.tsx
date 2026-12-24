@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, type JSX, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
+import { clearStoredDraft, defaultDraftStorage, readStoredDraft, writeStoredDraft } from 'canopy-ui/chat'
 import { Button, buttonVariants, confirmAction, Textarea } from 'canopy-ui/ui'
 import { closeSession, listSessions, sendMessage, type ChatSession } from '@/api/chat'
 import type { AgentOut } from '@/api/agents'
@@ -331,7 +332,13 @@ function FeedCard({
   onClosing: (s: ChatSession) => void
   onClosed: () => void
 }): JSX.Element {
-  const [draft, setDraft] = useState('')
+  // The same stored draft the session's own chat box restores (ChatPage's
+  // `draftPersistKey`), so opening the session carries over what is typed here.
+  const [draft, setDraft] = useState(() => readStoredDraft(defaultDraftStorage(), s.id) ?? '')
+  const typeDraft = (text: string) => {
+    setDraft(text)
+    writeStoredDraft(defaultDraftStorage(), s.id, text)
+  }
   const [busy, setBusy] = useState<'send' | 'clear' | 'done' | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
@@ -355,6 +362,7 @@ function FeedCard({
     setErr(null)
     try {
       await sendMessage(s.id, text, crypto.randomUUID(), undefined, clear)
+      clearStoredDraft(defaultDraftStorage(), s.id)
       onHandled(s)
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Send failed')
@@ -509,7 +517,7 @@ function FeedCard({
         )}
         <Textarea
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => typeDraft(e.target.value)}
           onKeyDown={onKeyDown}
           rows={2}
           placeholder="Your next prompt…"

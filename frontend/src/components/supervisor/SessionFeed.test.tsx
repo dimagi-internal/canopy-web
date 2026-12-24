@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readStoredDraft, SendBox, writeStoredDraft } from 'canopy-ui/chat'
 import { renderWithRouter } from '@/testing/render'
 import type { ChatSession } from '@/api/chat'
 import { CLOSE_POLL_MS } from '@/components/chat/closeAction'
@@ -137,6 +138,36 @@ describe('SessionFeed', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(screen.queryByTestId('feed-card-a')).toBeNull())
     expect(sendMessage).toHaveBeenCalledWith('a', 'ship it', 'client-1', undefined, false)
+  })
+
+  // The chat's composer restores from this store on mount, so what is typed on
+  // the card is there when the session opens, by any of the card's links.
+  it("shares its unsent text with the session's own chat box, both ways", async () => {
+    listSessions.mockResolvedValue([s('a'), s('b')])
+    writeStoredDraft(localStorage, 'b', 'started in the chat')
+    renderFeed()
+    const box = await screen.findByLabelText('Reply to title a')
+    expect((screen.getByLabelText('Reply to title b') as HTMLTextAreaElement).value).toBe('started in the chat')
+    fireEvent.change(box, { target: { value: 'half a thought' } })
+    cleanup()
+    render(
+      <SendBox
+        draft={null} connected isStreaming={false} streamingMessageId={null} persistKey="a"
+        onUpdate={() => undefined} onSend={() => undefined} onStop={() => undefined}
+      />,
+    )
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('half a thought')
+  })
+
+  it('leaves nothing behind in the chat box once the text is sent', async () => {
+    listSessions.mockResolvedValue([s('a')])
+    sendMessage.mockResolvedValue(partial({ turn_id: 't1' }))
+    renderFeed()
+    fireEvent.change(await screen.findByLabelText('Reply to title a'), { target: { value: 'ship it' } })
+    expect(readStoredDraft(localStorage, 'a')).toBe('ship it')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(screen.queryByTestId('feed-card-a')).toBeNull())
+    expect(readStoredDraft(localStorage, 'a')).toBeNull()
   })
 
   // No standing "Clear & send": the card offers to discard leftover prompt text
