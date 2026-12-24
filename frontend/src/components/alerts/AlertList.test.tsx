@@ -26,6 +26,7 @@ const alert = (over: Partial<Alert>): Alert => ({
   severity: 'blocking',
   title: 'The "hal" token on cloud-ec2-2 is signed out',
   body: '',
+  details: '',
   url: '',
   workspace: 'dimagi',
   organisation: 'dimagi',
@@ -240,7 +241,8 @@ describe('AlertList row details', () => {
     loadAlerts.mockResolvedValue([alert({
       kind: 'turn_failure', severity: 'action', occurrences: 3, first_seen_at: hourAgo,
       title: 'Needs you — turns keep failing on shayoni-win-cdp: headless turn failed: ACP connection closed',
-      body: 'shayoni-win-cdp is stuck on an old runner: get the laptop updated.\n\nheadless turn failed: ACP connection closed before a reply arrived',
+      body: 'shayoni-win-cdp needs an update: open Canopy on it.',
+      details: 'headless turn failed: ACP connection closed before a reply arrived',
       last_notify: 'Notified Jonathan Jackson at 09:33',
     })])
     loadAlertHistory.mockResolvedValue([
@@ -253,7 +255,9 @@ describe('AlertList row details', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /turns keep failing on shayoni-win-cdp/ }))
     const detail = screen.getByTestId('alert-detail')
-    expect(detail.textContent).toContain('get the laptop updated.')
+    expect(detail.textContent).toContain('open Canopy on it.')
+    expect(detail.textContent).not.toContain('ACP connection')
+    fireEvent.click(within(detail).getByRole('button', { name: /Technical details/ }))
     expect(detail.textContent).toContain('ACP connection closed before a reply arrived')
     expect(detail.textContent).toContain('3 times')
     expect(detail.textContent).toContain('Notified Jonathan Jackson at 09:33')

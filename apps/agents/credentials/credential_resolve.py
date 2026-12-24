@@ -205,6 +205,7 @@ def device_key_from_proof(request: HttpRequest, agent):
         reason = f"DPoP proof refused: {exc}"
         signer = device_keys.known_key(exc.jkt) if exc.jkt else None
         if signer is not None:
+            setattr(request, vault_alerts.SIGNER_ATTR, signer.runner.name)
             reason += (f". {signer.runner.name}\u2019s approved key signed it, which usually means "
                        "that machine slept or stalled mid-request")
             if (exc.late and signer.runner.owner_id == request.user.pk

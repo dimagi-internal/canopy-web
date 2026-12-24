@@ -49,7 +49,7 @@ def test_agent_with_no_route_raises_setup(fleet):
     out = _raises()
     assert set(out) == {"agent:eva:routing"}
     r = out["agent:eva:routing"]
-    assert r.title == "Eva has no runner to run on"
+    assert r.title == "Eva cannot work: it has no computer to run on"
     assert r.workspace == "dimagi"
     assert r.url == "/w/dimagi/agents/eva/settings"
     assert r.scopes == ("agent:eva", "workspace:dimagi")
@@ -84,7 +84,8 @@ def test_missing_repo_raises_and_fix_resolves(fleet):
     laptop = _runner(fleet, "jj-laptop", kind=Runner.EMDASH, projects=["other"])
     WorkspaceRunnerOrder.objects.create(workspace=fleet["ws"], runner=laptop, rank=0)
     r = _raises()["agent:eva:routing"]
-    assert r.title == "Eva: jj-laptop doesn't have its repo"
+    assert (r.title, r.details) == ("Eva cannot work: its files are not on any of its computers",
+                                     "jj-laptop doesn't have its repo.")
     alerts.tick(timezone.now())
     a = Alert.objects.get(kind=src.KIND)
     fp = a.fingerprint
@@ -103,7 +104,7 @@ def test_missing_repo_names_are_joined_readably(fleet):
     for i, n in enumerate(["a-laptop", "b-laptop", "c-laptop"]):
         WorkspaceRunnerOrder.objects.create(
             workspace=fleet["ws"], runner=_runner(fleet, n, kind=Runner.EMDASH, projects=["x"]), rank=i)
-    assert _raises()["agent:eva:routing"].title == "Eva: a-laptop, b-laptop and c-laptop don't have its repo"
+    assert _raises()["agent:eva:routing"].details == "a-laptop, b-laptop and c-laptop don't have its repo."
 
 
 def test_reason_changes_the_fingerprint(fleet):
@@ -132,7 +133,7 @@ def test_actions_are_for_agent_editors(fleet):
 
 def test_only_rule_routes_do_not_count(fleet):
     RunnerAssignment.objects.create(agent=fleet["eva"], runner=_runner(fleet, "box"), rank=0, source="email")
-    assert _raises()["agent:eva:routing"].title == "Eva has no runner to run on"
+    assert _raises()["agent:eva:routing"].title == "Eva cannot work: it has no computer to run on"
 
 
 def test_directed_only_runner_raises_its_own_reason(fleet):
@@ -141,7 +142,7 @@ def test_directed_only_runner_raises_its_own_reason(fleet):
     box.save(update_fields=["directed"])
     RunnerAssignment.objects.create(agent=fleet["eva"], runner=box, rank=0)
     r = _raises()["agent:eva:routing"]
-    assert r.title == "Eva's runners (pinned-box) only take directed turns"
+    assert r.title == "Eva cannot work: its computers only take work sent to them by name"
     Agent.objects.create(slug="hal", name="Hal", workspace=fleet["ws"], owner=fleet["jj"])
     assert _raises()["agent:hal:routing"].digest() != r.digest()  # different reason, different fingerprint
 
@@ -151,7 +152,7 @@ def test_inherited_directed_only_runner_raises_its_own_reason(fleet):
     box.directed = True
     box.save(update_fields=["directed"])
     WorkspaceRunnerOrder.objects.create(workspace=fleet["ws"], runner=box, rank=0)
-    assert _raises()["agent:eva:routing"].title == "Eva's runners (pinned-box) only take directed turns"
+    assert _raises()["agent:eva:routing"].details == "pinned-box: directed turns only."
 
 
 def test_cannot_hold_raises_its_own_reason(fleet):
@@ -161,7 +162,7 @@ def test_cannot_hold_raises_its_own_reason(fleet):
                                 last_heartbeat_at=timezone.now(), capabilities={"agents": []})
     WorkspaceRunnerOrder.objects.create(workspace=fleet["ws"], runner=box, rank=0)
     r = _raises()["agent:eva:routing"]
-    assert r.title == "Eva can't use their-box: their owner can't hold its turns"
+    assert r.details == "their-box: their owner may not hold its turns."
 
 
 def test_an_own_route_to_a_box_that_cannot_hold_the_agent_raises(fleet):
@@ -176,4 +177,4 @@ def test_an_own_route_to_a_box_that_cannot_hold_the_agent_raises(fleet):
     RunnerAssignment.objects.create(agent=fleet["eva"], runner=box, rank=0)
     assert setup.runner_takers(fleet["eva"])[0] == []
     r = _raises()["agent:eva:routing"]
-    assert r.title.startswith("Eva can't use their-box: it can't take its turns")
+    assert r.details.startswith("their-box: it can't take its turns")

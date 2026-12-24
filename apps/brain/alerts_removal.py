@@ -41,14 +41,15 @@ def reconcile(now) -> list[Raise]:
         out.append(Raise(
             subject_key=f"brain-artifact:{art.pk}",
             workspace=art.workspace_id,
-            title=f"A learning run's work could not be undone: {_what(art)}",
-            body=(f"{art.run.capability.name} (run {art.run_id}) made it from sessions one of which has since been "
-                  f"removed from learning ({art.reason or 'removed'}). canopy cannot take it back: decide whether it "
-                  "should stand, then acknowledge."),
+            title=f"Keep or remove {_what(art)}?",
+            body=("Canopy made it while learning from past conversations. One of those conversations has since been taken "
+                  "out of learning, and Canopy cannot undo this by itself. Look at it, remove it if it should go, "
+                  "then press Done."),
+            details=f"{art.run.capability.name}, run {art.run_id}: {art.reason or 'removed'}",
+            fingerprint="removed",
             url=brain_path(art.workspace_id),
             scopes=(f"workspace:{art.workspace_id}",),
             handler_user=art.owner_id,
-            ask="Something a learning run made for you came from a session that was removed from learning.",
         ))
     return out
 
@@ -69,7 +70,7 @@ def actions(alert, user) -> list[Action]:
     art = _artifact_of(alert)
     if art is None or not may_acknowledge(user, art):
         return []
-    return [Action("acknowledge", "Acknowledge", True), Action("open", "Open the brain page", False,
+    return [Action("acknowledge", "Done", True), Action("open", "Open Learning", False,
                                                                  href=brain_path(art.workspace_id))]
 
 

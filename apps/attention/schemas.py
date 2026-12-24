@@ -62,7 +62,10 @@ class AlertOut(Schema):
     kind: str
     severity: Literal["blocking", "action", "setup"]
     title: str
+    # What happened and what to do, in everyday words.
     body: str = ""
+    # The technical side (versions, ids, error text, commands): for whoever fixes it.
+    details: str = ""
     url: str = ""
     workspace: str
     # The top of `workspace`'s tree, like an attention row's.

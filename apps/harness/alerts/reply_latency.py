@@ -33,13 +33,14 @@ def _raise(breach: dict) -> Raise:
     return Raise(
         subject_key=f"{KIND}:{ws}",
         workspace=ws,
-        title=f"Replies to people over a site take {breach['p95']:.0f}s at p95 (budget {budget:.0f}s)",
+        title=f"Some people wait over {budget:.0f} seconds for a reply on a website",
         url=f"/api/harness/turns/{breach['slowest_turn']}/latency",
         scopes=(f"workspace:{ws}",),
-        body=(f"{breach['n']} warm contact turns in the last 24 hours: p50 {breach['p50']:.1f}s, "
-              f"p95 {breach['p95']:.1f}s, slowest {breach['slowest']:.1f}s (turn {breach['slowest_turn']}). "
-              f"The slowest turn's trace says which hop took the time; "
-              f"/api/harness/latency/contact has every hop's p50/p95."),
+        body=f"The slowest replies in the last day took about {breach['p95']:.0f} seconds or more.",
+        details=(f"{breach['n']} warm contact turns in the last 24 hours: p50 {breach['p50']:.1f}s, "
+                 f"p95 {breach['p95']:.1f}s, slowest {breach['slowest']:.1f}s (turn {breach['slowest_turn']}). "
+                 f"Budget p95 {budget:.0f}s. The slowest turn's trace says which hop took the time; "
+                 f"/api/harness/latency/contact has every hop's p50/p95."),
         # Rounded to the second so the alert's facts change when the wait does, not every tick.
         fingerprint=f"{ws}:{round(breach['p95'])}",
     )

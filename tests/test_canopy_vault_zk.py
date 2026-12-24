@@ -559,7 +559,7 @@ def test_a_wrap_wait_its_own_person_can_end_is_told_to_them_not_the_owner(fleet,
     assert row.context["route"] == "person" and row.context["device_key"] == str(fleet.device.pk)
     assert row.notified == {"unified": "vault_key_missing"} and not mailoutbox
     alert = Alert.objects.get(kind="vault_key_missing")
-    assert alert.title == "Give box access so it can run Eva"  # jj manages eva's vault: his row says Give access
+    assert alert.title == "Let box run Eva"  # jj manages eva's vault: his row says Give access
     assert alert.url == f"/settings?device_key={fleet.device.pk}#your-runners"
     _unified_tick(monkeypatch)
     (msg,) = mailoutbox
@@ -584,7 +584,7 @@ def test_a_keeper_that_sits_on_an_endorsed_machine_reaches_the_owner(fleet, mail
     _unified_tick(monkeypatch)
     (msg,) = mailoutbox
     assert msg.to == [fleet.user.email]
-    assert "Give box access so it can run Eva" in msg.body and "security#cred-device-keys" in msg.body
+    assert "Let box run Eva" in msg.body and "security#cred-device-keys" in msg.body
 
 
 def test_a_machine_whose_person_has_no_vault_key_reaches_the_owner(fleet, mailoutbox, monkeypatch):
@@ -1733,11 +1733,11 @@ def test_a_person_with_a_new_key_is_emailed_at_once_as_a_new_key(fleet, mailoutb
     t0 = timezone.now()
     assert _sweep(django_capture_on_commit_callbacks, t0) >= 1           # no grace: no keeper grants a changed key
     [msg] = [m for m in mailoutbox if "ed7@dimagi.com" in m.subject]
-    assert "new vault key" in msg.subject and "confirm it's them" in msg.subject
+    assert msg.subject == "Canopy: Is it really ed7@dimagi.com? They need access to Eva again"
     # How the key was set up, from canopy-web's own records.
     assert ("(a fresh start (they could not open their old key), sealed with a passphrase, in Firefox on "
             "Windows, on ") in msg.body
-    assert "Check the fingerprint the link shows with ed7@dimagi.com directly" in msg.body
+    assert "ask ed7@dimagi.com on Slack or a call" in msg.body and "what code they see" in msg.body
     assert f"/w/connect/people/{ed.pk}/confirm-vault-key" in msg.body
     [a] = [a for a in _grant_alerts() if "ed7@dimagi.com" in a.title]
     assert a.url == f"/w/connect/people/{ed.pk}/confirm-vault-key"
@@ -1752,8 +1752,8 @@ def test_someone_joining_for_the_first_time_is_named_as_that_to_the_admins(fleet
     assert _sweep(django_capture_on_commit_callbacks, t0) == 0            # a keeper usually grants a newcomer first
     assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) >= 1
     [msg] = [m for m in mailoutbox if "ed8@dimagi.com" in m.subject]
-    assert "joining eva's vault for the first time" in msg.subject
-    assert "If you expected ed8@dimagi.com to join" in msg.body
+    assert msg.subject == "Canopy: Let ed8@dimagi.com in to Eva's saved logins?"
+    assert "If you expected this" in msg.body and "find out who added them first" in msg.body
 
 
 def test_many_waits_are_one_summary_to_each_holder_and_one_email_per_sweep(fleet, mailoutbox,
@@ -1772,7 +1772,7 @@ def test_many_waits_are_one_summary_to_each_holder_and_one_email_per_sweep(fleet
     assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) == 3   # three waits told...
     assert [m.to for m in mailoutbox] == [["jj@dimagi.com"]]                       # ...in one email
     body = mailoutbox[0].body
-    assert all(e.email in body for e in eds) and "3 people and machines are waiting for eva's key" in body
+    assert all(e.email in body for e in eds) and "3 requests for access to Eva are waiting for you" in body
     assert body.count("Open it: ") == 1 and "/settings/vault-grants" in body
     (a,) = _grant_alerts()
     assert a.handler_user_id == fleet.user.pk and a.subject_key == src.subject_key(fleet.user.pk)
@@ -1790,7 +1790,7 @@ def test_many_waits_are_one_summary_to_each_holder_and_one_email_per_sweep(fleet
     assert _sweep(django_capture_on_commit_callbacks, t1 + zk_notify.GRACE) == 1
     assert len(mailoutbox) == 2 and "late@dimagi.com" in mailoutbox[1].body
     (a,) = _grant_alerts()
-    assert "4 people and machines" in a.title and a.status == "open"
+    assert "4 requests for access" in a.title and a.status == "open"
 
 
 def test_the_summary_links_the_grant_everything_page_when_there_is_one(fleet, monkeypatch, mailoutbox,
@@ -1840,8 +1840,8 @@ def test_a_member_who_holds_a_copy_but_cannot_grant_is_never_asked(fleet, mailou
     assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) == 1        # the device, to jj only
     assert [m.to for m in mailoutbox] == [["jj@dimagi.com"]]
     # box is jj's own machine and jj holds the key: theirs to finish, nobody else's to vouch for.
-    assert "your machine box" in mailoutbox[0].subject
-    assert "hand it over yourself" in mailoutbox[0].body
+    assert "Let your computer box work with Eva" in mailoutbox[0].subject
+    assert "let it in with one passkey touch" in mailoutbox[0].body
 
 
 def test_a_machine_its_own_person_can_grant_is_told_to_them_alone(fleet, mailoutbox, django_capture_on_commit_callbacks):
@@ -1860,7 +1860,7 @@ def test_a_machine_its_own_person_can_grant_is_told_to_them_alone(fleet, mailout
     _sweep(django_capture_on_commit_callbacks, t0)
     assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) == 1
     assert [m.to for m in mailoutbox] == [["mt@dimagi.com"]]      # not jj, the admin
-    assert "your machine mt-laptop" in mailoutbox[0].subject
+    assert "Let your computer mt-laptop work with Eva" in mailoutbox[0].subject
     assert "Nobody else has been asked" in mailoutbox[0].body
 
 
@@ -1892,7 +1892,7 @@ def test_a_machine_whose_person_is_waiting_too_is_asked_about_as_the_person_only
     t0 = timezone.now()
     _sweep(django_capture_on_commit_callbacks, t0)
     _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE)
-    assert [m.subject for m in mailoutbox if "ed10@dimagi.com" in m.subject and "first time" in m.subject]
+    assert [m.subject for m in mailoutbox if "ed10@dimagi.com" in m.subject and "first time" in m.body]
     assert not [m for m in mailoutbox if "DIM-SI-W021" in m.subject]
     notice = ZkGrantNotice.objects.get(agent=fleet.agent, kind="device", target=str(key.pk))
     assert notice.notified == {"folded_into_person": "ed10@dimagi.com"}
@@ -2637,9 +2637,9 @@ def test_a_keeper_reported_key_change_mails_the_holders_at_once_with_the_confirm
                             "current_jkt": _jkt(priv)}]).json() == {"stored": 1}
     assert _sweep(django_capture_on_commit_callbacks, timezone.now()) >= 1        # no grace period
     [msg] = [m for m in mailoutbox if "ed11@dimagi.com" in m.subject]
-    assert "new vault key" in msg.subject
+    assert "Is it really ed11@dimagi.com?" in msg.subject
     assert f"/w/connect/people/{ed.pk}/confirm-vault-key" in msg.body
-    assert "Keepers won't pass the key to a changed key until an admin confirms" in msg.body
+    assert "check first" in msg.body and "do not confirm" in msg.body
 
 
 # ---- a keeper's rotation, after a fleet's approval ended ---------------------------------

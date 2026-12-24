@@ -69,7 +69,7 @@ def _rows(now, *, agent_ids=None, anomaly=None):
     # (before this source existed) must not be told a second time.
     qs = (AgentCredentialAlert.objects.filter(kind__in=ANOMALIES, last_seen_at__gte=now - RECENT,
                                               notified__unified=KIND)
-          .select_related("agent", "runner").order_by("-last_seen_at"))
+          .select_related("agent", "runner", "user").order_by("-last_seen_at"))
     if agent_ids is not None:
         qs = qs.filter(agent_id__in=list(agent_ids))
     if anomaly is not None:
@@ -84,30 +84,27 @@ def _closed_since(keys) -> dict[str, dt.datetime]:
                                      closed_at__isnull=False).values_list("subject_key", "closed_at"))
 
 
-def _title(agent, anomaly: str, runner) -> str:
+def _title(agent, anomaly: str) -> str:
     name = agent.display_name or agent.slug
-    box = runner.name if runner is not None else "A box"
     return {
-        AgentCredentialAlert.NO_TURN: f"{box} read {name}'s secrets outside a turn",
-        AgentCredentialAlert.NO_TURN_CHECK: f"{box} read {name}'s secrets outside a turn (labelled a check)",
-        AgentCredentialAlert.BURST: f"Burst of reads of {name}'s secrets",
-        AgentCredentialAlert.DEVICE_PROOF: f"A request for {name}'s secrets from an unproven machine was refused",
+        AgentCredentialAlert.NO_TURN: f"{name}'s saved logins were opened while it was not working",
+        AgentCredentialAlert.NO_TURN_CHECK: f"Was someone checking {name}'s saved logins?",
+        AgentCredentialAlert.BURST: f"{name}'s saved logins were opened unusually often",
+        AgentCredentialAlert.DEVICE_PROOF: f"Canopy blocked a request for {name}'s saved logins",
     }[anomaly]
 
 
-def _body(rows) -> str:
+def _details(rows) -> str:
     newest = rows[0]
     count = sum(r.occurrences for r in rows)
     boxes = sorted({r.runner.name for r in rows if r.runner_id})
-    # What to do comes first: it is read on a phone, by someone who did not cause it.
-    lines = [vault_alerts.what_to_do(newest), newest.detail]
-    lines += vault_alerts.context_lines(newest.context or {})
+    lines = [newest.detail, *vault_alerts.context_lines(newest.context or {})]
     why = vault_alerts.why(newest)
     if why:
         lines.append(why)
     seen = f"Seen {count} time{'s' if count != 1 else ''} since {rows[-1].created_at:%Y-%m-%d %H:%M} UTC"
     lines.append(seen + (f", on {', '.join(boxes)}." if boxes else "."))
-    return "\n\n".join(lines)
+    return "\n".join(lines)
 
 
 def raise_for(agent, anomaly: str, rows) -> Raise | None:
@@ -122,10 +119,11 @@ def raise_for(agent, anomaly: str, rows) -> Raise | None:
     return Raise(
         subject_key=subject_key(agent.pk, anomaly),
         workspace=agent.workspace_id,
-        title=_title(agent, anomaly, newest.runner),
+        title=_title(agent, anomaly),
         url=url,
         scopes=(f"agent:{agent.slug}", f"workspace:{agent.workspace_id}", *[f"runner:{r}" for r in runners]),
-        body=_body(rows),
+        body=vault_alerts.what_to_do(newest),
+        details=_details(rows),
         # Which boxes did it: a repeat by the same boxes is the same problem (a dismiss
         # sticks); a box not seen before is news.
         fingerprint=f"{anomaly}:{','.join(runners) or 'no-box'}",
@@ -191,7 +189,7 @@ def actions(alert, user) -> list[Action]:
         out.append(Action("pause_runner", f"Pause {runner.name}", True))
     if agent.is_admin(user):
         if not agent.held:
-            out.append(Action("hold_agent", f"Put {agent.slug} on hold", True))
+            out.append(Action("hold_agent", f"Put {agent.display_name or agent.slug} on hold", True))
         out.append(DISMISS)
     return out
 

@@ -138,6 +138,11 @@ class Raise:
     `work` is for a source that starts its handler's work itself: `TO_START`, `STARTED`, or
     `NOTHING_OWED` (its handler is only waiting, for a deploy say). "" leaves it to `WORKER`.
 
+    `title`, `body` and `ask` are read by a person who does not know how canopy works: what
+    happened, and what to do. What only a mechanic needs (versions, ids, error text, commands)
+    goes in `details`: folded on screen, never mailed, and what an agent works from.
+    `plain.py` has the words, and a test holds every source to them.
+
     `inform` names people who are told but do not handle it (`Inform`): the
     framework's one notification path, for someone the condition affects.
     """
@@ -148,6 +153,7 @@ class Raise:
     url: str
     scopes: tuple[str, ...]
     body: str = ""
+    details: str = ""
     fingerprint: str = ""
     handler_agent: int | None = None
     handler_user: int | None = None
@@ -371,7 +377,7 @@ def _upsert(kind: str, severity: str, r: Raise, now) -> None:
     fingerprint = r.digest()
     source = source_for(kind)
     fields = dict(workspace_id=r.workspace, scopes=list(r.scopes), severity=severity, title=r.title[:TITLE_MAX],
-                  body=r.body, url=r.url, fingerprint=fingerprint)
+                  body=r.body, details=r.details, url=r.url, fingerprint=fingerprint)
     with transaction.atomic():
         alert = _find_locked(kind, r.subject_key)
         if alert is None:

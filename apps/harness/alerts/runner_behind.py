@@ -59,15 +59,17 @@ def _age(delta: timedelta) -> str:
 def _raise(runner, behind: runner_behind.Behind, now) -> Raise:
     cli = next(p for p in behind.parts if p.name == runner_behind.CANOPY)
     far = f" ({cli.how_far()} behind)" if cli.how_far() else ""
-    title = (f"{runner.name} has run canopy {cli.have} for {_age(now - cli.since)}; "
-             f"{cli.want} has shipped{far}")
+    title = f"{runner.name} has not updated Canopy for {_age(now - cli.since)}"
+    body = ("It still works, but it misses recent fixes. Press Refresh on its page. If it is still behind "
+            "after that, ask your agent to look into it.")
     others = [p.line() for p in behind.parts if p.name != runner_behind.CANOPY]
-    fix = ("A Refresh on its page re-runs its bootstrap, which installs the current canopy CLI. "
-           if runner.kind == Runner.CLOUD else
-           "A Refresh on its page updates its plugins and the canopy CLI in place. ")
-    body = (f"Behind since {cli.since:%d %b %H:%M} UTC. {fix}"
-            "If it refreshed after the release and is still behind, its canopy.cli check says why."
-            + (f" Also behind: {'; '.join(others)}." if others else ""))
+    details_fix = ("A Refresh on its page re-runs its bootstrap, which installs the current canopy CLI. "
+                   if runner.kind == Runner.CLOUD else
+                   "A Refresh on its page updates its plugins and the canopy CLI in place. ")
+    details = (f"It runs canopy {cli.have}; {cli.want} has shipped{far}. "
+               f"Behind since {cli.since:%d %b %H:%M} UTC. {details_fix}"
+               "If it refreshed after the release and is still behind, its canopy.cli check says why."
+               + (f" Also behind: {'; '.join(others)}." if others else ""))
     slugs = agents_routed_to(runner).values_list("slug", flat=True)
     return Raise(
         subject_key=f"{KIND}:{runner.pk}",
@@ -76,6 +78,7 @@ def _raise(runner, behind: runner_behind.Behind, now) -> Raise:
         url=runner_path(runner),
         scopes=(f"runner:{runner.pk}", f"workspace:{runner.workspace_id}", *[f"agent:{s}" for s in slugs]),
         body=body,
+        details=details,
         fingerprint=f"canopy:{cli.have}",
     )
 
@@ -119,7 +122,7 @@ def actions(alert, user) -> list[Action]:
     runner = _runner_of(alert)
     if runner is None or not can_administer_runner(user, runner):
         return []
-    return [Action("open", "Open runner", True, href=runner_path(runner)), DISMISS]
+    return [Action("open", "Open this computer", True, href=runner_path(runner)), DISMISS]
 
 
 def perform(alert, user, action_id) -> None:

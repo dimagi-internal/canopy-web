@@ -93,7 +93,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent
 
-from apps.attention import alerts
+from apps.attention import alerts, plain
 from apps.attention.models import Alert
 from apps.workspaces import services as wsvc
 
@@ -391,7 +391,6 @@ def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> bool:
     whether that runner runs the recorded fix. True when the debugger should look again."""
     inv.recurred_after_resolve = True
     has = runner_has_fix(runner, inv)
-    name = runner.name if runner is not None else "a runner canopy does not know"
     login = login_refusal.google_login_refused(inv.sample_note)
     if inv.fix_commit and has is False and not login:
         # The fix is merged, not live there: this is the old code failing as
@@ -400,24 +399,22 @@ def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> bool:
         return False
     if _debugger_may_retry(inv):
         return True
-    sha = inv.fix_commit[:10]
     if login:
         # Its last cause says nothing about this one: a login can be revoked again on any
         # code, so it is never filed as an old fix not deployed, nor called one that failed.
-        ask = (f"Google refused {agent_slug}'s login again, on {name}. Reconnect its Google mailbox in its "
-               f"Settings → Credentials; until then its Gmail and Drive turns fail.")
+        ask = (f"Google is refusing {_name(agent_slug)}'s login again. Reconnect its Google mailbox in its Settings, under "
+               f"Credentials. Until then it cannot use Gmail or Drive.")
     elif has:
-        ask = f"It came back on {name}, which runs the fix {sha}: the fix did not hold."
+        ask = "It was fixed, but it is happening again. Ask your agent to look for a different cause."
     elif inv.fix_commit:
-        ask = (f"It came back on {name} after the fix {sha}; canopy cannot tell whether "
-               f"that runner runs it.")
+        ask = "It was fixed, but it is happening again. Ask your agent to check that the fix reached every computer."
     else:
-        ask = _came_back_ask(inv, agent_slug, name)
+        ask = _came_back_ask(inv, agent_slug)
     with_person(inv, debugger.owner if debugger is not None else None, ask)
     return False
 
 
-def _came_back_ask(inv, agent_slug: str, runner_name: str) -> str:
+def _came_back_ask(inv, agent_slug: str) -> str:
     """The ask for a failure that recurred after a resolve that named no fix.
 
     Say WHO it came back on, and what it still needs. A resolve from the alert's
@@ -425,8 +422,9 @@ def _came_back_ask(inv, agent_slug: str, runner_name: str) -> str:
     hand-off ask it recorded (`resolve_from_alert`), never the button's label
     (investigation 38: "It came back after it was resolved: Resolved from the
     alert" told the reader nothing, while the debugger's ask, "Budgy has no
-    Salesforce access: attach the vault or tell the requester", was lost)."""
-    where = f"on {agent_slug} ({runner_name})" if agent_slug else f"on {runner_name}"
+    Salesforce access: attach the vault or tell the requester", was lost).
+    What failed this time, and last time's cause, are on the investigation the alert opens."""
+    who = f"{_name(agent_slug)} has the same problem again" if agent_slug else "The same problem is back"
     resolution = _SPACE.sub(" ", inv.resolution_note or "").strip()
     for button in (ALERT_RESOLVED, _LEGACY_ALERT_RESOLVED):
         if resolution.startswith(button):
@@ -434,19 +432,18 @@ def _came_back_ask(inv, agent_slug: str, runner_name: str) -> str:
             if still.lower().startswith("it needed:"):
                 still = still[len("it needed:"):].strip()
             if still:
-                return f"It came back {where} after it was marked resolved with nothing fixed. Still needed: {still}"
-            return (f"It came back {where} after it was marked resolved with nothing fixed, "
-                    f"and no cause was recorded. Fix the cause, or say why it is expected.")
-    # Lead with THIS failure: when, and what it said. The resolution is history; on
-    # its own it reads as an old alert re-sent. The ask is clipped at ASK_MAX, so
-    # what is new goes first.
-    when = inv.last_seen.strftime("%d %b %H:%M UTC").lstrip("0") if inv.last_seen else "just now"
-    now_said = _SPACE.sub(" ", inv.sample_note or "").strip()
-    earlier = ""
-    if inv.resolved_at:
-        earlier = f" (resolved {inv.resolved_at.strftime('%d %b').lstrip('0')})"
-    return (f"It came back {where} at {when}: {now_said or 'no note'} "
-            f"Last time{earlier}: {resolution or 'no note'}")
+                return f"{who}, because it was marked fixed without a fix. Still needed: {still}"
+            return (f"{who}, because it was marked fixed without a fix. Ask your agent to find the cause, or "
+                    f"close this if you expect it.")
+    # A resolve that recorded what a person was asked to do (`resolve`) says so again.
+    _, _, needed = resolution.partition("It needed: ")
+    if needed:
+        return f"{who}, after it was fixed. Check that this is still done: {needed}"
+    return f"{who}, after it was fixed. Ask your agent to look for a different cause."
+
+
+def _name(slug: str) -> str:
+    return Agent.objects.filter(slug=slug).values_list("name", flat=True).first() or slug
 
 
 def with_person(inv, person, ask: str) -> None:
@@ -1128,6 +1125,8 @@ def hand_off(inv: FailureInvestigation, *, ask: str, to=None, by=None) -> Failur
     person = to or default_person(inv)
     if person is None:
         raise ValueError("there is no one to hand it to: name `to`")
+    if by is not None and Agent.objects.filter(user=by).exists():
+        plain.refuse_jargon(ask)  # an agent wrote it: for the person, not for whoever builds canopy
     with_person(inv, person, ask)
     inv.save()
     sync_alert(inv, by=by)

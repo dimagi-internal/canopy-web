@@ -20,6 +20,11 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
 - `workspace` is NOT NULL; `scopes` (`workspace:<slug>`, `runner:<pk>`,
   `agent:<slug>`) say which screens it belongs on. `title`/`body` use the names
   people gave things (a token's label), never a slot name like `subscription-1`.
+- **`title` and `body` are for a person; `details` is for whoever fixes it.** The first two say what
+  happened and what to do in everyday words. Versions, ids, error text and commands go in `details`: folded
+  on screen, never mailed, read by the agent that has it. `apps/attention/plain.py` holds the words a person
+  is not sent; `tests/test_alerts_plain_words.py` holds every source to it, and a line an agent writes for a
+  person (`hand_off_alert`, `hand_off_failure_investigation`) is refused with the words to take out.
 - `handler_agent` / `handler_user` — who has it: an agent working it (shown,
   **silent**: nobody is notified), a person it was handed to (told once, on the
   hand-off), or neither (the people holding a closing action).
@@ -118,7 +123,7 @@ kind by adding a module and a `SOURCES` entry; the registry test in
 - **`vault_read_anomaly` is one alert per (agent, anomaly kind)** (`apps/agents/alerts_vault_read.py`
   docstring: the kinds, who is told, the closing actions): raised at once by the vault path, no
   email of its own; a repeat tells no one again, a dismiss holds only while the same boxes do it,
-  and a read after a close reopens it. Its body opens with what to do (`vault_alerts._DO`). A refusal
+  and a read after a close reopens it. Its body is what happened and the one question only the owner can answer (`vault_alerts._DO`). A refusal
   nobody can act on is an `agent.credentials.refused` event, not an alert: a known box that does not run the
   agent, a person's own pending key, a serving machine's proof that only arrived too late
   (`late_proof_refused`: it slept mid-request), and a request on the login canopy-web issued

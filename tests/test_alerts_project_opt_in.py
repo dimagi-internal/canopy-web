@@ -38,7 +38,7 @@ def test_an_owner_who_chose_nothing_is_told_and_only_they_see_it(box):
     alerts.tick(timezone.now())
     [a] = _open()
     assert a.subject_key == f"user:{box['jj'].pk}"
-    assert a.title == "Canopy is off in every repo on jj-mbp"
+    assert a.title == "Choose which projects Canopy may use on jj-mbp"
     assert f"runner:{box['runner'].pk}" in a.scopes
     assert [x.id for x in src.actions(a, box["jj"])] == ["choose", "dismiss"]
     assert src.actions(a, box["other"]) == []
@@ -70,4 +70,4 @@ def test_two_boxes_are_one_alert(box):
                           capabilities={"projects": ["ace"]})
     alerts.tick(timezone.now())
     [a] = _open()
-    assert a.title == "Canopy is off in every repo on jj-mbp, jj-mini"
+    assert a.title == "Choose which projects Canopy may use on jj-mbp, jj-mini"

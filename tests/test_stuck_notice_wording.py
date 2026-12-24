@@ -208,7 +208,7 @@ def test_your_own_text_in_the_prompt_box_is_yours_to_clear(w, monkeypatch):
                                                                "why": feed.PROMPT_HELD, "delayed": None})
     _mail(w)
     base_tick()
-    assert "What you need to do: Open the session and send or clear the text in its prompt box." in _body()[1]
+    assert "What you need to do: Open the session and send or clear that text." in _body()[1]
 
 
 # --- one fault, one notice ----------------------------------------------------------

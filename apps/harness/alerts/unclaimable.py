@@ -120,8 +120,8 @@ def fingerprint(stuck: Stuck) -> str:
 
 def _title(agent, n: int) -> str:
     if n == 1:
-        return f"1 turn for {agent.name} is stuck: no runner can take it"
-    return f"{n} turns for {agent.name} are stuck: no runner can take them"
+        return f"1 request to {agent.name} is stuck: no computer can run it"
+    return f"{n} requests to {agent.name} are stuck: no computer can run them"
 
 
 def reconcile(now) -> list[Raise]:
@@ -137,6 +137,8 @@ def reconcile(now) -> list[Raise]:
             workspace=agent.workspace_id,
             title=_title(agent, len(found.turns)),
             url=turns_path(agent),
+            body="They start by themselves once it has a computer it can use. Choose one, or cancel them.",
+            details="\n".join(sorted(found.reasons)),
             scopes=(f"agent:{slug}", f"workspace:{agent.workspace_id}"),
             fingerprint=fingerprint(found),
         ))
@@ -167,8 +169,8 @@ def actions(alert, user) -> list[Action]:
     cancel = _cancellable_stuck(agent, user)
     if not cancel and not perms.can(user, agent.workspace_id, perms.AGENT_WORK):
         return []
-    return [Action("route", "Fix routing", True, href=settings_path(agent))] + (
-        [Action("cancel", "Cancel turns", True)] if cancel else [])
+    return [Action("route", "Choose its computer", True, href=settings_path(agent))] + (
+        [Action("cancel", "Cancel these requests", True)] if cancel else [])
 
 
 def perform(alert, user, action_id) -> None:

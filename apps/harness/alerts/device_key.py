@@ -78,10 +78,12 @@ def pending_raise(key) -> Raise | None:
     return Raise(
         subject_key=f"{PENDING}:{key.pk}",
         workspace=workspace,
-        title=f"{runner.name} has a new device key waiting for approval",
+        title=f"Is {runner.name} your computer? It is waiting for your approval",
         url=approve_path(key),
         scopes=_scopes(runner, workspace),
-        body=(key.label or "").strip(),
+        body=("A new computer asked to work for Canopy. If you just set it up, approve it with one passkey "
+              "touch. If you did not, reject it."),
+        details=(key.label or "").strip(),
         fingerprint=str(key.pk),
     )
 
@@ -100,18 +102,16 @@ def reapproval_raise(key, which: str) -> Raise | None:
     workspace = workspace_of(runner)
     if not thumb or workspace is None:
         return None
-    where = f"{runner.name}, the canopy runner on {machine(key)},"
+    where = f"{runner.name} ({machine(key)})"
+    details = f"A new {'RSA-4096' if which == RSA else 'P-256'} key for reading agents' secrets waits for approval."
     if which == RSA:
-        title = f"{runner.name} is adding an RSA key"
-        body = (f"{where} is adding an RSA-4096 key for reading agents' private secrets, beside the "
-                f"key you approved before (the move off P-256). It is the same machine. It keeps "
-                f"reading what it reads today; approve the RSA key — one passkey touch — and new "
-                f"secrets are sealed to it.")
+        title = f"Approve a security upgrade for {runner.name}"
+        body = (f"{where} is the computer you approved before, moving to stronger encryption. It stays "
+                f"online and nothing is broken. Approve it with one passkey touch.")
     else:
-        title = f"{runner.name} needs re-approving"
-        body = (f"{where} has a new key for reading agents' private secrets. It stays "
-                f"online and keeps running other agents, but it cannot read those secrets until you "
-                f"approve the new key — one passkey touch, which also gives it access.")
+        title = f"Approve {runner.name} again"
+        body = (f"{where} changed the key it uses to open agents' saved logins. It stays online, but some "
+                f"agents cannot work on it until you approve it with one passkey touch.")
     return Raise(
         subject_key=f"{REAPPROVAL}:{key.pk}:{which}:{thumb[:_THUMB]}",
         workspace=workspace,
@@ -119,6 +119,7 @@ def reapproval_raise(key, which: str) -> Raise | None:
         url=approve_path(key),
         scopes=_scopes(runner, workspace),
         body=body,
+        details=details,
         fingerprint=f"{which}:{thumb[:_THUMB]}",
     )
 
@@ -128,16 +129,17 @@ def rekeyed_raise(key, *, adopted: bool = False) -> Raise | None:
     workspace = workspace_of(runner)
     if key.status != RunnerDeviceKey.ACTIVE or workspace is None:
         return None
-    how = ("moved to its own Unix user on its machine" if adopted
-           else "re-paired on its machine (a replaced or rebuilt instance)")
+    how = ("It moved to its own Unix user on its machine" if adopted
+           else "It re-paired on its machine (a replaced or rebuilt instance)")
     return Raise(
         subject_key=f"{REKEYED}:{key.pk}:{key.jkt[:_THUMB]}",
         workspace=workspace,
-        title=f"{runner.name} has a new key",
+        title=f"Did you set up {runner.name} again?",
         url=approve_path(key),
         scopes=_scopes(runner, workspace),
-        body=(f"{runner.name} {how}: its sign-in key was replaced. It keeps its runner, its routing "
-              f"and its access. If you did not replace or rebuild this box, revoke the key now."),
+        body=(f"{runner.name} signed in to Canopy as if it had been set up again. If that was you, close this. "
+              f"If it was not, remove its access now."),
+        details=f"{how}: its sign-in key was replaced. It keeps its routing and its access.",
         fingerprint=key.jkt[:_THUMB],
     )
 
@@ -169,7 +171,7 @@ def _still_true(alert, key, shape: str, extra: list[str], now) -> bool:
 def _again(alert) -> Raise:
     """The raise an event made, as it was made: reconcile only says it still holds."""
     return Raise(subject_key=alert.subject_key, workspace=alert.workspace_id, title=alert.title,
-                 url=alert.url, scopes=tuple(alert.scopes or ()), body=alert.body,
+                 url=alert.url, scopes=tuple(alert.scopes or ()), body=alert.body, details=alert.details,
                  fingerprint=alert.fingerprint)
 
 
@@ -213,15 +215,15 @@ def actions(alert, user) -> list[Action]:
     if shape == PENDING:
         if not may_trust_device_keys(user, runner):
             return []
-        out = [Action("approve", "Approve key", True, href=approve_path(key))]
+        out = [Action("approve", "Approve", True, href=approve_path(key))]
         if can_administer_runner(user, runner):  # the revoke route's own gate
-            out.append(Action("reject", "Reject key", True))
+            out.append(Action("reject", "Reject", True))
         return out
     out = []
     if shape == REAPPROVAL and may_trust_device_keys(user, runner):
-        out.append(Action("approve", "Approve key", True, href=approve_path(key)))
+        out.append(Action("approve", "Approve", True, href=approve_path(key)))
     if can_administer_runner(user, runner):
-        out.append(Action("revoke", "Revoke key", True))
+        out.append(Action("revoke", "Remove its access", True))
         if shape == REKEYED:
             out.append(DISMISS)
     return out

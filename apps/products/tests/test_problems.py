@@ -130,10 +130,10 @@ def test_a_refused_key_in_a_background_job_is_one_problem_one_alert_and_comes_ba
     assert row.type.endswith("KeyRefusedError") and [f["function"] for f in row.frames][-2:] == [
         "_review_each", "_ask_the_model"]
     alert = Alert.objects.get()
-    assert (alert.status, alert.handler_agent) == (Alert.OPEN, world["keeper"]) and "KeyRefusedError" in alert.title
+    assert (alert.status, alert.handler_agent) == (Alert.OPEN, world["keeper"]) and "KeyRefusedError" in alert.details
     turn = turns().get()
     assert turn.agent == world["keeper"] and f"/investigations/{row.investigation_id}" not in turn.prompt
-    kept = json.dumps([row.frames, row.type, row.investigation.sample_note, alert.title, alert.body, turn.prompt])
+    kept = json.dumps([row.frames, row.type, row.investigation.sample_note, alert.title, alert.body, alert.details, turn.prompt])
     for said in ("sk-live-1", "pat@example.org", "x-api-key", "review failed"):
         assert said not in kept
     assert mail.outbox == []                                    # an agent has it: nobody is told
@@ -151,7 +151,7 @@ def test_a_refused_key_in_a_background_job_is_one_problem_one_alert_and_comes_ba
     alert.refresh_from_db()
     assert (row.status, row.why, row.returns, row.count) == ("open", "returned", 1, 125)
     assert ProductProblem.objects.count() == Inv.objects.count() == Alert.objects.count() == 1
-    assert alert.status == Alert.OPEN and "back after it was fixed" in alert.title
+    assert alert.status == Alert.OPEN and "back after it was fixed" in alert.details
 
 
 # ---- what is stored ------------------------------------------------------------------
@@ -395,7 +395,7 @@ def test_what_its_agent_could_not_hold_goes_to_a_person_once(world, django_captu
             report(world, problem(at=later), now=later)
     inv = Inv.objects.get()
     assert turns().count() == 2 and (inv.status, inv.handler) == (Inv.ESCALATED, world["owner"])
-    assert len(mail.outbox) == 1 and "Tried" in mail.outbox[0].body
+    assert len(mail.outbox) == 1 and "has tried 2 times" in mail.outbox[0].body
     with django_capture_on_commit_callbacks(execute=True):
         report(world, problem())
     assert len(mail.outbox) == 1
@@ -485,7 +485,7 @@ def test_a_product_that_stops_reporting_is_a_problem_until_it_reports(world, mon
     c = as_user(world["viewer"])
     got = c.get("/api/products/shop/problems").json()
     assert got["state"] == "stopped" and got["problems"][0]["kind"] == "silence"
-    assert "stopped reporting" in Alert.objects.get().title and turns().count() == 1
+    assert "stopped reporting" in Alert.objects.get().details and turns().count() == 1
     report(world)
     assert Alert.objects.get().status == Alert.RESOLVED
     got = c.get("/api/products/shop/problems").json()
@@ -515,7 +515,7 @@ def test_a_worker_that_dies_behind_a_healthy_website_is_a_problem(world, monkeyp
     assert got["state"] == "reporting"
     assert [(p["source"], p["state"]) for p in got["parts"]] == [("web", "reporting"), ("worker", "stopped")]
     assert [(p["kind"], p["source"]) for p in got["problems"]] == [("silence", "worker")]
-    assert "its background worker stopped reporting" in Alert.objects.get().title
+    assert "its background worker stopped reporting" in Alert.objects.get().details
     assert "background worker is down" in turns().get().prompt
     report(world, source="web")                                 # the website cannot answer for the worker
     assert ProductProblem.objects.get().status == "open"

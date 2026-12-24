@@ -44,12 +44,12 @@ note is turn content, and to the person it was handed to, whose alert carries th
 ask and not the note. There is no single-failure page, so "open" goes to the
 agent's Turns tab (or the workspace activity log) where the failed turns are.
 
-A person's alert says what they are asked to do, in the debugger's words, and
-leaves the runner's raw error out: it stays on the investigation. Its title says
-only which agent failed where, plus whose login when that is the cause.
+Its title and body are for a person (`title_for`, `body_for`): who could not do it, and that an
+agent has it, or what they are asked to do in the debugger's words. The error is `details`, and
+only while an agent has it: the person it is handed to reads it on the investigation.
 
-Any other title names the agents and runners and the first sentence of the sample
-note, never an investigation id or fingerprint. An abort on the agent's own credentials
+The first line of `details` (`summary_for`) names the agents and runners and the first sentence of
+the sample note, never an investigation id or fingerprint. An abort on the agent's own credentials
 (`turn_abort.abort_note`, "… failed on the agent's credentials: <error>") is said
 as what it is — whose login, for which service, and the error — not as a raw
 `mcp__plugin_…` tool id (investigation 38: "turns keep failing on cloud-ec2-live:
@@ -126,21 +126,51 @@ def _what_failed(inv) -> str:
 
 
 def title_for(inv) -> str:
+    """What went wrong, for a person: who could not do it. Where and why are `details_for`."""
+    if inv.is_product:
+        what = f"{investigation_subjects.of(inv).name(inv)} has a problem"
+    else:
+        who = [_name(s) for s in (inv.agents or [])[:3]] or ["An agent"]
+        keeps = "keep failing to finish work" if len(who) > 1 else "keeps failing to finish work"
+        what = f"{' and '.join(who)} {keeps if (inv.occurrences or 0) > 1 else 'could not finish something'}"
+    if inv.status == FailureInvestigation.PENDING_DEPLOY:
+        return f"{what}: the fix is on its way"
+    return f"{what} and needs you" if inv.status in PERSON_STATUSES else what
+
+
+def _name(slug: str) -> str:
+    return Agent.objects.filter(slug=slug).values_list("name", flat=True).first() or slug
+
+
+def body_for(inv) -> str:
+    if inv.status in PERSON_STATUSES:
+        return inv.ask or "An agent looked into it and could not fix it. Open it to see what it found."
+    if inv.status == FailureInvestigation.PENDING_DEPLOY:
+        return "Nothing is needed from you. It is fixed, and the fix is being put in place."
+    agent = auto_debug.investigator(inv)
+    return f"Nothing is needed from you. {agent.name if agent is not None else 'An agent'} is looking into it."
+
+
+def details_for(inv) -> str:
+    """The failure for whoever fixes it. "" once a person has it: the note is turn content, which
+    the runner's owner it was handed to may not read (the investigation's page checks)."""
+    if inv.status in PERSON_STATUSES:
+        return ""
+    return f"{summary_for(inv)}\n\n{(inv.sample_note or '')[:1000]}".strip()
+
+
+def summary_for(inv) -> str:
+    """The failure in one technical line, for whoever fixes it."""
     if inv.is_product:   # canopy's own line about it: the product, the class and where (`problem_prompt.summary`)
-        said = _first_sentence((inv.sample_note or "").split("\n", 1)[0])
-        return f"Needs you — {said}" if inv.status in PERSON_STATUSES else said
+        return _first_sentence((inv.sample_note or "").split("\n", 1)[0])
     runners = ", ".join(inv.runners or []) or "the fleet"
     agents = ", ".join(inv.agents or [])
     where = f"for {agents} on {runners}" if agents else f"on {runners}"
     # One failure is not a pattern: saying "keep failing" sends the reader looking
     # for an outage.
     subject = "turns keep failing" if (inv.occurrences or 0) > 1 else "a turn failed"
-    lead = {
-        FailureInvestigation.PENDING_DEPLOY: f"Fix pending deploy {where}",
-        FailureInvestigation.ESCALATED: f"Needs you — {subject} {where}",
-    }.get(inv.status, f"{subject[0].upper()}{subject[1:]} {where}")
-    if inv.status in PERSON_STATUSES and inv.ask and not _CREDENTIAL_ABORT.search(inv.sample_note or ""):
-        return lead
+    lead = (f"Fix pending deploy {where}" if inv.status == FailureInvestigation.PENDING_DEPLOY
+            else f"{subject[0].upper()}{subject[1:]} {where}")
     return f"{lead}: {_what_failed(inv)}"
 
 
@@ -202,19 +232,18 @@ def _handler(inv) -> tuple[int | None, int | None]:
 
 def raise_for(inv) -> Raise:
     agent_id, user_id = _handler(inv)
-    body = (inv.sample_note or "")[:1000]
     workspace = inv.workspace_id
     if inv.status in PERSON_STATUSES:
-        body = inv.ask or body
         if inv.handler is not None:
             workspace = auto_debug.handling_workspace(inv.handler, inv) or workspace
     return Raise(
         subject_key=subject_key(inv),
         workspace=workspace,
         title=title_for(inv),
+        details=details_for(inv),
         url=page_path(inv, workspace),
         scopes=_scopes(inv),
-        body=body,
+        body=body_for(inv),
         # Not occurrences: a repeat is not a new fact. Who has it is.
         fingerprint=f"{inv.status}:{agent_id or ''}:{user_id or ''}",
         handler_agent=agent_id,
@@ -246,10 +275,10 @@ def actions(alert, user) -> list[Action]:
     theirs = alert.handler_user_id is not None and alert.handler_user_id == user.pk
     if inv is None or not (theirs or auto_debug.can_handle(user, alert.workspace_id)):
         return []
-    where = (Action("product", "See the product's problems", False, href=product_path(inv)) if inv.is_product
-             else Action("turns", "See failed turns", False, href=failed_turns_path(inv)))
-    return [Action("open", "Open the investigation", False, href=page_path(inv, alert.workspace_id)), where,
-            Action("mark_resolved", "Mark resolved", True),
+    where = (Action("product", "See its problems", False, href=product_path(inv)) if inv.is_product
+             else Action("turns", "See what failed", False, href=failed_turns_path(inv)))
+    return [Action("open", "See what was found", False, href=page_path(inv, alert.workspace_id)), where,
+            Action("mark_resolved", "It is fixed", True),
             DISMISS]
 
 

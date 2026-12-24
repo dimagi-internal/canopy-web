@@ -329,7 +329,7 @@ def test_a_failure_that_comes_back_after_resolve_goes_to_a_person_with_no_turn(
         _fail(ace, runner, "boom")
     inv.refresh_from_db()
     assert inv.status == FailureInvestigation.ESCALATED and inv.handler_id == ada.owner_id
-    assert "restarted emdash" in inv.ask
+    assert inv.ask.startswith("ace has the same problem again, after it was fixed.")
     assert _debug_turns().count() == 1
     alert = _alert(inv)
     assert alert.status == Alert.OPEN and alert.handler_user_id == ada.owner_id and alert.handler_agent_id is None
@@ -359,8 +359,8 @@ def test_a_recurrence_after_a_button_resolve_says_who_and_what_is_still_needed(
         _fail(ace, runner, "boom")
     inv.refresh_from_db()
     assert inv.status == FailureInvestigation.ESCALATED
-    assert inv.ask == (f"It came back on ace (haldimagi-mbp-cdp) after it was marked resolved with "
-                       f"nothing fixed. Still needed: {ask}")
+    assert inv.ask == ("ace has the same problem again, because it was marked fixed without a fix. "
+                       f"Still needed: {ask}")
     assert inv.agents == ["budgy", "ace"]
 
     # Resolved from the button again and back again: the ask is carried, never nested.
@@ -368,13 +368,13 @@ def test_a_recurrence_after_a_button_resolve_says_who_and_what_is_still_needed(
         auto_debug.resolve_from_alert(inv)
         _fail(budgy, runner, "boom")
     inv.refresh_from_db()
-    assert inv.ask == (f"It came back on budgy (haldimagi-mbp-cdp) after it was marked resolved with "
-                       f"nothing fixed. Still needed: {ask}")
+    assert inv.ask == ("budgy has the same problem again, because it was marked fixed without a fix. "
+                       f"Still needed: {ask}")
     assert inv.agents == ["ace", "budgy"]  # most recent last
 
 
 @pytest.mark.parametrize("note", ["Resolved from the alert", "Marked resolved from the alert; nothing was fixed."])
-def test_a_recurrence_after_a_button_resolve_with_no_ask_says_no_cause_was_recorded(
+def test_a_recurrence_after_a_button_resolve_with_no_ask_asks_for_the_cause(
         ada, ws, runner, note, django_capture_on_commit_callbacks):
     ace = _agent(ws, "ace")
     with django_capture_on_commit_callbacks(execute=True):
@@ -384,17 +384,17 @@ def test_a_recurrence_after_a_button_resolve_with_no_ask_says_no_cause_was_recor
         _finish_debug_turns()
         _fail(ace, runner, "boom")
     inv.refresh_from_db()
-    assert inv.ask.startswith("It came back on ace (haldimagi-mbp-cdp) after it was marked resolved with nothing "
-                              "fixed, and no cause was recorded.")
+    assert inv.ask.startswith("ace has the same problem again, because it was marked fixed without a fix. "
+                              "Ask your agent to find the cause")
     assert "Resolved from the alert" not in inv.ask
 
 
 
-def test_a_recurrence_after_a_real_resolve_leads_with_the_new_failure(
+def test_a_recurrence_after_a_real_resolve_says_it_is_happening_again(
         ada, ws, runner, django_capture_on_commit_callbacks):
     """Investigation 66: the recurrence mail quoted only the 14 Dec resolution, so on
-    16 Dec the owner asked why he got "a message from a long time ago". The new
-    failure, and when it happened, comes first; the old resolution follows."""
+    16 Dec its owner asked why they got "a message from a long time ago". It says the
+    problem is back; the error and the old resolution stay on the investigation."""
     ace = _agent(ws, "ace")
     with django_capture_on_commit_callbacks(execute=True):
         _fail(ace, runner, "first boom")
@@ -403,9 +403,8 @@ def test_a_recurrence_after_a_real_resolve_leads_with_the_new_failure(
         _finish_debug_turns()
         _fail(ace, runner, "first boom")
     inv.refresh_from_db()
-    assert inv.ask.startswith("It came back on ace (haldimagi-mbp-cdp) at ")
-    assert inv.ask.index("first boom") < inv.ask.index("Last time")
-    assert "the old story" in inv.ask
+    assert inv.ask == "ace has the same problem again, after it was fixed. Ask your agent to look for a different cause."
+    assert "first boom" in inv.sample_note and "the old story" in inv.resolution_note
 
 
 def _code(runner, sha, committed):
@@ -429,7 +428,8 @@ def test_a_recurrence_on_a_runner_without_the_fix_only_counts(ada, ws, runner, d
     assert inv.status == FailureInvestigation.PENDING_DEPLOY
     alert = _alert(inv)
     assert alert.status == Alert.OPEN and alert.handler_agent_id == ada.pk   # quiet, still the agent's
-    assert alert.title.startswith("Fix pending deploy for ace on haldimagi-mbp-cdp")
+    assert alert.title.endswith("the fix is on its way")
+    assert alert.details.startswith("Fix pending deploy for ace on haldimagi-mbp-cdp")
 
     _finish_debug_turns()
     with django_capture_on_commit_callbacks(execute=True):
@@ -467,7 +467,7 @@ def test_a_recurrence_on_a_runner_that_runs_the_fix_reopens_it_for_a_person(
         _fail(ace, runner, "boom")
     inv.refresh_from_db()
     alert = _alert(inv)
-    assert inv.status == FailureInvestigation.ESCALATED and "the fix did not hold" in inv.ask
+    assert inv.status == FailureInvestigation.ESCALATED and "It was fixed, but it is happening again" in inv.ask
     assert alert.status == Alert.OPEN and alert.handler_user_id == ada.owner_id   # the SAME alert, reopened
     assert Alert.objects.filter(kind="turn_failure").count() == 1
     assert _debug_turns().count() == 1 and _notified(inv) == [[ada.owner_id]]
@@ -504,7 +504,7 @@ def test_the_debuggers_own_fix_not_holding_gets_one_more_debug_turn_then_a_perso
 
     assert fail_and_fix("") == FailureInvestigation.ESCALATED
     inv.refresh_from_db()
-    assert _debug_turns().count() == 2 and inv.handler_id == ada.owner_id and "did not hold" in inv.ask
+    assert _debug_turns().count() == 2 and inv.handler_id == ada.owner_id and "happening again" in inv.ask
 
 
 def test_the_debugger_hands_off_then_closes_it_once_the_person_fixed_it(
@@ -545,7 +545,7 @@ def test_the_debugger_hands_off_then_closes_it_once_the_person_fixed_it(
         _fail(_agent(ws, "ace"), runner, "boom")
     inv.refresh_from_db()
     assert inv.status == FailureInvestigation.ESCALATED
-    assert "It needed: Sign Claude back in on cloud-ec2-2." in inv.ask
+    assert "still done: Sign Claude back in on cloud-ec2-2." in inv.ask
 
 
 def test_a_hand_off_to_someone_who_cannot_handle_it_is_refused(ada, ws, runner):

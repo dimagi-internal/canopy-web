@@ -62,8 +62,8 @@ def test_config_stuck_turns_raise_one_alert_per_agent(fleet):
     out = {r.subject_key: r for r in src.reconcile(timezone.now())}
     assert set(out) == {"agent:eva:unclaimable", "agent:hal:unclaimable"}
     eva = out["agent:eva:unclaimable"]
-    assert eva.title == "2 turns for Eva are stuck: no runner can take them"
-    assert out["agent:hal:unclaimable"].title == "1 turn for Hal is stuck: no runner can take it"
+    assert eva.title == "2 requests to Eva are stuck: no computer can run them"
+    assert out["agent:hal:unclaimable"].title == "1 request to Hal is stuck: no computer can run it"
     assert eva.workspace == "dimagi"
     assert eva.scopes == ("agent:eva", "workspace:dimagi")
     assert eva.url == "/w/dimagi/agents/eva/turns"
@@ -72,7 +72,7 @@ def test_config_stuck_turns_raise_one_alert_per_agent(fleet):
     t3 = _stuck_turn(fleet["eva"], "d")
     (again,) = [r for r in src.reconcile(timezone.now()) if r.subject_key == "agent:eva:unclaimable"]
     assert again.digest() == before  # same cause: a repeat, not a new fact
-    assert again.title == "3 turns for Eva are stuck: no runner can take them"
+    assert again.title == "3 requests to Eva are stuck: no computer can run them"
     assert len(set(Turn.objects.filter(agent=fleet['eva']).values_list('pk', flat=True))
                & {t1.pk, t2.pk, t3.pk}) == 3
 
@@ -148,7 +148,7 @@ def test_dismiss_sticks_when_the_stuck_set_shrinks_or_grows_with_the_same_cause(
     alerts.tick(timezone.now())
     a = _alert()
     assert a.status == Alert.DISMISSED
-    assert a.title == "2 turns for Eva are stuck: no runner can take them"
+    assert a.title == "2 requests to Eva are stuck: no computer can run them"
     assert mail.outbox == []  # nobody is mailed again
     assert not a.events.filter(kind__in=["reopened", "changed"]).exists()
 

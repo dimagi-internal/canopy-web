@@ -43,9 +43,9 @@ def reconcile(now) -> list[Raise]:
         out.append(Raise(
             subject_key=f"trigger:{trigger.pk}",
             workspace=agent.workspace_id,
-            title=f"{agent.name}'s trigger “{trigger.name}” has stopped firing",
-            body=f"It fires with the authority of whoever set it up, and {reason}. "
-                 "Restore their access, or re-create the trigger as yourself.",
+            title=f"{agent.name}'s “{trigger.name}” no longer starts by itself",
+            body=f"It runs on behalf of the person who set it up, and {reason}. Give them access again, or set it "
+                 "up again yourself.",
             url=triggers_path(agent.workspace_id, agent.slug),
             scopes=(f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"),
             fingerprint=hashlib.sha256(reason.encode()).hexdigest(),
@@ -75,7 +75,7 @@ def actions(alert, user) -> list[Action]:
     if triggers.may_set_up(user, trigger.agent, kind=trigger.kind,
                            turn_mode=trigger.turn_mode) is not None:
         return []
-    return [Action("triggers", "Open triggers", True,
+    return [Action("triggers", "Open it", True,
                    href=triggers_path(trigger.agent.workspace_id, trigger.agent.slug))]
 
 

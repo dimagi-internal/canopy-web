@@ -103,7 +103,7 @@ class _Waiting:
 
 def _vaults():
     for agent in Agent.objects.filter(zk_kv__gte=1).select_related("workspace"):
-        yield _Waiting(agent.slug, agent.zk_kv, _link(agent), {"agent": agent},
+        yield _Waiting(agent.display_name or agent.slug, agent.zk_kv, _link(agent), {"agent": agent},
                        partial(zk.pending_targets, agent), partial(holders, agent),
                        lambda uid, a=agent: AgentVaultWrap.objects.filter(
                            agent=a, kind="member", user_id=uid).exists(),
@@ -307,52 +307,43 @@ def _message(w: _Waiting, why: str, person: str, machine: str, new_key, fleet: s
              setup: str = "") -> tuple[str, str]:
     """(subject, the paragraph that says what happened and what to do)."""
     who = person or "Someone"
-    keepers = ("A keeper (a canopy runner that holds the key) normally hands it over within a "
-               "couple of minutes; none has in 15 minutes, so most likely none is online.")
     if why == _NEW_KEY:
         when = timezone.localtime(new_key).strftime("%b %-d")
-        return (f"Canopy vault · {who} has a new vault key — confirm it's them before granting {w.what}",
-                f"{who} created a new vault key on {when}"
+        return (f"Is it really {who}? They need access to {w.what} again",
+                f"{who} set up their Canopy security key again on {when}"
                 + (f" ({setup})" if setup else "") +
-                f" and needs {w.what}'s key again. Keepers won't "
-                f"pass the key to a changed key until an admin confirms it's really them, because a "
-                f"changed key is also what a swapped one would look like. Check the fingerprint the "
-                f"link shows with {who} directly (Slack or a call, not a reply to this email), then "
-                f"confirm it there: one passkey touch grants every vault you manage that they wait in, "
-                f"and keepers trust their new key from then on. If they didn't make it, don't confirm.")
+                f", so they need you to let them back in to {w.what}. Someone pretending to be {who} would look "
+                f"the same, so check first: open the link, then ask {who} on Slack or a call (not by replying to "
+                f"this email) what code they see. If it is the one on the page, confirm with one passkey touch. "
+                f"If they did not do this, do not confirm.")
     if why in (_OWN_MACHINE, _MACHINE) and not w.keepers_take_machines():
         # The vault holds runners' Claude credentials: handing over its key is a setup step.
         own = why == _OWN_MACHINE
-        whose = "your runner" if own else (f"{person}'s runner" if person else "a runner")
-        once = (f" This is once for the {fleet} fleet: machines it adds later get the key on their own."
-                if fleet else "")
-        return (f"Canopy vault · {whose} {machine} needs the key to its Claude credentials",
-                f"{whose[0].upper()}{whose[1:]} {machine} has joined canopy but can't read its Claude "
-                f"credentials yet, so it can't run any work. They are in {w.what}. No other runner can pass "
-                f"on this vault's key, so {'you need to' if own else 'an admin of the vault has to'}: open "
-                f"the link and grant it with one passkey touch.{once}"
+        whose = "Your computer" if own else (f"{person}'s computer" if person else "The computer")
+        once = (f" You do this once: computers added to {fleet} later get it by themselves." if fleet else "")
+        return (f"{whose} {machine} cannot start work yet",
+                f"{whose} {machine} has joined Canopy but cannot use its Claude account yet. Open the link and "
+                f"let it in with one passkey touch.{once}"
                 + (" Nobody else has been asked." if own else ""))
     if why == _OWN_MACHINE:
-        return (f"Canopy vault · your machine {machine} is waiting for {w.what}'s key",
-                f"You approved your machine {machine}, but it can't open {w.what}'s secrets yet. "
-                f"{keepers} You hold {w.what}'s key, so you can hand it over yourself: open the link "
-                f"and grant it with one passkey touch. Nobody else has been asked.")
+        return (f"Let your computer {machine} work with {w.what}",
+                f"You approved {machine}, but it cannot open {w.what}'s saved logins yet. This normally happens by "
+                f"itself, and it has not. Open the link and let it in with one passkey touch. Nobody else has "
+                f"been asked.")
     if why == _FIRST_TIME:
-        return (f"Canopy vault · {who} is joining {w.what}'s vault for the first time",
-                f"{who} was given access to {w.what} and is waiting for its vault key for the first "
-                f"time. {keepers} If you expected {who} to join, grant it with one passkey touch. If "
-                f"you didn't, find out who added them before you grant anything.")
+        return (f"Let {who} in to {w.what}'s saved logins?",
+                f"{who} was given access to {w.what} for the first time and needs someone to let them in. If you "
+                f"expected this, open the link and approve it with one passkey touch. If you did not, find out "
+                f"who added them first.")
     if why == _ROTATED:
-        return (f"Canopy vault · {who} is waiting for {w.what}'s new key",
-                f"{w.what}'s vault key was rotated and the new one hasn't reached {who} yet. {keepers} "
-                f"Nothing about {who} has changed: grant it with one passkey touch.")
-    owner = f"{person}'s" if person else "A"
-    return (f"Canopy vault · {owner} machine {machine} is waiting for {w.what}'s key",
-            f"{owner} machine {machine} was approved{f' by {person}' if person else ''} but can't open "
-            f"{w.what}'s secrets yet. {keepers} You don't need to recognise the machine: "
-            f"{person or 'its owner'} approved it with their passkey. The question is only whether "
-            f"you'd let {person or 'them'} read {w.what}'s secrets on it — if so, grant it with one "
-            f"passkey touch.")
+        return (f"Let {who} back in to {w.what}'s saved logins",
+                f"The lock on {w.what} was changed, and {who} does not have the new key yet. Nothing about {who} "
+                f"has changed. Open the link and let them back in with one passkey touch.")
+    owner = f"{person}'s" if person else "The"
+    return (f"Let {owner if person else 'the'} computer {machine} work with {w.what}?",
+            f"{owner} computer {machine} was approved{f' by {person}' if person else ''} but cannot open "
+            f"{w.what}'s saved logins yet. You do not need to know the computer. If {person or 'its owner'} should "
+            f"have {w.what}'s saved logins on it, open the link and let it in with one passkey touch.")
 
 
 def _tell(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "", new_key=None,
@@ -386,7 +377,7 @@ def _tell(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "",
             logger.warning("zk grant notice %s: its vault has no workspace, so no alert", notice.pk)
             return {**told, "error": "no workspace"}
         agent = w.where.get("agent")
-        told.update(unified=source.KIND, title=subject.removeprefix("Canopy vault · "), body=detail, url=rel,
+        told.update(unified=source.KIND, title=subject, body=detail, url=rel,
                     workspace=workspace, agent=getattr(agent, "slug", ""), what=w.what, person=person,
                     machine=machine, to=[u.pk for u in to if u is not None] if to is not None else None)
     except Exception:  # noqa: BLE001

@@ -53,10 +53,10 @@ def test_one_alert_per_machine_names_every_waiting_agent(box, mailoutbox):
     (r,) = src.reconcile(timezone.now())
     assert r.subject_key == f"vault_key:{box['key'].pk}"
     # jj owns both agents, so his row grants directly: Give access, not Confirm access.
-    assert r.title == "Give dimagi-fleet-1 access so it can run Ada and Hal"
+    assert r.title == "Let dimagi-fleet-1 run Ada and Hal"
     assert r.url == f"/settings?device_key={box['key'].pk}#your-runners"
     assert "agent:ada" in r.scopes and "agent:hal" in r.scopes
-    assert "turn t-1" in r.body
+    assert "turn t-1" in r.details
     alerts.tick(timezone.now())
     a = Alert.objects.get(kind=src.KIND)
     assert a.severity == "blocking"
@@ -79,7 +79,7 @@ def test_an_admin_route_offers_give_access_on_the_agents_machines(box):
     box["route"]["value"] = "admin"
     _refuse(box, box["agents"][0])
     (r,) = src.reconcile(timezone.now())
-    assert r.title == "Give dimagi-fleet-1 access so it can run Ada"
+    assert r.title == "Let dimagi-fleet-1 run Ada"
     assert r.url == "/w/dimagi/agents/ada/settings/security#cred-device-keys"
     alerts.tick(timezone.now())
     a = Alert.objects.get(kind=src.KIND)
@@ -187,7 +187,7 @@ def test_a_member_who_does_not_manage_the_agent_is_told_confirm_access(box):
     box["runner"].save(update_fields=["owner"])
     _refuse(box, box["agents"][0])
     (r,) = src.reconcile(timezone.now())
-    assert r.title == "Confirm dimagi-fleet-1 so it can run Ada"
+    assert r.title == "Confirm that dimagi-fleet-1 may run Ada"
     alerts.tick(timezone.now())
     a = Alert.objects.get(kind=src.KIND)
     assert src.actions(a, member)[0].label == "Confirm access"

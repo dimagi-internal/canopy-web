@@ -77,7 +77,7 @@ def test_a_run_whose_pages_never_arrived_is_blind_and_an_agent_has_it_not_a_pers
     assert (row["health"], row["served"], row["unreceived"]) == (health.BLIND, 2, 2)
     [alert] = _raised()
     assert (alert.handler_agent_id, alert.handler_user_id) == (w["op"].pk, None)
-    assert "read none of the 2 sessions" in alert.title and "Nothing is needed" in alert.body
+    assert "read none of the 2 sessions" in alert.details and "Nothing is needed" in alert.body
 
 
 def test_a_blind_run_starts_one_debug_turn_and_a_repeat_only_counts(w):
@@ -107,7 +107,7 @@ def test_two_bad_runs_in_a_row_go_to_the_accountable_person(w):
     _raised()
     _blind(w)
     [alert] = _raised()
-    assert alert.handler_user_id == w["owner"].pk and "Two runs in a row" in alert.body
+    assert alert.handler_user_id == w["owner"].pk and "failed twice in a row" in alert.body
 
 
 def test_a_person_the_investigation_was_handed_to_is_not_told_twice(w):
@@ -168,7 +168,7 @@ def test_a_run_that_read_after_a_blind_one_ends_the_alert_whatever_notes_it_left
 def test_a_read_problem_is_alerted_on_even_when_every_page_arrived(w):
     _read_with_notes(w, "read")
     [alert] = _raised()
-    assert "reported a problem with its own reading" in alert.title and alert.handler_user_id is None
+    assert "reported a problem with its own reading" in alert.details and alert.handler_user_id is None
 
 
 @pytest.mark.parametrize("kinds,looked", [(["budget"], False), (["tool", "budget"], True), (["other"], True)])

@@ -221,7 +221,7 @@ def title_for(runner, slot: str, *, no_credit: bool = False) -> str:
     """`The "<label>" token|login|API key on <runner> no longer works` (or `is out
     of credit`) — never the slot."""
     if slot == LOCAL and not no_credit:
-        return f"Claude is not signed in on {runner.name}"
+        return f"Sign in to Claude on {runner.name}"
     state = "is out of credit" if no_credit else "no longer works"
     return f'The "{label_for(runner, slot)}" {_noun(slot)} on {runner.name} {state}'
 
@@ -230,23 +230,22 @@ def body_for(runner, slot: str, *, no_credit: bool = False) -> str:
     """One plain sentence: what is wrong and what fixes it."""
     noun = _noun(slot)
     if slot == LOCAL and not no_credit:
-        return ("Its Claude login has lapsed, so it takes no turns. Sign in with `claude /login` "
-                "on that machine; the runner checks the login itself and is ready again "
-                "within about 2 minutes.")
+        return ("Claude is signed out there, so agents cannot work on it. On that computer, open Claude Code, "
+                "type /login and sign in. It starts working again within about 2 minutes.")
     if no_credit:
-        what = ("Its account has no credit left, so the runner has moved on to its next "
-                "credential, and paused itself if none was left.")
+        what = ("Its Claude account has no credit left. This computer uses its next Claude account, or "
+                "stops working if it has no other.")
         fix = f"Add credit to its account, or replace it with a new {noun}"
     elif is_login(slot):
         what = "Its sign-in has lapsed."
         fix = "Sign it in again"
     else:
-        what = "Claude rejects it."
+        what = "Claude no longer accepts it."
         fix = f"Replace it with a new {noun}"
     if _removable(runner, slot):
         return f"{what} {fix}, or remove it."
     if entry_for(runner, slot) is not None and not is_login(slot):
-        return f"{what} It is this runner's only {noun}, so it can't be removed. {fix}."
+        return f"{what} It is this computer's only {noun}, so it can't be removed. {fix}."
     return f"{what} {fix}."
 
 
@@ -298,18 +297,18 @@ def residue_raise(runner, kind: str, now) -> Raise | None:
         # A laptop: its own signed-out mark is the state, cleared when Claude answers.
         if not (runner.signed_out or now - at < SIGNED_OUT_GRACE):
             return None
-        slot, title, body = LOCAL, title_for(runner, LOCAL), body_for(runner, LOCAL)
+        slot, title, body, details = LOCAL, title_for(runner, LOCAL), body_for(runner, LOCAL), summary
     else:
         if now - at >= REPORT_RECENT:
             return None
         slot = f"{REPORTED}:{kind}"
         if kind == AUTH_REQUIRED:
-            title = f"A Claude credential on {runner.name} needs signing in again"
-            fix = "Sign it in again or replace it on the runner's page."
+            title = f"Sign in to Claude again on {runner.name}"
+            body = "One of its Claude accounts is signed out. Sign it in again, or replace it, on this computer's page."
         else:
-            title = f"A Claude credential on {runner.name} is out of credit"
-            fix = "Add credit to its account, or replace it on the runner's page."
-        body = f"{summary} {fix}".strip()
+            title = f"A Claude account on {runner.name} is out of credit"
+            body = "Add credit to that account, or replace it on this computer's page."
+        details = summary
     return Raise(
         subject_key=f"runner:{runner.pk}:cred:{slot}",
         workspace=workspace,
@@ -318,6 +317,7 @@ def residue_raise(runner, kind: str, now) -> Raise | None:
         scopes=(f"runner:{runner.pk}", f"workspace:{workspace}",
                 *[f"agent:{s}" for s in _routed_slugs(runner)]),
         body=body,
+        details=details,
         # A daily repeat of the same report is not news; which report it is, is.
         fingerprint=f"{slot}\nreported",
     )
@@ -342,6 +342,7 @@ def reconcile(now) -> list[Raise]:
                 url=runner_path(runner),
                 scopes=scopes,
                 body=body_for(runner, slot, no_credit=no_credit),
+                details=f"{slot}: {detail}",
                 fingerprint=f"{slot}\n{_stable(detail)}",
             ))
     seen = {r.subject_key for r in out}

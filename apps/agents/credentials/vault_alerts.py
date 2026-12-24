@@ -415,6 +415,8 @@ def request_context(request, turn_id: str = "") -> dict:
             out["via"] = RUNNER_TOKEN
         if refusal_kind(request):
             out["refusal"] = refusal_kind(request)
+        if getattr(request, SIGNER_ATTR, ""):
+            out["signer"] = getattr(request, SIGNER_ATTR)
         login = _login_facts(request)
         if login:
             out["login"] = login
@@ -567,34 +569,34 @@ def anchor(kind: str) -> str:
     return _ANCHOR.get(kind, "cred-alerts")
 
 
-#: What the owner should DO, by kind: the first thing the alert says, before what
-#: happened. Each starts from the one question only they can answer, and names the
-#: button or page for each answer (the alert's own buttons sit at the top of the page it
-#: links to; × is its dismiss). `{agent}` is the agent's name.
+#: What happened and what to do, by kind, for the agent's owner: read on a phone, by someone who
+#: did not cause it and does not know how canopy works. It ends with the one question only they
+#: can answer. `{agent}` is the agent, `{login}` whose login was used, `{computer}` the computer.
+_LOGIN = ("If not, someone else may have that login, so replace it. Yours is under Settings, then Connections, "
+          "then “Personal access tokens”. An agent's is on its Security page.")
 _DO = {
-    "no-turn": ("What to do: were you, or someone you know, working on this machine at that time? "
-                "If yes, open this and close it with the ×. If no, press Pause to stop the "
-                "machine, then revoke its token: it may have been stolen."),
-    "no-turn-check": ("What to do: the machine says this was a verification check, and names who ran "
-                      "it. If that is right, open this and close it with the ×. If nobody was "
-                      "checking, press Pause to stop the machine, then revoke its token."),
-    "burst": ("What to do: look at the turn or machine named below. If {agent} is busy with work you "
-              "recognise, open this and close it with the ×. If not, put {agent} on hold (the "
-              "button is there), which stops new turns until you release it."),
-    "device-proof": ("What to do: did you, or someone you know, just run a script, a test or a new "
-                     "install with the login named below? If yes, open this and close it with the ×. "
-                     "If no, someone else may have that login, so replace it: your own is under "
-                     "Settings → Connections → Personal access tokens, an agent's is on its "
-                     "Security page."),
-    "device-proof:unknown-key": ("What to do: did you just set up a new machine for {agent}? If yes, open this "
-                                 "and approve the machine. If no, do not approve it, and replace the login "
-                                 "named below, because someone else may have it."),
-    "device-proof:bad-proof": ("What to do: if you do not know the machine or the login named below, replace "
-                               "that login. If you do, open this and close it with the ×."),
+    "no-turn": ("{computer} opened {agent}'s saved logins at a time when {agent} was not working.\n\n"
+                "Were you, or someone you know, using that computer then? If yes, close this. If not, press "
+                "Pause to stop the computer, then remove its access: someone may have stolen it."),
+    "no-turn-check": ("{computer} opened {agent}'s saved logins while {agent} was not working, and says it was only "
+                      "a check.\n\nWas someone checking it? If yes, close this. If not, press Pause to stop the "
+                      "computer, then remove its access."),
+    "burst": ("{agent}'s saved logins were opened many more times than usual within five minutes. That can be "
+              "{agent} stuck repeating itself, or someone copying them.\n\nIs {agent} busy with work you know "
+              "about? If yes, close this. If not, put {agent} on hold, which stops new work until you release it."),
+    "device-proof": ("Nothing was given out. Someone using {login}'s login asked for {agent}'s saved logins, but not "
+                     "from a computer Canopy could recognise.\n\nDid you, or someone you know, just try something "
+                     "new on a computer? If yes, close this. " + _LOGIN),
+    "device-proof:unknown-key": ("Nothing was given out. A computer nobody has approved asked for {agent}'s saved "
+                                 "logins, using {login}'s login.\n\nDid you just set up a new computer for {agent}? "
+                                 "If yes, open this and approve it. If not, do not approve it. " + _LOGIN),
+    "device-proof:bad-proof": ("Nothing was given out. {computer} asked for {agent}'s saved logins, using {login}'s "
+                               "login, and the security check failed. This can happen when a laptop wakes from sleep."
+                               "\n\nDo you know that computer? If yes, close this. " + _LOGIN),
     # The machine's software asked, on the login it borrows from its owner.
-    "device-proof:runner": ("What to do: nothing, if you know the machine named below. You did not do "
-                            "anything: a machine's requests carry its owner's name. If you do not "
-                            "know it, open this and press Pause to stop it."),
+    "device-proof:runner": ("Nothing was given out, and you did nothing wrong. {computer} asked for {agent}'s saved "
+                            "logins without showing which computer it is.\n\nDo you know that computer? If yes, "
+                            "close this. If not, press Pause to stop it."),
 }
 
 #: What each kind means, after the details: why Canopy watches for it.
@@ -619,14 +621,20 @@ def refusal_kind(request) -> str:
 
 #: Set on the request by `credential_resolve.device_key_from_proof`.
 REFUSAL_ATTR = "canopy_proof_refusal"
+#: The name of the approved computer whose key signed a refused proof, set there too.
+SIGNER_ATTR = "canopy_proof_signer"
 
 
 def what_to_do(alert) -> str:
-    """The first line of `alert`: what its owner should do about it."""
+    """What happened and what to do, in the owner's words: the whole of what they are sent."""
     context = alert.context or {}
     variant = "runner" if context.get("via") == RUNNER_TOKEN else context.get("refusal", "")
+    if variant == "bad-proof" and not context.get("signer"):
+        variant = ""  # no approved computer signed it: nothing says it is one they know
     text = _DO.get(f"{alert.kind}:{variant}") or _DO.get(alert.kind, "")
-    return text.replace("{agent}", alert.agent.display_name or alert.agent.slug)
+    computer = context.get("signer") or (alert.runner.name if alert.runner_id else "") or "A computer"
+    return (text.replace("{agent}", alert.agent.display_name or alert.agent.slug)
+            .replace("{computer}", computer).replace("{login}", _who(alert.user)))
 
 
 def why(alert) -> str:

@@ -721,7 +721,7 @@ def test_the_alert_names_each_session_holding_work_and_how_to_settle_it(w, aws):
     w.tick()
     assert "1 moved session left work here" in w.row().problem
     (raised,) = alert.reconcile(timezone.now() + alert.STUCK_AFTER + dt.timedelta(minutes=1))
-    assert raised.body.startswith(w.row().problem)
+    assert raised.details == w.row().problem
     assert '"export-audit"' in raised.body and why in raised.body
     assert f"/sessions/{s.pk}" in raised.body and "Close it anyway" in raised.body
     (left_open,) = alerts_handoff.reconcile(timezone.now())
@@ -749,10 +749,10 @@ def test_what_a_handover_did_names_each_session_by_agent_and_person(w, aws):
     named = "Echo session started by jj@dimagi.com"
     assert f"1 moved session left work here that exists nowhere else ({named})" in w.row().problem
     (raised,) = alert.reconcile(timezone.now() + alert.STUCK_AFTER + dt.timedelta(minutes=1))
-    assert raised.title == "The fleet cannot replace dimagi · machine 0aaaaa"
+    assert raised.title == "A shared computer cannot be replaced: dimagi · machine 0aaaaa"
     assert f'{named} ("export-audit") (dimagi · machine 0aaaaa)' in raised.body
     (left_open,) = alerts_handoff.reconcile(timezone.now())
-    assert left_open.title == f'{named} ("export-audit") was left open on dimagi · machine 0aaaaa after its transfer'
+    assert left_open.title == f'An old copy of {named} ("export-audit") is still open'
     (rec,) = w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()[0]["sessions"]
     assert rec == {"session_id": str(s.pk), "outcome": "kept", "why": why, "ended": "finished",
                    "agent": "Echo", "person": "jj@dimagi.com", "title": "export-audit"}

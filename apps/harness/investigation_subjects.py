@@ -13,6 +13,9 @@ class Subject(Protocol):
     def resolved(self, inv: FailureInvestigation, *, by=None) -> None:
         """`inv` was resolved."""
 
+    def name(self, inv: FailureInvestigation) -> str:
+        """What the thing `inv` is about is called, for a person."""
+
     def page_path(self, inv: FailureInvestigation) -> str:
         """The app-relative page of the thing `inv` is about."""
 

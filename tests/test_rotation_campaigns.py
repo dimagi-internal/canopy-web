@@ -279,9 +279,9 @@ def test_immediate_drops_who_cannot_follow_records_why_and_tells_the_admins(v, d
     # The admins are told by ONE unified alert, not an email of the rotation's own.
     alert = Alert.objects.get(kind=alerts_vault_rotation.KIND)
     assert alert.subject_key == f"vault_rotation:{item.pk}" and alert.status == Alert.OPEN
-    assert alert.title == "eva's vault: 1 left out of the new key" and alert.severity == Alert.BLOCKING
-    assert "To restore:" in alert.body and "0.2.989" in alert.body and "/agents/eva/settings/security" in alert.url
-    assert not any("left out of the new key" in m.subject and "Canopy vault" in m.subject for m in mail.outbox)
+    assert alert.title == "1 lost access to Eva's saved logins" and alert.severity == Alert.BLOCKING
+    assert "To restore:" in alert.details and "0.2.989" in alert.details and "/agents/eva/settings/security" in alert.url
+    assert not any("lost access" in m.subject and "Canopy vault" in m.subject for m in mail.outbox)
     assert [a.id for a in alerts.visible_actions(alert, v.user)] == ["give_access", "dismiss"]
     alerts.tick()
     told = [m for m in mail.outbox if m.subject == f"Canopy: {alert.title}"]
@@ -320,7 +320,7 @@ def test_a_dropped_person_who_is_not_an_admin_is_told_once_and_shown_the_way_bac
 
     rc.announce_drops(item)
     alert = Alert.objects.get(kind=alerts_vault_rotation.KIND)
-    assert alert.title == "eva's vault: 1 left out of the new key" and kim.email in alert.body
+    assert alert.title == "1 lost access to Eva's saved logins" and kim.email in alert.body
     assert [m.to for m in mail.outbox] == [[kim.email]]
     assert [a.id for a in alerts.visible_actions(alert, kim)] == ["get_back_in"]
     assert [a.id for a in alerts.visible_actions(alert, v.user)] == ["give_access", "dismiss"]

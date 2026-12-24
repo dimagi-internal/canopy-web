@@ -207,7 +207,7 @@ def test_the_adding_an_rsa_key_notice_says_so(fleet, django_capture_on_commit_ca
     from apps.attention.models import Alert
 
     (alert,) = Alert.objects.filter(kind="device_key_pending")
-    assert alert.title == "box is adding an RSA key" and "same machine" in alert.body
+    assert alert.title == "Approve a security upgrade for box" and "the computer you approved before" in alert.body
     assert alert.subject_key.startswith(f"device_key_reapproval:{dk.pk}:rsa:")
 
 

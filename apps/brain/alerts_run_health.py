@@ -61,25 +61,25 @@ def reconcile(now) -> list[Raise]:
         person = _accountable(t) if again and not _with_a_person(run) else None
         agent = t.operator
         told = health.said(row)
-        told = f" The run said: {told}." if told else ""
+        details = f"Run {run.pk} {health.what(row)}." + (f" The run said: {told}." if told else "")
         if person is not None:
-            body = (f"Two runs in a row had trouble, so this is not fixing itself. Ask {agent.name} to find out why "
-                    f"and fix it, or turn this learning off on the brain page. Nothing is lost: what was not read is "
-                    f"read by the next run that can.{told}")
+            body = (f"It failed twice in a row, so it will not fix itself. Ask {agent.name} to find out why, or turn this "
+                    f"learning off on the Learning page. Nothing is lost.")
         else:
-            body = f"Nothing is needed from a person. What it could not read is read again by the next run.{told}"
+            body = "Nothing is needed from you. The next run tries again."
         out.append(Raise(
             subject_key=f"brain-target:{t.pk}",
             workspace=t.workspace_id,
-            title=f"{name}: run {run.pk} {health.what(row)}",
+            title=f"{name} could not read all its conversations",
             body=body,
+            details=details,
             url=brain_path(t.workspace_id),
             scopes=(f"workspace:{t.workspace_id}",),
             fingerprint=f"brain-run:{run.pk}:{row['health']}",
             handler_user=getattr(person, "pk", None),
             handler_agent=None if person is not None else agent.pk,
             work=NOTHING_OWED,  # the next run reads what this one could not
-            ask=f"{name} has failed to read its sessions twice in a row." if person is not None else "",
+            ask="",
         ))
     return out
 
@@ -97,7 +97,7 @@ def actions(alert, user) -> list[Action]:
         return []
     if alert.handler_user_id != user.pk and not actor_mod.may_manage(user, t.workspace_id):
         return []
-    return [DISMISS, Action("open", "Open the brain page", False, href=brain_path(t.workspace_id))]
+    return [DISMISS, Action("open", "Open Learning", False, href=brain_path(t.workspace_id))]
 
 
 def perform(alert, user, action_id) -> None:

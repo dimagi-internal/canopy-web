@@ -52,12 +52,12 @@ def reconcile(now) -> list[Raise]:
         out.append(Raise(
             subject_key=f"user:{owner_id}",
             workspace=runners[0].workspace_id,
-            title=f"Canopy is off in every repo on {names}",
+            title=f"Choose which projects Canopy may use on {names}",
             url=SETTINGS_PATH,
             scopes=(*[f"runner:{r.pk}" for r in runners],
                     *sorted({f"workspace:{r.workspace_id}" for r in runners})),
-            body=(f"Choose which repos to use canopy in. Until then these runners take no repo work "
-                  f"and mirror no sessions. They hold {len(held)} repo{'s' if len(held) != 1 else ''}."),
+            body="You have not chosen any yet, so Canopy does nothing in them. Agents are not affected.",
+            details=f"They hold {len(held)} repo{'s' if len(held) != 1 else ''}: {', '.join(held[:20])}",
             fingerprint="off",
         ))
     return out
@@ -66,7 +66,7 @@ def reconcile(now) -> list[Raise]:
 def actions(alert, user) -> list[Action]:
     if not getattr(user, "is_authenticated", False) or alert.subject_key != f"user:{user.pk}":
         return []
-    return [Action("choose", "Choose repos", True, href=SETTINGS_PATH), DISMISS]
+    return [Action("choose", "Choose projects", True, href=SETTINGS_PATH), DISMISS]
 
 
 def perform(alert, user, action_id) -> None:

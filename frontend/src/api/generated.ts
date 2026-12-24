@@ -62470,6 +62470,11 @@ export interface components {
              */
             readonly body: string;
             /**
+             * Details
+             * @default
+             */
+            readonly details: string;
+            /**
              * Url
              * @default
              */

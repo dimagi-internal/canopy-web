@@ -165,9 +165,8 @@ def _open(product: Product, problem_id: int, now: dt.datetime) -> None:
         inv.status = Inv.HELD
         inv.handler, inv.ask = None, ""
     if agent is not None and inv.triggers >= auto_debug.MAX_DEBUG_TURNS:
-        said = " ".join((inv.resolution_note or "no note").split())
-        _to_person(inv, f"{inv.sample_note}. {agent.name or agent.slug} has looked {inv.triggers} times. "
-                        f"Last time: {said}")
+        _to_person(inv, f"{agent.name or agent.slug} has tried {inv.triggers} times and it keeps happening. Decide "
+                        "whether someone else should look at it, or ignore it on the product's page.")
     inv.save()
     auto_debug.sync_alert(inv)
 
@@ -296,6 +295,11 @@ def resolved(inv: Inv, *, by=None) -> None:
                next_release=bool(inv.fix_pr or inv.fix_commit))
     except ValueError:
         decide(row, ProductProblem.FIXED, by=by, note=inv.resolution_note)
+
+
+def name(inv: Inv) -> str:
+    row = ProductProblem.objects.select_related("product").filter(investigation=inv).first()
+    return row.product.name if row is not None else "A product"
 
 
 def page_path(inv: Inv) -> str:

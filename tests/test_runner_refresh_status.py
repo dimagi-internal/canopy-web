@@ -219,8 +219,8 @@ def test_stuck_after_half_an_hour_is_an_alert_handed_to_the_asker(box):
     with box["commits"]():
         alerts.tick(timezone.now())
     a = Alert.objects.get(kind=src.KIND)
-    assert a.title == "cloud-ec2-2's refresh has not run yet"
-    assert "Requested 45 min ago" in a.body
+    assert a.title == "cloud-ec2-2 has not refreshed yet"
+    assert "You asked for it 45 minutes ago" in a.body
     assert a.handler_user_id == box["jj"].pk
     assert [x.id for x in src.actions(a, box["jj"])] == ["open", "dismiss"]
     assert len(mail.outbox) == 1  # the hand-off told the asker

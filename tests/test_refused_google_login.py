@@ -93,7 +93,7 @@ def test_one_revoked_login_is_one_alert_however_each_command_words_it(iris, box)
     inv = FailureInvestigation.objects.get()
     assert inv.occurrences == len(REFUSALS)
     alert = Alert.objects.get(kind="turn_failure", status=Alert.OPEN)
-    assert "its Google login was refused" in alert.title
+    assert "its Google login was refused" in alert.details
 
 
 def test_each_agents_login_is_its_own_alert(ws, iris, box):
@@ -165,4 +165,4 @@ def test_a_login_refused_again_is_never_filed_as_the_old_fix_not_deployed(iris, 
     _refused(iris, box)
     inv = FailureInvestigation.objects.get()
     assert inv.status == FailureInvestigation.ESCALATED and inv.handler_id == ada.owner_id
-    assert "Google refused iris's login" in inv.ask
+    assert "Google is refusing Iris's login again" in inv.ask

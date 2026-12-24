@@ -54,7 +54,10 @@ class Alert(models.Model):
     scopes = models.JSONField(default=list, blank=True)
     severity = models.CharField(max_length=10, choices=SEVERITY_CHOICES)
     title = models.CharField(max_length=300)
+    # `title` and `body` are for a person: what happened and what to do, in everyday words.
+    # Versions, ids, error text and commands go in `details` (`plain.py`).
     body = models.TextField(blank=True, default="")
+    details = models.TextField(blank=True, default="")
     url = models.CharField(max_length=500, blank=True, default="")
     fingerprint = models.CharField(max_length=64, blank=True, default="")
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=OPEN)

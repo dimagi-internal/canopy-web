@@ -52,8 +52,8 @@ def _join(names: list[str]) -> str:
     return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def _reason(agent: dict, runners: dict) -> tuple[str, str] | None:
-    """`(title, fingerprint-reason)` if this agent cannot run, else None.
+def _reason(agent: dict, runners: dict) -> tuple[str, str, str] | None:
+    """`(title, details, fingerprint-reason)` if this agent cannot run, else None.
 
     Only DEFAULT routes (`source == ""`) count, as on the Topology page; a
     per-source or per-actor rule is an exception to the default list, not a
@@ -73,21 +73,26 @@ def _reason(agent: dict, runners: dict) -> tuple[str, str] | None:
     if missing:
         verb = "doesn't" if len(missing) == 1 else "don't"
         ids = ",".join(str(pk) for pk in sorted(follows["missing_repo"]))
-        return f"{name}: {_join(missing)} {verb} have its repo", f"missing-repo:{ids}"
+        details = f"{_join(missing)} {verb} have its repo."
+        return (f"{name} cannot work: its files are not on any of its computers",
+                details, f"missing-repo:{ids}")
     held = names(follows.get("cannot_hold") or [])
     if held:
         ids = ",".join(str(pk) for pk in sorted(follows["cannot_hold"]))
-        return (f"{name} can't use {_join(held)}: their owner can't hold its turns",
-                f"cannot-hold:{ids}")
+        details = f"{_join(held)}: their owner may not hold its turns."
+        return (f"{name} cannot work: it may not use the computers it was given",
+                details, f"cannot-hold:{ids}")
     directed_ids = sorted({r["runner_id"] for r in defaults} | set(follows.get("directed") or []))
     directed = names(directed_ids)
     if directed:
         ids = ",".join(str(pk) for pk in directed_ids)
-        return (f"{name}'s runners ({_join(directed)}) only take directed turns", f"directed:{ids}")
-    return f"{name} has no runner to run on", "no-runner"
+        details = f"{_join(directed)}: directed turns only."
+        return (f"{name} cannot work: its computers only take work sent to them by name",
+                details, f"directed:{ids}")
+    return f"{name} cannot work: it has no computer to run on", "No enabled default route.", "no-runner"
 
 
-def _own_list_unusable(agent: dict, runners: dict) -> tuple[str, str] | None:
+def _own_list_unusable(agent: dict, runners: dict) -> tuple[str, str, str] | None:
     """The agent's OWN default list names a runner, but none of them would take its
     turns by the claim's own predicates — the tenant and `runner_may_hold_agent` —
     which is what the setup checklist's runner step asks (`setup.runner_takers`).
@@ -104,8 +109,10 @@ def _own_list_unusable(agent: dict, runners: dict) -> tuple[str, str] | None:
     ids = sorted({r["runner_id"] for r in own})
     listed = sorted(runners[pk]["name"] for pk in ids if pk in runners)
     subject = "it" if len(listed) == 1 else "they"
-    return (f"{agent['name']} can't use {_join(listed)}: {subject} can't take its turns "
-            "(another workspace's runner, or its owner can't hold the agent)",
+    details = (f"{_join(listed)}: {subject} can't take its turns (another workspace's runner, or its owner "
+               "can't hold the agent).")
+    return (f"{agent['name']} cannot work: it may not use the computers it was given",
+            details,
             "unusable:" + ",".join(str(pk) for pk in ids))
 
 
@@ -119,12 +126,14 @@ def reconcile(now) -> list[Raise]:
                 found = _reason(agent, runners) or _own_list_unusable(agent, runners)
                 if found is None:
                     continue
-                title, reason = found
+                title, details, reason = found
                 slug = agent["slug"]
                 out.append(Raise(
                     subject_key=f"agent:{slug}:routing",
                     workspace=ws["slug"],
                     title=title,
+                    body="Messages to it will wait until it has a computer it can use. Choose one on its Settings page.",
+                    details=details,
                     url=settings_path(ws["slug"], slug),
                     scopes=(f"agent:{slug}", f"workspace:{ws['slug']}"),
                     fingerprint=hashlib.sha256(reason.encode()).hexdigest(),
@@ -150,7 +159,7 @@ def actions(alert, user) -> list[Action]:
     agent = _agent_of(alert)
     if agent is None or not perms.can(user, agent.workspace_id, perms.AGENT_WORK):
         return []
-    return [Action("routing", "Fix routing", True, href=settings_path(agent.workspace_id, agent.slug)),
+    return [Action("routing", "Choose its computer", True, href=settings_path(agent.workspace_id, agent.slug)),
             DISMISS]
 
 
