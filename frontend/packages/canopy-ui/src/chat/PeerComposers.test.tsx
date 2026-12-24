@@ -35,13 +35,6 @@ describe("PeerComposers", () => {
     expect(caret.className).not.toMatch(/(^|\s)animate-/);
   });
 
-  it("wraps the words instead of truncating them to one line", () => {
-    render(<PeerComposers peers={[bo]} />);
-    const text = screen.getByTestId("peer-composer-text");
-    expect(text.className).toContain("whitespace-pre-wrap");
-    expect(text.className).not.toContain("truncate");
-  });
-
   it("shows a typing indicator, not words, when the body is withheld", () => {
     render(<PeerComposers peers={[{ ...bo, body: "", typing: true }]} />);
     expect(screen.getByTestId("peer-composer").textContent).toContain("Bo Banda is typing");

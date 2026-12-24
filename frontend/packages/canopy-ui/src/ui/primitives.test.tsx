@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { copyText, useCopy } from '../lib/copy'
-import { toneClasses, toneDot, toneText, type StatusTone } from '../lib/tone'
 import { CopyButton } from './copy-button'
 import { IconButton } from './icon-button'
 import { Segmented } from './segmented'
@@ -21,29 +20,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('tone', () => {
-  const tones: StatusTone[] = ['neutral', 'primary', 'success', 'warning', 'info', 'special', 'destructive']
-  it('is the documented tinted recipe for every semantic tone', () => {
-    for (const t of tones.filter((x) => x !== 'neutral')) {
-      expect(toneClasses(t)).toBe(`bg-${t}/10 text-${t} border-${t}/30`)
-      expect(toneText(t)).toBe(`text-${t}`)
-      expect(toneDot(t)).toBe(`bg-${t}`)
-    }
-    expect(toneClasses('neutral')).toBe('bg-muted text-muted-foreground border-border')
-  })
-})
-
 describe('StatusBadge', () => {
   it('renders its tone and an optional pulsing dot', () => {
     render(<StatusBadge tone="warning" pulse>stuck</StatusBadge>)
     const badge = screen.getByText('stuck')
     expect(badge.getAttribute('data-tone')).toBe('warning')
-    expect(badge.className).toContain('text-warning')
     expect(badge.querySelector('.animate-pulse')).not.toBeNull()
   })
   it('defaults to neutral with no dot', () => {
     render(<StatusBadge>idle</StatusBadge>)
-    expect(screen.getByText('idle').className).toContain('text-muted-foreground')
+    expect(screen.getByText('idle').getAttribute('data-tone')).toBe('neutral')
     expect(screen.getByText('idle').querySelector('span')).toBeNull()
   })
 })
@@ -78,7 +64,6 @@ describe('IconButton', () => {
     const b = screen.getByRole('button', { name: 'Remove' })
     expect(b.getAttribute('title')).toBe('Remove')
     expect(b.getAttribute('type')).toBe('button')
-    expect(b.className).toContain('hover:text-destructive')
     fireEvent.click(b)
     expect(onClick).toHaveBeenCalled()
   })

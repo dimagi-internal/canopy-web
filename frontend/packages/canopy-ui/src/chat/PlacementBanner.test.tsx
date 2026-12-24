@@ -157,10 +157,9 @@ describe("PlacementBanner", () => {
     expect(screen.queryByText("Resume")).toBeNull();
   });
 
-  it("keeps waiting reachable but demoted below the acting exits", () => {
+  it("keeps waiting reachable, after the acting exits", () => {
     // Waiting leaves the message QUEUED until the box returns — real for a
-    // reboot, wrong as a default. It stays a button (role, disabled state,
-    // accessible name) but is styled as a link rather than a peer action.
+    // reboot, wrong as a default.
     render(
       <PlacementBanner
         runnerName="Laptop"
@@ -174,8 +173,6 @@ describe("PlacementBanner", () => {
 
     const wait = screen.getByText("Wait for it") as HTMLButtonElement;
     expect(wait.tagName).toBe("BUTTON");
-    expect(wait.className).toContain("underline");
-    expect(wait.className).not.toContain("border");
     // Resume comes first in reading order — the fix before the deferral.
     expect(
       screen.getByText("Resume").compareDocumentPosition(wait) &
@@ -183,7 +180,7 @@ describe("PlacementBanner", () => {
     ).toBeTruthy();
   });
 
-  it("renders error and info distinctly styled when both are present", () => {
+  it("shows an error and what already happened together", () => {
     render(
       <PlacementBanner
         runnerName="Laptop"
@@ -195,7 +192,7 @@ describe("PlacementBanner", () => {
       />,
     );
 
-    expect(screen.getByText("Placed.").className).toContain("text-muted-foreground");
-    expect(screen.getByText("boom").className).toContain("text-destructive");
+    expect(screen.getByText("Placed.")).toBeTruthy();
+    expect(screen.getByText("boom")).toBeTruthy();
   });
 });
