@@ -10,12 +10,12 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
-from apps.agents.models import Agent
 from apps.brain import opinions, scorecard
 from apps.brain.models import BrainOutput, BrainRun, OutputOpinion
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership
-from tests.fixtures.brain_world import aim, brain_world, member
+from tests.fixtures.brain_findings import finding_world
+from tests.fixtures.brain_world import brain_world, member
 
 pytestmark = pytest.mark.django_db
 
@@ -90,14 +90,13 @@ def test_how_right_it_has_been_when_this_sure(w):
     assert got == {sure.pk: {"held": 3, "checked": 5}, top.pk: {"held": 3, "checked": 5}}
 
 
-def test_the_scorecard_says_who_decided_who_found_it_useful_and_why_one_never_ran(w):
-    target = aim(w["sys"], w["ws"])
+def test_the_scorecard_says_who_decided_who_found_it_useful_and_why_one_never_ran():
+    w = finding_world()
+    target, robot = w["target"], w["op"].user
     card = scorecard.scorecard(w["owner"], "acme", ["acme"], as_person=True)
     assert card["targets"][0]["quiet"]                                       # on, and has never run: it says why
-    run = BrainRun.objects.create(capability=w["sys"], subject_type="system", subject="acme", scope="acme", target=target,
-                                  state=BrainRun.DONE)
-    robot = User.objects.create_user("robot", "robot@agents.example", "pw")
-    Agent.objects.create(slug="robot", name="Robot", workspace=w["ws"], user=robot)
+    run = BrainRun.objects.create(capability=w["sys"], subject_type="system", subject="acme", scope="acme",
+                                  target=target, state=BrainRun.DONE)
     a = finding(w, run=run, status="done", status_by=robot)
     b = finding(w, run=run, status="dismissed", status_by=w["owner"])
     finding(w, run=run)

@@ -24772,6 +24772,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/outputs/{output_id}/useful": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Say whether something learning produced was useful to you
+         * @description Your own yes or no on one learning output you may read; null takes it back. Only a person, as themselves: an
+         *     agent's opinion of its own work would tell nobody whether learning works. It changes nothing about the finding; the
+         *     scorecard counts it per learner.
+         */
+        readonly put: operations["say_output_useful"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/outputs/{output_id}/refs": {
         readonly parameters: {
             readonly query?: never;
@@ -52593,6 +52615,25 @@ export interface components {
             /** @description For a done finding with an outcome signal (its `body.outcome_signal`, else its `fix_belongs.agent`'s failed runs): whether that number moved after the fix. */
             readonly outcome?: components["schemas"]["BrainOutcomeOut"] | null;
             /**
+             * Useful
+             * @description What you said to "was this useful to you?", if anything.
+             */
+            readonly useful?: boolean | null;
+            /**
+             * May Say Useful
+             * @description Whether you may say so (`/useful`): a person, as themselves.
+             * @default false
+             */
+            readonly may_say_useful: boolean;
+            /**
+             * After
+             * @description For a done finding, what happened since: came_back (a later finding repeats it), watching (done less than two weeks ago) or quiet (not seen again).
+             * @default
+             */
+            readonly after: string;
+            /** @description Of the predictions its learner made as sure as this and checked since, how many held; null while too few were checked. */
+            readonly record?: components["schemas"]["BrainRecord"] | null;
+            /**
              * Created At
              * Format: date-time
              */
@@ -52648,6 +52689,13 @@ export interface components {
              * @description The source id its body's evidence names (`evidence[].source`).
              */
             readonly source: number;
+        };
+        /** BrainRecord */
+        readonly BrainRecord: {
+            /** Held */
+            readonly held: number;
+            /** Checked */
+            readonly checked: number;
         };
         /** PulseOpportunitiesOut */
         readonly PulseOpportunitiesOut: {
@@ -69000,6 +69048,14 @@ export interface components {
              */
             readonly worth_knowing?: string | null;
         };
+        /** BrainOpinionIn */
+        readonly BrainOpinionIn: {
+            /**
+             * Useful
+             * @description Whether it was useful to you; null takes back what you said.
+             */
+            readonly useful: boolean | null;
+        };
         /** BrainOutputRefsIn */
         readonly BrainOutputRefsIn: {
             /**
@@ -70549,6 +70605,30 @@ export interface components {
              * @description (accepted + done) / (accepted + done + dismissed) over these weeks; null while none was decided.
              */
             readonly precision?: number | null;
+            /**
+             * By People
+             * @description Of those decided, how many a person decided; an agent decided the rest.
+             * @default 0
+             */
+            readonly by_people: number;
+            /**
+             * Useful
+             * @description Of the findings made in these weeks, how many somebody found useful to them.
+             * @default 0
+             */
+            readonly useful: number;
+            /**
+             * Not Useful
+             * @description How many somebody said were not useful to them.
+             * @default 0
+             */
+            readonly not_useful: number;
+            /**
+             * Quiet
+             * @description Why it has never run, in words, for one that is on and has not; else empty.
+             * @default
+             */
+            readonly quiet: string;
             /**
              * Open Now
              * @description Open or accepted now and fresh.
@@ -105712,6 +105792,50 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly say_output_useful: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly output_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainOpinionIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainOutputOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
