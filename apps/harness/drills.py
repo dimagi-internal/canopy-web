@@ -164,8 +164,11 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
         # another box — whose run would then report into this box's drill row.
         raise ValueError(f"{runner.name} is leaving: a readiness check of it would never run there")
     drills: list[RunnerDrill] = []
+    from apps.canopy_sessions import close_policy  # noqa: PLC0415 — canopy_sessions imports harness
+
     for agent in agents:
         _supersede(runner, agent)
+        key = f"{DRILL_KEY_PREFIX}{runner.id}:{agent.slug}:{uuid.uuid4().hex[:8]}"
         drill, _ = RunnerDrill.objects.update_or_create(
             runner=runner, agent=agent,
             defaults={"outcome": RunnerDrill.OUTCOME_PENDING, "summary": "",
@@ -180,7 +183,9 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
         turn, _created = enqueue_turn(
             agent=agent,
             origin=Turn.ORIGIN_API,
-            idempotency_key=f"{DRILL_KEY_PREFIX}{runner.id}:{agent.slug}:{uuid.uuid4().hex[:8]}",
+            idempotency_key=key,
+            # A check that passed closes its own session; one that failed stays to be read.
+            closing=close_policy.Setting(True, WORK, key),
             prompt=DRILL_PROMPT.format(agent_slug=agent.slug, report_url=report_url,
                                        github_check=_drill_github_check(agent)),
             pinned_runner=runner,
@@ -258,4 +263,26 @@ def report_drill(drill: RunnerDrill, *, outcome: str, summary: str) -> RunnerDri
     drill.summary = summary
     drill.finished_at = timezone.now()
     drill.save(update_fields=["outcome", "summary", "finished_at"])
+    if drill.turn_id:
+        from apps.canopy_sessions import close_policy  # noqa: PLC0415 — canopy_sessions imports harness
+
+        close_policy.work_changed(WORK, drill.turn.idempotency_key)
     return drill
+
+
+#: The work a check's session is for (`canopy_sessions.close_policy`); its ref is the turn's idempotency key, because
+#: the RunnerDrill row is reused by the next check of the same (runner, agent).
+WORK = "readiness_drill"
+
+
+def session_outcome(session):
+    """Whether the check `session` ran passed. The report IS the drill's last act, so nothing more is owed after it."""
+    from apps.canopy_sessions.close_policy import Outcome  # noqa: PLC0415 — canopy_sessions imports harness
+
+    drill = RunnerDrill.objects.filter(turn__idempotency_key=session.work_ref).first()
+    if drill is None:
+        return Outcome(False, "a newer readiness check replaced this one", final=True)
+    if drill.outcome == RunnerDrill.OUTCOME_PASS:
+        return Outcome(True, "the readiness check passed", final=True)
+    return Outcome(False, "the readiness check failed" if drill.outcome == RunnerDrill.OUTCOME_FAIL
+                   else "the readiness check has not reported", final=True)

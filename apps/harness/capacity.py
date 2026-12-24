@@ -4,10 +4,17 @@ A cloud box decides that for itself (`cloud_runner.py::claim_gate`) and says so 
 minute (`MachineSample.not_claiming`). The heartbeat's `claim` check says it too, but a
 box under load can leave that report unsent for many minutes, so it is not read here.
 Turns are counted from canopy's own rows, which are current to the second.
+
+`Room` is the finer question: which of several machines should take the next piece of work,
+and is there a machine that could take a heavy one? It is MEASURED (free memory, and how long
+work waited for a processor), never a number of turns: most turns hold about half a GiB, one
+in twenty peaks near 4 GiB and the largest near 15, so no count of turns says how loaded a
+machine is. The claim, placement, moves and the scaler all read this one answer.
 """
 from __future__ import annotations
 
 import datetime as dt
+import math
 from dataclasses import dataclass
 
 from django.utils import timezone
@@ -68,3 +75,128 @@ def all_full(runners) -> Full | None:
             return None
         first = first or why
     return first
+
+
+# -- room, measured -------------------------------------------------------------
+#: A machine has room while this much memory is free: the 2 GiB a box keeps back before it
+#: refuses a turn (`cloud_runner.claim_gate`), and one heavy turn's peak (the 95th percentile
+#: is about 4 GiB).
+ROOM_MB = 6 * 1024
+#: ... and while work on it waited for a processor less than this share of the last minute.
+BUSY_CPU_WAIT_PCT = 50.0
+#: What a turn claimed since the box's last sample is taken to hold, as that sample cannot
+#: show it (the 95th percentile of a turn's average). So a burst inside one minute spreads.
+NEW_TURN_MB = 1024
+#: Processors assumed for a box that has not said.
+CPUS = 4
+
+
+@dataclass(frozen=True)
+class Room:
+    """One machine now, whichever of its runners is asked. `known` False: it said nothing
+    lately, so nothing below is a measurement."""
+
+    known: bool = False
+    full: bool = False
+    free_mb: int | None = None
+    cpu_wait_pct: float | None = None
+    #: Turns executing on the machine, every runner's.
+    turns: int = 0
+    turns_mb: int = 0
+    cpus: int = CPUS
+
+    @property
+    def has(self) -> bool:
+        """It could take a heavy turn now."""
+        return (self.known and not self.full and (self.free_mb is None or self.free_mb >= ROOM_MB)
+                and (self.cpu_wait_pct or 0) < BUSY_CPU_WAIT_PCT)
+
+    def could_absorb(self, other: Room) -> bool:
+        """It would still have room with everything `other` runs now on it too."""
+        return (self.has and (self.free_mb is None or self.free_mb - other.turns_mb >= ROOM_MB)
+                and (self.cpu_wait_pct or 0) + (other.cpu_wait_pct or 0) < BUSY_CPU_WAIT_PCT
+                and self.turns + other.turns <= self.cpus)
+
+    def order(self, name: str) -> tuple:
+        """Sorts machines, the one to take the next work first: not full, then with room, then
+        one turn per processor before any gets a second, then by name. By name rather than the
+        emptiest, so light work gathers on one machine and the others can be removed."""
+        return (self.full, self.known and not self.has, math.floor(self.turns / max(1, self.cpus)), name)
+
+    def said(self) -> dict:
+        """As a record (a claim's event, the fleet's minutes) keeps it."""
+        return {"known": self.known, "full": self.full, "room": self.has, "free_mb": self.free_mb,
+                "cpu_wait_pct": self.cpu_wait_pct, "turns": self.turns}
+
+
+def _machine(r: Runner):
+    return r.instance_id or r.pk
+
+
+def rooms(runners, now: dt.datetime | None = None) -> dict:
+    """{runner pk: Room} in three queries, however many. The runners of one machine get the
+    same machine's numbers; whether each is FULL is its own."""
+    now = now or timezone.now()
+    cloud = [r for r in runners if r.kind == Runner.CLOUD]
+    out = {r.pk: Room() for r in runners}
+    if not cloud:
+        return out
+    ids = [r.instance_id for r in cloud if r.instance_id]
+    # Every runner of these machines: another organisation's turns fill the same memory.
+    machine_of = {r.pk: _machine(r) for r in cloud}
+    if ids:
+        machine_of |= {pk: iid for pk, iid in Runner.objects.filter(instance_id__in=ids)
+                       .exclude(status=Runner.RETIRED).values_list("pk", "instance_id")}
+    newest: dict = {}
+    for s in (MachineSample.objects.filter(runner__in=machine_of, at__gte=now - FRESH).order_by("at").values(
+            "runner_id", "at", "mem_available_mb", "cpu_wait_pct", "cpus", "turn_cap", "not_claiming", "turns_mb")):
+        newest[s["runner_id"]] = s
+    running: dict = {}
+    for by, at in Turn.objects.filter(claimed_by__in=machine_of, status__in=EXECUTING,
+                                      rides_turn__isnull=True).values_list("claimed_by_id", "claimed_at"):
+        running.setdefault(by, []).append(at)
+    for r in cloud:
+        mine = newest.get(r.pk)
+        same = [pk for pk, m in machine_of.items() if m == machine_of[r.pk]]
+        turns = [at for pk in same for at in running.get(pk, ())]
+        if mine is None:
+            out[r.pk] = Room(turns=len(turns))
+            continue
+        since = sum(at is not None and at > mine["at"] for at in turns)
+        free = mine["mem_available_mb"]
+        cap = mine["turn_cap"]
+        out[r.pk] = Room(
+            known=True,
+            full=mine["not_claiming"] in (MEMORY, DISK) or bool(cap and len(running.get(r.pk, ())) >= cap),
+            free_mb=None if free is None else max(0, free - since * NEW_TURN_MB),
+            cpu_wait_pct=mine["cpu_wait_pct"], turns=len(turns),
+            turns_mb=sum(newest[pk]["turns_mb"] or 0 for pk in same if pk in newest) + since * NEW_TURN_MB,
+            cpus=mine["cpus"] or CPUS)
+    return out
+
+
+class _Shared:
+    """The rooms of the runners loaded together, read once, when the first is asked for."""
+
+    def __init__(self, runners):
+        self.runners, self.found = runners, None
+
+    def of(self, runner: Runner) -> Room:
+        if self.found is None:
+            self.found = rooms(self.runners)
+        return self.found[runner.pk]
+
+
+def prime(runners) -> None:
+    """Let `room_of` answer for all of `runners` with one read, made only if it is asked."""
+    runners = list({r.pk: r for r in runners}.values()) if runners else []
+    shared = _Shared(runners)
+    for r in runners:
+        r._shared_room = shared
+
+
+def room_of(runner: Runner) -> Room:
+    shared = getattr(runner, "_shared_room", None)
+    if shared is None:
+        shared = runner._shared_room = _Shared([runner])
+    return shared.of(runner)

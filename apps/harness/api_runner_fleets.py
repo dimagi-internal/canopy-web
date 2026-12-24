@@ -48,10 +48,12 @@ More workspace trees (`RunnerFleetTree`, a multi-tree fleet; `fleets.request_tre
 """
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 
 from django.http import HttpRequest
-from ninja import Router, Status
+from django.utils import timezone
+from ninja import Query, Router, Status
 from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
@@ -68,6 +70,7 @@ from . import (
     device_keys,
     fleet_agents,
     fleet_charters,
+    fleet_minutes,
     fleet_replacements,
     fleet_rsa,
     fleets,
@@ -87,6 +90,7 @@ from .schemas import (
     RunnerFleetMachineOut,
     RunnerFleetOut,
     RunnerFleetReplacementOut,
+    RunnerFleetReportOut,
     RunnerFleetRotationIn,
     RunnerFleetRsaKeyIn,
     RunnerFleetSizeIn,
@@ -590,6 +594,19 @@ def withdraw_runner_fleet_charter(request: HttpRequest, fleet_id: uuid.UUID, pay
         activity.emit(activity.RUNNER_FLEET_CHARTER_WITHDRAWN, workspace=c.tree_root, actor=request.user,
                       surface="runner", ref=str(c.pk), meta={"fleet": fleet.name, "tree": c.tree_root})
     return fleet_charters.offers_for(fleet, request.user)
+
+
+@router.get("/{fleet_id}/report", response=RunnerFleetReportOut,
+            summary="Whether a runner fleet has the right number and size of machines")
+@gate("self")  # its owner only
+def get_runner_fleet_report(request: HttpRequest, fleet_id: uuid.UUID, hours: float = Query(168, gt=0, le=4320)):
+    """Over the last `hours` (up to 180 days): how often no machine had room, how often one could
+    have been done without, how long turns waited, what a turn used, every change of size and
+    why, and `shapes`: the same work replayed on machines of other sizes (from the machines'
+    own minutes, kept 30 days)."""
+    fleet = _own_fleet_or_404(request, fleet_id)
+    now = timezone.now()
+    return fleet_minutes.report(fleet, now - dt.timedelta(hours=hours), now)
 
 
 @router.get("/{fleet_id}/replacements", response=list[RunnerFleetReplacementOut],

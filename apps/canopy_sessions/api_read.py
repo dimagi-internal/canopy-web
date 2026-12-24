@@ -28,6 +28,7 @@ from . import (
     exports,
     feed,
     filing,
+    housekeeping,
     ownership,
     serializers,
     session_state,
@@ -492,6 +493,7 @@ def get_session_info(request: HttpRequest, session_id: uuid.UUID):
         "message_count": session.messages.count(),
         "github_identity": _github_identity(session),
         "ownership_log": ownership.log_of(session),
+        "closing": housekeeping.closing_of(session),
         "children": _children(request, session),
         "carried_approvals": _carried_approvals(session),
     }

@@ -17,6 +17,7 @@ import { runnerHref, scopedPath } from '@/lib/scopedLinks'
 import { TopologyViews } from '../TopologyViews'
 import { FleetAgents } from './FleetAgents'
 import { FleetCharter } from './FleetCharter'
+import { FleetReport } from './FleetReport'
 import { FleetRsaKeys } from './FleetRsaKeys'
 import { FleetSettings } from './FleetSettings'
 import { ConfirmButton, FleetTrail, LinkButton, WaitingRow } from './fleetParts'
@@ -81,7 +82,7 @@ function Fleet({ fleet, machines, replacements, workspace, refresh, onSaved }: R
           status={<FleetBadge fleet={fleet} waiting={waiting.length} replacing={replacements.some(
             (r) => ['starting', 'draining', 'deleting'].includes(r.status))} />}
           subtitle={`${count(used.length, 'machine')} running and ${count(spares, 'spare')}. `
-            + `Grows to ${fleet.max_members} when work is waiting, and never goes below ${fleet.min_members}.`}
+            + `Grows to ${fleet.max_members} when no machine has room, and never goes below ${fleet.min_members}.`}
           actions={active && (
             <ConfirmButton
               label="Replace all machines" title={`Replace ${count(free.length, 'machine')}?`} confirm="Replace them"
@@ -126,6 +127,8 @@ function Fleet({ fleet, machines, replacements, workspace, refresh, onSaved }: R
           )}
         />
       </section>
+
+      {active && <FleetReport fleetId={fleet.id} />}
 
       {fleet.status === 'active' && <FleetCharter fleetId={fleet.id} />}
       {/* Right under the approval: the same job, the newer key. Apart, two different fingerprints

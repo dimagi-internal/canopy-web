@@ -31,10 +31,11 @@ from apps.workspaces import services as wsvc
 
 from apps.events import audit
 
-from . import access, caller_conversation, housekeeping, lineage, ownership, send_paths
+from . import access, caller_conversation, close_policy, housekeeping, lineage, ownership, send_paths
 from . import api as session_api
 from .models import Session
 from .schemas import (
+    CloseWhenFinishedIn,
     DryRunIn,
     HandbackIn,
     HandbackOut,
@@ -176,6 +177,22 @@ def set_session_ownership(request: HttpRequest, session_id: uuid.UUID, payload: 
         raise HttpError(403, refusals.cannot_write_message(session))
     ownership.transition(session, user=request.user, to=payload.ownership,
                          handoff_to=payload.handoff_to, reason=payload.reason)
+    return session_out(session, viewer=request.user)
+
+
+@router.post("/{session_id}/close-when-finished", response={200: SessionOut},
+             summary="Say whether a session closes itself when its work is finished")
+@gate("session-acl", kind="conversation")  # write
+def set_close_when_finished(request: HttpRequest, session_id: uuid.UUID, payload: CloseWhenFinishedIn):
+    """`enabled: true` — the session closes itself at the end of a turn in which its work succeeded: its agent said
+    `finished` (`set_handback`), the work it was started for is done where canopy knows of it, no session it started is
+    still open, and no person wrote in it since this was set. If its agent says `asks`, it goes to its person instead.
+    `false` — it stays open until a person closes it. `null` — canopy decides from its last words. Whoever starts a
+    session or a turn can set it there (`close_when_finished`). Closing keeps the history; writing in it reopens it."""
+    session = session_api._session_or_404(request, session_id)
+    if not access.can_write(request.user, session):
+        raise HttpError(403, refusals.cannot_write_message(session))
+    close_policy.set_for(session, close_policy.Setting(payload.enabled))
     return session_out(session, viewer=request.user)
 
 

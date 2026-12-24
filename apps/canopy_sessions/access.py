@@ -733,19 +733,24 @@ def _learning_mode_q(user) -> Q:
             & ~Q(pk__in=removed_from_learning()))
 
 
-def removed_from_learning():
-    """Sessions someone in them took out of learning (`brain.consent.exclude`): unavailable to every
-    learning read, coaching included, for as long as the exclusion stands."""
-    from apps.brain.models import SourceExclusion  # noqa: PLC0415 — brain imports this module
+def _removed_sources():
+    """Sources someone in them took out of learning (`brain.consent.exclude`), and those about another organisation's
+    things (`brain.elsewhere`)."""
+    from apps.brain.models import BrainSource, SourceExclusion  # noqa: PLC0415 — brain imports this module
 
-    return SourceExclusion.objects.filter(source__session__isnull=False).values("source__session_id")
+    return BrainSource.objects.filter(session__isnull=False).filter(
+        Q(elsewhere=True) | Q(pk__in=SourceExclusion.objects.values("source_id")))
+
+
+def removed_from_learning():
+    """Sessions unavailable to every learning read, coaching and learning mode included: someone in them took them out
+    (for as long as the exclusion stands), or they are about another organisation's things."""
+    return _removed_sources().values("session_id")
 
 
 def is_removed_from_learning(session) -> bool:
     """`removed_from_learning` for one session in hand."""
-    from apps.brain.models import SourceExclusion  # noqa: PLC0415 — brain imports this module
-
-    return SourceExclusion.objects.filter(source__session_id=session.pk).exists()
+    return _removed_sources().filter(session_id=session.pk).exists()
 
 
 def direct_turn_is_sensitive(turn) -> bool:

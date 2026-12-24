@@ -12702,6 +12702,132 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspace-projects/{workspace}/{handle}/use-grants/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Who has been given use of a specialty
+         * @description Use opens a specialty's guide, skills and files, and lets an agent it covers work from
+         *     them. It opens nothing else of the project. Which agents adopted it is the other side's.
+         */
+        readonly get: operations["list_specialty_grants"];
+        readonly put?: never;
+        /**
+         * Offer use of a specialty to a workspace, an agent or a person, in any organisation
+         * @description Takes an admin of the specialty's workspace; an agent's login only in a turn one of them
+         *     started. Name one of `workspace`, `agent`, `email`. Nothing opens until that side accepts
+         *     (`accept_shared_specialty`). Offering again changes nothing.
+         */
+        readonly post: operations["offer_specialty"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-projects/{workspace}/{handle}/use-grants/{grant_id}/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /**
+         * Withdraw an offer, or stop someone's use of a specialty
+         * @description Takes an admin of the specialty's workspace. Agents working from it stop at once; which
+         *     ones is the other side's, so `stopped_agents` is empty here.
+         */
+        readonly delete: operations["withdraw_specialty"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/shared-specialties/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** Specialties other workspaces give this one, its agents or you use of, offers included */
+        readonly get: operations["list_shared_specialties"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/shared-specialties/{grant_id}/accept/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Accept a specialty offered to your workspace, your agent or you
+         * @description Its guide, skills and files open to the side it names, always as last published by its
+         *     own people. Takes an admin of that workspace or agent, or the person; an agent's login only
+         *     in a turn one of them started. No agent works from it until it adopts it.
+         */
+        readonly post: operations["accept_shared_specialty"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/shared-specialties/{grant_id}/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** Decline an offered specialty, or stop using one */
+        readonly delete: operations["decline_shared_specialty"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/shared-specialties/{grant_id}/agents/{slug}/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Have an agent work from a specialty you were given use of
+         * @description Each of its turns then names the specialty and when to use it. Takes someone who may change
+         *     the agent. It does not join the project and can change nothing there.
+         */
+        readonly put: operations["adopt_shared_specialty"];
+        readonly post?: never;
+        /** Stop an agent working from a shared specialty */
+        readonly delete: operations["drop_shared_specialty"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspaces/": {
         readonly parameters: {
             readonly query?: never;
@@ -15218,6 +15344,29 @@ export interface paths {
          *     copy of a fresh key without it.
          */
         readonly post: operations["withdraw_runner_fleet_charter"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/{fleet_id}/report": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Whether a runner fleet has the right number and size of machines
+         * @description Over the last `hours` (up to 180 days): how often no machine had room, how often one could
+         *     have been done without, how long turns waited, what a turn used, every change of size and
+         *     why, and `shapes`: the same work replayed on machines of other sizes (from the machines'
+         *     own minutes, kept 30 days).
+         */
+        readonly get: operations["get_runner_fleet_report"];
+        readonly put?: never;
+        readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -20364,7 +20513,7 @@ export interface paths {
         };
         /**
          * Alerts that need you
-         * @description Open alerts you are offered an action on, in the workspaces you are in,
+         * @description Open alerts you are offered an action on (an agent also gets the ones it has), in the workspaces you are in,
          *     most severe first (`blocking`, `action`, `setup`), then most recently raised
          *     (`first_seen_at`), then id — a stable order, since every reconciled alert
          *     shares the tick's `last_seen_at`. `scope` keeps
@@ -20400,6 +20549,30 @@ export interface paths {
          *     changed.
          */
         readonly post: operations["act_on_alert"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/me/alerts/{id}/hand-off": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Give an alert you have to a person
+         * @description For the agent that has the alert, when only a person can finish it. `what_to_do` is the one
+         *     thing they are asked to do, and they are told once. `to_email` defaults to the person the
+         *     alert is most likely for, else your owner; they must be able to close it. 404 unless it is
+         *     with you; 422 says why it cannot be handed to them. A failed turn or a product's problem is
+         *     handed on through its investigation (`hand_off_failure_investigation`).
+         */
+        readonly post: operations["hand_off_alert"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -21152,6 +21325,30 @@ export interface paths {
          *     anyone else, or a hand off with no reason is 422 `ownership_required`.
          */
         readonly post: operations["set_session_ownership"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/{session_id}/close-when-finished": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Say whether a session closes itself when its work is finished
+         * @description `enabled: true` — the session closes itself at the end of a turn in which its work succeeded: its agent said
+         *     `finished` (`set_handback`), the work it was started for is done where canopy knows of it, no session it started is
+         *     still open, and no person wrote in it since this was set. If its agent says `asks`, it goes to its person instead.
+         *     `false` — it stays open until a person closes it. `null` — canopy decides from its last words. Whoever starts a
+         *     session or a turn can set it there (`close_when_finished`). Closing keeps the history; writing in it reopens it.
+         */
+        readonly post: operations["set_close_when_finished"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -24738,6 +24935,29 @@ export interface paths {
          *     everyone in agreed to for project learning. Nothing a session says is looked at.
          */
         readonly put: operations["set_project_names"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/workspaces/{slug}/projects/{handle}/learning/audience": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Who reads what is learned about a project: everyone who reads it, or only its people
+         * @description `people_only` keeps what learning makes about this project, and the sessions tied to it, to its people: its
+         *     lead, those added to it by name and its agents' logins. Whoever may aim a learner at it may turn that on. Turning
+         *     it off lets everyone who reads the project read them, so only its lead, an admin on it or an owner of its workspace
+         *     may, never an agent.
+         */
+        readonly put: operations["set_project_learning_audience"];
         readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
@@ -49285,6 +49505,126 @@ export interface components {
             /** Person Publishes */
             readonly person_publishes: boolean | null;
         };
+        /**
+         * SpecialtyGrantOut
+         * @description A line of a specialty's access list, as its own side reads it.
+         */
+        readonly SpecialtyGrantOut: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "workspace" | "agent" | "person";
+            /** Subject */
+            readonly subject: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "waiting" | "accepted";
+            /** Offered By */
+            readonly offered_by?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Accepted At */
+            readonly accepted_at?: string | null;
+        };
+        /**
+         * SpecialtyGrantIn
+         * @description Who to give use of a specialty to: exactly one.
+         */
+        readonly SpecialtyGrantIn: {
+            /**
+             * Workspace
+             * @default
+             */
+            readonly workspace: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /**
+             * Email
+             * @default
+             */
+            readonly email: string;
+        };
+        /** SpecialtyGrantEndedOut */
+        readonly SpecialtyGrantEndedOut: {
+            /** Stopped Agents */
+            readonly stopped_agents?: readonly string[];
+        };
+        /**
+         * SharedSpecialtyOut
+         * @description A specialty another workspace gives you use of, as the receiving side reads it.
+         */
+        readonly SharedSpecialtyOut: {
+            /** Id */
+            readonly id: number;
+            /** Address */
+            readonly address: string;
+            /** Name */
+            readonly name: string;
+            /** Use When */
+            readonly use_when: string;
+            /** Outcome */
+            readonly outcome: string;
+            /** From Name */
+            readonly from_name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "workspace" | "agent" | "person";
+            /** Subject */
+            readonly subject: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "waiting" | "accepted" | "paused";
+            /** Offered By */
+            readonly offered_by?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Accepted At */
+            readonly accepted_at?: string | null;
+            /**
+             * Guide
+             * @default
+             */
+            readonly guide: string;
+            /** Skills */
+            readonly skills?: readonly components["schemas"]["SharedSpecialtySkillOut"][];
+            /** Agents */
+            readonly agents?: readonly string[];
+            /** Available Agents */
+            readonly available_agents?: readonly string[];
+            /**
+             * May Decide
+             * @default false
+             */
+            readonly may_decide: boolean;
+        };
+        /** SharedSpecialtySkillOut */
+        readonly SharedSpecialtySkillOut: {
+            /** Name */
+            readonly name: string;
+            /**
+             * Description
+             * @default
+             */
+            readonly description: string;
+        };
         /** WorkspaceOut */
         readonly WorkspaceOut: {
             /** Slug */
@@ -53954,6 +54294,127 @@ export interface components {
         readonly FleetCharterWithdrawIn: {
             /** Tree */
             readonly tree?: string | null;
+        };
+        /** RunnerFleetChangeOut */
+        readonly RunnerFleetChangeOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            readonly at: string;
+            /** Decision */
+            readonly decision: string;
+            /** Why */
+            readonly why: string;
+            /**
+             * Did
+             * @default []
+             */
+            readonly did: readonly string[];
+            /** Desired */
+            readonly desired: number;
+        };
+        /**
+         * RunnerFleetMachinesOut
+         * @description Machines in service over the recorded minutes, and the bounds now.
+         */
+        readonly RunnerFleetMachinesOut: {
+            /** Median */
+            readonly median?: number | null;
+            /** P90 */
+            readonly p90?: number | null;
+            /** P99 */
+            readonly p99?: number | null;
+            /** Most */
+            readonly most?: number | null;
+            /** Fewest Allowed */
+            readonly fewest_allowed: number;
+            /** Most Allowed */
+            readonly most_allowed: number;
+        };
+        /**
+         * RunnerFleetReportOut
+         * @description Whether a fleet has enough machines, too many, and of the right size. Shares are 0 to 1,
+         *     of the minutes recorded; null when none were.
+         */
+        readonly RunnerFleetReportOut: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            readonly until: string;
+            /** Minutes */
+            readonly minutes: number;
+            /** Work Minutes */
+            readonly work_minutes: number;
+            readonly machines: components["schemas"]["RunnerFleetMachinesOut"];
+            /** No Room */
+            readonly no_room?: number | null;
+            /** At Most And No Room */
+            readonly at_most_and_no_room?: number | null;
+            /** Spare */
+            readonly spare?: number | null;
+            /** Stuck */
+            readonly stuck?: number | null;
+            /** Turns */
+            readonly turns: number;
+            readonly wait_seconds: components["schemas"]["SpreadOut"];
+            /** Oom Kills */
+            readonly oom_kills: number;
+            readonly turn_peak_mb: components["schemas"]["SpreadOut"];
+            readonly turn_average_mb: components["schemas"]["SpreadOut"];
+            readonly turn_cpu_seconds: components["schemas"]["SpreadOut"];
+            readonly turn_peak_cores_pct: components["schemas"]["SpreadOut"];
+            /**
+             * Shapes
+             * @default []
+             */
+            readonly shapes: readonly components["schemas"]["RunnerFleetShapeOut"][];
+            /**
+             * Changes
+             * @default []
+             */
+            readonly changes: readonly components["schemas"]["RunnerFleetChangeOut"][];
+        };
+        /**
+         * RunnerFleetShapeOut
+         * @description The recorded work on machines of one size: how many it would have taken each minute.
+         */
+        readonly RunnerFleetShapeOut: {
+            /** Shape */
+            readonly shape: string;
+            /** Processors */
+            readonly processors: number;
+            /** Memory Mb */
+            readonly memory_mb: number;
+            readonly machines: components["schemas"]["SpreadOut"];
+            /** Average */
+            readonly average: number;
+            /** Processor Hours */
+            readonly processor_hours: number;
+            /** Limited By Processor */
+            readonly limited_by_processor: number;
+            /** Limited By Memory */
+            readonly limited_by_memory: number;
+        };
+        /**
+         * SpreadOut
+         * @description Where a measure lay: the middle one, the 90th and 99th of 100, and the most. Null: not measured.
+         */
+        readonly SpreadOut: {
+            /** Median */
+            readonly median?: number | null;
+            /** P90 */
+            readonly p90?: number | null;
+            /** P99 */
+            readonly p99?: number | null;
+            /** Most */
+            readonly most?: number | null;
         };
         /** RunnerFleetProblemOut */
         readonly RunnerFleetProblemOut: {
@@ -60228,6 +60689,8 @@ export interface components {
         };
         /** TurnIn */
         readonly TurnIn: {
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /** Ownership */
             readonly ownership?: ("managed" | "handoff") | null;
             /** Handoff To */
@@ -61958,11 +62421,32 @@ export interface components {
              * @default
              */
             readonly handler_email: string;
+            /**
+             * Needs You
+             * @default no
+             * @enum {string}
+             */
+            readonly needs_you: "now" | "later" | "no";
+            /**
+             * Overdue
+             * @default false
+             */
+            readonly overdue: boolean;
         };
         /** AlertActIn */
         readonly AlertActIn: {
             /** Action */
             readonly action: string;
+        };
+        /** AlertHandOffIn */
+        readonly AlertHandOffIn: {
+            /** What To Do */
+            readonly what_to_do: string;
+            /**
+             * To Email
+             * @default
+             */
+            readonly to_email: string;
         };
         /** AlertEventOut */
         readonly AlertEventOut: {
@@ -63223,6 +63707,8 @@ export interface components {
              * @default
              */
             readonly handback: string;
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /**
              * Runner Requirements
              * @default []
@@ -63359,6 +63845,15 @@ export interface components {
             readonly handoff_to?: string | number | null;
             /** Reason */
             readonly reason?: string | null;
+        };
+        /**
+         * CloseWhenFinishedIn
+         * @description `true`: it closes itself once its work is finished; `false`: it stays open until a person closes it;
+         *     `null`: canopy decides from its last words.
+         */
+        readonly CloseWhenFinishedIn: {
+            /** Enabled */
+            readonly enabled: boolean | null;
         };
         /** LineageStatsOut */
         readonly LineageStatsOut: {
@@ -63615,6 +64110,8 @@ export interface components {
         };
         /** SessionCreateIn */
         readonly SessionCreateIn: {
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /** Ownership */
             readonly ownership?: ("managed" | "handoff") | null;
             /** Handoff To */
@@ -65121,6 +65618,8 @@ export interface components {
              * @default
              */
             readonly handback: string;
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /**
              * Runner Requirements
              * @default []
@@ -65441,6 +65940,26 @@ export interface components {
             readonly updated_at?: string | null;
         };
         /**
+         * SessionClosingOut
+         * @description Whether the session closes itself, and what it is waiting for.
+         */
+        readonly SessionClosingOut: {
+            /** Enabled */
+            readonly enabled?: boolean | null;
+            /** Set At */
+            readonly set_at?: string | null;
+            /**
+             * Work Kind
+             * @default
+             */
+            readonly work_kind: string;
+            /**
+             * Now
+             * @default
+             */
+            readonly now: string;
+        };
+        /**
          * SessionInfoOut
          * @description Everything canopy stores about a session, in one read — for the Session
          *     info panel. `session` is the same shape the list and detail reads serve.
@@ -65500,6 +66019,15 @@ export interface components {
              * @default []
              */
             readonly ownership_log: readonly components["schemas"]["OwnershipEventOut"][];
+            /**
+             * @default {
+             *       "enabled": null,
+             *       "set_at": null,
+             *       "work_kind": "",
+             *       "now": ""
+             *     }
+             */
+            readonly closing: components["schemas"]["SessionClosingOut"];
             /**
              * Children
              * @default []
@@ -68505,6 +69033,11 @@ export interface components {
              * @description With `done`: the number the fix should move, put on the finding's body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.
              */
             readonly outcome_signal?: string | null;
+            /**
+             * Worth Knowing
+             * @description With `done`: one line for the people who read the finding, about something they should know and need not answer. Shown on it.
+             */
+            readonly worth_knowing?: string | null;
         };
         /** BrainOutputRefsIn */
         readonly BrainOutputRefsIn: {
@@ -68785,6 +69318,12 @@ export interface components {
             /** Project */
             readonly project: string;
             /**
+             * People Only
+             * @description Whether only the project's people (its lead, those added to it by name and its agents) read what is learned about it and the sessions tied to it.
+             * @default false
+             */
+            readonly people_only: boolean;
+            /**
              * Names
              * @description The words that mark a session as maybe this project's.
              */
@@ -68850,6 +69389,12 @@ export interface components {
              * @default
              */
             readonly project: string;
+            /**
+             * People Only
+             * @description Whether only that project's people read what is learned about it.
+             * @default false
+             */
+            readonly people_only: boolean;
             /**
              * Group
              * @description A learning group's handle, or empty.
@@ -68928,6 +69473,14 @@ export interface components {
              * @description The words the project's work goes by, each 2 to 60 characters.
              */
             readonly names: readonly string[];
+        };
+        /** ProjectLearningAudienceIn */
+        readonly ProjectLearningAudienceIn: {
+            /**
+             * People Only
+             * @description True: only its people read what is learned. False: everyone who reads the project.
+             */
+            readonly people_only: boolean;
         };
         /** LearningGroupOut */
         readonly LearningGroupOut: {
@@ -69396,6 +69949,12 @@ export interface components {
              * @default
              */
             readonly project: string;
+            /**
+             * People Only
+             * @description Whether only that project's people read what is learned about it.
+             * @default false
+             */
+            readonly people_only: boolean;
             /**
              * Group
              * @description A learning group's handle, or empty.
@@ -71501,6 +72060,12 @@ export interface components {
             readonly session_id: string;
             /** Excluded */
             readonly excluded: boolean;
+            /**
+             * Elsewhere
+             * @description It worked on something of another organisation, so no learning here reads it.
+             * @default false
+             */
+            readonly elsewhere: boolean;
             /**
              * Projects
              * @description Projects of yours this session is tied to; only ones you may read.
@@ -90652,6 +91217,325 @@ export interface operations {
             };
         };
     };
+    readonly list_specialty_grants: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly handle: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["SpecialtyGrantOut"][];
+                };
+            };
+        };
+    };
+    readonly offer_specialty: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly handle: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SpecialtyGrantIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SpecialtyGrantOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly withdraw_specialty: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly handle: string;
+                readonly grant_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SpecialtyGrantEndedOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly list_shared_specialties: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["SharedSpecialtyOut"][];
+                };
+            };
+        };
+    };
+    readonly accept_shared_specialty: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly grant_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SharedSpecialtyOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly decline_shared_specialty: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly grant_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SpecialtyGrantEndedOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly adopt_shared_specialty: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly grant_id: number;
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SharedSpecialtyOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly drop_shared_specialty: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly grant_id: number;
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SharedSpecialtyOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly list_workspaces: {
         readonly parameters: {
             readonly query?: never;
@@ -93509,6 +94393,30 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["FleetCharterOfferOut"][];
+                };
+            };
+        };
+    };
+    readonly get_runner_fleet_report: {
+        readonly parameters: {
+            readonly query?: {
+                readonly hours?: number;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetReportOut"];
                 };
             };
         };
@@ -99318,6 +100226,32 @@ export interface operations {
             };
         };
     };
+    readonly hand_off_alert: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AlertHandOffIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AlertOut"];
+                };
+            };
+        };
+    };
     readonly undismiss_alert: {
         readonly parameters: {
             readonly query?: never;
@@ -100152,6 +101086,32 @@ export interface operations {
                 };
                 content: {
                     readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_close_when_finished: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly session_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["CloseWhenFinishedIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SessionOut"];
                 };
             };
         };
@@ -105152,6 +106112,60 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["ProjectLearningNamesIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProjectLearningOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_project_learning_audience: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly handle: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProjectLearningAudienceIn"];
             };
         };
         readonly responses: {

@@ -161,6 +161,7 @@ def enqueue_turn(
     job_repo: str = "",
     reads_for: int | None = None,
     ownership=None,
+    closing=None,
     continues: Turn | None = None,
     dispatch_approval: dict | None = None,
 ) -> tuple[Turn, bool]:
@@ -194,6 +195,9 @@ def enqueue_turn(
 
     `ownership` (`canopy_sessions.ownership.Declared`, decided by the route) is what the
     session a runner makes for it is born with (`ownership.adopt_from_turn`).
+
+    `closing` (`canopy_sessions.close_policy.Setting`) is whether that session closes itself
+    when finished, and the work it is for. Only `enabled` may come from a request.
 
     `continues`: the turn cut off to move its session, when this one carries on with its
     work (`canopy_sessions/carry_on.py`). Server-side callers only.
@@ -360,6 +364,7 @@ def enqueue_turn(
                 job=job,
                 job_repo=job_repo,
                 **(ownership.fields() if ownership is not None and ownership.ownership else {}),
+                **(closing.turn_fields() if closing is not None else {}),
                 origin_ref=origin_ref or {},
                 # The board card a dispatch names, so the card can tell work ran for
                 # it (`agents.services.freshness`). Display only: never

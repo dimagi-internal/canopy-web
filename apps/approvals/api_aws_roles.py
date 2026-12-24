@@ -27,6 +27,7 @@ from apps.passkeys import stepup
 from apps.workspaces import permissions as perms
 
 from . import cards, services
+from .asker import tell_new_keys_safely
 from .kinds.agent_aws_role import SLUG, is_agent_login, session_url
 
 router = Router(auth=session_auth, tags=["agents"])
@@ -156,7 +157,8 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
             approval, _ = services.create(
                 kind=SLUG, params={"request": row.pk}, requested_by_agent=agent if own else None,
                 requested_by_user=None if own else request.user, reason=row.reason,
-                expires_in_hours=PENDING_HOURS, idempotency_key=f"{SLUG}:{row.pk}")
+                expires_in_hours=PENDING_HOURS, idempotency_key=f"{SLUG}:{row.pk}",
+                session=aws_askers.session_of(row))
             row.approval = approval
             row.save(update_fields=["approval"])
     except services.ApprovalError as exc:
@@ -314,8 +316,12 @@ def put_aws_sealed_session(request: HttpRequest, slug: str, request_id: int, pay
         raise HttpError(403, "only the person who approved this grant hands over its session")
     if not row.is_live():
         raise HttpError(409, f"this grant is {row.status}, not live")
+    # Renewed before the last keys ran out, the agent never stopped: only then is there nothing to tell.
+    ran_out = not aws_sealed.session_ok(row)
     try:
         aws_sealed.store_session(row, payload.value_zk, payload.expires_at)
     except aws_sealed.SealedError as exc:
         raise HttpError(422, str(exc)) from exc
+    if ran_out and row.approval_id:
+        transaction.on_commit(lambda: tell_new_keys_safely(row.approval_id, row.sealed_session_expires_at))
     return _out(row)

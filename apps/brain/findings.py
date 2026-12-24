@@ -45,6 +45,7 @@ from django.utils import timezone
 
 from apps.agents.models import AgentProject
 from apps.agents.services.projects import may_read_project, project_read_q
+from apps.canopy_sessions import close_policy
 from apps.events import services as events
 from apps.workspaces import services as wsvc
 
@@ -345,6 +346,12 @@ def _locked(out: BrainOutput) -> BrainOutput:
     return row
 
 
+#: Where `set_status` keeps the fixer's one line on a finding's body.
+WORTH_KNOWING = "worth_knowing"
+#: The work kind of a session asked to fix a finding (`fix_done`, which reads this module).
+FIX_WORK = "brain_finding"
+
+
 def _with_signal(out: BrainOutput, signal: str) -> dict:
     """The update that names `signal` (`outcomes.check_signal`, already checked) as `out`'s outcome signal, or {} when
     it names that one already."""
@@ -354,16 +361,17 @@ def _with_signal(out: BrainOutput, signal: str) -> dict:
 
 
 def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None, refs: list[dict] | None = None,
-               initiative: str | None = None, signal: str = "") -> BrainOutput:
+               initiative: str | None = None, signal: str = "", worth_knowing: str = "") -> BrainOutput:
     """Set `out`'s status as `by`; `acting` (`Actor.record`) names an agent, its turn and its person in the event.
     `refs` (`evidence.normalize`) are what fixed it, added to the ones it has, and `signal` (`outcomes.check_signal`)
     the number that should move, put on its body, only with `done`; `initiative` (`facts.initiative_of`) is how the
     change was started, on its decided and done facts. A done finding set back to open or accepted is reopened
-    (`facts.reopened`): the people saying a fix did not do it."""
+    (`facts.reopened`): the people saying a fix did not do it. `worth_knowing` is the fixer's one line for the people who
+    read it, put on its body (`WORTH_KNOWING`)."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
-    if (refs or signal) and status != DONE:
-        raise ValueError("references to what fixed it, and its outcome signal, go with `done`")
+    if (refs or signal or worth_knowing) and status != DONE:
+        raise ValueError("references to what fixed it, its outcome signal and `worth_knowing` go with `done`")
     with transaction.atomic():
         row = _locked(out)
         if row.status == DUPLICATE:
@@ -374,6 +382,9 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
         if not same:
             extra = {"fix_refs": evidence.merged(row.fix_refs, refs)} if refs else {}
             extra |= _with_signal(row, signal)
+            if worth_knowing:
+                body = extra.get("body") or (row.body if isinstance(row.body, dict) else {})
+                extra["body"] = {**body, WORTH_KNOWING: worth_knowing}
             BrainOutput.objects.filter(pk=out.pk).update(status=status, status_at=now, status_by=by,
                                                          **({"last_seen_at": now} if keep else {}), **extra)
     if same:
@@ -389,6 +400,8 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
     if was == DONE and status in FOLDS_INTO:
         facts.reopened(out, by=by, was=was, initiative=initiative)
     knowledge.after_commit(output_ids=[out.pk])
+    if status == DONE:
+        close_policy.work_changed(FIX_WORK, str(out.pk))
     return out
 
 

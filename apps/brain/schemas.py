@@ -51,6 +51,7 @@ class SourceLinkOut(StrictModel):
 class LearningSourceOut(StrictModel):
     session_id: uuid.UUID
     excluded: bool
+    elsewhere: bool = Field(False, description="It worked on something of another organisation, so no learning here reads it.")
     projects: list[SourceLinkOut] = Field(
         default_factory=list, description="Projects of yours this session is tied to; only ones you may read.")
 
@@ -733,6 +734,8 @@ class BrainOutputStatusIn(StrictModel):
                             "id>]`. An agent marking a finding done gives at least one.")
     outcome_signal: str | None = Field(None, description="With `done`: the number the fix should move, put on the finding's "
                                 "body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.")
+    worth_knowing: str | None = Field(None, max_length=300, description="With `done`: one line for the people who read the "
+                               "finding, about something they should know and need not answer. Shown on it.")
 
 
 class BrainOutputRefsIn(StrictModel):
@@ -760,6 +763,7 @@ class BrainTargetOut(StrictModel):
     learner: str
     workspace: str = Field(description="The workspace it covers, with the ones below it; a project target's own.")
     project: str = Field("", description="A workspace project's handle, or empty for a workspace target.")
+    people_only: bool = Field(False, description="Whether only that project's people read what is learned about it.")
     group: str = Field("", description="A learning group's handle, or empty.")
     about: str = Field("", description="What it learns about beyond its place: agent, person (never named), or empty.")
     about_agent: str = Field("", description="The agent it learns about, by slug, or empty.")
@@ -808,9 +812,17 @@ class ProjectLearningNamesIn(StrictModel):
     names: list[str] = Field(max_length=20, description="The words the project's work goes by, each 2 to 60 characters.")
 
 
+class ProjectLearningAudienceIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    people_only: bool = Field(description="True: only its people read what is learned. False: everyone who reads the project.")
+
+
 class ProjectLearningOut(StrictModel):
     workspace: str
     project: str
+    people_only: bool = Field(False, description="Whether only the project's people (its lead, those added to it by "
+                              "name and its agents) read what is learned about it and the sessions tied to it.")
     names: list[str] = Field(default_factory=list, description="The words that mark a session as maybe this project's.")
     learning_reads: bool = Field(description="Whether learners may read this workspace's sessions at all.")
     can_manage: bool = Field(description="Whether you may aim a learner at this project.")

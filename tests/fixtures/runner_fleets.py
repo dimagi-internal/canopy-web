@@ -3,7 +3,13 @@ and a join read it (each suite puts it in place as `fleets.get`). Plain helpers,
 by the fleet suites."""
 from __future__ import annotations
 
+import datetime as dt
+
+from django.utils import timezone
+
+from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import fleets
+from apps.harness.models import Runner, Turn
 
 ROLE = "arn:aws:iam::123456789012:role/canopy-fleet-dimagi"
 GROUP = "canopy-fleet-dimagi"
@@ -11,6 +17,10 @@ FLEETS = "/api/harness/runner-fleets/"
 ECDH = {"kty": "EC", "crv": "P-256",
         "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
         "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}
+
+
+#: The runner code the server expects, and an older one.
+CURRENT_SHA, STALE_SHA = "27f42ba53" + "0" * 31, "2ac4a0018" + "0" * 31
 
 
 def assumed(instance: str, role: str = "canopy-fleet-dimagi") -> str:
@@ -100,3 +110,35 @@ def join_as_member(sts, instance, jwk):
            "host": name, "capabilities": {"sessions": True}}
     body = {"name": name, "kind": "cloud", "proof": _proof(PAIR_HTU), "runners": [one]}
     return Client().post(PAIR, data=body, content_type="application/json")
+
+
+def member(fleet, instance, *, power=Runner.POWER_ON, online=True, **kw):
+    now = timezone.now()
+    return Runner.objects.create(
+        name=fleets.member_name(fleet, instance), kind=Runner.CLOUD, owner=fleet.owner,
+        workspace=fleet.workspace, fleet=fleet, instance_id=instance, account_list=fleet.account_list,
+        power=power, power_changed_at=now - dt.timedelta(hours=2),
+        status=Runner.ONLINE if online else Runner.DISCONNECTED,
+        last_heartbeat_at=now if online else now - dt.timedelta(hours=1),
+        capabilities={"sessions": True}, **kw)
+
+
+def turn(agent, key, *, age_seconds=0, **kw):
+    made = Turn.objects.create(agent=agent, origin=Turn.ORIGIN_API, idempotency_key=key,
+                               routing=Turn.ANY, **kw)
+    if age_seconds:
+        Turn.objects.filter(pk=made.pk).update(created_at=timezone.now() - dt.timedelta(seconds=age_seconds))
+        made.refresh_from_db()
+    return made
+
+
+def waiting_chat(world, key="c1", *, age=200, bound=True, metadata=None, **turn_fields):
+    org = world["org"]
+    session = Session.objects.create(workspace=org["ws"], created_by=org["user"], agent=world["agent"],
+                                     metadata=metadata or {})
+    if bound:
+        RunnerBinding.objects.create(session=session, runner=world["one"], session_key=key, host="h")
+    t = Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, idempotency_key=key,
+                            prompt="hello", enqueued_by=org["user"], turn_mode="manual", **turn_fields)
+    Turn.objects.filter(pk=t.pk).update(created_at=timezone.now() - dt.timedelta(seconds=age))
+    return session, t

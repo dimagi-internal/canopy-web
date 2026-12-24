@@ -27,6 +27,12 @@ from .models import (
 from .routing_machine import _served_agent_slug, dedicated_agent_slugs, prime_machine_runners, serves_refusal
 
 
+def _prime_rooms(runners) -> None:
+    from . import capacity  # noqa: PLC0415 — capacity reads this module's EXECUTING
+
+    capacity.prime(runners)
+
+
 def load_assignment_rows(agent_ids) -> tuple[dict, dict]:
     """Load every ENABLED assignment row for these agents in one query, split into
     the two shapes routing needs: the per-agent default list (rank-ordered) and the
@@ -50,6 +56,7 @@ def load_assignment_rows(agent_ids) -> tuple[dict, dict]:
     )
     rows = list(rows)
     prime_machine_runners([row.runner for row in rows])
+    _prime_rooms([row.runner for row in rows])
     for row in rows:
         if row.source:
             priorities.setdefault((row.agent_id, row.source, row.actor), []).append(row)
@@ -426,6 +433,42 @@ def holds_a_job(runner: Runner) -> bool:
 # next assigned rank regardless of upstream availability.
 CASCADE_GRACE_SECONDS = 60
 
+#: The machines of one fleet are equals: rank says nothing between them, `capacity.Room.order`
+#: does. How long the one that should take a turn has to do it before any of them may.
+PEER_GRACE_SECONDS = 10
+
+
+def _peers(a: Runner, b: Runner) -> bool:
+    """Runners of one tree and owner on two machines of one fleet: interchangeable."""
+    return (a.fleet_id is not None and a.pk != b.pk
+            and (a.fleet_id, a.fleet_tree_id, a.owner_id) == (b.fleet_id, b.fleet_tree_id, b.owner_id))
+
+
+def _held_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
+    """The runner this turn is left to for now, or None when `runner` may take it. `rows`:
+    the runners the work is offered to, best first, `runner` among them.
+
+    A FULL runner holds nothing back: it would not take the turn, so waiting for it only
+    parks the turn while a machine with room stands idle."""
+    from . import capacity  # noqa: PLC0415 — capacity reads this module's EXECUTING
+
+    waited = (now - turn.created_at).total_seconds()
+    if waited >= CASCADE_GRACE_SECONDS:
+        return None
+    mine = next(i for i, r in enumerate(rows) if r.pk == runner.pk)
+    for i, r in enumerate(rows):
+        peer = _peers(r, runner)
+        if i == mine or not (peer or i < mine) or (peer and waited >= PEER_GRACE_SECONDS):
+            continue
+        if not _comes_first(r) or _yields_to(r, runner):
+            continue
+        room = capacity.room_of(r)
+        if room.full:
+            continue
+        if not peer or room.order(r.name) < capacity.room_of(rows[mine]).order(runner.name):
+            return r
+    return None
+
 
 def _comes_first(better: Runner) -> bool:
     """Whether a better-ranked box holds a turn back: it is available and not leaving. The
@@ -437,7 +480,7 @@ def _comes_first(better: Runner) -> bool:
 def assignment_allows_for_agent(runner: Runner, agent_id, turn: Turn,
                                  defaults: dict, priorities: dict, now) -> bool:
     """False when this runner is not in the agent's list FOR THIS TURN'S SOURCE;
-    True when it is and either every better rank is unavailable or the turn has
+    True when it is and nothing better may take it (`_held_for`), or the turn has
     aged past the grace.
 
     The list is composed per (agent, origin) — a strict source rule yields a
@@ -448,12 +491,8 @@ def assignment_allows_for_agent(runner: Runner, agent_id, turn: Turn,
         agent_id, turn.origin, actors.actor_of(turn), defaults, priorities,
         requires=rr.requirements_of(turn), serves=routed_agent(turn, agent_id),
     )
-    mine = next((rank for rank, r in rows if r.id == runner.id), None)
-    if mine is None:
-        return False
-    if (now - turn.created_at) >= dt.timedelta(seconds=CASCADE_GRACE_SECONDS):
-        return True
-    return not any(_comes_first(r) and not _yields_to(r, runner) for rank, r in rows if rank < mine)
+    listed = [r for _rank, r in rows]
+    return any(r.id == runner.id for r in listed) and _held_for(runner, listed, turn, now) is None
 
 
 def in_agent_order(runner: Runner, agent_id, turn: Turn, defaults: dict, priorities: dict) -> bool:
@@ -589,6 +628,7 @@ def load_workspace_orders(ws_ids) -> dict:
     )
     rows = list(rows)
     prime_machine_runners([row.runner for row in rows])
+    _prime_rooms([row.runner for row in rows])
     for row in rows:
         out.setdefault(row.workspace_id, []).append(row.runner)
     return out
@@ -635,14 +675,9 @@ def repo_order_for(turn: Turn, orders: dict, *, requires: frozenset | None = Non
 
 def _cascade_allows(runner: Runner, rows: list, turn: Turn, now) -> bool:
     """The availability cascade over a workspace order: this runner is listed,
-    and either every better rank is unavailable or the turn has aged past the
-    grace — `assignment_allows_for_agent`'s rule over an order."""
-    mine = next((i for i, r in enumerate(rows) if r.id == runner.id), None)
-    if mine is None:
-        return False
-    if (now - turn.created_at) >= dt.timedelta(seconds=CASCADE_GRACE_SECONDS):
-        return True
-    return not any(_comes_first(r) for r in rows[:mine])
+    and nothing better may take the turn — `assignment_allows_for_agent`'s rule
+    over an order."""
+    return any(r.id == runner.id for r in rows) and _held_for(runner, rows, turn, now) is None
 
 
 def repo_order_allows(runner: Runner, turn: Turn, orders: dict, now) -> bool:

@@ -17,7 +17,7 @@ from apps.harness import services as harness_services
 from apps.harness.models import Turn
 from apps.harness.signals import session_content_deleted, turn_closed
 
-from . import associate, cascade, health, runs, sources
+from . import associate, cascade, elsewhere, health, runs, sources
 from .models import BrainRun, BrainSource
 
 
@@ -26,6 +26,7 @@ def _schedule_after_fold(sender, instance, created, update_fields=None, **kwargs
     if update_fields is None or "activity" not in update_fields:
         return
     session_id = instance.pk
+    elsewhere.note(instance)
     transaction.on_commit(lambda: associate.schedule(session_id))
 
 

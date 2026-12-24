@@ -2,8 +2,8 @@
 turn left on its disk outlives it (`RunnerFleetReplacement`, one row per machine going).
 
 Why a machine goes: it has been in service `RunnerFleet.rotate_after_hours` (AGE), a person
-asked (ASKED), or the fleet no longer needs it (IDLE: nothing to do for
-`RUNNER_IDLE_STOP_S`, above `min_members`).
+asked (ASKED), or the fleet no longer needs it (IDLE, above `min_members`: nothing to do for
+`RUNNER_IDLE_STOP_S`, or for that long another machine could have run its work too, `spare`).
 
 `step` advances ONE machine of a fleet at a time, from the scaler's tick (`fleets.tick_fleet`):
 
@@ -39,7 +39,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -47,7 +47,7 @@ from django.utils import timezone
 
 from apps.events import activity
 
-from . import canopy_release
+from . import canopy_release, fleet_minutes
 from .models import FleetHold, Runner, RunnerDeviceKey, RunnerFleet, RunnerFleetReplacement, RunnerLeave, Turn
 from .routing import EXECUTING
 from .runner_vault_diagnosis import proving_key
@@ -93,6 +93,8 @@ class View:
     #: Work waits that the machines in service have not taken.
     starving: bool
     now: dt.datetime
+    #: {instance id: `capacity.Room`}
+    rooms: dict = field(default_factory=dict)
 
     @property
     def in_service(self) -> dict[str, list[Runner]]:
@@ -179,6 +181,11 @@ def _say(row: Row, now: dt.datetime, *, note: str = "", problem: str = "") -> No
 
 # ── the tick ────────────────────────────────────────────────────────────────
 
+def emptying(fleet: RunnerFleet) -> set[str]:
+    """The machine being emptied, if one is: it takes nothing new."""
+    return set(fleet.replacements.filter(status__in=[Row.DRAINING, Row.DELETING]).values_list("instance_id", flat=True))
+
+
 def going(fleet: RunnerFleet) -> set[str]:
     """The emptied machines AWS was told to delete: the tick leaves their protection off and
     gives them no work while they are still in the group."""
@@ -264,7 +271,7 @@ def _start(view: View, row: Row) -> tuple[list[str], bool] | None:
         why = held
     elif desired >= fleet.max_members:
         # Room, without one more machine: it is idle, and another can take what it holds.
-        if to := _idle_target(view, row.instance_id):
+        if to := _idle_target(view, row.instance_id) or _spare_target(view, row.instance_id):
             return _drain_to(view, row, to)
         why = (f"all {fleet.max_members} machines the fleet may run are in service: it starts when one is "
                "no longer needed, or at once if you raise the most it may run")
@@ -337,7 +344,9 @@ def _start_leaves(row: Row, *, again: bool = False) -> None:
         target = _counterpart(r, to)
         if target is None:
             continue  # `_draining` sees the new machine is not ready and picks another
-        limit = {} if r.pk in leaving else {"time_limit_minutes": fleet.drain_minutes or None}
+        # Nobody's work is stopped to save a machine: it is given up when its turns end.
+        limit = {} if r.pk in leaving else {
+            "time_limit_minutes": None if row.reason == Row.IDLE else fleet.drain_minutes or None}
         runner_leave.start(runner=r, to_runner=target, user=r.owner,
                            note=f"fleet {fleet.name}: {row.instance_id} is being replaced", **limit)
         if str(r.pk) not in row.leaves:
@@ -372,6 +381,12 @@ def _draining(view: View, row: Row, here: set) -> tuple[list[str], bool]:
         return _look_for_another(view, row, lost)
     if not done:
         _say(row, now, **_standing(fleet, row, old, reports, now))
+        if row.reason == Row.IDLE and row.problem and now - row.problem_since >= GIVE_UP_AFTER:
+            # Something on it cannot move. It works again rather than stand half empty, and
+            # holding up every other removal, until a person settles that (`_gave_up`).
+            _cancel_leaves(row)
+            _end(row, Row.CANCELLED, now)
+            return [f"kept {row.instance_id}: something on it could not be moved"], False
         row.save()
         return [], False
     if not view.settled():
@@ -532,26 +547,69 @@ def _scaled(fleet: RunnerFleet, was: int, to: int, **meta) -> None:
 
 # ── one the fleet no longer needs ───────────────────────────────────────────
 
-def _remove_idle(view: View) -> tuple[list[str], bool]:
-    """Start emptying one machine that has had nothing to do for a while, above
-    `min_members`: one with the fewest open chats to move, then the one idle longest.
-    Not age: the oldest goes first only by `rotate_after_hours` (`_note_due`).
+#: How long something that cannot move keeps an unneeded machine being emptied.
+GIVE_UP_AFTER = dt.timedelta(minutes=10)
+#: A machine given up on is not tried again for this long.
+TRY_AGAIN_AFTER = dt.timedelta(hours=2)
 
-    Never while a machine of the fleet holds work a move left behind (`_kept_work`):
-    that machine cannot be emptied until a person settles it, and emptying ANOTHER
-    one instead only moves every session onto it and back again. Nor one that still
-    owes a transfer (`_owes`): its drain could not finish either."""
+
+def _gave_up(view: View) -> set[str]:
+    """Machines whose removal lately ended with something that could not move."""
+    rows = view.fleet.replacements.filter(reason=Row.IDLE, status=Row.CANCELLED,
+                                          ended_at__gt=view.now - TRY_AGAIN_AFTER)
+    return {r.instance_id for r in rows if r.problems}
+
+
+def _spare_target(view: View, iid: str) -> str:
+    """The machine that could take everything `iid` runs and still have room for a heavy turn
+    (`capacity.Room.could_absorb`), "" when there is none. So the fleet that remains never
+    needs the machine back at once: growing asks the same question the other way round."""
+    rs, mine = view.machines.get(iid, []), view.rooms.get(iid)
+    if (mine is None or not mine.known or not rs or view.group["desired"] <= view.fleet.min_members
+            or not any(r.power == Runner.POWER_ON for r in rs) or _held_work(rs)):
+        return ""
+    able = [i for i in view.in_service if i != iid and i in view.rooms and view.rooms[i].could_absorb(mine)]
+    for i in sorted(able, key=lambda i: (-view.rooms[i].turns, i)):  # least likely to go next
+        if not not_ready(rs, view.machines.get(i, []), lag=False):
+            return i
+    return ""
+
+
+def spare(view: View) -> str:
+    """The machine the fleet could do without now, "" when it needs them all: one already due
+    for replacement first, then the one running least, then the one with the fewest open chats."""
+    due = set(view.fleet.replacements.filter(status=Row.WAITING).values_list("instance_id", flat=True))
+    skip = _gave_up(view) | emptying(view.fleet)
+    ok = [i for i in view.in_service if i not in skip and _spare_target(view, i) and not _owes(view.machines[i])]
+    return min(ok, key=lambda i: (i not in due, view.rooms[i].turns, sum(_open(r) for r in view.machines[i]), i),
+               default="")
+
+
+def _remove_idle(view: View) -> tuple[list[str], bool]:
+    """Start emptying one machine the fleet has not needed for a while, above `min_members`:
+    one with nothing to do, the fewest open chats first, then the one idle longest; else one
+    another machine has had room to stand in for all that time (`spare`, over the fleet's
+    recorded minutes). Not age: the oldest goes first only by `rotate_after_hours` (`_note_due`).
+
+    Not one that still owes a transfer or holds work a move left behind (`_owes`): its drain
+    could not finish. Such a machine stops no OTHER from going: it cannot be the next to be
+    emptied, so chats moved onto it do not move back."""
     from .fleets import idle_stop_after  # noqa: PLC0415 — fleets imports this module
 
     fleet = view.fleet
     if (view.starving or fleet.group_problem or not view.settled() or FleetHold.is_held()
             or view.group["desired"] <= fleet.min_members):
         return [], False
-    if any(_kept_work(view.machines.get(i, [])) for i in view.in_service):
-        return [], False
-    idle = [i for i in view.in_service if not _owes(view.machines.get(i, [])) and _idle_target(view, i)]
+    skip = _gave_up(view)
+    idle = [i for i in view.in_service if i not in skip and not _owes(view.machines.get(i, []))
+            and _idle_target(view, i)]
     if not idle:
-        return [], False
+        if not fleet_minutes.spare_throughout(fleet, view.now, idle_stop_after()) or not (iid := spare(view)):
+            return [], False
+        row = (fleet.replacements.filter(instance_id=iid, status=Row.WAITING).first()
+               or Row(fleet=fleet, instance_id=iid, reason=Row.IDLE))
+        row.fleet = fleet
+        return _drain_to(view, row, _spare_target(view, iid))
 
     def key(iid):
         seen = [view.facts[r.pk].idle_since for r in view.machines[iid] if view.facts[r.pk].idle_since is not None]
@@ -577,7 +635,7 @@ def _idle_target(view: View, iid: str) -> str:
         return ""
     if view.group["desired"] <= view.fleet.min_members or _held_work(rs):
         return ""
-    others = [i for i in view.in_service if i != iid and not not_ready(rs, view.machines.get(i, []))]
+    others = [i for i in view.in_service if i != iid and not not_ready(rs, view.machines.get(i, []), lag=False)]
 
     def key(i):
         fx = [view.facts[r.pk] for r in view.machines[i]]
@@ -606,10 +664,12 @@ def _counterpart(r: Runner, on: list[Runner]) -> Runner | None:
     return next((n for n in on if n.fleet_tree_id == r.fleet_tree_id and n.owner_id == r.owner_id), None)
 
 
-def not_ready(old: list[Runner], new: list[Runner]) -> str:
+def not_ready(old: list[Runner], new: list[Runner], *, lag: bool = True) -> str:
     """Why machine `new` cannot take over from `old`, "" when it can: for every tree `old`
     serves it has a runner that is up, set up, signed in and holds the tree's vault keys. A
-    held tree's runner takes nothing on either machine, so it is not asked about."""
+    held tree's runner takes nothing on either machine, so it is not asked about. `lag` False:
+    one behind the current code is ready too. It is in service already and updates itself, and
+    canopy releases many times a day: no reason to keep a machine nobody needs."""
     from apps.agents.models import Vault, VaultKeyWrap  # noqa: PLC0415 — agents imports harness
 
     from .fleets import holder_of  # noqa: PLC0415 — fleets imports this module
@@ -641,8 +701,8 @@ def not_ready(old: list[Runner], new: list[Runner]) -> str:
                 held = held.filter(device_key=proving)
             if vault.kv == holder.vault_wraps[str(vault.pk)].get("kv") and not held.exists():
                 return f"{who} has no copy of its vault key" + (" on the key it signs in with" if proving else "")
-        if lag := behind(n):
-            return f"{who} is {UPDATING} ({lag})"
+        if lag and (late := behind(n)):
+            return f"{who} is {UPDATING} ({late})"
     return ""
 
 
@@ -691,13 +751,6 @@ def _held_work(runners: list[Runner]) -> str:
                 claimed_by=r, status__in=list(EXECUTING)).exists()):
             return f"{r.workspace_id} is on hold, and its sessions here cannot move until it is settled"
     return ""
-
-
-def _kept_work(runners: list[Runner]) -> bool:
-    """A moved session left work on one of these runners that exists nowhere else."""
-    from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
-
-    return any(runner_leave.owes(r)[1] for r in runners)
 
 
 def _owes(runners: list[Runner]) -> bool:

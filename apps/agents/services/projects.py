@@ -12,7 +12,7 @@ from apps.workspaces.teams import ELSEWHERE
 from apps.workspaces.tree import current as current_tree
 
 from .. import participants, work
-from ..models import Agent, AgentProject, AgentTask, ProjectShare, TaskRelation
+from ..models import Agent, AgentProject, AgentTask, ProjectMember, ProjectShare, TaskRelation
 
 
 def agent_projects_q(agent: Agent):
@@ -42,6 +42,18 @@ def project_read_q(user, prefix: str = "") -> Q:
     on_it = AgentProject.member_agents.through.objects.filter(agent__user=user).values("agentproject_id")
     return (q | Q(**{f"{prefix}owner_user": user}) | Q(**{f"{prefix}agent__user": user})
             | Q(**{f"{prefix}pk__in": on_it}))
+
+
+def project_learning_q(user) -> Q:
+    """The projects whose LEARNING `user` reads: what a learner made about one, and the sessions tied to it. Those they
+    read (`project_read_q`), less a `learning_people_only` one they are not on: its lead, the people added to it by
+    name and its agents' logins. Never wider than reading the project."""
+    q = Q(learning_people_only=False)
+    if getattr(user, "is_authenticated", False):
+        on_it = AgentProject.member_agents.through.objects.filter(agent__user=user).values("agentproject_id")
+        q |= (Q(owner_user=user) | Q(agent__user=user) | Q(pk__in=on_it)
+              | Q(pk__in=ProjectMember.objects.filter(user=user).values("project_id")))
+    return project_read_q(user) & q
 
 
 def task_read_q(user, prefix: str = "") -> Q:
@@ -143,7 +155,8 @@ def may_hold_workspace_project(steward: Agent, workspace_slug: str) -> bool:
 # SAME tree (`ProjectShare`) opens it to that workspace's members and agents and
 # to the ones below: its members may read it, and its agents may join it and be
 # assigned its tasks. Leading it stays with the workspace's own side
-# (`may_hold_workspace_project`). Nothing is ever shared across organisations.
+# (`may_hold_workspace_project`). A project is never shared across organisations;
+# only USE of a specialty is given to another one (`specialty_sharing`).
 #
 # A share may also name a TEAM of the tree. Its people and its agents' logins may
 # read the project, and nothing more: a team's agent never joins it, is never
@@ -355,6 +368,8 @@ def promote_project(project: AgentProject, handle: str, workspace: str = "") -> 
     if project.agent_id is not None and not may_hold_workspace_project(project.agent, workspace):
         raise ProjectScopeError(f"'{project.agent.slug}' can only lead a project of "
                                 f"'{project.agent.workspace_id}' or a workspace below it")
+    roots = wsvc.tree_roots({project.workspace_id, workspace})
+    new_organisation = roots.get(project.workspace_id) != roots.get(workspace)
     if project.workspace_id != workspace:
         # The new workspace's admins never let its lead agent publish.
         project.lead_agent_may_publish = False
@@ -370,6 +385,9 @@ def promote_project(project: AgentProject, handle: str, workspace: str = "") -> 
         work.rehome(task, workspace)
     project.meetings.exclude(workspace_id=workspace).update(workspace_id=workspace)
     _settle_shares(project)
+    if new_organisation:
+        # Use of a specialty was offered by the admins of the organisation it left.
+        project.use_grants.all().delete()
     _settle_vault_attachments(project)
     return project
 

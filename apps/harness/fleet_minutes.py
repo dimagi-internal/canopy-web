@@ -1,0 +1,179 @@
+"""What each fleet's scaler saw and decided, minute by minute (`RunnerFleetMinute`), and the
+report over it: were there enough machines, too many, and are they the right size?
+
+The boxes' own minutes (`MachineSample`) say how loaded each machine was. These say what the
+FLEET did about it: how many machines had room for a heavy turn, who waited and for how long,
+and why the number of machines changed or did not. Kept `KEEP_DAYS`, longer than the samples,
+so a change of size can be judged against the months before it.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import math
+
+from django.db.models import Max, Sum
+from django.utils import timezone
+
+from . import capacity
+from .models import MachineSample, Runner, RunnerFleet, RunnerFleetMinute, Turn
+
+KEEP_DAYS = 180
+#: One row a minute, whatever the tick's own pace; a tick that did something always has one.
+EVERY = dt.timedelta(seconds=55)
+#: A gap longer than this in the record is not "nothing happened": nobody was looking.
+GAP = dt.timedelta(minutes=3)
+
+
+def prune(now: dt.datetime | None = None) -> int:
+    now = now or timezone.now()
+    return RunnerFleetMinute.objects.filter(at__lt=now - dt.timedelta(days=KEEP_DAYS)).delete()[0]
+
+
+def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int, coming: int,
+         starving: set, stuck: set, no_room: bool, did: list[str]) -> RunnerFleetMinute | None:
+    """Write this tick down, when a minute has passed or it changed something."""
+    from . import fleet_replacements  # noqa: PLC0415 — fleet_replacements reads this module
+
+    last = fleet.minutes.order_by("-at").values_list("at", flat=True).first()
+    if not did and last is not None and now - last < EVERY:
+        return None
+    machines = view.in_service
+    rooms = {i: view.rooms[i] for i in machines if i in view.rooms}
+    row = fleet.replacements.filter(status__in=fleet_replacements.Row.ACTIVE).first()
+    idle = row is not None and row.reason == fleet_replacements.Row.IDLE
+    spare = fleet_replacements.spare(view) if not view.starving and row is None else ""
+    if want > desired:
+        decision = RunnerFleetMinute.GROW
+        why = (f"{len(starving)} turn(s) waited with no machine to take them" if starving else
+               "no machine had room for a heavy turn")
+    elif row is not None:
+        decision = RunnerFleetMinute.SHRINK if idle else RunnerFleetMinute.REPLACE
+        why = row.problem or row.note
+    else:
+        decision = RunnerFleetMinute.HOLD
+        if starving or no_room:
+            why = (f"more is needed, but all {fleet.max_members} machines the fleet may run are asked for"
+                   if desired >= fleet.max_members else "more is needed, and it is on its way")
+        elif spare:
+            why = f"could do without {spare}: it goes if that lasts"
+        elif len(machines) <= fleet.min_members:
+            why = "the fewest machines the fleet may run"
+        else:
+            why = "every machine is needed for the others to keep room"
+    waiting = set().union(*(view.facts[r.pk].starving for rs in view.machines.values() for r in rs)) | stuck
+    oldest = (Turn.objects.filter(pk__in=waiting).order_by("created_at").values_list("created_at", flat=True).first()
+              if waiting else None)
+    return RunnerFleetMinute.objects.create(
+        fleet=fleet, at=now, decision=decision, why=why[:300], did=did[:20],
+        desired=max(want, desired), in_service=len(machines), coming=coming,
+        with_room=sum(r.has for r in rooms.values()), spare=bool(spare),
+        turns=sum(r.turns for r in rooms.values()),
+        queued=max((view.facts[r.pk].queued for rs in view.machines.values() for r in rs), default=0),
+        starving=len(starving), stuck=len(stuck),
+        oldest_wait_s=max(0, int((now - oldest).total_seconds())) if oldest else 0,
+        machines=[{"machine": i, **rooms[i].said()} for i in sorted(rooms)])
+
+
+def grew_since(fleet: RunnerFleet, at: dt.datetime) -> bool:
+    return fleet.minutes.filter(at__gte=at, decision=RunnerFleetMinute.GROW).exists()
+
+
+def spare_throughout(fleet: RunnerFleet, now: dt.datetime, span: dt.timedelta) -> bool:
+    """Could the fleet have done without a machine in every minute of the last `span`? False
+    when the record does not reach back that far, or has a hole."""
+    rows = list(fleet.minutes.filter(at__gte=now - span - GAP, at__lte=now).order_by("at").values_list("at", "spare"))
+    since = None
+    before = None
+    for at, spare in rows:
+        if not spare or (before is not None and at - before > GAP):
+            since = None
+        if spare and since is None:
+            since = at
+        before = at
+    return since is not None and now - before <= GAP and now - since >= span
+
+
+# -- the report -------------------------------------------------------------------
+#: (name, processors, memory in MB as the machine reports it): what the work is replayed on.
+SHAPES = (("4 processors, 16 GB", 4, 15_700), ("8 processors, 16 GB", 8, 15_400),
+          ("8 processors, 32 GB", 8, 31_400), ("16 processors, 64 GB", 16, 63_000))
+#: The most of a machine's processors the replay fills: past this, work waits for one.
+FILL = 0.7
+
+
+def _at(values: list, share: float):
+    """The value `share` of the way through `values`, None for none."""
+    return sorted(values)[min(len(values) - 1, int(share * len(values)))] if values else None
+
+
+def _spread(values: list) -> dict:
+    return {"median": _at(values, .5), "p90": _at(values, .9), "p99": _at(values, .99), "most": _at(values, 1)}
+
+
+def _replay(minutes: list[tuple[float, float]], cpus: int, mem_mb: int, base_mb: float) -> dict:
+    """How many machines of one shape each recorded minute's work needs, keeping `ROOM_MB`
+    free on each and `FILL` of its processors at most. An estimate: it packs work freely,
+    and a machine that was already out of processor hides how much more it wanted."""
+    fits = max(1.0, mem_mb - base_mb - capacity.ROOM_MB)
+    by_mem = [max(1, math.ceil(m / fits)) for m, _ in minutes]
+    by_cpu = [max(1, math.ceil(c / (cpus * FILL))) for _, c in minutes]
+    need = [max(a, b) for a, b in zip(by_mem, by_cpu)]
+    n = len(need)
+    return {"machines": _spread(need), "average": round(sum(need) / n, 2),
+            "processor_hours": round(sum(need) * cpus / 60, 1),
+            "limited_by_processor": round(sum(c > m for m, c in zip(by_mem, by_cpu)) / n, 3),
+            "limited_by_memory": round(sum(m > c for m, c in zip(by_mem, by_cpu)) / n, 3)}
+
+
+def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime) -> dict:
+    """Were there enough machines, too many, and are they the right size?"""
+    rows = list(fleet.minutes.filter(at__gte=since, at__lte=until).order_by("at"))
+    n = len(rows)
+    share = lambda k: round(k / n, 3) if n else None  # noqa: E731
+    members = list(Runner.objects.filter(fleet=fleet).values_list("pk", "instance_id"))
+    iid = dict(members)
+
+    # The boxes' minutes, one per machine: runners of one machine each read the same numbers.
+    work: dict = {}
+    idle_mb: list = []
+    for s in (MachineSample.objects.filter(runner__in=iid, at__gte=since, at__lte=until).values_list(
+            "runner_id", "at", "mem_total_mb", "mem_available_mb", "cpu_pct", "cpus", "turns").iterator()):
+        pk, at, total, free, cpu, cpus, turns = s
+        if total is None or free is None or cpu is None:
+            continue
+        minute = work.setdefault(at.replace(second=0, microsecond=0), {})
+        was = minute.get(iid[pk])
+        minute[iid[pk]] = (total - free, cpu / 100 * (cpus or capacity.CPUS), turns + (was[2] if was else 0))
+    for minute in work.values():
+        idle_mb += [used for used, _cpu, turns in minute.values() if not turns]
+    base = _at(idle_mb, .5) or 1800
+    minutes = [(sum(max(0.0, used - base) for used, _c, _t in m.values()), sum(c for _u, c, _t in m.values()))
+               for m in work.values()]
+
+    ran = Turn.objects.filter(claimed_by__in=iid, claimed_at__gte=since, claimed_at__lte=until,
+                              rides_turn__isnull=True)
+    waits, uses = [], []
+    for made, claimed, use in ran.values_list("created_at", "claimed_at", "memory_use").iterator():
+        waits.append(max(0, int((claimed - made).total_seconds())))
+        uses.append(use or {})
+    ooms = (MachineSample.objects.filter(runner__in=iid, at__gte=since, at__lte=until)
+            .values("runner__instance_id", "at").annotate(k=Max("oom_kills")).aggregate(n=Sum("k"))["n"] or 0)
+    facts = {k: [u[k] for u in uses if u.get(k) is not None]
+             for k in ("peak_mb", "average_mb", "cpu_seconds", "peak_cores_pct")}
+    changes = [{"at": r.at, "decision": r.decision, "why": r.why, "did": r.did, "desired": r.desired}
+               for r in rows if r.did]
+    return {
+        "since": since, "until": until, "minutes": n, "work_minutes": len(minutes),
+        "machines": {"most_allowed": fleet.max_members, "fewest_allowed": fleet.min_members,
+                     **_spread([r.in_service for r in rows])},
+        "no_room": share(sum(r.in_service > 0 and r.with_room == 0 for r in rows)),
+        "at_most_and_no_room": share(sum(r.with_room == 0 and r.desired >= fleet.max_members for r in rows)),
+        "spare": share(sum(r.spare for r in rows)),
+        "stuck": share(sum(r.stuck > 0 for r in rows)),
+        "wait_seconds": _spread(waits), "turns": len(waits), "oom_kills": ooms,
+        "turn_peak_mb": _spread(facts["peak_mb"]), "turn_average_mb": _spread(facts["average_mb"]),
+        "turn_cpu_seconds": _spread(facts["cpu_seconds"]), "turn_peak_cores_pct": _spread(facts["peak_cores_pct"]),
+        "shapes": [{"shape": name, "processors": c, "memory_mb": mb, **_replay(minutes, c, mb, base)}
+                   for name, c, mb in SHAPES] if minutes else [],
+        "changes": changes[-200:],
+    }

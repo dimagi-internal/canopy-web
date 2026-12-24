@@ -19,6 +19,7 @@ from .models import Agent
 
 KIND = "skill_catalog_empty"
 SEVERITY = "setup"
+HANDLER = "agent"
 CONFIRM_WITHIN: timedelta | None = None
 CLOSING_ACTION_IDS = ("open", "dismiss")
 GRACE = timedelta(days=1)
@@ -53,6 +54,11 @@ def _agent_of(alert):
     if len(parts) != 3 or parts[0] != "agent" or parts[2] != "skill-catalog":
         return None
     return Agent.objects.filter(slug=parts[1], workspace_id=alert.workspace_id).first()
+
+
+def default_person(alert):
+    agent = _agent_of(alert)
+    return agent.owner if agent is not None else None
 
 
 def actions(alert, user) -> list[Action]:

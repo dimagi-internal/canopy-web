@@ -161,6 +161,21 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   error → left open, untouched. Never a learning run's own conversation (`housekeeping.candidates_q`):
   no one may read it, so a hand-off (which makes its person a participant) would open it, and the run
   archives it itself when it ends (`apps/brain/runs.py::finish`).
+* **A session set to close when finished is judged by its work, not its words** (`Session.close_when_finished`,
+  `apps/canopy_sessions/close_policy.py`). Three explicit settings: true, false (neither the settle nor the long-quiet
+  close ever archives it), null (the rule above). It is not auto mode, and an attended or manual session can have it.
+  The same settle closes one only when all of these hold: its last turn ended done with nothing running, queued or
+  waiting; no session it started is still open; no person wrote in it since it was set (setting it again starts that
+  afresh); its agent said `finished` (`set_handback`) in that turn; and its work succeeded. `asks` hands it to the
+  person who started it. Nothing said never closes it, and words that ask are still handed over.
+  **Who sets it**: any starter (`close_when_finished` on the session and turn creates; a turn's is taken by the session
+  its runner makes, `close_policy.adopt_from_turn`), then anyone who may write in it
+  (`POST /api/canopy-sessions/{id}/close-when-finished`, the Session info panel, which also says what it waits for).
+  **The work** (`work_kind`, `work_ref`) is named by canopy's own code only; the app that owns it registers a reader
+  (`close_policy.register`) and calls `close_policy.work_changed` when it changes. Two use it: a finding's fix
+  (`apps/brain/fix_done.py`) and a readiness check (`apps/harness/drills.py::session_outcome`, whose report is itself
+  the closing word, `Outcome.final`). To give another kind of work the same end, pass a `close_policy.Setting` where it
+  is started and register its reader; nothing here changes.
 * **A session that stopped mid-work is investigated, never closed as done**
   (`apps/canopy_sessions/stopped_midwork.py`). A laptop turn is done once its session is created, so
   its end says nothing about the work. The same settle run opens one failure investigation per session

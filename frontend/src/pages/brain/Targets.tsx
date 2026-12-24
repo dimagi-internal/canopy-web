@@ -5,6 +5,7 @@ import {
   addTarget,
   removeTarget,
   runTargetNow,
+  setProjectLearningAudience,
   setTargetBudget,
   setTargetOperator,
   type BrainState,
@@ -76,7 +77,20 @@ export function Targets({ ws, state, reads, onChanged }: {
             {targets.map((t) => (
               <Tr key={t.id} rule="bottom-last">
                 <Td>{t.learner}</Td>
-                <Td>{t.label}{t.group && <span className="text-muted-foreground"> (learning group)</span>}</Td>
+                <Td>{t.label}{t.group && <span className="text-muted-foreground"> (learning group)</span>}
+                  {t.project && (t.can_manage ? (
+                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <input type="checkbox" checked={t.people_only ?? false} disabled={busy}
+                             onChange={(e) => {
+                               const only = e.target.checked
+                               void act(() => setProjectLearningAudience(ws, t.workspace, t.project ?? '', only),
+                                        () => only ? `Only the people on ${t.project} see what is learned about it`
+                                          : `Everyone who sees ${t.project} sees what is learned about it`, onChanged)
+                             }} />
+                      Only its people see what is learned
+                    </label>
+                  ) : t.people_only && <span className="block text-xs text-muted-foreground">Only its people see what is learned</span>)}
+                </Td>
                 <Td hideBelow="sm" tone="muted">
                   <span className="font-mono">{t.cron}</span> {t.timezone}{t.enabled ? '' : ' (paused)'}
                 </Td>

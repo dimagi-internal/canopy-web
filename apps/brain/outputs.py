@@ -9,8 +9,9 @@
   acting for them). Outputs, never a transcript.
 * `memory`, about a person: that person. (The agents serving them read their HCP entries under their
   own grant; this is not that path.)
-* `project`, about a project: whoever may read the project (`project_read_q`), within its workspace; about a learning
-  group: whoever may read every project it has held (`groups.readable`), within its workspace.
+* `project`, about a project: whoever may read its learning (`project_learning_q`: everyone who reads the project, or
+  only its people when it keeps its learning to them), within its workspace; about a learning group: whoever may read
+  the learning of every project it has held (`groups.readable`), within its workspace.
 * `system`: canopy's superusers and the owners and admins of the output's workspace (`perms.BRAIN_MANAGE`), which for
   a run started for a workspace is that workspace (`emit`); an ancestor's owner or admin holds it too
   (`perms.slugs_with` counts inherited roles), a sub-workspace's or a sibling's does not. The owners' and admins' leg
@@ -33,7 +34,7 @@ from django.db.models import CharField, Q
 from django.db.models.functions import Cast
 
 from apps.agents.models import AgentProject
-from apps.agents.services.projects import project_read_q
+from apps.agents.services.projects import project_learning_q
 from apps.canopy_sessions import access
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
@@ -68,7 +69,7 @@ def visible_to(user, *, as_person: bool = False, acting=None):
     if person:
         for ws, report in reporting.lines_of(user, mine):
             q |= to(INDIVIDUAL, "manager") & Q(subject_type="person", subject=str(report), workspace_id=ws)
-    readable = (AgentProject.objects.filter(project_read_q(user)).annotate(key=Cast("pk", CharField()))
+    readable = (AgentProject.objects.filter(project_learning_q(user)).annotate(key=Cast("pk", CharField()))
                 .values("key"))
     grouped = groups.readable(user).annotate(key=Cast("pk", CharField())).values("key")
     q |= to(PROJECT, "project_readers") & (Q(subject_type="project", subject__in=readable)

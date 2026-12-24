@@ -372,6 +372,73 @@ export async function removeProjectShare(
   return typed(unwrap(res, 'removeProjectShare'))
 }
 
+// ---- use of a specialty, given to others (`apps/agents/specialty_sharing.py`) ----
+
+export type SpecialtyGrant = Schemas['SpecialtyGrantOut']
+export type SharedSpecialty = Schemas['SharedSpecialtyOut']
+export type GrantKind = SpecialtyGrant['kind']
+
+export async function listSpecialtyGrants(workspace: string, handle: string): Promise<SpecialtyGrant[]> {
+  const res = await apiV2.GET('/api/workspace-projects/{workspace}/{handle}/use-grants/', {
+    params: { path: { workspace, handle } },
+  })
+  return typed(unwrap(res, 'listSpecialtyGrants'))
+}
+
+export async function offerSpecialty(workspace: string, handle: string, kind: GrantKind, who: string): Promise<SpecialtyGrant> {
+  const res = await apiV2.POST('/api/workspace-projects/{workspace}/{handle}/use-grants/', {
+    params: { path: { workspace, handle } },
+    body: {
+      workspace: kind === 'workspace' ? who : '',
+      agent: kind === 'agent' ? who : '',
+      email: kind === 'person' ? who : '',
+    },
+  })
+  return typed(unwrap(res, 'offerSpecialty'))
+}
+
+export async function withdrawSpecialty(workspace: string, handle: string, grantId: number): Promise<void> {
+  unwrap(
+    await apiV2.DELETE('/api/workspace-projects/{workspace}/{handle}/use-grants/{grant_id}/', {
+      params: { path: { workspace, handle, grant_id: grantId } },
+    }),
+    'withdrawSpecialty',
+  )
+}
+
+/** What other workspaces give `workspace`, its agents or you use of; offers still waiting included. */
+export async function listSharedSpecialties(workspace: string): Promise<SharedSpecialty[]> {
+  const res = await apiV2.GET('/api/shared-specialties/', { ...pin(workspace) })
+  return typed(unwrap(res, 'listSharedSpecialties'))
+}
+
+export async function acceptSharedSpecialty(workspace: string, id: number): Promise<void> {
+  unwrap(
+    await apiV2.POST('/api/shared-specialties/{grant_id}/accept/', {
+      params: { path: { grant_id: id } },
+      ...pin(workspace),
+    }),
+    'acceptSharedSpecialty',
+  )
+}
+
+/** Declines a waiting offer, or stops using an accepted one: its agents stop working from it. */
+export async function endSharedSpecialty(workspace: string, id: number): Promise<void> {
+  unwrap(
+    await apiV2.DELETE('/api/shared-specialties/{grant_id}/', {
+      params: { path: { grant_id: id } },
+      ...pin(workspace),
+    }),
+    'endSharedSpecialty',
+  )
+}
+
+export async function setSpecialtyAgent(workspace: string, id: number, agent: string, on: boolean): Promise<void> {
+  const init = { params: { path: { grant_id: id, slug: agent } }, ...pin(workspace) }
+  const path = '/api/shared-specialties/{grant_id}/agents/{slug}/' as const
+  unwrap(on ? await apiV2.PUT(path, init) : await apiV2.DELETE(path, init), 'setSpecialtyAgent')
+}
+
 // ---- a project's files (its git repository, `apps/agents/project_files.py`) ----
 
 export type ProjectFiles = Schemas['ProjectFilesOut']

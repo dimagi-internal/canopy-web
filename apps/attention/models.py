@@ -86,6 +86,12 @@ class Alert(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
 
+    # When whoever has it got it, and when their work on it began (an agent's turn).
+    # `alerts.overdue` reads both: an agent that has not started, or has not finished,
+    # does not get to keep an alert nobody else is told about.
+    handler_since = models.DateTimeField(null=True, blank=True)
+    work_started_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         constraints = [models.UniqueConstraint(fields=["kind", "subject_key"], name="attention_alert_kind_subject")]
         indexes = [models.Index(fields=["status", "workspace"], name="attention_alert_status_ws")]

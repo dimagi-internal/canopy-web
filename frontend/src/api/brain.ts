@@ -115,6 +115,14 @@ export async function setTargetOperator(ws: string, id: number, operator: string
   return unwrap(res, 'Could not change who runs the target') as BrainTarget
 }
 
+/** Who reads what is learned about a project, and the sessions tied to it: only its people, or everyone who reads it. */
+export async function setProjectLearningAudience(ws: string, workspace: string, project: string, peopleOnly: boolean): Promise<void> {
+  const res = await apiV2.PUT('/api/brain/workspaces/{slug}/projects/{handle}/learning/audience', {
+    params: { path: { slug: workspace, handle: project } }, body: { people_only: peopleOnly }, headers: pin(ws),
+  })
+  unwrap(res, 'Could not change who reads this project’s learning')
+}
+
 /** Take a learner's target away; its schedule goes with it. */
 export async function removeTarget(ws: string, id: number): Promise<void> {
   const res = await apiV2.DELETE('/api/brain/targets/{target_id}', { params: { path: { target_id: id } }, headers: pin(ws) })

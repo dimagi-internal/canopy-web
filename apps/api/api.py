@@ -414,6 +414,7 @@ from apps.agents.api_fleet import router as fleet_tasks_router  # noqa: E402
 from apps.agents.api_tasks import router as workspace_tasks_router  # noqa: E402
 from apps.agents.api_kb import router as kb_router  # noqa: E402
 from apps.agents.api_project_files import router as project_files_router  # noqa: E402
+from apps.agents.api_specialty_sharing import router as specialty_sharing_router  # noqa: E402
 from apps.agents.api_proposals import router as proposals_router  # noqa: E402
 from apps.attention.alerts_api import router as alerts_router  # noqa: E402
 from apps.attention.api import router as attention_router  # noqa: E402
@@ -655,6 +656,7 @@ api.add_router("", fleet_tasks_router)
 api.add_router("", workspace_tasks_router)
 api.add_router("", kb_router)
 api.add_router("", project_files_router)  # a project's files (its git repository)
+api.add_router("", specialty_sharing_router)  # use of a specialty, given to others
 api.add_router("/workspaces", workspaces_router)
 api.add_router("/workspaces", teams_router)  # /{slug}/teams: the closed spaces inside a workspace
 api.add_router("/workspaces", team_page_router)  # /{team}/team: one team, its people, agents and machines

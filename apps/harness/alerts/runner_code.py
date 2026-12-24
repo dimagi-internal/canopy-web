@@ -52,6 +52,7 @@ from .runner_credential import runner_path
 
 KIND = "runner_code"
 SEVERITY = "action"
+HANDLER = "agent"
 CONFIRM_WITHIN = timedelta(hours=2)
 CLOSING_ACTION_IDS = ("open",)
 
@@ -138,6 +139,12 @@ def _runner_of(alert):
     except ValueError:
         return None
     return Runner.objects.filter(pk=pk).select_related("owner").first()
+
+
+def default_person(alert):
+    """Its owner: a laptop, or a box, only they can reach."""
+    runner = _runner_of(alert)
+    return runner.owner if runner is not None else None
 
 
 def actions(alert, user) -> list[Action]:
