@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('agents', '0177_app_vault'),
+        ('agents', '0178_app_vault'),
         ('workspace_apps', '0011_appjobrun'),
     ]
 

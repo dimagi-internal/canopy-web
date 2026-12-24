@@ -878,6 +878,9 @@ class AgentTask(models.Model):
     #: Set by the action that closed the ask; null while it is open. Who closed it
     #: and why is that action's row.
     ask_closed_at = models.DateTimeField(null=True, blank=True)
+    #: How often in a row its wait on a person went unanswered and it came back to its
+    #: agent (`services.stale_waits`). A person acting on the card starts it again at 0.
+    waits_lapsed = models.PositiveSmallIntegerField(default=0, db_default=0)
 
     #: Turn specs that run when the task is approved (or its question answered).
     on_approve = models.JSONField(default=list, blank=True)
@@ -1199,7 +1202,10 @@ class AgentTaskAction(models.Model):
     #: the ask, ends the wait and starts the card's turn. Not `done`: their step is
     #: finished, not the whole card.
     HANDBACK = "handback"
-    ACTIONS = (APPROVE, DECLINE, REPLY, NUDGE, DONE, ACCEPT, BACKLOG, SNOOZE, DUPLICATE, COMMENT, HANDBACK)
+    #: Nobody did anything: the person never answered, so canopy gave the card back to its
+    #: agent (`services.stale_waits`). Never posted, and never a yes.
+    LAPSED = "lapsed"
+    ACTIONS = (APPROVE, DECLINE, REPLY, NUDGE, DONE, ACCEPT, BACKLOG, SNOOZE, DUPLICATE, COMMENT, HANDBACK, LAPSED)
     ACTION_CHOICES = [(a, a) for a in ACTIONS]
     PENDING, APPLIED = "pending", "applied"
     STATUS_CHOICES = [(PENDING, "Pending"), (APPLIED, "Applied")]
