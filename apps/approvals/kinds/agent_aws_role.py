@@ -100,6 +100,20 @@ def asked_by(row: AgentAwsRoleRequest) -> str:
     return f"Only the conversation that asked can use it, no other of {row.agent.display_name}'s. It is {where}"
 
 
+def already_held(row: AgentAwsRoleRequest) -> str:
+    """The plan's line when whoever asks held a live grant for the same role as they asked, or "": what a second
+    approval adds is then only time, whatever its reason says."""
+    session = aws_askers.session_of(row)
+    asker = aws_askers.Asker(row.asked_from, session_id=getattr(session, "pk", None), turn=row.turn,
+                             user=row.requested_by)
+    held = aws_grants.live_grant(row.agent, row.role, asker, delivery=row.delivery)
+    if held is None or held.pk == row.pk:
+        return ""
+    return (f"When this was asked, whoever asked already held {row.role}, until "
+            f"{held.expires_at.astimezone(dt.UTC):%d %b %H:%M} UTC: approving adds time, not access, and "
+            "declining does not take that away")
+
+
 def is_agent_login(user) -> bool:
     return Agent.objects.filter(user_id=getattr(user, "pk", None)).exists()
 
@@ -128,6 +142,7 @@ class AgentAwsRole(Kind):
         how = ("Your browser makes the keys with the role's sealed key, after your passkey touch, and seals them "
                f"to {name}'s machines: canopy-web never holds a usable key"
                if sealed else "canopy-web makes the keys with its own AWS role")
+        held = already_held(row)
         return Described(
             workspace=agent.workspace_id,
             title=f"Let {name} take the AWS role {row.role} for {lasts}",
@@ -136,6 +151,9 @@ class AgentAwsRole(Kind):
                   + (f" ({arn})" if arn else ""),
                   asked_by(row),
                   f"What {row.role} can do: {what}",
+                  "AWS allows everything the role can do, not only what the reason describes: the reason is a "
+                  "promise, and nothing enforces it",
+                  *([held] if held else []),
                   (f"For {lasts} from your approval; each set of keys your browser makes lasts at most an hour "
                    "(a longer grant gets new keys from this page) and never past that"
                    if sealed else

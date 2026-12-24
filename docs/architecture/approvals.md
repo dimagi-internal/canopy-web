@@ -81,7 +81,9 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   that `aws-credentials` vends under until it ends or is revoked; the rules are
   `apps/agents/api_aws.py`'s module docstring. **A request and its grant belong to the one conversation that
   asked**, read from its login (`apps/agents/aws_askers.py`), or to the person whose own token asked outside any;
-  the preview names that conversation, links it and says who or what started it. A request filed with `delivery: sealed` (`aws_sealed.py`)
+  the preview names that conversation, links it and says who or what started it. **The keys carry the whole role:
+  no session policy narrows them to the reason**, and the preview says so, and says when the asker already holds the
+  role (`kinds/agent_aws_role.py::already_held`). A request filed with `delivery: sealed` (`aws_sealed.py`)
   may be approved only by someone who also holds the role's sealed key (`may_approve` asks
   `aws_sealed.may_mint`); its card's `client_step` (`Kind.client_step`, `aws.sealed_session`) has
   the page make the session in the approver's browser on the approval's one passkey touch, which

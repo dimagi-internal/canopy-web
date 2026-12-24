@@ -303,6 +303,11 @@ def test_the_shipped_settings_fence_every_role_and_write_roles_have_no_standing_
     assert live.CANOPY_AWS_ROLE_AGENTS["labs-read"] == ["ada", "hal"]
     for role in live.CANOPY_AWS_ROLES:
         assert live.CANOPY_AWS_ROLE_SUMMARIES.get(role), f"{role} has no summary for its approver"
+    # The write role's line leads with its reach, not only its guardrails; labs-config's names its reads.
+    write = live.CANOPY_AWS_ROLE_SUMMARIES["labs-readwrite"]
+    for reach in ("change or delete", "run commands on its servers", "read app secrets", "production data"):
+        assert reach in write, reach
+    assert "labs-read" in live.CANOPY_AWS_ROLE_SUMMARIES["labs-config"]
 
 
 def test_the_write_roles_are_sealed_only(w, sts, settings):

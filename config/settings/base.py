@@ -1014,11 +1014,13 @@ CANOPY_AWS_ROLE_SUMMARIES = env.json("CANOPY_AWS_ROLE_SUMMARIES", default={
                  "objects, task definitions, CloudTrail. No secret values, no exec, no writes.",
     "labs-observe": "Read everything in labs (AWS ReadOnlyAccess): raw app and load-balancer logs, S3 "
                     "objects, task definitions, CloudTrail. No secret values, no exec, no writes.",
-    "labs-readwrite": "Administer labs (AWS AdministratorAccess) minus guardrails: no org, SSO or IAM-user "
-                      "changes, no edits to the access roles, no audit tampering, production database "
-                      "and backups not deletable, no snapshot sharing.",
-    "labs-config": "Create and update labs app secrets named labs-jj-app-*. It never reads a secret "
-                   "value, deletes nothing and changes no IAM.",
+    "labs-readwrite": "Administer labs (AWS AdministratorAccess): change or delete nearly anything, run "
+                      "commands on its servers, read app secrets, read and change production data, and make IAM "
+                      "roles. AWS refuses only the guardrails: no org, SSO or IAM-user changes, no edits to the "
+                      "access roles, no audit tampering, no deleting the production database or its backups, no "
+                      "sharing snapshots, nothing on the canopy runner fleet, and spending limits.",
+    "labs-config": "Create and update labs app secrets named labs-jj-app-*, and read everything labs-read reads. "
+                   "It never reads a secret value, deletes no secret and changes no IAM.",
 })
 # Fenced roles: name -> the agents that get the role with no approval. A listed role goes to
 # the agents named, and to any other agent only while it holds a grant a person approved with a
