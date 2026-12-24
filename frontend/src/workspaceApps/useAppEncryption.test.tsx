@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The opened app locks itself in a tab nobody is looking at.
+// The opened app locks itself when nobody uses it. What counts as use: useIdleLock.test.ts.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type * as AppVaultModule from '@/vault/appVault'
@@ -20,7 +20,8 @@ vi.mock('@/vault/appVault', async (orig) => ({
   openAppVault: async () => ({ vk: new Uint8Array(), kv: 1, bindingId: 'vault:1', dataKeys: new Map(), current: 1, approvedVersion: 1 }),
 }))
 
-import { LOCK_AFTER_MS, useAppEncryption } from './useAppEncryption'
+import { useAppEncryption } from './useAppEncryption'
+import { IDLE_LOCK_MS } from './useIdleLock'
 
 const app = { key: 'k', name: 'Ledger', needs_key: true, live_version: 1 } as unknown as InstalledApp
 const noop = () => undefined
@@ -47,24 +48,30 @@ beforeEach(async () => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
-it('stays open while the tab is looked at, or left for a short time', () => {
-  act(() => { vi.advanceTimersByTime(LOCK_AFTER_MS * 2) })
+it('stays open while someone uses it, or leaves for a short time', () => {
+  act(() => { vi.advanceTimersByTime(IDLE_LOCK_MS - 1000) })
+  fireEvent.pointerDown(document.body)
   look(true)
-  act(() => { vi.advanceTimersByTime(LOCK_AFTER_MS - 1000) })
+  act(() => { vi.advanceTimersByTime(IDLE_LOCK_MS - 1000) })
   look(false)
-  act(() => { vi.advanceTimersByTime(LOCK_AFTER_MS * 2) })
   expect(held()).toBe('open')
+})
+
+it('locks on screen too once nobody touches it, and says why', () => {
+  act(() => { vi.advanceTimersByTime(IDLE_LOCK_MS) })
+  expect(held()).toBe('locked')
+  expect(screen.getByTestId('app-key-gate').textContent).toContain('Locked after 15 minutes without use')
 })
 
 it('locks once the tab has been hidden for the time', () => {
   look(true)
-  act(() => { vi.advanceTimersByTime(LOCK_AFTER_MS) })
+  act(() => { vi.advanceTimersByTime(IDLE_LOCK_MS) })
   expect(held()).toBe('locked')
 })
 
 it('locks on the way back when the computer slept through the timer', () => {
   look(true)
-  vi.setSystemTime(Date.now() + LOCK_AFTER_MS + 1)
+  vi.setSystemTime(Date.now() + IDLE_LOCK_MS + 1)
   look(false)
   expect(held()).toBe('locked')
 })

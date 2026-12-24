@@ -10,15 +10,13 @@ import {
 import type { Unlocked } from '@/vault/operations'
 import { usePersonTrust } from '@/vault/PersonTrustPrompt'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
-
-/** How long the app stays open in a tab nobody is looking at. */
-export const LOCK_AFTER_MS = 15 * 60 * 1000
+import { IDLE_LOCK_MS, useIdleLock } from './useIdleLock'
 
 /**
  * The key of an app with encrypted collections, for its live member pages (docs/architecture/app-encryption.md):
  * set it up, wait to be let in, unlock it, look at a new version before it opens the data, let others in and
- * change the key. The opened key lives in this hook's state only: a reload, Lock, or 15 minutes with the tab
- * hidden forgets it.
+ * change the key. The opened key lives in this hook's state only: a reload, Lock, or a while
+ * without use (`useIdleLock`) forgets it.
  *
  * `gate` stands in for the page until the key is open and the live version is one a holder approved; `bar`
  * sits above the page after that. Both null for an app that needs no key.
@@ -34,8 +32,11 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [left, setLeft] = useState(0)
+  const [idled, setIdled] = useState(false)
   const { unlock, element: unlockPrompt } = useVaultUnlock()
   const { confirm, element: trustPrompt } = usePersonTrust()
+
+  useIdleLock(!!open && !busy, () => { setOpen(null); setIdled(true) })
 
   const load = useCallback(async () => {
     setError('')
@@ -50,33 +51,9 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
     setState(null)
     setOpen(null)
     setLeft(0)
+    setIdled(false)
     if (on) void load()
   }, [on, load])
-
-  // A tab left behind locks itself. Checked again on the way back: a sleeping laptop runs no timers.
-  const isOpen = open !== null
-  useEffect(() => {
-    if (!isOpen) return
-    let left = 0
-    let timer = 0
-    const changed = () => {
-      window.clearTimeout(timer)
-      if (document.hidden) {
-        left = Date.now()
-        timer = window.setTimeout(() => setOpen(null), LOCK_AFTER_MS)
-      } else if (left && Date.now() - left >= LOCK_AFTER_MS) {
-        setOpen(null)
-      } else {
-        left = 0
-      }
-    }
-    changed()
-    document.addEventListener('visibilitychange', changed)
-    return () => {
-      window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', changed)
-    }
-  }, [isOpen])
 
   if (!on || !app) return { appKey: null, gate: null, bar: null }
 
@@ -108,6 +85,7 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
     const key = await openAppVault(s, who)
     setState(s)
     setOpen(key)
+    setIdled(false)
     catchUp(s, key)
   }
   const setUp = () => run('setup', async () => {
@@ -180,7 +158,10 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
 
   if (!open) {
     return { appKey: null, bar: null, gate: card(`Unlock ${app.name}`,
-      <p className="m-0">This app’s data is encrypted. Your passkey opens it in this browser; Canopy cannot.</p>,
+      <p className="m-0">
+        {idled && `Locked after ${IDLE_LOCK_MS / 60_000} minutes without use. `}This app’s data is encrypted. Your passkey
+        opens it in this browser; Canopy cannot.
+      </p>,
       <Button onClick={unlockIt} disabled={!!busy} data-testid="app-key-unlock">{busy ? 'Unlocking…' : 'Unlock'}</Button>) }
   }
 

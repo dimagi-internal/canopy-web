@@ -25,7 +25,8 @@ cannot be passed off as another one (`frontend/src/workspaceApps/sealedCalls.ts`
 `apps/workspace_apps/encrypted_records.py::_envelope`).
 
 The page around the sandbox seals and opens records (`AppFrame` → `sealedCalls`). The opened key lives in that page's
-memory: a reload, **Lock**, or 15 minutes with the tab hidden forgets it, and one passkey touch opens it again.
+memory: a reload, **Lock**, or 15 minutes without a click, key press or scroll (`useIdleLock.ts`) forgets it, and one
+passkey touch opens it again.
 
 ## Who can open it
 
