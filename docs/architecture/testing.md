@@ -219,7 +219,11 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
   `as unknown as RunnerOut`: when the server adds a required field, `tsc` fails once, in
   `factories.ts`, and every test's row stays real.
 - **A file's own helpers stay in the file** until a second file needs them; then they move to
-  `frontend/src/testing/`.
+  `frontend/src/testing/`, or to a `testing.ts(x)` beside the family that shares them
+  (`frontend/src/embed/testing.ts`; `chat/testing.tsx` in `canopy-ui`, with its hand-driven
+  socket and whole transcript rows).
+- **Add a case to the file whose setup it shares**, not a new file with a copy of it. Split a
+  component's tests only when a facet needs its own mocks.
 
 ### Writing a test that does not flake
 

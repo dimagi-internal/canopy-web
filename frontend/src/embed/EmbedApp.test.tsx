@@ -17,7 +17,7 @@ vi.mock('canopy-ui/chat', async (orig) => {
     },
   }
 })
-import type { ActionSpec, HostInit, HostLink } from './hostLink'
+import { type Call, fakeLink } from './testing'
 
 /**
  * What the frame asks canopy for, and where.
@@ -32,43 +32,8 @@ const AGENTS = [
   { slug: 'hal', name: 'Hal', description: '', avatar_url: '', workspace: 'dimagi' },
 ]
 
-function fakeLink(overrides: Partial<HostLink> = {}): HostLink {
-  const init: HostInit = { token: 'tok', actions: [] }
-  return {
-    waitForInit: async () => init,
-    requestToken: async () => ({ token: 'tok', expiresAt: '' }),
-    requestContext: async () => ({ route: '/w/connect/agents/echo/inbox' }),
-    runAction: async () => undefined,
-    actions: (): ActionSpec[] => [],
-    onActionsChanged: () => () => undefined,
-    // `null`, not `{}`: a host that does not use the state channel must not be
-    // read as one declaring the user's screen blank.
-    pageState: () => null,
-    onPageStateChanged: () => () => undefined,
-    onThemeChanged: () => () => undefined,
-    onAsk: () => () => undefined,
-    onOpenSession: () => () => undefined,
-    reportSession: () => undefined,
-    invalidate: () => undefined,
-    requestClose: () => undefined,
-    reportSignOff: () => undefined,
-    onParams: () => () => undefined,
-    emitAppEvent: () => false,
-    reportUnavailable: () => undefined,
-    requestHeight: () => undefined,
-    requestExpand: () => undefined,
-    isExpanded: () => false,
-    onDisplayChanged: () => () => undefined,
-    requestSnap: () => undefined,
-    isSnapped: () => false,
-    onSnapChanged: () => () => undefined,
-    dispose: () => undefined,
-    ...overrides,
-  }
-}
-
 /** Every request the frame made, in order. */
-let calls: Array<{ url: string; init?: RequestInit }>
+let calls: Call[]
 
 beforeEach(() => {
   calls = []
@@ -218,7 +183,7 @@ describe('expanding the panel', () => {
   it('has no expand control for a host that did not allow it', async () => {
     render(
       <EmbedApp
-        link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }) })}
+        link={fakeLink({ init: { agent: 'hal' } })}
         app="canopy-web"
       />,
     )
@@ -254,7 +219,7 @@ describe('starting a conversation', () => {
     // been enqueued.
     render(
       <EmbedApp
-        link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }) })}
+        link={fakeLink({ init: { agent: 'hal' } })}
         app="canopy-web"
       />,
     )
@@ -274,7 +239,7 @@ describe('starting a conversation', () => {
   it('asks the agent its runner to get ready as the panel opens, naming only the agent', async () => {
     render(
       <EmbedApp
-        link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }) })}
+        link={fakeLink({ init: { agent: 'hal' } })}
         app="canopy-web"
       />,
     )
@@ -290,7 +255,7 @@ describe('starting a conversation', () => {
   it('sends the first message with the session it just created', async () => {
     render(
       <EmbedApp
-        link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }) })}
+        link={fakeLink({ init: { agent: 'hal' } })}
         app="canopy-web"
       />,
     )
@@ -310,7 +275,7 @@ describe('starting a conversation', () => {
     // agent in a second workspace was offered by the picker and refused on
     // click. Worse for a user with no unambiguous default: a 422 before it
     // even looks at the agent.
-    render(<EmbedApp link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }) })} app="canopy-web" />)
+    render(<EmbedApp link={fakeLink({ init: { agent: 'hal' } })} app="canopy-web" />)
     await say()
 
     await waitFor(() => expect(created()).toBeDefined())
@@ -318,7 +283,7 @@ describe('starting a conversation', () => {
   })
 
   it('uses the workspace of whichever agent was picked', async () => {
-    render(<EmbedApp link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'echo', actions: [] }) })} app="canopy-web" />)
+    render(<EmbedApp link={fakeLink({ init: { agent: 'echo' } })} app="canopy-web" />)
     await say()
 
     await waitFor(() => expect(created()).toBeDefined())
@@ -326,7 +291,7 @@ describe('starting a conversation', () => {
   })
 
   it('still refuses to send embed_app — canopy stamps it from the token', async () => {
-    render(<EmbedApp link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }) })} app="canopy-web" />)
+    render(<EmbedApp link={fakeLink({ init: { agent: 'hal' } })} app="canopy-web" />)
     await say()
 
     await waitFor(() => expect(created()).toBeDefined())
@@ -348,7 +313,7 @@ describe('a question the page asks (widget.ask)', () => {
     render(
       <EmbedApp
         link={fakeLink({
-          waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }),
+          init: { agent: 'hal' },
           onAsk: (listener) => {
             deliver = listener
             return () => undefined
@@ -387,7 +352,7 @@ describe('a question the page asks (widget.ask)', () => {
     render(
       <EmbedApp
         link={fakeLink({
-          waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }),
+          init: { agent: 'hal' },
           onAsk: (listener) => {
             deliver = listener
             return () => undefined
@@ -422,7 +387,7 @@ describe('a question the page asks (widget.ask)', () => {
     render(
       <EmbedApp
         link={fakeLink({
-          waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }),
+          init: { agent: 'hal' },
           onAsk: (listener) => {
             deliver = listener
             return () => undefined
@@ -451,7 +416,7 @@ describe('a question the page asks (widget.ask)', () => {
     render(
       <EmbedApp
         link={fakeLink({
-          waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }),
+          init: { agent: 'hal' },
           onAsk: (listener) => {
             deliver = listener
             // Delivered at once, as a held question would be.
@@ -507,7 +472,7 @@ describe('a contact behind the frame', () => {
     asContact()
     render(
       <EmbedApp
-        link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'echo', actions: [] }) })}
+        link={fakeLink({ init: { agent: 'echo' } })}
         app="connect-labs"
       />,
     )
@@ -563,7 +528,7 @@ describe('a contact behind the frame', () => {
     const requestToken = vi.fn(async () => ({ token: 't2', expiresAt: '' }))
     render(
       <EmbedApp
-        link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'echo', actions: [] }), requestToken })}
+        link={fakeLink({ init: { agent: 'echo' }, requestToken })}
         app="connect-labs"
       />,
     )
@@ -587,7 +552,7 @@ describe('what the agent is asked, and what the conversation ends up called', ()
     render(
       <EmbedApp
         link={fakeLink({
-          waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }),
+          init: { agent: 'hal' },
           requestContext: async () => ({ surface: 'the supervisor inbox', path: '/supervisor' }),
         })}
         app="canopy-web"
@@ -607,7 +572,7 @@ describe('what the agent is asked, and what the conversation ends up called', ()
     render(
       <EmbedApp
         link={fakeLink({
-          waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }),
+          init: { agent: 'hal' },
           requestContext: async () => ({}),
         })}
         app="canopy-web"
@@ -639,7 +604,7 @@ describe('the page is declared BEFORE the turn is queued', () => {
    */
   const withPage = () =>
     fakeLink({
-      waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }),
+      init: { agent: 'hal' },
       actions: () => [{ name: 'dismissItems' }] as never,
       pageState: () => ({ visible_ids: [1, 2, 3], backing_tool: 'list_fleet_tasks' }),
     })
@@ -684,7 +649,7 @@ describe('the page is declared BEFORE the turn is queued', () => {
     // opened must be what the agent can read.
     let state: Record<string, unknown> = { visible_ids: [1], backing_tool: 'list_fleet_tasks' }
     const link = fakeLink({
-      waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }),
+      init: { agent: 'hal' },
       pageState: () => state,
     })
     render(<EmbedApp link={link} app="canopy-web" />)
@@ -721,7 +686,7 @@ describe('the page is declared BEFORE the turn is queued', () => {
     // declaration it will never make.
     render(
       <EmbedApp
-        link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }) })}
+        link={fakeLink({ init: { agent: 'hal' } })}
         app="canopy-web"
       />,
     )
@@ -748,7 +713,7 @@ describe('feedback while the agent works', () => {
   async function startChatting() {
     render(
       <EmbedApp
-        link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }) })}
+        link={fakeLink({ init: { agent: 'hal' } })}
         app="canopy-web"
       />,
     )
@@ -821,7 +786,7 @@ describe('the agent and your earlier conversations', () => {
   }
 
   const hal = () =>
-    fakeLink({ waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }) })
+    fakeLink({ init: { agent: 'hal' } })
 
   it('lists only THIS agent’s earlier chats, newest first', async () => {
     withHistory()
@@ -978,7 +943,7 @@ describe('agent memory in the conversation header', () => {
   const open = () =>
     render(
       <EmbedApp
-        link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'hal', actions: [] }) })}
+        link={fakeLink({ init: { agent: 'hal' } })}
         app="canopy-web"
       />,
     )
@@ -1089,7 +1054,7 @@ describe('starting a conversation, and the visitor\'s vault key', () => {
   }
 
   const renderPanel = () =>
-    render(<EmbedApp link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'echo', actions: [] }) })} app="canopy-web" />)
+    render(<EmbedApp link={fakeLink({ init: { agent: 'echo' } })} app="canopy-web" />)
 
   const boxValue = () => (screen.getByPlaceholderText(/^Type a message/) as HTMLTextAreaElement).value
   const offered = () => JSON.parse(String(created()!.init!.body)).conversation_key
@@ -1208,7 +1173,7 @@ describe('the default agent, and switching', () => {
     serving([AGENTS[0], { ...AGENTS[1], default: true }])
     render(
       <EmbedApp
-        link={fakeLink({ waitForInit: async () => ({ token: 't', agent: 'echo', actions: [] }) })}
+        link={fakeLink({ init: { agent: 'echo' } })}
         app="connect-labs"
       />,
     )
@@ -1310,7 +1275,7 @@ describe('the act-as-you permission', () => {
   function renderGranting(requestToken: ReturnType<typeof grantingWorld>['requestToken']) {
     render(
       <EmbedApp
-        link={fakeLink({ waitForInit: async () => ({ token: 'tok', agent: 'hal', actions: [] }), requestToken })}
+        link={fakeLink({ init: { agent: 'hal' }, requestToken })}
         app="connect-labs"
       />,
     )

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ActionSpec, HostInit, HostLink } from './hostLink'
+import { type Call, bearer, fakeLink } from './testing'
 
 /**
  * A request to join a private conversation, in the embedded panel — where its
@@ -40,39 +40,7 @@ const ADA = {
   status: 'pending', decided_by: '', decided_at: null, created_at: '2026-10-23T12:00:00Z',
 }
 
-function fakeLink(): HostLink {
-  const init: HostInit = { token: 't', agent: 'hal', actions: [] }
-  return {
-    waitForInit: async () => init,
-    requestToken: async () => ({ token: 'tok', expiresAt: '' }),
-    requestContext: async () => ({ route: '/' }),
-    runAction: async () => undefined,
-    actions: (): ActionSpec[] => [],
-    onActionsChanged: () => () => undefined,
-    pageState: () => null,
-    onPageStateChanged: () => () => undefined,
-    onThemeChanged: () => () => undefined,
-    onAsk: () => () => undefined,
-    onOpenSession: () => () => undefined,
-    reportSession: () => undefined,
-    invalidate: () => undefined,
-    requestClose: () => undefined,
-    reportSignOff: () => undefined,
-    onParams: () => () => undefined,
-    emitAppEvent: () => false,
-    reportUnavailable: () => undefined,
-    requestHeight: () => undefined,
-    requestExpand: () => undefined,
-    isExpanded: () => false,
-    onDisplayChanged: () => () => undefined,
-    requestSnap: () => undefined,
-    isSnapped: () => false,
-    onSnapChanged: () => () => undefined,
-    dispose: () => undefined,
-  }
-}
-
-let calls: Array<{ url: string; init?: RequestInit }>
+let calls: Call[]
 
 function serve(session: Record<string, unknown>) {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -101,14 +69,11 @@ afterEach(() => {
 })
 
 async function openConversation() {
-  render(<EmbedApp link={fakeLink()} app="canopy-web" />)
+  render(<EmbedApp link={fakeLink({ init: { agent: 'hal' } })} app="canopy-web" />)
   const box = await screen.findByPlaceholderText(/^Type a message/)
   fireEvent.change(box, { target: { value: 'hello' } })
   fireEvent.click(screen.getByTestId('send'))
 }
-
-const bearer = (c?: { init?: RequestInit }) =>
-  (c?.init?.headers as Record<string, string> | undefined)?.Authorization
 
 describe('a request to join, in the embedded panel', () => {
   it('shows its owner who asked, and Add them re-wraps the key to them from the panel', async () => {
