@@ -13,25 +13,28 @@ import {
   RunnerCredentials,
   type CredentialStatus,
 } from './RunnerCredentials'
+import type * as HarnessApi from '@/api/harness'
+import type * as VaultApi from '@/api/vault'
+import { partial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  getRunnerCredentialStatus: vi.fn(),
-  addRunnerLogin: vi.fn(),
-  renameRunnerCredential: vi.fn(),
-  removeRunnerCredential: vi.fn(),
-  orderRunnerCredentials: vi.fn(),
-  getRunnerMint: vi.fn(),
-  startRunnerMint: vi.fn(),
-  submitRunnerMintCode: vi.fn(),
-  createRunnerVault: vi.fn(),
-  addVaultedRunnerCredential: vi.fn(),
-  listRunnerAccountLists: vi.fn(),
-  shareRunnerCredentials: vi.fn(),
-  setRunnerAccountList: vi.fn(),
+  getRunnerCredentialStatus: vi.fn<typeof HarnessApi.getRunnerCredentialStatus>(),
+  addRunnerLogin: vi.fn<typeof HarnessApi.addRunnerLogin>(),
+  renameRunnerCredential: vi.fn<typeof HarnessApi.renameRunnerCredential>(),
+  removeRunnerCredential: vi.fn<typeof HarnessApi.removeRunnerCredential>(),
+  orderRunnerCredentials: vi.fn<typeof HarnessApi.orderRunnerCredentials>(),
+  getRunnerMint: vi.fn<typeof HarnessApi.getRunnerMint>(),
+  startRunnerMint: vi.fn<typeof HarnessApi.startRunnerMint>(),
+  submitRunnerMintCode: vi.fn<typeof HarnessApi.submitRunnerMintCode>(),
+  createRunnerVault: vi.fn<typeof HarnessApi.createRunnerVault>(),
+  addVaultedRunnerCredential: vi.fn<typeof HarnessApi.addVaultedRunnerCredential>(),
+  listRunnerAccountLists: vi.fn<typeof HarnessApi.listRunnerAccountLists>(),
+  shareRunnerCredentials: vi.fn<typeof HarnessApi.shareRunnerCredentials>(),
+  setRunnerAccountList: vi.fn<typeof HarnessApi.setRunnerAccountList>(),
 }))
-vi.mock('@/api/harness', () => api)
-const vaultApi = vi.hoisted(() => ({ getKeyset: vi.fn(), getWorkspaceVaultZk: vi.fn() }))
-vi.mock('@/api/vault', () => vaultApi)
+vi.mock(import('@/api/harness'), () => api)
+const vaultApi = vi.hoisted(() => ({ getKeyset: vi.fn<typeof VaultApi.getKeyset>(), getWorkspaceVaultZk: vi.fn<typeof VaultApi.getWorkspaceVaultZk>() }))
+vi.mock(import('@/api/vault'), () => vaultApi)
 const ops = vi.hoisted(() => ({
   makeWorkspaceVaultKey: vi.fn(),
   grantWorkspaceVaultPending: vi.fn(),
@@ -67,7 +70,7 @@ const MIXED = status([KEY, LOGIN, TOKEN])
 
 beforeEach(() => {
   api.getRunnerMint.mockResolvedValue(null)
-  vaultApi.getWorkspaceVaultZk.mockResolvedValue({ pending: [] })
+  vaultApi.getWorkspaceVaultZk.mockResolvedValue(partial({ pending: [] }))
 })
 
 afterEach(() => {
@@ -217,7 +220,7 @@ describe('RunnerCredentials', () => {
 
   it('adds a token by starting a token sign-in straight away', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue({ ...status([]), vaults: [{ vault_id: 'v1', name: 'v', kv: 1 }] })
-    api.startRunnerMint.mockResolvedValue({ id: 'm', status: 'requested', slot: 'token', login_key: '' })
+    api.startRunnerMint.mockResolvedValue(partial({ id: 'm', status: 'requested', slot: 'token', login_key: '' }))
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
     await choose('token')
     await waitFor(() => expect(api.startRunnerMint).toHaveBeenCalledWith('r1', 'token', ''))
@@ -273,9 +276,9 @@ describe('the runner\'s own vault', () => {
     ({ ...status(credentials), vaults: [{ vault_id: 'v1', name: 'ec2-box Claude credentials', kv }] })
 
   beforeEach(() => {
-    vaultApi.getKeyset.mockResolvedValue({ exists: true })
+    vaultApi.getKeyset.mockResolvedValue(partial({ exists: true }))
     ops.stepUpAndUnlock.mockResolvedValue(ME)
-    vaultApi.getWorkspaceVaultZk.mockResolvedValue({ pending: [] })
+    vaultApi.getWorkspaceVaultZk.mockResolvedValue(partial({ pending: [] }))
   })
 
   it('offers to keep the runner\'s tokens in a vault', async () => {
@@ -296,7 +299,7 @@ describe('the runner\'s own vault', () => {
   })
 
   it('lets a box waiting for its copy of the key in', async () => {
-    vaultApi.getWorkspaceVaultZk.mockResolvedValue({ pending: [{ kind: 'device', target: 'k1' }] })
+    vaultApi.getWorkspaceVaultZk.mockResolvedValue(partial({ pending: [{ kind: 'device', target: 'k1' }] }))
     api.getRunnerCredentialStatus.mockResolvedValue(withVault(1))
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('runner-vault-grant'))
@@ -383,7 +386,7 @@ describe('a shared credential list', () => {
 
   it('reads one of your lists', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(status([]))
-    api.listRunnerAccountLists.mockResolvedValue([onSet().account_list])
+    api.listRunnerAccountLists.mockResolvedValue([onSet().account_list!])
     api.setRunnerAccountList.mockResolvedValue(onSet())
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
     fireEvent.click(await screen.findByTestId('account-list-use'))
@@ -407,7 +410,7 @@ describe('a shared credential list', () => {
   describe('copying a value this tree lacks from another tree', () => {
     const ME = { userId: '1' }
     beforeEach(() => {
-      vaultApi.getKeyset.mockResolvedValue({ exists: true })
+      vaultApi.getKeyset.mockResolvedValue(partial({ exists: true }))
       ops.stepUpAndUnlock.mockResolvedValue(ME)
       ops.revealWorkspaceVaultValue.mockResolvedValue('opened-in-browser')
       ops.sealWorkspaceVaultValue.mockResolvedValue({ kv: 1, names: ['claude-token:tt'] })

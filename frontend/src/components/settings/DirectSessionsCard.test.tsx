@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as LearningModeApi from '@/api/learningMode'
 
-const listMyDirectSessions = vi.fn()
-const setMyDirectSessionIncluded = vi.fn()
-vi.mock('@/api/learningMode', () => ({ listMyDirectSessions, setMyDirectSessionIncluded }))
+const listMyDirectSessions = vi.fn<typeof LearningModeApi.listMyDirectSessions>()
+const setMyDirectSessionIncluded = vi.fn<typeof LearningModeApi.setMyDirectSessionIncluded>()
+vi.mock(import('@/api/learningMode'), () => ({ listMyDirectSessions, setMyDirectSessionIncluded }))
 
 const { DirectSessionsCard } = await import('./DirectSessionsCard')
 
@@ -65,7 +66,7 @@ describe('DirectSessionsCard', () => {
 
   it('switches a session on, saying Saving… then Shared', async () => {
     listMyDirectSessions.mockResolvedValue({ learning_mode: true, sessions: [row(false)] })
-    let resolve: (v: unknown) => void = () => {}
+    let resolve: (v: Awaited<ReturnType<typeof setMyDirectSessionIncluded>>) => void = () => {}
     setMyDirectSessionIncluded.mockReturnValue(new Promise((r) => (resolve = r)))
     render(<DirectSessionsCard />)
     const sw = await screen.findByRole('switch')

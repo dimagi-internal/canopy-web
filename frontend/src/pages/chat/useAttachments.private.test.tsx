@@ -8,14 +8,15 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 import { generateKeyPair } from '@/vault/zk'
 import { openSealedBlob, openSealedName } from '@/vault/sealedFiles'
+import type * as ChatApi from '@/api/chat'
 
-const uploadAttachment = vi.fn()
-const uploadSealedCopy = vi.fn()
-const deleteAttachment = vi.fn(() => Promise.resolve())
-vi.mock('@/api/chat', () => ({
-  uploadAttachment: (...a: unknown[]) => uploadAttachment(...a),
-  uploadSealedCopy: (...a: unknown[]) => uploadSealedCopy(...a),
-  deleteAttachment: (...a: unknown[]) => deleteAttachment(...(a as [])),
+const uploadAttachment = vi.fn<typeof ChatApi.uploadAttachment>()
+const uploadSealedCopy = vi.fn<typeof ChatApi.uploadSealedCopy>()
+const deleteAttachment = vi.fn<typeof ChatApi.deleteAttachment>(() => Promise.resolve())
+vi.mock(import('@/api/chat'), () => ({
+  uploadAttachment: (...a) => uploadAttachment(...a),
+  uploadSealedCopy: (...a) => uploadSealedCopy(...a),
+  deleteAttachment: (...a) => deleteAttachment(...a),
 }))
 
 const { PRIVATE_NO_KEY, useAttachments } = await import('./useAttachments')

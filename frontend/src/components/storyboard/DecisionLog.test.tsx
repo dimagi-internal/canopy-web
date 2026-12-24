@@ -7,12 +7,13 @@ import { rememberReviewerName } from './NoteComposer'
 import * as api from '@/api/storyboards'
 
 vi.mock('@/auth/AuthProvider', () => ({ useAuth: () => ({ status: 'anonymous' }) }))
-vi.mock('@/api/storyboards', async () => {
+vi.mock(import('@/api/storyboards'), async () => {
   const actual = await vi.importActual<typeof api>('@/api/storyboards')
-  return { ...actual, editDecision: vi.fn() }
+  return { ...actual, editDecision: vi.fn<typeof StoryboardsApi.editDecision>() }
 })
 import { groupDecisions, narrativeTitles } from './decisionGroups'
 import type { Storyboard } from '@/api/storyboards'
+import type * as StoryboardsApi from '@/api/storyboards'
 
 const base: Decision = {
   id: 'banner', scope: '', question: 'q', plain_question: 'Rename the banner before Edesia sees it?',

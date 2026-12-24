@@ -4,14 +4,16 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 
 import type { AccessRequestOut } from '@/api/workspaces'
 import { makeWorkspace } from '@/testing/factories'
+import type * as WorkspacesApi from '@/api/workspaces'
+import { partial } from '@/testing/partial'
 
-const getAccessRequest = vi.fn<(slug: string, id: number) => Promise<AccessRequestOut>>()
-const approveAccessRequest = vi.fn<(slug: string, id: number, role: string) => Promise<AccessRequestOut>>()
-const denyAccessRequest = vi.fn<(slug: string, id: number, reason: string) => Promise<AccessRequestOut>>()
-const setMemberRole = vi.fn()
-const removeMember = vi.fn()
+const getAccessRequest = vi.fn<typeof WorkspacesApi.getAccessRequest>()
+const approveAccessRequest = vi.fn<typeof WorkspacesApi.approveAccessRequest>()
+const denyAccessRequest = vi.fn<typeof WorkspacesApi.denyAccessRequest>()
+const setMemberRole = vi.fn<typeof WorkspacesApi.setMemberRole>()
+const removeMember = vi.fn<typeof WorkspacesApi.removeMember>()
 
-vi.mock('@/api/workspaces', () => ({
+vi.mock(import('@/api/workspaces'), () => ({
   getAccessRequest,
   approveAccessRequest,
   denyAccessRequest,
@@ -128,7 +130,7 @@ describe('AccessRequestPage', () => {
     getAccessRequest.mockResolvedValue(
       request({ status: 'approved', role: 'editor', auto: true, current_role: 'editor' }),
     )
-    setMemberRole.mockResolvedValue({ user_id: 42, email: 'ada@dimagi.com', role: 'viewer', joined_at: '' })
+    setMemberRole.mockResolvedValue(partial({ user_id: 42, email: 'ada@dimagi.com', role: 'viewer', joined_at: '' }))
     renderPage()
     expect(await screen.findByText(/Approved as editor automatically/)).toBeTruthy()
     fireEvent.change(screen.getByLabelText(/^role$/i), { target: { value: 'viewer' } })

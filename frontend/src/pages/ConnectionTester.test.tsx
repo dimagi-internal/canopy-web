@@ -3,11 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { HostSite, ConnectionTest } from '@/api/hostSites'
+import type * as HostSitesApi from '@/api/hostSites'
 
-const testHostSite = vi.fn()
-vi.mock('@/api/hostSites', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/api/hostSites')>()),
-  testHostSite: (...args: unknown[]) => testHostSite(...args),
+const testHostSite = vi.fn<typeof HostSitesApi.testHostSite>()
+vi.mock(import('@/api/hostSites'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  testHostSite: (...args) => testHostSite(...args),
 }))
 
 const { ConnectionTester, ConnectionTestTable, liveProbeSummary } = await import('./hostSites/ConnectionTester')

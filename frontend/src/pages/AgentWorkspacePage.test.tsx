@@ -3,14 +3,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import { Route, Routes, useLocation, useOutletContext } from 'react-router-dom'
 import { renderApp } from '@/testing/render'
+import type * as AgentsApi from '@/api/agents'
+import type * as WorkApi from '@/api/work'
+import { partial } from '@/testing/partial'
 
 const { getAgent, getAgentHold, countTasks } = vi.hoisted(() => ({
-  getAgent: vi.fn(),
-  getAgentHold: vi.fn(),
-  countTasks: vi.fn(),
+  getAgent: vi.fn<typeof AgentsApi.getAgent>(),
+  getAgentHold: vi.fn<typeof AgentsApi.getAgentHold>(),
+  countTasks: vi.fn<typeof WorkApi.countTasks>(),
 }))
-vi.mock('@/api/agents', () => ({ getAgent, getAgentHold }))
-vi.mock('@/api/work', () => ({ countTasks }))
+vi.mock(import('@/api/agents'), () => ({ getAgent, getAgentHold }))
+vi.mock(import('@/api/work'), () => ({ countTasks }))
 vi.mock('@/components/agents/AgentLeftNav', () => ({
   AgentLeftNav: ({ waiting }: { waiting?: number }) => <span data-testid="badge">{waiting ?? ''}</span>,
 }))
@@ -45,8 +48,8 @@ describe('AgentWorkspacePage', () => {
   it("moves to the agent's one address, in its home workspace, keeping the tab and query", async () => {
     // /w/dimagi/agents/hal showed "Nothing from Hal is waiting on you" while the
     // Agents table linked Hal to /w/connect: one agent, two pages, two scopes.
-    getAgent.mockResolvedValue({ slug: 'hal', name: 'Hal', workspace: 'connect' })
-    getAgentHold.mockResolvedValue({ held: false })
+    getAgent.mockResolvedValue(partial({ slug: 'hal', name: 'Hal', workspace: 'connect' }))
+    getAgentHold.mockResolvedValue(partial({ held: false }))
     countTasks.mockResolvedValue(2)
     show('/w/dimagi/agents/hal/tasks?tab=waiting')
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/w/connect/agents/hal/tasks?tab=waiting 2'))
@@ -56,8 +59,8 @@ describe('AgentWorkspacePage', () => {
   })
 
   it('stays put at its home address', async () => {
-    getAgent.mockResolvedValue({ slug: 'hal', name: 'Hal', workspace: 'connect' })
-    getAgentHold.mockResolvedValue({ held: false })
+    getAgent.mockResolvedValue(partial({ slug: 'hal', name: 'Hal', workspace: 'connect' }))
+    getAgentHold.mockResolvedValue(partial({ held: false }))
     countTasks.mockResolvedValue(0)
     show('/w/connect/agents/hal/overview')
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/w/connect/agents/hal/overview 0'))

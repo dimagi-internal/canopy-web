@@ -3,23 +3,27 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react'
 
 const api = vi.hoisted(() => ({
-  listGrants: vi.fn(),
-  addGrant: vi.fn(),
-  addTeamGrant: vi.fn(),
-  removeGrant: vi.fn(),
+  listGrants: vi.fn<typeof WorkspaceAppsApi.listGrants>(),
+  addGrant: vi.fn<typeof WorkspaceAppsApi.addGrant>(),
+  addTeamGrant: vi.fn<typeof WorkspaceAppsApi.addTeamGrant>(),
+  removeGrant: vi.fn<typeof WorkspaceAppsApi.removeGrant>(),
 }))
-const ws = vi.hoisted(() => ({ listMembers: vi.fn(), listWorkspaces: vi.fn() }))
-vi.mock('@/api/workspaceApps', async (orig) => ({ ...(await orig<object>()), ...api }))
-vi.mock('@/api/workspaces', async (orig) => ({ ...(await orig<object>()), ...ws }))
+const ws = vi.hoisted(() => ({ listMembers: vi.fn<typeof WorkspacesApi.listMembers>(), listWorkspaces: vi.fn<typeof WorkspacesApi.listWorkspaces>() }))
+vi.mock(import('@/api/workspaceApps'), async (orig) => ({ ...(await orig()), ...api }))
+vi.mock(import('@/api/workspaces'), async (orig) => ({ ...(await orig()), ...ws }))
 
 import { enabled, queryShareChoice, shareChoice } from '@/testing/interact'
 import { Maintainers } from './WorkspaceAppCustomizePage'
+import type * as WorkspaceAppsApi from '@/api/workspaceApps'
+import type * as WorkspacesApi from '@/api/workspaces'
+import { makeWorkspace } from '@/testing/factories'
+import { partial } from '@/testing/partial'
 
 const app = { key: 'lib', name: 'Library', manifest: { roles: { editor: {}, viewer: {} } } } as never
 const TREE = [
-  { slug: 'connect', root: 'dimagi', kind: 'workspace', display_name: 'Connect' },
-  { slug: 'connect-board-1a2b', root: 'dimagi', kind: 'team', display_name: 'Board' },
-  { slug: 'else-crew-3c4d', root: 'else', kind: 'team', display_name: 'Crew' },
+  makeWorkspace({ slug: 'connect', root: 'dimagi', kind: 'workspace', display_name: 'Connect' }),
+  makeWorkspace({ slug: 'connect-board-1a2b', root: 'dimagi', kind: 'team', display_name: 'Board' }),
+  makeWorkspace({ slug: 'else-crew-3c4d', root: 'else', kind: 'team', display_name: 'Crew' }),
 ]
 
 afterEach(cleanup)
@@ -27,11 +31,11 @@ afterEach(cleanup)
 describe('Who has which role in this app', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    api.listGrants.mockResolvedValue([{ id: 6, kind: 'person', email: 'ace@dimagi-ai.com', role: 'editor', granted_at: '' }])
-    api.addGrant.mockResolvedValue({})
-    api.addTeamGrant.mockResolvedValue({})
+    api.listGrants.mockResolvedValue(partial([{ id: 6, kind: 'person', email: 'ace@dimagi-ai.com', role: 'editor', granted_at: '' }]))
+    api.addGrant.mockResolvedValue(partial({}))
+    api.addTeamGrant.mockResolvedValue(partial({}))
     api.removeGrant.mockResolvedValue(undefined)
-    ws.listMembers.mockResolvedValue([{ user_id: 1, email: 'ace@dimagi-ai.com' }, { user_id: 2, email: 'bo@dimagi.com' }])
+    ws.listMembers.mockResolvedValue(partial([{ user_id: 1, email: 'ace@dimagi-ai.com' }, { user_id: 2, email: 'bo@dimagi.com' }]))
     ws.listWorkspaces.mockResolvedValue(TREE)
   })
 

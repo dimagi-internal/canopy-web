@@ -2,16 +2,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
+import type * as WorkspacesApi from '@/api/workspaces'
+import type * as PeopleApi from '@/api/people'
+import { partial } from '@/testing/partial'
 
-const listRequestableWorkspaces = vi.fn()
-const requestWorkspaceAccess = vi.fn()
-const createWorkspace = vi.fn()
-vi.mock('@/api/workspaces', () => ({ listRequestableWorkspaces, requestWorkspaceAccess, createWorkspace }))
+const listRequestableWorkspaces = vi.fn<typeof WorkspacesApi.listRequestableWorkspaces>()
+const requestWorkspaceAccess = vi.fn<typeof WorkspacesApi.requestWorkspaceAccess>()
+const createWorkspace = vi.fn<typeof WorkspacesApi.createWorkspace>()
+vi.mock(import('@/api/workspaces'), () => ({ listRequestableWorkspaces, requestWorkspaceAccess, createWorkspace }))
 
-const listMySessionReviewers = vi.fn().mockResolvedValue({ on: false, since: null, coaches: [], reviewers: [], agents: [], coach: null })
-const addMySessionReviewer = vi.fn().mockResolvedValue({ on: false, since: null, coaches: [], reviewers: [], agents: [], coach: null })
-const removeMySessionReviewer = vi.fn()
-vi.mock('@/api/people', () => ({ listMySessionReviewers, addMySessionReviewer, removeMySessionReviewer }))
+const listMySessionReviewers = vi.fn<typeof PeopleApi.listMySessionReviewers>().mockResolvedValue({ on: false, since: null, coaches: [], reviewers: [], agents: [], coach: null })
+const addMySessionReviewer = vi.fn<typeof PeopleApi.addMySessionReviewer>().mockResolvedValue({ on: false, since: null, coaches: [], reviewers: [], agents: [], coach: null })
+const removeMySessionReviewer = vi.fn<typeof PeopleApi.removeMySessionReviewer>()
+vi.mock(import('@/api/people'), () => ({ listMySessionReviewers, addMySessionReviewer, removeMySessionReviewer }))
 
 const refresh = vi.fn().mockResolvedValue(undefined)
 const wsState = vi.hoisted(() => ({
@@ -71,7 +74,7 @@ const dimagi = { slug: 'dimagi', display_name: 'Dimagi', domain: 'dimagi.com', p
 describe('FirstRunPage — request an invitation', () => {
   it('offers "Request an invitation" instead of Join, and a pending request says so', async () => {
     listRequestableWorkspaces.mockResolvedValue([dimagi])
-    requestWorkspaceAccess.mockResolvedValue({ id: 1, status: 'pending' })
+    requestWorkspaceAccess.mockResolvedValue(partial({ id: 1, status: 'pending' }))
     renderPage()
     const button = await screen.findByRole('button', { name: 'Request an invitation to Dimagi' })
     expect(screen.queryByRole('button', { name: /^join$/i })).toBeNull()
@@ -83,7 +86,7 @@ describe('FirstRunPage — request an invitation', () => {
 
   it('an auto-approved request lands them in the workspace', async () => {
     listRequestableWorkspaces.mockResolvedValue([dimagi])
-    requestWorkspaceAccess.mockResolvedValue({ id: 1, status: 'approved', role: 'editor' })
+    requestWorkspaceAccess.mockResolvedValue(partial({ id: 1, status: 'approved', role: 'editor' }))
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Request an invitation to Dimagi' }))
     expect(await screen.findByText('workspace home')).toBeTruthy()
@@ -111,7 +114,7 @@ describe('FirstRunPage — coaching opt-in', () => {
   it('ticked on an auto-approved request, it lets the coach review their sessions', async () => {
     listRequestableWorkspaces.mockResolvedValue([dimagi])
     listMySessionReviewers.mockResolvedValue({ on: false, since: null, coaches: [], reviewers: [], agents: [], coach: trellis })
-    requestWorkspaceAccess.mockResolvedValue({ id: 1, status: 'approved', role: 'editor' })
+    requestWorkspaceAccess.mockResolvedValue(partial({ id: 1, status: 'approved', role: 'editor' }))
     renderPage()
     const box = await screen.findByRole('checkbox', { name: /Opt in to coaching/ })
     expect((box as HTMLInputElement).checked).toBe(false) // opt-in, never pre-ticked
@@ -125,7 +128,7 @@ describe('FirstRunPage — coaching opt-in', () => {
   it('left unticked, nothing is granted', async () => {
     listRequestableWorkspaces.mockResolvedValue([dimagi])
     listMySessionReviewers.mockResolvedValue({ on: false, since: null, coaches: [], reviewers: [], agents: [], coach: trellis })
-    requestWorkspaceAccess.mockResolvedValue({ id: 1, status: 'approved', role: 'editor' })
+    requestWorkspaceAccess.mockResolvedValue(partial({ id: 1, status: 'approved', role: 'editor' }))
     renderPage()
     await screen.findByRole('checkbox', { name: /Opt in to coaching/ })
     fireEvent.click(screen.getByRole('button', { name: 'Request an invitation to Dimagi' }))
@@ -136,7 +139,7 @@ describe('FirstRunPage — coaching opt-in', () => {
   it('ticked on a pending request, it grants nothing yet and says where to turn it on', async () => {
     listRequestableWorkspaces.mockResolvedValue([dimagi])
     listMySessionReviewers.mockResolvedValue({ on: false, since: null, coaches: [], reviewers: [], agents: [], coach: trellis })
-    requestWorkspaceAccess.mockResolvedValue({ id: 1, status: 'pending' })
+    requestWorkspaceAccess.mockResolvedValue(partial({ id: 1, status: 'pending' }))
     renderPage()
     fireEvent.click(await screen.findByRole('checkbox', { name: /Opt in to coaching/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Request an invitation to Dimagi' }))

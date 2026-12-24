@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as PeopleApi from '@/api/people'
+import type { SessionReviewers } from '@/api/people'
+import { partial } from '@/testing/partial'
+import type { components } from '@/api/generated'
 
-const listMySessionReviewers = vi.fn()
-const addMySessionReviewer = vi.fn()
-const removeMySessionReviewer = vi.fn()
-vi.mock('@/api/people', () => ({ listMySessionReviewers, addMySessionReviewer, removeMySessionReviewer }))
+const listMySessionReviewers = vi.fn<typeof PeopleApi.listMySessionReviewers>()
+const addMySessionReviewer = vi.fn<typeof PeopleApi.addMySessionReviewer>()
+const removeMySessionReviewer = vi.fn<typeof PeopleApi.removeMySessionReviewer>()
+vi.mock(import('@/api/people'), () => ({ listMySessionReviewers, addMySessionReviewer, removeMySessionReviewer }))
 
 const { SessionReviewersPanel } = await import('./SessionReviewersPanel')
 
-const trellis = { kind: 'agent', slug: 'trellis', name: 'Trellis', workspace: 'dimagi' }
-const ada = { kind: 'agent', slug: 'ada', name: 'Ada', workspace: 'dimagi' }
-const off = { on: false, since: null, coaches: [trellis, ada], reviewers: [], agents: [], coach: null }
+const trellis = partial<components['schemas']['CoachOut']>({ kind: 'agent', slug: 'trellis', name: 'Trellis', workspace: 'dimagi' })
+const ada = partial<components['schemas']['CoachOut']>({ kind: 'agent', slug: 'ada', name: 'Ada', workspace: 'dimagi' })
+const off = partial<SessionReviewers>({ on: false, since: null, coaches: [trellis, ada], reviewers: [], agents: [], coach: null })
 const at = '2026-10-01T00:00:00Z'
 
 afterEach(() => {

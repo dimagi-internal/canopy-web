@@ -4,6 +4,8 @@ import { cleanup, screen, waitFor } from '@testing-library/react'
 import { renderApp } from '@/testing/render'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import { ReviewPage } from './ReviewPage'
+import type * as ReviewsApi from '@/api/reviews'
+import { partial } from '@/testing/partial'
 
 /**
  * The review page is retired: a narrative review forwards to its storyboard
@@ -12,12 +14,12 @@ import { ReviewPage } from './ReviewPage'
  */
 
 const dest = vi.hoisted(() => ({ url: null as string | null }))
-vi.mock('../api/reviews', async (orig) => ({
-  ...(await orig<object>()),
-  getReviewDestination: vi.fn(async () => ({ url: dest.url })),
-  getReview: vi.fn(async () => ({
+vi.mock(import('../api/reviews'), async (orig) => ({
+  ...(await orig()),
+  getReviewDestination: vi.fn<typeof ReviewsApi.getReviewDestination>(async () => ({ url: dest.url })),
+  getReview: vi.fn<typeof ReviewsApi.getReview>(async () => partial({
     id: 'r1', run_id: 'x', gate: 'product_findings', status: 'pending', visibility: 'link',
-    narrative_slug: null, request_json: { gate: 'product_findings', clusters: [] }, response_json: null,
+    narrative_slug: null, request_json: { gate: 'product_findings' }, response_json: null,
     resolved_at: null,
   })),
 }))

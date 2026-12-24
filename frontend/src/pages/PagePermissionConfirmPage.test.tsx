@@ -5,20 +5,23 @@ import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ getMyHostGrant: vi.fn(), confirmMyHostGrant: vi.fn(), stopMyHostGrant: vi.fn() }))
-vi.mock('@/api/hostGrants', () => api)
+const api = vi.hoisted(() => ({ getMyHostGrant: vi.fn<typeof HostGrantsApi.getMyHostGrant>(), confirmMyHostGrant: vi.fn<typeof HostGrantsApi.confirmMyHostGrant>(), stopMyHostGrant: vi.fn<typeof HostGrantsApi.stopMyHostGrant>() }))
+vi.mock(import('@/api/hostGrants'), () => api)
 
 import { PagePermissionConfirmPage } from './PagePermissionConfirmPage'
+import type * as HostGrantsApi from '@/api/hostGrants'
+import type { HostGrant } from '@/api/hostGrants'
+import { partial } from '@/testing/partial'
 
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
 })
 
-const GRANT = {
+const GRANT = partial<HostGrant>({
   id: 7, site: 'canopy-web', agent: 'ada', agent_name: 'Ada', scope: 'sessions:close',
   granted_at: '2026-10-29T08:00:00Z', expires_at: '2026-10-29T08:30:00Z', confirmed: false,
-}
+})
 
 function open() {
   return renderWithRouter(<PagePermissionConfirmPage />, { at: '/confirm/page-permission/7', path: '/confirm/page-permission/:grantId' })

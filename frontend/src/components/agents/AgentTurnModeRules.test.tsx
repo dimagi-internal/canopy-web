@@ -3,12 +3,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import type { TurnModeRuleOut } from '@/api/agents'
+import type * as AgentsApi from '@/api/agents'
 
-const getTurnModeRules = vi.fn<() => Promise<TurnModeRuleOut[]>>()
-const setTurnModeRule = vi.fn<(slug: string, rule: unknown) => Promise<TurnModeRuleOut[]>>()
-const deleteTurnModeRule = vi.fn<(slug: string, rule: unknown) => Promise<void>>()
+const getTurnModeRules = vi.fn<typeof AgentsApi.getTurnModeRules>()
+const setTurnModeRule = vi.fn<typeof AgentsApi.setTurnModeRule>()
+const deleteTurnModeRule = vi.fn<typeof AgentsApi.deleteTurnModeRule>()
 
-vi.mock('@/api/agents', () => ({ getTurnModeRules, setTurnModeRule, deleteTurnModeRule }))
+vi.mock(import('@/api/agents'), () => ({ getTurnModeRules, setTurnModeRule, deleteTurnModeRule }))
 vi.mock('@/components/agents/TurnModeToggle', () => ({ TurnModeToggle: () => <div>agent-mode</div> }))
 
 const { AgentTurnModeRules, sortTurnModeRules } = await import('./AgentTurnModeRules')

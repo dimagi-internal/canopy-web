@@ -5,14 +5,20 @@ import { Route, Routes, useLocation } from 'react-router-dom'
 import { renderWithRouter } from '@/testing/render'
 
 import { IdePage } from './IdePage'
+import type * as ChatApi from '@/api/chat'
+import type * as HarnessApi from '@/api/harness'
+import type * as AgentsApi from '@/api/agents'
+import type { ChatSession } from '@/api/chat'
+import { makeSession } from '@/testing/factories'
+import { partial } from '@/testing/partial'
 
-const chat = vi.hoisted(() => ({ listSessions: vi.fn(), closeSession: vi.fn() }))
-const harness = vi.hoisted(() => ({ listRunners: vi.fn() }))
-const agents = vi.hoisted(() => ({ listMyAgents: vi.fn() }))
+const chat = vi.hoisted(() => ({ listSessions: vi.fn<typeof ChatApi.listSessions>(), closeSession: vi.fn<typeof ChatApi.closeSession>() }))
+const harness = vi.hoisted(() => ({ listRunners: vi.fn<typeof HarnessApi.listRunners>() }))
+const agents = vi.hoisted(() => ({ listMyAgents: vi.fn<typeof AgentsApi.listMyAgents>() }))
 
-vi.mock('@/api/chat', async (orig) => ({ ...(await orig<object>()), ...chat }))
-vi.mock('@/api/harness', async (orig) => ({ ...(await orig<object>()), ...harness }))
-vi.mock('@/api/agents', async (orig) => ({ ...(await orig<object>()), ...agents }))
+vi.mock(import('@/api/chat'), async (orig) => ({ ...(await orig()), ...chat }))
+vi.mock(import('@/api/harness'), async (orig) => ({ ...(await orig()), ...harness }))
+vi.mock(import('@/api/agents'), async (orig) => ({ ...(await orig()), ...agents }))
 vi.mock('@/hooks/useReconnectingSocket', () => ({
   useReconnectingSocket: () => ({ connected: false }),
 }))
@@ -83,10 +89,10 @@ describe('/ide closing the open session', () => {
       removeItem: (k: string) => void store.delete(k),
     })
     vi.stubGlobal('confirm', () => true)
-    chat.listSessions.mockResolvedValue([session('a', 1), session('b', 2), session('c', 3)])
+    chat.listSessions.mockResolvedValue(partial([session('a', 1), session('b', 2), session('c', 3)]))
     chat.closeSession.mockResolvedValue({ ok: true, closing: true, reason: '' })
     harness.listRunners.mockResolvedValue([])
-    agents.listMyAgents.mockResolvedValue({ items: [] })
+    agents.listMyAgents.mockResolvedValue(partial({ items: [] }))
   })
   afterEach(() => {
     cleanup()
@@ -115,8 +121,8 @@ describe('/ide closing the open session', () => {
     const saved = JSON.stringify({ filters: { hiddenSources: ['agent:hal'] } })
     store.set('canopy.ide.v1', saved)
     chat.listSessions.mockResolvedValue([
-      { ...session('a', 1, 'hal'), agent_slug: 'hal', started_by_you: false },
-      { ...session('b', 2), agent_slug: 'echo' },
+      makeSession({ ...session('a', 1, 'hal'), agent_slug: 'hal', started_by_you: false }),
+      makeSession({ ...session('b', 2), agent_slug: 'echo' }),
     ])
     await open('/ide?agent=hal')
     expect(screen.queryByTestId('ide-row-b')).toBeNull()
@@ -225,13 +231,13 @@ describe('/ide a session started from another', () => {
     vi.clearAllMocks()
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
     vi.stubGlobal('confirm', () => true)
-    chat.listSessions.mockResolvedValue([
+    chat.listSessions.mockResolvedValue(partial([
       session('a', 1),
       { ...session('k', 2, 'other'), parent_session_id: 'a' },
-    ])
+    ]))
     chat.closeSession.mockResolvedValue({ ok: true, closing: false, reason: '' })
     harness.listRunners.mockResolvedValue([])
-    agents.listMyAgents.mockResolvedValue({ items: [] })
+    agents.listMyAgents.mockResolvedValue(partial({ items: [] }))
   })
   afterEach(() => {
     cleanup()
@@ -259,12 +265,12 @@ describe('/ide opening a managed child', () => {
     vi.stubGlobal('localStorage', {
       getItem: (k: string) => (k === 'canopy.ide.v1' ? saved : null), setItem: () => {}, removeItem: () => {},
     })
-    chat.listSessions.mockResolvedValue([
+    chat.listSessions.mockResolvedValue(partial([
       session('a', 1),
       { ...session('k', 2, 'other'), parent_session_id: 'a', ownership: 'managed' },
-    ])
+    ]))
     harness.listRunners.mockResolvedValue([])
-    agents.listMyAgents.mockResolvedValue({ items: [] })
+    agents.listMyAgents.mockResolvedValue(partial({ items: [] }))
     await open('/ide/k', () => screen.findByTestId('ide-link-a-k'))
     expect(screen.getByTestId('ide-link-a-k').getAttribute('aria-current')).toBe('page')
     expect(screen.queryByTestId('ide-row-k')).toBeNull()
@@ -273,16 +279,16 @@ describe('/ide opening a managed child', () => {
 
 describe('a team email on /ide', () => {
   const bundle = { key: 'k1', address: 'virtual-board@dimagi.ai', team: 'Virtual board' }
-  const list = () => [
+  const list = () => partial<ChatSession[]>([
     session('a', 1),
     { ...session('ben', 2, 'ben'), title: 'Fwd: Q3', agent_slug: 'ben', bundle },
     { ...session('eric', 3, 'eric'), title: 'Fwd: Q3', agent_slug: 'eric', bundle },
-  ]
+  ])
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
     harness.listRunners.mockResolvedValue([])
-    agents.listMyAgents.mockResolvedValue({ items: [] })
+    agents.listMyAgents.mockResolvedValue(partial({ items: [] }))
   })
   afterEach(() => {
     cleanup()

@@ -3,12 +3,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunnerOut } from '@/api/harness'
 import { makeRunner } from '@/testing/factories'
+import type * as HarnessApi from '@/api/harness'
 
 // A runner admin turns "directed only" on or off from the runner page.
 
-const setRunnerDirected = vi.fn()
-vi.mock('@/api/harness', () => ({
-  setRunnerDirected: (...a: unknown[]) => setRunnerDirected(...a),
+const setRunnerDirected = vi.fn<typeof HarnessApi.setRunnerDirected>()
+vi.mock(import('@/api/harness'), () => ({
+  setRunnerDirected: (...a) => setRunnerDirected(...a),
 }))
 
 const { RunnerDirected } = await import('./RunnerDirected')

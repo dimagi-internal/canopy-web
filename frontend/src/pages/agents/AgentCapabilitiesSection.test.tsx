@@ -3,14 +3,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
+import type * as CapabilitiesApi from '@/api/capabilities'
+import { partial } from '@/testing/partial'
+import type { AgentCapabilityOut } from '@/api/capabilities'
 
 const { getAgentCapabilities, setCapabilityGrant, revokeCapabilityGrant, role } = vi.hoisted(() => ({
-  getAgentCapabilities: vi.fn(),
-  setCapabilityGrant: vi.fn(),
-  revokeCapabilityGrant: vi.fn(),
+  getAgentCapabilities: vi.fn<typeof CapabilitiesApi.getAgentCapabilities>(),
+  setCapabilityGrant: vi.fn<typeof CapabilitiesApi.setCapabilityGrant>(),
+  revokeCapabilityGrant: vi.fn<typeof CapabilitiesApi.revokeCapabilityGrant>(),
   role: { current: 'admin' as string | null },
 }))
-vi.mock('@/api/capabilities', () => ({ getAgentCapabilities, setCapabilityGrant, revokeCapabilityGrant }))
+vi.mock(import('@/api/capabilities'), () => ({ getAgentCapabilities, setCapabilityGrant, revokeCapabilityGrant }))
 vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),
   useOutletContext: () => ({ agent: { slug: 'ace', name: 'ACE', workspace: 'connect' } }),
@@ -25,13 +28,13 @@ afterEach(() => {
 })
 
 const now = new Date().toISOString()
-const lease = {
+const lease = partial<AgentCapabilityOut['live_leases'][number]>({
   lease_id: 'L1', agent: 'ace', capability: 'test-worker', status: 'ready', ready: true, position: null,
   instance_id: null, params: { slot: 'worker-2' }, turn_id: 'abcdef1234567890', created_at: now,
   provisioning_at: null, ready_at: now, ended_at: null, expires_at: null, last_heartbeat_at: now,
   idle_release_s: 900, reason: '', ready_info: { slot: 'worker-2' }, slot: 'worker-2', out_prefix: '',
-}
-const pool = (grant: unknown = null, leases: unknown[] = []) => ({
+})
+const pool = (grant: AgentCapabilityOut['grant'] = null, leases: AgentCapabilityOut['live_leases'] = []) => partial<AgentCapabilityOut>({
   name: 'test-worker', kind: 'pool', description: 'Shared test-worker logins', region: '', stack: '',
   manifest: { name: 'test-worker', kind: 'pool', slots: ['worker-1', 'worker-2'],
     limits: { max_concurrent: 2, max_lease_s: 7200, idle_release_s: 900 } },
@@ -98,7 +101,7 @@ describe('AgentCapabilitiesSection', () => {
 
   it('an admin grants with optional lowered limits, then the page reloads', async () => {
     getAgentCapabilities.mockResolvedValue({ agent: 'ace', capabilities: [pool()], retired: [] })
-    setCapabilityGrant.mockResolvedValue({})
+    setCapabilityGrant.mockResolvedValue(partial({}))
     renderPage()
     const row = await screen.findByTestId('capability-test-worker')
     fireEvent.click(within(row).getByRole('button', { name: 'Grant' }))

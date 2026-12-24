@@ -5,16 +5,16 @@ import { makeMe, makeWorkspace } from '@/testing/factories'
 import { renderApp, renderWithRouter } from '@/testing/render'
 
 const m = vi.hoisted(() => ({
-  listAgentConnections: vi.fn(),
-  disconnectAgentConnection: vi.fn(),
-  listAgents: vi.fn(),
-  listAgentProjects: vi.fn(),
-  listWorkspaceProjects: vi.fn(),
-  listInstalledApps: vi.fn(),
-  listSurfaceShares: vi.fn(),
-  previewSurfaceShare: vi.fn(),
-  approveSurfaceShare: vi.fn(),
-  stopSurfaceShare: vi.fn(),
+  listAgentConnections: vi.fn<typeof ConnectionsApi.listAgentConnections>(),
+  disconnectAgentConnection: vi.fn<typeof ConnectionsApi.disconnectAgentConnection>(),
+  listAgents: vi.fn<typeof AgentsApi.listAgents>(),
+  listAgentProjects: vi.fn<typeof AgentsApi.listProjects>(),
+  listWorkspaceProjects: vi.fn<typeof WorkApi.listProjects>(),
+  listInstalledApps: vi.fn<typeof WorkspaceAppsApi.listInstalledApps>(),
+  listSurfaceShares: vi.fn<typeof ConnectionsApi.listSurfaceShares>(),
+  previewSurfaceShare: vi.fn<typeof ConnectionsApi.previewSurfaceShare>(),
+  approveSurfaceShare: vi.fn<typeof ConnectionsApi.approveSurfaceShare>(),
+  stopSurfaceShare: vi.fn<typeof ConnectionsApi.stopSurfaceShare>(),
   role: { current: null as string | null },
   unlock: vi.fn(),
   reportConnect: vi.fn(),
@@ -29,8 +29,8 @@ vi.mock('@/vault/connectReport', async (orig) => ({
   ...(await orig<typeof import('@/vault/connectReport')>()),
   reportConnect: (r: unknown) => m.reportConnect(r),
 }))
-vi.mock('@/api/connections', async (orig) => ({
-  ...(await orig<typeof import('@/api/connections')>()),
+vi.mock(import('@/api/connections'), async (orig) => ({
+  ...(await orig()),
   listAgentConnections: m.listAgentConnections,
   disconnectAgentConnection: m.disconnectAgentConnection,
   listSurfaceShares: m.listSurfaceShares,
@@ -38,11 +38,17 @@ vi.mock('@/api/connections', async (orig) => ({
   approveSurfaceShare: m.approveSurfaceShare,
   stopSurfaceShare: m.stopSurfaceShare,
 }))
-vi.mock('@/api/agents', () => ({ listAgents: m.listAgents, listProjects: m.listAgentProjects }))
-vi.mock('@/api/work', () => ({ listProjects: m.listWorkspaceProjects }))
-vi.mock('@/api/workspaceApps', () => ({ listInstalledApps: m.listInstalledApps }))
+vi.mock(import('@/api/agents'), () => ({ listAgents: m.listAgents, listProjects: m.listAgentProjects }))
+vi.mock(import('@/api/work'), () => ({ listProjects: m.listWorkspaceProjects }))
+vi.mock(import('@/api/workspaceApps'), () => ({ listInstalledApps: m.listInstalledApps }))
 
 import { ConnectionRows, ConnectionsBanner, useAgentConnections } from './AgentConnectionsPanel'
+import type * as ConnectionsApi from '@/api/connections'
+import type * as AgentsApi from '@/api/agents'
+import type * as WorkApi from '@/api/work'
+import type * as WorkspaceAppsApi from '@/api/workspaceApps'
+import { partial, type DeepPartial } from '@/testing/partial'
+import type { ConnectionOut } from '@/api/connections'
 
 /** The connection rows as the External accounts tab lays them out (no mailbox row). */
 function AgentConnectionsPanel({ agent = { slug: 'eva' } }: { agent?: { slug: string; workspace?: string } }) {
@@ -56,14 +62,14 @@ function AgentConnectionsPanel({ agent = { slug: 'eva' } }: { agent?: { slug: st
 }
 
 const PROVIDER = { name: 'salesforce', title: 'Salesforce', workspace: 'w', workspace_name: 'W', configured: true }
-function conn(over: Record<string, unknown> = {}) {
-  return {
-    id: 3, provider: 'salesforce', title: 'Salesforce', account_label: 'eva@dimagi-ai.com', workspace: 'w', workspace_name: 'W',
+function conn(over: DeepPartial<ConnectionOut> = {}) {
+  return partial<ConnectionOut>({
+    id: '3', provider: 'salesforce', title: 'Salesforce', account_label: 'eva@dimagi-ai.com', workspace: 'w', workspace_name: 'W',
     instance_url: 'https://dimagi.my.salesforce.com', needs_reconnect: false, usable: true, missing_scopes: [],
     connected_at: '2026-10-01T00:00:00Z', last_used_at: null, connected_by_email: 'jj@dimagi.com',
     granted_from: null, shared_with: [], state: 'active',
     statement: { version: 1, agents: [], my_computers: [], endorsers: [] }, holders: [], waiting: [], my_machines: [], ...over,
-  }
+  })
 }
 const me = { current: 'jj@dimagi.com' }
 const show = () =>
@@ -78,12 +84,12 @@ beforeEach(() => {
   vi.clearAllMocks()
   m.role.current = null
   me.current = 'jj@dimagi.com'
-  m.listAgents.mockResolvedValue({ items: [{ slug: 'eva' }, { slug: 'echo' }], total: 2, offset: 0, limit: 200 })
+  m.listAgents.mockResolvedValue(partial({ items: [{ slug: 'eva' }, { slug: 'echo' }], total: 2, offset: 0, limit: 200 }))
   m.disconnectAgentConnection.mockResolvedValue({ outcome: 'revoking', machine_revokes: true })
   m.listSurfaceShares.mockResolvedValue([])
   m.listAgentProjects.mockResolvedValue([])
-  m.listWorkspaceProjects.mockResolvedValue([{ id: 7, handle: 'leads', name: 'Lead intake', workspace: 'w' }])
-  m.listInstalledApps.mockResolvedValue([{ key: 'crm', name: 'CRM', workspace: 'w' }])
+  m.listWorkspaceProjects.mockResolvedValue(partial([{ id: 7, handle: 'leads', name: 'Lead intake', workspace: 'w' }]))
+  m.listInstalledApps.mockResolvedValue(partial([{ key: 'crm', name: 'CRM', workspace: 'w' }]))
   m.stopSurfaceShare.mockResolvedValue(undefined)
 })
 afterEach(cleanup)
@@ -91,7 +97,7 @@ afterEach(cleanup)
 describe('AgentConnectionsPanel', () => {
   it('connect is a CSRF-carrying form POST with return_to and the agent, never a link', async () => {
     document.cookie = 'csrftoken=tok123'
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [] }))
     show()
     const btn = await screen.findByRole('button', { name: 'Connect Salesforce' })
     const form = btn.closest('form') as HTMLFormElement
@@ -107,7 +113,7 @@ describe('AgentConnectionsPanel', () => {
   it('the Connect tap opens the vault key first, then goes to the provider', async () => {
     m.unlock.mockResolvedValue({ userId: '7' })
     const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [] }))
     show()
     fireEvent.click(await screen.findByRole('button', { name: 'Connect Salesforce' }))
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
@@ -119,7 +125,7 @@ describe('AgentConnectionsPanel', () => {
   it('where a passkey opened the vault key lately, the Connect tap goes straight to the provider', async () => {
     m.passkeyOpenedHere.mockReturnValueOnce(true)
     const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [] }))
     show()
     fireEvent.click(await screen.findByRole('button', { name: 'Connect Salesforce' }))
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
@@ -130,7 +136,7 @@ describe('AgentConnectionsPanel', () => {
   it('a vault key that will not open stops the connect before the provider, saying why', async () => {
     m.unlock.mockRejectedValue(new DOMException('no', 'NotAllowedError'))
     const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [] }))
     show()
     fireEvent.click(await screen.findByRole('button', { name: 'Connect Salesforce' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/^Not connected yet: The passkey prompt closed/)
@@ -141,10 +147,10 @@ describe('AgentConnectionsPanel', () => {
   })
 
   it('says what it can reach, own and lent', async () => {
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [PROVIDER],
-      connections: [conn({ scopes: ['api', 'refresh_token'], reaches: ['Everything'] }), conn({ id: 9, granted_from: 'hal', scopes: ['api'], reaches: ['Everything'] })],
-    })
+      connections: [conn({ scopes: ['api', 'refresh_token'], reaches: ['Everything'] }), conn({ id: '9', granted_from: 'hal', scopes: ['api'], reaches: ['Everything'] })],
+    }))
     show()
     expect(await screen.findAllByText('Everything')).toHaveLength(2)
     expect(screen.getByText('api, refresh_token').closest('details')?.open).toBe(false)
@@ -152,18 +158,18 @@ describe('AgentConnectionsPanel', () => {
   })
 
   it('disconnects an own connection', async () => {
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn()] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [conn()] }))
     show()
     fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
-    await waitFor(() => expect(m.disconnectAgentConnection).toHaveBeenCalledWith('eva', 3))
+    await waitFor(() => expect(m.disconnectAgentConnection).toHaveBeenCalledWith('eva', '3'))
     expect(await screen.findByText('Disconnected. A machine will revoke it shortly.')).toBeTruthy()
   })
 
   it('shows Reconnect, and a not-configured provider as Not set up', async () => {
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [PROVIDER, { name: 'other', title: 'Other', configured: false }],
       connections: [conn({ needs_reconnect: true })],
-    })
+    }))
     show()
     expect((await screen.findByRole('button', { name: 'Reconnect' })).closest('form')).toBeTruthy()
     // No disabled button: a provider nobody set up is a pill, and a link for those who may.
@@ -174,7 +180,7 @@ describe('AgentConnectionsPanel', () => {
   })
 
   it('starts the connect under the agent\'s workspace', async () => {
-    m.listAgentConnections.mockResolvedValue({ providers: [{ ...PROVIDER, workspace: 'dimagi' }], connections: [] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [{ ...PROVIDER, workspace: 'dimagi' }], connections: [] }))
     show()
     const form = (await screen.findByRole('button', { name: 'Connect Salesforce' })).closest('form') as HTMLFormElement
     expect(form.getAttribute('action')).toMatch(/\/auth\/connections\/salesforce\/dimagi\/start\/$/)
@@ -182,17 +188,17 @@ describe('AgentConnectionsPanel', () => {
 
   it('links a workspace admin to where the provider is set up', async () => {
     m.role.current = 'admin'
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [{ name: 'google', title: 'Google', workspace: 'dimagi', workspace_name: 'Dimagi', configured: false }],
       connections: [],
-    })
+    }))
     show()
     const link = await screen.findByRole('link', { name: 'Set it up' })
     expect(link.getAttribute('href')).toBe('/w/dimagi/settings/connections')
   })
 
   it('a first connect nobody finished shows Not finished, with Finish on its own page', async () => {
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ state: 'unshared', unfinished: true })] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [conn({ state: 'unshared', unfinished: true })] }))
     show()
     expect(await screen.findByText('Not finished')).toBeTruthy()
     expect(screen.getByTestId('unfinished').textContent).toContain("can't use it until you finish connecting it")
@@ -202,7 +208,7 @@ describe('AgentConnectionsPanel', () => {
   })
 
   it('a reconnect that did not finish needs a reconnect, with no other step to take', async () => {
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ state: 'unshared' })] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [conn({ state: 'unshared' })] }))
     show()
     expect(await screen.findByText(/The last reconnect didn't finish, so eva can't use it\./)).toBeTruthy()
     expect(screen.getByText('Reconnect needed')).toBeTruthy()
@@ -211,23 +217,23 @@ describe('AgentConnectionsPanel', () => {
   })
 
   it('never lists an agent as lent its own account', async () => {
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [PROVIDER],
       connections: [conn({ statement: { version: 2, agents: ['eva'], my_computers: [], endorsers: [] }, holders: ['cloud-ec2-live'] })],
-    })
+    }))
     show()
     expect(await screen.findByText('cloud-ec2-live')).toBeTruthy()
     expect(screen.getByTestId('shared-with').textContent).toBe('Shared withNobody · Change')
   })
 
   it('shows who it is lent to read-only, with one link to change it and waiting machines named', async () => {
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [PROVIDER],
       connections: [conn({
         shared_with: ['echo'], statement: { version: 2, agents: ['echo'], my_computers: [], endorsers: [] },
         waiting: [{ agent: 'echo', runner: 'echo box' }],
       })],
-    })
+    }))
     show()
     expect((await screen.findByTestId('shared-with')).textContent).toBe('Shared withecho · Change')
     expect(screen.getByText(/^Waiting for a machine that holds it: echo box \(echo\)/)).toBeTruthy()
@@ -238,11 +244,11 @@ describe('AgentConnectionsPanel', () => {
 
   it('hides the share links from an admin who did not connect it, and says who can change it', async () => {
     me.current = 'other@dimagi.com'
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [PROVIDER],
-      connections: [conn({ state: 'unshared' }), conn({ id: 4, shared_with: ['echo'], waiting: [{ agent: 'echo', runner: 'b' }],
+      connections: [conn({ state: 'unshared' }), conn({ id: '4', shared_with: ['echo'], waiting: [{ agent: 'echo', runner: 'b' }],
         statement: { version: 2, agents: ['echo'], my_computers: [], endorsers: [] } })],
-    })
+    }))
     show()
     expect((await screen.findAllByText('Connected by jj@dimagi.com; only they can change who uses it.'))).toHaveLength(2)
     expect(screen.queryByRole('link', { name: /Share|Change who|Give waiting|check its machines/ })).toBeNull()
@@ -250,9 +256,9 @@ describe('AgentConnectionsPanel', () => {
   })
 
   it('shows a connection lent by another agent as lent, with nothing to change', async () => {
-    m.listAgentConnections.mockResolvedValue({
-      providers: [PROVIDER], connections: [conn({ id: 9, granted_from: 'hal' })],
-    })
+    m.listAgentConnections.mockResolvedValue(partial({
+      providers: [PROVIDER], connections: [conn({ id: '9', granted_from: 'hal' })],
+    }))
     show()
     expect(await screen.findByText(/Lent by hal/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
@@ -261,14 +267,14 @@ describe('AgentConnectionsPanel', () => {
   })
 
   it('says Reconnect required for an agent’s own expired connection', async () => {
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ needs_reconnect: true })] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [conn({ needs_reconnect: true })] }))
     show()
     expect(await screen.findByText('Reconnect required.')).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Change who can use it' })).toBeNull()
   })
 
   it('says so when a connection lent to it is not shared yet', async () => {
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ granted_from: 'jj@dimagi.com', state: 'unshared', usable: true })] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [conn({ granted_from: 'jj@dimagi.com', state: 'unshared', usable: true })] }))
     show()
     expect(await screen.findByText('Not shared yet: its owner must share it again before this agent can use it.')).toBeTruthy()
   })
@@ -276,7 +282,7 @@ describe('AgentConnectionsPanel', () => {
   it('tells someone else who may change an unshared connection, without nesting paragraphs', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     me.current = 'ada@dimagi.com'
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ state: 'unshared' })] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [conn({ state: 'unshared' })] }))
     show()
     const line = await screen.findByText(/Connected by jj@dimagi.com; only they can change who uses it\./)
     expect(line.closest('p')?.parentElement?.closest('p')).toBeNull()
@@ -286,30 +292,30 @@ describe('AgentConnectionsPanel', () => {
 
   it('does not say connected by nobody', async () => {
     me.current = 'ada@dimagi.com'
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ connected_by_email: '' })] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [conn({ connected_by_email: '' })] }))
     show()
     expect(await screen.findByText(/The person who connected it no longer has an account\./)).toBeTruthy()
     expect(screen.queryByText(/Connected by ;/)).toBeNull()
   })
 
   it('never lists a connection that is being disconnected', async () => {
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [PROVIDER], connections: [conn({ state: 'revoking', account_label: 'gone@x.test' })],
-    })
+    }))
     show()
     await screen.findByTestId('agent-connection-provider-salesforce')
     expect(screen.queryByText('gone@x.test')).toBeNull()
   })
 
   it('never prints query-string text it does not know', async () => {
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [] }))
     renderWithRouter(<AgentConnectionsPanel />, { at: '/x?connection=%3Cb%3Eevil&status=error&reason=Send%20money' })
     expect(await screen.findByText('Connecting the service failed. Try again.')).toBeTruthy()
     expect(screen.queryByText(/evil|money/)).toBeNull()
   })
 
   it('names the wrong_account refusal (an admin signed in as themselves for the agent)', async () => {
-    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [] })
+    m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [] }))
     renderWithRouter(<AgentConnectionsPanel />, { at: '/x?connection=salesforce&status=error&reason=wrong_account' })
     expect(await screen.findByText(/^Salesforce was signed in with an account this connection may not use — sign in as the agent’s own account/)).toBeTruthy()
     expect(screen.queryByText(/failed\. Try again/)).toBeNull()
@@ -317,20 +323,20 @@ describe('AgentConnectionsPanel', () => {
 
   it('reconnects to the connection’s own workspace, not the provider row’s', async () => {
     document.cookie = 'csrftoken=tok123'
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [PROVIDER],
       connections: [conn({ workspace: 'w', needs_reconnect: true })],
-    })
+    }))
     renderWithRouter(<AgentConnectionsPanel agent={{ slug: 'eva', workspace: 'elsewhere' }} />, { at: '/a' })
     const btn = await screen.findByRole('button', { name: 'Reconnect' })
     expect((btn.closest('form') as HTMLFormElement).getAttribute('action')).toMatch(/\/auth\/connections\/salesforce\/w\/start\/$/)
   })
 
   it('shows a connection made before a move with Disconnect only, and offers Connect here', async () => {
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [{ ...PROVIDER, workspace: 'x', workspace_name: 'X' }],
       connections: [conn({ usable: false, needs_reconnect: true, workspace: 'dimagi', workspace_name: 'Dimagi', shared_with: ['echo'] })],
-    })
+    }))
     show()
     expect(await screen.findByText('Made in Dimagi before the move — disconnect it and connect here.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull()
@@ -341,23 +347,23 @@ describe('AgentConnectionsPanel', () => {
   })
 
   it('says when a shared connection stopped because its owner moved', async () => {
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [PROVIDER],
-      connections: [conn({ id: 9, granted_from: 'hal', usable: false, workspace: 'dimagi', workspace_name: 'Dimagi' })],
-    })
+      connections: [conn({ id: '9', granted_from: 'hal', usable: false, workspace: 'dimagi', workspace_name: 'Dimagi' })],
+    }))
     show()
     expect(await screen.findByText('hal is no longer in Dimagi, where this was made, so it no longer works.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Stop using' })).toBeNull()
   })
 
   it('prompts to reconnect for a scope the app added since', async () => {
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [PROVIDER],
       connections: [
         conn({ missing_scopes: [{ scope: 's', label: 'Send mail' }] }),
-        conn({ id: 9, granted_from: 'hal', missing_scopes: [{ scope: 's', label: 'Send mail' }] }),
+        conn({ id: '9', granted_from: 'hal', missing_scopes: [{ scope: 's', label: 'Send mail' }] }),
       ],
-    })
+    }))
     show()
     expect(await screen.findByText('Reconnect to allow: Send mail')).toBeTruthy()
     expect(screen.getByText('Its owner must reconnect to allow: Send mail')).toBeTruthy()
@@ -373,7 +379,7 @@ describe('AgentConnectionsPanel', () => {
       pending_reads: [], pending_writes: [], needs_approval: false, ...over,
     })
     const open = async (c = calls()) => {
-      m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [c] })
+      m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [c] }))
       m.role.current = 'admin'
       show()
       return screen.findByText('Project screens')
@@ -402,10 +408,10 @@ describe('AgentConnectionsPanel', () => {
       expect(await screen.findByText('Read Leads')).toBeTruthy()
       expect(screen.getByText('Change Leads')).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
-      await waitFor(() => expect(m.approveSurfaceShare).toHaveBeenCalledWith(3, 'project', '7', {
+      await waitFor(() => expect(m.approveSurfaceShare).toHaveBeenCalledWith('3', 'project', '7', {
         reads: [line('GET', 'sobjects/Lead/*')], writes: [line('PATCH', 'sobjects/Lead/*')],
       }))
-      expect(m.previewSurfaceShare).toHaveBeenCalledWith(3, 'project', '7')
+      expect(m.previewSurfaceShare).toHaveBeenCalledWith('3', 'project', '7')
     })
 
     it('adds an installed app', async () => {
@@ -416,7 +422,7 @@ describe('AgentConnectionsPanel', () => {
       fireEvent.change(await screen.findByLabelText('Screen to add'), { target: { value: 'app:w/crm' } })
       fireEvent.click(screen.getByRole('button', { name: 'Look at what it asks for' }))
       fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
-      await waitFor(() => expect(m.approveSurfaceShare).toHaveBeenCalledWith(3, 'app', 'w/crm', expect.anything()))
+      await waitFor(() => expect(m.approveSurfaceShare).toHaveBeenCalledWith('3', 'app', 'w/crm', expect.anything()))
     })
 
     it('a changed declaration reloads the preview and says so', async () => {
@@ -453,7 +459,7 @@ describe('AgentConnectionsPanel', () => {
       m.listSurfaceShares.mockResolvedValue([share()])
       await open()
       fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
-      await waitFor(() => expect(m.stopSurfaceShare).toHaveBeenCalledWith(3, 5))
+      await waitFor(() => expect(m.stopSurfaceShare).toHaveBeenCalledWith('3', 5))
     })
 
     it('with the switch off there is only Turn on', async () => {
@@ -466,7 +472,7 @@ describe('AgentConnectionsPanel', () => {
 
     it.each(['editor', 'member', null])('whoever the panel loads for gets the controls, whatever their workspace role (%s)', async (role) => {
       m.listSurfaceShares.mockResolvedValue([share({ needs_approval: true, pending_reads: [line('GET', 'query')] })])
-      m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [calls()] })
+      m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [calls()] }))
       m.role.current = role
       show()
       await add()
@@ -478,7 +484,7 @@ describe('AgentConnectionsPanel', () => {
     it('a 404 on the shares shows no share section, and no error', async () => {
       const { ApiError } = await import('@/api/problem')
       m.listSurfaceShares.mockRejectedValue(new ApiError(404, 'Not Found', { title: 'Not Found' }))
-      m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [calls()] })
+      m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [calls()] }))
       show()
       await waitFor(() => expect(m.listSurfaceShares).toHaveBeenCalled())
       await screen.findByTestId('agent-connection-3')
@@ -489,18 +495,18 @@ describe('AgentConnectionsPanel', () => {
 
     it('another failure to read the shares says so', async () => {
       m.listSurfaceShares.mockRejectedValue(new Error('boom'))
-      m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [calls()] })
+      m.listAgentConnections.mockResolvedValue(partial({ providers: [PROVIDER], connections: [calls()] }))
       show()
       expect(await screen.findByTestId('screen-shares-3')).toBeTruthy()
     })
 
     it("the picker lists the workspace's projects, not the agent's", async () => {
-      m.listAgentProjects.mockResolvedValue([{ id: 99, handle: 'mine', name: 'Only Eva', workspace: 'w' }])
-      m.listWorkspaceProjects.mockResolvedValue([
+      m.listAgentProjects.mockResolvedValue(partial([{ id: 99, handle: 'mine', name: 'Only Eva', workspace: 'w' }]))
+      m.listWorkspaceProjects.mockResolvedValue(partial([
         { id: 7, handle: 'leads', name: 'Lead intake', workspace: 'w' },
         { id: 8, handle: 'kpi', name: 'KPI board', workspace: 'w' },
         { id: 9, handle: 'away', name: 'Elsewhere', workspace: 'other' },
-      ])
+      ]))
       await open()
       await add()
       expect(await screen.findByRole('option', { name: 'Project: KPI board' })).toBeTruthy()

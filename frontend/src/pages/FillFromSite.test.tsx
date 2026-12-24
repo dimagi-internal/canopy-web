@@ -3,11 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { SiteDiscovery } from '@/api/hostSites'
+import type * as HostSitesApi from '@/api/hostSites'
 
-const discoverSite = vi.fn()
-vi.mock('@/api/hostSites', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/api/hostSites')>()),
-  discoverSite: (...args: unknown[]) => discoverSite(...args),
+const discoverSite = vi.fn<typeof HostSitesApi.discoverSite>()
+vi.mock(import('@/api/hostSites'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  discoverSite: (...args) => discoverSite(...args),
 }))
 
 const { FillFromSite, SiteAddressFill, discoverySource } = await import('./hostSites/SiteFactsTable')

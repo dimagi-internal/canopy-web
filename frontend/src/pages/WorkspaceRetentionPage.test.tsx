@@ -6,24 +6,26 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 
-import type { RetentionOut, RetentionPreviewOut } from '@/api/workspaces'
+import type { RetentionOut } from '@/api/workspaces'
+import type * as WorkspacesApi from '@/api/workspaces'
+import type * as AgentsApi from '@/api/agents'
 
 const { getRetention, saveRetentionRule, previewRetention, deleteRetentionRule, listAgents } = vi.hoisted(() => ({
-  getRetention: vi.fn<(slug: string) => Promise<RetentionOut>>(),
-  saveRetentionRule: vi.fn(),
-  previewRetention: vi.fn<(slug: string) => Promise<RetentionPreviewOut>>(),
-  deleteRetentionRule: vi.fn(),
-  listAgents: vi.fn(),
+  getRetention: vi.fn<typeof WorkspacesApi.getRetention>(),
+  saveRetentionRule: vi.fn<typeof WorkspacesApi.saveRetentionRule>(),
+  previewRetention: vi.fn<typeof WorkspacesApi.previewRetention>(),
+  deleteRetentionRule: vi.fn<typeof WorkspacesApi.deleteRetentionRule>(),
+  listAgents: vi.fn<typeof AgentsApi.listAgents>(),
 }))
 
-vi.mock('@/api/workspaces', async (orig) => ({
-  ...(await orig<typeof import('@/api/workspaces')>()),
+vi.mock(import('@/api/workspaces'), async (orig) => ({
+  ...(await orig()),
   getRetention,
   saveRetentionRule,
   previewRetention,
   deleteRetentionRule,
 }))
-vi.mock('@/api/agents', () => ({ listAgents }))
+vi.mock(import('@/api/agents'), () => ({ listAgents }))
 
 const { WorkspaceRetentionPage } = await import('./WorkspaceRetentionPage')
 

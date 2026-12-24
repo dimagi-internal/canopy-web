@@ -5,13 +5,15 @@ import { Route, Routes } from 'react-router-dom'
 
 import type { MemberTreeOut } from '@/api/workspaces'
 import { makeMe } from '@/testing/factories'
+import type * as WorkspacesApi from '@/api/workspaces'
+import { partial } from '@/testing/partial'
 
-const getMemberTree = vi.fn<(slug: string) => Promise<MemberTreeOut>>()
-const addTreeMember = vi.fn()
-const setMemberRole = vi.fn()
-const removeMember = vi.fn()
+const getMemberTree = vi.fn<typeof WorkspacesApi.getMemberTree>()
+const addTreeMember = vi.fn<typeof WorkspacesApi.addTreeMember>()
+const setMemberRole = vi.fn<typeof WorkspacesApi.setMemberRole>()
+const removeMember = vi.fn<typeof WorkspacesApi.removeMember>()
 
-vi.mock('@/api/workspaces', () => ({
+vi.mock(import('@/api/workspaces'), () => ({
   getMemberTree,
   addTreeMember,
   setMemberRole,
@@ -91,7 +93,7 @@ describe('WorkspaceMemberTreePage', () => {
 
   it('picking a role on an empty cell adds them to that workspace', async () => {
     getMemberTree.mockResolvedValue(tree())
-    addTreeMember.mockResolvedValue({})
+    addTreeMember.mockResolvedValue(partial({}))
     renderPage()
 
     fireEvent.change(await screen.findByLabelText('wvink@dimagi.com in Connect'), { target: { value: 'editor' } })

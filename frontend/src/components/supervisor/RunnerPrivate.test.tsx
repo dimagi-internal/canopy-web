@@ -3,14 +3,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunnerOut } from '@/api/harness'
 import { makeRunner } from '@/testing/factories'
+import type * as HarnessApi from '@/api/harness'
 
 // The owner chooses who their runner works for from the runner's page — just them
 // (private) or their agents too (shared) — no CLI on the box. Acting as a lower role
 // is a turn's, not a machine's.
 
-const setRunnerPrivate = vi.fn()
-vi.mock('@/api/harness', () => ({
-  setRunnerPrivate: (...a: unknown[]) => setRunnerPrivate(...a),
+const setRunnerPrivate = vi.fn<typeof HarnessApi.setRunnerPrivate>()
+vi.mock(import('@/api/harness'), () => ({
+  setRunnerPrivate: (...a) => setRunnerPrivate(...a),
 }))
 
 const { RunnerPrivate } = await import('./RunnerPrivate')

@@ -2,9 +2,10 @@
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type * as HandoffsApi from '@/api/handoffs'
 
-const handoffReport = vi.fn()
-vi.mock('@/api/handoffs', () => ({ handoffReport }))
+const handoffReport = vi.fn<typeof HandoffsApi.handoffReport>()
+vi.mock(import('@/api/handoffs'), () => ({ handoffReport }))
 
 const { RunnerTransfers, transfersLine } = await import('./RunnerTransfers')
 

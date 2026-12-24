@@ -5,9 +5,9 @@ import { openMenu } from '@/testing/interact'
 import { makeMe } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
 
-const m = vi.hoisted(() => ({ getDynamicView: vi.fn(), getInstalledApp: vi.fn() }))
-vi.mock('@/api/dynamicViews', async (orig) => ({ ...(await orig<typeof import('@/api/dynamicViews')>()), getDynamicView: m.getDynamicView }))
-vi.mock('@/api/workspaceApps', async (orig) => ({ ...(await orig<typeof import('@/api/workspaceApps')>()), getInstalledApp: m.getInstalledApp }))
+const m = vi.hoisted(() => ({ getDynamicView: vi.fn<typeof DynamicViewsApi.getDynamicView>(), getInstalledApp: vi.fn<typeof WorkspaceAppsApi.getInstalledApp>() }))
+vi.mock(import('@/api/dynamicViews'), async (orig) => ({ ...(await orig()), getDynamicView: m.getDynamicView }))
+vi.mock(import('@/api/workspaceApps'), async (orig) => ({ ...(await orig()), getInstalledApp: m.getInstalledApp }))
 vi.mock('@/lib/scopedLinks', () => ({ useScopedPath: () => (p: string) => p, scopedPath: (_: string, p: string) => p }))
 vi.mock('@/dynamicViews/DynamicViewFrame', () => ({ DynamicViewFrame: () => <div data-testid="frame" /> }))
 vi.mock('@/workspaceApps/AppFrame', () => ({ AppFrame: () => <div data-testid="frame" /> }))
@@ -18,6 +18,10 @@ import DynamicViewPage from './DynamicViewPage'
 import WorkspaceAppPage from './WorkspaceAppPage'
 import { hasInlineLauncher, setAssistant } from '@/widget/assistant'
 import { foldedKey } from '@/workspaceApps/appChrome'
+import type * as DynamicViewsApi from '@/api/dynamicViews'
+import type * as WorkspaceAppsApi from '@/api/workspaceApps'
+import type { InstalledApp } from '@/api/workspaceApps'
+import { partial, type DeepPartial } from '@/testing/partial'
 
 const CONNECTIONS = [{ provider: 'salesforce', as: 'viewer', reads: [{ method: 'GET', path: 'query' }], writes: [{ method: 'PATCH', path: 'sobjects/Lead/*' }] }]
 
@@ -26,7 +30,7 @@ beforeEach(() => vi.clearAllMocks())
 
 describe('a dynamic view page', () => {
   it('says what the screen can do in Salesforce', async () => {
-    m.getDynamicView.mockResolvedValue({ id: 1, title: 'Leads', code: '', sources: [], agent_tasks: [], connections: CONNECTIONS, version: 1, workspace: 'w' })
+    m.getDynamicView.mockResolvedValue(partial({ id: 1, title: 'Leads', code: '', sources: [], agent_tasks: [], connections: CONNECTIONS, version: 1, workspace: 'w' }))
     renderApp(<DynamicViewPage />, { at: '/w/views/1', path: '/:workspace/views/:id', me: makeMe({ email: 'jj@dimagi.com' }), workspaces: [] })
     expect(await screen.findByText(/This screen can use your Salesforce:/)).toBeTruthy()
     expect(screen.getByText(/Change Leads/)).toBeTruthy()
@@ -34,7 +38,7 @@ describe('a dynamic view page', () => {
 })
 
 describe('an app page', () => {
-  const app = (over: Record<string, unknown> = {}) => ({
+  const app = (over: DeepPartial<InstalledApp> = {}) => partial<InstalledApp>({
     key: 'crm', name: 'CRM', enabled: true, my_roles: ['member'], may_maintain: false, connections: CONNECTIONS, data_model: {}, settings: {},
     pages: [{ slug: 'home', title: 'Home', audience: 'member', nav: true }, { slug: 'visit', title: 'Visit', audience: 'public', nav: true }], ...over,
   })

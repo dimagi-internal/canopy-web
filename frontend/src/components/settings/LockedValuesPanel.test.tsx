@@ -3,16 +3,19 @@
 // re-locked under each vault's key with one unlock.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
+import type * as VaultApi from '@/api/vault'
+import type * as PasskeysApi from '@/api/passkeys'
+import { partial } from '@/testing/partial'
 
-const api = vi.hoisted(() => ({ getMyLockedValues: vi.fn() }))
-vi.mock('@/api/vault', () => api)
+const api = vi.hoisted(() => ({ getMyLockedValues: vi.fn<typeof VaultApi.getMyLockedValues>() }))
+vi.mock(import('@/api/vault'), () => api)
 const ops = vi.hoisted(() => ({
   unlockVaultKey: vi.fn(async () => ({ userId: '1' })),
   convertLocked: vi.fn(),
 }))
 vi.mock('@/vault/operations', () => ops)
-vi.mock('@/api/passkeys', () => ({
-  getStepUpStatus: vi.fn(async () => ({ active: true, until: new Date(Date.now() + 290_000).toISOString(), has_passkey: true })),
+vi.mock(import('@/api/passkeys'), () => ({
+  getStepUpStatus: vi.fn<typeof PasskeysApi.getStepUpStatus>(async () => partial({ active: true, until: new Date(Date.now() + 290_000).toISOString(), has_passkey: true })),
 }))
 
 const { LockedValuesPanel } = await import('./LockedValuesPanel')

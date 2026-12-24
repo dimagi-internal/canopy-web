@@ -6,23 +6,27 @@ import { useLocation } from 'react-router-dom'
 
 import type { AgentOut, AgentPinnableRunnerOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
-import type { ChatSession, CloseResult, TransferResult } from '@/api/chat'
+import type { ChatSession } from '@/api/chat'
 import { makeAgent, makeRunner, makeSession } from '@/testing/factories'
+import type * as ChatApi from '@/api/chat'
+import type * as AgentsApi from '@/api/agents'
+import type * as HarnessApi from '@/api/harness'
+import { partial } from '@/testing/partial'
 
 // vi.mock is hoisted above these declarations, but the factories aren't
 // invoked until the dynamic `import('./ChatSessionsPanel')` below — see
 // RunnerAssignments.test.tsx for the same pattern.
-const createSession = vi.fn<(input: unknown) => Promise<ChatSession>>()
-const listSessions = vi.fn<() => Promise<ChatSession[]>>()
-const closeSession = vi.fn<(id: string) => Promise<CloseResult>>()
-const transferSession = vi.fn<(id: string, runner: string, brief?: string) => Promise<TransferResult>>()
-const getAgentPinnableRunners = vi.fn<(slug: string, workspace?: string) => Promise<AgentPinnableRunnerOut[]>>()
-const listRunners = vi.fn<() => Promise<RunnerOut[]>>()
+const createSession = vi.fn<typeof ChatApi.createSession>()
+const listSessions = vi.fn<typeof ChatApi.listSessions>()
+const closeSession = vi.fn<typeof ChatApi.closeSession>()
+const transferSession = vi.fn<typeof ChatApi.transferSession>()
+const getAgentPinnableRunners = vi.fn<typeof AgentsApi.getAgentPinnableRunners>()
+const listRunners = vi.fn<typeof HarnessApi.listRunners>()
 
-vi.mock('@/api/chat', () => ({ createSession, listSessions, closeSession, transferSession }))
-const getAgentRoutePreview = vi.fn(() => Promise.resolve({ summary: '' }))
-vi.mock('@/api/agents', () => ({ getAgentPinnableRunners, getAgentRoutePreview, listAgents: vi.fn() }))
-vi.mock('@/api/harness', () => ({ listRunners, recentRunners: () => null }))
+vi.mock(import('@/api/chat'), () => ({ createSession, listSessions, closeSession, transferSession }))
+const getAgentRoutePreview = vi.fn<typeof AgentsApi.getAgentRoutePreview>(() => Promise.resolve(partial({ summary: '' })))
+vi.mock(import('@/api/agents'), () => ({ getAgentPinnableRunners, getAgentRoutePreview, listAgents: vi.fn<typeof AgentsApi.listAgents>() }))
+vi.mock(import('@/api/harness'), () => ({ listRunners, recentRunners: () => null }))
 // Runner names and transfer are operator controls. These
 // tests read them, so the viewer operates by default; the member case flips it.
 const operator = { current: true }

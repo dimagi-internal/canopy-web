@@ -2,13 +2,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type * as WorkApi from '@/api/work'
 
-const addProjectService = vi.fn()
-const removeProjectService = vi.fn()
-vi.mock('@/api/work', async (orig) => ({
-  ...(await orig<typeof import('@/api/work')>()),
-  addProjectService: (...a: unknown[]) => addProjectService(...a),
-  removeProjectService: (...a: unknown[]) => removeProjectService(...a),
+const addProjectService = vi.fn<typeof WorkApi.addProjectService>()
+const removeProjectService = vi.fn<typeof WorkApi.removeProjectService>()
+vi.mock(import('@/api/work'), async (orig) => ({
+  ...(await orig()),
+  addProjectService: (...a) => addProjectService(...a),
+  removeProjectService: (...a) => removeProjectService(...a),
 }))
 
 const { ProjectServices } = await import('./ProjectServices')

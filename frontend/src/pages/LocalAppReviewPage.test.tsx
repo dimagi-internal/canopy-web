@@ -3,22 +3,25 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const getSubmission = vi.fn()
-const revoke = vi.fn()
-const getCard = vi.fn()
-vi.mock('@/api/approvals', () => ({ getApproval: (id: number) => getCard(id) }))
-vi.mock('@/api/localApps', async (original) => ({
-  ...(await original<typeof import('@/api/localApps')>()),
-  getLocalAppSubmission: (id: number) => getSubmission(id),
-  revokeLocalAppVersion: (id: number, reason: string) => revoke(id, reason),
+const getSubmission = vi.fn<typeof LocalAppsApi.getLocalAppSubmission>()
+const revoke = vi.fn<typeof LocalAppsApi.revokeLocalAppVersion>()
+const getCard = vi.fn<typeof ApprovalsApi.getApproval>()
+vi.mock(import('@/api/approvals'), () => ({ getApproval: (...a) => getCard(...a) }))
+vi.mock(import('@/api/localApps'), async (original) => ({
+  ...(await original()),
+  getLocalAppSubmission: (...a) => getSubmission(...a),
+  revokeLocalAppVersion: (...a) => revoke(...a),
 }))
 
 import { ApiError } from '@/api/problem'
 import { diffLineKind, LocalAppDiff } from '@/components/localApps/LocalAppDiff'
 import LocalAppReviewPage from './LocalAppReviewPage'
+import type * as ApprovalsApi from '@/api/approvals'
+import type * as LocalAppsApi from '@/api/localApps'
+import { partial } from '@/testing/partial'
 
 beforeEach(() => {
-  getCard.mockResolvedValue({ url: '/w/dimagi/approvals/41' })
+  getCard.mockResolvedValue(partial({ url: '/w/dimagi/approvals/41' }))
 })
 
 afterEach(() => {
@@ -108,7 +111,7 @@ describe('LocalAppReviewPage', () => {
 
   it('approves on the approval page, at the address the approval gives: a link to it, and no button here', async () => {
     getSubmission.mockResolvedValue(SUB)
-    getCard.mockResolvedValue({ url: '/w/dimagi/approvals/41' })
+    getCard.mockResolvedValue(partial({ url: '/w/dimagi/approvals/41' }))
     open()
     const link = await screen.findByRole('link', { name: 'Approve or decline on the approval page' })
     expect(getCard).toHaveBeenCalledWith(41)
@@ -157,7 +160,7 @@ describe('LocalAppReviewPage', () => {
   it('needs a reason to revoke, sends it after a yes, and shows the result', async () => {
     getSubmission.mockResolvedValueOnce({ ...SUB, status: 'released', can_revoke: true })
     getSubmission.mockResolvedValue({ ...SUB, status: 'revoked', can_revoke: false, revoked_reason: 'it leaks' })
-    revoke.mockResolvedValue({})
+    revoke.mockResolvedValue(partial({}))
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     open()
     const button = await screen.findByRole('button', { name: 'Revoke' }) as HTMLButtonElement

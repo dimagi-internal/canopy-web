@@ -5,26 +5,20 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 
 import type { RunnerPairingOut } from '@/api/runnerPairings'
+import { ApiError } from '@/api/problem'
+import type * as RunnerPairingsApi from '@/api/runnerPairings'
 
 vi.mock('@/lib/leavePage')
 
-const getRunnerPairing = vi.fn<(code: string) => Promise<RunnerPairingOut>>()
-const approveRunnerPairing = vi.fn()
-const declineRunnerPairing = vi.fn()
+const getRunnerPairing = vi.fn<typeof RunnerPairingsApi.getRunnerPairing>()
+const approveRunnerPairing = vi.fn<typeof RunnerPairingsApi.approveRunnerPairing>()
+const declineRunnerPairing = vi.fn<typeof RunnerPairingsApi.declineRunnerPairing>()
 
-class FakeRunnerPairingError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-
-vi.mock('@/api/runnerPairings', () => ({
+vi.mock(import('@/api/runnerPairings'), async (orig) => ({
+  ...(await orig()),
   getRunnerPairing,
   approveRunnerPairing,
   declineRunnerPairing,
-  RunnerPairingError: FakeRunnerPairingError,
 }))
 
 const { PairRunnerPage } = await import('./PairRunnerPage')
@@ -137,7 +131,7 @@ describe('PairRunnerPage', () => {
 
   it('shows why an approval was refused', async () => {
     getRunnerPairing.mockResolvedValue(pairing())
-    approveRunnerPairing.mockRejectedValue(new FakeRunnerPairingError(409, "you already have a runner named 'x'"))
+    approveRunnerPairing.mockRejectedValue(new ApiError(409, "you already have a runner named 'x'"))
     renderPage()
     await screen.findByTestId('pairing-code')
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
@@ -169,7 +163,7 @@ describe('PairRunnerPage', () => {
   })
 
   it('an unknown code says so', async () => {
-    getRunnerPairing.mockRejectedValue(new FakeRunnerPairingError(404, 'pairing not found'))
+    getRunnerPairing.mockRejectedValue(new ApiError(404, 'pairing not found'))
     renderPage()
     expect(await screen.findByText(/No pairing has this code/)).toBeTruthy()
   })

@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as agentsApi from '@/api/agents'
 import * as mail from '@/api/mail'
 import * as workspacesApi from '@/api/workspaces'
+import type * as MailApi from '@/api/mail'
+import type * as AgentsApi from '@/api/agents'
+import type * as WorkspacesApi from '@/api/workspaces'
+import { partial } from '@/testing/partial'
 
 const domain = {
   id: 1, name: 'marshellis.com', status: 'pending', receiving: false, mx_provider: 'Zoho',
@@ -24,23 +28,23 @@ const domain = {
              forward_to_user_id: 1, forward_to_email: 'jjackson@dimagi.com', enabled: true, auto: false, keep_copy: false }],
 }
 
-vi.mock('@/api/mail', async (orig) => ({
-  ...(await orig<typeof import('@/api/mail')>()),
-  listMailDomains: vi.fn(async () => ({ enabled: true, can_manage: true, team: false, team_address: '', items: [domain] })),
-  saveMailRoute: vi.fn(async () => domain.routes[0]),
-  deleteMailRoute: vi.fn(async () => undefined),
-  removeMailDomain: vi.fn(async () => undefined),
-  shareMailDomain: vi.fn(async () => domain),
-  updateMailDomain: vi.fn(async () => domain),
-  refreshMailDomain: vi.fn(async () => domain),
-  fetchInboundLog: vi.fn(async () => ({ retention_days: 30, items: [
+vi.mock(import('@/api/mail'), async (orig) => ({
+  ...(await orig()),
+  listMailDomains: vi.fn<typeof MailApi.listMailDomains>(async () => ({ enabled: true, can_manage: true, team: false, team_address: '', items: [domain] })),
+  saveMailRoute: vi.fn<typeof MailApi.saveMailRoute>(async () => domain.routes[0]),
+  deleteMailRoute: vi.fn<typeof MailApi.deleteMailRoute>(async () => undefined),
+  removeMailDomain: vi.fn<typeof MailApi.removeMailDomain>(async () => undefined),
+  shareMailDomain: vi.fn<typeof MailApi.shareMailDomain>(async () => domain),
+  updateMailDomain: vi.fn<typeof MailApi.updateMailDomain>(async () => domain),
+  refreshMailDomain: vi.fn<typeof MailApi.refreshMailDomain>(async () => domain),
+  fetchInboundLog: vi.fn<typeof MailApi.fetchInboundLog>(async () => partial({ retention_days: 30, items: [
     { id: 1, recipient: 'jjackson@marshellis.com', original_from: 'a@x.org', subject: 'Hello', outcome: 'dropped:spam',
       verdicts: { spam: 'FAIL' }, created_at: '2026-11-02T20:00:00Z' }] })),
 }))
-vi.mock('@/api/agents', () => ({ listAgents: vi.fn(async () => ({ items: [{ slug: 'hal', name: 'Hal', workspace: 'marshellis' }] })) }))
-vi.mock('@/api/workspaces', async (orig) => ({
-  ...(await orig<object>()),
-  listMembers: vi.fn(async () => [{ user_id: 1, email: 'jjackson@dimagi.com', role: 'owner' }]),
+vi.mock(import('@/api/agents'), () => ({ listAgents: vi.fn<typeof AgentsApi.listAgents>(async () => partial({ items: [{ slug: 'hal', name: 'Hal', workspace: 'marshellis' }] })) }))
+vi.mock(import('@/api/workspaces'), async (orig) => ({
+  ...(await orig()),
+  listMembers: vi.fn<typeof WorkspacesApi.listMembers>(async () => partial([{ user_id: 1, email: 'jjackson@dimagi.com', role: 'owner' }])),
 }))
 
 const { default: WorkspaceEmailPage } = await import('./WorkspaceEmailPage')

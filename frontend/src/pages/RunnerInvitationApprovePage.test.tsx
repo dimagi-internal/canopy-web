@@ -4,22 +4,16 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 
 import type { RunnerInvitationOut } from '@/api/runnerInvitations'
+import { ApiError } from '@/api/problem'
+import type * as RunnerInvitationsApi from '@/api/runnerInvitations'
 
-const getRunnerInvitation = vi.fn<(id: string) => Promise<RunnerInvitationOut>>()
-const approveRunnerInvitation = vi.fn<(id: string) => Promise<RunnerInvitationOut>>()
+const getRunnerInvitation = vi.fn<typeof RunnerInvitationsApi.getRunnerInvitation>()
+const approveRunnerInvitation = vi.fn<typeof RunnerInvitationsApi.approveRunnerInvitation>()
 
-class FakeRunnerInvitationError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-
-vi.mock('@/api/runnerInvitations', () => ({
+vi.mock(import('@/api/runnerInvitations'), async (orig) => ({
+  ...(await orig()),
   getRunnerInvitation,
   approveRunnerInvitation,
-  RunnerInvitationError: FakeRunnerInvitationError,
 }))
 
 const { RunnerInvitationApprovePage } = await import('./RunnerInvitationApprovePage')
@@ -132,7 +126,7 @@ describe('RunnerInvitationApprovePage', () => {
   })
 
   it("someone else's invitation reads as not found", async () => {
-    getRunnerInvitation.mockRejectedValue(new FakeRunnerInvitationError(404, 'invitation not found'))
+    getRunnerInvitation.mockRejectedValue(new ApiError(404, 'invitation not found'))
     renderPage()
     expect(await screen.findByText(/No such invitation/)).toBeTruthy()
   })

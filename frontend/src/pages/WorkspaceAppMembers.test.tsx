@@ -3,16 +3,18 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react'
 
 const api = vi.hoisted(() => ({
-  listMembers: vi.fn(),
-  listInvites: vi.fn(),
-  createInvite: vi.fn(),
-  setAppMemberApp: vi.fn(),
-  removeAppMemberApp: vi.fn(),
-  revokeInvite: vi.fn(),
+  listMembers: vi.fn<typeof WorkspacesApi.listMembers>(),
+  listInvites: vi.fn<typeof WorkspacesApi.listInvites>(),
+  createInvite: vi.fn<typeof WorkspacesApi.createInvite>(),
+  setAppMemberApp: vi.fn<typeof WorkspacesApi.setAppMemberApp>(),
+  removeAppMemberApp: vi.fn<typeof WorkspacesApi.removeAppMemberApp>(),
+  revokeInvite: vi.fn<typeof WorkspacesApi.revokeInvite>(),
 }))
-vi.mock('@/api/workspaces', async (orig) => ({ ...(await orig<object>()), ...api }))
+vi.mock(import('@/api/workspaces'), async (orig) => ({ ...(await orig()), ...api }))
 
 import { AppMembers } from './WorkspaceAppMembers'
+import type * as WorkspacesApi from '@/api/workspaces'
+import { partial } from '@/testing/partial'
 
 const app = { key: 'home', name: 'Home', app_member_roles: ['family', 'household'] } as never
 const future = new Date(Date.now() + 5 * 86_400_000).toISOString()
@@ -21,13 +23,13 @@ describe('App members of one app', () => {
   afterEach(cleanup)
   beforeEach(() => {
     vi.clearAllMocks()
-    api.listMembers.mockResolvedValue([
+    api.listMembers.mockResolvedValue(partial([
       { user_id: 9, email: 'sav@example.com', display_name: 'Savannah', role: 'app_member',
         scope: { apps: { home: 'household' } }, label: 'App member: Home (household)', joined_at: '' },
       { user_id: 3, email: 'other@example.com', display_name: '', role: 'app_member',
         scope: { apps: { garden: 'helper' } }, label: 'App member: Garden (helper)', joined_at: '' },
       { user_id: 1, email: 'gina@example.com', display_name: 'Gina', role: 'editor', scope: {}, label: '', joined_at: '' },
-    ])
+    ]))
     api.listInvites.mockResolvedValue([
       { id: 4, email: 'new@example.com', role: 'app_member', scope: { apps: { home: 'household' } }, token: 't',
         expires_at: future, accepted_at: null, revoked_at: null },
@@ -36,7 +38,7 @@ describe('App members of one app', () => {
     ])
     api.createInvite.mockResolvedValue({ id: 7, email: 'amy@example.com', role: 'app_member', token: 'tok',
       scope: { apps: { home: 'family' } }, expires_at: future, email_status: 'sent' })
-    api.setAppMemberApp.mockResolvedValue({})
+    api.setAppMemberApp.mockResolvedValue(partial({}))
     api.removeAppMemberApp.mockResolvedValue(null)
   })
 

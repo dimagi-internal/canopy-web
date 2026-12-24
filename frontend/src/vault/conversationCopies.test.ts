@@ -2,9 +2,12 @@
 // is opened with the OLD key and stored wrapped to the NEW one. The real crypto runs;
 // only the REST calls are mocked.
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { sent } from '@/testing/vault'
+import type { VaultWrap } from './zk'
+import type * as ChatApi from '@/api/chat'
 
-const api = vi.hoisted(() => ({ myKeyCopies: vi.fn(), putMyKeyCopies: vi.fn() }))
-vi.mock('@/api/chat', () => api)
+const api = vi.hoisted(() => ({ myKeyCopies: vi.fn<typeof ChatApi.myKeyCopies>(), putMyKeyCopies: vi.fn<typeof ChatApi.putMyKeyCopies>() }))
+vi.mock(import('@/api/chat'), () => api)
 vi.stubGlobal('window', { localStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined } })
 
 const { atStake, atStakeLost, replaceKeepingConversations } = await import('./conversationCopies')
@@ -44,9 +47,9 @@ describe('replaceKeepingConversations', () => {
     expect(copies).toHaveLength(1)
     expect(copies[0].recipient_jkt).toBe(await zk.jkt(fresh.publicJwk))
     // Only the NEW key opens the stored copy, to the same conversation key.
-    const opened = await zk.unwrapEcdhEs(copies[0].wrap, fresh.privateKey, fresh.publicJwk, wrapInfo('conv-a', '7'))
+    const opened = await zk.unwrapEcdhEs(sent<VaultWrap>(copies[0].wrap), fresh.privateKey, fresh.publicJwk, wrapInfo('conv-a', '7'))
     expect(Array.from(opened)).toEqual(Array.from(conv.scalar))
-    await expect(zk.unwrapEcdhEs(copies[0].wrap, old.privateKey, old.publicJwk, wrapInfo('conv-a', '7'))).rejects.toThrow()
+    await expect(zk.unwrapEcdhEs(sent<VaultWrap>(copies[0].wrap), old.privateKey, old.publicJwk, wrapInfo('conv-a', '7'))).rejects.toThrow()
   })
 
   it('retries a failed store, and says what to do if it never lands', async () => {

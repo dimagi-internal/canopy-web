@@ -6,16 +6,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
 import { renderWithRouter } from '@/testing/render'
+import type * as VaultApi from '@/api/vault'
+import { partial, type DeepPartial } from '@/testing/partial'
+import type { WorkspaceVaultOut } from '@/api/vault'
+import type * as WorkspacesApi from '@/api/workspaces'
 
-const api = vi.hoisted(() => ({ getWorkspaceVault: vi.fn(), getWorkspaceVaultZk: vi.fn(), getWorkspaceVaultLog: vi.fn(),
-  renameWorkspaceVault: vi.fn(),
-  getMyWorkspaceVaultZk: vi.fn().mockResolvedValue({ kv: 1, pending: [], wraps: [] }) }))
-vi.mock('@/api/vault', () => api)
+const api = vi.hoisted(() => ({ getWorkspaceVault: vi.fn<typeof VaultApi.getWorkspaceVault>(), getWorkspaceVaultZk: vi.fn<typeof VaultApi.getWorkspaceVaultZk>(), getWorkspaceVaultLog: vi.fn<typeof VaultApi.getWorkspaceVaultLog>(),
+  renameWorkspaceVault: vi.fn<typeof VaultApi.renameWorkspaceVault>(),
+  getMyWorkspaceVaultZk: vi.fn<typeof VaultApi.getMyWorkspaceVaultZk>(async () => partial({ kv: 1, pending: [], wraps: [] })) }))
+vi.mock(import('@/api/vault'), () => api)
 vi.mock('@/vault/operations', () => ({}))
 vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: vi.fn(), element: null }) }))
 vi.mock('@/vault/VaultWaiting', () => ({ memberWaiting: () => null, VaultWaitingNote: () => null }))
 vi.mock('@/components/work/useDirectory', () => ({ useDirectory: () => ({ agents: [], projects: [], people: [], labels: [] }) }))
-vi.mock('@/api/workspaces', () => ({ listWorkspaces: vi.fn().mockResolvedValue([]) }))
+vi.mock(import('@/api/workspaces'), () => ({ listWorkspaces: vi.fn<typeof WorkspacesApi.listWorkspaces>().mockResolvedValue([]) }))
 
 const { VaultPage } = await import('./VaultPage')
 
@@ -29,9 +33,9 @@ const VAULT = {
   ],
 }
 
-function show(at = '/w/dimagi/vaults/v1', vault: object = VAULT) {
-  api.getWorkspaceVault.mockResolvedValue(vault)
-  api.getWorkspaceVaultZk.mockResolvedValue({ pending: [] })
+function show(at = '/w/dimagi/vaults/v1', vault: DeepPartial<WorkspaceVaultOut> = VAULT) {
+  api.getWorkspaceVault.mockResolvedValue(partial(vault))
+  api.getWorkspaceVaultZk.mockResolvedValue(partial({ pending: [] }))
   api.getWorkspaceVaultLog.mockResolvedValue([
     { at: '2026-11-06T15:00:00Z', kind: 'change', who: 'jj@dimagi.com', what: 'Attached otto', where: 'browser', turn_id: '' },
     { at: '2026-11-06T14:00:00Z', kind: 'read', who: 'eva', what: 'read salesforce', where: 'cloud-ec2-live', turn_id: 'abcdef123' },
@@ -55,7 +59,7 @@ afterEach(() => {
 describe('workspace vault page', () => {
   it('lets whoever manages it rename it in place, and shows the name the server kept', async () => {
     show()
-    api.renameWorkspaceVault.mockResolvedValue({ ...VAULT, name: 'dimagi credentials' })
+    api.renameWorkspaceVault.mockResolvedValue(partial({ ...VAULT, name: 'dimagi credentials' }))
     fireEvent.click(await screen.findByTestId('vault-rename'))
     const input = screen.getByTestId('vault-rename-input')
     fireEvent.change(input, { target: { value: '  dimagi credentials ' } })
@@ -83,7 +87,7 @@ describe('workspace vault page', () => {
 
   it('says at the top how many machines wait for the key, to whoever can give it', async () => {
     show()
-    api.getWorkspaceVaultZk.mockResolvedValue({ pending: [{ kind: 'device', target: 'd1' }, { kind: 'member', target: '2' }] })
+    api.getWorkspaceVaultZk.mockResolvedValue(partial({ pending: [{ kind: 'device', target: 'd1' }, { kind: 'member', target: '2' }] }))
     expect((await screen.findByTestId('vault-attention')).textContent).toContain('1 machine is waiting for the key')
   })
 

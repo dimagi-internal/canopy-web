@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as LearningModeApi from '@/api/learningMode'
+import type { LearningMode } from '@/api/learningMode'
+import { partial } from '@/testing/partial'
 
-const getMyLearningMode = vi.fn()
-const setMyLearningMode = vi.fn()
-vi.mock('@/api/learningMode', () => ({ getMyLearningMode, setMyLearningMode }))
+const getMyLearningMode = vi.fn<typeof LearningModeApi.getMyLearningMode>()
+const setMyLearningMode = vi.fn<typeof LearningModeApi.setMyLearningMode>()
+vi.mock(import('@/api/learningMode'), () => ({ getMyLearningMode, setMyLearningMode }))
 
 const { LearningModeCard } = await import('./LearningModeCard')
 
-const state = (on: boolean) => ({
+const state = (on: boolean) => partial<LearningMode>({
   on,
   set_at: on ? '2026-11-20T10:00:00Z' : null,
   set_by: on ? { name: 'Pat Parent', email: 'pat@example.org', is_you: false } : null,

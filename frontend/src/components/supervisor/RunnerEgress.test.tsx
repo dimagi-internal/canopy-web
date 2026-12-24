@@ -2,12 +2,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeRunner } from '@/testing/factories'
+import type * as HarnessApi from '@/api/harness'
 
 // A runner admin locks a box's egress and names extra hosts from the runner's page.
 
-const setRunnerEgress = vi.fn()
-vi.mock('@/api/harness', () => ({
-  setRunnerEgress: (...a: unknown[]) => setRunnerEgress(...a),
+const setRunnerEgress = vi.fn<typeof HarnessApi.setRunnerEgress>()
+vi.mock(import('@/api/harness'), () => ({
+  setRunnerEgress: (...a) => setRunnerEgress(...a),
 }))
 
 const { RunnerEgress } = await import('./RunnerEgress')

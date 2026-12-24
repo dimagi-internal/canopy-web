@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as ChatApi from '@/api/chat'
+import type { ChatSessionDetail } from '@/api/chat'
+import { partial } from '@/testing/partial'
 
 /**
  * Opening a chat paints before its socket's snapshot lands: an ordinary chat a list
@@ -26,21 +29,21 @@ vi.mock('canopy-ui/chat', async (orig) => {
 })
 
 const TAIL = [{ turn_index: 3, role: 'user', content: {}, plaintext: 'hello', created_at: '2026-10-24T00:00:00Z' }]
-const SESSION = {
+const SESSION = partial<ChatSessionDetail>({
   id: 's1', sensitive: false, my_role: 'owner', agent_slug: 'labsdata', runner_name: 'box',
   title: 'T', workspace: 'w1', messages: TAIL,
-}
+})
 
-const getSession = vi.fn()
-const listSlashCommands = vi.fn()
-vi.mock('@/api/chat', async (orig) => {
-  const real = await orig<typeof import('@/api/chat')>()
+const getSession = vi.fn<typeof ChatApi.getSession>()
+const listSlashCommands = vi.fn<typeof ChatApi.listSlashCommands>()
+vi.mock(import('@/api/chat'), async (orig) => {
+  const real = await orig()
   return {
     ...real,
-    getSession: (...a: unknown[]) => getSession(...a),
-    listSlashCommands: (...a: unknown[]) => listSlashCommands(...a),
-    attachSession: async () => undefined,
-    detachSession: async () => undefined,
+    getSession: (...a) => getSession(...a),
+    listSlashCommands: (...a) => listSlashCommands(...a),
+    attachSession: async () => ({ streaming: true }),
+    detachSession: async () => ({ streaming: false }),
   }
 })
 

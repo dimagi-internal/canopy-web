@@ -10,18 +10,21 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 
 import { makeMe } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
+import type * as AgentsApi from '@/api/agents'
+import type { AgentGitHub } from '@/api/agents'
+import { partial } from '@/testing/partial'
 
 const { getAgentGitHub, setAgentGitHub, checkAgentGitHub, deleteAgentGitHub } = vi.hoisted(() => ({
-  getAgentGitHub: vi.fn(),
-  setAgentGitHub: vi.fn(),
-  checkAgentGitHub: vi.fn(),
-  deleteAgentGitHub: vi.fn(),
+  getAgentGitHub: vi.fn<typeof AgentsApi.getAgentGitHub>(),
+  setAgentGitHub: vi.fn<typeof AgentsApi.setAgentGitHub>(),
+  checkAgentGitHub: vi.fn<typeof AgentsApi.checkAgentGitHub>(),
+  deleteAgentGitHub: vi.fn<typeof AgentsApi.deleteAgentGitHub>(),
 }))
-vi.mock('@/api/agents', () => ({ getAgentGitHub, setAgentGitHub, checkAgentGitHub, deleteAgentGitHub }))
+vi.mock(import('@/api/agents'), () => ({ getAgentGitHub, setAgentGitHub, checkAgentGitHub, deleteAgentGitHub }))
 
 const { AgentGitHubSection } = await import('./AgentGitHubSection')
 
-const UNSET = {
+const UNSET = partial<AgentGitHub>({
   repo: 'dimagi-internal/echo',
   owner_email: 'olive@dimagi.com',
   lent_by_email: '',
@@ -29,7 +32,7 @@ const UNSET = {
   create_url: 'https://github.com/settings/personal-access-tokens/new?name=canopy+echo',
   token_steps: ['Repository access: choose “Only select repositories” and add dimagi-internal/echo.'],
   set: false, login: '', name: '', expired: false, expiring_soon: false, checks: [], error: '',
-}
+})
 const WORKING = {
   ...UNSET, set: true, lent_by_email: 'olive@dimagi.com', login: 'olive', name: 'Olive', expires_at: '2026-12-01T10:00:00Z',
   checks: [{ repo: 'dimagi-internal/echo', ok: true, detail: 'can open pull requests' }],

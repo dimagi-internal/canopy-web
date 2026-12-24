@@ -5,6 +5,8 @@
 // the value and failing on the final click.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type * as VaultApi from '@/api/vault'
+import type * as ChatApi from '@/api/chat'
 
 const here = vi.hoisted(() => ({ works: false, opened: [] as string[] }))
 vi.mock('@/auth/passkeyHere', () => ({
@@ -15,19 +17,19 @@ vi.mock('./passkeyHere', () => ({
   passkeysWorkHere: () => here.works,
   openInBrowser: (target: string) => here.opened.push(target),
 }))
-vi.mock('@/api/vault', () => ({
-  getKeyset: vi.fn(),
-  getSecretRequest: vi.fn(() => new Promise(() => {})),
-  getZkRecipients: vi.fn(() => new Promise(() => {})),
+vi.mock(import('@/api/vault'), () => ({
+  getKeyset: vi.fn<typeof VaultApi.getKeyset>(),
+  getSecretRequest: vi.fn<typeof VaultApi.getSecretRequest>(() => new Promise(() => {})),
+  getZkRecipients: vi.fn<typeof VaultApi.getZkRecipients>(() => new Promise(() => {})),
 }))
 vi.mock('@/vault/operations', () => ({
   endorseReaders: vi.fn(), sealAndStore: vi.fn(), stepUpAndUnlock: vi.fn(), unlockVaultKey: vi.fn(),
 }))
-vi.mock('@/api/chat', () => ({
-  listSecrets: vi.fn(() => Promise.resolve([])),
-  getSecretRecipients: vi.fn(() => new Promise(() => {})),
-  shareSecret: vi.fn(),
-  deleteSecret: vi.fn(),
+vi.mock(import('@/api/chat'), () => ({
+  listSecrets: vi.fn<typeof ChatApi.listSecrets>(() => Promise.resolve([])),
+  getSecretRecipients: vi.fn<typeof ChatApi.getSecretRecipients>(() => new Promise(() => {})),
+  shareSecret: vi.fn<typeof ChatApi.shareSecret>(),
+  deleteSecret: vi.fn<typeof ChatApi.deleteSecret>(),
 }))
 
 const { SecretSealCard } = await import('@/components/vault/SecretSealCard')

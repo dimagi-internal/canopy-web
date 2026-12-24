@@ -2,9 +2,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type * as VaultApi from '@/api/vault'
 
-const api = vi.hoisted(() => ({ getPersonVaultWaits: vi.fn(), getKeyset: vi.fn() }))
-vi.mock('@/api/vault', () => api)
+const api = vi.hoisted(() => ({ getPersonVaultWaits: vi.fn<typeof VaultApi.getPersonVaultWaits>(), getKeyset: vi.fn<typeof VaultApi.getKeyset>() }))
+vi.mock(import('@/api/vault'), () => api)
 const grant = vi.hoisted(() => ({ confirmNewKeyAndGrant: vi.fn() }))
 vi.mock('@/vault/confirmNewKey', () => grant)
 

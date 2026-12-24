@@ -8,14 +8,18 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
-  getConnectionChoices: vi.fn(),
-  setConnectionChoices: vi.fn(),
-  listBrowserHome: vi.fn(),
+  getConnectionChoices: vi.fn<typeof ConnectionsApi.getConnectionChoices>(),
+  setConnectionChoices: vi.fn<typeof ConnectionsApi.setConnectionChoices>(),
+  listBrowserHome: vi.fn<typeof WorkspaceAppsApi.listBrowserHome>(),
 }))
-vi.mock('@/api/connections', () => api)
-vi.mock('@/api/workspaceApps', () => ({ listBrowserHome: api.listBrowserHome }))
+vi.mock(import('@/api/connections'), () => ({
+  getConnectionChoices: api.getConnectionChoices, setConnectionChoices: api.setConnectionChoices,
+}))
+vi.mock(import('@/api/workspaceApps'), () => ({ listBrowserHome: api.listBrowserHome }))
 
 import { AppsOnThisComputerPanel, gmailRows } from './AppsOnThisComputerPanel'
+import type * as ConnectionsApi from '@/api/connections'
+import type * as WorkspaceAppsApi from '@/api/workspaceApps'
 
 const SALES = { workspace: 'dimagi', workspace_name: 'Dimagi', app_key: 'sales', app_name: 'Sales', pages: [], tab_hosts: ['mail.google.com'], providers: [] }
 const HIRING = { workspace: 'dimagi', workspace_name: 'Dimagi', app_key: 'hiring', app_name: 'Hiring', pages: [], tab_hosts: [], providers: [] }
@@ -24,7 +28,7 @@ beforeEach(() => {
   api.getConnectionChoices.mockResolvedValue({ signin_path: 'canopy_web', gmail_mode: {} })
   api.setConnectionChoices.mockImplementation(async (patch) => ({
     signin_path: patch.signin_path ?? 'canopy_web',
-    gmail_mode: Object.fromEntries(Object.entries(patch.gmail_mode ?? {}).filter(([, v]) => v)),
+    gmail_mode: Object.fromEntries(Object.entries(patch.gmail_mode ?? {}).flatMap(([k, v]) => (v ? [[k, v]] : []))),
   }))
   api.listBrowserHome.mockResolvedValue([SALES, HIRING])
 })

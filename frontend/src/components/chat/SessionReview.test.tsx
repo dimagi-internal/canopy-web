@@ -3,13 +3,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SessionReviewPanel } from './SessionReview'
+import type * as PeopleApi from '@/api/people'
 
 const api = vi.hoisted(() => ({
-  askMySessionReview: vi.fn(),
-  getMySessionReview: vi.fn(),
-  withdrawMySessionReview: vi.fn(),
+  askMySessionReview: vi.fn<typeof PeopleApi.askMySessionReview>(),
+  getMySessionReview: vi.fn<typeof PeopleApi.getMySessionReview>(),
+  withdrawMySessionReview: vi.fn<typeof PeopleApi.withdrawMySessionReview>(),
 }))
-vi.mock('@/api/people', () => api)
+vi.mock(import('@/api/people'), () => api)
 
 const offer = { agent: 'trellis', name: 'Trellis', available: true, reason: '', note: '', ask: null }
 const live = {

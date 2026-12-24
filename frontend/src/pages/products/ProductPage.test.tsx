@@ -3,15 +3,18 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ProblemStatus, ProductProblemOut, ProductProblemsOut } from '@/api/products'
+import type { ProductProblemOut, ProductProblemsOut } from '@/api/products'
 import { ProductPage } from './ProductPage'
+import type * as ProductsApi from '@/api/products'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  getProductProblems: vi.fn<(product: string, status: ProblemStatus) => Promise<ProductProblemsOut>>(),
-  decideProblem: vi.fn(), setProductAgent: vi.fn(),
+  getProductProblems: vi.fn<typeof ProductsApi.getProductProblems>(),
+  decideProblem: vi.fn<typeof ProductsApi.decideProblem>(), setProductAgent: vi.fn<typeof ProductsApi.setProductAgent>(),
 }))
-vi.mock('@/api/products', () => api)
-vi.mock('@/api/agents', () => ({ listAgents: vi.fn(async () => ({ items: [{ slug: 'keeper', name: 'Keeper' }] })) }))
+vi.mock(import('@/api/products'), () => api)
+vi.mock(import('@/api/agents'), () => ({ listAgents: vi.fn<typeof AgentsApi.listAgents>(async () => partial({ items: [{ slug: 'keeper', name: 'Keeper' }] })) }))
 vi.mock('@/pages/pulse/ProductConnection', () => ({ ProductConnection: () => null }))
 
 const PROBLEM: ProductProblemOut = {
@@ -30,10 +33,10 @@ const PAGE: ProductProblemsOut = {
 }
 
 /** An answer the test gives when it chooses. */
-function held() {
-  let give!: (page: ProductProblemsOut) => void, fail!: (e: Error) => void
-  const answer = new Promise<ProductProblemsOut>((resolve, reject) => { give = resolve; fail = reject })
-  return { answer, give: (page: ProductProblemsOut) => act(async () => give(page)), fail: (e: Error) => act(async () => fail(e)) }
+function held<T = ProductProblemsOut>() {
+  let give!: (page: T) => void, fail!: (e: Error) => void
+  const answer = new Promise<T>((resolve, reject) => { give = resolve; fail = reject })
+  return { answer, give: (page: T) => act(async () => give(page)), fail: (e: Error) => act(async () => fail(e)) }
 }
 
 function Address() {
@@ -252,7 +255,7 @@ describe('ProductPage', () => {
     }
 
     it('changes only when saved', async () => {
-      const saving = held()
+      const saving = held<void>()
       api.setProductAgent.mockReturnValue(saving.answer)
       api.getProductProblems.mockResolvedValueOnce({ ...PAGE, ...NONE }).mockResolvedValue(PAGE)
       open()
@@ -261,7 +264,7 @@ describe('ProductPage', () => {
       fireEvent.click(button('Save'))
       expect(button('Save').disabled).toBe(true)
       expect(screen.getByRole<HTMLSelectElement>('combobox').disabled).toBe(true)
-      await saving.give(PAGE)
+      await saving.give()
       await waitFor(() => expect(screen.getByTestId('product-responsible').textContent).toContain('Keeper'))
       expect(api.setProductAgent).toHaveBeenCalledWith('shop', 'keeper')
       await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull())

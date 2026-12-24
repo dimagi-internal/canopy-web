@@ -3,14 +3,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunnerOut } from '@/api/harness'
 import { makeRunner } from '@/testing/factories'
+import type * as HarnessApi from '@/api/harness'
 
 // A runner admin allowlists agents on a box: a switch, then an explicit list.
 
-const setRunnerOnlyAgents = vi.fn()
-const getRunnerOnlyAgents = vi.fn()
-vi.mock('@/api/harness', () => ({
-  setRunnerOnlyAgents: (...a: unknown[]) => setRunnerOnlyAgents(...a),
-  getRunnerOnlyAgents: (...a: unknown[]) => getRunnerOnlyAgents(...a),
+const setRunnerOnlyAgents = vi.fn<typeof HarnessApi.setRunnerOnlyAgents>()
+const getRunnerOnlyAgents = vi.fn<typeof HarnessApi.getRunnerOnlyAgents>()
+vi.mock(import('@/api/harness'), () => ({
+  setRunnerOnlyAgents: (...a) => setRunnerOnlyAgents(...a),
+  getRunnerOnlyAgents: (...a) => getRunnerOnlyAgents(...a),
 }))
 
 const { RunnerOnlyAgents } = await import('./RunnerOnlyAgents')

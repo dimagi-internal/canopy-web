@@ -4,6 +4,8 @@ import { enabled } from '@/testing/interact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as slack from '@/api/slack'
 import { makeWorkspace } from '@/testing/factories'
+import type * as SlackApi from '@/api/slack'
+import { partial } from '@/testing/partial'
 
 const base = {
   workspace: 'connect', connected: true, team_name: 'Dimagi', installed_by_email: 'jj@dimagi.com',
@@ -14,16 +16,16 @@ const base = {
   channel_ingest: { enabled: false, allowed: [] },
 }
 
-vi.mock('@/api/slack', async (orig) => ({
-  ...(await orig<typeof import('@/api/slack')>()),
-  getSlackConfig: vi.fn(async () => base),
-  setSlackConfigToken: vi.fn(async () => ({ status: 'synced', detail: '', added: ['/hal'], removed: [], unfit: [], scopes_added: [], webhooks_moved: [], redirects_removed: [], declared: [] })),
-  setSlackHistory: vi.fn(async (_ws: string, enabled: boolean, max_minutes: number) => ({
+vi.mock(import('@/api/slack'), async (orig) => ({
+  ...(await orig()),
+  getSlackConfig: vi.fn<typeof SlackApi.getSlackConfig>(async () => base),
+  setSlackConfigToken: vi.fn<typeof SlackApi.setSlackConfigToken>(async () => partial({ status: 'synced', detail: '', added: ['/hal'], removed: [], unfit: [], scopes_added: [], webhooks_moved: [], redirects_removed: [], declared: [] })),
+  setSlackHistory: vi.fn<typeof SlackApi.setSlackHistory>(async (_ws: string, enabled: boolean, max_minutes: number) => ({
     ...base, history: { enabled, max_minutes },
   })),
-  setSlackChannelIngest: vi.fn(async (_ws: string, enabled: boolean) => ({ ...base, channel_ingest: { enabled, allowed: [] } })),
-  allowSlackChannel: vi.fn(async () => base),
-  disallowSlackChannel: vi.fn(async () => base),
+  setSlackChannelIngest: vi.fn<typeof SlackApi.setSlackChannelIngest>(async (_ws: string, enabled: boolean) => ({ ...base, channel_ingest: { enabled, allowed: [] } })),
+  allowSlackChannel: vi.fn<typeof SlackApi.allowSlackChannel>(async () => base),
+  disallowSlackChannel: vi.fn<typeof SlackApi.disallowSlackChannel>(async () => base),
 }))
 
 const role = vi.hoisted(() => ({ current: 'admin' }))

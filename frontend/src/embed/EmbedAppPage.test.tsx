@@ -25,8 +25,8 @@ vi.mock('@/workspaceApps/AppFrame', async () => {
     },
   }
 })
-vi.mock('@/api/workspaceApps', () => ({
-  getInstalledApp: async () => ({
+vi.mock(import('@/api/workspaceApps'), () => ({
+  getInstalledApp: async () => partial({
     key: 'povgrad-library', name: 'PovGrad', host_events: [], my_roles: ['viewer'], data_model: {}, settings: {},
     pages: [{ slug: 'program', audience: 'member' }, { slug: 'programs', audience: 'member' }],
   }),
@@ -37,6 +37,7 @@ vi.mock('./appToken', () => ({
   installAppTokenFetch: () => () => undefined,
 }))
 
+import { partial } from '@/testing/partial'
 import { EmbedAppPage } from './EmbedAppPage'
 
 function link(): HostLink & { pushParams: (p: Record<string, string>) => void } {

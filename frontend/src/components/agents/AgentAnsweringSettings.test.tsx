@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as AgentsApi from '@/api/agents'
+import type { AgentHostSiteOut, AgentHostSitesOut } from '@/api/agents'
+import { partial, type DeepPartial } from '@/testing/partial'
 
 vi.hoisted(() => {
   const Native = globalThis.Request
@@ -11,22 +14,22 @@ vi.hoisted(() => {
   } as typeof Request
 })
 
-const getReadMode = vi.fn()
-const putReadMode = vi.fn()
-const resetReadMode = vi.fn()
-const listAgentHostSites = vi.fn()
-const putAgentHostSite = vi.fn()
-const deleteAgentHostSite = vi.fn()
-const getAgentSettingsHistory = vi.fn()
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  getReadMode: (...a: unknown[]) => getReadMode(...a),
-  putReadMode: (...a: unknown[]) => putReadMode(...a),
-  resetReadMode: (...a: unknown[]) => resetReadMode(...a),
-  listAgentHostSites: (...a: unknown[]) => listAgentHostSites(...a),
-  putAgentHostSite: (...a: unknown[]) => putAgentHostSite(...a),
-  deleteAgentHostSite: (...a: unknown[]) => deleteAgentHostSite(...a),
-  getAgentSettingsHistory: (...a: unknown[]) => getAgentSettingsHistory(...a),
+const getReadMode = vi.fn<typeof AgentsApi.getReadMode>()
+const putReadMode = vi.fn<typeof AgentsApi.putReadMode>()
+const resetReadMode = vi.fn<typeof AgentsApi.resetReadMode>()
+const listAgentHostSites = vi.fn<typeof AgentsApi.listAgentHostSites>()
+const putAgentHostSite = vi.fn<typeof AgentsApi.putAgentHostSite>()
+const deleteAgentHostSite = vi.fn<typeof AgentsApi.deleteAgentHostSite>()
+const getAgentSettingsHistory = vi.fn<typeof AgentsApi.getAgentSettingsHistory>()
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  getReadMode: (...a) => getReadMode(...a),
+  putReadMode: (...a) => putReadMode(...a),
+  resetReadMode: (...a) => resetReadMode(...a),
+  listAgentHostSites: (...a) => listAgentHostSites(...a),
+  putAgentHostSite: (...a) => putAgentHostSite(...a),
+  deleteAgentHostSite: (...a) => deleteAgentHostSite(...a),
+  getAgentSettingsHistory: (...a) => getAgentSettingsHistory(...a),
 }))
 
 const { AgentAnsweringSettings } = await import('./AgentAnsweringSettings')
@@ -35,11 +38,11 @@ const PROFILE = {
   description: 'Ask Hal.', entry: null, tools: ['Read', 'mcp__*canopy-web__who_is_asking'], bash: [],
   read_paths: ['{cwd}/**'], write_paths: ['{cwd}/.hal-read/*'],
 }
-const ROW = (over = {}) => ({
+const ROW = (over: DeepPartial<AgentHostSiteOut> = {}) => partial<AgentHostSiteOut>({
   site: 'connect-labs', key: 'connect', description: '', entry: null, tools: ['Read'], bash: [], read_paths: [],
   write_paths: [], ceiling: ['mcp__*connect_labs__*'], own_login: ['LABS_MCP_TOKEN'], sensitive: false, ...over,
 })
-const SITES = (sites: unknown[] = [], available: string[] = []) => ({
+const SITES = (sites: AgentHostSitesOut['sites'] = [], available: string[] = []) => partial<AgentHostSitesOut>({
   sites, available, new_site_defaults: { tools: ['Read'], bash: [], read_paths: [], write_paths: [], ceiling: [], own_login: [], sensitive: false },
 })
 
@@ -175,9 +178,9 @@ describe('host sites', () => {
   it('re-reads the history after a save', async () => {
     listAgentHostSites.mockResolvedValue(SITES([ROW()]))
     putAgentHostSite.mockResolvedValue(SITES([ROW({ sensitive: true })]))
-    getAgentSettingsHistory.mockResolvedValueOnce([]).mockResolvedValue([
+    getAgentSettingsHistory.mockResolvedValueOnce([]).mockResolvedValue(partial([
       { id: 1, created_at: '2026-11-05T00:00:00Z', actor_email: 'jo@dimagi.com', via: 'browser', operation: 'put_agent_host_site', target: 'hal / connect-labs' },
-    ])
+    ]))
     show()
     fireEvent.click(await screen.findByRole('switch'))
     expect((await screen.findByTestId('settings-history')).textContent).toContain('Site changed')

@@ -8,27 +8,30 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 
 import type { AdmissionRuleOut, AdmissionRulesOut } from '@/api/workspaces'
+import type * as WorkspacesApi from '@/api/workspaces'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
 const { getAdmissionRules, createAdmissionRule, updateAdmissionRule, deleteAdmissionRule, listAgents,
   setAdmissionSenderNotices } =
   vi.hoisted(() => ({
-    setAdmissionSenderNotices: vi.fn(),
-    getAdmissionRules: vi.fn<(slug: string) => Promise<AdmissionRulesOut>>(),
-    createAdmissionRule: vi.fn(),
-    updateAdmissionRule: vi.fn(),
-    deleteAdmissionRule: vi.fn(),
-    listAgents: vi.fn(),
+    setAdmissionSenderNotices: vi.fn<typeof WorkspacesApi.setAdmissionSenderNotices>(),
+    getAdmissionRules: vi.fn<typeof WorkspacesApi.getAdmissionRules>(),
+    createAdmissionRule: vi.fn<typeof WorkspacesApi.createAdmissionRule>(),
+    updateAdmissionRule: vi.fn<typeof WorkspacesApi.updateAdmissionRule>(),
+    deleteAdmissionRule: vi.fn<typeof WorkspacesApi.deleteAdmissionRule>(),
+    listAgents: vi.fn<typeof AgentsApi.listAgents>(),
   }))
 
-vi.mock('@/api/workspaces', async (orig) => ({
-  ...(await orig<typeof import('@/api/workspaces')>()),
+vi.mock(import('@/api/workspaces'), async (orig) => ({
+  ...(await orig()),
   getAdmissionRules,
   createAdmissionRule,
   updateAdmissionRule,
   deleteAdmissionRule,
   setAdmissionSenderNotices,
 }))
-vi.mock('@/api/agents', () => ({ listAgents }))
+vi.mock(import('@/api/agents'), () => ({ listAgents }))
 
 const { WorkspaceAdmissionRulesPage } = await import('./WorkspaceAdmissionRulesPage')
 
@@ -66,7 +69,7 @@ function policy(over: Partial<AdmissionRulesOut> = {}): AdmissionRulesOut {
 }
 
 function show(path = '/w/connect/settings/admission-rules') {
-  listAgents.mockResolvedValue({ items: [{ slug: 'hal', name: 'Hal', workspace: 'connect' }], total: 1 })
+  listAgents.mockResolvedValue(partial({ items: [{ slug: 'hal', name: 'Hal', workspace: 'connect' }], total: 1 }))
   return renderWithRouter(<WorkspaceAdmissionRulesPage />, { at: path, path: '/w/:workspace/settings/admission-rules' })
 }
 

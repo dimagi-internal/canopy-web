@@ -7,10 +7,11 @@ import { ThemeProvider } from '@/theme/ThemeProvider'
 import NarrativeReviewPage from './NarrativeReviewPage'
 import * as api from '@/api/storyboards'
 import { ApiError } from '@/api/problem'
+import type * as StoryboardsApi from '@/api/storyboards'
 
-vi.mock('@/api/storyboards', async () => {
+vi.mock(import('@/api/storyboards'), async () => {
   const actual = await vi.importActual<typeof api>('@/api/storyboards')
-  return { ...actual, leaveFeedback: vi.fn(), getBoardNarrative: vi.fn() }
+  return { ...actual, leaveFeedback: vi.fn<typeof StoryboardsApi.leaveFeedback>(), getBoardNarrative: vi.fn<typeof StoryboardsApi.getBoardNarrative>() }
 })
 
 const leaveFeedback = api.leaveFeedback as unknown as ReturnType<typeof vi.fn>

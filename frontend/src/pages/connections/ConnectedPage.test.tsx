@@ -5,12 +5,12 @@ import { useLocation } from 'react-router-dom'
 import { withRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const getShareState = vi.fn()
-const putShare = vi.fn()
-vi.mock('@/api/connections', async (orig) => ({
-  ...(await orig<typeof import('@/api/connections')>()),
-  getShareState: (id: string) => getShareState(id),
-  putShare: (id: string, body: unknown) => putShare(id, body),
+const getShareState = vi.fn<typeof ConnectionsApi.getShareState>()
+const putShare = vi.fn<typeof ConnectionsApi.putShare>()
+vi.mock(import('@/api/connections'), async (orig) => ({
+  ...(await orig()),
+  getShareState: (...a) => getShareState(...a),
+  putShare: (...a) => putShare(...a),
 }))
 
 const unlock = vi.fn()
@@ -40,18 +40,21 @@ vi.mock('@/vault/connectReport', async (orig) => ({
 
 import { ConnectedPage, computersLine } from './ConnectedPage'
 import { ApiError } from '@/api/problem'
+import type * as ConnectionsApi from '@/api/connections'
+import type { ShareStateOut } from '@/api/connections'
+import { partial } from '@/testing/partial'
 
 const T = 'B'.repeat(43)
 const SERVER = {
   available: true, thumbprint: 'T', public_jwk: {}, on: true, statements_enabled: true, provider_calls: true, reachable: true,
 }
 const EVA = { id: '12', slug: 'eva', name: 'Eva' }
-const STATE = {
+const STATE = partial<ShareStateOut>({
   id: 'c1', provider: 'salesforce', account_label: 'jj@dimagi.com', state: 'unshared', owner_agent: null, server: SERVER,
   agents: [EVA, { id: '40', slug: 'hal', name: 'Hal' }],
   candidates: [{ kind: 'device', target: T, agent_id: '12', runner_name: 'eva-cloud', mine: false, public_jwk: {} }],
-}
-const AGENT_STATE = { ...STATE, owner_agent: EVA }
+})
+const AGENT_STATE = partial<ShareStateOut>({ ...STATE, owner_agent: EVA })
 const ME = { userId: '7', scalar: new Uint8Array(32) }
 const READY_TRUST = {
   owner: { userId: '7', publicJwk: {}, jkt: 'j' },
@@ -86,7 +89,7 @@ beforeEach(() => {
   openForOwner.mockResolvedValue({ account: {}, statement: null })
   trustFor.mockResolvedValue(READY_TRUST)
   buildShare.mockResolvedValue({ share: { sig: 's' }, leftOut: [] })
-  putShare.mockResolvedValue({})
+  putShare.mockResolvedValue(partial({}))
   endorseReaders.mockResolvedValue(2)
 })
 afterEach(() => {
@@ -342,9 +345,9 @@ describe('ConnectedPage, an agent’s connection', () => {
 
   it('with one machine vouched for already, it can finish without the others', async () => {
     const U = 'C'.repeat(43)
-    getShareState.mockResolvedValue({ ...AGENT_STATE, candidates: [
+    getShareState.mockResolvedValue(partial({ ...AGENT_STATE, candidates: [
       ...AGENT_STATE.candidates, { kind: 'device', target: U, agent_id: '12', runner_name: 'eva-fleet', mine: false, public_jwk: {} },
-    ] })
+    ] }))
     trustFor.mockResolvedValue({ ...READY_TRUST, keys: new Map([[T, {}], [U, {}]]) })
     arrive()
     expect(await screen.findByRole('heading', { name: 'One step left' })).toBeTruthy()
@@ -404,7 +407,7 @@ describe('ConnectedPage, an agent’s connection', () => {
   })
 
   it('a row with project screens off still stores with no key at all', async () => {
-    getShareState.mockResolvedValue({ ...AGENT_STATE, server: { available: false, provider_calls: false, on: false, reachable: false } })
+    getShareState.mockResolvedValue(partial({ ...AGENT_STATE, server: { available: false, provider_calls: false, on: false, reachable: false } }))
     arrive()
     await screen.findByText(/Eva can use it now/)
     expect(buildShare.mock.calls[0][2]).toEqual({ agents: ['12'], myComputers: [], canopyWeb: false })

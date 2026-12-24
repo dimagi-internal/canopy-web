@@ -4,9 +4,11 @@
 // you approve can read; one you don't, can't — there is no separate "require approval" switch.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import type * as DeviceKeysApi from '@/api/deviceKeys'
+import { partial } from '@/testing/partial'
 
-const { getAgentDeviceKeys } = vi.hoisted(() => ({ getAgentDeviceKeys: vi.fn() }))
-vi.mock('@/api/deviceKeys', () => ({ getAgentDeviceKeys }))
+const { getAgentDeviceKeys } = vi.hoisted(() => ({ getAgentDeviceKeys: vi.fn<typeof DeviceKeysApi.getAgentDeviceKeys>() }))
+vi.mock(import('@/api/deviceKeys'), () => ({ getAgentDeviceKeys }))
 vi.mock('@/components/settings/DeviceKeysTable', () => ({ DeviceKeysTable: () => <div data-testid="keys-table" /> }))
 
 const { AgentDeviceKeysSection } = await import('./AgentDeviceKeysSection')
@@ -18,7 +20,7 @@ afterEach(() => {
 
 describe('AgentDeviceKeysSection', () => {
   it('lists the machines, with no switch to tick', async () => {
-    getAgentDeviceKeys.mockResolvedValue([{ id: 'k1', status: 'active' }])
+    getAgentDeviceKeys.mockResolvedValue(partial([{ id: 'k1', status: 'active' }]))
     render(<AgentDeviceKeysSection slug="echo" canEdit />)
     expect(await screen.findByTestId('keys-table')).toBeTruthy()
     expect(screen.getByText(/A machine you approve can read/)).toBeTruthy()
@@ -27,7 +29,7 @@ describe('AgentDeviceKeysSection', () => {
   })
 
   it('says so when no machine is approved, since then none can read', async () => {
-    getAgentDeviceKeys.mockResolvedValue([{ id: 'k1', status: 'pending' }])
+    getAgentDeviceKeys.mockResolvedValue(partial([{ id: 'k1', status: 'pending' }]))
     render(<AgentDeviceKeysSection slug="echo" canEdit />)
     expect((await screen.findByTestId('no-active-device-key')).textContent).toContain('No approved machine yet')
   })

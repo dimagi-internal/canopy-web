@@ -161,8 +161,8 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
 - Next to what they test: `TasksView.tsx` → `TasksView.test.tsx`; a large component's facets as
   `Foo.<facet>.test.tsx` (`TasksView.done.test.tsx`).
 - Repo-wide scans of the source (`designTokens.advisory.test.ts`, `uiVocabulary.advisory.test.ts`,
-  `turnContextWords.advisory.test.ts`, `scopedPathLiterals.test.ts`, `dataTableConvention.advisory.test.ts`)
-  live at the top of `frontend/src/`. `vitest related` never selects them; the PR job runs them
+  `turnContextWords.advisory.test.ts`, `scopedPathLiterals.test.ts`, `dataTableConvention.advisory.test.ts`,
+  `typedApiMocks.test.ts`) live at the top of `frontend/src/`. `vitest related` never selects them; the PR job runs them
   all, and an `.advisory.` one only warns.
 - A scan that parses source (`uiVocabulary.advisory.test.ts`, `turnContextWords.advisory.test.ts`) first asks a
   cheap question of the whole file, raw and with its escapes read: could any rule's word be in
@@ -181,6 +181,8 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
 |---|---|
 | `render.tsx` | `renderApp(ui, { at, path, me, workspaces })`: the component inside a router (mounted under `path` so `useParams` reads `at`), the real auth context as a signed-in person (`me: null` for a visitor), and the real workspace context over a fixed list (`StaticWorkspaceProvider`); `withApp` for `rerender`. `renderWithRouter(ui, { at, path })` / `withRouter`: the router alone, for a component that reads no person or workspace (several or nested routes: pass the `<Routes>` tree as `ui`, with `at` only) |
 | `factories.ts` | `makeRunner`, `makeAgent`, `makeSession`, `makeWorkspace`, `makeMe`: whole API rows typed against the generated schema, overridden per test |
+| `partial.ts` | `partial(fields)`: an answer with only the fields the test needs, each checked against the type it stands in for; `DeepPartial<T>` for a helper's overrides |
+| `vault.ts` | `sent(body)`: a wrap or seal read back out of a request the code under test sent |
 | `interact.ts` | `enabled(el)`: wait until a control disabled while busy is enabled again; `openMenu(trigger)`: open a Base UI menu or popover and wait for it to say so |
 | `timers.ts` | `passTime(ms)`: under `vi.useFakeTimers()`, move the clock and let what falls due run (polls, retries) |
 | `slowMocks.ts` | the slow-runner model, installed by `vitest.setup.ts` when `VITEST_SLOW_MOCKS_MS` is set |
@@ -194,9 +196,23 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
   `renderApp`; a `vi.mock` of `@/auth/AuthProvider` or `@/workspace/WorkspaceProvider` answers
   whatever the test says, including combinations the app cannot produce. A role test passes
   the role in the workspace the component actually looks up.
-- **The API is mocked at its module** (`vi.mock('@/api/agents', ...)`) with the functions the
-  test drives, declared through `vi.hoisted` (or before a dynamic `await import` of the page)
-  so the hoisted factory can see them.
+- **The API is mocked at its module, typed**, so a test cannot pass against a shape the API no
+  longer has. `frontend/src/typedApiMocks.test.ts` refuses a path string or a bare `vi.fn()` in
+  a mock of `src/api/`; there is no list of exceptions.
+
+  ```ts
+  import type * as AgentsApi from '@/api/agents'
+  const api = vi.hoisted(() => ({ listAgents: vi.fn<typeof AgentsApi.listAgents>() }))
+  vi.mock(import('@/api/agents'), () => api)
+  ```
+
+  The functions are declared through `vi.hoisted` (or before a dynamic `await import` of the
+  page) so the hoisted factory can see them. The generic HTTP client (`@/api/client.v2`) is
+  the one module mocked by path: its answers have no type of their own.
+- **An answer the test only needs part of goes through `partial({...})`**, never `as any` or
+  `as unknown as`: what is named is still checked against the API's type, so a renamed or
+  retyped field fails `tsc`. Inside a `vi.hoisted` or `vi.mock` factory, call it from the mock's
+  body (`vi.fn<typeof X>(async () => partial({...}))`): the factory runs before imports exist.
 - **A row comes from a factory.** Name only the fields the behaviour depends on:
   `makeRunner({ status: 'offline' })`. A file with its own baseline wraps one
   (`const runner = (over = {}) => makeRunner({ kind: 'cloud', ...over })`). No
@@ -260,7 +276,7 @@ with a plain function: there is nothing to race, and 300 ms each would not fit t
 ### Guards worth knowing
 
 Some tests guard rules for the whole app, and none may be weakened to make a change pass:
-scoped path literals, wide tables on a phone, contrast, the generated-API contract, and every test about permissions,
+scoped path literals, wide tables on a phone, contrast, typed API mocks, the generated-API contract, and every test about permissions,
 refusals, the vault, passkeys or secrets.
 
 ## Browser suite

@@ -8,23 +8,25 @@ import { passTime } from '@/testing/timers'
 import { openMenu } from '@/testing/interact'
 import { makeAgent, makeSession } from '@/testing/factories'
 
-const listSessions = vi.fn()
-const sendMessage = vi.fn()
-const closeSession = vi.fn()
-vi.mock('@/api/chat', () => ({
-  listSessions: (...a: unknown[]) => listSessions(...a),
-  sendMessage: (...a: unknown[]) => sendMessage(...a),
-  closeSession: (...a: unknown[]) => closeSession(...a),
+const listSessions = vi.fn<typeof ChatApi.listSessions>()
+const sendMessage = vi.fn<typeof ChatApi.sendMessage>()
+const closeSession = vi.fn<typeof ChatApi.closeSession>()
+vi.mock(import('@/api/chat'), () => ({
+  listSessions: (...a) => listSessions(...a),
+  sendMessage: (...a) => sendMessage(...a),
+  closeSession: (...a) => closeSession(...a),
 }))
 
 // The New chat menu loads the fleet's runners (their repos) on mount; nothing
 // here exercises it.
-vi.mock('@/api/harness', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/api/harness')>()),
+vi.mock(import('@/api/harness'), async (importOriginal) => ({
+  ...(await importOriginal()),
   listRunners: () => Promise.resolve([]),
 }))
 
 import { SessionFeed } from './SessionFeed'
+import type * as ChatApi from '@/api/chat'
+import { partial } from '@/testing/partial'
 
 const s = (id: string, fields: Partial<ChatSession> = {}): ChatSession =>
   makeSession({
@@ -128,7 +130,7 @@ describe('SessionFeed', () => {
 
   it('sends the next prompt in place and drops the card', async () => {
     listSessions.mockResolvedValue([s('a')])
-    sendMessage.mockResolvedValue({ turn_id: 't1' })
+    sendMessage.mockResolvedValue(partial({ turn_id: 't1' }))
     renderFeed()
     const box = await screen.findByLabelText('Reply to title a')
     fireEvent.change(box, { target: { value: 'ship it' } })
@@ -151,7 +153,7 @@ describe('SessionFeed', () => {
   // leftover text in the prompt — so once a send hit it, the card offers to clear it.
   it('after a blocked send, says why and sends with the prompt cleared first', async () => {
     listSessions.mockResolvedValue([s('a', { prompt_blocked: true })])
-    sendMessage.mockResolvedValue({ turn_id: 't1' })
+    sendMessage.mockResolvedValue(partial({ turn_id: 't1' }))
     renderFeed()
     expect((await screen.findByTestId('feed-prompt-blocked-a')).textContent).toContain(
       'jj-mbp has unsent text in this session',

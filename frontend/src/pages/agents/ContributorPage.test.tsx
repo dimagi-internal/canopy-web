@@ -5,13 +5,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type * as AgentsApi from '@/api/agents'
+import type { ContributorPageOut, IdeaOut } from '@/api/agents'
+import { partial, type DeepPartial } from '@/testing/partial'
 
 const { getContributorPage } = vi.hoisted(() => ({
-  getContributorPage: vi.fn<(slug: string, ref: string, person: string) => Promise<unknown>>(),
+  getContributorPage: vi.fn<typeof AgentsApi.getContributorPage>(),
 }))
 
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
   getContributorPage,
 }))
 vi.mock('react-router-dom', async (orig) => ({
@@ -23,17 +26,17 @@ const { ContributorPage } = await import('./ContributorPage')
 
 const said = 'https://canopy.test/w/connect/sessions/abc'
 
-function idea(over: Record<string, unknown>) {
-  return {
+function idea(over: DeepPartial<IdeaOut>) {
+  return partial<IdeaOut>({
     ext_id: 'T1', title: 'Idea', quote: 'q', who: { person_id: 3, name: 'Jonathan' },
     source_url: said, said_at: null, stage: 'shipped', status: 'done', people: [3],
     subtasks: [], created_at: '2026-10-05T00:00:00Z', updated_at: '2026-10-05T00:00:00Z',
     ...over,
-  }
+  })
 }
 
-function page(over: Record<string, unknown> = {}) {
-  return {
+function page(over: DeepPartial<ContributorPageOut> = {}) {
+  return partial<ContributorPageOut>({
     person: { id: 3, display_name: 'Jonathan Jackson', email: 'jj@dimagi.com' },
     agent: 'hal', project: 'P5', project_name: 'Supply', role: '', participant_since: null,
     summary_state: 'written',
@@ -55,7 +58,7 @@ function page(over: Record<string, unknown> = {}) {
     stages: { proposed: 0, started: 1, shipped: 1, declined: 0 },
     may_write: false, why_not: '',
     ...over,
-  }
+  })
 }
 
 function show() {

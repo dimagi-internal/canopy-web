@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as TriggersApi from '@/api/triggers'
+import type * as SchedulesApi from '@/api/schedules'
+import { partial } from '@/testing/partial'
 
-const createTrigger = vi.fn<(...args: unknown[]) => Promise<unknown>>(() => Promise.resolve({}))
-vi.mock('@/api/triggers', () => ({
+const createTrigger = vi.fn<typeof TriggersApi.createTrigger>(() => Promise.resolve(partial({})))
+vi.mock(import('@/api/triggers'), () => ({
   createTrigger,
-  updateTrigger: vi.fn(),
-  deleteTrigger: vi.fn(),
+  updateTrigger: vi.fn<typeof TriggersApi.updateTrigger>(),
+  deleteTrigger: vi.fn<typeof TriggersApi.deleteTrigger>(),
 }))
-vi.mock('@/api/schedules', () => ({
-  previewCron: vi.fn(() => Promise.resolve([])),
+vi.mock(import('@/api/schedules'), () => ({
+  previewCron: vi.fn<typeof SchedulesApi.previewCron>(() => Promise.resolve([])),
 }))
 
 const { TriggerEditor } = await import('./TriggerEditor')

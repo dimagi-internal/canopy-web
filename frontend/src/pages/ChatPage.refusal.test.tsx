@@ -4,6 +4,10 @@ import type { ReactNode } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as ChatApi from '@/api/chat'
+import { makeSession } from '@/testing/factories'
+import type { ChatSessionDetail, SessionContexts } from '@/api/chat'
+import { partial } from '@/testing/partial'
 
 /**
  * Before you type: the composer reads the Turn Context preview, and when it says you could not take
@@ -42,26 +46,26 @@ vi.mock('canopy-ui/chat', async (orig) => {
   }
 })
 
-const SESSION = { id: 's1', sensitive: false, my_role: 'owner', agent_slug: 'ada', runner_name: 'box', title: 'T',
-                  workspace: 'w1', messages: [] }
+const SESSION = partial<ChatSessionDetail>({ id: 's1', sensitive: false, my_role: 'owner', agent_slug: 'ada', runner_name: 'box', title: 'T',
+                  workspace: 'w1', messages: [] })
 const REFUSAL = {
   code: 'not_on_access_list', why: "you are not on ada's access list",
   how_to_fix: 'Have jj@dimagi.com or an admin of ada add you to its access list as read only (to put questions to it).',
   who_can_fix: 'jj@dimagi.com or an admin of ada',
 }
-const getSession = vi.fn()
-const getSessionContext = vi.fn()
-const continueSession = vi.fn()
-vi.mock('@/api/chat', async (orig) => {
-  const real = await orig<typeof import('@/api/chat')>()
+const getSession = vi.fn<typeof ChatApi.getSession>()
+const getSessionContext = vi.fn<typeof ChatApi.getSessionContext>()
+const continueSession = vi.fn<typeof ChatApi.continueSession>()
+vi.mock(import('@/api/chat'), async (orig) => {
+  const real = await orig()
   return {
     ...real,
-    getSession: (...a: unknown[]) => getSession(...a),
-    getSessionContext: (...a: unknown[]) => getSessionContext(...a),
-    continueSession: (...a: unknown[]) => continueSession(...a),
+    getSession: (...a) => getSession(...a),
+    getSessionContext: (...a) => getSessionContext(...a),
+    continueSession: (...a) => continueSession(...a),
     listSlashCommands: async () => [],
-    attachSession: async () => undefined,
-    detachSession: async () => undefined,
+    attachSession: async () => ({ streaming: true }),
+    detachSession: async () => ({ streaming: false }),
   }
 })
 
@@ -87,8 +91,8 @@ const page = () => renderWithRouter(<ChatPage />, { at: '/ide/s1', path: '/ide/:
 
 describe('the composer before you type', () => {
   it('refused: says why, how to fix it and who can, above the input, and holds the send', async () => {
-    getSessionContext.mockResolvedValue({ session_context: {}, withheld: '',
-      turn_context: { access: 'refused', refusal: REFUSAL } })
+    getSessionContext.mockResolvedValue(partial({ session_context: {}, withheld: '',
+      turn_context: { access: 'refused', refusal: REFUSAL } }))
     page()
     const notice = await screen.findByTestId('composer-refusal')
     expect(notice.textContent).toContain("You can't send a message here")
@@ -102,8 +106,8 @@ describe('the composer before you type', () => {
   })
 
   it('allowed: no notice, and the composer is open', async () => {
-    getSessionContext.mockResolvedValue({ session_context: {}, withheld: '',
-      turn_context: { access: 'confined', refusal: null } })
+    getSessionContext.mockResolvedValue(partial({ session_context: {}, withheld: '',
+      turn_context: { access: 'confined', refusal: null } }))
     page()
     await waitFor(() => expect(getSessionContext).toHaveBeenCalledWith('s1'))
     expect(screen.queryByTestId('composer-refusal')).toBeNull()
@@ -118,7 +122,7 @@ describe('the composer before you type', () => {
     expect(panelProps.disabledReason).toBeUndefined()
     cleanup()
     getSessionContext.mockReset()
-    getSessionContext.mockResolvedValue({ session_context: {}, turn_context: null, withheld: 'private' })
+    getSessionContext.mockResolvedValue(partial({ session_context: {}, turn_context: null, withheld: 'private' }))
     page()
     await waitFor(() => expect(getSessionContext).toHaveBeenCalled())
     expect(screen.queryByTestId('composer-refusal')).toBeNull()
@@ -126,11 +130,11 @@ describe('the composer before you type', () => {
 })
 
 describe("a conversation confined to its caller, opened by someone who has the whole agent", () => {
-  const CALLERS = {
+  const CALLERS = partial<SessionContexts>({
     session_context: { caller: 'Otto' }, withheld: '',
     turn_context: { access: 'refused', refusal: { code: 'caller_conversation', why: "this is Otto's", how_to_fix: 'x' } },
-  }
-  const ALLOWED = { session_context: {}, withheld: '', turn_context: { access: 'full', refusal: null } }
+  })
+  const ALLOWED = partial<SessionContexts>({ session_context: {}, withheld: '', turn_context: { access: 'full', refusal: null } })
   const pageWithSessions = () => renderWithRouter(
     <Routes>
       <Route path="/ide/:id" element={<ChatPage sessionPath={(s) => `/opened/${s.id}`} />} />
@@ -141,7 +145,7 @@ describe("a conversation confined to its caller, opened by someone who has the w
 
   it('labels it read-only and offers one action, which carries what was typed into a new session', async () => {
     getSessionContext.mockResolvedValue(CALLERS)
-    continueSession.mockResolvedValue({ id: 's2', workspace: 'w1' })
+    continueSession.mockResolvedValue(makeSession({ id: 's2', workspace: 'w1' }))
     pageWithSessions()
     const label = await screen.findByTestId('caller-conversation-label')
     expect(label.textContent).toMatch(/^Otto's conversation with .+\. Read-only\.$/)
@@ -177,7 +181,7 @@ describe("a conversation confined to its caller, opened by someone who has the w
     const reasked: Array<(v: typeof CALLERS) => void> = []
     getSessionContext.mockResolvedValueOnce(CALLERS)
       .mockImplementation(() => new Promise((resolve) => { reasked.push(resolve) }))
-    continueSession.mockResolvedValue({ id: 's2', workspace: 'w1' })
+    continueSession.mockResolvedValue(makeSession({ id: 's2', workspace: 'w1' }))
     pageWithSessions()
     await screen.findByTestId('caller-conversation-label')
     expect(panelProps.sendAs?.label).toBe('Work on this myself')

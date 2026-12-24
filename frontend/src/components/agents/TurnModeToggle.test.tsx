@@ -2,11 +2,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
-import type { TurnMode } from '@/api/agents'
+import type * as AgentsApi from '@/api/agents'
 
-const setAgentTurnMode = vi.fn<(slug: string, mode: TurnMode) => Promise<TurnMode>>()
+const setAgentTurnMode = vi.fn<typeof AgentsApi.setAgentTurnMode>()
 
-vi.mock('@/api/agents', () => ({ setAgentTurnMode }))
+vi.mock(import('@/api/agents'), () => ({ setAgentTurnMode }))
 
 const { TurnModeToggle } = await import('./TurnModeToggle')
 

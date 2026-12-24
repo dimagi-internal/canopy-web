@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import type * as HarnessApi from '@/api/harness'
 
-const listMySignInRequests = vi.fn()
-vi.mock('@/api/harness', async (orig) => ({
-  ...(await orig<typeof import('@/api/harness')>()),
-  listMySignInRequests: (...a: unknown[]) => listMySignInRequests(...a),
+const listMySignInRequests = vi.fn<typeof HarnessApi.listMySignInRequests>()
+vi.mock(import('@/api/harness'), async (orig) => ({
+  ...(await orig()),
+  listMySignInRequests: (...a) => listMySignInRequests(...a),
 }))
 
 const { SignInRequests } = await import('./SignInRequests')

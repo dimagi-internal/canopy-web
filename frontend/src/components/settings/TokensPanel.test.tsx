@@ -2,15 +2,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { PersonalToken } from '@/api/tokens'
+import type * as TokensApi from '@/api/tokens'
+import { partial } from '@/testing/partial'
 
 // vi.mock is hoisted above these declarations by vitest's transform, but the
 // factory isn't *called* until the mocked modules are actually imported —
 // which happens on the dynamic import below. Same pattern as
 // SettingsPage.presence.test.tsx.
-const listTokens = vi.fn<() => Promise<PersonalToken[]>>()
-const mintToken = vi.fn()
-const revokeToken = vi.fn()
-vi.mock('@/api/tokens', () => ({ listTokens, mintToken, revokeToken }))
+const listTokens = vi.fn<typeof TokensApi.listTokens>()
+const mintToken = vi.fn<typeof TokensApi.mintToken>()
+const revokeToken = vi.fn<typeof TokensApi.revokeToken>()
+vi.mock(import('@/api/tokens'), () => ({ listTokens, mintToken, revokeToken }))
 
 const { TokensPanel } = await import('./TokensPanel')
 
@@ -76,7 +78,7 @@ describe('TokensPanel — lifetime', () => {
   // has to be the one the server is asked for.
   it('mints with the lifetime picked, and the server default when left alone', async () => {
     listTokens.mockResolvedValue([])
-    mintToken.mockResolvedValue({ raw: 'cpat_x' })
+    mintToken.mockResolvedValue(partial({ raw: 'cpat_x' }))
     await act(async () => {
       render(<TokensPanel />)
     })

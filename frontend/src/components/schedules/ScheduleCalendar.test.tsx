@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type * as SchedulesApi from '@/api/schedules'
+import type * as TriggersApi from '@/api/triggers'
+import type * as AgentsApi from '@/api/agents'
+import type { AgentDetailOut } from '@/api/agents'
+import { partial } from '@/testing/partial'
 
 const ONLY_ADMIN = 'Only an admin of hal can change a job.'
 const when = new Date()
@@ -9,24 +14,24 @@ const job = {
   cron: '0 9 * * *', timezone: 'UTC', enabled: true, next_runs: [], last_status: '', notify: [],
   routing: 'cloud_only', grace_minutes: 125, always_run: false, cli: '', run_once_at: null,
 }
-vi.mock('@/api/schedules', () => ({
-  getScheduleWeek: vi.fn(async () => [
+vi.mock(import('@/api/schedules'), () => ({
+  getScheduleWeek: vi.fn<typeof SchedulesApi.getScheduleWeek>(async () => partial([
     { schedule: job, workspace_slug: 'connect', fires: [when.toISOString()] },
-  ]),
-  previewCron: vi.fn(async () => []),
+  ])),
+  previewCron: vi.fn<typeof SchedulesApi.previewCron>(async () => []),
 }))
-vi.mock('@/api/triggers', () => ({
-  createTrigger: vi.fn(), updateTrigger: vi.fn(), deleteTrigger: vi.fn(),
+vi.mock(import('@/api/triggers'), () => ({
+  createTrigger: vi.fn<typeof TriggersApi.createTrigger>(), updateTrigger: vi.fn<typeof TriggersApi.updateTrigger>(), deleteTrigger: vi.fn<typeof TriggersApi.deleteTrigger>(),
 }))
-let agent: () => Promise<{ is_admin: boolean }> = async () => ({ is_admin: true })
-vi.mock('@/api/agents', () => ({ getAgent: vi.fn(() => agent()) }))
+let agent = async () => partial<AgentDetailOut>({ is_admin: true })
+vi.mock(import('@/api/agents'), () => ({ getAgent: vi.fn<typeof AgentsApi.getAgent>(() => agent()) }))
 
 const { ScheduleCalendar } = await import('./ScheduleCalendar')
 
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
-  agent = async () => ({ is_admin: true })
+  agent = async () => partial<AgentDetailOut>({ is_admin: true })
 })
 
 async function open() {
@@ -42,7 +47,7 @@ describe('ScheduleCalendar and a job', () => {
   })
 
   it('shows anyone else the job read-only', async () => {
-    agent = async () => ({ is_admin: false })
+    agent = async () => partial<AgentDetailOut>({ is_admin: false })
     await open()
     expect(await screen.findByText(ONLY_ADMIN)).toBeTruthy()
   })

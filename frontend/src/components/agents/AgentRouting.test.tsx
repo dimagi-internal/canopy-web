@@ -3,15 +3,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import type { AgentRunnerRuleOut } from '@/api/agents'
-import type { RunnerOut } from '@/api/harness'
 import { makeRunner } from '@/testing/factories'
+import type * as AgentsApi from '@/api/agents'
+import type * as HarnessApi from '@/api/harness'
 
-const getAgentRunnerRules = vi.fn<() => Promise<AgentRunnerRuleOut[]>>()
-const saveAgentRunnerRules = vi.fn<(slug: string, prev: unknown[], next: unknown[]) => Promise<AgentRunnerRuleOut[]>>()
-const listRunners = vi.fn<() => Promise<RunnerOut[]>>()
+const getAgentRunnerRules = vi.fn<typeof AgentsApi.getAgentRunnerRules>()
+const saveAgentRunnerRules = vi.fn<typeof AgentsApi.saveAgentRunnerRules>()
+const listRunners = vi.fn<typeof HarnessApi.listRunners>()
 
-vi.mock('@/api/agents', () => ({ getAgentRunnerRules, saveAgentRunnerRules }))
-vi.mock('@/api/harness', () => ({ listRunners }))
+vi.mock(import('@/api/agents'), () => ({ getAgentRunnerRules, saveAgentRunnerRules }))
+vi.mock(import('@/api/harness'), () => ({ listRunners }))
 // The last row's controls have their own tests; here they only need to render.
 vi.mock('@/components/agents/RunnerAssignments', () => ({ RunnerAssignments: () => <div>default-runners</div> }))
 vi.mock('@/components/agents/AgentDefaultRunners', () => ({ AgentDefaultRunners: () => <div>default-runners</div> }))
@@ -87,7 +88,7 @@ describe('AgentRouting', () => {
     // an edit to the row is an edit to every rule under it
     fireEvent.click(within(row).getByRole('radio', { name: 'Wait' }))
     await waitFor(() => expect(saveAgentRunnerRules).toHaveBeenCalled())
-    const next = saveAgentRunnerRules.mock.calls[0][2] as { source: string; strict: boolean }[]
+    const next = saveAgentRunnerRules.mock.calls[0][2]
     expect(next.map((r) => [r.source, r.strict])).toEqual([
       ['api', true], ['canopy_web_chat', true], ['email', true],
     ])
@@ -99,7 +100,7 @@ describe('AgentRouting', () => {
     const row = screen.getByTestId('runner-rule-api+email-jj@dimagi.com')
     fireEvent.click(within(row).getByRole('button', { name: 'Stop routing Email by this rule' }))
     await waitFor(() => expect(saveAgentRunnerRules).toHaveBeenCalledTimes(1))
-    expect((saveAgentRunnerRules.mock.calls[0][2] as { source: string }[]).map((r) => r.source)).toEqual(['api'])
+    expect(saveAgentRunnerRules.mock.calls[0][2].map((r) => r.source)).toEqual(['api'])
   })
 
   it('adds a kind of work to a rule, copying its runners and sender', async () => {

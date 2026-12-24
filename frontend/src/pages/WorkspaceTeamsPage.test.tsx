@@ -3,12 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
 import { makeWorkspace } from '@/testing/factories'
+import type * as WorkspacesApi from '@/api/workspaces'
+import { partial } from '@/testing/partial'
 
-const listTeams = vi.fn()
-const createTeam = vi.fn()
+const listTeams = vi.fn<typeof WorkspacesApi.listTeams>()
+const createTeam = vi.fn<typeof WorkspacesApi.createTeam>()
 const refresh = vi.fn(async () => {})
 const role = { current: 'owner' }
-vi.mock('@/api/workspaces', () => ({ listTeams, createTeam }))
+vi.mock(import('@/api/workspaces'), () => ({ listTeams, createTeam }))
 
 const { WorkspaceTeamsPage } = await import('./WorkspaceTeamsPage')
 const { renderApp } = await import('@/testing/render')
@@ -31,7 +33,7 @@ function show() {
 
 describe('WorkspaceTeamsPage', () => {
   it('lists my teams', async () => {
-    listTeams.mockResolvedValue([{ slug: 'strategy-board-1a2b', name: 'Virtual board', people: 1, agents: 3 }])
+    listTeams.mockResolvedValue(partial([{ slug: 'strategy-board-1a2b', name: 'Virtual board', people: 1, agents: 3 }]))
     show()
     expect((await screen.findByText('Virtual board')).getAttribute('href')).toBe('/w/strategy-board-1a2b/team')
     expect(screen.getByText('1 person, 3 agents')).toBeTruthy()
@@ -39,7 +41,7 @@ describe('WorkspaceTeamsPage', () => {
 
   it('makes one and opens its people', async () => {
     listTeams.mockResolvedValue([])
-    createTeam.mockResolvedValue({ slug: 'strategy-board-1a2b' })
+    createTeam.mockResolvedValue(partial({ slug: 'strategy-board-1a2b' }))
     show()
     fireEvent.change(await screen.findByLabelText('Make a team'), { target: { value: 'Virtual board' } })
     fireEvent.click(screen.getByRole('button', { name: 'Make team' }))

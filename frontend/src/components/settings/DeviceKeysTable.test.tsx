@@ -5,12 +5,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type * as DeviceKeysApi from '@/api/deviceKeys'
 
 const { approveRunnerDeviceKey, revokeRunnerDeviceKey } = vi.hoisted(() => ({
-  approveRunnerDeviceKey: vi.fn(),
-  revokeRunnerDeviceKey: vi.fn(),
+  approveRunnerDeviceKey: vi.fn<typeof DeviceKeysApi.approveRunnerDeviceKey>(),
+  revokeRunnerDeviceKey: vi.fn<typeof DeviceKeysApi.revokeRunnerDeviceKey>(),
 }))
-vi.mock('@/api/deviceKeys', () => ({ approveRunnerDeviceKey, revokeRunnerDeviceKey }))
+vi.mock(import('@/api/deviceKeys'), () => ({ approveRunnerDeviceKey, revokeRunnerDeviceKey }))
 const { giveAccess, approveAndGrant, vouchForMyMachine } = vi.hoisted(() => ({
   giveAccess: vi.fn(), approveAndGrant: vi.fn(), vouchForMyMachine: vi.fn(),
 }))

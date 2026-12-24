@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { RunnerAppPage, RunnerAppPreference } from '@/api/runnerApp'
+import type { RunnerAppPreference } from '@/api/runnerApp'
+import type * as RunnerAppApi from '@/api/runnerApp'
 
-const getRunnerAppPreference = vi.fn<() => Promise<RunnerAppPreference>>()
-const setRunnerAppPreference = vi.fn<(p: RunnerAppPage) => Promise<RunnerAppPreference>>()
-vi.mock('@/api/runnerApp', () => ({ getRunnerAppPreference, setRunnerAppPreference }))
+const getRunnerAppPreference = vi.fn<typeof RunnerAppApi.getRunnerAppPreference>()
+const setRunnerAppPreference = vi.fn<typeof RunnerAppApi.setRunnerAppPreference>()
+vi.mock(import('@/api/runnerApp'), () => ({ getRunnerAppPreference, setRunnerAppPreference }))
 
 const { RunnerAppPanel } = await import('./RunnerAppPanel')
 

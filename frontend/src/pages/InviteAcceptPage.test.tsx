@@ -3,15 +3,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
 
-import type { InvitePreviewOut, WorkspaceOut } from '@/api/workspaces'
+import type { InvitePreviewOut } from '@/api/workspaces'
 import { ApiError } from '@/api/problem'
+import type * as WorkspacesApi from '@/api/workspaces'
 
 // Same hoist-then-dynamic-import pattern as WorkspaceMembersPage.test.tsx /
 // RunnerAssignments.test.tsx.
-const previewInvite = vi.fn<(token: string) => Promise<InvitePreviewOut>>()
-const acceptInvite = vi.fn<(token: string) => Promise<WorkspaceOut>>()
+const previewInvite = vi.fn<typeof WorkspacesApi.previewInvite>()
+const acceptInvite = vi.fn<typeof WorkspacesApi.acceptInvite>()
 
-vi.mock('@/api/workspaces', () => ({
+vi.mock(import('@/api/workspaces'), () => ({
   previewInvite,
   acceptInvite,
 }))

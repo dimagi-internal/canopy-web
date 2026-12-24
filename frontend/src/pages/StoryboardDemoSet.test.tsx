@@ -7,6 +7,7 @@ import { ThemeProvider } from '@/theme/ThemeProvider'
 import StoryboardPage from './StoryboardPage'
 import * as api from '@/api/storyboards'
 import { runningOrder, totalOf } from '@/components/storyboard/DemoBrief'
+import type * as StoryboardsApi from '@/api/storyboards'
 
 /**
  * A storyboard as the ONE link for a set of recorded demos (Parts 1–3 of the
@@ -17,9 +18,9 @@ import { runningOrder, totalOf } from '@/components/storyboard/DemoBrief'
  * on a cut as a whole, and where the script and the data disagree.
  */
 
-vi.mock('@/api/storyboards', async () => {
+vi.mock(import('@/api/storyboards'), async () => {
   const actual = await vi.importActual<typeof api>('@/api/storyboards')
-  return { ...actual, getStoryboard: vi.fn(), leaveFeedback: vi.fn(), getStoryboardNotes: vi.fn() }
+  return { ...actual, getStoryboard: vi.fn<typeof StoryboardsApi.getStoryboard>(), leaveFeedback: vi.fn<typeof StoryboardsApi.leaveFeedback>(), getStoryboardNotes: vi.fn<typeof StoryboardsApi.getStoryboardNotes>() }
 })
 const getStoryboard = api.getStoryboard as unknown as ReturnType<typeof vi.fn>
 const getStoryboardNotes = api.getStoryboardNotes as unknown as ReturnType<typeof vi.fn>

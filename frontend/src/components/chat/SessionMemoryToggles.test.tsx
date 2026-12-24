@@ -2,16 +2,18 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const getSessionMemory = vi.fn()
-const setSessionMemory = vi.fn()
-const grantSessionAgent = vi.fn()
-vi.mock('@/api/people', () => ({
-  getSessionMemory: (...a: unknown[]) => getSessionMemory(...a),
-  setSessionMemory: (...a: unknown[]) => setSessionMemory(...a),
-  grantSessionAgent: (...a: unknown[]) => grantSessionAgent(...a),
+const getSessionMemory = vi.fn<typeof PeopleApi.getSessionMemory>()
+const setSessionMemory = vi.fn<typeof PeopleApi.setSessionMemory>()
+const grantSessionAgent = vi.fn<typeof PeopleApi.grantSessionAgent>()
+vi.mock(import('@/api/people'), () => ({
+  getSessionMemory: (...a) => getSessionMemory(...a),
+  setSessionMemory: (...a) => setSessionMemory(...a),
+  grantSessionAgent: (...a) => grantSessionAgent(...a),
 }))
 
 import { SessionMemoryToggles } from './SessionMemoryToggles'
+import type * as PeopleApi from '@/api/people'
+import { partial } from '@/testing/partial'
 
 afterEach(() => {
   cleanup()
@@ -43,16 +45,16 @@ describe('SessionMemoryToggles', () => {
   })
 
   it('shows only available features, with their effective state', async () => {
-    getSessionMemory.mockResolvedValue({ session_id: 's1', record: feature(true, true), use: feature(false, false) })
+    getSessionMemory.mockResolvedValue(partial({ session_id: 's1', record: feature(true, true), use: feature(false, false) }))
     render(<SessionMemoryToggles sessionId="s1" />)
     await chip('Learn on')
     expect(screen.queryByText(/Use/)).toBeNull()
   })
 
   it('renders nothing when memory is not on for this person (rollout gate)', async () => {
-    getSessionMemory.mockResolvedValue({
+    getSessionMemory.mockResolvedValue(partial({
       session_id: 's1', record: feature(true, true), use: feature(true, true), memory_enabled: false,
-    })
+    }))
     const { container } = render(<SessionMemoryToggles sessionId="s1" />)
     await waitFor(() => expect(getSessionMemory).toHaveBeenCalled())
     await new Promise((r) => setTimeout(r, 0))
@@ -60,8 +62,8 @@ describe('SessionMemoryToggles', () => {
   })
 
   it('turning on what is off by default sets an override; turning it back inherits', async () => {
-    getSessionMemory.mockResolvedValue({ session_id: 's1', record: feature(true, false), use: feature(true, false) })
-    setSessionMemory.mockResolvedValueOnce({ session_id: 's1', record: feature(true, false), use: feature(true, false, true) })
+    getSessionMemory.mockResolvedValue(partial({ session_id: 's1', record: feature(true, false), use: feature(true, false) }))
+    setSessionMemory.mockResolvedValueOnce(partial({ session_id: 's1', record: feature(true, false), use: feature(true, false, true) }))
     render(<SessionMemoryToggles sessionId="s1" />)
     // One compact chip; clicking it opens the panel with a switch per feature.
     fireEvent.click(await chip('Learn off, Use off'))
@@ -71,7 +73,7 @@ describe('SessionMemoryToggles', () => {
     await chip('Learn off, Use on')
     expect(use().getAttribute('aria-checked')).toBe('true')
     expect(setSessionMemory).toHaveBeenLastCalledWith('s1', { use: 'on' })
-    setSessionMemory.mockResolvedValueOnce({ session_id: 's1', record: feature(true, false), use: feature(true, false) })
+    setSessionMemory.mockResolvedValueOnce(partial({ session_id: 's1', record: feature(true, false), use: feature(true, false) }))
     fireEvent.click(use())
     await chip('Learn off, Use off')
     expect(setSessionMemory).toHaveBeenLastCalledWith('s1', { use: 'inherit' })
@@ -131,10 +133,10 @@ describe('SessionMemoryToggles', () => {
   })
 
   it('never pops up to ask: an ungranted agent just reads as off (red), no "?"', async () => {
-    getSessionMemory.mockResolvedValue({
+    getSessionMemory.mockResolvedValue(partial({
       session_id: 's1', agent: ADA, categories: CATS, session_grant_hours: 24, org: 'Dimagi',
       record: feature(true, true, null, false), use: feature(true, true, null, false),
-    })
+    }))
     render(<SessionMemoryToggles sessionId="s1" />)
     await chip('Learn off, Use off')
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -143,14 +145,14 @@ describe('SessionMemoryToggles', () => {
   })
 
   it('turning an ungranted feature on allows this agent for the session in one click', async () => {
-    getSessionMemory.mockResolvedValue({
+    getSessionMemory.mockResolvedValue(partial({
       session_id: 's1', agent: ADA, categories: CATS,
       record: feature(true, true, null, false), use: feature(false, false),
-    })
-    grantSessionAgent.mockResolvedValueOnce({
+    }))
+    grantSessionAgent.mockResolvedValueOnce(partial({
       session_id: 's1', agent: ADA, categories: CATS,
       record: { ...feature(true, true), grant: { type: 'session' } }, use: feature(false, false),
-    })
+    }))
     render(<SessionMemoryToggles sessionId="s1" />)
     fireEvent.click(await chip('Learn off'))
     fireEvent.click(screen.getByRole('switch', { name: 'Learn from me in this conversation' }))
@@ -158,24 +160,24 @@ describe('SessionMemoryToggles', () => {
     expect(grantSessionAgent).toHaveBeenCalledWith('s1', ['record'], 'session', 'chat')
     expect(setSessionMemory).not.toHaveBeenCalled() // already on by default — only the grant was missing
     // Keeping it is the person's separate act, offered in the panel, never popped up.
-    grantSessionAgent.mockResolvedValueOnce({
+    grantSessionAgent.mockResolvedValueOnce(partial({
       session_id: 's1', agent: ADA, categories: CATS,
       record: { ...feature(true, true), grant: { type: 'persistent' } }, use: feature(false, false),
-    })
+    }))
     fireEvent.click(screen.getByText('Allow Ada in every conversation'))
     await waitFor(() => expect(grantSessionAgent).toHaveBeenLastCalledWith('s1', ['record'], 'always', 'chat'))
   })
 
   it('turning on a feature that is off switches it on, then allows the agent', async () => {
-    getSessionMemory.mockResolvedValue({
+    getSessionMemory.mockResolvedValue(partial({
       session_id: 's1', agent: ADA, record: feature(true, false, null, false), use: feature(false, false),
-    })
-    setSessionMemory.mockResolvedValueOnce({
+    }))
+    setSessionMemory.mockResolvedValueOnce(partial({
       session_id: 's1', agent: ADA, record: feature(true, false, true, false), use: feature(false, false),
-    })
-    grantSessionAgent.mockResolvedValueOnce({
+    }))
+    grantSessionAgent.mockResolvedValueOnce(partial({
       session_id: 's1', agent: ADA, record: feature(true, false, true, true), use: feature(false, false),
-    })
+    }))
     render(<SessionMemoryToggles sessionId="s1" />)
     fireEvent.click(await chip('Learn off'))
     fireEvent.click(screen.getByRole('switch'))

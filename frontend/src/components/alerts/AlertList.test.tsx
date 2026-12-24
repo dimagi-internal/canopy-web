@@ -3,18 +3,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 
-import type { Alert, AlertEvent } from '@/api/alerts'
+import type { Alert } from '@/api/alerts'
+import type * as AlertsApi from '@/api/alerts'
 
-const loadAlerts = vi.fn<(scope?: string, status?: 'open' | 'dismissed') => Promise<Alert[]>>()
-const actOnAlert = vi.fn<(id: number, action: string) => Promise<Alert>>()
-const undismissAlert = vi.fn<(id: number) => Promise<Alert>>()
-const loadAlertHistory = vi.fn<(id: number) => Promise<AlertEvent[]>>()
-vi.mock('@/api/alerts', async (orig) => ({
-  ...(await orig<typeof import('@/api/alerts')>()),
-  loadAlerts: (...a: [string?, ('open' | 'dismissed')?]) => loadAlerts(...a),
-  actOnAlert: (id: number, action: string) => actOnAlert(id, action),
-  undismissAlert: (id: number) => undismissAlert(id),
-  loadAlertHistory: (id: number) => loadAlertHistory(id),
+const loadAlerts = vi.fn<typeof AlertsApi.loadAlerts>()
+const actOnAlert = vi.fn<typeof AlertsApi.actOnAlert>()
+const undismissAlert = vi.fn<typeof AlertsApi.undismissAlert>()
+const loadAlertHistory = vi.fn<typeof AlertsApi.loadAlertHistory>()
+vi.mock(import('@/api/alerts'), async (orig) => ({
+  ...(await orig()),
+  loadAlerts: (...a) => loadAlerts(...a),
+  actOnAlert: (...a) => actOnAlert(...a),
+  undismissAlert: (...a) => undismissAlert(...a),
+  loadAlertHistory: (...a) => loadAlertHistory(...a),
 }))
 
 const { AlertList } = await import('./AlertList')

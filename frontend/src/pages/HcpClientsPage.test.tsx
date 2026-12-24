@@ -3,17 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import type { HcpClientRow } from '@/api/people'
+import type * as PeopleApi from '@/api/people'
 
-const listHcpClients = vi.fn<() => Promise<HcpClientRow[]>>()
-const listHcpScopes = vi.fn<() => Promise<string[]>>()
-const registerHcpClient = vi.fn()
-const updateHcpClient = vi.fn()
+const listHcpClients = vi.fn<typeof PeopleApi.listHcpClients>()
+const listHcpScopes = vi.fn<typeof PeopleApi.listHcpScopes>()
+const registerHcpClient = vi.fn<typeof PeopleApi.registerHcpClient>()
+const updateHcpClient = vi.fn<typeof PeopleApi.updateHcpClient>()
 
-vi.mock('@/api/people', () => ({
-  MY_CATEGORIES: [
-    { value: 'general_preferences', label: 'How I like to work' },
-    { value: 'work_context', label: 'My work and role' },
-  ],
+vi.mock(import('@/api/people'), async (orig) => ({
+  MY_CATEGORIES: (await orig()).MY_CATEGORIES,
   listHcpClients,
   listHcpScopes,
   registerHcpClient,

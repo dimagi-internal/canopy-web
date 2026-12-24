@@ -2,13 +2,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, screen } from '@testing-library/react'
 import { makeMe } from '@/testing/factories'
-import type { WorkspaceOut } from '@/api/workspaces'
+import type * as WorkspacesApi from '@/api/workspaces'
 
 // The shell around an installed app's page: the whole width, and a top bar the page may let fold away
 // (`workspaceApps/appChrome.ts`).
 
-const listWorkspaces = vi.fn<() => Promise<WorkspaceOut[]>>()
-vi.mock('@/api/workspaces', () => ({ listWorkspaces }))
+const listWorkspaces = vi.fn<typeof WorkspacesApi.listWorkspaces>()
+vi.mock(import('@/api/workspaces'), () => ({ listWorkspaces }))
 
 const { AppLayout } = await import('./AppLayout')
 const { renderApp } = await import('@/testing/render')

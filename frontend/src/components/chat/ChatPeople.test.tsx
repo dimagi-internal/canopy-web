@@ -1,20 +1,22 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type * as ChatApi from '@/api/chat'
+import { partial } from '@/testing/partial'
 
-const listParticipants = vi.fn()
-const addParticipant = vi.fn()
-const removeParticipant = vi.fn()
-const listParticipantCandidates = vi.fn()
-vi.mock('@/api/chat', () => ({
-  listParticipants: (...a: unknown[]) => listParticipants(...a),
-  addParticipant: (...a: unknown[]) => addParticipant(...a),
-  removeParticipant: (...a: unknown[]) => removeParticipant(...a),
-  listParticipantCandidates: (...a: unknown[]) => listParticipantCandidates(...a),
+const listParticipants = vi.fn<typeof ChatApi.listParticipants>()
+const addParticipant = vi.fn<typeof ChatApi.addParticipant>()
+const removeParticipant = vi.fn<typeof ChatApi.removeParticipant>()
+const listParticipantCandidates = vi.fn<typeof ChatApi.listParticipantCandidates>()
+vi.mock(import('@/api/chat'), () => ({
+  listParticipants: (...a) => listParticipants(...a),
+  addParticipant: (...a) => addParticipant(...a),
+  removeParticipant: (...a) => removeParticipant(...a),
+  listParticipantCandidates: (...a) => listParticipantCandidates(...a),
   // An ordinary conversation: adding someone needs no key (ChatPeople.sealed.test.tsx).
-  getSession: async () => ({ sensitive: false, sealed_key: null }),
-  participantRecipient: vi.fn(),
-  giveKeyCopy: vi.fn(),
+  getSession: async () => partial({ sensitive: false, sealed_key: null }),
+  participantRecipient: vi.fn<typeof ChatApi.participantRecipient>(),
+  giveKeyCopy: vi.fn<typeof ChatApi.giveKeyCopy>(),
 }))
 
 const { ChatPeoplePanel } = await import('./ChatPeople')
@@ -39,10 +41,10 @@ afterEach(() => {
 
 describe('ChatPeoplePanel', () => {
   it("the chat's owner changes a role from the dropdown, removes, and adds", async () => {
-    listParticipants.mockResolvedValue([OWNER, ED])
+    listParticipants.mockResolvedValue(partial([OWNER, ED]))
     listParticipantCandidates.mockResolvedValue([NEW, ADA])
-    addParticipant.mockResolvedValue([OWNER, { ...ED, role: 'viewer' }])
-    removeParticipant.mockResolvedValue([OWNER])
+    addParticipant.mockResolvedValue(partial([OWNER, { ...ED, role: 'viewer' }]))
+    removeParticipant.mockResolvedValue(partial([OWNER]))
     render(<ChatPeoplePanel sessionId="s1" myRole="owner" />)
 
     await screen.findByText('Ed')
@@ -60,7 +62,7 @@ describe('ChatPeoplePanel', () => {
     await waitFor(() => expect(removeParticipant).toHaveBeenCalledWith('s1', 2))
     await waitFor(() => expect(screen.queryByText('Ed')).toBeNull())
 
-    addParticipant.mockResolvedValue([OWNER, { user_id: 3, email: 'new@dimagi.com', display_name: 'New', role: 'editor' }])
+    addParticipant.mockResolvedValue(partial([OWNER, { user_id: 3, email: 'new@dimagi.com', display_name: 'New', role: 'editor' }]))
     await pickPerson('ne', 'New')
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     await waitFor(() => expect(addParticipant).toHaveBeenCalledWith('s1', 'new@dimagi.com', 'editor'))
@@ -68,7 +70,7 @@ describe('ChatPeoplePanel', () => {
   })
 
   it('anyone else sees roles as text with no controls', async () => {
-    listParticipants.mockResolvedValue([OWNER, ED])
+    listParticipants.mockResolvedValue(partial([OWNER, ED]))
     render(<ChatPeoplePanel sessionId="s1" myRole="editor" />)
     await screen.findByText('Ed')
     expect(screen.queryAllByRole('combobox')).toHaveLength(0)
@@ -77,10 +79,10 @@ describe('ChatPeoplePanel', () => {
   })
 
   it("the agent's owner in the chat may add someone, but changes and removes nobody", async () => {
-    listParticipants.mockResolvedValue([OWNER, ED])
+    listParticipants.mockResolvedValue(partial([OWNER, ED]))
     listParticipantCandidates.mockResolvedValue([NEW, ADA])
     addParticipant.mockImplementation(async (_id: string, email: string) =>
-      [OWNER, ED, { user_id: email === NEW.email ? 3 : 4, email, display_name: email, role: 'editor' }])
+      partial([OWNER, ED, { user_id: email === NEW.email ? 3 : 4, email, display_name: email, role: 'editor' }]))
     render(<ChatPeoplePanel sessionId="s1" myRole="editor" canAddPeople />)
     await screen.findByText('Ed')
     expect(screen.queryByLabelText('Change role for ed@dimagi.com')).toBeNull()
@@ -96,7 +98,7 @@ describe('ChatPeoplePanel', () => {
   })
 
   it('offers only the people the server lists, and Enter never adds what was typed', async () => {
-    listParticipants.mockResolvedValue([OWNER])
+    listParticipants.mockResolvedValue(partial([OWNER]))
     listParticipantCandidates.mockResolvedValue([NEW])
     render(<ChatPeoplePanel sessionId="s1" myRole="owner" />)
     await screen.findByText('Op')
@@ -119,9 +121,9 @@ describe('someone added who can read this but could not take a turn', () => {
   }
 
   it('tells whoever added them, with the fix when they may edit the access list', async () => {
-    listParticipants.mockResolvedValue([OWNER])
+    listParticipants.mockResolvedValue(partial([OWNER]))
     listParticipantCandidates.mockResolvedValue([NEW])
-    addParticipant.mockResolvedValue([OWNER, { ...NEW, role: 'editor', turn_refusal: REFUSED, access_list_agent: 'ada' }])
+    addParticipant.mockResolvedValue(partial([OWNER, { ...NEW, role: 'editor', turn_refusal: REFUSED, access_list_agent: 'ada' }]))
     render(<ChatPeoplePanel sessionId="s1" myRole="owner" />)
     await screen.findByText('Op')
     await pickPerson('new', 'New')
@@ -138,7 +140,7 @@ describe('someone added who can read this but could not take a turn', () => {
   it('adding the line adds read only for that person and says they can take a turn now', async () => {
     const { CannotTakeATurn } = await import('./ChatPeople')
     const addLine = vi.fn().mockResolvedValue({})
-    listParticipants.mockResolvedValue([OWNER, { ...NEW, role: 'editor', turn_refusal: null }])
+    listParticipants.mockResolvedValue(partial([OWNER, { ...NEW, role: 'editor', turn_refusal: null }]))
     const onFixed = vi.fn()
     render(<CannotTakeATurn sessionId="s1" onFixed={onFixed} onDismiss={() => undefined} addLine={addLine}
       person={{ ...NEW, role: 'editor', joined_at: null, needs_key: false, test_key: false, turn_refusal: REFUSED,
@@ -160,9 +162,9 @@ describe('someone added who can read this but could not take a turn', () => {
   })
 
   it('someone who can take a turn gets no notice', async () => {
-    listParticipants.mockResolvedValue([OWNER])
+    listParticipants.mockResolvedValue(partial([OWNER]))
     listParticipantCandidates.mockResolvedValue([NEW])
-    addParticipant.mockResolvedValue([OWNER, { ...NEW, role: 'editor', turn_refusal: null }])
+    addParticipant.mockResolvedValue(partial([OWNER, { ...NEW, role: 'editor', turn_refusal: null }]))
     render(<ChatPeoplePanel sessionId="s1" myRole="owner" />)
     await screen.findByText('Op')
     await pickPerson('new', 'New')

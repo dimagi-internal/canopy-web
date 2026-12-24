@@ -1,18 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import { ApiError } from '@/api/problem'
+import type * as RunnerPairingsApi from '@/api/runnerPairings'
 
-const getRunnerDownloads = vi.fn()
+const getRunnerDownloads = vi.fn<typeof RunnerPairingsApi.getRunnerDownloads>()
 
-class FakeRunnerPairingError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-
-vi.mock('@/api/runnerPairings', () => ({ getRunnerDownloads, RunnerPairingError: FakeRunnerPairingError }))
+vi.mock(import('@/api/runnerPairings'), async (orig) => ({ ...(await orig()), getRunnerDownloads }))
 
 const { RunnerDownloads } = await import('./RunnerDownloads')
 
@@ -61,7 +55,7 @@ describe('RunnerDownloads', () => {
   })
 
   it('a 401 is treated as signed out', async () => {
-    getRunnerDownloads.mockRejectedValue(new FakeRunnerPairingError(401, 'Authentication required'))
+    getRunnerDownloads.mockRejectedValue(new ApiError(401, 'Authentication required'))
     render(<RunnerDownloads authed developerCommand={DEV} />)
     expect(await screen.findByRole('link', { name: 'Sign in to download' })).toBeTruthy()
   })

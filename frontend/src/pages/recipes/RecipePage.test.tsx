@@ -4,11 +4,12 @@ import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NEW_RUN, OLD_RUN, RECIPE } from './__fixtures__/recipes'
 
-const get = vi.fn()
-const runs = vi.fn()
-vi.mock('@/api/recipes', () => ({ getRecipe: (s: string) => get(s), listRecipeRuns: (s: string) => runs(s) }))
+const get = vi.fn<typeof RecipesApi.getRecipe>()
+const runs = vi.fn<typeof RecipesApi.listRecipeRuns>()
+vi.mock(import('@/api/recipes'), () => ({ getRecipe: (...a) => get(...a), listRecipeRuns: (...a) => runs(...a) }))
 
 import RecipePage, { diffLines } from './RecipePage'
+import type * as RecipesApi from '@/api/recipes'
 
 function page() {
   return renderWithRouter(<RecipePage />, { at: '/w/connect/recipes/rfi-outreach', path: '/w/:workspace/recipes/:slug' })

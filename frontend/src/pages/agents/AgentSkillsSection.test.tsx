@@ -7,10 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { listAgentSkills, type AgentSkillOut } from '@/api/agents'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { AgentSkillsSection } from './AgentSkillsSection'
+import type * as AgentsApi from '@/api/agents'
 
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  listAgentSkills: vi.fn(),
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  listAgentSkills: vi.fn<typeof AgentsApi.listAgentSkills>(),
 }))
 
 function skill(name: string, internal: boolean, id: number): AgentSkillOut {

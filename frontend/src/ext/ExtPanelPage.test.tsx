@@ -6,20 +6,20 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BrowserApp, BrowserHomeApp } from '@/api/workspaceApps'
+import type { BrowserApp, BrowserHomeApp, InstalledApp } from '@/api/workspaceApps'
 import { ExtensionLink, type Context } from './extensionBridge'
 
 const api = vi.hoisted(() => ({
-  listBrowserApps: vi.fn(),
-  listBrowserHome: vi.fn(),
-  getInstalledApp: vi.fn(),
+  listBrowserApps: vi.fn<typeof WorkspaceAppsApi.listBrowserApps>(),
+  listBrowserHome: vi.fn<typeof WorkspaceAppsApi.listBrowserHome>(),
+  getInstalledApp: vi.fn<typeof WorkspaceAppsApi.getInstalledApp>(),
 }))
-vi.mock('@/api/workspaceApps', () => api)
+vi.mock(import('@/api/workspaceApps'), () => api)
 const choicesApi = vi.hoisted(() => ({
-  getConnectionChoices: vi.fn(async () => ({ signin_path: 'canopy_web', gmail_mode: { 'dimagi/sales': 'local' } })),
-  setConnectionChoices: vi.fn(),
+  getConnectionChoices: vi.fn<typeof ConnectionsApi.getConnectionChoices>(async () => ({ signin_path: 'canopy_web', gmail_mode: { 'dimagi/sales': 'local' } })),
+  setConnectionChoices: vi.fn<typeof ConnectionsApi.setConnectionChoices>(),
 }))
-vi.mock('@/api/connections', () => choicesApi)
+vi.mock(import('@/api/connections'), () => choicesApi)
 // The frame itself is the sandbox; here only what the panel hands it matters.
 vi.mock('@/workspaceApps/AppFrame', () => ({
   AppFrame: ({ page, browser }: { page: { slug: string }; browser?: unknown }) => (
@@ -28,6 +28,9 @@ vi.mock('@/workspaceApps/AppFrame', () => ({
 }))
 
 import { SignedInPanel, siteHost } from './ExtPanelPage'
+import type * as WorkspaceAppsApi from '@/api/workspaceApps'
+import type * as ConnectionsApi from '@/api/connections'
+import { partial } from '@/testing/partial'
 
 const EXT = 'chrome-extension://lkbpnpoflndilnhefmhjpmdibdcopcfo'
 const GMAIL = 'https://mail.google.com/mail/u/0/#inbox/a'
@@ -44,10 +47,10 @@ const HOME: BrowserHomeApp[] = [{
   pages: [{ slug: 'today', title: 'Today' }, { slug: 'gmail-panel', title: 'Gmail panel' }], tab_hosts: ['mail.google.com'], providers: [],
 }]
 const page = (slug: string, title: string) => ({ slug, title, audience: 'member', role: 'member', kind: 'bundle' })
-const INSTALLED = {
+const INSTALLED = partial<InstalledApp>({
   key: 'sales', name: 'Sales', my_roles: ['member'], data_model: {}, settings: {}, connections: [],
   pages: [page('today', 'Today'), page('settings', 'Settings'), page('gmail-panel', 'Gmail panel')],
-}
+})
 
 const ctx = (url: string | null): Context => ({ tab: url ? { id: 7, url, title: 't' } : null, adapters: [{ name: 'gmail', ready: true }] })
 
@@ -132,8 +135,8 @@ describe('the side panel on a matching tab', () => {
 
 describe("the panel's Sign-ins", () => {
   it('ends the list of apps with the sign-in choice, and saves the way the person picks', async () => {
-    choicesApi.setConnectionChoices.mockImplementation(async (patch: { signin_path?: string }) =>
-      ({ signin_path: patch.signin_path ?? 'canopy_web', gmail_mode: { 'dimagi/sales': 'local' } }) as never)
+    choicesApi.setConnectionChoices.mockImplementation(async (patch) =>
+      ({ signin_path: patch.signin_path ?? 'canopy_web', gmail_mode: { 'dimagi/sales': 'local' } }))
     panel(OTHER)
     const section = await screen.findByTestId('panel-signin-choice')
     expect(section.textContent).toContain('How your apps reach Google and Salesforce')

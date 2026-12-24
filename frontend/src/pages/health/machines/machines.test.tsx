@@ -7,11 +7,14 @@ import type { MachineDetailOut, MachineOut, MachineTurnOut } from '@/api/machine
 import { MachinePage } from './MachinePage'
 import { MachinesPage } from './MachinesPage'
 import { chartPoints, lanes, machineState, memoryTop, rangeOf, recorded, size } from './machineWords'
+import type * as MachinesApi from '@/api/machines'
+import type * as WorkspaceAppsApi from '@/api/workspaceApps'
+import { partial } from '@/testing/partial'
 
-const api = vi.hoisted(() => ({ listMachines: vi.fn(), getMachine: vi.fn() }))
-vi.mock('@/api/machines', () => api)
-const apps = vi.hoisted(() => ({ listInstalledApps: vi.fn() }))
-vi.mock('@/api/workspaceApps', () => apps)
+const api = vi.hoisted(() => ({ listMachines: vi.fn<typeof MachinesApi.listMachines>(), getMachine: vi.fn<typeof MachinesApi.getMachine>() }))
+vi.mock(import('@/api/machines'), () => api)
+const apps = vi.hoisted(() => ({ listInstalledApps: vi.fn<typeof WorkspaceAppsApi.listInstalledApps>() }))
+vi.mock(import('@/api/workspaceApps'), () => apps)
 beforeEach(() => { apps.listInstalledApps.mockResolvedValue([]) })
 afterEach(() => cleanup())
 
@@ -118,7 +121,7 @@ describe('the pages', () => {
     await screen.findByRole('link', { name: 'fleet · machine 07fce6' })
     expect(screen.queryByRole('link', { name: 'See the AWS bill' })).toBeNull()
     cleanup()
-    apps.listInstalledApps.mockResolvedValue([{ key: 'aws-billing', enabled: true }])
+    apps.listInstalledApps.mockResolvedValue(partial([{ key: 'aws-billing', enabled: true }]))
     show('/w/dimagi/machines')
     const link = await screen.findByRole('link', { name: 'See the AWS bill' })
     expect(link.getAttribute('href')).toBe('/w/dimagi/apps/aws-billing')

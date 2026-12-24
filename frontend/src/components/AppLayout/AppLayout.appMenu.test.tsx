@@ -5,13 +5,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
-import type { AccountMenu, AccountMenuEntry, MenuEntryChildren } from '@/api/accountMenu'
+import type { AccountMenuEntry } from '@/api/accountMenu'
+import type * as AccountMenuApi from '@/api/accountMenu'
 
-const getAccountMenu = vi.fn<() => Promise<AccountMenu>>()
-const getEntryChildren = vi.fn<(id: string) => Promise<MenuEntryChildren>>()
-const setEntryChildren = vi.fn<(id: string, ids: string[] | null) => Promise<AccountMenu>>()
-vi.mock('@/api/accountMenu', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/api/accountMenu')>()),
+const getAccountMenu = vi.fn<typeof AccountMenuApi.getAccountMenu>()
+const getEntryChildren = vi.fn<typeof AccountMenuApi.getEntryChildren>()
+const setEntryChildren = vi.fn<typeof AccountMenuApi.setEntryChildren>()
+vi.mock(import('@/api/accountMenu'), async (importOriginal) => ({
+  ...(await importOriginal()),
   getAccountMenu,
   getEntryChildren,
   setEntryChildren,

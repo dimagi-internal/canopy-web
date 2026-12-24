@@ -7,9 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 
 import type { DowngradeReadinessOut } from '@/api/harness'
+import type * as HarnessApi from '@/api/harness'
 
-const getDowngradeReadiness = vi.fn<() => Promise<DowngradeReadinessOut>>()
-vi.mock('@/api/harness', () => ({ getDowngradeReadiness }))
+const getDowngradeReadiness = vi.fn<typeof HarnessApi.getDowngradeReadiness>()
+vi.mock(import('@/api/harness'), () => ({ getDowngradeReadiness }))
 
 const { DowngradeGuardCard } = await import('./DowngradeGuardCard')
 

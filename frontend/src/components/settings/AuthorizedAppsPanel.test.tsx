@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type * as TokensApi from '@/api/tokens'
 
-const listAuthorizedApps = vi.fn()
-const disconnectAuthorizedApp = vi.fn()
-vi.mock('@/api/tokens', () => ({ listAuthorizedApps, disconnectAuthorizedApp }))
+const listAuthorizedApps = vi.fn<typeof TokensApi.listAuthorizedApps>()
+const disconnectAuthorizedApp = vi.fn<typeof TokensApi.disconnectAuthorizedApp>()
+vi.mock(import('@/api/tokens'), () => ({ listAuthorizedApps, disconnectAuthorizedApp }))
 
 const { AuthorizedAppsPanel } = await import('./AuthorizedAppsPanel')
 

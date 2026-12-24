@@ -3,21 +3,24 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { withRouter } from '@/testing/render'
 import { enabled } from '@/testing/interact'
+import type * as LearningApi from '@/api/learning'
+import type * as WorkApi from '@/api/work'
+import { partial } from '@/testing/partial'
 
-const getMySessionLearning = vi.fn()
-const removeMySession = vi.fn()
-const restoreMySession = vi.fn()
-const declareMySessionProject = vi.fn()
-const undeclareMySessionProject = vi.fn()
-vi.mock('@/api/learning', () => ({
+const getMySessionLearning = vi.fn<typeof LearningApi.getMySessionLearning>()
+const removeMySession = vi.fn<typeof LearningApi.removeMySession>()
+const restoreMySession = vi.fn<typeof LearningApi.restoreMySession>()
+const declareMySessionProject = vi.fn<typeof LearningApi.declareMySessionProject>()
+const undeclareMySessionProject = vi.fn<typeof LearningApi.undeclareMySessionProject>()
+vi.mock(import('@/api/learning'), () => ({
   getMySessionLearning,
   removeMySession,
   restoreMySession,
   declareMySessionProject,
   undeclareMySessionProject,
 }))
-const listProjects = vi.fn()
-vi.mock('@/api/work', () => ({ listProjects }))
+const listProjects = vi.fn<typeof WorkApi.listProjects>()
+vi.mock(import('@/api/work'), () => ({ listProjects }))
 
 const { SessionLearningPanel, useSessionLearning } = await import('./SessionLearning')
 
@@ -77,10 +80,10 @@ describe('SessionLearningPanel', () => {
   })
 
   it('rejects a project canopy guessed, takes back a declared call, and ties it to another', async () => {
-    listProjects.mockResolvedValue([
+    listProjects.mockResolvedValue(partial([
       { handle: 'alpha', name: 'Alpha', workspace: 'acme' },
       { handle: 'beta', name: 'Beta', workspace: 'acme' },
-    ])
+    ]))
     const links = [
       { project: 'alpha', name: 'Alpha', tier: 'candidate', how: 'signals' },
     ]

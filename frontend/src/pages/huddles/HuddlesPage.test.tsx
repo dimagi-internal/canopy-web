@@ -1,21 +1,24 @@
 // @vitest-environment jsdom
 import { cleanup, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import type * as HuddlesApi from '@/api/huddles'
+import type * as CheckinsApi from '@/api/checkins'
+import { partial } from '@/testing/partial'
 
 const row = {
   id: 'work-fleet-20261006', type: 'work', team: 'fleet', leader: 'ada', members: ['eva', 'echo'],
   anchor_turn_id: 'a', created_at: new Date().toISOString(), finished: false, outcome_count: 2, rounds_dispatched: 2,
 }
-const listHuddles = vi.fn(async () => [row])
-vi.mock('@/api/huddles', () => ({ listHuddles, getHuddle: vi.fn() }))
+const listHuddles = vi.fn<typeof HuddlesApi.listHuddles>(async () => [row])
+vi.mock(import('@/api/huddles'), () => ({ listHuddles, getHuddle: vi.fn<typeof HuddlesApi.getHuddle>() }))
 const checkin = {
   id: 4, name: 'Weekly check-in', workspace: 'connect', agent: 'ada', format: 'huddle', agents: ['ada', 'hal'],
   cron: '0 9 * * 2', timezone: 'America/Denver', channel_id: 'C1', channel_name: 'canopy-support',
   lead_email: 'jj@dimagi.com', enabled: true, url: '/w/connect/agents/ada/projects/P7',
   project: { agent: 'ada', ref: 'P7', name: 'Canopy support', url: '/w/connect/agents/ada/projects/P7' },
 }
-const listCheckins = vi.fn(async () => [checkin])
-vi.mock('@/api/checkins', () => ({ listCheckins }))
+const listCheckins = vi.fn<typeof CheckinsApi.listCheckins>(async () => partial([checkin]))
+vi.mock(import('@/api/checkins'), () => ({ listCheckins }))
 const { HuddlesPage } = await import('./HuddlesPage')
 const { renderWithRouter } = await import('@/testing/render')
 afterEach(cleanup)

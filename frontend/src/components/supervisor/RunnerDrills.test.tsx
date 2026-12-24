@@ -3,15 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import type { RunnerDrillOut } from '@/api/drills'
+import type * as DrillsApi from '@/api/drills'
 
 // vi.mock is hoisted above these declarations by vitest's transform, but the
 // factory below isn't *called* until '@/api/drills' is actually imported —
 // which happens on the dynamic `import('./RunnerDrills')` below, well after
 // these consts are assigned (same pattern as RunnerAssignments.test.tsx).
-const startDrill = vi.fn<(runnerId: string, agents?: readonly string[]) => Promise<RunnerDrillOut[]>>()
-const listDrills = vi.fn<(runnerId: string) => Promise<RunnerDrillOut[]>>()
+const startDrill = vi.fn<typeof DrillsApi.startDrill>()
+const listDrills = vi.fn<typeof DrillsApi.listDrills>()
 
-vi.mock('@/api/drills', () => ({ startDrill, listDrills }))
+vi.mock(import('@/api/drills'), () => ({ startDrill, listDrills }))
 
 const { RunnerDrills } = await import('./RunnerDrills')
 

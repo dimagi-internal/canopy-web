@@ -5,9 +5,10 @@ import type { RunnerOut } from '@/api/harness'
 import { makeRunner } from '@/testing/factories'
 import { renderWithRouter } from '@/testing/render'
 import { RunnersPanel, fleetSummary, groupRunners } from './RunnersPanel'
+import type * as HarnessApi from '@/api/harness'
 
-const listRunners = vi.fn()
-vi.mock('@/api/harness', () => ({ listRunners: () => listRunners() }))
+const listRunners = vi.fn<typeof HarnessApi.listRunners>()
+vi.mock(import('@/api/harness'), () => ({ listRunners: (...a) => listRunners(...a) }))
 
 const FLEET = 'f0000000-0000-0000-0000-000000000001'
 

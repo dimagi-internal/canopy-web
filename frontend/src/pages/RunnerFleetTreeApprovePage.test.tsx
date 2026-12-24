@@ -4,12 +4,13 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 
 import type { RunnerFleetTreeOut } from '@/api/runnerFleetTrees'
+import type * as RunnerFleetTreesApi from '@/api/runnerFleetTrees'
 
-const getRunnerFleetTree = vi.fn<(id: string) => Promise<RunnerFleetTreeOut>>()
-const approveRunnerFleetTree = vi.fn<(id: string) => Promise<RunnerFleetTreeOut>>()
-const approveRunnerFleetTreeRsaKey = vi.fn<(id: string) => Promise<RunnerFleetTreeOut>>()
+const getRunnerFleetTree = vi.fn<typeof RunnerFleetTreesApi.getRunnerFleetTree>()
+const approveRunnerFleetTree = vi.fn<typeof RunnerFleetTreesApi.approveRunnerFleetTree>()
+const approveRunnerFleetTreeRsaKey = vi.fn<typeof RunnerFleetTreesApi.approveRunnerFleetTreeRsaKey>()
 
-vi.mock('@/api/runnerFleetTrees', () => ({ getRunnerFleetTree, approveRunnerFleetTree, approveRunnerFleetTreeRsaKey }))
+vi.mock(import('@/api/runnerFleetTrees'), () => ({ getRunnerFleetTree, approveRunnerFleetTree, approveRunnerFleetTreeRsaKey }))
 
 const { RunnerFleetTreeApprovePage } = await import('./RunnerFleetTreeApprovePage')
 

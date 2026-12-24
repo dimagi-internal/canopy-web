@@ -12,29 +12,35 @@ import type { RunnerOut } from '@/api/harness'
 import { makeMe, makeRunner } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
 import type { ZkStateOut } from '@/api/vault'
+import type * as AgentsApi from '@/api/agents'
+import type * as HarnessApi from '@/api/harness'
+import type * as DeviceKeysApi from '@/api/deviceKeys'
+import type * as SchedulesApi from '@/api/schedules'
+import type * as VaultApi from '@/api/vault'
+import { partial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  listAgentLicenses: vi.fn(),
-  getAgentDefaultOrder: vi.fn(),
-  getAgentRunnerRules: vi.fn(),
-  listRunners: vi.fn(),
-  listRunnerDeviceKeys: vi.fn(),
-  getAgentDeviceKeys: vi.fn(),
-  listSchedules: vi.fn(),
-  getZkState: vi.fn(),
+  listAgentLicenses: vi.fn<typeof AgentsApi.listAgentLicenses>(),
+  getAgentDefaultOrder: vi.fn<typeof AgentsApi.getAgentDefaultOrder>(),
+  getAgentRunnerRules: vi.fn<typeof AgentsApi.getAgentRunnerRules>(),
+  listRunners: vi.fn<typeof HarnessApi.listRunners>(),
+  listRunnerDeviceKeys: vi.fn<typeof DeviceKeysApi.listRunnerDeviceKeys>(),
+  getAgentDeviceKeys: vi.fn<typeof DeviceKeysApi.getAgentDeviceKeys>(),
+  listSchedules: vi.fn<typeof SchedulesApi.listSchedules>(),
+  getZkState: vi.fn<typeof VaultApi.getZkState>(),
 }))
-vi.mock('@/api/agents', () => ({
+vi.mock(import('@/api/agents'), () => ({
   listAgentLicenses: api.listAgentLicenses,
   getAgentDefaultOrder: api.getAgentDefaultOrder,
   getAgentRunnerRules: api.getAgentRunnerRules,
 }))
-vi.mock('@/api/harness', () => ({ listRunners: api.listRunners }))
-vi.mock('@/api/deviceKeys', () => ({
+vi.mock(import('@/api/harness'), () => ({ listRunners: api.listRunners }))
+vi.mock(import('@/api/deviceKeys'), () => ({
   listRunnerDeviceKeys: api.listRunnerDeviceKeys,
   getAgentDeviceKeys: api.getAgentDeviceKeys,
 }))
-vi.mock('@/api/schedules', () => ({ listSchedules: api.listSchedules }))
-vi.mock('@/api/vault', () => ({ getZkState: api.getZkState }))
+vi.mock(import('@/api/schedules'), () => ({ listSchedules: api.listSchedules }))
+vi.mock(import('@/api/vault'), () => ({ getZkState: api.getZkState }))
 const me = makeMe({ email: 'me@dimagi.com' })
 
 const { AgentHowItRuns, viewerReadiness, vaultReach } = await import('./AgentHowItRuns')
@@ -104,12 +110,12 @@ describe('AgentHowItRuns', () => {
     api.listAgentLicenses.mockResolvedValue([license(), license({ user_id: 2, email: 'b@dimagi.com', name: 'Beth', status: 'requested' })])
     api.listRunners.mockResolvedValue([runner('cloud-1'), runner('my-mac', { private: true, owner_email: 'me@dimagi.com' })])
     api.listRunnerDeviceKeys.mockResolvedValue([])
-    api.getAgentDefaultOrder.mockResolvedValue({ own: true, runners: [
+    api.getAgentDefaultOrder.mockResolvedValue(partial({ own: true, runners: [
       { runner_id: 'cloud-1', runner_name: 'cloud-1', kind: 'cloud', rank: 0, online: true, ready: true, enabled: true },
-    ] })
-    api.getAgentRunnerRules.mockResolvedValue([{ source: 'email', actor: '', rank: 0, runner_id: 'my-mac', runner_name: 'my-mac' }])
-    api.listSchedules.mockResolvedValue([{ enabled: true }, { enabled: false }, { enabled: true }])
-    api.getZkState.mockResolvedValue({ enabled: true, kv: 1, wraps: [], pending: [{ kind: 'device', target: 'k9', runner: 'cloud-1' }] })
+    ] }))
+    api.getAgentRunnerRules.mockResolvedValue(partial([{ source: 'email', actor: '', rank: 0, runner_id: 'my-mac', runner_name: 'my-mac' }]))
+    api.listSchedules.mockResolvedValue(partial([{ enabled: true }, { enabled: false }, { enabled: true }]))
+    api.getZkState.mockResolvedValue(partial({ enabled: true, kv: 1, wraps: [], pending: [{ kind: 'device', target: 'k9', runner: 'cloud-1' }] }))
     api.getAgentDeviceKeys.mockResolvedValue([key('k9', 'cloud-1')])
     renderApp(<AgentHowItRuns slug="hal" name="Hal" isAdmin={admin} />,
       { at: '/w/connect/agents/hal/settings', path: '/w/:workspace/agents/:slug/settings', me })
@@ -145,7 +151,7 @@ describe('AgentHowItRuns', () => {
 
   it('says an agent with no runner still runs in Claude Code', async () => {
     setup({ admin: false })
-    api.getAgentDefaultOrder.mockResolvedValue({ own: false, runners: [] })
+    api.getAgentDefaultOrder.mockResolvedValue(partial({ own: false, runners: [] }))
     api.getAgentRunnerRules.mockResolvedValue([])
     cleanup()
     renderApp(<AgentHowItRuns slug="hal" name="Hal" isAdmin={false} />, { me })

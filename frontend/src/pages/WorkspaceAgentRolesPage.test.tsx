@@ -6,15 +6,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentRoleOut, AgentRolesOut } from '@/api/agents'
 
 const { listAgentRoles, createAgentRole, changeAgentRole, deleteAgentRole, resetAgentRole } = vi.hoisted(() => ({
-  listAgentRoles: vi.fn(),
-  createAgentRole: vi.fn(),
-  changeAgentRole: vi.fn(),
-  deleteAgentRole: vi.fn(),
-  resetAgentRole: vi.fn(),
+  listAgentRoles: vi.fn<typeof AgentsApi.listAgentRoles>(),
+  createAgentRole: vi.fn<typeof AgentsApi.createAgentRole>(),
+  changeAgentRole: vi.fn<typeof AgentsApi.changeAgentRole>(),
+  deleteAgentRole: vi.fn<typeof AgentsApi.deleteAgentRole>(),
+  resetAgentRole: vi.fn<typeof AgentsApi.resetAgentRole>(),
 }))
-vi.mock('@/api/agents', () => ({ listAgentRoles, createAgentRole, changeAgentRole, deleteAgentRole, resetAgentRole }))
+vi.mock(import('@/api/agents'), () => ({ listAgentRoles, createAgentRole, changeAgentRole, deleteAgentRole, resetAgentRole }))
 
 import { WorkspaceAgentRolesPage } from './WorkspaceAgentRolesPage'
+import type * as AgentsApi from '@/api/agents'
 
 const role = (key: string, label: string, permissions: string[], over: Partial<AgentRoleOut> = {}): AgentRoleOut => ({
   key, label, description: '', permissions, can: [], defined_on: 'dimagi', builtin: false, contains_write: false,

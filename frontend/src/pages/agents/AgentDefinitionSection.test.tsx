@@ -8,20 +8,21 @@ import { renderWithRouter } from '@/testing/render'
 // The rules are the server's (apps/agent_definitions/tests); pinned here is that the page
 // offers Publish and Roll back only when the server says the viewer may, and that each
 // button calls its route.
-vi.mock('@/api/agentDefinitions', () => ({
-  getDefinition: vi.fn(),
-  listRevisions: vi.fn(),
-  getRevision: vi.fn(),
-  getRevisionDiff: vi.fn(),
-  getRevisionFile: vi.fn(),
-  publishRevision: vi.fn(),
-  discardRevision: vi.fn(),
-  rollbackTo: vi.fn(),
+vi.mock(import('@/api/agentDefinitions'), () => ({
+  getDefinition: vi.fn<typeof AgentDefinitionsApi.getDefinition>(),
+  listRevisions: vi.fn<typeof AgentDefinitionsApi.listRevisions>(),
+  getRevision: vi.fn<typeof AgentDefinitionsApi.getRevision>(),
+  getRevisionDiff: vi.fn<typeof AgentDefinitionsApi.getRevisionDiff>(),
+  getRevisionFile: vi.fn<typeof AgentDefinitionsApi.getRevisionFile>(),
+  publishRevision: vi.fn<typeof AgentDefinitionsApi.publishRevision>(),
+  discardRevision: vi.fn<typeof AgentDefinitionsApi.discardRevision>(),
+  rollbackTo: vi.fn<typeof AgentDefinitionsApi.rollbackTo>(),
 }))
 
 import { ApiError } from '@/api/problem'
 import * as api from '@/api/agentDefinitions'
 import { AgentDefinitionSection } from './AgentDefinitionSection'
+import type * as AgentDefinitionsApi from '@/api/agentDefinitions'
 
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const SHA = 'b'.repeat(64)

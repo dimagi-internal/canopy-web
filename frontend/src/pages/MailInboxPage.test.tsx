@@ -8,31 +8,34 @@ import { invalidAddresses, parseAddresses } from '@/components/mail/addresses'
 import { mailTiming } from '@/components/mail/MailClient'
 import { hasRemoteImages, sandboxedSrcDoc, senderWarning, splitQuoted } from '@/components/mail/MessageView'
 import { MailInboxPage } from '@/pages/MailInboxPage'
+import type * as MailApi from '@/api/mail'
+import type { MailMessageOut, MailThreadOut } from '@/api/mail'
+import { partial } from '@/testing/partial'
 
-const inboundMsg = {
+const inboundMsg = partial<MailMessageOut>({
   id: 1, direction: 'in', message_id: '<1@x>', from_addr: 'friend@example.org', from_name: 'Friend',
   to: ['jjackson@marshellis.com', 'pal@example.org'], cc: [], reply_to: [], subject: 'Lunch?', text: 'Noon on Friday?',
   html: '', delivery_status: '', verdicts: {}, created_at: '2026-11-02T20:00:00Z', attachments: [],
-}
+})
 const row = {
   thread_id: 't1', address: 'jjackson@marshellis.com', agent: '', subject: 'Lunch?', message_count: 1, unread: true,
   archived: false, last_message_at: '2026-11-02T20:00:00Z', forwarded: true, counterpart: 'friend@example.org',
   default_reply_to: [], messages: [],
 }
-const full = { ...row, default_reply_to: ['friend@example.org'], messages: [inboundMsg] }
+const full = partial<MailThreadOut>({ ...row, default_reply_to: ['friend@example.org'], messages: [inboundMsg] })
 
-vi.mock('@/api/mail', async (orig) => ({
-  ...(await orig<typeof import('@/api/mail')>()),
-  fetchInbox: vi.fn(async () => ({ items: [row], unread_total: 1, addresses: ['jjackson@marshellis.com'], agent_address: '', has_more: false })),
-  fetchMailThread: vi.fn(async () => full),
-  setMailThreadState: vi.fn(async () => ({ ...row, unread: false })),
-  replyToThread: vi.fn(async () => ({ ...inboundMsg, id: 2, direction: 'out' })),
-  sendMail: vi.fn(async () => ({ ...inboundMsg, id: 3, direction: 'out', thread_id: 't2' })),
-  fetchMailDrafts: vi.fn(async () => []),
-  saveMailDraft: vi.fn(async (_w: string, id: string) => ({ id, agent: '', thread_id: '', from_address: '', to: '', cc: '', bcc: '', subject: '', text: '', uploads: [], updated_at: '2026-11-02T20:00:00Z' })),
-  deleteMailDraft: vi.fn(async () => undefined),
-  deleteMailThread: vi.fn(async () => undefined),
-  emptyMailFolder: vi.fn(async () => undefined),
+vi.mock(import('@/api/mail'), async (orig) => ({
+  ...(await orig()),
+  fetchInbox: vi.fn<typeof MailApi.fetchInbox>(async () => partial({ items: [row], unread_total: 1, addresses: ['jjackson@marshellis.com'], agent_address: '', has_more: false })),
+  fetchMailThread: vi.fn<typeof MailApi.fetchMailThread>(async () => full),
+  setMailThreadState: vi.fn<typeof MailApi.setMailThreadState>(async () => partial({ ...row, unread: false })),
+  replyToThread: vi.fn<typeof MailApi.replyToThread>(async () => ({ ...inboundMsg, id: 2, direction: 'out' })),
+  sendMail: vi.fn<typeof MailApi.sendMail>(async () => ({ ...inboundMsg, id: 3, direction: 'out', thread_id: 't2' })),
+  fetchMailDrafts: vi.fn<typeof MailApi.fetchMailDrafts>(async () => []),
+  saveMailDraft: vi.fn<typeof MailApi.saveMailDraft>(async (_w: string, id: string) => partial({ id, agent: '', thread_id: '', from_address: '', to: '', cc: '', bcc: '', subject: '', text: '', uploads: [], updated_at: '2026-11-02T20:00:00Z' })),
+  deleteMailDraft: vi.fn<typeof MailApi.deleteMailDraft>(async () => undefined),
+  deleteMailThread: vi.fn<typeof MailApi.deleteMailThread>(async () => undefined),
+  emptyMailFolder: vi.fn<typeof MailApi.emptyMailFolder>(async () => undefined),
 }))
 
 beforeEach(() => {

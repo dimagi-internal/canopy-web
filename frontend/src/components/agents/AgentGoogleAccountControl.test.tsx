@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type * as AgentsApi from '@/api/agents'
 
-const api = vi.hoisted(() => ({ setAgentGoogleAccount: vi.fn() }))
-vi.mock('@/api/agents', () => api)
+const api = vi.hoisted(() => ({ setAgentGoogleAccount: vi.fn<typeof AgentsApi.setAgentGoogleAccount>() }))
+vi.mock(import('@/api/agents'), () => api)
 
 const { AgentGoogleAccountControl } = await import('./AgentGoogleAccountControl')
 

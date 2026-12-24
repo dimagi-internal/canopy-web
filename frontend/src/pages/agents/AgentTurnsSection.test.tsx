@@ -5,13 +5,15 @@
 // "Status reports" — a section on the Turns page, at `#status-reports`.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
 const { listAgentTurns, listAgentSyncs } = vi.hoisted(() => ({
-  listAgentTurns: vi.fn<() => Promise<{ items: unknown[] }>>(),
-  listAgentSyncs: vi.fn<() => Promise<{ items: unknown[] }>>(),
+  listAgentTurns: vi.fn<typeof AgentsApi.listAgentTurns>(),
+  listAgentSyncs: vi.fn<typeof AgentsApi.listAgentSyncs>(),
 }))
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
   listAgentTurns, listAgentSyncs,
 }))
 vi.mock('react-router-dom', async (orig) => ({
@@ -33,12 +35,12 @@ function renderTurns(hash = '') {
 
 describe('AgentTurnsSection status reports', () => {
   it('shows status reports in a #status-reports section', async () => {
-    listAgentTurns.mockResolvedValue({ items: [] })
-    listAgentSyncs.mockResolvedValue({ items: [
+    listAgentTurns.mockResolvedValue(partial({ items: [] }))
+    listAgentSyncs.mockResolvedValue(partial({ items: [
       { id: 9, title: 'September review', summary: 'went fine', doc_url: 'https://d/9',
         period_start: '2026-09-01T00:00:00Z', period_end: '2026-09-30T00:00:00Z',
         self_grades: { work: 'B' }, source: 'manager-sync', agent_slug: 'echo' },
-    ] })
+    ] }))
     renderTurns()
     const reports = await screen.findByRole('region', { name: 'Status reports' })
     expect(reports.id).toBe('status-reports')
@@ -47,8 +49,8 @@ describe('AgentTurnsSection status reports', () => {
   })
 
   it('says so when there are no status reports, rather than hiding the section', async () => {
-    listAgentTurns.mockResolvedValue({ items: [] })
-    listAgentSyncs.mockResolvedValue({ items: [] })
+    listAgentTurns.mockResolvedValue(partial({ items: [] }))
+    listAgentSyncs.mockResolvedValue(partial({ items: [] }))
     renderTurns()
     await waitFor(() => expect(screen.getByText('No status reports yet.')).toBeTruthy())
   })
@@ -56,11 +58,11 @@ describe('AgentTurnsSection status reports', () => {
   it('scrolls to the element named by the hash on mount (a turn id, and #status-reports)', async () => {
     const scroll = vi.fn()
     Element.prototype.scrollIntoView = scroll
-    listAgentTurns.mockResolvedValue({ items: [{
+    listAgentTurns.mockResolvedValue(partial({ items: [{
       id: 'abc-123', agent_slug: 'echo', title: 'A turn', summary: '', status: 'completed',
       task_ext_ids: [], work_product_urls: [], session_slug: '', share_token: '',
-    }] })
-    listAgentSyncs.mockResolvedValue({ items: [] })
+    }] }))
+    listAgentSyncs.mockResolvedValue(partial({ items: [] }))
     renderTurns('#abc-123')
     await waitFor(() => expect(document.getElementById('abc-123')).toBeTruthy())
     await waitFor(() => expect(scroll).toHaveBeenCalled())

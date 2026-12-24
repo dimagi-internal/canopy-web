@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { Huddle } from '@/api/huddles'
+import { partial } from '@/testing/partial'
+import type * as HuddlesApi from '@/api/huddles'
 
 // A fixture huddle: two members × three rounds, one joint proposal per co-sign
 // state (co-signed / amended / declined / still pending), one in-flight cell, one
 // hidden cell and one finished turn whose transcript has aged out.
-const huddle = {
+const huddle = partial<Huddle>({
   id: 'work-fleet-20261006', type: 'work', team: 'fleet', leader: 'ada', members: ['eva', 'echo', 'hal'],
   anchor_turn_id: 'a', created_at: new Date().toISOString(), finished: false, summary: '',
   deadline_at: null, outcome_count: 1, rounds_dispatched: 4,
@@ -48,10 +51,10 @@ const huddle = {
   ],
   outputs: [{ agent: 'eva', task_id: 1, ext_id: 'T41', title: 'Joint Q4 brief', status: 'suggested',
               assigned: 'eva', project: 'P3', url: '/w/connect/agents/eva/work' }],
-}
+})
 // The huddle the page loads; a test swaps it for one that proposed projects.
-let current: Record<string, unknown> = huddle
-vi.mock('@/api/huddles', () => ({ getHuddle: vi.fn(async () => current), listHuddles: vi.fn(async () => []) }))
+let current: Huddle = huddle
+vi.mock(import('@/api/huddles'), () => ({ getHuddle: vi.fn<typeof HuddlesApi.getHuddle>(async () => current), listHuddles: vi.fn<typeof HuddlesApi.listHuddles>(async () => []) }))
 vi.mock('@/components/activity/TurnTranscript', () => ({ TurnTranscript: () => <div>transcript</div> }))
 const { HuddlePage } = await import('./HuddlePage')
 const { renderWithRouter } = await import('@/testing/render')
@@ -137,7 +140,7 @@ it('lists outputs under their idea, with live status in plain words', async () =
 })
 
 it('renders a check-in huddle\'s proposals with the shared card, and links back to the project', async () => {
-  current = {
+  current = partial<Huddle>({
     ...huddle, outputs: [],
     checkin: { id: 4, name: 'Weekly check-in', channel_name: 'ai-champions-a', lead_email: 'shayoni@dimagi.com',
                run_id: 3, read: { messages: 12, first_ts: '', last_ts: '', since: '' },
@@ -156,7 +159,7 @@ it('renders a check-in huddle\'s proposals with the shared card, and links back 
       source_url: '', proposed_at: null, expires_at: null, owner_email: null, notes: '', decision_task: 'T9',
       decision_task_id: 9, decision_open: true, may_decide: false, backings: [], comments: [], partners: [],
     }],
-  }
+  })
   renderAt()
   expect(await screen.findByRole('article', { name: 'Proposed project: Prompt library' })).toBeTruthy()
   expect(screen.getByRole('article', { name: 'Proposed task: Write the FAQ' })).toBeTruthy()

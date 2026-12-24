@@ -3,9 +3,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type * as VaultApi from '@/api/vault'
+import { partial } from '@/testing/partial'
 
-const vault = vi.hoisted(() => ({ listSecretRequests: vi.fn() }))
-vi.mock('@/api/vault', () => vault)
+const vault = vi.hoisted(() => ({ listSecretRequests: vi.fn<typeof VaultApi.listSecretRequests>() }))
+vi.mock(import('@/api/vault'), () => vault)
 vi.mock('@/components/vault/SecretSealCard', () => ({
   SecretSealCard: ({ name, requestId }: { name: string; requestId?: string }) =>
     <div data-testid="seal-card">{name}:{requestId}</div>,
@@ -27,7 +29,7 @@ const req = (id: string, name: string, session_id: string | null) => ({
 
 describe('OpenSecretRequests', () => {
   it('shows a seal card per open request, saying where each was asked', async () => {
-    vault.listSecretRequests.mockResolvedValue([req('r1', 'kindora', null), req('r2', 'GITHUB_TOKEN', 's1')])
+    vault.listSecretRequests.mockResolvedValue(partial([req('r1', 'kindora', null), req('r2', 'GITHUB_TOKEN', 's1')]))
     page()
     expect((await screen.findAllByTestId('seal-card')).map((c) => c.textContent)).toEqual(['kindora:r1', 'GITHUB_TOKEN:r2'])
     expect(screen.getByText('Asked outside any of its chats')).toBeTruthy()

@@ -8,9 +8,10 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import type { WorkspaceOut } from '@/api/workspaces'
 import { makeMe } from '@/testing/factories'
+import type * as WorkspacesApi from '@/api/workspaces'
 
-const listWorkspaces = vi.fn<() => Promise<WorkspaceOut[]>>()
-vi.mock('@/api/workspaces', () => ({ listWorkspaces }))
+const listWorkspaces = vi.fn<typeof WorkspacesApi.listWorkspaces>()
+vi.mock(import('@/api/workspaces'), () => ({ listWorkspaces }))
 
 const { AppLayout } = await import('./AppLayout')
 const { AuthContext } = await import('@/auth/AuthProvider')

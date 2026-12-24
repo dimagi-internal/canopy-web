@@ -3,17 +3,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { makeMe } from '@/testing/factories'
+import type * as LearningApi from '@/api/learning'
+import type * as WorkspacesApi from '@/api/workspaces'
+import { makeWorkspace } from '@/testing/factories'
+import { partial } from '@/testing/partial'
 
 const render = (ui: ReactElement) => renderApp(ui, { me: makeMe({ user_id: 1 }) })
 
-const getMyLearning = vi.fn()
-const setMyLearning = vi.fn()
-const endMyLearning = vi.fn()
-const listMyRemovedSessions = vi.fn()
-const getMyDisclosure = vi.fn()
-const listReporting = vi.fn()
-const restoreMySession = vi.fn()
-vi.mock('@/api/learning', () => ({
+const getMyLearning = vi.fn<typeof LearningApi.getMyLearning>()
+const setMyLearning = vi.fn<typeof LearningApi.setMyLearning>()
+const endMyLearning = vi.fn<typeof LearningApi.endMyLearning>()
+const listMyRemovedSessions = vi.fn<typeof LearningApi.listMyRemovedSessions>()
+const getMyDisclosure = vi.fn<typeof LearningApi.getMyDisclosure>()
+const listReporting = vi.fn<typeof LearningApi.listReporting>()
+const restoreMySession = vi.fn<typeof LearningApi.restoreMySession>()
+vi.mock(import('@/api/learning'), () => ({
   restoreMySession,
   getMyLearning,
   setMyLearning,
@@ -24,7 +28,7 @@ vi.mock('@/api/learning', () => ({
 }))
 vi.mock('./LearningModeCard', () => ({ LearningModeCard: () => null }))
 vi.mock('./DirectSessionsCard', () => ({ DirectSessionsCard: () => null }))
-vi.mock('@/api/workspaces', () => ({ listWorkspaces: vi.fn().mockResolvedValue([{ slug: 'dimagi' }]) }))
+vi.mock(import('@/api/workspaces'), () => ({ listWorkspaces: vi.fn<typeof WorkspacesApi.listWorkspaces>().mockResolvedValue([makeWorkspace({ slug: 'dimagi' })]) }))
 
 const { LearningPanel } = await import('./LearningPanel')
 const { renderApp } = await import('@/testing/render')
@@ -54,7 +58,7 @@ afterEach(() => {
 describe('LearningPanel', () => {
   it('shows the four classes, changes one, and ends it all when the last is cleared', async () => {
     getMyLearning.mockResolvedValue(base(['individual']))
-    listMyRemovedSessions.mockResolvedValue([{ session_id: 's1', title: 'A removed chat' }])
+    listMyRemovedSessions.mockResolvedValue(partial([{ session_id: 's1', title: 'A removed chat' }]))
     getMyDisclosure.mockResolvedValue([{ day: '2026-11-20', learner: 'project-readers', reads: 3, sources: 2 }])
     listReporting.mockResolvedValue([])
     setMyLearning.mockResolvedValue(base(['individual', 'project']))
@@ -114,7 +118,7 @@ describe('LearningPanel', () => {
     listMyRemovedSessions.mockResolvedValue([{ session_id: 's1', title: 'A removed chat', workspace: 'dimagi' }])
     getMyDisclosure.mockResolvedValue([])
     listReporting.mockResolvedValue([])
-    restoreMySession.mockResolvedValue({ session_id: 's1', excluded: false, projects: [] })
+    restoreMySession.mockResolvedValue({ session_id: 's1', excluded: false, elsewhere: false, projects: [] })
     render(<LearningPanel />)
     const link = (await screen.findByText('A removed chat')).closest('a')
     expect(link?.getAttribute('href')).toBe('/w/dimagi/sessions/s1')

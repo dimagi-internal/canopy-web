@@ -2,13 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type * as AgentsApi from '@/api/agents'
+import type * as RunnerPairingsApi from '@/api/runnerPairings'
+import { partial } from '@/testing/partial'
 
 const authState = vi.hoisted(() => ({ value: { status: 'anonymous', user: null } as { status: string; user: unknown } }))
-const listAgents = vi.hoisted(() => vi.fn())
+const listAgents = vi.hoisted(() => vi.fn<typeof AgentsApi.listAgents>())
 vi.mock('@/auth/AuthProvider', () => ({ useAuth: () => authState.value }))
-vi.mock('@/api/agents', () => ({ listAgents }))
-const getRunnerDownloads = vi.hoisted(() => vi.fn())
-vi.mock('@/api/runnerPairings', () => ({ getRunnerDownloads, RunnerPairingError: class extends Error {} }))
+vi.mock(import('@/api/agents'), () => ({ listAgents }))
+const getRunnerDownloads = vi.hoisted(() => vi.fn<typeof RunnerPairingsApi.getRunnerDownloads>())
+vi.mock(import('@/api/runnerPairings'), async (orig) => ({ ...(await orig()), getRunnerDownloads }))
 const active = vi.hoisted(() => ({ value: null as string | null }))
 const memberships = vi.hoisted(() => ({ value: [] as { slug: string; role: string }[] }))
 vi.mock('@/workspace/WorkspaceProvider', () => ({
@@ -90,10 +93,10 @@ describe('GetStartedPage', () => {
 
   it('signed in, lists the agents of every workspace, all from canopy-agents', async () => {
     authState.value = { status: 'authenticated', user: { email: 'a@dimagi.com' } }
-    listAgents.mockResolvedValue({
+    listAgents.mockResolvedValue(partial({
       items: [agent('eva', 'dimagi', 'Chief of staff'), agent('ace', 'connect'), agent('echo', 'connect')],
       total: 3, offset: 0, limit: 200,
-    })
+    }))
     renderPage()
     const list = await screen.findByRole('list', { name: 'Agents you can install' })
     expect(within(list).getAllByRole('code').map((c) => c.textContent)).toEqual([
@@ -107,14 +110,14 @@ describe('GetStartedPage', () => {
 
   it('installs by plugin name, once per plugin, and skips agents with no plugin', async () => {
     authState.value = { status: 'authenticated', user: { email: 'a@dimagi.com' } }
-    listAgents.mockResolvedValue({
+    listAgents.mockResolvedValue(partial({
       items: [
         agent('ace', 'connect', 'Connect opportunities', 'connect-ace'),
         agent('ace-family', 'family', '', 'connect-ace'),
         agent('local', 'dimagi', '', null),
       ],
       total: 3, offset: 0, limit: 200,
-    })
+    }))
     renderPage()
     const list = await screen.findByRole('list', { name: 'Agents you can install' })
     expect(within(list).getAllByRole('code').map((c) => c.textContent)).toEqual([

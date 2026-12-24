@@ -5,6 +5,7 @@ import { renderWithRouter } from '@/testing/render'
 import type { DddNarrativeDetail, DddNarrativeVersion } from '@/api/ddd'
 import { NarrativeLanding } from './NarrativeLanding'
 import { cutRows } from './CutVideoList'
+import type * as DddApi from '@/api/ddd'
 
 /**
  * A recorded narrative is several short videos, one per cut. Its
@@ -12,10 +13,10 @@ import { cutRows } from './CutVideoList'
  * place; every other narrative keeps the one-paragraph story.
  */
 
-const detail = vi.hoisted(() => ({ current: null as unknown }))
-vi.mock('@/api/ddd', async (orig) => ({
-  ...(await orig<object>()),
-  getNarrative: vi.fn(async () => detail.current),
+const detail = vi.hoisted(() => ({ current: null as unknown as DddNarrativeDetail }))
+vi.mock(import('@/api/ddd'), async (orig) => ({
+  ...(await orig()),
+  getNarrative: vi.fn<typeof DddApi.getNarrative>(async () => detail.current),
 }))
 
 const NARRATION = [

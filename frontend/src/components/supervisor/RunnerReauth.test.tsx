@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunnerReauth } from './RunnerReauth'
 import type { RunnerMint } from '@/api/harness'
 import { passTime } from '@/testing/timers'
+import type * as HarnessApi from '@/api/harness'
 
 // Signing a cloud runner back in from a browser. The screen a human sees is
 // deliberately two steps — open a link, paste a code — so these tests are about
@@ -13,12 +14,12 @@ import { passTime } from '@/testing/timers'
 // never appear: a secret.
 
 const api = vi.hoisted(() => ({
-  getRunnerMint: vi.fn(),
-  startRunnerMint: vi.fn(),
-  submitRunnerMintCode: vi.fn(),
+  getRunnerMint: vi.fn<typeof HarnessApi.getRunnerMint>(),
+  startRunnerMint: vi.fn<typeof HarnessApi.startRunnerMint>(),
+  submitRunnerMintCode: vi.fn<typeof HarnessApi.submitRunnerMintCode>(),
 }))
 
-vi.mock('@/api/harness', () => api)
+vi.mock(import('@/api/harness'), () => api)
 
 const URL_ = 'https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=y'
 

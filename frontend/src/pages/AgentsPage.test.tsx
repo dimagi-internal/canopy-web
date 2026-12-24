@@ -2,10 +2,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type * as AgentsApi from '@/api/agents'
+import { partial, type DeepPartial } from '@/testing/partial'
+import type { AgentRosterRow } from '@/api/agents'
 
-const listAgentRoster = vi.hoisted(() => vi.fn())
+const listAgentRoster = vi.hoisted(() => vi.fn<typeof AgentsApi.listAgentRoster>())
 const role = vi.hoisted(() => ({ current: 'member' }))
-vi.mock('@/api/agents', () => ({ listAgentRoster }))
+vi.mock(import('@/api/agents'), () => ({ listAgentRoster }))
 vi.mock('@/workspace/WorkspaceProvider', () => ({
   useWorkspaceRole: () => role.current,
   useActiveWorkspace: () => 'dimagi',
@@ -20,13 +23,13 @@ afterEach(() => {
   role.current = 'member'
 })
 
-function agent(over: Record<string, unknown> = {}) {
-  return {
+function agent(over: DeepPartial<AgentRosterRow> = {}) {
+  return partial<AgentRosterRow>({
     slug: 'hal', name: 'Hal', description: 'A tech advisor.', workspace: 'dimagi', avatar_url: '', email: '',
     owner_email: null, turn_mode: 'manual', url: '/w/dimagi/agents/hal', last_turn_at: null, last_turn_status: '',
     turns_7d: 0, failed_7d: 0, open_tasks: 0, waiting_on_you: 0, active_projects: 0,
     ...over,
-  }
+  })
 }
 
 function show() {

@@ -4,24 +4,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { kid } from '@/vault/registry'
 import { b64u, endorse, generateKeyPair, jkt, openSealedValue } from '@/vault/zk'
 
-const putSealedKey = vi.fn()
-const roles = vi.fn()
-const holders = vi.fn()
-vi.mock('@/api/awsSealed', () => ({
-  listSealedRoles: () => roles(),
-  listSealedKeyHolders: () => holders(),
-  putSealedKey: (...a: unknown[]) => putSealedKey(...a),
-  deleteSealedKey: vi.fn(),
-  getAgentMachines: () => getAgentMachines(),
+const putSealedKey = vi.fn<typeof AwsSealedApi.putSealedKey>()
+const roles = vi.fn<typeof AwsSealedApi.listSealedRoles>()
+const holders = vi.fn<typeof AwsSealedApi.listSealedKeyHolders>()
+vi.mock(import('@/api/awsSealed'), () => ({
+  listSealedRoles: (...a) => roles(...a),
+  listSealedKeyHolders: (...a) => holders(...a),
+  putSealedKey: (...a) => putSealedKey(...a),
+  deleteSealedKey: vi.fn<typeof AwsSealedApi.deleteSealedKey>(),
+  getAgentMachines: (...a) => getAgentMachines(...a),
 }))
-const getAgentMachines = vi.fn()
-const addZkEndorsements = vi.fn()
-const getKeyset = vi.fn()
-vi.mock('@/api/vault', async (real) => ({ ...(await real<object>()), getKeyset: () => getKeyset(), addZkEndorsements: (...a: unknown[]) => addZkEndorsements(...a) }))
+const getAgentMachines = vi.fn<typeof AwsSealedApi.getAgentMachines>()
+const addZkEndorsements = vi.fn<typeof VaultApi.addZkEndorsements>()
+const getKeyset = vi.fn<typeof VaultApi.getKeyset>()
+vi.mock(import('@/api/vault'), async (real) => ({ ...(await real()), getKeyset: (...a) => getKeyset(...a), addZkEndorsements: (...a) => addZkEndorsements(...a) }))
 const unlock = vi.fn()
 vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: () => unlock(), element: null }) }))
 
 import { AwsSealedKeysPage } from './AwsSealedKeysPage'
+import type * as AwsSealedApi from '@/api/awsSealed'
+import type * as VaultApi from '@/api/vault'
+import { partial } from '@/testing/partial'
 
 const ROLE = { role: 'labs-readwrite', role_arn: 'arn:aws:iam::1:role/labs-jj-agent-readwrite', summary: '', standing: [],
                keys: [], key_name: 'AWS_ACCESS_KEY', approvers_binding: 'aws-role:labs-readwrite', standing_bindings: {} }
@@ -36,10 +39,10 @@ describe('AwsSealedKeysPage', () => {
   it('seals the pasted key in this browser, to you, under the seal canopy-web names, and clears the secret', async () => {
     const me = await generateKeyPair()
     roles.mockResolvedValue([ROLE])
-    holders.mockResolvedValue([{ user_id: '7', email: 'jj@dimagi.com', public_jwk: me.publicJwk, jkt: await jkt(me.publicJwk) }])
-    getKeyset.mockResolvedValue({ user_id: '7', public_jwk: me.publicJwk })
+    holders.mockResolvedValue(partial([{ user_id: '7', email: 'jj@dimagi.com', public_jwk: me.publicJwk, jkt: await jkt(me.publicJwk) }]))
+    getKeyset.mockResolvedValue(partial({ user_id: '7', public_jwk: me.publicJwk }))
     unlock.mockResolvedValue({ userId: '7', privateKey: me.privateKey, publicJwk: me.publicJwk, scalar: me.scalar })
-    putSealedKey.mockResolvedValue({})
+    putSealedKey.mockResolvedValue(partial({}))
     render(<AwsSealedKeysPage />)
     fireEvent.change(await screen.findByLabelText('Role'), { target: { value: 'labs-readwrite' } })
     fireEvent.change(screen.getByLabelText('Access key id'), { target: { value: 'AKIAEXAMPLEEXAMPLE12' } })
@@ -65,16 +68,16 @@ describe('AwsSealedKeysPage', () => {
     const rsa = { publicJwk, kid: await kid(publicJwk) }
     roles.mockResolvedValue([{ ...ROLE, standing: ['ada'], standing_bindings: { ada: 'aws-role:labs-readwrite@ada' } }])
     holders.mockResolvedValue([])
-    getAgentMachines.mockResolvedValue({
+    getAgentMachines.mockResolvedValue(partial({
       agent: 'ada', agent_id: '5', kv: 0, declared: [], stored: [],
       recipients: [{ kind: 'device', target, label: 'fleet-1 · key', public_jwk: box.publicJwk, key_jkt: target, rsa_public_jwk: rsa.publicJwk,
                      rsa_kid: rsa.kid, kem_algs: ['rsa-oaep-4096', 'ecdh-es'], reads_v3: true }],
       endorsements: [{ ...(await endorse(me.scalar, me.publicJwk, '5', 'device', target, box.publicJwk)), by: '7',
                        by_email: 'jj@dimagi.com', by_public_jwk: me.publicJwk }],
-    })
-    getKeyset.mockResolvedValue({ user_id: '7', public_jwk: me.publicJwk })
+    }))
+    getKeyset.mockResolvedValue(partial({ user_id: '7', public_jwk: me.publicJwk }))
     unlock.mockResolvedValue({ userId: '7', privateKey: me.privateKey, publicJwk: me.publicJwk, scalar: me.scalar })
-    putSealedKey.mockResolvedValue({})
+    putSealedKey.mockResolvedValue(partial({}))
     addZkEndorsements.mockResolvedValue({ stored: 1 })
     render(<AwsSealedKeysPage />)
     fireEvent.change(await screen.findByLabelText('Role'), { target: { value: 'labs-readwrite' } })
