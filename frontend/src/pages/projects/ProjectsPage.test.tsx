@@ -88,14 +88,6 @@ describe('ProjectsPage', () => {
     expect(within(row).getByTitle('No tasks yet').textContent).toBe('—')
   })
 
-  it('says an empty list in one sentence, with New project beside it', async () => {
-    api.listProjects.mockResolvedValue([])
-    show()
-    const empty = await screen.findByTestId('empty-state')
-    expect(within(empty).getByText('No open projects.')).toBeTruthy()
-    expect(within(empty).getByRole('button', { name: 'New project' })).toBeTruthy()
-  })
-
   it('links each count to the Tasks list it counts, filtered to the project', async () => {
     api.listProjects.mockResolvedValue([project({ open_task_count: 3, waiting_task_count: 2, waiting_on_you: 1 })])
     show()

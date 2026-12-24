@@ -13,6 +13,8 @@ from django.utils import timezone
 
 from apps.harness import capacity, clis, fleets, routing, runner_sync, sensitivity
 from apps.harness.models import Runner, RunnerFleet, RunnerLeave, Turn
+from apps.harness.session_ownership import NONE as NO_OWNER
+from apps.harness.session_ownership import Declared
 
 from . import access as session_access
 from . import activity as session_activity
@@ -588,7 +590,7 @@ def fork_runner_supported(runner) -> bool:
     return runner is not None and (runner.kind == Runner.CLOUD or runner.engine == Runner.ENGINE_CLAUDE_CLI)
 
 
-def fork_session(*, session: Session, turn_index: int, user) -> Session:
+def fork_session(*, session: Session, turn_index: int, user, ownership: Declared = NO_OWNER) -> Session:
     """A new session holding `session`'s conversation up to the end of the turn
     that `turn_index` belongs to, running in the SAME worktree on the same runner.
 
@@ -598,7 +600,8 @@ def fork_session(*, session: Session, turn_index: int, user) -> Session:
     first turn (`resolve_session` returns `fork`), and its first ship replaces these
     rows with ones derived from that copy (`ensure_transcript_identity`).
 
-    Files are shared, not forked: both sessions edit the one worktree.
+    Files are shared, not forked: both sessions edit the one worktree. `ownership` is what
+    its maker declared; a person who said nothing owns it (`ownership.born_of_person`).
 
     Raises LookupError when there is no such message, ValueError when the session
     cannot be forked (no Claude session, a runner that cannot, a message from
@@ -639,6 +642,7 @@ def fork_session(*, session: Session, turn_index: int, user) -> Session:
     with transaction.atomic():
         fork = services.create_session(
             workspace=session.workspace, created_by=user, agent=session.agent, relation=lineage.FORK,
+            ownership=ownership,
             project=session.project, title=f"Fork of {title}"[:200],
             metadata={
                 FORK_KEY: {"session_key": binding.session_key, "records": records,

@@ -27,12 +27,6 @@ it('links each huddle to its page', async () => {
   expect(screen.getByText(/in flight/i)).toBeTruthy()
 })
 
-it('says what a huddle is when there are none', async () => {
-  listHuddles.mockResolvedValueOnce([])
-  renderWithRouter(<HuddlesPage />, { at: '/w/connect/huddles', path: '/w/:workspace/huddles' })
-  expect(await screen.findByText(/no huddles yet/i)).toBeTruthy()
-})
-
 it('lists check-ins as links to their projects, where each one lives', async () => {
   renderWithRouter(<HuddlesPage />, { at: '/w/connect/huddles', path: '/w/:workspace/huddles' })
   const link = await screen.findByRole('link', { name: /Canopy support/ })

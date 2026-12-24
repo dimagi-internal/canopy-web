@@ -17,7 +17,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from apps.agents.models import AgentTask
-from apps.canopy_sessions import housekeeping, ownership
+from apps.canopy_sessions import housekeeping, judging, ownership
 from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionOwnershipEvent
 from apps.harness import runner_requirements as rr
 from apps.harness import session_sync, sweeps
@@ -240,7 +240,7 @@ def test_a_handoff_someone_else_asked_for_stays_open(w, cloud, case):
         card = AgentTask.objects.create(agent=w["hal"], title="Approve the deploy")
         Turn.objects.filter(chat_session=s).update(raised_from_task=card)
     if case == "handed_again":
-        ownership._log(s, SessionOwnershipEvent.HAND_OFF, before=ownership.HANDOFF, reason="your call")
+        ownership.log_event(s, SessionOwnershipEvent.HAND_OFF, before=ownership.HANDOFF, reason="your call")
     assert housekeeping.close_quiet(dry_run=False) == []
     s.refresh_from_db()
     assert s.status == Session.ACTIVE
@@ -338,7 +338,7 @@ def test_a_classification_error_is_fail_safe(w, monkeypatch):
     def boom(*a, **kw):
         raise RuntimeError("cannot read")
 
-    monkeypatch.setattr(ownership, "classify", boom)
+    monkeypatch.setattr(judging, "classify", boom)
     assert [r.action for r in housekeeping.settle(dry_run=False)] == ["left_open"]
     s.refresh_from_db()
     assert s.status == Session.ACTIVE
@@ -509,8 +509,8 @@ def test_the_runner_row_says_when_it_cannot_write_the_vaults_rsa_copies(w, setti
     "You can choose between two options:\n1. Accept these figures.\n2. Rebuild first.",
 ])
 def test_a_reply_that_waits_on_a_person_asks_something(reply):
-    assert ownership._asks_something(reply), reply
-    assert ownership.asking_line(reply)
+    assert judging.asks_something(reply), reply
+    assert judging.asking_line(reply)
 
 
 @pytest.mark.parametrize("reply", [
@@ -520,12 +520,12 @@ def test_a_reply_that_waits_on_a_person_asks_something(reply):
     "Posted the digest to #ds. No approvals pending.",
 ])
 def test_a_finished_report_asks_nothing(reply):
-    assert not ownership._asks_something(reply), reply
+    assert not judging.asks_something(reply), reply
 
 
 def test_the_waiting_line_is_the_handoff_reason():
     reply = "Summary of work.\n\n⏸ Session paused — waiting on you for: approval to send the reply above."
-    assert "approval to send the reply above" in ownership.asking_line(reply)
+    assert "approval to send the reply above" in judging.asking_line(reply)
 
 
 def test_a_reply_with_several_owner_lines_hands_over_all_of_them_first_first():
@@ -533,28 +533,28 @@ def test_a_reply_with_several_owner_lines_hands_over_all_of_them_first_first():
              "For Eva's owner: otto@dimagi.ai wants the dashboard source; decide whether to share it, and reply.\n\n"
              "For Eva's owner: confined turns need a way to read and reply on SES threads, which is a canopy fix.\n\n"
              "**Status: blocked. Nothing was sent.**")
-    why = ownership.asking_line(reply)
+    why = judging.asking_line(reply)
     assert why.startswith("For Eva's owner: otto@dimagi.ai wants the dashboard source")
     assert "SES threads" in why and len(why) <= ownership.REASON_MAX
     one = "Done.\n\nFor Eva's owner: give Otto read access?"
-    assert ownership.asking_line(one) == "For Eva's owner: give Otto read access?"
+    assert judging.asking_line(one) == "For Eva's owner: give Otto read access?"
 
 
 def test_the_reason_is_the_strongest_asking_line_not_the_last():
     reply = ("- Pre-send review ran on FR-0023 and fixed the quote.\n"
              "⏸ Session paused — waiting on you for: approval of the FR-0023 plan.\n"
              "- Skill self-check: it now checks for a live approval before `start`.")
-    assert "approval of the FR-0023 plan" in ownership.asking_line(reply)
+    assert "approval of the FR-0023 plan" in judging.asking_line(reply)
 
 
 def test_a_line_cut_by_the_tail_window_is_never_the_reason():
-    reply = "x" * (ownership.ASK_TAIL + 10) + " needs your approval mid-cut\n" + "Done. Shall I send it?"
-    assert ownership.asking_line(reply).startswith("Done. Shall I send it?")
+    reply = "x" * (judging.ASK_TAIL + 10) + " needs your approval mid-cut\n" + "Done. Shall I send it?"
+    assert judging.asking_line(reply).startswith("Done. Shall I send it?")
 
 
 def test_a_heading_reason_carries_the_ask_under_it():
     reply = "Turn done.\n\n**Needs your go**\n- Approve FR-0024 triage and plan v1 (drafts parked).\n- Nothing else."
-    assert "Approve FR-0024 triage" in ownership.asking_line(reply)
+    assert "Approve FR-0024 triage" in judging.asking_line(reply)
 
 
 def test_a_learning_run_that_asks_something_is_never_handed_to_anyone(w):

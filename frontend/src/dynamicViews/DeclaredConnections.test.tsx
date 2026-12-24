@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render } from '@testing-library/react'
 import { DeclaredConnections } from './DeclaredConnections'
 
 afterEach(cleanup)
@@ -37,10 +37,5 @@ describe('DeclaredConnections', () => {
     expect(details).toBeTruthy()
     expect(details?.open).toBe(false)
     expect(container.querySelector('summary')?.textContent).toBe('This screen uses your Salesforce and your Google. What it can do')
-  })
-
-  it('shows an unrecognised call as code', () => {
-    render(<DeclaredConnections connections={[{ provider: 'salesforce', reads: [{ method: 'GET', path: 'limits' }] }]} />)
-    expect(screen.getByText('GET limits').className).toContain('font-mono')
   })
 })

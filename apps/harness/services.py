@@ -32,6 +32,8 @@ from .dispatch_approval import KEY as DISPATCH_APPROVAL_KEY
 from .ledger import append_events
 from .models import Runner, RunnerDrill, Turn, TurnEvent
 from .routing import EXECUTING, MIDTURN_FAILED
+from .session_ownership import NONE as NO_OWNER
+from .session_ownership import Declared
 from .turn_agent_tokens import revoke_for_turn
 
 logger = logging.getLogger(__name__)
@@ -160,7 +162,7 @@ def enqueue_turn(
     job: str = "",
     job_repo: str = "",
     reads_for: int | None = None,
-    ownership=None,
+    ownership: Declared = NO_OWNER,
     closing=None,
     continues: Turn | None = None,
     dispatch_approval: dict | None = None,
@@ -193,8 +195,10 @@ def enqueue_turn(
     `dispatch_approval`: the person's yes this dispatch carries, already checked by the
     caller (`dispatch_approval.check`). Never taken from `origin_ref`.
 
-    `ownership` (`canopy_sessions.ownership.Declared`, decided by the route) is what the
-    session a runner makes for it is born with (`ownership.adopt_from_turn`).
+    `ownership` (`session_ownership.Declared`) is what the session a runner makes for it is
+    born with (`canopy_sessions.ownership.adopt_from_turn`). Every caller whose turn opens a
+    session says it: a route passes what `ownership.for_create` decided, canopy's own code
+    `own(agent)` (`tests/test_turns_say_who_owns_them.py`).
 
     `closing` (`canopy_sessions.close_policy.Setting`) is whether that session closes itself
     when finished, and the work it is for. Only `enabled` may come from a request.
@@ -363,7 +367,7 @@ def enqueue_turn(
                 prompt=prompt,
                 job=job,
                 job_repo=job_repo,
-                **(ownership.fields() if ownership is not None and ownership.ownership else {}),
+                **ownership.fields(),
                 **(closing.turn_fields() if closing is not None else {}),
                 origin_ref=origin_ref or {},
                 # The board card a dispatch names, so the card can tell work ran for

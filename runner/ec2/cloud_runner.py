@@ -8489,7 +8489,7 @@ def _check_sync_for_answers(runner_id: str) -> None:
     on when the version moved (the answer is delivered to the waiter there)."""
     answer = fetch_sync(runner_id, whole=False)
     if answer is not None:
-        act_on_sync(runner_id, answer)
+        act_on_sync(runner_id, answer, handoffs=False)
 
 
 def _drain_menu_answers(runner_id: str) -> None:
@@ -16543,16 +16543,74 @@ def _drain_handoffs(runner_id: str) -> None:
     _act_on_handoffs(runner_id, hc, payload.get("handoffs") or [])
 
 
+#: One thread hands work over at a time. Two uploads of one snapshot interleave, and canopy-web
+#: takes its parts in order: it refuses both. (A reconnect can start new chores while the old
+#: ones are still packing.)
+_HANDOFF_LOCK = threading.Lock()
+#: Tries of one upload when canopy-web is away, and the wait before each next one: a deploy's blip,
+#: well inside the time canopy-web gives the source (`handoff.CAPTURE_WAIT`).
+HANDOFF_TRIES = 3
+HANDOFF_RETRY_SECONDS = 5.0
+#: A transfer that failed is looked at again this soon, not at the next reconcile: by then canopy-web
+#: has sent the session on without its work.
+HANDOFF_AGAIN_SECONDS = 30.0
+
+
+class HandoffNotSent(OSError):
+    """canopy-web was away, or failed, while a snapshot was sent. Tried again; `error_report.NOT_OURS` covers it."""
+
+    def __init__(self, what: str, status: int):
+        super().__init__(f"{what} -> {status}")
+        self.code = status      # `_keep_warning` says it in canopy-web's log
+
+
+class HandoffRefused(RuntimeError):
+    """canopy-web answered a snapshot with a no: the two disagree about the protocol, which is a defect."""
+
+    def __init__(self, what: str, status: int):
+        super().__init__(f"{what} -> {status}")
+        self.code = status
+
+
+def _post_handoff(path: str, body: dict, what: str) -> None:
+    status, _ = _api("POST", path, body)
+    if status != 200:
+        away = status == 0 or status == 429 or status >= 500
+        raise (HandoffNotSent if away else HandoffRefused)(what, status)
+
+
+def _while_away(send) -> None:
+    """Run `send`, again from its start when canopy-web was away."""
+    for left in reversed(range(HANDOFF_TRIES)):
+        try:
+            return send()
+        except HandoffNotSent:
+            if not left or _stop:
+                raise
+        time.sleep(HANDOFF_RETRY_SECONDS)
+
+
 def _act_on_handoffs(runner_id: str, hc, items: list) -> None:
     """Pack or close each transfer in `items` (`/handoffs` or `/sync`)."""
-    for item in items:
-        try:
-            if item.get("capture"):
-                _capture_handoff(runner_id, hc, item)
-            elif item.get("close"):
-                _close_handoff(runner_id, item)
-        except Exception as exc:  # noqa: BLE001 — retried next tick
-            _log(f"handoff {str(item.get('id'))[:8]} failed: {exc}")
+    if not items:
+        return
+    if not _HANDOFF_LOCK.acquire(blocking=False):
+        # Another thread is at it. What this one was told is old once that ends: ask again then.
+        with _HANDOFF_LOCK:
+            sync_refresh()
+        return
+    try:
+        for item in items:
+            try:
+                if item.get("capture"):
+                    _capture_handoff(runner_id, hc, item)
+                elif item.get("close"):
+                    _close_handoff(runner_id, item)
+            except Exception as exc:  # noqa: BLE001 — tried again after HANDOFF_AGAIN_SECONDS
+                _log(f"handoff {str(item.get('id'))[:8]} failed: {exc}")
+                sync_again_in(HANDOFF_AGAIN_SECONDS)
+    finally:
+        _HANDOFF_LOCK.release()
 
 
 def _capture_handoff(runner_id: str, hc, item: dict) -> None:
@@ -16584,13 +16642,17 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
              {"ok": False, "error": str(exc)[:1000]})
         return
     parts = hc.chunks(archive)
-    for i, chunk in enumerate(parts):
-        status, _ = _api("POST", f"/runners/{runner_id}/handoffs/{hid}/archive",
-                         {"part": i, "parts": len(parts),
-                          "data": base64.b64encode(chunk).decode()})
-        if status != 200:
-            raise RuntimeError(f"upload part {i} -> {status}")
-    _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured", {"ok": True, "manifest": manifest})
+
+    def upload() -> None:
+        # From part 0 each time, which starts over on canopy-web: a part whose answer was lost may have arrived.
+        for i, chunk in enumerate(parts):
+            _post_handoff(f"/runners/{runner_id}/handoffs/{hid}/archive",
+                          {"part": i, "parts": len(parts), "data": base64.b64encode(chunk).decode()},
+                          f"upload part {i}")
+
+    _while_away(upload)
+    _while_away(lambda: _post_handoff(f"/runners/{runner_id}/handoffs/{hid}/captured",
+                                      {"ok": True, "manifest": manifest}, "captured"))
     what = ("a plain folder" if manifest.get("kind") == "folder"
             else manifest.get("branch") or "detached")
     _log(f"handoff {hid[:8]}: packed {wt.name} ({what}, {len(archive)} bytes)")
@@ -19912,6 +19974,12 @@ def sync_refresh() -> None:
         _SYNC["want"] = _SYNC["full"] = True
 
 
+def sync_again_in(seconds: float) -> None:
+    """Read `/sync` whole within `seconds`, though its version does not move: something it listed is not done."""
+    with _SYNC_LOCK:
+        _SYNC["at"] = min(_SYNC["at"], time.monotonic() - SYNC_RECONCILE_SECONDS + seconds)
+
+
 def _sync_due(now: float) -> tuple[bool, bool]:
     """(due, whole)."""
     reconcile = _SYNC["version"] is None or now - _SYNC["at"] >= SYNC_RECONCILE_SECONDS
@@ -19947,9 +20015,12 @@ def fetch_sync(runner_id: str, *, whole: bool, now: float | None = None) -> dict
     return body
 
 
-def act_on_sync(runner_id: str, answer: dict) -> None:
+def act_on_sync(runner_id: str, answer: dict, *, handoffs: bool = True) -> None:
     """Carry out what a `/sync` answer lists. Each list is whole, so acting on one
-    twice is what the drains did every tick: idempotent on the server's side."""
+    twice is what the drains did every tick: idempotent on the server's side.
+
+    `handoffs=False` leaves the transfers to the box's own loop, which is made to read
+    `/sync` again: packing takes minutes, and the caller has a person waiting."""
     for name, act in (
         ("session interrupts", lambda: _carry_out_interrupts(runner_id, answer.get("interrupts") or [])),
         ("menu answers", lambda: _deliver_menu_answers(runner_id, answer.get("answers") or [])),
@@ -19966,7 +20037,9 @@ def act_on_sync(runner_id: str, answer: dict) -> None:
                 _ship_backfills(runner_id, ct, answer.get("backfills") or [])
             except Exception as exc:  # noqa: BLE001
                 _log(f"sync backfills failed: {exc}")
-        hc = _handoff_core() if answer.get("handoffs") else None
+        if answer.get("handoffs") and not handoffs:
+            sync_refresh()
+        hc = _handoff_core() if handoffs and answer.get("handoffs") else None
         if hc is not None:
             try:
                 _act_on_handoffs(runner_id, hc, answer.get("handoffs") or [])

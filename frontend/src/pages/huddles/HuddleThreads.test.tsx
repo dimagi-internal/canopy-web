@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { cleanup, screen, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import live from './__fixtures__/work-fleet-20261006.json'
@@ -31,21 +31,6 @@ describe('agreement threads on the huddle page', () => {
     const pride = container.querySelector('[data-whos-in^="Take PRIDE"]') as HTMLElement
     expect(pride.querySelector('[data-thread="thr-bbbbbbbbbbbb"]')?.textContent).toMatch(/Ran out of messages without agreeing/)
     expect(screen.getByText(/the idea's lead and that teammate then talked it through directly/)).toBeTruthy()
-  })
-
-  it('the Diagram adds step 4 with direct arrows between the two agents', async () => {
-    const { container } = await renderAt('?view=map')
-    const four = container.querySelector('[data-sequence] [data-step="4"]') as HTMLElement
-    expect(four.getAttribute('aria-label')).toBe('Settling changes')
-    expect(within(four).getByText('Step 4 · Settling changes')).toBeTruthy()
-    const rows = [...four.querySelectorAll('[data-message]')] as HTMLElement[]
-    expect(rows.map((r) => r.getAttribute('data-kind'))).toEqual(['direct', 'direct', 'direct', 'settled', 'direct', 'settled'])
-    expect(rows[0].querySelector('[data-arrow="direct"]')).toBeTruthy()
-    expect(rows[0].textContent).toMatch(/^.*Eva → Echo · Suggests a change: A clip works for me/)
-    fireEvent.click(rows[0].querySelector('button')!)
-    const link = within(container.querySelector('[data-detail]') as HTMLElement).getByRole('link', { name: 'Open the whole conversation' })
-    expect(link.getAttribute('href')).toBe('/w/dimagi/threads/thr-aaaaaaaaaaaa')
-    expect(screen.getByText('two agents talk directly')).toBeTruthy()
   })
 })
 

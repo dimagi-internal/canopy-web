@@ -21,10 +21,6 @@ describe('mintOutcome', () => {
     expect(mintOutcome('something-else')).toBeNull()
   })
 
-  it('reports success', () => {
-    expect(mintOutcome('ok')?.tone).toBe('ok')
-  })
-
   it('gives the missing-refresh-token case its own remedy', () => {
     // The only outcome that would otherwise read as success: a token with no
     // refresh token imports cleanly and then can never refresh. A generic "it

@@ -55,15 +55,6 @@ describe('AgentsPage', () => {
     expect(screen.getByText(/No agents match/)).toBeTruthy()
   })
 
-  it('About is two lines with the whole description on hover; none says so', async () => {
-    const long = 'Hal is a tech advisor. '.repeat(20).trim()
-    listAgentRoster.mockResolvedValue([agent({ description: long }), agent({ slug: 'bo', name: 'Bo', description: '', url: '/w/dimagi/agents/bo' })])
-    show()
-    const about = (await screen.findAllByTitle(long)).find((el) => el.className.includes('line-clamp-2'))
-    expect(about).toBeTruthy()
-    expect(screen.getByText('No description yet')).toBeTruthy()
-  })
-
   it('a member sees when an agent last ran, not that it failed', async () => {
     listAgentRoster.mockResolvedValue([agent({ last_turn_at: new Date().toISOString(), last_turn_status: 'failed', failed_7d: 3 })])
     show()

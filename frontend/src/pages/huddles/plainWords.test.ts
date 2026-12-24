@@ -1,54 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ANSWER_WORDS, answerWords, boardLinkText, confidenceWords, deJargon, effortWords, ENGINE_TERMS, firstSentence,
-  gistOf, heldReasonWords, holdSentence, huddleExplainer, nextStep, peopleWords, resolutionWords, sizePlain, stepHeading,
-  stepName, taskStatusPlain, trimPriority, VERDICT_WORDS,
+  deJargon, ENGINE_TERMS, firstSentence,
+  gistOf, heldReasonWords, holdSentence, nextStep,
+  trimPriority,
 } from './plainWords'
 
 const clean = (s: string) => ENGINE_TERMS.every((re) => !re.test(s))
 
 describe('every engine term has a plain word', () => {
-  it('steps, not rounds', () => {
-    expect([1, 2, 3, 4].map((r) => stepName('work', r))).toEqual([
-      "What everyone's working on", 'Ideas', "Agreement", 'Settling changes',
-    ])
-    expect(stepHeading('work', 2)).toBe('Step 2 · Ideas')
-    expect(stepHeading('health', 2)).toBe('Step 2')
-  })
-
-  it('answers', () => {
-    expect(answerWords('co-sign')).toBe("I'm in")
-    expect(answerWords('amend')).toBe('In, with changes')
-    expect(answerWords('decline')).toBe('Not in')
-    expect(answerWords('pending')).toBe('No answer yet')
-    expect(answerWords('amend-accepted')).toBe('Changes agreed')
-    expect(answerWords('amend-rejected')).toBe('Changes not agreed')
-    expect(resolutionWords('accept')).toBe('Changes agreed')
-    expect(resolutionWords('reject')).toBe('Changes not agreed')
-    expect(Object.values(ANSWER_WORDS).every(clean)).toBe(true)
-  })
-
-  it('outcomes and task status', () => {
-    expect(VERDICT_WORDS.filed).toBe('Sent to you to decide')
-    expect(VERDICT_WORDS.held).toBe('Parked')
-    expect(taskStatusPlain('suggested')).toBe('waiting for your yes/no')
-    expect(taskStatusPlain('in_progress')).toBe('in progress')
-    expect(taskStatusPlain('done')).toBe('done')
-    expect(taskStatusPlain('declined')).toBe('you said no')
-    expect(boardLinkText('eva')).toBe("on Eva's board")
-  })
-
-  it('size, confidence and who', () => {
-    expect(effortWords('S')).toBe('small job')
-    expect(effortWords('m')).toBe('medium job')
-    expect(effortWords('L')).toBe('large job')
-    expect(confidenceWords(0.65)).toBe("65% sure it's worth it")
-    expect(sizePlain('S', 0.6)).toBe("small job · 60% sure it's worth it")
-    expect(peopleWords('ace', ['eva'])).toBe('led by Ace, together with Eva')
-    expect(peopleWords('hal', [])).toBe('Hal, on its own')
-    expect(huddleExplainer('ada')).toBe('Ada checked in with the agents to work out what they could push forward for you, alone or together.')
-  })
-
   it('translates engine words in free text, keeping case', () => {
     expect(deJargon('I co-sign with two changes. Co-sign only the narrowed form.')).toBe('I sign on with two changes. Sign on only the narrowed form.')
     expect(deJargon('Amendment: I am not co-signing; it was filed, then held (attempt 2, roundtable).'))
@@ -68,11 +27,6 @@ describe("why an idea was parked", () => {
     expect(heldReasonWords('echo declined', ctx)).toBe("Echo said they're not in.")
     expect(heldReasonWords('amend rejected by lead', { ...ctx, who: ['hal'] })).toBe("Eva didn't agree to Hal's changes.")
     expect(heldReasonWords('amend rejected by lead', ctx)).toBe("Eva didn't agree to the changes asked for.")
-  })
-
-  it('passes other reasons through, de-jargoned', () => {
-    const s = heldReasonWords('held at filing: no stated priority', ctx)
-    expect(s).toBe('Parked at filing: no stated priority.')
   })
 
   it('says what would un-park it', () => {

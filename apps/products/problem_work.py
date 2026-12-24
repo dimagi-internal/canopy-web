@@ -38,6 +38,7 @@ from apps.harness import auto_debug
 from apps.harness import initiator as who
 from apps.harness.models import FailureInvestigation, Runner, Turn
 from apps.harness.services import enqueue_turn
+from apps.harness.session_ownership import own
 from apps.workspaces import services as wsvc
 
 from . import problem_prompt, problems
@@ -224,7 +225,7 @@ def _send(product: Product, now: dt.datetime) -> None:
         prompt=problem_prompt.render(product, rows, agent),
         origin_ref={"auto_debug": lead.pk, "carries": [inv.pk for inv in waiting[1:]], "product": product.slug,
                     "session_title": f"{product.name}: {len(rows)} problem{'s' if len(rows) > 1 else ''}"},
-        initiator=who.system(via=auto_debug.PRODUCT_VIA, accountable=agent.owner))
+        initiator=who.system(via=auto_debug.PRODUCT_VIA, accountable=agent.owner), ownership=own(agent))
     for inv in waiting:
         inv.status, inv.debug_turn = Inv.OPEN, turn
         inv.save(update_fields=["status", "agent", "debug_turn", "triggers", "updated_at"])

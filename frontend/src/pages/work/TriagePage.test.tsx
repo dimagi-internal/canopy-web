@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { Route, Routes, useLocation } from 'react-router-dom'
 
 import type { TriageEntry } from '@/api/work'
+import { openMenu } from '@/testing/interact'
 
 const listTriage = vi.fn<(q: { project?: string }, ws?: string) => Promise<TriageEntry[]>>()
 const actOn = vi.fn<(key: string, action: string, comment?: string) => Promise<unknown>>()
@@ -154,7 +155,7 @@ describe('TriagePage', () => {
   it('keeps the rarer decisions in a menu', async () => {
     actOn.mockResolvedValue({})
     await show()
-    fireEvent.click(screen.getByRole('button', { name: 'More for CON-2' }))
+    await openMenu(screen.getByRole('button', { name: 'More for CON-2' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Snooze' }))
     await waitFor(() => expect(actOn.mock.calls[0]?.slice(0, 2)).toEqual(['CON-2', 'snooze']))
   })

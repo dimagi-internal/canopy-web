@@ -506,7 +506,8 @@ def fork_session(request: HttpRequest, session_id: uuid.UUID, payload: ForkIn):
     when its first message is sent; until then it holds a copy of the history.
 
     Needs a runner on the Claude CLI runtime (422 otherwise). 404 for an unknown
-    message; 409 when the cut would fall inside a turn that is still running."""
+    message; 409 when the cut would fall inside a turn that is still running. An agent
+    says who owns the fork (`ownership`, else 422 `ownership_required`)."""
     session = _session_or_404(request, session_id, write=True)
     _in_it_or_403(request, session)
     # A fork of a sensitive conversation carries its key, its people's wraps and its
@@ -514,9 +515,11 @@ def fork_session(request: HttpRequest, session_id: uuid.UUID, payload: ForkIn):
     # someone is (`access.can_share`), never an editor's.
     if sensitivity.is_sensitive(session) and not access.can_share(request.user, session):
         raise HttpError(403, sensitivity.NOT_OWNER_FORK)
+    declared = ownership.for_create(request.user, parent={"session": str(session.pk)},
+                                    asked=ownership.requested(payload), workspace_slug=session.workspace_id)
     try:
         fork = placement.fork_session(session=session, turn_index=payload.turn_index,
-                                     user=request.user)
+                                     user=request.user, ownership=declared)
     except LookupError as exc:
         raise HttpError(404, str(exc))
     except RuntimeError as exc:

@@ -19,6 +19,7 @@ from apps.common.schemas import StrictModel
 from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness.dispatch_marker import stamp_dispatched
+from apps.harness.session_ownership import own
 
 from . import Described, Kind, KindError, register
 from .agent_admin import agent_recipients
@@ -98,5 +99,6 @@ class AgentOutbound(Kind):
             prompt=stamp_dispatched(prompt, sender=sender),
             origin_ref={"trigger": "approval_request", "approval_request": request.pk,
                         "task_title": request.title},
-            initiator=who.for_user(user, via=f"approval:{request.key}", assurance=who.APPROVAL))
+            initiator=who.for_user(user, via=f"approval:{request.key}", assurance=who.APPROVAL),
+            ownership=own(agent))
         return {"agent": agent.slug, "action": p.action, "turn": str(turn.pk)}

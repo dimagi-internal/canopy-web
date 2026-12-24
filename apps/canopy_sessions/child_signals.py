@@ -20,7 +20,7 @@ remember to look:
   something, and the other sessions it messaged that turn instead (`side_send_note`). One message per turn.
   Never for a sensitive child: its words cannot be read to tell idle from just started.
   A child that DID report finished is closed at once when it is clearly done
-  (`ownership.reap` for that one session, the reaper's own rule).
+  (`reaper.reap` for that one session, the reaper's own rule).
 
 `child_failed.py` covers a turn that failed or was lost. Each message is canopy's own
 (`initiator.system`), accountable to the person behind the dispatching turn
@@ -46,7 +46,7 @@ from apps.harness.models import Turn
 from apps.harness.signals import session_menu_changed, turn_closed
 from apps.workspaces import links
 
-from . import access, lineage, ownership, send_paths, serializers, session_state, staleness
+from . import access, judging, lineage, ownership, reaper, send_paths, serializers, session_state, staleness
 from .models import Session
 
 logger = logging.getLogger(__name__)
@@ -299,11 +299,11 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
         # Its words cannot be read, so "idle" cannot be told from a laptop turn that has only just
         # started its session: it is left to the reaper, as before.
         return None
-    verdict, why = ownership.classify(child)
-    if verdict == ownership.UNSURE:
+    verdict, why = judging.classify(child)
+    if verdict == judging.UNSURE:
         return None  # its reply has not arrived yet, or cannot be read: the backstop tries again
-    asking = why if verdict == ownership.ASKS else ""
-    reply = ownership.last_agent_reply(child)
+    asking = why if verdict == judging.ASKS else ""
+    reply = judging.last_agent_reply(child)
     others = _side_sends_since(child, turn.created_at)
     told = _tell(child, via=VIA_IDLE, key=str(turn.pk), text=(
         "its turn ended and nothing more is queued, but it sent this conversation no report. "
@@ -327,7 +327,7 @@ def _close_if_done(child: Session) -> str | None:
 
     if not housekeeping.is_on(housekeeping.REAPER):
         return None
-    rows = ownership.reap(session_ids=[child.pk])
+    rows = reaper.reap(session_ids=[child.pk])
     return "closed" if any(r.action == ownership.REAPED for r in rows) else None
 
 
@@ -350,7 +350,7 @@ def idle_tick(now=None) -> int:
     how many parents were told or children closed."""
     now = now or timezone.now()
     in_flight = staleness.driving_turns().filter(status__in=list(Turn.NON_TERMINAL))
-    rows = (ownership.with_last_turn(
+    rows = (reaper.with_last_turn(
         Session.objects.filter(ownership=ownership.MANAGED, parent_session__isnull=False, reap_state="")
         .exclude(status=Session.ARCHIVED).exclude(parent_session__status=Session.ARCHIVED))
         .filter(_last_turn__gte=now - IDLE_WINDOW)

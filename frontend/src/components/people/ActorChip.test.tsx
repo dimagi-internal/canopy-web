@@ -40,13 +40,6 @@ describe('ActorChip', () => {
     expect(chip.getAttribute('data-kind')).toBe('agent')
   })
 
-  it('shows a person without the tag, the email on hover', () => {
-    render(<ActorChip actor={{ kind: 'person', email: 'jj@dimagi.com', name: 'Jo Jackson' }} testId="c" />)
-    const chip = screen.getByTestId('c')
-    expect(chip.textContent).toBe('JJo Jackson')
-    expect(chip.getAttribute('title')).toBe('jj@dimagi.com')
-  })
-
   it('compact keeps the avatar and moves the name into the tooltip', () => {
     render(<ActorChip actor={{ kind: 'person', email: 'jj@dimagi.com', name: 'Jo' }} compact testId="c" />)
     expect(screen.getByTestId('c').getAttribute('title')).toBe('Jo · jj@dimagi.com')

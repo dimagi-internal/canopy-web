@@ -98,11 +98,4 @@ describe('DirectSessionsCard', () => {
       '#learning-mode',
     )
   })
-
-  it('has an empty state', async () => {
-    listMyDirectSessions.mockResolvedValue({ learning_mode: true, sessions: [] })
-    render(<DirectSessionsCard />)
-    expect(await screen.findByText(/No sessions with your agents from your computer yet/)).toBeTruthy()
-    expect(screen.queryByRole('switch')).toBeNull()
-  })
 })

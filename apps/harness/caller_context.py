@@ -41,6 +41,7 @@ from apps.contacts.models import Contact
 
 from . import initiator as who
 from .models import Turn
+from .session_ownership import MANAGED
 
 logger = logging.getLogger(__name__)
 
@@ -549,7 +550,7 @@ def build(turn, *, reader_user=None) -> dict:
 
 def _managed_child(turn) -> dict | None:
     session = getattr(turn, "chat_session", None) or getattr(turn, "canopy_session", None)
-    if session is None or session.ownership != "managed":
+    if session is None or session.ownership != MANAGED:
         return None
     return {
         "session_id": str(session.pk),

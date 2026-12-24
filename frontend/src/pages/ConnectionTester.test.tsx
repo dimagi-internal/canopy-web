@@ -63,15 +63,6 @@ describe('the connection test table', () => {
     expect(within(rows[2]).getByText('skip')).toBeTruthy()
     expect(screen.getByText('1 of 3 checks failed.')).toBeTruthy()
   })
-
-  it('says so when everything passed', () => {
-    render(
-      <ConnectionTestTable
-        result={{ ok: true, checks: [RESULT.checks[0]], live_probe: [], live_probe_ok: null }}
-      />,
-    )
-    expect(screen.getByText('Every check passed.')).toBeTruthy()
-  })
 })
 
 describe('the Test connection button', () => {

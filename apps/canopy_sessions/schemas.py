@@ -268,8 +268,8 @@ class ContinueIn(Schema):
     text: str = ""
 
 
-class ForkIn(Schema):
-    """Body for POST /{session_id}/fork."""
+class ForkIn(OwnershipFields):
+    """Body for POST /{session_id}/fork. A person's own fork is theirs; an agent says who owns it."""
     # The message to fork at (`MessageOut.turn_index`). The fork keeps everything
     # up to the end of the turn this message belongs to.
     turn_index: int
@@ -815,12 +815,12 @@ class SessionOut(Schema):
     relation: str = ""
     #: Who drives it to done (apps/canopy_sessions/ownership.py): `managed` by an agent
     #: (`owner_agent_slug`'s; it reports back to its parent), `handoff` to `handoff_to` (an
-    #: email) for `handoff_reason`,
-    #: or "" (no parent, or older than the rule).
+    #: email) for `handoff_reason`, `own` (work canopy started: `owner_agent_slug`'s own),
+    #: or "" (a person's own conversation, or older than the rule).
     ownership: str = ""
     handoff_to: str | None = None
     handoff_reason: str = ""
-    #: The agent whose turn spawned it (the parent turn's agent).
+    #: The agent that drives it: its parent turn's, or for `own` the one running it.
     owner_agent_slug: str | None = None
     #: What the orphan reaper or the turn-end settle decided: "" | reaped | needs_judgment |
     #: settled; and when.

@@ -79,7 +79,8 @@ def _dispatch(world, bearer, *, on_behalf_of=None, **body):
     if on_behalf_of:
         headers["HTTP_X_CANOPY_ON_BEHALF_OF"] = on_behalf_of
     payload = {"agent_slug": "eva", "origin": "api", "idempotency_key": uuid.uuid4().hex,
-               "prompt": "republish the KB", "runner_id": str(world["cloud"].pk), **body}
+               "prompt": "republish the KB", "runner_id": str(world["cloud"].pk),
+               "ownership": "managed", **body}
     return Client().post("/api/harness/turns/", payload, content_type="application/json", **headers)
 
 
@@ -119,7 +120,7 @@ def test_a_chain_of_agents_keeps_the_person(world):
     wsvc.ensure_member(world["ws"], world["eva"].user, WorkspaceMembership.EDITOR)
     bearer = turn_agent_tokens.issue(eva_turn, world["laptop"])["token"]
     payload = {"agent_slug": "hal", "origin": "api", "idempotency_key": uuid.uuid4().hex,
-               "prompt": "and tell hal"}
+               "prompt": "and tell hal", "ownership": "managed"}
     r = Client().post("/api/harness/turns/", payload, content_type="application/json",
                       HTTP_AUTHORIZATION=f"Bearer {bearer}")
     assert r.status_code == 201, r.content

@@ -35,6 +35,7 @@ from apps.harness import services as harness
 from apps.harness.claim_reach import turn_reach
 from apps.harness.models import ActAsGrant, Turn
 from apps.harness.routing_orders import DEFINITION_JOB_PREFIX
+from apps.harness.session_ownership import own
 from apps.harness.signals import turn_closed
 
 logger = logging.getLogger(__name__)
@@ -99,7 +100,7 @@ def start(agent: Agent, rev: AgentDefinitionRevision, *, content: str, commit: s
         origin_ref={"definition_check": {"revision": rev.number, "branch": rev.branch}},
         initiator=(who.for_agent(admin_agent.slug, via=via) if admin_agent is not None
                    else who.for_user(by, via=via, assurance=who.INTERNAL)),
-        enqueued_by=by)
+        enqueued_by=by, ownership=own(agent))
     if not turn_reach(turn).runners:
         # The transaction is undone, and the turn with it.
         raise Refused(f"no runner can run {agent.slug}'s tests: publish with `canopy agent definition publish`, "

@@ -29,6 +29,7 @@ from . import initiator as who
 from .auto_debug import _in_tree, debugger_agent
 from .models import Turn
 from .services import enqueue_turn
+from .session_ownership import own
 
 VIA = "alert-work"
 SETTLE = dt.timedelta(hours=2)
@@ -96,6 +97,7 @@ def _start(agent, waiting, now):
         origin_ref={"alerts": [a.pk for a in rows],
                     "session_title": f"{n} alert{'s' if n > 1 else ''} to work"},
         initiator=who.system(via=VIA, accountable=agent.owner),
+        ownership=own(agent),
     )
     if not created:
         return None

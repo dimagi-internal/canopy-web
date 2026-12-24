@@ -138,17 +138,17 @@ def orphan_reap_every_s() -> float:
 
 
 def reap_orphan_sessions() -> None:
-    """The managed-child reaper (apps/canopy_sessions/ownership.py::reap), judging by
+    """The managed-child reaper (apps/canopy_sessions/reaper.py::reap), judging by
     progress: a child that reported back and is clearly inert is archived; one quiet for
     `SESSION_ORPHAN_TTL` without reporting back is marked `needs_judgment`; one still working
     is left alone. Never closes on doubt. With it, the long-quiet close
     (`housekeeping.close_quiet`). Nothing while its kill switch is off
     (`housekeeping.reaper_tick`)."""
-    from apps.canopy_sessions import housekeeping, ownership  # noqa: PLC0415 — canopy_sessions imports harness
+    from apps.canopy_sessions import housekeeping, reaper  # noqa: PLC0415 — canopy_sessions imports harness
 
     rows = housekeeping.reaper_tick()
     if rows:
-        logger.info("orphan reaper: %s", ownership.counts(rows))
+        logger.info("orphan reaper: %s", reaper.counts(rows))
 
 
 def settle_every_s() -> float:
@@ -159,11 +159,11 @@ def settle_unattended_sessions() -> None:
     """The turn-end settle's backstop (apps/canopy_sessions/housekeeping.py::settle): a
     finished unattended top-level session whose last reply had not arrived when its turn
     ended. Nothing while `SESSION_SETTLE_ENABLED` is off or its kill switch is."""
-    from apps.canopy_sessions import housekeeping, ownership  # noqa: PLC0415 — canopy_sessions imports harness
+    from apps.canopy_sessions import housekeeping, reaper  # noqa: PLC0415 — canopy_sessions imports harness
 
     rows = housekeeping.settle_tick()
     if rows:
-        logger.info("settle: %s", ownership.counts(rows, keys=()))
+        logger.info("settle: %s", reaper.counts(rows, keys=()))
 
 
 def handoff_nudge_every_s() -> float:

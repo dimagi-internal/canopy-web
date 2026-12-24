@@ -19,10 +19,12 @@ from django.utils import timezone
 
 from apps.agents import agent_ask
 from apps.agents.models import AgentSkill
+from apps.canopy_sessions import lineage
 from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness import turn_agent_tokens
 from apps.harness.models import Turn
+from apps.harness.session_ownership import MANAGED, Declared, own
 from apps.workspaces import services as wsvc
 
 from .models import AgentTask
@@ -113,7 +115,7 @@ def nudge_prompt(task: AgentTask) -> str:
 
 
 def create(*, agent, workspace, request, name: str, instructions: str, input, output_schema: dict,
-           routing: str, timeout_s: int, parent, initiator) -> AgentTask:
+           routing: str, timeout_s: int, parent, initiator, ownership: Declared) -> AgentTask:
     """The task and its one turn, in one transaction. The caller has already passed the
     turn gates (`api.create_agent_task`). A turn the agent's rules refuse outright (written
     CANCELLED by `enqueue_turn`) fails the task with the turn's own reason."""
@@ -136,6 +138,7 @@ def create(*, agent, workspace, request, name: str, instructions: str, input, ou
             enqueued_by=request.user,
             initiator=initiator,
             parent=parent,
+            ownership=ownership,
         )
         task.turn = turn
         fields = ["turn", "updated_at"]
@@ -173,8 +176,17 @@ def submit(task: AgentTask, result) -> list[dict]:
     errors = result_errors(task, result)
     if errors:
         return errors
-    _end(task, AgentTask.DONE, result=result)
+    if _end(task, AgentTask.DONE, result=result):
+        _tell_the_manager(task)
     return []
+
+
+def _tell_the_manager(task: AgentTask) -> None:
+    """The result is what the agent managing this work gets back, so a managed session that
+    submitted one has reported: it owes its parent no second report, and may be closed."""
+    session = task.turn.canopy_session if task.turn_id else None
+    if session is not None and session.ownership == MANAGED:
+        lineage.record_report(session, kind="final", final=True, by=task.created_by, agent_slug=task.agent.slug)
 
 
 def cancel(task: AgentTask) -> AgentTask:
@@ -311,6 +323,7 @@ def _nudge(task: AgentTask, ended) -> None:
             enqueued_by=task.created_by,
             initiator=asker,
             parent={"turn": ended},
+            ownership=own(task.agent),
         )
     except Exception:  # noqa: BLE001 — a nudge that cannot be sent fails the task, loudly
         logger.exception("agent task %s: could not send nudge %s", task.pk, n)

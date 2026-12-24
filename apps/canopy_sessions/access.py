@@ -92,6 +92,7 @@ from django.utils import timezone
 from apps.harness import runner_requirements as rr
 from apps.harness import runners, sensitivity
 from apps.harness.models import Runner, Turn
+from apps.harness.session_ownership import MANAGED
 
 from . import channel_bindings, staleness
 from .models import (
@@ -370,12 +371,12 @@ def _managed_child_q(user) -> Q:
     and close it (`ownership.py`). Never a `handoff` child: that is the person's."""
     if not getattr(user, "is_authenticated", False):
         return Q(pk__in=[])
-    return Q(ownership="managed", owner_agent__isnull=False, owner_agent__user=user)
+    return Q(ownership=MANAGED, owner_agent__isnull=False, owner_agent__user=user)
 
 
 def is_managing_agent(user, session) -> bool:
     """Whether `user` is the login of the agent whose turn spawned this `managed` child."""
-    return bool(getattr(user, "is_authenticated", False) and session.ownership == "managed"
+    return bool(getattr(user, "is_authenticated", False) and session.ownership == MANAGED
                 and session.owner_agent_id and session.owner_agent.user_id == user.pk)
 
 

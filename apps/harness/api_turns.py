@@ -158,7 +158,8 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     # agent's dispatch declares a mode, else 422 `ownership_required` / `spawn_cap`.
     from apps.canopy_sessions import close_policy, ownership  # noqa: PLC0415 — canopy_sessions imports harness
 
-    declared = ownership.for_create(
+    # Mail joins its sender's own thread: whoever posts it starts no work of theirs.
+    declared = ownership.NONE if payload.origin == Turn.ORIGIN_EMAIL else ownership.for_create(
         request.user, parent=payload.parent, asked=ownership.requested(payload),
         workspace_slug=agent.workspace_id if agent is not None else getattr(workspace, "slug", ""))
 

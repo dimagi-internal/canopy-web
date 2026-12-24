@@ -42,10 +42,11 @@ class ParentIn(Schema):
 
 
 class OwnershipFields(Schema):
-    """Who owns the child session a create makes. An agent's login creating a child
-    (one with a parent) must name `ownership`; `handoff` needs a one-line
-    `handoff_reason` and goes to `handoff_to` (an email or user id; default: the person
-    the parent turn works for). Refused 422 `ownership_required` otherwise."""
+    """Who owns the session a create makes. An agent must always say, under its own login or
+    acting as a person: `managed` (it drives it to done) or `handoff` (a named person takes
+    it over), which needs a one-line `handoff_reason` and goes to `handoff_to` (an email or
+    user id; default: the person the parent turn works for). There is no default: refused
+    422 `ownership_required` otherwise. A person may leave it out."""
 
     ownership: Ownership | None = None
     handoff_to: str | int | None = None
@@ -212,7 +213,7 @@ class TurnOut(Schema):
     parent_session_id: uuid.UUID | None = None
     parent_task: str = ""
     parent_claude_session: str = ""
-    # The ownership the session this turn makes is born with (`managed` / `handoff` / ""),
+    # The ownership the session this turn makes is born with (`managed` / `handoff` / `own` / ""),
     # and for a handoff whom (an email) and why (apps/canopy_sessions/ownership.py).
     ownership: str = ""
     handoff_to: str | None = None
