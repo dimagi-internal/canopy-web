@@ -120,4 +120,4 @@ def _record_read(runner, key, layers: list[dict]) -> None:
             workspace=runner.workspace,
         )
     except Exception:  # noqa: BLE001 - an audit hiccup must not deny a box its credentials
-        pass
+        logger.exception("credentials for runner %s were handed out with no audit record", runner.pk)

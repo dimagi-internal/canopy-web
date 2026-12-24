@@ -168,8 +168,8 @@ def write_replica(project, gz: Path) -> str:
     if previous:
         try:
             drive.files().delete(fileId=previous, supportsAllDrives=True).execute()
-        except Exception:  # noqa: BLE001 - a stale replica costs Drive space, not correctness
-            pass
+        except Exception as exc:  # noqa: BLE001 - a stale replica costs Drive space, not correctness
+            log.warning("knowledge base %s: its old Drive replica was not deleted: %s", kb.pk, type(exc).__name__)
     return made["id"]
 
 

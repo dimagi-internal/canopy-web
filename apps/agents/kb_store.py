@@ -35,6 +35,7 @@ from __future__ import annotations
 import base64
 import gzip
 import hashlib
+import logging
 import shutil
 import tempfile
 import threading
@@ -44,6 +45,8 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.utils import timezone
+
+logger = logging.getLogger(__name__)
 
 UPLOAD_TTL_SECONDS = 3600
 CONTENT_TYPE = "application/gzip"
@@ -160,8 +163,8 @@ def point(project, key: str, sha256: str, size: int, version=None) -> None:
 def delete_object(key: str) -> None:
     try:
         _client().delete_object(Bucket=_bucket(), Key=key)
-    except Exception:  # noqa: BLE001 - a stray old object costs storage, not correctness
-        pass
+    except Exception as exc:  # noqa: BLE001 - a stray old object costs storage, not correctness
+        logger.warning("knowledge base: an old object was not deleted: %s", type(exc).__name__)
 
 
 # ---- originals ----
