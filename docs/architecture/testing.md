@@ -38,8 +38,8 @@ as a user with a usable password, stays local and says why in its name.
 
 ### Isolation
 
-Each test runs in its own transaction on an in-memory SQLite database (`config/settings/test.py`),
-and the following hold for every test without asking:
+Each test runs in its own transaction, on PostgreSQL in CI (`config/settings/pgtest.py`) and on an
+in-memory SQLite database by default on your machine (`config/settings/test.py`). The following hold for every test without asking:
 
 - **An empty cache, and no process memo from the test before** (`conftest.py::_fresh_process_state`).
   The cache outlives a test's rolled-back rows, and SQLite hands the next test the same ids, so a
@@ -47,6 +47,8 @@ and the following hold for every test without asking:
   suite never clears the cache itself; a test that clears it mid-test to model a cache expiry
   still does. A new module-level memo keyed by row id or wall time is added to that fixture's
   list.
+- **A test that commits** (`transaction=True`) is cleaned up by deleting from the tables that hold
+  rows, not by Django's TRUNCATE of every table (`conftest.py::_empty_the_tables_with_rows`).
 - **Settings restored:** change settings through pytest-django's `settings` fixture, never with
   `@override_settings` on the same test (`conftest.py::_settings_are_restored`).
 - **No network:** DNS, GitHub plugin and release reads and passkey waits are stubbed for every test
@@ -75,8 +77,8 @@ Declared in `pyproject.toml`:
   `guard`, never this.
 - `slow_guard`: a guard too slow for every PR (a tenancy sweep over every route). It runs in the
   merge queue only.
-- `needs_migrations`: walks the real migration history. CI runs these on PostgreSQL, outside the
-  sharded job.
+- `needs_migrations`: walks the real migration history. CI runs these in `Migrations and packages`,
+  outside the sharded job.
 - `nightly`: an exhaustive walk run by `nightly-walks.yml`, not the merge queue.
 - `explicit_opt_in`: the test sees the real `ProjectOptIn` default instead of the conftest's
   opt-in for runner owners.
@@ -88,16 +90,25 @@ uv run pytest -n 4 tests/test_agents.py           # the files you touched
 uv run python scripts/guards.py                    # the guards
 uv run pytest -n 4 -m advisory                     # the advisory checks (frontend: npm run test:advisory)
 uv run pytest -n 4 -p randomly tests/test_x.py     # in a random order, as CI runs it
-PYTEST_SHARD=2/2 uv run pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
+PYTEST_SHARD=2/3 uv run pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
 ```
 
 `--nomigrations` is the default (`addopts`): without it every worker would replay the migration
 history first. A `needs_migrations` test is skipped then; run it with `--migrations`.
 Leave the whole suite to CI.
 
+SQLite ignores row locks, runs one writer at a time and is loose about types and lengths, so a test
+can pass here and fail in CI. Run it on PostgreSQL as CI does:
+
+```bash
+docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg18
+DATABASE_URL=postgres://postgres:postgres@localhost:5433/postgres \
+  uv run pytest --ds=config.settings.pgtest tests/test_x.py
+```
+
 ### CI
 
-The `Backend pytest` job runs the suite in two shards, each with one xdist worker per core and
+The `Backend pytest` job runs the suite on PostgreSQL in three shards, each with four xdist workers and
 in a fresh random order (`-p randomly`, seed printed at the top of the log). `PYTEST_SHARD=i/N`
 splits by whole files before collection, balanced by each file's measured seconds
 (`tests/fixtures/shard_weights.json`); a file with no measurement weighs the median, so a stale
@@ -107,6 +118,11 @@ weights from the last green queue runs' `backend-junit-*` artifacts (kept 14 day
 ```bash
 uv run python scripts/refresh_test_shard_weights.py --from-ci 10   # needs gh, signed in
 ```
+
+Every job takes its database from `.github/actions/postgres-test-db`: main's migrated dump, plus the
+migrations the PR adds, cloned once per worker (about 20 seconds). A push to main builds that dump
+from nothing, which proves the whole migration graph applies. The PR's `PR fast checks` runs the
+test files the PR changed on the same database.
 
 Each file weighs the median of its per-run seconds over the runs that ran it, so one slow run
 does not move the plan. The job's `--durations` lists what holds a shard up.

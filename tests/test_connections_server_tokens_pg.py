@@ -1,7 +1,7 @@
 """Two web workers refreshing one connection at once, against real row locks (Review Focus 4).
 
 SQLite has none, so `tests/test_connections_server_tokens.py` replays the interleavings. Skipped
-there; CI's `Backend pytest (PostgreSQL)` job runs this.
+there; CI's `Backend pytest` job runs this.
 """
 from __future__ import annotations
 

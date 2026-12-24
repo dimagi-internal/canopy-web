@@ -4,7 +4,7 @@ file and the fallback wherever they cannot be searched.
 
 These run on SQLite, where the halfvec column is just a column and there is no
 nearest-neighbour search; the search itself is covered on PostgreSQL by
-tests/test_kb_vectors_pg.py (CI's `Backend pytest (PostgreSQL)` job)."""
+tests/test_kb_vectors_pg.py (CI's `Backend pytest` job)."""
 from __future__ import annotations
 
 import pytest

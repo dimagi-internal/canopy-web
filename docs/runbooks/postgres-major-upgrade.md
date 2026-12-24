@@ -281,8 +281,8 @@ parameter group for 18 adds `client_connection_check_interval=60000`,
 **After the cutover**, so local and CI match production again (all done for 18):
 
 - **canopy-web**:
-  - `pgvector/pgvector:pg16` → `pgvector/pgvector:pg18` in `.github/workflows/ci.yml` (the service image, the `pgc` pg_dump/pg_restore image, and the second service at the end), `.github/workflows/pg-nightly.yml`, `.github/workflows/contract-nightly.yml` and `docker-compose.yml`.
-  - Bump the migrated-test-DB cache key `pg-testdb-v2-` → `pg-testdb-v3-` in `ci.yml`, because a pg16 dump must not be restored by the pg18 client path or the other way round. `pg-nightly.yml`'s key already includes the image id.
+  - `pgvector/pgvector:pg16` → `pgvector/pgvector:pg18` in `.github/workflows/ci.yml` (every service image and the changed-tests step), `scripts/ci_postgres_test_db.sh` (the `pgc` pg_dump/pg_restore image), `.github/workflows/contract-nightly.yml` and `docker-compose.yml`.
+  - Bump the migrated-test-DB cache key `pg-testdb-v2-` → `pg-testdb-v3-` in `.github/actions/postgres-test-db/action.yml`, because a pg16 dump must not be restored by the pg18 client path or the other way round.
   - Update the comment above the cache step and the "PostgreSQL 16.13, pgvector 0.8.1" line in `docs/architecture/deploy.md`.
 - **connect-labs**: move the postgis tag (`18-3.6` for this upgrade) in `mirror-ci-images.yml`, both service images in `ci.yml`, the test-DB cache key in `.github/actions/setup-pytest/action.yml`, and `docker-compose.yml`. Run `gh workflow run mirror-ci-images.yml --ref <branch>` on the PR branch first, so the new tag is in GHCR before the PR's own CI pulls it.
 - **ace-web**: `docker-compose.yml` `postgres:16` → `postgres:18` (local only).

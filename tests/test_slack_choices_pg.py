@@ -2,7 +2,7 @@
 """Two presses of one post, at once, against real row locks.
 
 SQLite has none, so `tests/test_slack_choices.py` can only replay the interleavings.
-Skipped there; CI's `Backend pytest (PostgreSQL)` job runs this.
+Skipped there; CI's `Backend pytest` job runs this.
 """
 from __future__ import annotations
 

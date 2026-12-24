@@ -2,7 +2,7 @@
 HNSW index, the filtered nearest-neighbour query, and vectors joining search through
 the project's MCP tool — kept working for a corpus that turns them on.
 
-Skipped on SQLite (the default test DB); CI's `Backend pytest (PostgreSQL)` job runs
+Skipped on SQLite (the default test DB); CI's `Backend pytest` job runs
 it against a pgvector/pgvector service (config/settings/pgtest.py)."""
 from __future__ import annotations
 

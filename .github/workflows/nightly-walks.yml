@@ -10,8 +10,7 @@ name: Exhaustive walks (nightly)
 #
 # Its second job lists the advisory checks that are off on main.
 #
-# Kept apart from pg-nightly.yml so that this run fails only when a walk does:
-# a failure here means someone's access to an agent changed. It files ONE
+# A failed walk means someone's access to an agent changed. It files ONE
 # tracking issue (label `nightly-walks`), comments on it each failing night, and
 # closes it on the first green one.
 
@@ -47,11 +46,29 @@ jobs:
       - name: Sync dependencies
         run: uv sync --extra dev
 
+      # The real read-profile guard, which the canopy plugin ships: without it the crafted
+      # commands in tests/test_default_read_profile_adversarial.py are skipped everywhere.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dimagi-internal/canopy
+          path: canopy-plugin
+          sparse-checkout: plugins/canopy/hooks
+
+      - name: Attack the default read profile
+        env:
+          CANOPY_PLUGIN_HOOKS: ${{ github.workspace }}/canopy-plugin/plugins/canopy/hooks
+        run: |
+          set -o pipefail
+          uv run pytest -n auto --nomigrations tests/test_default_read_profile_adversarial.py \
+            -q -rfEs -p no:cacheprovider 2>&1 | tee /tmp/pytest.log
+          ! grep -q "is not checked out" /tmp/pytest.log
+
       - name: Run the walks
+        if: "!cancelled()"
         run: |
           set -o pipefail
           uv run pytest -n auto --nomigrations -m "nightly and not needs_migrations" \
-            -q -rfE -p no:cacheprovider --durations=10 2>&1 | tee /tmp/pytest.log
+            --ignore=canopy-plugin -q -rfE -p no:cacheprovider --durations=10 2>&1 | tee -a /tmp/pytest.log
 
       - name: Report failures in the tracking issue
         if: failure()

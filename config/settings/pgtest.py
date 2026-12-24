@@ -1,8 +1,7 @@
-"""Test settings on PostgreSQL — for the suites that need what SQLite lacks
-(pgvector: `tests/test_kb_vectors_pg.py`). CI's `Backend pytest (PostgreSQL)` job
-points DATABASE_URL at a pgvector/pgvector service; locally:
+"""Test settings on PostgreSQL: what CI runs the whole suite on. Its jobs point
+DATABASE_URL at a pgvector/pgvector service; locally:
 
-    docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg16
+    docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg18
     DATABASE_URL=postgres://postgres:postgres@localhost:5433/postgres \
       uv run pytest --ds=config.settings.pgtest tests/test_kb_vectors_pg.py
 
@@ -12,3 +11,6 @@ from .test import *  # noqa: F401, F403
 from .base import env
 
 DATABASES = {"default": env.db("DATABASE_URL")}
+# A socket directory, when the server shares this machine: cheaper per query than TCP.
+if socket_dir := env.str("PG_TEST_SOCKET", default=""):
+    DATABASES["default"]["HOST"] = socket_dir

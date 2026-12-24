@@ -17,7 +17,7 @@ checks the invariant the locking exists for:
 * the ledger (`ledger.append_events`): concurrent appenders to one turn serialize on
   its `SELECT … FOR UPDATE`, so no append dies on the per-turn seq index.
 
-Skipped on SQLite; CI's `Backend pytest (PostgreSQL)` job runs it.
+Skipped on SQLite; CI's `Backend pytest` job runs it.
 """
 from __future__ import annotations
 

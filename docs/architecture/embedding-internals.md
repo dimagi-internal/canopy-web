@@ -64,7 +64,7 @@ Import name `canopy_sdk`; modules `.contract`, `.host`, `.consumer`, `.django`
   `dimagi-canopy @ git+https://github.com/dimagi-internal/canopy-web@dimagi-canopy-v<version>#subdirectory=sdk/python`.
 - **Touching `sdk/python/src` requires that bump** (and `canopy_sdk.__version__`
   + `CHANGELOG.md`) — guarded in the `PR fast checks` job (the SDK's own suite runs in
-  `Backend pytest (PostgreSQL)`), required through the `Backend tests` gate.
+  `Migrations and packages`), required through the `Backend tests` gate.
 
 ## The embedded widget is canopy's chat page
 
