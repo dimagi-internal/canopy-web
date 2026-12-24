@@ -25,6 +25,7 @@ import { WorkspaceControlsCard } from '@/components/supervisor/WorkspaceControls
 import { SessionFeed } from '@/components/supervisor/SessionFeed'
 import { SignInRequests } from '@/components/supervisor/SignInRequests'
 import { ActAsRequests } from '@/components/supervisor/ActAsRequests'
+import { useSupervisorReads } from '@/components/supervisor/useSupervisorReads'
 import { useLiveSupervisor } from '@/hooks/useLiveSupervisor'
 import { usePolled } from '@/hooks/usePolled'
 import { RunnerStatus } from '@/components/supervisor/RunnerStatus'
@@ -83,6 +84,8 @@ type Screen = (typeof SCREENS)[number]['id']
 // readable and answerable in place. Waiting on you, Sessions,
 // Agents and Runners are separate screens reached from the header menu.
 export default function SupervisorPage(): JSX.Element {
+  // The header's two numbers, readable by the agent in the panel from any screen.
+  useSupervisorReads()
   const [agents, setAgents] = useState<AgentOut[] | null>(null)
   const [runners, setRunners] = useState<RunnerOut[] | null>(null)
   const [waiting, setWaiting] = useState<TaskOut[] | null>(null)

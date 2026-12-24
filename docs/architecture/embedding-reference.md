@@ -93,7 +93,8 @@ module docstring is the design. What holds:
   and the DPoP gate verifies the token at `/api/mcp/`.
 - **Pages declare their selection** with `usePageState` and a `backing_tool`. On `/ide` and
   `/supervisor`'s feed that is the page action `page_reviewCloseCandidates`, answered by the person's own tab, because an owner's turn
-  runs on the agent's own login and reads none of their sessions. Minting on a page with a View records
+  runs on the agent's own login and reads none of their sessions. `/supervisor`'s alerts and waiting tasks work the same way
+  (`frontend/src/components/supervisor/useSupervisorReads.ts`). Minting on a page with a View records
   that View in the site's UI index (`self_host._index_views`).
 
 **Turning it on** (everything is off until all of it is set; `self_host.py` "Off until configured"):
