@@ -397,7 +397,7 @@ def recheck_sockets(session_id, *, user_ids=()) -> None:
 def create_session(*, workspace, created_by=None, agent=None, project: str = "", title: str = "",
                    metadata: dict | None = None, contact=None, parent=None,
                    conversation_key: dict | None = None, cli: str = "",
-                   relation: str = "", ownership=None) -> Session:
+                   relation: str = "", ownership=None, closing=None) -> Session:
     """One way to start a conversation, whoever starts it. A USER owns it (a
     participant row, SP3 multiplayer); a CONTACT has no account, so the session
     records them on `contact` instead and has no creator — which is what keeps
@@ -408,8 +408,11 @@ def create_session(*, workspace, created_by=None, agent=None, project: str = "",
     parent's people.
 
     `ownership` is what `ownership.for_create` decided for an agent's child; a person's
-    own branch or fork is handed to them (`ownership.born_of_person`)."""
+    own branch or fork is handed to them (`ownership.born_of_person`).
+
+    `closing` (`close_policy.Setting`) is whether it closes itself when finished, and its work."""
     # Atomic so a session never exists without its owner. Local imports avoid a cycle.
+    from . import close_policy  # noqa: PLC0415 — cycle: close_policy -> ownership -> control -> services
     from . import ownership as owning  # noqa: PLC0415 — cycle: ownership -> control -> services
     from .models import SessionParticipant
     from .participants import ensure_participant
@@ -438,6 +441,7 @@ def create_session(*, workspace, created_by=None, agent=None, project: str = "",
         session._offered_key = conversation_key
         owning.stamp(session, ownership if ownership is not None and ownership.ownership
                      else owning.born_of_person(relation, created_by))
+        close_policy.stamp(session, closing)
         session.save(force_insert=True)
         if created_by is not None:
             ensure_participant(session, created_by, SessionParticipant.OWNER)

@@ -12,6 +12,7 @@ from pydantic import AliasChoices, Field, field_validator
 from apps.harness import clis
 from apps.harness.schemas import (
     ChatSendOrigin,
+    ClosingFields,
     Ownership,
     OwnershipFields,
     ParentIn,
@@ -54,7 +55,7 @@ class ConversationKeyIn(Schema):
     recipient_jkt: str
 
 
-class SessionCreateIn(OwnershipFields):
+class SessionCreateIn(OwnershipFields, ClosingFields):
     agent_slug: str | None = None
     # An agentless PROJECT chat: the repo checkout to drive. Mutually exclusive
     # with agent_slug.
@@ -795,6 +796,9 @@ class SessionOut(Schema):
     # What the agent said when it last handed back (`asks` | `finished` | ""): the raw
     # signal `attention.qualifier` reads, which counts only for the turn it was set in.
     handback: str = ""
+    # Whether it closes itself when its work is finished (`close_policy`): true, false (it
+    # stays open until a person closes it), or null when nobody said.
+    close_when_finished: bool | None = None
     # What this conversation's host requires of the runner it runs on (e.g.
     # `sensitive_data`), so placement offers only runners whose `flags` include every one.
     # A malformed stored value comes back as an entry no runner can declare.
@@ -1079,6 +1083,16 @@ class LineageStatsOut(Schema):
     agents: list[LineageStatsRowOut]
 
 
+class SessionClosingOut(Schema):
+    """Whether the session closes itself, and what it is waiting for."""
+    enabled: bool | None = None
+    set_at: dt.datetime | None = None
+    #: The kind of work it is for (`brain_finding`, `readiness_drill`), "" for none named.
+    work_kind: str = ""
+    #: What the end-of-turn check would do now, and why. "" unless `enabled` on an open session.
+    now: str = ""
+
+
 class SessionInfoOut(Schema):
     """Everything canopy stores about a session, in one read — for the Session
     info panel. `session` is the same shape the list and detail reads serve."""
@@ -1103,6 +1117,8 @@ class SessionInfoOut(Schema):
     github_identity: GithubIdentityOut = GithubIdentityOut()
     #: Its ownership log, oldest first (apps/canopy_sessions/ownership.py).
     ownership_log: list[OwnershipEventOut] = []
+    #: Whether it closes itself when finished (apps/canopy_sessions/close_policy.py).
+    closing: SessionClosingOut = SessionClosingOut()
     #: Its child sessions you can read, newest first.
     children: list[ChildSessionOut] = []
     #: The approvals agents carried out of this session into work they dispatched, newest first.
@@ -1797,6 +1813,12 @@ class ReportBackIn(Schema):
     #: An agent's own live turn in the child session (the caller envelope's `turn_id`). Tried first.
     turn_id: str = ""
     session_id: str = ""
+
+
+class CloseWhenFinishedIn(Schema):
+    """`true`: it closes itself once its work is finished; `false`: it stays open until a person closes it;
+    `null`: canopy decides from its last words."""
+    enabled: bool | None
 
 
 class HandbackIn(Schema):

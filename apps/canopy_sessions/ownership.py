@@ -643,6 +643,42 @@ def last_agent_reply(session: Session) -> str:
     return (text or "") if agent_last else ""
 
 
+#: `unsettled`'s answer for a session no turn ever drove.
+NO_TURN = "no turn of it to judge by"
+
+
+def unsettled(session: Session) -> tuple[str, Turn | None]:
+    """`(why, last turn)`: why this session cannot be judged finished whatever its words say (private, a dialog up,
+    running, a turn queued, its last turn not done, its agent task open), or `("", last turn)`."""
+    if sensitivity.is_sensitive(session):
+        return "a private conversation: canopy does not judge its words", None
+    binding = getattr(session, "runner_binding", None)
+    if serializers.pending_menu(session) is not None:
+        return "a dialog is waiting", None
+    if session_state.is_running(session, binding):
+        return "it is running", None
+    if binding is not None and (binding.pending_answer or binding.close_error):
+        return "an answer or a close is pending on its box", None
+    turns = staleness.driving_turns_of(session)
+    if turns.filter(status__in=list(Turn.NON_TERMINAL)).exists():
+        return "a turn on it is queued or running", None
+    last = turns.order_by("-created_at").first()
+    if last is None:
+        return NO_TURN, None
+    if last.status != Turn.DONE:
+        return f"its last turn ended {last.status}", last
+    task = task_held_by(last)
+    if task is not None and task.status in task.OPEN:
+        return "its agent task is still open", last
+    return "", last
+
+
+def last_words(session: Session) -> tuple[str, bool]:
+    """`(text, whether an agent said it)` of the session's last reply."""
+    rows = transcript_read.with_last_reply(Session.objects.filter(pk=session.pk))
+    return transcript_read.last_reply_of(rows.first() or session, getattr(session, "runner_binding", None))
+
+
 def classify(session: Session, *, empty_is_inert: bool = True) -> tuple[str, str]:
     """`(verdict, why)` for a session nobody is driving. INERT: nothing running or queued,
     no dialog waiting, its last turn finished cleanly, and its last reply (an agent's)
@@ -650,30 +686,13 @@ def classify(session: Session, *, empty_is_inert: bool = True) -> tuple[str, str
     line). UNSURE: anything else, including what this cannot read for certain (a sensitive
     conversation's words, an unreadable reply). A session with no turn and no message is
     INERT unless `empty_is_inert` is off."""
-    if sensitivity.is_sensitive(session):
-        return UNSURE, "a private conversation: canopy does not judge its words"
-    binding = getattr(session, "runner_binding", None)
-    if serializers.pending_menu(session) is not None:
-        return UNSURE, "a dialog is waiting"
-    if session_state.is_running(session, binding):
-        return UNSURE, "it is running"
-    if binding is not None and (binding.pending_answer or binding.close_error):
-        return UNSURE, "an answer or a close is pending on its box"
-    turns = staleness.driving_turns_of(session)
-    if turns.filter(status__in=list(Turn.NON_TERMINAL)).exists():
-        return UNSURE, "a turn on it is queued or running"
-    last = turns.order_by("-created_at").first()
-    if last is None:
-        if empty_is_inert and not session.messages.exists():
+    busy, last = unsettled(session)
+    if busy:
+        if last is None and busy == NO_TURN and empty_is_inert and not session.messages.exists():
             return INERT, "no turn and no message"
-        return UNSURE, "no turn of it to judge by"
-    if last.status != Turn.DONE:
-        return UNSURE, f"its last turn ended {last.status}"
+        return UNSURE, busy
     task = task_held_by(last)
-    if task is not None and task.status in task.OPEN:
-        return UNSURE, "its agent task is still open"
-    rows = transcript_read.with_last_reply(Session.objects.filter(pk=session.pk))
-    text, agent_last = transcript_read.last_reply_of(rows.first() or session, binding)
+    text, agent_last = last_words(session)
     if task is not None:
         # The answer went to whoever asked, as the task's result, or the ask is over: its closing words wait on
         # nobody, unless they name something for the agent's owner.

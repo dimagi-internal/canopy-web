@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const getSessionInfo = vi.fn()
 const getSessionContext = vi.fn()
 const getTurnContext = vi.fn()
+const setCloseWhenFinished = vi.fn()
 vi.mock('@/api/chat', () => ({
   getSessionInfo: (...a: unknown[]) => getSessionInfo(...a),
   getSessionContext: (...a: unknown[]) => getSessionContext(...a),
   getTurnContext: (...a: unknown[]) => getTurnContext(...a),
+  setCloseWhenFinished: (...a: unknown[]) => setCloseWhenFinished(...a),
 }))
 
 const { SessionInfoPanel, credentialText, originText, githubIdentityText, loadedPluginsText, memoryUseText } = await import('./SessionInfoPanel')
@@ -215,5 +217,20 @@ describe('githubIdentityText', () => {
       .toBe('hal — the default agent for the canopy-web repo')
     expect(githubIdentityText({ agent: '', source: 'none', repo: 'canopy-web' }))
       .toContain('canopy-web has no default agent')
+  })
+})
+
+describe('SessionInfoPanel — when it closes', () => {
+  it('says what a session set to close is waiting for, and can be told to stay open', async () => {
+    const closing = { enabled: true, set_at: null, work_kind: 'brain_finding', now: 'finding 7 is accepted, not done' }
+    getSessionInfo.mockResolvedValue({ ...INFO, closing })
+    getSessionContext.mockRejectedValue(new Error('x'))
+    setCloseWhenFinished.mockResolvedValue({})
+    render(<SessionInfoPanel sessionId="s1" />)
+    expect(await screen.findByText('finding 7 is accepted, not done')).toBeTruthy()
+    getSessionInfo.mockResolvedValue({ ...INFO, closing: { ...closing, enabled: false, now: '' } })
+    fireEvent.change(screen.getByLabelText('Closes itself'), { target: { value: 'off' } })
+    expect(setCloseWhenFinished).toHaveBeenCalledWith('s1', false)
+    expect(await screen.findByDisplayValue('Only when a person closes it')).toBeTruthy()
   })
 })

@@ -156,7 +156,7 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
         raise HttpError(422, refused)
     # Who owns the session the runner makes for it (canopy_sessions.ownership): an
     # agent's dispatch declares a mode, else 422 `ownership_required` / `spawn_cap`.
-    from apps.canopy_sessions import ownership  # noqa: PLC0415 — canopy_sessions imports harness
+    from apps.canopy_sessions import close_policy, ownership  # noqa: PLC0415 — canopy_sessions imports harness
 
     declared = ownership.for_create(
         request.user, parent=payload.parent, asked=ownership.requested(payload),
@@ -185,6 +185,7 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
         requested_cli=payload.cli or "",
         reads_for=reads_for,
         ownership=declared,
+        closing=close_policy.Setting(payload.close_when_finished),
         dispatch_approval=approval,
     )
     from . import turn_access

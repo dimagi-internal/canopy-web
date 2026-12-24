@@ -733,6 +733,8 @@ class BrainOutputStatusIn(StrictModel):
                             "id>]`. An agent marking a finding done gives at least one.")
     outcome_signal: str | None = Field(None, description="With `done`: the number the fix should move, put on the finding's "
                                 "body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.")
+    worth_knowing: str | None = Field(None, max_length=300, description="With `done`: one line for the people who read the "
+                               "finding, about something they should know and need not answer. Shown on it.")
 
 
 class BrainOutputRefsIn(StrictModel):

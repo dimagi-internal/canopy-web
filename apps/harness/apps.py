@@ -10,6 +10,12 @@ class HarnessConfig(AppConfig):
         from . import departure  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
         departure.register()
+        # A readiness check's session closes itself once the check passed.
+        from apps.canopy_sessions import close_policy  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        from . import drills  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        close_policy.register(drills.WORK, drills.session_outcome)
         from apps.events import audit  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
         audit.register_workspace_resolver("harness", _audit_workspace)
