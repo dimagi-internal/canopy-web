@@ -311,7 +311,13 @@ class Message(models.Model):
             )
         ]
         # A session's newest message by insert time, one probe each.
-        indexes = [models.Index(fields=["session", "-created_at"], name="message_session_created_idx")]
+        indexes = [
+            models.Index(fields=["session", "-created_at"], name="message_session_created_idx"),
+            # A conversation's first typed line, its name in a list (`transcript_read.with_opening`): one
+            # probe, not a read of every message the session holds.
+            models.Index(fields=["session", "turn_index"], name="message_typed_idx",
+                         condition=models.Q(role="user", typed=True)),
+        ]
 
     def __str__(self) -> str:  # pragma: no cover
         return f"msg:{self.session_id.hex[:8]}:{self.turn_index}:{self.role}"

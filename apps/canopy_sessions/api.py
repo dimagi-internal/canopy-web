@@ -191,7 +191,9 @@ def _filtered_sessions(
         # apps/canopy_sessions/access.py — narrowed to the acting site's agents.
         # The brain's project leg too: a row of one read only through it carries no words
         # (`session_row._brain_scrubbed`).
-        _site_scoped(request, access.readable_sessions(request.user, workspace_slugs=slugs, brain=True))
+        _site_scoped(request, access.readable_sessions(
+            request.user, workspace_slugs=slugs, brain=True,
+            among=Q(status=Session.ACTIVE) if state == "active" else None))
         # The rule's own tenant gate again, beside the semi-join instead of only inside it. It drops
         # no row; without it Postgres judges `state` for every open session canopy holds and only
         # then keeps this organisation's.
