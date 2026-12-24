@@ -1,0 +1,211 @@
+"""Emptying a machine wakes nobody (`canopy_sessions/handoff.py`, `park` / `wake`).
+
+An idle chat's files are saved on canopy-web and its old machine is free to go; no agent
+starts on the new one until someone writes. Then the saved work goes in first, and their
+message after it. The saved copy is the only one, so nothing may lose it in between: not a
+second move, not the archive clean-up, not a message that slips past.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import uuid
+
+import pytest
+from django.utils import timezone
+
+from apps.canopy_sessions import handoff, handoff_report, placement, runner_leave, send, staleness
+from apps.canopy_sessions.models import HandoffArchive, RunnerBinding, SessionHandoff
+from apps.harness import claim, services
+from apps.harness.models import Runner, RunnerLeave, Turn
+from apps.harness.turn_close import close_turn
+
+from .fixtures.runner_leave import _bound_to, _runner, _session, _turn, ctx  # noqa: F401 — the fixture
+
+pytestmark = pytest.mark.django_db
+_WORLD = (ctx,)  # the shared fixture (tests/fixtures/)
+
+DATA = b"\x1f\x8b the work"
+
+
+def _leave(old, new, user):
+    RunnerLeave.objects.create(runner=old, to_runner=new, started_by=user)
+    return runner_leave.drain(old.pk)
+
+
+def _pack(s, **manifest):
+    """The source packs what it was asked for, as its runner reports it."""
+    h = SessionHandoff.objects.get(session=s)
+    handoff.receive_part(h, part=0, parts=1, data=DATA)
+    return handoff.record_capture(h, ok=True, error="", manifest={
+        "branch": "feature/x", "head": "a" * 40, "untracked_files": ["notes.md"],
+        "sha256": hashlib.sha256(DATA).hexdigest(), **manifest})
+
+
+def _parked(ctx, **manifest):
+    s = _session(ctx)
+    _leave(ctx.old, ctx.new, ctx.user)
+    h = _pack(s, **manifest)
+    assert h.parked
+    return s, h
+
+
+def _write(s, user, text="what is next?"):
+    s = type(s).objects.get(pk=s.pk)
+    return send.send_message(session=s, text=text, user=user, client_id=uuid.uuid4().hex)[1]
+
+
+def _turns(s):
+    return Turn.objects.filter(chat_session=s)
+
+
+def test_an_idle_chat_moves_without_a_turn_and_its_machine_is_free(ctx):
+    s, h = _parked(ctx)
+    assert _bound_to(s) == ctx.new.pk and not _turns(s).exists()
+    assert claim.claim_next_turn(ctx.new) is None
+    # Nothing was restored yet, but the work is held here: the old machine may close and go.
+    assert [d["close"] for d in handoff.due_for(ctx.old)] == [True]
+    handoff.record_close(h, ok=True, error="")
+    assert runner_leave.report(RunnerLeave.objects.get(runner=ctx.old))["done"]
+    # Nor does the chat read as still moving, or the move as one that went wrong.
+    assert not staleness.is_transferring(RunnerBinding.objects.get(session=s))
+    report = handoff_report.build(SessionHandoff.objects.all())
+    assert report["capture"]["packed"] == 1 and report["problem_total"] == 0
+
+
+def test_writing_in_it_puts_the_work_in_first_then_runs_the_message(ctx):
+    s, h = _parked(ctx)
+    msg = _write(s, ctx.user)
+    h.refresh_from_db()
+    first = claim.claim_next_turn(ctx.new)
+    assert first.pk == h.turn_id and first.origin_ref["handoff"]["id"] == str(h.pk)
+    assert "Your work came with it." in first.prompt and "someone has written in it" in first.prompt
+    assert h.restore_status == SessionHandoff.PENDING
+    close_turn(first, Turn.DONE, from_states=[Turn.CLAIMED])
+    assert claim.claim_next_turn(ctx.new).pk == msg.pk
+    # Once: the next message is an ordinary one.
+    _write(s, ctx.user, "and then?")
+    assert _turns(s).count() == 3
+
+
+def test_a_resumable_conversation_is_resumed_when_it_wakes(ctx):
+    s, h = _parked(ctx, transcript={"session_id": "t-task-1"})
+    _write(s, ctx.user)
+    h.refresh_from_db()
+    assert h.resume_planned and h.turn.origin_ref["handoff"]["resume"]
+    assert "someone has written in it" in h.turn.origin_ref["handoff"]["cold_prompt"]
+    assert RunnerBinding.objects.get(session=s).transcript_id == "t-task-1"
+
+
+def test_a_message_written_while_the_old_machine_packs_starts_it_as_soon_as_it_has(ctx):
+    s = _session(ctx)
+    _leave(ctx.old, ctx.new, ctx.user)
+    msg = _write(s, ctx.user)
+    assert claim.claim_next_turn(ctx.new) is None, "nothing runs before the work is in"
+    h = _pack(s)
+    assert not h.parked and claim.claim_next_turn(ctx.new).pk == h.turn_id != msg.pk
+
+
+def test_a_message_that_slipped_past_is_held_until_the_clock_wakes_the_chat(ctx):
+    s, h = _parked(ctx)
+    msg = _turn(s)  # written without `enqueue_turn`: the race, or a requeue
+    assert claim.claim_next_turn(ctx.new) is None
+    handoff.settle_overdue()
+    h.refresh_from_db()
+    assert claim.claim_next_turn(ctx.new).pk == h.turn_id != msg.pk
+
+
+def test_moved_again_before_anyone_wrote_it_keeps_the_same_saved_work(ctx):
+    s, h = _parked(ctx)
+    third = _runner("cloud-third", ctx.user, ctx.ws)
+    _leave(ctx.new, third, ctx.user)
+    h.refresh_from_db()
+    assert _bound_to(s) == third.pk and h.parked and h.target_runner_id == third.pk
+    assert SessionHandoff.objects.filter(session=s).count() == 1 and not _turns(s).exists()
+    assert runner_leave.owes(ctx.new) == (0, [])
+    _write(s, ctx.user)
+    assert claim.claim_next_turn(third).origin_ref["handoff"]["id"] == str(h.pk)
+
+
+def test_woken_onto_a_machine_that_never_started_it_the_work_goes_on(ctx):
+    s, h = _parked(ctx)
+    msg = _write(s, ctx.user)
+    h.refresh_from_db()
+    stale = h.turn
+    third = _runner("cloud-third", ctx.user, ctx.ws)
+    placement.move_queued_turns(session=type(s).objects.get(pk=s.pk), placement=str(third.pk), user=ctx.user)
+    stale.refresh_from_db()
+    assert stale.status == Turn.CANCELLED
+    first = claim.claim_next_turn(third)
+    assert first.pk not in (stale.pk, msg.pk) and first.origin_ref["handoff"]["id"] == str(h.pk)
+    close_turn(first, Turn.DONE, from_states=[Turn.CLAIMED])
+    assert claim.claim_next_turn(third).pk == msg.pk
+
+
+def test_a_move_a_person_asks_for_starts_a_parked_chat(ctx):
+    s, h = _parked(ctx)
+    third = _runner("cloud-third", ctx.user, ctx.ws)
+    placement.transfer_session(session=type(s).objects.get(pk=s.pk), placement=str(third.pk),
+                               brief="look at the deck", user=ctx.user)
+    first = claim.claim_next_turn(third)
+    assert "look at the deck" in first.prompt and first.origin_ref["handoff"]["id"] == str(h.pk)
+
+
+def test_the_saved_work_outlives_the_usual_clean_up_while_parked(ctx):
+    s, h = _parked(ctx)
+    now = timezone.now()
+
+    def age(days):
+        HandoffArchive.objects.update(created_at=now - dt.timedelta(days=days))
+        SessionHandoff.objects.update(parked_at=now - dt.timedelta(days=days))
+        handoff.settle_overdue()
+        return HandoffArchive.objects.filter(handoff=h).exists()
+
+    assert age(30)
+    _write(s, ctx.user)
+    assert age(30), "just woken: its restore may still fail"
+
+
+def test_work_kept_too_long_is_dropped_and_the_agent_is_told(ctx):
+    s, h = _parked(ctx)
+    old = timezone.now() - handoff.PARKED_KEEP - dt.timedelta(days=1)
+    HandoffArchive.objects.update(created_at=old)
+    SessionHandoff.objects.update(parked_at=old)
+    handoff.settle_overdue()
+    assert not HandoffArchive.objects.exists()
+    _write(s, ctx.user)
+    h.refresh_from_db()
+    assert "NO SNAPSHOT" in h.turn.prompt and "90 days" in h.turn.prompt
+    assert "handoff" not in h.turn.origin_ref
+
+
+def test_a_pack_that_failed_still_wakes_nobody_and_keeps_the_old_task(ctx):
+    s = _session(ctx)
+    _leave(ctx.old, ctx.new, ctx.user)
+    h = handoff.record_capture(SessionHandoff.objects.get(session=s), ok=False, manifest=None,
+                               error="too big")
+    assert h.parked and h.close_status == SessionHandoff.KEPT and not _turns(s).exists()
+    _write(s, ctx.user)
+    h.refresh_from_db()
+    assert "NO SNAPSHOT" in h.turn.prompt and "too big" in h.turn.prompt
+
+
+def test_a_chat_an_agents_own_turns_drive_still_starts_at_once(ctx):
+    s = _session(ctx)
+    Turn.objects.create(workspace=ctx.ws, project="p", canopy_session=s, status=Turn.DONE,
+                        origin=Turn.ORIGIN_API, idempotency_key="agent-run")
+    _leave(ctx.old, ctx.new, ctx.user)
+    h = _pack(s)
+    assert not h.parked and h.turn is not None
+
+
+def test_a_message_to_a_chat_parked_on_a_box_retired_for_good_is_not_held(ctx):
+    s, h = _parked(ctx)
+    Runner.objects.filter(pk=ctx.new.pk).update(status=Runner.RETIRED)
+    msg, _ = services.enqueue_turn(session=type(s).objects.get(pk=s.pk), idempotency_key="m",
+                                   origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="hi",
+                                   enqueued_by=ctx.user)
+    h.refresh_from_db()
+    assert not h.parked and h.turn is None
+    assert HandoffArchive.objects.filter(handoff=h).exists(), "still there to restore on demand"
+    assert _turns(s).get().pk == msg.pk

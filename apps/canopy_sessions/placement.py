@@ -325,7 +325,7 @@ def cli_switch_refusal(session: Session, cli: str) -> str | None:
 
 def transfer_session(*, session: Session, placement: str, brief: str = "", user=None,
                      initiator=None, cli: str = "", cut_off: bool = False, cut_off_turn=None,
-                     mover=None):
+                     mover=None, quiet: bool = False):
     """Move a live session onto another runner, carrying its history AND its work.
 
     What a transfer has to do, which pinning a turn alone does NOT:
@@ -359,6 +359,9 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
     the box (`runner_leave`). The move is recorded as theirs; the turn on the target
     runs as `user` (the session's own person, or nobody), never as them.
 
+    `quiet`: nobody asked for the move, so an idle session's agent is not woken by it.
+    Its work is held on canopy-web and goes in when someone next writes (`handoff.park`).
+
     `placement` is a runner UUID (resolved through the same `_placeable_runner`
     gate `send_message` uses, so a foreign or non-session-capable box is refused
     rather than left pinned-and-unclaimable forever).
@@ -382,6 +385,7 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
         raise RuntimeError(reason)
 
     with transaction.atomic():
+        handoff.lock_session(session.pk)
         binding = (
             RunnerBinding.objects.select_for_update().filter(session=session).first()
         )
@@ -396,7 +400,7 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
         h = handoff.begin(session=session, binding=binding, source=source, target=target,
                           brief=brief, user=user,
                           initiator=_initiator(initiator, user, "transfer"), to_cli=to_cli,
-                          cut_off=cut_off, cut_off_turn=cut_off_turn)
+                          cut_off=cut_off, cut_off_turn=cut_off_turn, quiet=quiet)
 
         binding.runner = target
         binding.transferred_from = source
@@ -441,7 +445,11 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
         # falling back to open routing and landing on whichever box polls first.
         services._merge_metadata(session, {"requested_runner_id": str(target.id)})
 
-        if h.capture_status != handoff.SessionHandoff.PENDING:
+        if h.parked:
+            # Parked on the box it leaves: the same snapshot goes on with it, still
+            # parked unless this move or a waiting message needs the agent now.
+            h = handoff.go_on(h, binding)
+        elif h.capture_status != handoff.SessionHandoff.PENDING:
             h = handoff.settle(h)
         lifecycle.record(lifecycle.TRANSFERRED, session, by=mover or user,
                          change={"field": "runner", "before": str(source.id) if source else None,

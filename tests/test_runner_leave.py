@@ -296,6 +296,7 @@ def test_a_transfer_turn_bound_for_the_leaving_box_is_cancelled_not_carried_on(c
     assert stale.status == Turn.CANCELLED, "it must not follow the session to the next box"
     onward = SessionHandoff.objects.get(session=s, source_runner=ctx.old, target_runner=ctx.new)
     handoff.settle(onward)
+    handoff.wake(s.pk)  # idle, so it waits for someone to write (tests/test_quiet_moves.py)
     first = claim.claim_next_turn(ctx.new)
     assert first is not None and first.pk == SessionHandoff.objects.get(pk=onward.pk).turn_id
 

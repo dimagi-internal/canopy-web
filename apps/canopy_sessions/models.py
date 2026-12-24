@@ -1242,6 +1242,12 @@ class SessionHandoff(models.Model):
     turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True,
                              related_name="+")
     settled_at = models.DateTimeField(null=True, blank=True)
+    # Nobody asked for this move (its machine is being emptied), so it wakes no agent:
+    # it settles PARKED, the snapshot held here, and the transfer turn is enqueued when
+    # someone writes in the session (`handoff.park`, `handoff.wake`).
+    quiet = models.BooleanField(default=False, db_default=False)
+    parked_at = models.DateTimeField(null=True, blank=True)
+    woken_at = models.DateTimeField(null=True, blank=True)
     # The target was told it has the conversation (a resumed transcript), not a summary.
     resume_planned = models.BooleanField(default=False)
 
@@ -1260,6 +1266,15 @@ class SessionHandoff(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["source_runner", "close_status"])]
+
+    @staticmethod
+    def parked_q() -> models.Q:
+        """Moved without waking its agent, and nobody has written in it since."""
+        return models.Q(parked_at__isnull=False, woken_at__isnull=True)
+
+    @property
+    def parked(self) -> bool:
+        return self.parked_at is not None and self.woken_at is None
 
     def __str__(self) -> str:  # pragma: no cover
         return f"handoff:{str(self.session_id)[:8]}:{self.capture_status}/{self.restore_status}"

@@ -301,7 +301,8 @@ def move_lost(session: Session, source: Runner, target: Runner) -> bool:
                                  else who.system(via="fleet"))}
     with lifecycle.acting(reason=f"{source.name} vanished"):
         _req, moved = transfer_requests.request(session=session, runner_value=str(target.pk), user=source.owner,
-                                                brief=LOST_BRIEF.format(source=source.name), **as_whom)
+                                                brief=LOST_BRIEF.format(source=source.name), quiet=True,
+                                                **as_whom)
     return moved is not None
 
 
@@ -397,7 +398,7 @@ def drain_one(leave: RunnerLeave, session: Session) -> dict | None:
                 session=session, runner_value=str(target.pk), user=user,
                 brief=(BRIEF.format(source=source.name) if ended == FINISHED else
                        carry_on.brief(source=source.name, turn=cut, question=question)),
-                cut_off=ended != FINISHED, cut_off_turn=cut, **as_whom)
+                cut_off=ended != FINISHED, cut_off_turn=cut, quiet=ended == FINISHED, **as_whom)
     except RuntimeError:
         return None  # a turn started in between: it moves when that one ends
     except (LookupError, ValueError, FileExistsError) as exc:
