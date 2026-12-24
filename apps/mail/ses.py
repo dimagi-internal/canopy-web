@@ -5,11 +5,14 @@ Credentials come from the ECS task role (deploy/aws/canopy-mail.cfn.yaml).
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from urllib.parse import quote
 
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 
 class MailOff(Exception):  # noqa: N818 - name is mandated by the mail spec
@@ -67,8 +70,8 @@ def create_identity(domain: str, *, mail_from: str) -> list[str]:
     except Exception:
         try:  # we created it a moment ago, so removing it is ours to do
             _sesv2().delete_email_identity(EmailIdentity=domain)
-        except Exception:  # noqa: S110 - best effort; the original error is what matters
-            pass
+        except Exception as exc:  # best effort; the original error is what matters
+            logger.warning("SES identity %s was left behind half set up: %s", domain, type(exc).__name__)
         raise
     return list((out.get("DkimAttributes") or {}).get("Tokens") or [])
 

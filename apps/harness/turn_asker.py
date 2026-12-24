@@ -376,7 +376,7 @@ def note(ob: OnBehalf, decision: str) -> None:
                         "decision": decision},
         }], workspace=ob.agent.workspace)
     except Exception:  # noqa: BLE001 — the record must not undo the decision
-        logger.exception("on behalf: could not record %s for %s", decision, ob.turn.pk)
+        logger.exception("on behalf: could not record a decision made for turn %s", ob.turn.pk)
 
 
 # --- who a turn's login is answering to, for the reads that ask (`AnsweringTo`) -----------

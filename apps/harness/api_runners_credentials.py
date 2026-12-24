@@ -2,6 +2,7 @@
 """
 from __future__ import annotations
 
+import logging
 import uuid
 
 from django.http import HttpRequest
@@ -52,6 +53,8 @@ from .schemas import (
     SlashCommandsIn,
     TurnGitHubTokenOut,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # The fixed path is declared before `/credentials/{key}`, which would match it.
@@ -363,7 +366,7 @@ def turn_github_token(request: HttpRequest, runner_id: uuid.UUID, turn_id: uuid.
             workspace=agent.workspace,
         )
     except Exception:  # noqa: BLE001 - an audit hiccup must not deny a turn its token
-        pass
+        logger.exception("a GitHub token for agent %s was handed out with no audit record", agent.slug)
     return issued
 
 

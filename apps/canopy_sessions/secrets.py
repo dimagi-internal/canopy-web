@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 
@@ -50,6 +51,8 @@ from apps.events import services as events
 from apps.harness.models import RunnerDeviceKey
 
 from .models import Session, SessionSecret
+
+logger = logging.getLogger(__name__)
 
 NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 #: The sealed value's own ceiling is `zk.MAX_VALUE_ZK_LEN`; the browser caps the plaintext.
@@ -216,5 +219,5 @@ def resolve_secret(session: Session, name: str, *, user) -> SessionSecret | None
             "payload": {"session": str(session.pk), "name": name, "user": user.pk},
         }], workspace=session.workspace)
     except Exception:  # noqa: BLE001 — an audit hiccup must not deny the hand-off
-        pass
+        logger.exception("a secret of session %s was handed out with no audit record", session.pk)
     return row

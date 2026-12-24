@@ -637,8 +637,8 @@ def notify_new_blocking(now) -> None:
             # told) — never down to nobody.
             closers = wsvc.mail_recipients(closers, alert.workspace_id)
             if not closers:
-                logger.warning("alerts tick: no one holds a closing action on blocking alert %s (%s); not notifying",
-                               alert.pk, alert.title)
+                logger.warning("alerts tick: no one holds a closing action on blocking alert %s; not notifying",
+                               alert.pk)
             elif notify_users(alert, closers) == 0:
                 # Closers exist but every delivery failed (sends return, not raise).
                 logger.warning("alerts tick: every delivery for blocking alert %s failed; will retry", alert.pk)

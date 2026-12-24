@@ -203,7 +203,7 @@ def agent_aws_credentials(request: HttpRequest, slug: str, payload: AwsCredentia
             workspace=agent.workspace,
         )
     except Exception:  # noqa: BLE001 — an audit hiccup must not deny the keys
-        pass
+        logger.exception("aws keys for agent %s were handed out with no audit record", agent.slug)
     return AwsCredentialsOut(AccessKeyId=creds["AccessKeyId"], SecretAccessKey=creds["SecretAccessKey"],
                              SessionToken=creds["SessionToken"], Expiration=str(expiration),
                              RoleArn=role_arn, grant=grant.pk if grant else None)

@@ -507,8 +507,7 @@ def wake_due_runners(now: dt.datetime) -> set:
             if runner is None or not runner.paused or runner.unpause_at is None \
                     or runner.unpause_at > now:
                 continue
-            logger.info("pause: scheduled unpause of runner %s (%s) — was: %s",
-                        runner.name, runner.pk, runner.paused_note)
+            logger.info("pause: scheduled unpause of runner %s (%s)", runner.name, runner.pk)
             unpause(runner)
             woken.add(runner.pk)
     return woken

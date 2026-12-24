@@ -554,7 +554,7 @@ def block(contact: Contact, *, reason: str = "") -> Contact:
     contact.blocked_at = timezone.now()
     contact.blocked_reason = (reason or "").strip()[:200]
     contact.save(update_fields=["blocked_at", "blocked_reason", "last_seen_at"])
-    logger.info("contact %s blocked (%s)", contact.pk, contact.blocked_reason)
+    logger.info("contact %s blocked", contact.pk)  # the reason is a person's words: on the row
     return contact
 
 
