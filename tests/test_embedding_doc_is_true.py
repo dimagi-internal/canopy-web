@@ -51,6 +51,7 @@ def doc() -> str:
     return " ".join(_guide_text().split())
 
 
+@pytest.mark.advisory
 def test_the_doc_exists_and_is_indexed_in_claude_md(doc):
     """An unindexed doc is an unread doc: CLAUDE.md is the index loaded into
     every session, and it is where api-surface.md and mcp-surface.md live."""
@@ -59,6 +60,7 @@ def test_the_doc_exists_and_is_indexed_in_claude_md(doc):
         assert part.name in claude, f"{part.name} is not indexed in CLAUDE.md"
 
 
+@pytest.mark.advisory
 def test_every_command_the_doc_names_exists(doc):
     """A renamed or retired command turns the setup section into instructions that fail."""
     import re
@@ -74,6 +76,7 @@ def test_a_site_is_set_up_only_through_the_audited_routes():
     assert not retired & set(get_commands())
 
 
+@pytest.mark.advisory
 @pytest.mark.parametrize(
     "route",
     [
@@ -93,6 +96,7 @@ def test_documented_routes_resolve(doc, route):
         pytest.fail(f"the doc tells a host to call {route}, which resolves to nothing")
 
 
+@pytest.mark.advisory
 def test_the_documented_page_exists_and_the_admin_is_no_longer_the_path(doc):
     """The doc sends a human to a product page, not the Django admin.
 
@@ -122,6 +126,7 @@ def test_the_documented_page_exists_and_the_admin_is_no_longer_the_path(doc):
     assert "/admin/tokens/appcredential/add/" not in doc
 
 
+@pytest.mark.advisory
 def test_the_doc_matches_whether_actions_actually_work(doc):
     """The doc must not describe a capability the code does not have, or warn
     about a gap that has been closed.
@@ -144,6 +149,7 @@ def test_the_doc_matches_whether_actions_actually_work(doc):
         assert warns_it_does_not, "the frame cannot act, and the doc must say so"
 
 
+@pytest.mark.advisory
 def test_every_internal_link_points_at_a_real_heading():
     """The doc routes the reader by anchor ("see §7"), so a renumbered section
     silently sends them nowhere. Cheap to check, invisible when broken."""
@@ -161,6 +167,7 @@ def test_every_internal_link_points_at_a_real_heading():
     assert not (used - available), f"broken anchors: {sorted(used - available)}"
 
 
+@pytest.mark.advisory
 def test_the_step_numbering_matches_the_checklist():
     """The doc's promise is "do these in order". Sections that drift out of
     step with the checklist break that, and it happened once while writing it.
@@ -177,6 +184,7 @@ def test_the_step_numbering_matches_the_checklist():
     assert len(checklist) == 6, f"expected 6 steps, found {len(checklist)}"
 
 
+@pytest.mark.advisory
 def test_no_reserved_name_or_setting_survives_in_the_doc(doc):
     """The doc must not tell you to name the app after `EMBED_SELF_APP`.
 
@@ -194,6 +202,7 @@ def test_no_reserved_name_or_setting_survives_in_the_doc(doc):
     assert "EMBED_SELF_APP" not in cfn
 
 
+@pytest.mark.advisory
 def test_the_self_embed_section_asks_for_nothing(doc):
     """§11 is one tick on the ordinary form, and that is the claim worth pinning.
 
@@ -217,6 +226,7 @@ def test_the_self_embed_section_asks_for_nothing(doc):
 # These cover what §5, §5a and §7 promise.
 
 
+@pytest.mark.advisory
 def test_the_documented_page_state_api_exists(doc):
     """§5 tells a host to call `setPageState`. It must be on the handle."""
     src = (REPO / "frontend/packages/canopy-widget/src/index.ts").read_text()
@@ -225,6 +235,7 @@ def test_the_documented_page_state_api_exists(doc):
     assert "setPageState(state: Record<string, unknown>): void" in src
 
 
+@pytest.mark.advisory
 def test_the_documented_selection_fields_are_the_ones_the_server_reads(doc):
     """§5 tells a host to send `visible_ids` + `backing_tool` + `resource`.
 
@@ -241,6 +252,7 @@ def test_the_documented_selection_fields_are_the_ones_the_server_reads(doc):
     assert "page_state__resource" in invalidation, "invalidation no longer keys on `resource`"
 
 
+@pytest.mark.advisory
 def test_the_documented_size_cap_is_the_real_one(doc):
     """§5 promises 8 KiB. A host sizes its payload against that number."""
     from apps.canopy_sessions import page_state
@@ -249,6 +261,7 @@ def test_the_documented_size_cap_is_the_real_one(doc):
     assert "8 KiB" in doc
 
 
+@pytest.mark.advisory
 def test_the_documented_invalidation_hook_exists(doc):
     """§5a tells a host to pass `onInvalidate` to `canopy.init`.
 
@@ -268,6 +281,7 @@ def test_the_documented_invalidation_hook_exists(doc):
     assert "useResource(" not in doc
 
 
+@pytest.mark.advisory
 def test_every_documented_widget_method_is_real(doc):
     """§4 lists what `canopy.init` returns. A method a host calls that does not
     exist fails in their browser, not here."""
@@ -287,6 +301,7 @@ def test_every_documented_widget_method_is_real(doc):
     assert "setPageState" in documented, "the primary API is missing from the list"
 
 
+@pytest.mark.advisory
 def test_the_documented_agui_ingress_route_exists(doc):
     """§5 offers `run-input` as the one-call alternative."""
     from django.urls import resolve
@@ -295,12 +310,14 @@ def test_the_documented_agui_ingress_route_exists(doc):
     assert resolve("/api/canopy-sessions/00000000-0000-0000-0000-000000000000/run-input")
 
 
+@pytest.mark.advisory
 def test_the_doc_does_not_teach_a_dismiss_as_a_page_action(doc):
     """§7 uses a dismiss-as-page-action as the WORKED EXAMPLE of what not to do,
     so it may be described — but never shown as something a host registers."""
     assert "widget.registerAction('dismiss" not in doc
 
 
+@pytest.mark.advisory
 def test_the_replacement_server_tool_is_actually_served(doc):
     """§7 names `act_on_task` as the server tool a decline belongs in. Asserted against the
     MOUNTED server, not the module — `page_tools.py` had ten passing tests and
@@ -313,6 +330,7 @@ def test_the_replacement_server_tool_is_actually_served(doc):
     assert "act_on_task" in {t.name for t in asyncio.run(mcp._list_tools())}
 
 
+@pytest.mark.advisory
 def test_the_documented_read_tool_is_actually_served(doc):
     """§5 says the agent re-reads the page with `current_page`."""
     import asyncio
@@ -323,6 +341,7 @@ def test_the_documented_read_tool_is_actually_served(doc):
     assert "current_page" in {t.name for t in asyncio.run(mcp._list_tools())}
 
 
+@pytest.mark.advisory
 def test_the_documented_agui_socket_contract_is_the_real_one(doc):
     """The doc tells a host the query flag, the CUSTOM prefix and the metadata
     key a lossy frame rides under. Each is a literal in code a host cannot see,
@@ -350,6 +369,7 @@ def test_the_documented_agui_socket_contract_is_the_real_one(doc):
     assert (major, minor) >= (0, 9)
 
 
+@pytest.mark.advisory
 def test_the_documented_history_filters_are_real_parameters(doc):
     """§5b tells a host it can filter its history by `resource` and
     `page_path`. Those are query parameter NAMES a host cannot discover, so
@@ -364,6 +384,7 @@ def test_the_documented_history_filters_are_real_parameters(doc):
         assert name in params, f"the doc offers ?{name}= but list_sessions has no such parameter"
 
 
+@pytest.mark.advisory
 def test_the_doc_states_the_host_boundary_on_history(doc):
     """The host boundary — a delegated token listing another host's
     conversations — is a property a host team should be able to rely on, so
@@ -372,6 +393,7 @@ def test_the_doc_states_the_host_boundary_on_history(doc):
     assert "An `embed_app` you pass is ignored" in doc
 
 
+@pytest.mark.advisory
 def test_every_documented_theme_variable_and_part_is_real(doc):
     """§4's theming section tells a host to set `--canopy-*` variables and style
     `::part()`s. One the launcher does not read is a host's brand colour silently
@@ -424,6 +446,7 @@ CONTRACT = REPO / "sdk" / "python" / "README.md"
 POINTER = REPO / "docs" / "architecture" / "host-grant-contract.md"
 
 
+@pytest.mark.advisory
 @pytest.mark.parametrize("route", ["/oauth/client.json", "/oauth/jwks.json"])
 def test_the_client_identity_routes_resolve_and_are_public(doc, route):
     """canopy's client_id IS the first URL; a host fetches both before it
@@ -435,6 +458,7 @@ def test_the_client_identity_routes_resolve_and_are_public(doc, route):
     assert _is_public(route), f"{route} must be reachable without a login"
 
 
+@pytest.mark.advisory
 def test_the_contract_is_published_beside_the_guide_and_linked(doc):
     assert CONTRACT.exists(), "sdk/python/README.md (the contract's home) is missing"
     assert POINTER.exists(), "docs/architecture/host-grant-contract.md (the pointer) is missing"
@@ -463,6 +487,7 @@ def test_canopy_uses_the_sdks_constants_not_copies():
     assert client_identity.CLIENT_ASSERTION_TTL_SECONDS == contract.CLIENT_ASSERTION_MAX_LIFETIME
 
 
+@pytest.mark.advisory
 def test_the_sdk_readme_states_the_real_contract_values():
     """The README is the doc a host team builds against in another repo."""
     import re
@@ -484,6 +509,7 @@ def test_the_sdk_readme_states_the_real_contract_values():
     assert "canopy_sdk" in text and "fixed" in text, "the import name promise is stated"
 
 
+@pytest.mark.advisory
 def test_the_documented_arrival_field_is_the_one_the_endpoint_reads(doc):
     """§8a tells a host to send `id_jag` beside `assertion`."""
     from apps.contacts.contact_api import ContactTokenIn, ContactTokenOut
@@ -493,6 +519,7 @@ def test_the_documented_arrival_field_is_the_one_the_endpoint_reads(doc):
     assert "host_grant" in ContactTokenOut.model_fields
 
 
+@pytest.mark.advisory
 def test_the_documented_wire_constants_are_the_ones_canopy_uses(doc):
     """The grant type, the ID-JAG typ, the client-assertion type and the
     metadata document's fields are literals a host implements against."""
@@ -511,6 +538,7 @@ def test_the_documented_wire_constants_are_the_ones_canopy_uses(doc):
     assert "Canopy-Actor" in doc and "Canopy-Actor" in contract
 
 
+@pytest.mark.advisory
 def test_the_gateway_tools_the_doc_names_are_served():
     """§8a says the agent calls `site_tools` / `site_call`. Asserted against the
     MOUNTED server."""

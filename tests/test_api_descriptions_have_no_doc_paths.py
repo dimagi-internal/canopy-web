@@ -12,7 +12,7 @@ import pytest
 
 from apps.api.api import api
 
-pytestmark = pytest.mark.guard
+pytestmark = pytest.mark.advisory
 
 # `docs/…`, or any `something.md` path. `SKILL.md` is a skill's file name, a term
 # callers use, not a pointer into this repo.

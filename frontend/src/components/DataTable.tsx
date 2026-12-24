@@ -4,7 +4,7 @@ import type { ComponentProps } from 'react'
  * The convention for dense app tables ("tables not cards", docs/architecture/frontend.md § Tables).
  * A header cell is `<Th>`, a body cell `<Td>`, a row `<Tr>`; their padding, weight, tone, alignment
  * and row rules live here, so `<td className="py-1.5 pr-3 text-muted-foreground">` is not repeated per
- * file (`dataTableConvention.test.ts` keeps raw copies of these from coming back).
+ * file (`dataTableConvention.advisory.test.ts` keeps raw copies of these from coming back).
  *
  * Density is the cell padding, shared by Th and Td so a column lines up (see `PAD_CLASS`):
  * `none`, `hair` (py-0.5), `compact` (py-1, the default for in-card lists), `compact-gap` (+ pr-3),

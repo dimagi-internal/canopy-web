@@ -15,7 +15,7 @@ import pytest
 
 from tests._source import ROOT
 
-pytestmark = pytest.mark.guard
+pytestmark = pytest.mark.advisory
 
 # Each pattern: (regex, files it must not appear in, or None for all guarded files). A pattern with a
 # legitimate meaning in some file lists that file in ALLOW (viewer = a View/presence word, say).

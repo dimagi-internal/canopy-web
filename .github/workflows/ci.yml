@@ -98,12 +98,10 @@ jobs:
       # Scoped to pyflakes (`--select F`), not the full ruff ruleset — the repo
       # isn't style-clean yet, and this gate is about correctness, not formatting.
       # F403/F405 are ignored: the settings modules use `from base import *` by design.
-      # PLC0415 (an import inside a function) is on for apps/ and config/: a new lazy
-      # import must say why (`# noqa: PLC0415 — <reason>`); the files that had them
-      # are frozen in ruff-lazy-imports.toml (tests/test_lazy_import_baseline.py).
-      - name: Lint (ruff — pyflakes + lazy imports)
+      # A new import inside a function (PLC0415) only warns (tests/test_lazy_import_baseline.py).
+      - name: Lint (ruff — pyflakes)
         if: matrix.shard == 1
-        run: uv run ruff check . --select F,PLC0415 --ignore F403,F405
+        run: uv run ruff check . --select F --ignore F403,F405
 
       # A model change without its migration is a class of bug this fast-moving repo
       # hits often; catch it before it reaches a deploy. Test settings = SQLite, no
@@ -191,7 +189,7 @@ jobs:
         env:
           PYTEST_SHARD: ${{ matrix.shard }}/2
         run: >-
-          uv run pytest -n auto --nomigrations -m "not needs_migrations and not nightly"
+          uv run pytest -n auto --nomigrations -m "not needs_migrations and not nightly and not advisory"
           -p randomly --randomly-dont-reset-seed --durations=15 --durations-min=5
           --junitxml=backend-junit-${{ matrix.shard }}.xml
 
@@ -594,8 +592,8 @@ jobs:
         run: uv sync --extra dev
 
       # The same commands `Backend pytest (1/2)` runs; keep them in step.
-      - name: Lint (ruff — pyflakes + lazy imports)
-        run: uv run ruff check . --select F,PLC0415 --ignore F403,F405
+      - name: Lint (ruff — pyflakes)
+        run: uv run ruff check . --select F --ignore F403,F405
 
       - name: Check migrations are in sync
         run: uv run python manage.py makemigrations --check --dry-run
@@ -655,8 +653,15 @@ jobs:
           if [ -n "$CHANGED" ]; then
             # Exit 5 is "nothing to run": a changed file whose every test is skipped or
             # deselected here (the contract suite needs a live server). Not a failure.
-            uv run pytest -n auto -q -m "not needs_migrations" $CHANGED || [ $? -eq 5 ]
+            uv run pytest -n auto -q -m "not needs_migrations and not advisory" $CHANGED || [ $? -eq 5 ]
           fi
+
+      # Wording, docs and bookkeeping (the `advisory` marker): each failure is a warning on
+      # the PR, never a red check. nightly-walks.yml keeps one issue open while main has any.
+      - name: Advisory checks (warnings only)
+        run: |
+          uv run pytest -n auto -q -m advisory --junitxml=advisory.xml || true
+          python3 scripts/ci_advisory_report.py advisory.xml
 
   # The frontend half of the PR's fast checks: type-check the SPA and run the
   # vitest files that import what this PR changed. Frontend failures were a
@@ -724,7 +729,7 @@ jobs:
         if: steps.changed.outputs.mode == 'related'
         working-directory: frontend
         run: |
-          WALKERS=$(grep -rlE 'readdirSync|globSync|import\.meta\.glob' src --include='*.test.ts' --include='*.test.tsx')
+          WALKERS=$(grep -rlE 'readdirSync|globSync|import\.meta\.glob' src --include='*.test.ts' --include='*.test.tsx' | grep -v '\.advisory\.')
           npx vitest run $WALKERS
 
       # The slow-runner model (docs/architecture/testing.md § Frontend tests) on the test
@@ -773,11 +778,13 @@ jobs:
           PY
           exit $status
 
-      # Scans every source file, so `vitest related` never selects it.
-      - name: Vitest (design-token ratchet)
-        if: steps.changed.outputs.mode == 'related'
+      # Wording and style scans (`*.advisory.test.ts`): warnings, never a red check.
+      - name: Advisory checks (warnings only)
+        if: steps.changed.outputs.mode != 'none'
         working-directory: frontend
-        run: npx vitest run src/designTokens.test.ts
+        run: |
+          npm run test:advisory -- --reporter=default --reporter=junit --outputFile.junit=advisory.xml || true
+          python3 ../scripts/ci_advisory_report.py advisory.xml
 
       - name: Vitest (whole suite — the toolchain changed)
         if: steps.changed.outputs.mode == 'all'

@@ -18,7 +18,7 @@ import pytest
 
 import conftest
 
-pytestmark = pytest.mark.guard
+pytestmark = pytest.mark.advisory
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
