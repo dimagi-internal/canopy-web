@@ -12,7 +12,7 @@ const state = {
 } as unknown as AppVault
 
 vi.mock('@/auth/AuthProvider', () => ({ useAuth: () => ({ user: { user_id: 1 } }) }))
-vi.mock('@/api/workspaceApps', () => ({ getAppVault: async () => state }))
+vi.mock(import('@/api/workspaceApps'), async (orig) => ({ ...(await orig()), getAppVault: async () => state }))
 vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: async () => ({}), element: null }) }))
 vi.mock('@/vault/PersonTrustPrompt', () => ({ usePersonTrust: () => ({ confirm: async () => false, element: null }) }))
 vi.mock('@/vault/appVault', async (orig) => ({
