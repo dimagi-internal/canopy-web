@@ -97,6 +97,17 @@ def publish_for_turn(turn) -> None:
         return
     publish(session_group(session_id),
             {"type": "session.turn_status", "status": payload})
+    if not payload.get("settled"):
+        # The turn may have ended while this was being worked out (Stop pressed right after
+        # sending): its "cancelled" frame then went out before this older one, and nothing
+        # would correct a page left saying "queued". Read after publishing, so whichever
+        # frame is last is the true one.
+        ended = (Turn.objects.select_related("agent", "claimed_by", "pinned_runner",
+                                             "chat_session", "chat_session__agent")
+                 .filter(pk=turn.pk).exclude(status__in=list(Turn.NON_TERMINAL)).first())
+        if ended is not None:
+            publish_for_turn(ended)
+            return
     if payload.get("settled"):
         publish_idle(session_id)
     from .queued_feed import publish_queued

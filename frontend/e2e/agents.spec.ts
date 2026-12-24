@@ -111,9 +111,12 @@ test('a reply lands in the task activity for the agent to read', async ({ page }
 test('mark done moves an open task to Done', async ({ page }) => {
   const mine = seededTitle('e2e: a task to mark done')
   await page.goto('/w/dimagi/agents/echo/tasks')
+  // The row changes at once, before the server has the change: a reload then would drop it.
+  const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/tasks/'))
   await row(page, mine).getByRole('button', { name: /^Mark .* done$/ }).click()
   // It stays where it was, with an undo, until the list is read again…
   await expect(row(page, mine).getByRole('button', { name: /^Undo/ })).toBeVisible()
+  expect((await saved).ok()).toBe(true)
   await page.reload()
   await expect(row(page, 'PRIDE cholera story')).toBeVisible()
   await expect(row(page, mine)).toHaveCount(0)
