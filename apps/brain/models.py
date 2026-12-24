@@ -311,6 +311,8 @@ class BrainOutput(models.Model):
     #: Set by a person who may act on it (`findings.may_set`); a repeat folds into an open or accepted one.
     status = models.CharField(max_length=12, default="open", db_default="open")
     status_at = models.DateTimeField(null=True, blank=True)
+    #: Why, in the words of whoever set it (`findings.set_status`): shown on it, and told to its learner's next runs.
+    status_why = models.CharField(max_length=2000, blank=True, default="", db_default="")
     status_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                   related_name="+")
     #: What makes two outputs the same thing, as the run that emitted it names it (a short slug); "" never folds.
@@ -363,18 +365,6 @@ class BrainOutput(models.Model):
                    models.Index(fields=["capability", "workspace", "key"], name="brain_output_by_key")]
         constraints = [models.UniqueConstraint(fields=["run", "fingerprint"], condition=~models.Q(fingerprint=""),
                                                name="brain_output_once_per_run")]
-
-
-class OutputOpinion(models.Model):
-    """Whether one person found one output useful to them (`opinions`): theirs alone to say, apart from its status."""
-
-    output = models.ForeignKey(BrainOutput, on_delete=models.CASCADE, related_name="opinions")
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
-    useful = models.BooleanField()
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["output", "user"], name="brain_opinion_once_per_person")]
 
 
 class OutputLineage(models.Model):

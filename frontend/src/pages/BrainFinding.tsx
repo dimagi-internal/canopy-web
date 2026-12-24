@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Button, StatusBadge } from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 
 import {
-  askFix, getFixPlan, sayOutputUseful, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
+  askFix, getFixPlan, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
 } from '@/api/brain'
 import { AgentPicker } from '@/components/agents/AgentPicker'
 import { Ago } from '@/components/Ago'
@@ -15,9 +15,9 @@ import { LineageStrip, Sightings } from './BrainFindingViz'
 // ONE FINDING, in the list of them (`BrainFindings.tsx`): its row, and what opening it shows: the question it
 // asks if it asks one, what is wrong, the fix, how to tell it is fixed and the quoted evidence, beside what to do with it.
 // A question is answered yes, which starts an agent with that answer, or no, which closes it. Anything else is handed to
-// an agent, the learner's operator or another of yours, to fix or to check whether it is already fixed (`brain.fixes`:
-// every button says exactly what it starts and the message it sends), or closed by hand. An update is only read. Which of
-// these it is comes from the server (`needs`, `apps/brain/needs.py`), never worked out here.
+// an agent, the learner's operator or another of yours, to fix, to check or only to talk about (`brain.fixes`: what each
+// starts and the message it sends are one tap away), or closed by hand, with what they wrote kept as the reason. An update
+// is read or talked about. Which of these it is comes from the server (`needs`, `apps/brain/needs.py`), never worked out here.
 
 /** "over_claim" → "Over claim": a key or enum value in plain words. */
 export function plain(key: string): string {
@@ -188,10 +188,7 @@ export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, o
       {open && (
         <div id={detailId} className="grid gap-5 border-t border-border bg-background/40 px-4 py-4 md:grid-cols-[minmax(0,1fr)_17rem]">
           <FindingDetail o={o} />
-          <div className="space-y-5">
-            <Decide ws={ws} o={o} onChange={onChange} onError={onError} />
-            {o.may_say_useful && <Useful ws={ws} o={o} onChange={onChange} onError={onError} />}
-          </div>
+          <Decide ws={ws} o={o} onChange={onChange} onError={onError} />
         </div>
       )}
     </li>
@@ -363,189 +360,183 @@ export function outcomeText(oc: NonNullable<BrainOutput['outcome']>): string {
     (oc.derived ? ' (read from the agent it belongs to)' : '') + '.'
 }
 
-/** The viewer's own yes or no: whether learning works for them, which no agent and no status can say. */
-function Useful({ ws, o, onChange, onError }: {
-  ws: string; o: BrainOutput; onChange: (o: BrainOutput) => void; onError: (e: string) => void
-}): JSX.Element {
-  const [busy, setBusy] = useState(false)
-  const said = o.useful ?? null
-  const say = async (useful: boolean) => {
-    setBusy(true)
-    onError('')
-    try {
-      onChange(await sayOutputUseful(ws, o.id, said === useful ? null : useful))
-    } catch (e) {
-      onError(e instanceof Error ? e.message : 'Could not save that')
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div role="group" aria-label="Was this useful to you?" className="space-y-1 md:border-l md:border-border md:pl-5">
-      <p className="text-foreground">Was this useful to you?</p>
-      <div className="flex gap-2">
-        {([[true, 'Yes'], [false, 'No']] as const).map(([v, word]) => (
-          <Button key={word} size="sm" variant={said === v ? 'default' : 'outline'} aria-pressed={said === v} disabled={busy}
-                  onClick={() => void say(v)}>{word}</Button>
-        ))}
-      </div>
-      <p className="text-xs text-muted-foreground">It changes nothing here. It is how we tell whether learning works for you.</p>
-    </div>
-  )
-}
-
-/** The one decision a finding asks for, each choice saying what it does. */
+/** What to do with a finding: one box to write in and what can be done with what you wrote. Talk about it or have it
+ *  fixed; or close it, and what you wrote is kept as the reason, which learning is told. */
 function Decide({ ws, o, onChange, onError }: {
   ws: string; o: BrainOutput; onChange: (o: BrainOutput) => void; onError: (e: string) => void
 }): JSX.Element {
   const status = statusOf(o)
+  const navigate = useNavigate()
   const [plan, setPlan] = useState<BrainFixPlan | null>(null)
   const [planError, setPlanError] = useState('')
   const [note, setNote] = useState('')
   const [agent, setAgent] = useState('')                  // '' asks the learner's operator, the plan's own choice
   const [busy, setBusy] = useState(false)
   const may = Boolean(o.may_set_status)
-  const reading = o.needs === 'read'                       // an update or a page: nothing to ask an agent for
-  const mayAsk = Boolean(o.may_request_fix) && !reading
+  const reading = o.needs === 'read'                       // an update or a page: read or talked about, never fixed
+  const mayAsk = Boolean(o.may_request_fix)
   useEffect(() => {
     if (!mayAsk || status !== 'open') return
     let live = true
     setPlanError('')
     getFixPlan(ws, o.id, agent).then(
       (p) => { if (live) setPlan(p) },
-      (e: unknown) => { if (live) setPlanError(e instanceof Error ? e.message : 'Could not load what it starts') })
+      (e: unknown) => { if (live) setPlanError(e instanceof Error ? e.message : 'Could not load who you can ask') })
     return () => { live = false }
   }, [ws, o.id, mayAsk, status, agent])
   // A plan for the agent chosen before this one says what THAT one would do: nothing is asked until the new one is in.
   const current = plan && (agent === '' || plan.agent?.slug === agent) ? plan : null
-  const run = async (work: () => Promise<BrainOutput>) => {
+  const run = async (work: () => Promise<void>) => {
     setBusy(true)
     onError('')
     try {
-      onChange(await work())
+      await work()
     } catch (e) {
       onError(e instanceof Error ? e.message : 'Could not do that')
     } finally {
       setBusy(false)
     }
   }
-  const move = (to: BrainOutputStatus) => void run(() => setOutputStatus(ws, o.id, to))
-  const ask = (what: 'fix' | 'check') => void run(async () =>
-    (await askFix(ws, o.id, {
+  const move = (to: BrainOutputStatus) => void run(async () => onChange(await setOutputStatus(ws, o.id, to, note.trim())))
+  const ask = (what: 'fix' | 'check' | 'talk') => void run(async () => {
+    const got = (await askFix(ws, o.id, {
       agent: current?.agent?.slug ?? '', purpose: what, note: note.trim(),
       answers: what === 'fix' ? current?.question ?? '' : '',
-    })).output as BrainOutput)
+    })).output as BrainOutput
+    onChange(got)
+    if (what === 'talk' && got.fix_session) navigate(got.fix_session)
+  })
   const question = questionOf(o)
-  const asking = mayAsk && !(current && !current.agent)    // the yes and no are drawn together, with the agent's choices
+  const name = current?.agent?.name
+  const cannot = busy || !name
 
+  if (status !== 'open') {
+    return (
+      <Aside>
+        {status === 'done' && <p className="text-foreground">Done{o.status_by ? `, marked by ${o.status_by}` : ''}.</p>}
+        {status === 'done' && AFTER[o.after ?? ''] && <p className="text-xs text-muted-foreground">{AFTER[o.after ?? ''].says}</p>}
+        {status === 'done' && o.outcome && !o.outcome.derived && <p className="text-xs text-muted-foreground">{outcomeText(o.outcome)}</p>}
+        {status === 'dismissed' && <p className="text-foreground">Dismissed{o.status_by ? ` by ${o.status_by}` : ''}.</p>}
+        <Why o={o} />
+        {may && status === 'accepted' && (
+          <>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={busy} onClick={() => move('done')}>Mark done</Button>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => move('open')}>Stop fixing</Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Stop fixing puts it back to open. Tell the agent in the conversation too.</p>
+          </>
+        )}
+        {may && status !== 'accepted' && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => move('open')}>Reopen</Button>
+        )}
+      </Aside>
+    )
+  }
+  if (!may) {
+    return (
+      <Aside>
+        <Why o={o} />
+        {!reading && <p className="text-xs text-muted-foreground">Its workspace&apos;s owners and admins decide what happens to it.</p>}
+      </Aside>
+    )
+  }
+  const closing = reading
+    ? <Button size="sm" variant="outline" disabled={busy} onClick={() => move('done')}>Mark as read</Button>
+    : (
+      <>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => move('dismissed')}>
+          {question ? 'No, leave it as it is' : 'Not worth fixing'}
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => move('done')}>Already fixed</Button>
+        {isFaded(o) && <Button size="sm" variant="outline" disabled={busy} onClick={() => move('open')}>Keep</Button>}
+      </>
+    )
   return (
-    <aside aria-label="What to do with it" className="space-y-3 md:border-l md:border-border md:pl-5">
-      {status === 'done' && <p className="text-foreground">Done{o.status_by ? `, marked by ${o.status_by}` : ''}.</p>}
-      {status === 'done' && AFTER[o.after ?? ''] && <p className="text-xs text-muted-foreground">{AFTER[o.after ?? ''].says}</p>}
-      {status === 'done' && o.outcome && !o.outcome.derived && <p className="text-xs text-muted-foreground">{outcomeText(o.outcome)}</p>}
-      {status === 'dismissed' && <p className="text-foreground">Dismissed{o.status_by ? ` by ${o.status_by}` : ''}.</p>}
-      {!may ? (
-        status === 'open' && !reading && <p className="text-xs text-muted-foreground">Its workspace's owners and admins decide what happens to it.</p>
-      ) : status === 'open' && reading ? (
-        <Choice label="Mark as read" disabled={busy} onClick={() => move('done')}
-                note="Moves it to Closed. It publishes nothing and tells nobody." />
-      ) : status === 'open' ? (
+    <Aside>
+      <Why o={o} />
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+        {reading ? 'Your question or comment' : 'Your question, instruction or reason (optional)'}
+        <textarea rows={3} maxLength={2000} value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} />
+      </label>
+      {mayAsk && (
         <>
-          {!mayAsk && (
-            <p className="text-xs text-muted-foreground">
-              Asking an agent about it is for a person who decides on it, signed in as themselves.
-            </p>
-          )}
-          {mayAsk && (
-            <>
-              {plan && (
-                <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                  Agent to ask
-                  <AgentPicker agents={plan.agents ?? []} value={agent || plan.agent?.slug || ''} onChange={setAgent}
-                               disabled={busy} empty="No agent here answers you." label="Agent to ask"
-                               className="w-full" />
-                </label>
-              )}
-              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                Anything to add for the agent (optional)
-                <textarea rows={2} maxLength={2000} value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} />
-              </label>
-              {current && !current.agent ? <p className="text-xs text-muted-foreground">{current.what_happens}</p> : (
-                <>
-                  <Choice label={current?.label || 'Ask an agent to fix this'} primary disabled={busy || !current}
-                          onClick={() => ask('fix')}
-                          note={planError || (current?.what_happens ?? 'Loading what this starts…')}>
-                    <Brief text={withNote(current?.brief, note)} name={current?.agent?.name} />
-                  </Choice>
-                  {question && <No busy={busy} onClick={() => move('dismissed')} />}
-                  <Choice label={current?.check?.label || 'Check if this was fixed'} disabled={busy || !current}
-                          onClick={() => ask('check')} note={current?.check?.what_happens ?? ''}>
-                    <Brief text={withNote(current?.check?.brief, note)} name={current?.agent?.name} />
-                  </Choice>
-                </>
-              )}
-            </>
-          )}
-          <Choice label="Already fixed" disabled={busy} onClick={() => move('done')}
-                  note="Marks it done. If learning sees it again, it comes back flagged as a repeat." />
-          {!question && (
-            <Choice label="Not worth fixing" disabled={busy} onClick={() => move('dismissed')}
-                    note="Dismisses it. Learning folds repeats into it for a while instead of raising it again." />
-          )}
-          {question && !asking && <No busy={busy} onClick={() => move('dismissed')} />}
-          {isFaded(o) && (
-            <Choice label="Keep" disabled={busy} onClick={() => move('open')}
-                    note="No run has seen it lately. Keeps it in the list anyway." />
-          )}
+          <div className="grid grid-cols-1 gap-2">
+            {!reading && (
+              <Button size="sm" disabled={cannot} onClick={() => ask('fix')}>{current?.label || 'Ask an agent to fix this'}</Button>
+            )}
+            <Button size="sm" variant="outline" disabled={cannot} onClick={() => ask('talk')}>
+              {current?.talk?.label || 'Talk to an agent'}
+            </Button>
+          </div>
+          {planError && <p className="text-xs text-destructive" role="alert">{planError}</p>}
+          {plan && !plan.agent && <p className="text-xs text-muted-foreground">{plan.what_happens}</p>}
         </>
-      ) : status === 'accepted' ? (
-        <>
-          <Choice label="Mark done" disabled={busy} onClick={() => move('done')}
-                  note="Once the fix has shipped. An agent that manages learning here does this itself; any other tells you." />
-          <Choice label="Stop fixing" disabled={busy} onClick={() => move('open')}
-                  note="Back to open. It does not stop the conversation: tell the agent there." />
-        </>
-      ) : (
-        <Choice label="Reopen" disabled={busy} onClick={() => move('open')} note="Back to open, to decide again." />
       )}
-    </aside>
+      <div className="space-y-1.5 border-t border-border pt-3">
+        <div className="flex flex-wrap gap-2">{closing}</div>
+        {!reading && (
+          <p className="text-xs text-muted-foreground">Closes it. What you wrote is kept as the reason, and learning uses it next time.</p>
+        )}
+      </div>
+      {!mayAsk && (
+        <p className="text-xs text-muted-foreground">
+          Asking an agent about it is for a person who decides on it, signed in as themselves.
+        </p>
+      )}
+      {mayAsk && plan && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer py-1">Choose another agent, or see what each button does</summary>
+          <div className="mt-2 space-y-3">
+            <label className="flex flex-col gap-1">
+              Agent to ask
+              <AgentPicker agents={plan.agents ?? []} value={agent || plan.agent?.slug || ''} onChange={setAgent}
+                           disabled={busy} empty="No agent here answers you." label="Agent to ask" className="w-full" />
+            </label>
+            {!reading && current?.agent && <Says label={current.label ?? ''} what={current.what_happens} brief={withNote(current.brief, note)} name={name} />}
+            {current?.talk && <Says label={current.talk.label} what={current.talk.what_happens} brief={withNote(current.talk.brief, note)} name={name} />}
+            {!reading && current?.check && (
+              <>
+                <Says label={current.check.label} what={current.check.what_happens} brief={withNote(current.check.brief, note)} name={name} />
+                <Button size="sm" variant="outline" disabled={cannot} onClick={() => ask('check')}>{current.check.label}</Button>
+              </>
+            )}
+          </div>
+        </details>
+      )}
+    </Aside>
   )
 }
 
-/** The no to a finding's question. */
-function No({ busy, onClick }: { busy: boolean; onClick: () => void }): JSX.Element {
+function Aside({ children }: { children: ReactNode }): JSX.Element {
   return (
-    <Choice label="No, leave it as it is" disabled={busy} onClick={onClick}
-            note="Closes it and starts nothing. Learning folds repeats into it for a while instead of asking again." />
+    <aside aria-label="What to do with it" className="min-w-0 space-y-3 md:border-l md:border-border md:pl-5">{children}</aside>
   )
+}
+
+/** The reason somebody gave for where it stands. */
+function Why({ o }: { o: BrainOutput }): JSX.Element | null {
+  if (!o.status_why) return null
+  return <p className="whitespace-pre-wrap break-words text-foreground">Reason given: <q>{o.status_why}</q></p>
 }
 
 /** The brief as it will be sent, the person's own note at its end (`brain.fixes.brief`). */
 const withNote = (brief: string | undefined, note: string) =>
   (brief && note.trim() ? `${brief}\n\nYour note is added here: ${note.trim()}` : brief)
 
-/** The message an agent is sent, word for word, behind a disclosure. */
-function Brief({ text, name }: { text?: string; name?: string }): JSX.Element | null {
-  if (!text) return null
-  return (
-    <details className="text-xs text-muted-foreground">
-      <summary className="cursor-pointer">Read the message {name} gets</summary>
-      <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background p-2 text-[11px] text-foreground">
-        {text}
-      </pre>
-    </details>
-  )
-}
-
-function Choice({ label, note, onClick, disabled, primary, children }: {
-  label: string; note: string; onClick: () => void; disabled?: boolean; primary?: boolean; children?: ReactNode
-}): JSX.Element {
+/** What one button starts, and the message it sends, word for word, behind a disclosure. */
+function Says({ label, what, brief, name }: { label: string; what: string; brief?: string; name?: string }): JSX.Element {
   return (
     <div className="space-y-1">
-      <Button size="sm" variant={primary ? 'default' : 'outline'} disabled={disabled} onClick={onClick}
-              className="w-full justify-center">{label}</Button>
-      <p className="text-xs text-muted-foreground">{note}</p>
-      {children}
+      <p><span className="font-medium text-foreground">{label}.</span> {what}</p>
+      {brief && (
+        <details>
+          <summary className="cursor-pointer">Read the message {name} gets</summary>
+          <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background p-2 text-[11px] text-foreground">
+            {brief}
+          </pre>
+        </details>
+      )}
     </div>
   )
 }

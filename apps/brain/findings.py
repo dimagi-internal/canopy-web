@@ -206,8 +206,8 @@ def open_for(run: BrainRun, *, workspace: str | None, limit: int = MAX_OPEN_IN_C
     qs = (_ours(run, workspace).filter(status__in=FOLDS_INTO)
           .filter(Q(last_seen_at__gte=since) | Q(last_seen_at__isnull=True, created_at__gte=since)))
     rows = _fresh(qs.order_by(F("last_seen_at").desc(nulls_last=True), "-pk").values(
-        "pk", "kind", "key", "title", "seen", "last_seen_at", "created_at", "body"), target)
-    return len(rows), [{"id": r["pk"], "kind": r["kind"], "key": r["key"], "title": r["title"], "seen": r["seen"],
+        "pk", "kind", "key", "title", "seen", "last_seen_at", "created_at", "body", "status_why"), target)
+    return len(rows), [{"id": r["pk"], "kind": r["kind"], "key": r["key"], "title": r["title"], "seen": r["seen"], "why": r["status_why"],
                         "last_seen_at": (r["last_seen_at"] or r["created_at"]).isoformat()} for r in rows[:limit]]
 
 
@@ -219,8 +219,8 @@ def dismissed_for(run: BrainRun, *, workspace: str | None, limit: int | None = N
     qs = (_ours(run, workspace).filter(status=DISMISSED).exclude(key="")
           .filter(Q(status_at__gte=since) | Q(status_at__isnull=True, created_at__gte=since)))
     rows = qs.order_by(F("status_at").desc(nulls_last=True), "-pk").values(
-        "pk", "kind", "key", "title", "status_at", "created_at")[:limit]
-    return qs.count(), [{"id": r["pk"], "kind": r["kind"], "key": r["key"], "title": r["title"],
+        "pk", "kind", "key", "title", "status_why", "status_at", "created_at")[:limit]
+    return qs.count(), [{"id": r["pk"], "kind": r["kind"], "key": r["key"], "title": r["title"], "why": r["status_why"],
                          "dismissed_at": (r["status_at"] or r["created_at"]).isoformat()} for r in rows]
 
 
@@ -361,13 +361,15 @@ def _with_signal(out: BrainOutput, signal: str) -> dict:
 
 
 def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None, refs: list[dict] | None = None,
-               initiative: str | None = None, signal: str = "", worth_knowing: str = "") -> BrainOutput:
+               initiative: str | None = None, signal: str = "", worth_knowing: str = "",
+               why: str = "") -> BrainOutput:
     """Set `out`'s status as `by`; `acting` (`Actor.record`) names an agent, its turn and its person in the event.
     `refs` (`evidence.normalize`) are what fixed it, added to the ones it has, and `signal` (`outcomes.check_signal`)
     the number that should move, put on its body, only with `done`; `initiative` (`facts.initiative_of`) is how the
     change was started, on its decided and done facts. A done finding set back to open or accepted is reopened
     (`facts.reopened`): the people saying a fix did not do it. `worth_knowing` is the fixer's one line for the people who
-    read it, put on its body (`WORTH_KNOWING`)."""
+    read it, put on its body (`WORTH_KNOWING`). `why` is the reason in the person's words (`status_why`): the next status
+    replaces it, and given with the status it already has it only adds the reason."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
     if (refs or signal or worth_knowing) and status != DONE:
@@ -379,14 +381,20 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
         keep = status in FOLDS_INTO and faded(row, fade_days_of(row))
         was, now = row.status, timezone.now()
         same = status == was and not keep
+        if same and why:
+            BrainOutput.objects.filter(pk=out.pk).update(status_why=why)
         if not same:
             extra = {"fix_refs": evidence.merged(row.fix_refs, refs)} if refs else {}
             extra |= _with_signal(row, signal)
             if worth_knowing:
                 body = extra.get("body") or (row.body if isinstance(row.body, dict) else {})
                 extra["body"] = {**body, WORTH_KNOWING: worth_knowing}
-            BrainOutput.objects.filter(pk=out.pk).update(status=status, status_at=now, status_by=by,
+            BrainOutput.objects.filter(pk=out.pk).update(status=status, status_at=now, status_by=by, status_why=why,
                                                          **({"last_seen_at": now} if keep else {}), **extra)
+    if same and why:
+        out.refresh_from_db()
+        _record(out, was, by, {**(acting or {}), "why": True}, summary=f"{out.capability.slug} output {out.pk}: a reason given")
+        knowledge.after_commit(output_ids=[out.pk])
     if same:
         return add_refs(out, refs or [], by=by, acting=acting, initiative=initiative,
                         signal=signal) if refs or signal else out

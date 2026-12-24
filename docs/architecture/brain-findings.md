@@ -39,8 +39,8 @@ finding's workspace and the ones below it, it is `outcome` on each done finding 
 
 **Asking an agent** (`apps/brain/fixes.py`, `GET|POST /api/w/<ws>/brain/outputs/{id}/fix`). The person who may set its
 status asks the learner's operator, or any agent of the finding's organisation that would answer them whole
-(`fixes.askable`), to `fix` it (it becomes `accepted`) or only to `check` whether it is already fixed (it stays as it
-is). Asking gives the agent no permission: one that may set the status closes it, any other reports back.
+(`fixes.askable`), to `fix` it (it becomes `accepted`), only to `check` whether it is already fixed (it stays as it
+is), or to `talk` it over: the agent answers, and starts nothing until the person asks for it there. Asking gives the agent no permission: one that may set the status closes it, any other reports back.
 A finding whose next step is a person's to choose carries a question. Asking `fix` with `answers` set to that question
 is the person's yes, and the brief says it covers what the question asks and nothing wider; without it the brief calls
 the question still open. A question that changed since the person read it is refused (409). Their own `note` is added
@@ -81,7 +81,10 @@ A run is told the open findings its learner already holds for its subject and wo
 run context's `open_findings`: id, key, title, sightings, most recently seen first, capped) and told to reuse a key for
 the same problem; it may also name the finding outright (`brain_emit`'s `same_as`, `findings.match_id`). It is told
 the ones dismissed within the cooldown too (`findings.dismissed_for`, `dismissed_findings`, most recently dismissed
-first, capped), as "don't re-raise unless something changed". The page's copy of a run's context leaves both lists out
+first, capped), as "don't re-raise unless something changed".
+**Why** (`BrainOutput.status_why`, `why` on the status route): the reason a person gives, on the page or in a
+conversation about the finding, is shown on it and sent quoted with both lists, to be applied to findings like it. That
+is how a learner learns what people want from it. The next status replaces it; the same status adds only the reason. The page's copy of a run's context leaves both lists out
 (`state.context_shown`): who sees a run is not who sees its findings. Two outputs
 that are one problem are merged (`POST /api/w/<ws>/brain/outputs/{id}/merge`, by the rule that sets a status, on both;
 `findings.merge`): the kept one takes the other's sightings, lineage and a `merged_from` note, the other becomes
@@ -131,10 +134,10 @@ status, and `GET /api/w/<ws>/brain/outputs/{id}` reads one, so a link opens a fi
 ## Whether it works for the people it is for (`apps/brain/opinions.py`)
 
 Status says what was done with a finding, and an operator agent sets most of them, so status alone never says a learner is
-good. Three things beside it do: a person's own yes or no to "was this useful to you?" (`PUT
-/api/brain/outputs/{id}/useful`, a person as themselves, never an agent; it changes no status), what happened after a
-finding was done (`after`: watching, quiet or came back) and the learner's own record at that confidence (`record`). The
-scorecard counts them per target, with how many findings a person decided and why a target that is on has never run.
+good. Nobody is asked whether a finding was useful: what they do with it, and the reason they give (Why, above), says
+so. Beside it stand what happened after a finding was done (`after`: watching, quiet or came back) and the learner's own
+record at that confidence (`record`). The scorecard counts, per target, how many findings a person decided, how many
+came back, and why a target that is on has never run.
 
 ## Run health (`apps/brain/health.py`, `alerts_run_health.py`)
 

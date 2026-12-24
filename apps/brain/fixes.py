@@ -1,11 +1,12 @@
-"""Asking an agent about a finding: to fix it, or only to check whether it is already fixed.
+"""Asking an agent about a finding: to fix it, only to check whether it is already fixed, or to talk it over.
 
 The person who may set a finding's status (`findings.acts_for`) asks an agent: its learner's operator (Ada for system
 learning) unless they choose another of their agents (`askable`). That starts THEIR conversation with the agent, or
 continues the one they already have with it about this finding (`metadata.brain_fix`), with a brief made here (`brief`)
 and nothing else. Asked to fix (`FIX`), the agent fixes it where it belongs and opens a pull request, and the finding
 moves to `accepted` (shown as "Being fixed") with that conversation linked. Asked to check (`CHECK`), it looks and changes
-nothing, and the finding stays where it is. Either way an agent that may set the finding's status itself marks it done
+nothing, and the finding stays where it is. Asked to talk (`TALK`), it answers and starts nothing until the person asks
+for it there; a reason they give is kept on the finding (`status_why`), which the learner's next runs are told. Either way an agent that may set the finding's status itself marks it done
 once it is fixed; any other reports back and the person marks it, so asking an agent never gives it a permission. What
 the button will do is said before it is pressed (`plan`), in the same words the brief carries, so the page never
 promises what the brief does not ask for."""
@@ -33,8 +34,9 @@ from .models import BrainOutput
 
 #: The session metadata key naming the finding a conversation is about.
 SESSION_KEY = "brain_fix"
-#: What an agent is asked: to fix the finding, or to say whether it is already fixed and change nothing.
-FIX, CHECK = "fix", "check"
+#: What an agent is asked: to fix the finding, to say whether it is already fixed and change nothing, or to talk it over.
+FIX, CHECK, TALK = "fix", "check", "talk"
+TITLES = {FIX: "Fix", CHECK: "Check", TALK: "Talk"}
 
 
 class FixRefusedError(ValueError):
@@ -127,7 +129,7 @@ def plan(out: BrainOutput, user, slug: str = "") -> dict:
     choices = [{"slug": a.slug, "name": a.display_name, "workspace": a.workspace_id} for a in agents]
     agent = chosen(out, user, slug, agents)
     if agent is None:
-        return {"agents": choices, "agent": None, "label": "", "brief": "", "continues": False, "check": None,
+        return {"agents": choices, "agent": None, "label": "", "brief": "", "continues": False, "check": None, "talk": None,
                 "question": needs.question(out),
                 "what_happens": "Its learner has no operator agent. Choose one to ask." if choices
                 else "Its learner has no operator agent to ask."}
@@ -159,6 +161,12 @@ def plan(out: BrainOutput, user, slug: str = "") -> dict:
                              f"fixed, {name} {fixed}; if not, it says there what is left."),
             "brief": brief(out, user, agent, CHECK),
         },
+        "talk": {
+            "label": f"Talk to {name}",
+            "what_happens": (f"{start_} and opens it. {name} answers you and starts nothing until you ask. The "
+                             "finding stays as it is."),
+            "brief": brief(out, user, agent, TALK),
+        },
     }
 
 
@@ -189,7 +197,7 @@ def brief(out: BrainOutput, user, agent: Agent, purpose: str, *, answered: bool 
     if str(body.get("severity") or "").strip():
         lines.append(f"Severity: {body['severity']}")
     closes = may_close(agent, user, out)
-    what = "fix" if purpose == FIX else "check whether something is already fixed:"
+    what = {FIX: "fix", CHECK: "check whether something is already fixed:", TALK: "talk with them about"}[purpose]
     whole = (f"Read it whole, evidence included, with `get_output` (workspace {out.workspace_id})." if closes else
              f"What it says is below; only {person} can change where it stands.")
     fixed = (f"set the finding done (`set_output_status`, output {out.pk}, `done`, with `refs`: the pull request or "
@@ -203,6 +211,23 @@ def brief(out: BrainOutput, user, agent: Agent, purpose: str, *, answered: bool 
             f"- If it is fixed, say so here and {fixed}.",
             f"- If it is not, or only partly, tell {person} here what is left and leave the finding as it is.",
             "- If you can't tell, say what you could not see.",
+        ]
+    elif purpose == TALK:
+        keep = (f"set it with `set_output_status` (output {out.pk}) and their reason, in their words, in `why`" if closes
+                else f"tell {person} to set it on the finding, with their reason")
+        how = [
+            f"- {person} wants to talk, not to have it fixed. Start no work: no branch, no pull request, no setting, "
+            "and leave where the finding stands alone, until they ask for that here.",
+            "- Answer what they said below first. If they said nothing, say in a few plain sentences what this is, why it "
+            "matters or may not, and what you would do, then ask what they think.",
+            "- Check a claim against the code or what is live before you repeat it.",
+            f"- When they decide (do it, not worth it, already done), {keep}.",
+            "- When they say why it is right, wrong or not worth raising but decide nothing, "
+            + ("send that in `why` with the status it already has." if closes else "tell them what you would keep.")
+            + " The learner's next runs are told it, so that is how it gets better at what it raises.",
+            "- If they ask for the fix here, do it as any fix: check it is still true, a branch and a pull request where "
+            "it belongs" + (", and the finding `accepted` while you work and `done` with the pull request in `refs`."
+                            if closes else ", and give them the link."),
         ]
     else:
         end = (f"- When the fix has shipped, set finding {out.pk} to `done` with the pull request link in `refs`, the "
@@ -265,7 +290,7 @@ def start(out: BrainOutput, *, user, initiator, slug: str = "", purpose: str = F
     if session is None:
         session = session_services.create_session(
             workspace=agent.workspace, created_by=user, agent=agent,
-            title=f"{'Fix' if purpose == FIX else 'Check'}: {out.title}"[:200], metadata={SESSION_KEY: str(out.pk)},
+            title=f"{TITLES[purpose]}: {out.title}"[:200], metadata={SESSION_KEY: str(out.pk)},
             closing=closing)
     try:
         _message, turn = send_paths.send_from(

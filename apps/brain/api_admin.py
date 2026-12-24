@@ -53,7 +53,6 @@ from .schemas import (
     BrainOutputRefsIn,
     BrainOutputFixPlanOut,
     BrainOutputMergeIn,
-    BrainOpinionIn,
     BrainOutputOut,
     BrainOutputStatusIn,
     BrainRestateIn,
@@ -372,7 +371,6 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     about = needs.about(rows)
     now = timezone.now()
     faded = {o.pk: findings.faded(o, findings.fade_days_of(o, fades)) for o in rows}
-    said = opinions.mine(user, rows) if as_person else {}
     after = opinions.after(rows, now)
     record = opinions.records(user, rows, as_person=as_person, acting=acting)
     memo_fixer: dict = {}
@@ -391,7 +389,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     return [{"id": o.pk, "learner": o.capability.slug, "kind": o.kind, "workspace": o.workspace_id,
              "subject_type": o.subject_type, "subject": o.subject, "title": o.title, "body": o.body,
              "state": o.state, "status": o.status, "status_at": o.status_at,
-             "status_by": getattr(o.status_by, "email", "") or "", "key": o.key, "seen": o.seen,
+             "status_by": getattr(o.status_by, "email", "") or "", "status_why": o.status_why, "key": o.key, "seen": o.seen,
              "last_seen_at": o.last_seen_at, "happened_at": happened_at.get(o.pk), "created_at": o.created_at,
              "faded": faded[o.pk], "merged_into": o.merged_into_id,
              "recurs_of": o.recurs_of_id, "came_back": o.recurs_of_id is not None,
@@ -407,7 +405,6 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "fix_session": asked.get(o.pk, {}).get("url"), "fix_agent": asked.get(o.pk, {}).get("agent"),
              "fix_refs": [r for r in (o.fix_refs or []) if isinstance(r, dict)],
              "outcome": moved.get(o.pk),
-             "useful": said.get(o.pk), "may_say_useful": as_person and acting is None,
              "after": after.get(o.pk, ""), "record": record.get(o.pk),
              "may_request_fix": as_person and acting is None and may_set(o),
              "sessions": [named[s] for s in cited.get(str(o.pk), []) if s in named],
@@ -445,7 +442,8 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     about you; an admin agent in its own turn, a system or project finding where it and its person manage learning.
     A repeat later folds into it while it is open or accepted. Every change is in its workspace's log. With `done`, an
     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
-    back from `done` to open or accepted is reopened: its fix did not do it."""
+    back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
+    finding and told to its learner's next runs. Send it with the status it already has to add only the reason."""
     actor = actor_mod.of(request)
     user = actor.user
     acting = actor if actor.is_agent else None
@@ -457,26 +455,11 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
             raise evidence.RefRefusedError(evidence.AGENT_NEEDS_A_REF)
         out = findings.set_status(out, payload.status, by=user, acting=actor.record() if actor.is_agent else None,
                                   refs=refs, initiative=actor.initiative, signal=signal,
-                                  worth_knowing=" ".join((payload.worth_knowing or "").split()))
+                                  worth_knowing=" ".join((payload.worth_knowing or "").split()),
+                                  why=" ".join((payload.why or "").split()))
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
-
-
-@router.put("/brain/outputs/{output_id}/useful", response={200: BrainOutputOut, **refusals(403, 404)},
-            summary="Say whether something learning produced was useful to you")
-@gate("self", kind="telemetry")  # any person who may read it (visible_to), as themselves; it changes no status
-def say_output_useful(request: HttpRequest, output_id: int, payload: BrainOpinionIn) -> dict:
-    """Your own yes or no on one learning output you may read; null takes it back. Only a person, as themselves: an
-    agent's opinion of its own work would tell nobody whether learning works. It changes nothing about the finding; the
-    scorecard counts it per learner."""
-    user = person.the_person(request)
-    out = (outputs.visible_to(user, as_person=True).select_related("capability", "status_by", "run__session__agent")
-           .filter(workspace_id__in=scope.of_request(request), pk=output_id).first())
-    if out is None:
-        raise ProblemError(404, "No such output", type_=TYPE_NOT_FOUND)
-    opinions.say(user, out, payload.useful)
-    return outputs_out(user, [out], as_person=True)[0]
 
 
 @router.post("/brain/outputs/{output_id}/refs", response={200: BrainOutputOut, **refusals(403, 404, 422)},
@@ -519,8 +502,8 @@ def _fixable_or_404(request: HttpRequest, output_id: int) -> BrainOutput:
 @gate("brain.manage", "self")  # the person themselves, who acts for its audience (findings.acts_for)
 def get_output_fix_plan(request: HttpRequest, output_id: int, agent: str = "") -> dict:
     """Before the button is pressed: the agents you may ask, the one this is about (`agent`, else the operator whose
-    run found it, or the learner's operator placed nearest the finding's workspace), and for a fix and for a check
-    (`check`) the words on the button, exactly what happens, and the brief it sends word for word. Changes nothing."""
+    run found it, or the learner's operator placed nearest the finding's workspace), for a fix, for a check
+    (`check`) and for talking it over (`talk`) the words on the button, exactly what happens, and the brief it sends word for word. Changes nothing."""
     out = _fixable_or_404(request, output_id)
     try:
         return fixes.plan(out, request.user, agent)
@@ -529,13 +512,14 @@ def get_output_fix_plan(request: HttpRequest, output_id: int, agent: str = "") -
 
 
 @router.post("/brain/outputs/{output_id}/fix", response={200: BrainOutputFixOut, **refusals(403, 404, 409, 422)},
-             summary="Ask an agent to fix a finding, or to check whether it is already fixed")
+             summary="Ask an agent to fix a finding, check whether it is fixed, or talk it over")
 @gate("brain.manage", "self", kind="action")  # the person themselves, who acts for its audience (findings.acts_for)
 def ask_output_fix(request: HttpRequest, output_id: int, payload: BrainOutputFixIn | None = None) -> dict:
     """Starts your conversation about this finding with `agent` (one of the plan's `agents`; left out, its learner's
     operator), or continues the one you have with it, with the brief `GET …/fix` shows. To `fix`: the agent fixes it
     and opens a pull request, and the finding becomes `accepted` (Being fixed). To `check`: it looks whether it is already
-    fixed and changes nothing, and the finding stays as it is. For a finding that asks a question, `answers` is your
+    fixed and changes nothing, and the finding stays as it is. To `talk`: the agent answers you about it and starts
+    nothing you did not ask for there. For a finding that asks a question, `answers` is your
     yes to it; `note` is anything else you want to say to the agent. An agent that manages learning there sets the finding
     done itself; any other tells you, and you do. Only a person asks: an agent would be starting itself."""
     payload = payload or BrainOutputFixIn()
