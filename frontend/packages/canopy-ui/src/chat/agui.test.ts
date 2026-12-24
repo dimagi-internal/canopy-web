@@ -281,7 +281,7 @@ describe('the socket actually asks for it', () => {
     // while the flag is dropped by any URL builder that
     // ignores its path — i.e. by canopy-web's widget and by ace-web. Whether the
     // flag reaches the socket is asserted where it can be seen, against the URL
-    // a socket really opens: `useSessionSocket.protocol.test.tsx`.
+    // a socket really opens: `useSessionSocket.connection.test.tsx`.
     expect(source).toContain('createAguiDecoder')
     // And the default stays canopy's own vocabulary, which is what lets an
     // existing consumer — ace-web installs this package from npm — notice

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { EmbedApp } from './EmbedApp'
-import type { ActionSpec, HostInit, HostLink } from './hostLink'
+import { type Call, fakeLink } from './testing'
 
 /**
  * The start screen's list of earlier conversations, on a host page.
@@ -28,40 +28,8 @@ const ROWS = [
     origin_resource: HERE, created_at: '2026-09-26T10:00:00Z', last_activity_at: '2026-09-26T10:00:00Z' },
 ]
 
-let calls: Array<{ url: string; init?: RequestInit }>
+let calls: Call[]
 let details: Record<string, Record<string, unknown>>
-
-function fakeLink(): HostLink {
-  const init: HostInit = { token: 't', agent: 'labsdata', actions: [] }
-  return {
-    waitForInit: async () => init,
-    requestToken: async () => ({ token: 'tok', expiresAt: '' }),
-    requestContext: async () => ({}),
-    runAction: async () => undefined,
-    actions: (): ActionSpec[] => [],
-    onActionsChanged: () => () => undefined,
-    pageState: () => ({ resource: HERE }),
-    onPageStateChanged: () => () => undefined,
-    onThemeChanged: () => () => undefined,
-    onAsk: () => () => undefined,
-    onOpenSession: () => () => undefined,
-    reportSession: () => undefined,
-    invalidate: () => undefined,
-    requestClose: () => undefined,
-    reportSignOff: () => undefined,
-    onParams: () => () => undefined,
-    emitAppEvent: () => false,
-    reportUnavailable: () => undefined,
-    requestHeight: () => undefined,
-    requestExpand: () => undefined,
-    isExpanded: () => false,
-    onDisplayChanged: () => () => undefined,
-    requestSnap: () => undefined,
-    isSnapped: () => false,
-    onSnapChanged: () => () => undefined,
-    dispose: () => undefined,
-  }
-}
 
 /** A socket canopy turns away: it closes with 4003 as soon as it is opened. */
 class RefusedSocket {
@@ -106,7 +74,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const open = () => render(<EmbedApp link={fakeLink()} app="connect-labs" />)
+const open = () => render(<EmbedApp link={fakeLink({ init: { agent: 'labsdata' }, pageState: () => ({ resource: HERE }) })} app="connect-labs" />)
 
 describe('the panel names its agent and its page', () => {
   it('reads an agent registered by its slug as a word, not an identifier', async () => {

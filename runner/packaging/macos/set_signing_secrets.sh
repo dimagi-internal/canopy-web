@@ -6,13 +6,14 @@
 #
 # CERT.p12   The "Developer ID Application" certificate WITH its private key, exported from
 #            Keychain Access (right-click it under My Certificates → Export → .p12). The
-#            password you set there is asked for here, never passed on the command line.
+#            password you set there is asked for here, not typed on the command line (it is
+#            handed to macOS `security` for the check, so it is briefly in this Mac's process list).
 # AuthKey_*.p8  An App Store Connect API key (Users and Access → Integrations → App Store
 #            Connect API → Team Keys, role Developer). Its Key ID is read from the file
 #            name Apple gives it.
 # ISSUER_ID  The Issuer ID shown above that keys list.
 #
-# Needs: macOS `security` and `openssl`, and `gh` signed in as someone with admin on the
+# Needs: macOS `security`, and `gh` signed in as someone with admin on the
 # repo. Values go straight from this machine to GitHub's encrypted secrets; nothing is
 # printed or written to disk except a temporary keychain, deleted on exit.
 set -euo pipefail
@@ -31,7 +32,8 @@ grep -q "BEGIN PRIVATE KEY" "$P8" || die "$P8 is not an App Store Connect API ke
 command -v gh >/dev/null || die "gh is not installed"
 gh auth status >/dev/null 2>&1 || die "gh is not signed in (gh auth login)"
 
-read -r -s -p "Password you set when exporting $(basename "$P12"): " PASS; echo
+IFS= read -r -s -p "Password you set when exporting $(basename "$P12"): " PASS; echo
+[ -n "$PASS" ] || die "the .p12 needs a password: CI skips signing when it is empty (export it again with one)"
 
 # Import into a throwaway keychain to prove the .p12 opens with that password and holds a
 # Developer ID Application identity with its private key, and to read the identity's name.
@@ -40,7 +42,9 @@ trap 'security delete-keychain "$KC" >/dev/null 2>&1 || true; rm -rf "$TMP"' EXI
 security create-keychain -p tmp "$KC" >/dev/null
 security import "$P12" -k "$KC" -P "$PASS" -T /usr/bin/codesign >/dev/null \
   || die "the .p12 did not open with that password"
-IDENTITY="$(security find-identity -v -p codesigning "$KC" \
+# No -v: a Mac without Apple's Developer ID intermediate lists the identity as not valid,
+# which says nothing about the certificate itself; CI installs the chain it needs.
+IDENTITY="$(security find-identity -p codesigning "$KC" \
   | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
 [ -n "$IDENTITY" ] || die "no 'Developer ID Application' identity with a private key in $P12 (export the certificate together with its key, from My Certificates)"
 echo "Identity:  $IDENTITY"

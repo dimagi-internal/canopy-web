@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { generateKeyPair } from '@/vault/zk'
 import { openSealedBlob, openSealedName } from '@/vault/sealedFiles'
-import type { ActionSpec, HostInit, HostLink } from './hostLink'
+import { type Call, fakeLink } from './testing'
 
 /**
  * A file in a private conversation, attached from the embedded panel: the frame uploads
@@ -19,39 +19,7 @@ const { EmbedApp } = await import('./EmbedApp')
 
 const AGENTS = [{ slug: 'hal', name: 'Hal', description: '', avatar_url: '', workspace: 'connect' }]
 
-function fakeLink(): HostLink {
-  const init: HostInit = { token: 't', agent: 'hal', actions: [] }
-  return {
-    waitForInit: async () => init,
-    requestToken: async () => ({ token: 'tok', expiresAt: '' }),
-    requestContext: async () => ({ route: '/' }),
-    runAction: async () => undefined,
-    actions: (): ActionSpec[] => [],
-    onActionsChanged: () => () => undefined,
-    pageState: () => null,
-    onPageStateChanged: () => () => undefined,
-    onThemeChanged: () => () => undefined,
-    onAsk: () => () => undefined,
-    onOpenSession: () => () => undefined,
-    reportSession: () => undefined,
-    invalidate: () => undefined,
-    requestClose: () => undefined,
-    reportSignOff: () => undefined,
-    onParams: () => () => undefined,
-    emitAppEvent: () => false,
-    reportUnavailable: () => undefined,
-    requestHeight: () => undefined,
-    requestExpand: () => undefined,
-    isExpanded: () => false,
-    onDisplayChanged: () => () => undefined,
-    requestSnap: () => undefined,
-    isSnapped: () => false,
-    onSnapChanged: () => () => undefined,
-    dispose: () => undefined,
-  }
-}
-
-let calls: Array<{ url: string; init?: RequestInit }>
+let calls: Call[]
 
 function serve(session: Record<string, unknown>) {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -86,7 +54,7 @@ describe('a file in a private conversation, from the embedded panel', () => {
       conversation: 'conv-1', public_jwk: key.publicJwk, current: true,
       wrap: { alg: 'ecdh-es', epk: 'e', n: 'n', ct: 'c' },
       keyset: { user_id: '7', prf_input: 'p', public_jwk: {}, seals: [] } } })
-    render(<EmbedApp link={fakeLink()} app="canopy-web" />)
+    render(<EmbedApp link={fakeLink({ init: { agent: 'hal' } })} app="canopy-web" />)
     const box = await screen.findByPlaceholderText(/^Type a message/)
     fireEvent.change(box, { target: { value: 'hello' } })
     fireEvent.click(screen.getByTestId('send'))
@@ -121,7 +89,7 @@ describe('a file in a private conversation, from the embedded panel', () => {
 describe('a file picked on the start screen, before there is a conversation', () => {
   it('rides the opening question: uploaded once the session exists, before the send', async () => {
     serve({ id: 'sess-1', sensitive: false, my_role: 'owner', sealed_key: null })
-    render(<EmbedApp link={fakeLink()} app="canopy-web" />)
+    render(<EmbedApp link={fakeLink({ init: { agent: 'hal' } })} app="canopy-web" />)
     const box = await screen.findByPlaceholderText(/^Type a message/)
     const input = await screen.findByTestId('attachment-input')
     fireEvent.change(input, { target: { files: [new File(['rows'], 'visits.csv', { type: 'text/csv' })] } })
@@ -147,7 +115,7 @@ describe('a file picked on the start screen, before there is a conversation', ()
       conversation: 'conv-1', public_jwk: key.publicJwk, current: true,
       wrap: { alg: 'ecdh-es', epk: 'e', n: 'n', ct: 'c' },
       keyset: { user_id: '7', prf_input: 'p', public_jwk: {}, seals: [] } } })
-    render(<EmbedApp link={fakeLink()} app="canopy-web" />)
+    render(<EmbedApp link={fakeLink({ init: { agent: 'hal' } })} app="canopy-web" />)
     const box = await screen.findByPlaceholderText(/^Type a message/)
     fireEvent.change(await screen.findByTestId('attachment-input'),
       { target: { files: [new File(['amina-pixels'], 'amina.png', { type: 'image/png' })] } })
@@ -167,7 +135,7 @@ describe('a file picked on the start screen, before there is a conversation', ()
     const { EmbedStart } = await import('./EmbedStart')
     const client = { rest: { json: async () => [] } }
     render(<EmbedStart agent={{ ...AGENTS[0], preferred: true } as never} client={client as never} isContact
-      onStart={async () => undefined} onOpen={() => undefined} onClose={() => undefined} link={fakeLink()} />)
+      onStart={async () => undefined} onOpen={() => undefined} onClose={() => undefined} link={fakeLink({ init: { agent: 'hal' } })} />)
     await screen.findByPlaceholderText(/^Type a message/)
     expect(screen.queryByTestId('attachment-input')).toBeNull()
   })

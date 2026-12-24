@@ -1,41 +1,23 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { ChatPanel } from "./ChatPanel";
-import type { SessionState, TurnStatus } from "./protocol";
+import type { Message, Participant, SessionState } from "./protocol";
+import { Panel, makeMessage, makeState, makeTurnStatus } from "./testing";
 
 afterEach(cleanup);
 
-function state(over: Partial<SessionState> = {}): SessionState {
-  return {
-    messages: [], active_draft: null, participants: [
-      { user_id: 1, email: "a@x", display_name: "Alice A", role: "owner", joined_at: null, last_seen_at: null },
-      { user_id: 2, email: "b@x", display_name: "Bo B", role: "editor", joined_at: null, last_seen_at: null },
-    ], presence_user_ids: [1, 2], current_user_id: 1, ...over,
-  } as SessionState;
-}
-
 const noop = () => undefined;
-const held = (s: string): TurnStatus => ({
-  state: s, agent_slug: "hal", runners: ["jj-mbp"], claimed_by: null, pinned: false,
-  cloud_runner: null, cloud_runner_id: null, last_seen_at: null, menu_pending: false,
-  settled: s === "done", stuck: false,
-} as TurnStatus);
-const props = {
-  connected: true,
-  currentUserId: 1,
-  onSend: noop,
-  onStop: noop,
-  onUpdateDraft: noop,
-  onDiscard: noop,
-} as const;
+const person = (user_id: number, display_name: string, role: Participant["role"]): Participant =>
+  ({ user_id, email: `${user_id}@x`, display_name, role, joined_at: null, last_seen_at: null });
+const state = (over: Partial<SessionState> = {}) => makeState({
+  active_draft: null, participants: [person(1, "Alice A", "owner"), person(2, "Bo B", "editor")],
+  presence_user_ids: [1, 2], ...over,
+});
+const held = (s: string) => makeTurnStatus({ state: s, claimed_by: null, settled: s === "done" });
 
-// Plain DOM assertions on purpose — this repo does not register
-// @testing-library/jest-dom, so toHaveTextContent and friends are not
-// available here.
 describe("multiplayer composer", () => {
   it("shows a teammate's live text and never locks my box", () => {
-    render(<ChatPanel {...props} state={state({ peer_drafts: [{ author: { id: 2, name: "Bo B" }, body: "thinking out loud", at: null }] })} />);
+    render(<Panel state={state({ peer_drafts: [{ author: { id: 2, name: "Bo B" }, body: "thinking out loud", at: null }] })} />);
     const box = screen.getByTestId("peer-composer");
     expect(box.textContent).toContain("Bo B is typing");
     expect(box.textContent).toContain("thinking out loud");
@@ -44,14 +26,14 @@ describe("multiplayer composer", () => {
   });
 
   it("shows 'is typing…' with no words when a teammate withholds them", () => {
-    render(<ChatPanel {...props} state={state({ peer_drafts: [{ author: { id: 2, name: "Bo B" }, body: "", at: null, typing: true }] })} />);
+    render(<Panel state={state({ peer_drafts: [{ author: { id: 2, name: "Bo B" }, body: "", at: null, typing: true }] })} />);
     const box = screen.getByTestId("peer-composer");
     expect(box.textContent).toContain("Bo B is typing");
     expect(screen.getByTestId("peer-typing-indicator")).toBeTruthy();
   });
 
   it("draws the teammate's box inside my composer, directly above my textarea", () => {
-    render(<ChatPanel {...props} state={state({ peer_drafts: [{ author: { id: 2, name: "Bo B" }, body: "hi", at: null }] })} />);
+    render(<Panel state={state({ peer_drafts: [{ author: { id: 2, name: "Bo B" }, body: "hi", at: null }] })} />);
     const box = screen.getByTestId("peer-composer");
     const composer = screen.getByTestId("composer");
     expect(box.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -60,7 +42,7 @@ describe("multiplayer composer", () => {
   });
 
   it("marks the typing person's presence chip, and only theirs", () => {
-    render(<ChatPanel {...props} state={state({ peer_drafts: [{ author: { id: 2, name: "Bo B" }, body: "hi", at: null }] })} />);
+    render(<Panel state={state({ peer_drafts: [{ author: { id: 2, name: "Bo B" }, body: "hi", at: null }] })} />);
     const chip = screen.getByTestId("presence-chip");
     expect(chip.getAttribute("data-typing")).toBe("true");
     expect(chip.getAttribute("title")).toBe("Bo B is typing");
@@ -68,7 +50,7 @@ describe("multiplayer composer", () => {
   });
 
   it("the chip goes quiet once the teammate stops", () => {
-    render(<ChatPanel {...props} state={state({ peer_drafts: [] })} />);
+    render(<Panel state={state({ peer_drafts: [] })} />);
     expect(screen.getByTestId("presence-chip").getAttribute("data-typing")).toBeNull();
     expect(screen.queryByTestId("presence-typing-badge")).toBeNull();
   });
@@ -79,7 +61,7 @@ describe("multiplayer composer", () => {
       status: "complete" as const, error_detail: null, started_at: null, completed_at: null,
       created_at: "", author: { name: "Bo B", user_id: 2 },
     };
-    render(<ChatPanel {...props} state={state({
+    render(<Panel state={state({
       messages: [theirs],
       peer_drafts: [{ author: { id: 2, name: "Bo B" }, body: "hi", at: null }],
     })} />);
@@ -92,13 +74,13 @@ describe("multiplayer composer", () => {
 
   it("send stays available while the agent is replying, Stop on the live line", () => {
     const streaming = { id: "a1", turn_index: 2, role: "assistant" as const, content: {}, plaintext: "working", status: "streaming" as const, error_detail: null, started_at: null, completed_at: null, created_at: "" };
-    render(<ChatPanel {...props} state={state({ messages: [streaming] })} />);
+    render(<Panel state={state({ messages: [streaming] })} />);
     expect(screen.getByTestId("pending-reply")).not.toBeNull();
     expect(screen.getByTestId("send")).not.toBeNull();
   });
 
   it("renders a teammate's queued send with their name", () => {
-    render(<ChatPanel {...props} state={state({ queued: [{ turn_id: "t", client_id: "c", author: { name: "Bo B", user_id: 2 }, text: "next up", sent_at: "", state: "queued" }] })} />);
+    render(<Panel state={state({ queued: [{ turn_id: "t", client_id: "c", author: { name: "Bo B", user_id: 2 }, text: "next up", sent_at: "", state: "queued" }] })} />);
     const row = screen.getByTestId("queued-row");
     expect(row.textContent).toContain("Bo B");
     expect(row.textContent).toContain("queued");
@@ -117,7 +99,7 @@ describe("multiplayer composer", () => {
       status: "complete" as const, error_detail: null, started_at: null,
       completed_at: null, created_at: "",
     };
-    render(<ChatPanel {...props} state={state({
+    render(<Panel state={state({
       messages: [mine],
       queued: [{ turn_id: "t", client_id: "abc", author: null, text: "please help", sent_at: "", state: "queued" }],
       turn_status: held("waiting_runner"),
@@ -137,7 +119,7 @@ describe("multiplayer composer", () => {
       completed_at: null, created_at: "",
     };
     const me = { name: "Alice A", user_id: 1 };
-    render(<ChatPanel {...props} state={state({
+    render(<Panel state={state({
       messages: [second],
       queued: [
         { turn_id: "t1", client_id: "c1", author: me, text: "first", sent_at: "", state: "queued" },
@@ -161,7 +143,7 @@ describe("multiplayer composer", () => {
     };
     const queued = [{ turn_id: "t1", client_id: "c1", author: { name: "Alice A", user_id: 1 }, text: "hello", sent_at: "", state: "queued" as const }];
     for (const s of ["picking_up", "done"]) {
-      render(<ChatPanel {...props} onUnqueue={noop} state={state({ messages: [mine], queued, turn_status: held(s) })} />);
+      render(<Panel onUnqueue={noop} state={state({ messages: [mine], queued, turn_status: held(s) })} />);
       expect(screen.queryByTestId("queued-row")).toBeNull();
       expect(screen.getAllByText("hello")).toHaveLength(1);
       cleanup();
@@ -176,7 +158,7 @@ describe("multiplayer composer", () => {
       completed_at: null, created_at: "", author: { name: "Alice A", user_id: 1 },
     };
     const queued = [{ turn_id: "t1", client_id: "c1", author: { name: "Alice A", user_id: 1 }, text: "hello", sent_at: "", state: "queued" as const }];
-    render(<ChatPanel {...props} state={state({ messages: [mine], queued, turn_status: held("waiting_runner") })} />);
+    render(<Panel state={state({ messages: [mine], queued, turn_status: held("waiting_runner") })} />);
     expect(screen.getByTestId("queued-row").textContent).toContain("hello");
     expect(screen.getAllByText("hello")).toHaveLength(1);
   });
@@ -188,7 +170,7 @@ describe("multiplayer composer", () => {
       status: "complete" as const, error_detail: null, started_at: null,
       completed_at: null, created_at: "",
     };
-    render(<ChatPanel {...props} state={state({
+    render(<Panel state={state({
       messages: [mine],
       queued: [{ turn_id: "t1", client_id: "c1", author: { name: "Alice A", user_id: 1 }, text: "skip the checks", sent_at: "", state: "midturn" }],
     })} />);
@@ -204,7 +186,7 @@ describe("multiplayer composer", () => {
       status: "complete" as const, error_detail: null, started_at: null,
       completed_at: null, created_at: "",
     };
-    render(<ChatPanel {...props} state={state({
+    render(<Panel state={state({
       messages: [mine],
       queued: [{ turn_id: "t1", client_id: "c1", author: { name: "Alice A", user_id: 1 }, text: "go", sent_at: "", state: "delivering" }],
     })} />);
@@ -215,7 +197,7 @@ describe("multiplayer composer", () => {
   it("labels someone else's message with their name, not mine", () => {
     const mine = { id: "m1", turn_index: 1, role: "user" as const, content: {}, plaintext: "me", status: "complete" as const, error_detail: null, started_at: null, completed_at: null, created_at: "", author: { name: "Alice A", user_id: 1 } };
     const theirs = { ...mine, id: "m2", turn_index: 2, plaintext: "them", author: { name: "Bo B", user_id: 2 } };
-    render(<ChatPanel {...props} state={state({ messages: [mine, theirs] })} />);
+    render(<Panel state={state({ messages: [mine, theirs] })} />);
     expect(screen.getAllByTestId("message-author").map((n) => n.textContent)).toEqual(["Bo B"]);
   });
 });
@@ -234,11 +216,10 @@ describe("a contact's failed send restores what they typed", () => {
   }
 
   it("shows the text again once the HTTP send fails", () => {
-    const contactProps = { ...props, currentUserId: null };
-    const composer = () => screen.getByTestId("composer") as HTMLTextAreaElement;
+      const composer = () => screen.getByTestId("composer") as HTMLTextAreaElement;
 
     const { rerender } = render(
-      <ChatPanel {...contactProps} state={state({
+      <Panel currentUserId={null} state={state({
         active_draft: localDraft("please help"), current_user_id: null,
       })} />,
     );
@@ -250,7 +231,7 @@ describe("a contact's failed send restores what they typed", () => {
     // The send went out — `sendChatOverHttp` clears the hook's local draft to
     // null the instant it fires, well before the HTTP round trip resolves.
     rerender(
-      <ChatPanel {...contactProps} state={state({
+      <Panel currentUserId={null} state={state({
         active_draft: null, current_user_id: null,
       })} />,
     );
@@ -260,7 +241,7 @@ describe("a contact's failed send restores what they typed", () => {
     // draft with the original text ("Put the words back, so a failed send
     // never costs what was typed.").
     rerender(
-      <ChatPanel {...contactProps} state={state({
+      <Panel currentUserId={null} state={state({
         active_draft: localDraft("please help"), current_user_id: null,
       })} />,
     );
@@ -273,15 +254,11 @@ describe("a contact viewer (final review C2 / I6)", () => {
   // snapshot names them by `current_contact_id` instead.
   const contactState = (over: Partial<SessionState> = {}) =>
     state({ current_user_id: null, current_contact_id: 7, ...over });
-  const contactProps = { ...props, currentUserId: null };
-  const authored = (over: Record<string, unknown>) => ({
-    id: "m1", turn_index: 1, role: "user" as const, content: {}, plaintext: "hello",
-    status: "complete" as const, error_detail: null, started_at: null, completed_at: null,
-    created_at: "", ...over,
-  });
+  const authored = (over: Partial<Message>) =>
+    makeMessage({ id: "m1", turn_index: 1, role: "user", plaintext: "hello", ...over });
 
   it("renders the contact's own authored line as theirs: right-aligned, no label", () => {
-    render(<ChatPanel {...contactProps} state={contactState({
+    render(<Panel currentUserId={null} state={contactState({
       messages: [authored({ author: { name: "Beth", contact_id: 7 } })],
     })} />);
     expect(screen.queryByTestId("message-author")).toBeNull();
@@ -290,14 +267,14 @@ describe("a contact viewer (final review C2 / I6)", () => {
   });
 
   it("still labels a member's line for the contact", () => {
-    render(<ChatPanel {...contactProps} state={contactState({
+    render(<Panel currentUserId={null} state={contactState({
       messages: [authored({ author: { name: "Alice A", user_id: 1 } })],
     })} />);
     expect(screen.getAllByTestId("message-author").map((n) => n.textContent)).toEqual(["Alice A"]);
   });
 
   it("calls the contact's own queued send 'You'", () => {
-    render(<ChatPanel {...contactProps} state={contactState({
+    render(<Panel currentUserId={null} state={contactState({
       queued: [{ turn_id: "t", client_id: "c", author: { name: "Beth", contact_id: 7 }, text: "later", sent_at: "", state: "queued" }],
     })} />);
     const row = screen.getByTestId("queued-row");
@@ -310,7 +287,7 @@ describe("a contact viewer (final review C2 / I6)", () => {
     // entry cannot be matched by id. Its optimistic row is still on screen.
     const pending = authored({ id: "local:x", plaintext: "please help", status: "complete",
                                content: { text: "please help", client_id: "x" } });
-    render(<ChatPanel {...contactProps} state={contactState({
+    render(<Panel currentUserId={null} state={contactState({
       messages: [pending],
       queued: [{ turn_id: "t", client_id: "", author: { name: "Beth", contact_id: 7 }, text: "please help ", sent_at: "", state: "queued" }],
     })} />);
@@ -320,7 +297,7 @@ describe("a contact viewer (final review C2 / I6)", () => {
   it("a peer's identical text is not hidden by my own optimistic row", () => {
     const pending = authored({ id: "local:x", plaintext: "yes", status: "pending",
                                content: { text: "yes", client_id: "x" } });
-    render(<ChatPanel {...contactProps} state={contactState({
+    render(<Panel currentUserId={null} state={contactState({
       messages: [pending],
       queued: [{ turn_id: "t", client_id: "", author: { name: "Alice A", user_id: 1 }, text: "yes", sent_at: "", state: "queued" }],
     })} />);
@@ -330,9 +307,9 @@ describe("a contact viewer (final review C2 / I6)", () => {
 
 describe("a peer's bubble (final review m4)", () => {
   it("does not wear the agent's treatment", () => {
-    const theirs = { id: "m2", turn_index: 2, role: "user" as const, content: {}, plaintext: "them", status: "complete" as const, error_detail: null, started_at: null, completed_at: null, created_at: "", author: { name: "Bo B", user_id: 2 } };
-    const agent = { ...theirs, id: "a1", turn_index: 3, role: "assistant" as const, plaintext: "agent", author: null };
-    render(<ChatPanel {...props} state={state({ messages: [theirs, agent] })} />);
+    const theirs = makeMessage({ role: "user", plaintext: "them", author: { name: "Bo B", user_id: 2 } });
+    const agent = makeMessage({ plaintext: "agent" });
+    render(<Panel state={state({ messages: [theirs, agent] })} />);
     const peer = screen.getByText("them").closest("div.rounded-2xl") as HTMLElement;
     const bot = screen.getByText("agent").closest("div.rounded-2xl") as HTMLElement;
     expect(peer.className).not.toBe(bot.className);
