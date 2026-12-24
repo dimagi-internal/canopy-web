@@ -775,6 +775,17 @@ def held_here_q() -> Q:
              restore_status="", archive__isnull=False) & whole
 
 
+def sizes(h: SessionHandoff) -> dict:
+    """How much its last snapshot holds, for people who may not read the session: counts, no
+    names. Null when it was never packed."""
+    m = h.manifest
+    if not m:
+        return {"commits": None, "files": None, "snapshot_bytes": None}
+    return {"commits": m.get("local_commits") or 0,
+            "files": sum(len(m.get(k) or []) for k in ("staged_files", "unstaged_files", "untracked_files")),
+            "snapshot_bytes": m.get("bytes")}
+
+
 def own_work(manifest: dict) -> bool:
     """Does the snapshot hold, or name as left behind, anything that is not on origin?"""
     return any(manifest.get(k) for k in ("local_commits", "staged_files", "unstaged_files",

@@ -17,19 +17,19 @@ const STATUS = {
   retired: { label: 'Retired', tone: 'neutral' },
 } as const
 
-/** The cloud fleets you own (`/settings/topology/fleets`). Only a fleet's owner can read or
- *  change it, whichever workspace they are in. */
+/** The cloud fleets you own or are an admin of (`/settings/topology/fleets`), whichever
+ *  workspace you are in. */
 export function RunnerFleetsPage(): JSX.Element {
   const { workspace = '' } = useParams()
   const { data: fleets, error } = usePolled(listRunnerFleets, { ms: 30_000 })
   return (
     <>
       <TopologyViews />
-      <PageHeader title="Fleets" subtitle="Groups of cloud machines that canopy grows, shrinks and replaces for you. You see the ones you own." />
+      <PageHeader title="Fleets" subtitle="Groups of cloud machines that canopy grows, shrinks and replaces for you. You see the ones you own or are an admin of." />
       {!fleets && error && <p className="text-[13px] text-destructive">{error.message}</p>}
       {!fleets && !error && <Loading />}
       {fleets?.length === 0 && (
-        <EmptyState title="You own no fleet.">
+        <EmptyState title="No fleet to look after.">
           One is made from a terminal with <code>runner/ec2/fleet.sh up</code>, and approved with your passkey.
         </EmptyState>
       )}

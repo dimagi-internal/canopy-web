@@ -818,7 +818,7 @@ def owes(runner) -> tuple[int, list[dict]]:
     rows = SessionHandoff.objects.filter(source_runner=runner).exclude(handoff.bound_task_q(same_session=True))
     owed = rows.filter(Q(settled_at__isnull=True) | Q(close_status=SessionHandoff.PENDING)).count()
     # The handoff's id (no content) is what its retry takes (`may_retry_restore`).
-    left = [{"session_id": str(h.session_id), "handoff_id": str(h.pk), "why": h.close_error}
+    left = [{"session_id": str(h.session_id), "handoff_id": str(h.pk), "why": h.close_error, **handoff.sizes(h)}
             for h in (rows.filter(close_status=SessionHandoff.KEPT)
                       .exclude(pk__in=SessionHandoff.objects.filter(handoff.held_here_q()).values("pk")))]
     return owed, left

@@ -46,8 +46,8 @@ class RunnerFleetOut(Schema):
     #: What stops any machine being replaced or removed; "" when nothing does.
     group_problem: str = ""
     #: The account list every member reads, and the vault its values are in
-    #: (made with the first member).
-    account_list_id: uuid.UUID
+    #: (made with the first member). Null for an admin who does not own the fleet.
+    account_list_id: uuid.UUID | None = None
     credential_vault_id: uuid.UUID | None = None
     has_ecdh_key: bool = False
     #: Its KMS RSA-4096 key beside the ECDH key, and that key's fingerprint (compare it with
@@ -58,6 +58,9 @@ class RunnerFleetOut(Schema):
     rsa_waiting: bool = False
     approved_at: dt.datetime | None = None
     owner_email: str = ""
+    #: You own it: its size, rotation, keys, names and admins are yours to change. An admin
+    #: (`GET …/admins`) reads it and replaces machines.
+    can_manage: bool = False
     #: Its members' runners for the fleet's own tree.
     members: list[RunnerFleetMemberOut] = []
     #: The other workspace trees its members serve, each with its own runners.
@@ -130,6 +133,17 @@ class RunnerFleetMachineOut(Schema):
     runners: list[RunnerFleetMachineRunnerOut] = []
 
 
+class RunnerFleetWorkLeftOut(Schema):
+    """One moved session whose work is still only on the machine: how much, never what."""
+
+    session_id: str
+    why: str = ""
+    #: What its last snapshot counted; null when it was never packed.
+    commits: int | None = None
+    files: int | None = None
+    snapshot_bytes: int | None = None
+
+
 class RunnerFleetReplacementRunnerOut(Schema):
     """Where emptying one of the machine's runners stands (`GET /runners/{id}/leave` has
     each session, for that runner's owner)."""
@@ -147,6 +161,9 @@ class RunnerFleetReplacementRunnerOut(Schema):
     closed: int
     refused: int
     executing: int
+    #: Moved sessions that keep the machine, each of them, whoever may read it. Empty for a
+    #: runner the fleet's owner does not own (its owner sees them).
+    work_left: list[RunnerFleetWorkLeftOut] = []
 
 
 class RunnerFleetProblemOut(Schema):

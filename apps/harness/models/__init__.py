@@ -30,6 +30,7 @@ from .fleet import (  # noqa: F401
     FleetHold,
     PrivateRunner,
     RunnerFleet,
+    RunnerFleetAdmin,
     RunnerFleetMinute,
     RunnerFleetReplacement,
     RunnerFleetTree,

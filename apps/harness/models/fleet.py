@@ -235,6 +235,19 @@ class RunnerFleet(models.Model):
         return f"fleet:{self.name}"
 
 
+class RunnerFleetAdmin(models.Model):
+    """Someone its owner trusts to look after a fleet (`apps/harness/fleet_admins.py`)."""
+
+    fleet = models.ForeignKey(RunnerFleet, on_delete=models.CASCADE, related_name="admins")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    granted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["fleet", "user"], name="one_admin_grant_per_fleet_user")]
+
+
 class RunnerFleetReplacement(models.Model):
     """One used machine of a fleet on its way out, and the record of how it went
     (`apps/harness/fleet_replacements.py`): emptied, then deleted with its disk, never

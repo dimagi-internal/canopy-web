@@ -3,11 +3,15 @@ from __future__ import annotations
 
 from apps.workspaces import departure
 
-from .models import RunnerAdmin, RunnerAssignment, RunnerEnrollment, WorkspaceRunnerOrder
+from .models import RunnerAdmin, RunnerAssignment, RunnerEnrollment, RunnerFleetAdmin, WorkspaceRunnerOrder
 
 
 def _runner_admins(user, left, by) -> int:
     return RunnerAdmin.objects.filter(user=user, runner__workspace_id__in=left).delete()[0]
+
+
+def _runner_fleet_admins(user, left, by) -> int:
+    return RunnerFleetAdmin.objects.filter(user=user, fleet__workspace_id__in=left).delete()[0]
 
 
 def _runner_assignments(user, left, by) -> int:
@@ -30,6 +34,7 @@ def _runner_enrollments(user, left, by) -> int:
 
 def register() -> None:
     departure.register("runner_admins", _runner_admins, order=20)
+    departure.register("runner_fleet_admins", _runner_fleet_admins, order=25)
     departure.register("runner_assignments", _runner_assignments, order=50)
     departure.register("workspace_orders", _workspace_orders, order=60)
     departure.register("runner_enrollments", _runner_enrollments, order=70)

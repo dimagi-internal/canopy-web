@@ -135,20 +135,27 @@ def fleet_tree_out(tree) -> RunnerFleetTreeOut:
     )
 
 
-def fleet_out(fleet) -> RunnerFleetOut:
-    trees = list(fleet.trees.select_related("fleet__owner", "owner", "account_list").order_by("created_at"))
+def fleet_out(fleet, *, viewer=None) -> RunnerFleetOut:
+    """`viewer`: who reads it, when they may not own it. An admin of the fleet is not told
+    which account lists and vaults its credentials are in."""
+    owns = viewer is None or fleet.owner_id == viewer.pk
+    trees = [fleet_tree_out(t) for t in
+             fleet.trees.select_related("fleet__owner", "owner", "account_list").order_by("created_at")]
+    if not owns:
+        trees = [t.model_copy(update={"account_list_id": None, "credential_vault_id": None}) for t in trees]
     return RunnerFleetOut(
         id=fleet.pk, name=fleet.name, workspace=fleet.workspace_id, status=fleet.status,
         role_arn=fleet.role_arn, region=fleet.region, group_name=fleet.group_name,
         min_members=fleet.min_members, max_members=fleet.max_members, member_turns=fleet.member_turns,
         rotate_after_hours=fleet.rotate_after_hours, drain_minutes=fleet.drain_minutes,
         group_problem=fleet.group_problem, box_features=fleet.box_features or {},
-        account_list_id=fleet.account_list_id,
-        credential_vault_id=getattr(account_lists.vault_in_tree(fleet.account_list, fleet.workspace_id), "pk", None),
+        account_list_id=fleet.account_list_id if owns else None,
+        credential_vault_id=(getattr(account_lists.vault_in_tree(fleet.account_list, fleet.workspace_id), "pk", None)
+                             if owns else None),
         has_ecdh_key=bool(fleet.ecdh_public_jwk), **_rsa_out(fleet), approved_at=fleet.approved_at,
-        owner_email=fleet.owner.email or "",
+        owner_email=fleet.owner.email or "", can_manage=owns,
         members=_members_out(fleet.members.filter(fleet_tree__isnull=True)),
-        trees=[fleet_tree_out(t) for t in trees],
+        trees=trees,
     )
 
 
