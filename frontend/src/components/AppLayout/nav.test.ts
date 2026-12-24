@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import {
+  ACCOUNT_ITEMS,
   HELP_ITEMS,
   NAV,
   activeHref,
@@ -61,6 +62,12 @@ describe('NAV', () => {
   it('scopes every Agents entry to the workspace, except Sessions, which spans them all', () => {
     const agents = NAV.find((e) => e.kind === 'menu' && e.label === 'Agents')
     expect(agents?.kind === 'menu' && agents.items.filter((i) => !i.tenant).map((i) => i.path)).toEqual(['/ide'])
+  })
+})
+
+describe('ACCOUNT_ITEMS', () => {
+  it('keeps the IDE one tap away', () => {
+    expect(ACCOUNT_ITEMS.map((i) => i.path)).toContain('/ide')
   })
 })
 

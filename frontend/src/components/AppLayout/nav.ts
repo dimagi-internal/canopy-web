@@ -125,6 +125,8 @@ export const ACCOUNT_ITEMS: NavItem[] = [
   { path: '/settings', label: 'Settings', tenant: false },
   { path: '/sessions', label: 'Shared transcripts', tenant: false },
   { path: '/supervisor', label: 'Supervisor', tenant: false },
+  // Also Agents ▸ Sessions; here too because it is one tap from any page on a phone.
+  { path: '/ide', label: 'IDE', tenant: false },
 ]
 
 /** A destination with its href already resolved against the active tenant. */
