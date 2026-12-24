@@ -43,7 +43,19 @@ from apps.harness.models import (
     WorkspaceRunnerOrder,
 )
 from apps.workspaces.models import WorkspaceMembership
-from tests.fixtures.runner_fleets import ECDH, FLEETS, GROUP, ROLE, FakeAws, assumed
+from tests.fixtures.runner_fleets import (
+    CURRENT_SHA,
+    ECDH,
+    FLEETS,
+    GROUP,
+    ROLE,
+    STALE_SHA,
+    FakeAws,
+    assumed,
+)
+from tests.fixtures.runner_fleets import member as _member
+from tests.fixtures.runner_fleets import turn as _turn
+from tests.fixtures.runner_fleets import waiting_chat as _waiting_chat
 from tests.fixtures.runner_invitations import PAIR, PAIR_HTU, _pat_client, _proof, make_org
 
 pytestmark = [pytest.mark.django_db]
@@ -242,17 +254,6 @@ def test_a_fleets_role_cannot_enroll_a_device_key(org, sts, aws, monkeypatch):
 
 # ---- the account list ---------------------------------------------------------------
 
-def _member(fleet, instance, *, power=Runner.POWER_ON, online=True, **kw):
-    now = timezone.now()
-    return Runner.objects.create(
-        name=fleets.member_name(fleet, instance), kind=Runner.CLOUD, owner=fleet.owner,
-        workspace=fleet.workspace, fleet=fleet, instance_id=instance, account_list=fleet.account_list,
-        power=power, power_changed_at=now - dt.timedelta(hours=2),
-        status=Runner.ONLINE if online else Runner.DISCONNECTED,
-        last_heartbeat_at=now if online else now - dt.timedelta(hours=1),
-        capabilities={"sessions": True}, **kw)
-
-
 def test_every_member_reads_the_fleets_one_list(org):
     fleet = _approved_fleet(org)
     one, two = _member(fleet, I1), _member(fleet, I2)
@@ -377,15 +378,6 @@ def world(org, aws):
     one = _member(fleet, I1)
     RunnerAssignment.objects.create(agent=agent, runner=one, rank=0)
     return {"fleet": fleet, "agent": agent, "one": one, "org": org}
-
-
-def _turn(agent, key, *, age_seconds=0, **kw):
-    turn = Turn.objects.create(agent=agent, origin=Turn.ORIGIN_API, idempotency_key=key,
-                               routing=Turn.ANY, **kw)
-    if age_seconds:
-        Turn.objects.filter(pk=turn.pk).update(created_at=timezone.now() - dt.timedelta(seconds=age_seconds))
-        turn.refresh_from_db()
-    return turn
 
 
 def test_turns_waiting_on_capacity_grow_the_fleet(world, aws):
@@ -816,7 +808,6 @@ def test_a_key_rotated_onto_a_member_that_then_left_is_kept_for_the_next(org, st
 
 # ---- a member behind the deployed code leaves routed work to a current one -----------
 
-CURRENT_SHA, STALE_SHA = "27f42ba53" + "0" * 31, "2ac4a0018" + "0" * 31
 
 
 @pytest.fixture
@@ -900,18 +891,6 @@ def full_one(world, aws):
     return {**world, "two": two}
 
 
-def _waiting_chat(world, key="c1", *, age=200, bound=True, metadata=None, **turn):
-    org = world["org"]
-    session = Session.objects.create(workspace=org["ws"], created_by=org["user"], agent=world["agent"],
-                                     metadata=metadata or {})
-    if bound:
-        RunnerBinding.objects.create(session=session, runner=world["one"], session_key=key, host="h")
-    t = Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, idempotency_key=key,
-                            prompt="hello", enqueued_by=org["user"], turn_mode="manual", **turn)
-    Turn.objects.filter(pk=t.pk).update(created_at=timezone.now() - dt.timedelta(seconds=age))
-    return session, t
-
-
 def _on(session):
     return RunnerBinding.objects.get(session=session).runner_id
 
@@ -939,14 +918,15 @@ def test_a_chat_stays_on_its_member_when(full_one, settings, case):
         MachineSample.objects.filter(runner=two).delete()
     elif case == "off":
         settings.RUNNER_FULL_MOVE_S = 0
-    session, _ = _waiting_chat(full_one, age=60 if case == "fresh" else 200,
+    session, _ = _waiting_chat(full_one, age=10 if case == "fresh" else 200,
                                **({"pinned_runner": one} if case == "pinned" else {}))
     fleets.tick()
     assert _on(session) == one.pk
 
 
-def test_one_chat_moves_to_a_target_each_tick_and_a_moved_chat_stays_put(full_one):
+def test_a_few_chats_move_to_a_target_each_tick_and_a_moved_chat_stays_put(full_one, monkeypatch):
     from apps.harness.models import MachineSample
+    monkeypatch.setattr(fleets, "MOVES_PER_TARGET", 1)
     first, _ = _waiting_chat(full_one, "c1", age=400)
     second, _ = _waiting_chat(full_one, "c2", age=300)
     fleets.tick()

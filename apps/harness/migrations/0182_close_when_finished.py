@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('harness', '0180_machinesample_disk_use'),
+        ('harness', '0181_runnerfleetminute'),
     ]
 
     operations = [

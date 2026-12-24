@@ -18,8 +18,10 @@ from .models import Turn
 #: `box_available_min_mb`: the least memory the box had free during the turn.
 #: `unit_peak_mb`: the kernel's own peak for a turn with a systemd unit of its own. It never
 #: misses a burst between samples, but counts the page cache, so it is not `peak_mb`.
+#: `cpu_seconds`: processor time its processes used. `peak_cores_pct`: the most at one look, 100
+#: being one whole processor. With the memory, they say which of the two a machine runs out of.
 NUMBERS = ("peak_mb", "average_mb", "samples", "processes_at_peak", "turns_at_peak",
-           "box_available_min_mb", "unit_peak_mb")
+           "box_available_min_mb", "unit_peak_mb", "cpu_seconds", "peak_cores_pct")
 #: At most this many programs are kept from the peak sample (`top`: [{"name", "mb"}]).
 TOP_MAX = 5
 #: `servers`: the plugins' own MCP servers the turn started, each with the most it held and how

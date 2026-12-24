@@ -331,7 +331,7 @@ function ClosingRows({
       <label className="flex items-center gap-2">
         <span className="text-muted-foreground">Closes itself</span>
         <select
-          className="rounded border border-border bg-background px-1 py-0.5"
+          className="w-auto"
           value={current.value}
           disabled={busy || closed}
           onChange={(e) => {

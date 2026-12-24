@@ -512,7 +512,7 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                 turn._thread_held_here = affinity is True
                 if affinity is None and not assignment_allows(runner, turn, defaults, priorities, now):
                     skips[turn.pk] = (f"this box is not in {turn.agent.slug}'s runner order for "
-                                      f"{turn.origin} turns, or a better-ranked runner is still available")
+                                      f"{turn.origin} turns, or a better-ranked or less busy runner is still available")
                     continue
             if is_repo_turn(turn) and not repo_order_allows(runner, turn, orders, now):
                 skips[turn.pk] = "the workspace's runner order does not offer this repo turn to this box"
@@ -532,7 +532,7 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                         runner, sess.agent_id, turn, defaults, priorities, now
                     ):
                         skips[turn.pk] = (f"this box is not in {sess.agent.slug}'s runner order for "
-                                          f"{turn.origin} turns, or a better-ranked runner is still available")
+                                          f"{turn.origin} turns, or a better-ranked or less busy runner is still available")
                         continue
         # What it may do is decided HERE, again, from the rules as they are now
         # ("two moments"): a queued turn runs like any turn,
@@ -645,6 +645,7 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                 "status": Turn.CLAIMED, "runner": runner.name, "cli": cli,
                 **_routing_basis(turn, runner, priorities),
                 **({"rides_turn": str(rides)} if rides else {}),
+                **_placed_among(runner),
             }}])
             _note_skips(runner, skips)
             return turn
@@ -689,6 +690,25 @@ def _refuse_at_claim(turn: Turn, context, queued_as: str) -> bool:
                              requested=turn_context.requested_of(turn))
     admission.at_refusal(turn, access="none")
     return True
+
+
+def _placed_among(runner: Runner) -> dict:
+    """For a fleet's machine: the room each machine of its tree had when this one took the
+    turn (`capacity.Room`), so "why this machine?" is answered by the turn itself. A failure
+    here must not lose a turn that is already claimed."""
+    if runner.fleet_id is None:
+        return {}
+    from . import capacity  # noqa: PLC0415 — capacity reaches the routing stack
+
+    try:
+        members = list(Runner.objects.filter(fleet_id=runner.fleet_id, fleet_tree_id=runner.fleet_tree_id,
+                                             owner_id=runner.owner_id, power=Runner.POWER_ON)
+                       .exclude(status=Runner.RETIRED))
+        found = capacity.rooms(members)
+        return {"machines": [{"runner": m.name, **found[m.pk].said()} for m in sorted(members, key=lambda m: m.name)]}
+    except Exception:  # noqa: BLE001 — see above
+        logger.exception("could not note the fleet's room for runner %s", runner.pk)
+        return {}
 
 
 def _routing_basis(turn: Turn, runner: Runner, priorities: dict) -> dict:

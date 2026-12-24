@@ -296,6 +296,47 @@ class RunnerFleetReplacement(models.Model):
         return sum(1 for s in (self.sessions or {}).values() if all(s.get(k) == v for k, v in want.items()))
 
 
+class RunnerFleetMinute(models.Model):
+    """One minute of a fleet as its scaler saw it, and what it decided and why
+    (`apps/harness/fleet_minutes.py`): the record that says whether the fleet's rules, the
+    number of machines and their size are right. Numbers and machine names only."""
+
+    HOLD, GROW, SHRINK, REPLACE = "hold", "grow", "shrink", "replace"
+    DECISIONS = [(HOLD, "No change"), (GROW, "One or more machines more"),
+                 (SHRINK, "One machine fewer"), (REPLACE, "Replacing a machine")]
+
+    fleet = models.ForeignKey(RunnerFleet, on_delete=models.CASCADE, related_name="minutes")
+    at = models.DateTimeField()
+    decision = models.CharField(max_length=10, choices=DECISIONS, default=HOLD)
+    why = models.CharField(max_length=300, blank=True, default="")
+    #: What the tick did, in its own words.
+    did = models.JSONField(default=list, blank=True)
+    #: Machines: asked for, taking work, on their way, and those with room for a heavy turn.
+    desired = models.PositiveSmallIntegerField(default=0)
+    in_service = models.PositiveSmallIntegerField(default=0)
+    coming = models.PositiveSmallIntegerField(default=0)
+    with_room = models.PositiveSmallIntegerField(default=0)
+    #: The fleet could have done without one of them (`fleet_replacements.spare`).
+    spare = models.BooleanField(default=False)
+    #: Turns: executing; waiting for the fleet at all, long enough to grow for, and on a full
+    #: machine though another has room; and the longest wait among them.
+    turns = models.PositiveIntegerField(default=0)
+    queued = models.PositiveIntegerField(default=0)
+    starving = models.PositiveIntegerField(default=0)
+    stuck = models.PositiveIntegerField(default=0)
+    oldest_wait_s = models.PositiveIntegerField(default=0)
+    #: [{"machine", **capacity.Room.said()}], one per machine in service.
+    machines = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ["-at"]
+        indexes = [models.Index(fields=["fleet", "-at"], name="fleetminute_fleet_at_idx"),
+                   models.Index(fields=["at"], name="fleetminute_at_idx")]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"{self.fleet_id} @ {self.at:%Y-%m-%d %H:%M} {self.decision}"
+
+
 class RunnerFleetTree(models.Model):
     """One MORE workspace tree a fleet's members run a runner for (a multi-tree fleet,
     `apps/harness/fleets.py`). The fleet's own tree is the fleet itself (`RunnerFleet`
