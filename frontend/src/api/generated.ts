@@ -58594,6 +58594,80 @@ export interface components {
             /** Kept */
             readonly kept: number;
         };
+        /** DiskAgentIn */
+        readonly DiskAgentIn: {
+            /** Agent */
+            readonly agent: string;
+            /** Sessions Mb */
+            readonly sessions_mb: number;
+            /** Caches Mb */
+            readonly caches_mb: number;
+            /** Other Mb */
+            readonly other_mb: number;
+        };
+        /** DiskFolder */
+        readonly DiskFolder: {
+            /** Name */
+            readonly name: string;
+            /** Mb */
+            readonly mb: number;
+        };
+        /** DiskSessionIn */
+        readonly DiskSessionIn: {
+            /**
+             * Session
+             * Format: uuid
+             */
+            readonly session: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /** Mb */
+            readonly mb: number;
+        };
+        /**
+         * DiskUseIn
+         * @description What this runner's agents and sessions hold on the machine's disk.
+         */
+        readonly DiskUseIn: {
+            /**
+             * Took S
+             * @default 0
+             */
+            readonly took_s: number;
+            /**
+             * Partial
+             * @default false
+             */
+            readonly partial: boolean;
+            /**
+             * Agents
+             * @default []
+             */
+            readonly agents: readonly components["schemas"]["DiskAgentIn"][];
+            /**
+             * Sessions
+             * @default []
+             */
+            readonly sessions: readonly components["schemas"]["DiskSessionIn"][];
+            /**
+             * Session Count
+             * @default 0
+             */
+            readonly session_count: number;
+            /**
+             * Shared Mb
+             * @default 0
+             */
+            readonly shared_mb: number;
+            /**
+             * Folders
+             * @default []
+             */
+            readonly folders: readonly components["schemas"]["DiskFolder"][];
+        };
         /**
          * MachineSampleIn
          * @description One minute of a box (`models.MachineSample`). A fact it could not read is left out.
@@ -58651,6 +58725,7 @@ export interface components {
              * @default []
              */
             readonly outside_turns: readonly components["schemas"]["ProgramMemoryIn"][];
+            readonly disk_use?: components["schemas"]["DiskUseIn"] | null;
         };
         /** MachineSamplesIn */
         readonly MachineSamplesIn: {
@@ -58767,6 +58842,11 @@ export interface components {
             readonly expected_minutes: number;
             /** First Sample At */
             readonly first_sample_at?: string | null;
+            /**
+             * Disk Largest
+             * @default []
+             */
+            readonly disk_largest: readonly components["schemas"]["DiskFolder"][];
         };
         /**
          * MachinePointOut
@@ -58869,6 +58949,55 @@ export interface components {
              */
             readonly servers: readonly components["schemas"]["PluginServerOut"][];
         };
+        /** DiskAgentOut */
+        readonly DiskAgentOut: {
+            /** Agent */
+            readonly agent: string;
+            /** Mb */
+            readonly mb: number;
+            /** Sessions Mb */
+            readonly sessions_mb: number;
+            /** Caches Mb */
+            readonly caches_mb: number;
+            /** Other Mb */
+            readonly other_mb: number;
+            /** Change Mb */
+            readonly change_mb?: number | null;
+        };
+        /** DiskPointOut */
+        readonly DiskPointOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            readonly at: string;
+            /** Mb */
+            readonly mb: readonly number[];
+        };
+        /** DiskSessionOut */
+        readonly DiskSessionOut: {
+            /** Session Id */
+            readonly session_id?: string | null;
+            /**
+             * Workspace
+             * @default
+             */
+            readonly workspace: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /** Mb */
+            readonly mb: number;
+            /** Change Mb */
+            readonly change_mb?: number | null;
+        };
         /** MachineDetailOut */
         readonly MachineDetailOut: {
             /**
@@ -58896,6 +59025,45 @@ export interface components {
              * @default []
              */
             readonly outside_turns: readonly components["schemas"]["ProgramMemoryOut"][];
+            readonly disk?: components["schemas"]["MachineDiskOut"] | null;
+        };
+        /**
+         * MachineDiskOut
+         * @description Where the machine's disk goes, as last measured in the range (about every half hour).
+         */
+        readonly MachineDiskOut: {
+            /**
+             * Measured At
+             * Format: date-time
+             */
+            readonly measured_at: string;
+            /** Compared To */
+            readonly compared_to?: string | null;
+            /**
+             * Partial
+             * @default false
+             */
+            readonly partial: boolean;
+            /** Used Mb */
+            readonly used_mb: number;
+            /** Agents */
+            readonly agents: readonly components["schemas"]["DiskAgentOut"][];
+            /** Sessions */
+            readonly sessions: readonly components["schemas"]["DiskSessionOut"][];
+            /** Session Count */
+            readonly session_count: number;
+            /** Shared Mb */
+            readonly shared_mb: number;
+            /** Folders */
+            readonly folders: readonly components["schemas"]["DiskFolder"][];
+            /** Rest Mb */
+            readonly rest_mb: number;
+            /** Step Seconds */
+            readonly step_seconds: number;
+            /** Lines */
+            readonly lines: readonly string[];
+            /** Points */
+            readonly points: readonly components["schemas"]["DiskPointOut"][];
         };
         /** MachineTurnOut */
         readonly MachineTurnOut: {

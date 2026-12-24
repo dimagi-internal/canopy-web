@@ -119,7 +119,14 @@ function Fleet({ fleet, workspace, search, onZoom }: {
                     {(m.now?.cpu_wait_pct ?? 0) >= 10 && <span className="block text-[11px] text-warning">work waited {percent(m.now?.cpu_wait_pct)}</span>}
                   </Td>
                   <Td density="cozy-gap" align="right" numeric nowrap>{m.now ? `${m.now.turns} of ${m.now.turn_cap ?? '—'}` : '—'}</Td>
-                  <Td density="cozy-gap" align="right" numeric nowrap>{size(m.now?.disk_free_mb)}</Td>
+                  <Td density="cozy-gap" align="right" numeric nowrap>
+                    {size(m.now?.disk_free_mb)}
+                    {(m.disk_largest ?? []).length > 0 && (
+                      <span className="block text-[11px] text-muted-foreground" title="The agents that hold the most of it">
+                        most: {m.disk_largest!.slice(0, 2).map((a) => `${a.name} ${size(a.mb)}`).join(', ')}
+                      </span>
+                    )}
+                  </Td>
                   <Td density="cozy-gap" align="right" numeric>{m.turns}</Td>
                   <Td density="cozy-gap" align="right" numeric>{m.first_sample_at ? m.oom_kills : '—'}</Td>
                   <Td density="cozy" tone="secondary" nowrap>{recorded(m)}</Td>

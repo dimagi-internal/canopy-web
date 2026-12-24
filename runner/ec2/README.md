@@ -647,8 +647,12 @@ installed — 33 canopy, 24 ace, ~9 GB — plus npm/uv caches). Now:
     (`LEGACY_USER`, default `ubuntu`), when that user is not a runner's and runs nothing.
     The caches are `.claude/plugins/cache`, `.cache/uv`, `.cache/ms-playwright` and
     `.npm/_cacache`; never work, keys or config;
-  - at ≥ 80% it measures `/home/*` and `/tmp` into `/opt/canopy-runner/disk-usage.json`,
-    and the `disk` check's detail then names the largest.
+  - it starts `cloud_runner.py --measure-disk` (unit `canopy-disk-usage`, idle priority, never
+    waited for): one `du` that says what each agent and session holds, into
+    `/opt/canopy-runner/disk-usage-<runner>.json` (readable by that runner only). At most every
+    25 min, and never more than a twentieth of the time. The runner sends it with its next machine
+    sample (`MachineSample.disk_use`, kept 30 days; the machine's page draws it), and at ≥ 80% the
+    `disk` check names the largest. How it went: `journalctl -u canopy-disk-usage`.
 
   cloud-ec2-2 warned at 89% on 2026-10-26 while each runner's sweep freed 0 MB: 35 GB
   sat in `/home/ubuntu` and 12 GB in `/tmp`, owned by users the runners cannot touch.
