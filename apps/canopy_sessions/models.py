@@ -1245,6 +1245,8 @@ class SessionHandoff(models.Model):
     # hold the session hostage.
     deadline = models.DateTimeField(null=True, blank=True)
     captured_at = models.DateTimeField(null=True, blank=True)
+    # The source's last failed try at packing: newer runner code gets one more (`handoff.repack_q`).
+    pack_failed_at = models.DateTimeField(null=True, blank=True)
 
     # The transfer turn, enqueued once the capture settles (`handoff.settle`).
     turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True,

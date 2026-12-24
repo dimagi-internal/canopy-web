@@ -270,6 +270,18 @@ def test_other_organisation_user_gets_404_on_every_by_id_route(world):
     assert cc.get(f"/api/me/alerts/{al.pk}/history").status_code == 404
 
 
+def test_the_agent_that_has_an_alert_reads_its_history_though_offered_nothing(world):
+    login = _user("fixer")
+    WorkspaceMembership.objects.create(user=login, workspace=world.a, role=WorkspaceMembership.EDITOR)
+    agent = Agent.objects.create(slug="fixer", name="Fixer", email="fixer@dimagi.com", workspace=world.a,
+                                 user=login)
+    al = _alert(world.a, handler_agent=agent)
+    client = _client(login)
+    assert client.get(f"/api/me/alerts/{al.pk}/history").status_code == 200
+    Alert.objects.filter(pk=al.pk).update(handler_agent=None)
+    assert client.get(f"/api/me/alerts/{al.pk}/history").status_code == 404
+
+
 def test_history_of_a_resolved_alert(world):
     al = _alert(world.a)
     world.source.offered = {world.ann.pk: [FIX]}

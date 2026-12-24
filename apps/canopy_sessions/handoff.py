@@ -751,17 +751,34 @@ def drop_old_archives(now) -> None:
 
 # ---- the source's side ----------------------------------------------------
 
+def repack_q(runner) -> Q:
+    """`runner`'s tasks KEPT because their work could not be packed, and not yet tried with
+    the code it runs now. The packer is that code, so a newer one may manage it; each
+    version gets one try, or a pack that cannot work would be asked for on every poll."""
+    code_at = dt.datetime.fromtimestamp(runner.code_committed_at or 0, tz=dt.UTC)
+    return (Q(close_status=SessionHandoff.KEPT, capture_status=SessionHandoff.FAILED)
+            & (Q(pack_failed_at__lt=code_at) | Q(pack_failed_at__isnull=True, settled_at__lt=code_at)))
+
+
+def own_work(manifest: dict) -> bool:
+    """Does the snapshot hold, or name as left behind, anything that is not on origin?"""
+    return any(manifest.get(k) for k in ("local_commits", "staged_files", "unstaged_files",
+                                         "untracked_files", "files", "skipped"))
+
+
 def due_for(runner) -> list[dict]:
     """What `runner` owes as a SOURCE: snapshots to pack (on time, or late — a box
-    that was asleep at the transfer packs when it is back), and tasks to close."""
+    that was asleep at the transfer packs when it is back, and one whose pack failed
+    tries again on newer code), and tasks to close."""
     #: Still worth packing: never answered, or answered too late to ride the transfer.
     unpacked = (SessionHandoff.PENDING, SessionHandoff.UNREACHABLE, SessionHandoff.TIMED_OUT)
     out = []
     settle_superseded(SessionHandoff.objects.filter(source_runner=runner))
-    rows = (SessionHandoff.objects.filter(source_runner=runner, close_status=SessionHandoff.PENDING)
+    rows = (SessionHandoff.objects.filter(source_runner=runner)
+            .filter(Q(close_status=SessionHandoff.PENDING) | repack_q(runner))
             .exclude(source_session_key="").order_by("created_at")[:20])
     for h in rows:
-        capture = h.capture_status in unpacked
+        capture = h.capture_status in unpacked or h.close_status == SessionHandoff.KEPT
         if capture or close_due(h):
             out.append({
                 "id": str(h.id), "session_id": str(h.session_id),
@@ -840,8 +857,17 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
             h.capture_status, h.manifest, h.captured_at = SessionHandoff.CAPTURED, manifest, now
             h.capture_note = ("packed after the transfer had already gone without it"
                               if late and not h.parked else "")
+            if h.close_status == SessionHandoff.KEPT:
+                # Packed at last, after the session moved on without it. Nothing of its own in
+                # it: the task may close. Otherwise a person decides, before the snapshot expires.
+                if own_work(manifest or {}):
+                    h.close_error = ("left open: it holds work that never reached the session. It is packed "
+                                     "now: restore it into the session, or close it if it is not needed")
+                else:
+                    h.close_status, h.close_error = SessionHandoff.PENDING, ""
         else:
             HandoffArchive.objects.filter(handoff=h).delete()
+            h.pack_failed_at = now
             if not late:
                 h.capture_status = SessionHandoff.FAILED
                 h.capture_note = f"{h.source_runner.name if h.source_runner else 'the source'} " \
