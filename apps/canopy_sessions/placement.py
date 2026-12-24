@@ -360,7 +360,7 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
     runs as `user` (the session's own person, or nobody), never as them.
 
     `quiet`: nobody asked for the move, so an idle session's agent is not woken by it.
-    Its work is held on canopy-web and goes in when someone next writes (`handoff.park`).
+    Its work is held on canopy-web and goes in when someone next writes (`handoff._park`).
 
     `placement` is a runner UUID (resolved through the same `_placeable_runner`
     gate `send_message` uses, so a foreign or non-session-capable box is refused
@@ -445,11 +445,7 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
         # falling back to open routing and landing on whichever box polls first.
         services._merge_metadata(session, {"requested_runner_id": str(target.id)})
 
-        if h.parked:
-            # Parked on the box it leaves: the same snapshot goes on with it, still
-            # parked unless this move or a waiting message needs the agent now.
-            h = handoff.go_on(h, binding)
-        elif h.capture_status != handoff.SessionHandoff.PENDING:
+        if h.capture_status != handoff.SessionHandoff.PENDING:
             h = handoff.settle(h)
         lifecycle.record(lifecycle.TRANSFERRED, session, by=mover or user,
                          change={"field": "runner", "before": str(source.id) if source else None,

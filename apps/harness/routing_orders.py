@@ -688,7 +688,7 @@ def agent_held_session_ids():
 def _transfers_in_progress():
     """Handoffs whose transfer turn has not started on the target yet: unsettled
     (the source is still packing its work, `handoff.CAPTURE_WAIT`), settled with the
-    transfer turn still QUEUED, or parked (`handoff.park`: its transfer turn is made
+    transfer turn still QUEUED, or parked (`handoff._park`: its transfer turn is made
     when someone writes, `handoff.wake`)."""
     return SessionHandoff.objects.filter(
         Q(settled_at__isnull=True) | Q(turn__status=Turn.QUEUED) | SessionHandoff.parked_q())
