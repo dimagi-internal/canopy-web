@@ -45,13 +45,20 @@ class MachineSample(models.Model):
     turn_memory = models.JSONField(default=list, blank=True)
     #: The largest programs of the runner's own user that no turn holds: [[name, MB], ...].
     outside_turns = models.JSONField(default=list, blank=True)
+    #: Where the disk's space is, by agent and session (`machine_disk`): about every half hour,
+    #: on the first sample after the box measured it. NULL on every other.
+    disk_use = models.JSONField(null=True, blank=True)
 
     class Meta:
         constraints = [
             # A box sends a sample again when it never heard the answer.
             models.UniqueConstraint(fields=["runner", "at"], name="machinesample_runner_at_uniq"),
         ]
-        indexes = [models.Index(fields=["at"], name="machinesample_at_idx")]
+        indexes = [
+            models.Index(fields=["at"], name="machinesample_at_idx"),
+            models.Index(fields=["runner", "-at"], name="machinesample_disk_use_idx",
+                         condition=models.Q(disk_use__isnull=False)),
+        ]
 
     def __str__(self) -> str:  # pragma: no cover
         return f"{self.runner_id} @ {self.at:%Y-%m-%d %H:%M}"

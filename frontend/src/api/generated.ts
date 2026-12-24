@@ -24449,10 +24449,31 @@ export interface paths {
          *     canopy's system findings where you own or administer the workspace a run was started for (or one above it),
          *     as yourself only. Pinned to a workspace (`/api/w/<ws>/…`), only that workspace's and the ones below it;
          *     unpinned, your one organisation's (the read rule every list follows). Never a withdrawn or stale one. `status`
-         *     narrows to open, accepted, dismissed, done or duplicate (one merged into another, left out unless asked for).
+         *     narrows to open, accepted, dismissed, done or duplicate (one merged into another, left out unless asked for), or
+         *     to `live` (open or accepted) or `closed` (done or dismissed).
          *     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones.
          */
         readonly get: operations["list_outputs"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/outputs/{output_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * One thing learning produced, whole
+         * @description One learning output you may read, evidence included, by the rule of the list (`list_outputs`).
+         */
+        readonly get: operations["get_output"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -24470,9 +24491,8 @@ export interface paths {
         };
         /**
          * The findings you should decide this week
-         * @description At most `cap` (1-50) open findings you may decide, best first: what is at stake, how unsure the learner was,
-         *     whether the shadow auto-decider proposed a decision (deciding those is how it earns the right to act), how long it
-         *     has waited and how often it was seen. `open` is how many you may decide in all. `shadow` says, per proposal and
+         * @description At most `cap` (1-50) open findings that need your answer or can be started now, best first: how much each
+         *     matters times how sure learning is. `open` is how many there are in all. `shadow` says, per proposal and
          *     type, how often people have agreed with the auto-decider so far and whether its gate to act would open. As yourself
          *     only: a turn's or agent's token reads nothing here. Pinned to a workspace, only that workspace's and the ones below
          *     it.
@@ -24599,8 +24619,9 @@ export interface paths {
          * Ask an agent to fix a finding, or to check whether it is already fixed
          * @description Starts your conversation about this finding with `agent` (one of the plan's `agents`; left out, its learner's
          *     operator), or continues the one you have with it, with the brief `GET …/fix` shows. To `fix`: the agent fixes it
-         *     and opens a pull request, and the finding becomes `accepted` (Fixing). To `check`: it looks whether it is already
-         *     fixed and changes nothing, and the finding stays as it is. An agent that manages learning there sets the finding
+         *     and opens a pull request, and the finding becomes `accepted` (Being fixed). To `check`: it looks whether it is already
+         *     fixed and changes nothing, and the finding stays as it is. For a finding that asks a question, `answers` is your
+         *     yes to it; `note` is anything else you want to say to the agent. An agent that manages learning there sets the finding
          *     done itself; any other tells you, and you do. Only a person asks: an agent would be starting itself.
          */
         readonly post: operations["ask_output_fix"];
@@ -52182,6 +52203,24 @@ export interface components {
                 readonly [key: string]: unknown;
             };
             /**
+             * Needs
+             * @description What it needs next (`apps/brain/needs.py`). answer: a person's yes or no to its question. start: nothing to choose; an agent can do it once asked. working: someone took it up. wait: too little to act on yet. read: an update or page, nothing to fix. closed.
+             * @default
+             */
+            readonly needs: string;
+            /**
+             * Rank
+             * @description How much it matters times how sure learning is; higher is first.
+             * @default 0
+             */
+            readonly rank: number;
+            /**
+             * About
+             * @description The name of the project, learning group or agent it is about; empty for canopy as a whole.
+             * @default
+             */
+            readonly about: string;
+            /**
              * May Set Status
              * @description Whether you may change its status, or restate it.
              * @default false
@@ -58594,6 +58633,80 @@ export interface components {
             /** Kept */
             readonly kept: number;
         };
+        /** DiskAgentIn */
+        readonly DiskAgentIn: {
+            /** Agent */
+            readonly agent: string;
+            /** Sessions Mb */
+            readonly sessions_mb: number;
+            /** Caches Mb */
+            readonly caches_mb: number;
+            /** Other Mb */
+            readonly other_mb: number;
+        };
+        /** DiskFolder */
+        readonly DiskFolder: {
+            /** Name */
+            readonly name: string;
+            /** Mb */
+            readonly mb: number;
+        };
+        /** DiskSessionIn */
+        readonly DiskSessionIn: {
+            /**
+             * Session
+             * Format: uuid
+             */
+            readonly session: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /** Mb */
+            readonly mb: number;
+        };
+        /**
+         * DiskUseIn
+         * @description What this runner's agents and sessions hold on the machine's disk.
+         */
+        readonly DiskUseIn: {
+            /**
+             * Took S
+             * @default 0
+             */
+            readonly took_s: number;
+            /**
+             * Partial
+             * @default false
+             */
+            readonly partial: boolean;
+            /**
+             * Agents
+             * @default []
+             */
+            readonly agents: readonly components["schemas"]["DiskAgentIn"][];
+            /**
+             * Sessions
+             * @default []
+             */
+            readonly sessions: readonly components["schemas"]["DiskSessionIn"][];
+            /**
+             * Session Count
+             * @default 0
+             */
+            readonly session_count: number;
+            /**
+             * Shared Mb
+             * @default 0
+             */
+            readonly shared_mb: number;
+            /**
+             * Folders
+             * @default []
+             */
+            readonly folders: readonly components["schemas"]["DiskFolder"][];
+        };
         /**
          * MachineSampleIn
          * @description One minute of a box (`models.MachineSample`). A fact it could not read is left out.
@@ -58651,6 +58764,7 @@ export interface components {
              * @default []
              */
             readonly outside_turns: readonly components["schemas"]["ProgramMemoryIn"][];
+            readonly disk_use?: components["schemas"]["DiskUseIn"] | null;
         };
         /** MachineSamplesIn */
         readonly MachineSamplesIn: {
@@ -58767,6 +58881,11 @@ export interface components {
             readonly expected_minutes: number;
             /** First Sample At */
             readonly first_sample_at?: string | null;
+            /**
+             * Disk Largest
+             * @default []
+             */
+            readonly disk_largest: readonly components["schemas"]["DiskFolder"][];
         };
         /**
          * MachinePointOut
@@ -58869,6 +58988,55 @@ export interface components {
              */
             readonly servers: readonly components["schemas"]["PluginServerOut"][];
         };
+        /** DiskAgentOut */
+        readonly DiskAgentOut: {
+            /** Agent */
+            readonly agent: string;
+            /** Mb */
+            readonly mb: number;
+            /** Sessions Mb */
+            readonly sessions_mb: number;
+            /** Caches Mb */
+            readonly caches_mb: number;
+            /** Other Mb */
+            readonly other_mb: number;
+            /** Change Mb */
+            readonly change_mb?: number | null;
+        };
+        /** DiskPointOut */
+        readonly DiskPointOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            readonly at: string;
+            /** Mb */
+            readonly mb: readonly number[];
+        };
+        /** DiskSessionOut */
+        readonly DiskSessionOut: {
+            /** Session Id */
+            readonly session_id?: string | null;
+            /**
+             * Workspace
+             * @default
+             */
+            readonly workspace: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /** Mb */
+            readonly mb: number;
+            /** Change Mb */
+            readonly change_mb?: number | null;
+        };
         /** MachineDetailOut */
         readonly MachineDetailOut: {
             /**
@@ -58896,6 +59064,45 @@ export interface components {
              * @default []
              */
             readonly outside_turns: readonly components["schemas"]["ProgramMemoryOut"][];
+            readonly disk?: components["schemas"]["MachineDiskOut"] | null;
+        };
+        /**
+         * MachineDiskOut
+         * @description Where the machine's disk goes, as last measured in the range (about every half hour).
+         */
+        readonly MachineDiskOut: {
+            /**
+             * Measured At
+             * Format: date-time
+             */
+            readonly measured_at: string;
+            /** Compared To */
+            readonly compared_to?: string | null;
+            /**
+             * Partial
+             * @default false
+             */
+            readonly partial: boolean;
+            /** Used Mb */
+            readonly used_mb: number;
+            /** Agents */
+            readonly agents: readonly components["schemas"]["DiskAgentOut"][];
+            /** Sessions */
+            readonly sessions: readonly components["schemas"]["DiskSessionOut"][];
+            /** Session Count */
+            readonly session_count: number;
+            /** Shared Mb */
+            readonly shared_mb: number;
+            /** Folders */
+            readonly folders: readonly components["schemas"]["DiskFolder"][];
+            /** Rest Mb */
+            readonly rest_mb: number;
+            /** Step Seconds */
+            readonly step_seconds: number;
+            /** Lines */
+            readonly lines: readonly string[];
+            /** Points */
+            readonly points: readonly components["schemas"]["DiskPointOut"][];
         };
         /** MachineTurnOut */
         readonly MachineTurnOut: {
@@ -68316,6 +68523,12 @@ export interface components {
              * @default false
              */
             readonly continues: boolean;
+            /**
+             * Question
+             * @description The yes-or-no question asking for the fix answers yes to, if it puts one: send it back as `answers`.
+             * @default
+             */
+            readonly question: string;
         };
         /** BrainOutputFixOut */
         readonly BrainOutputFixOut: {
@@ -68342,6 +68555,18 @@ export interface components {
              * @enum {string}
              */
             readonly purpose: "fix" | "check";
+            /**
+             * Answers
+             * @description With `fix`: the question you are saying yes to, exactly as the plan gave it. Refused (409) if the finding asks something else by now. Left out of one that asks, the agent is told the question is still open.
+             * @default
+             */
+            readonly answers: string;
+            /**
+             * Note
+             * @description Anything you want to tell the agent, in your own words: added to the brief as yours.
+             * @default
+             */
+            readonly note: string;
         };
         /** BrainOutputMergeIn */
         readonly BrainOutputMergeIn: {
@@ -104345,6 +104570,37 @@ export interface operations {
             };
         };
     };
+    readonly get_output: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly output_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainOutputOut"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly review_queue: {
         readonly parameters: {
             readonly query?: {
@@ -104632,6 +104888,15 @@ export interface operations {
             };
             /** @description Not Found */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

@@ -24,7 +24,7 @@ const point = (min: number, extra = {}) => ({
 })
 const machine = (extra: Partial<MachineOut> = {}): MachineOut => ({
   key: 'i-1', state: 'running', name: 'fleet · machine 07fce6', cpus: 4, not_claiming: [], turns: 2, oom_kills: 0, lowest_available_mb: 9000,
-  recorded_minutes: 59, expected_minutes: 60, first_sample_at: iso(0), now: point(59), points: [point(0), point(1)],
+  recorded_minutes: 59, expected_minutes: 60, first_sample_at: iso(0), now: point(59), points: [point(0), point(1)], disk_largest: [],
   runners: [{ id: 'r1', name: 'box', workspace: 'dimagi', status: 'online', paused: false, last_heartbeat_at: iso(59) }],
   ...extra,
 })
@@ -124,6 +124,31 @@ describe('the pages', () => {
     expect(link.getAttribute('href')).toBe('/w/dimagi/apps/aws-billing')
   })
 
+  it('says which agents and sessions fill the disk, and names no private one', async () => {
+    const agent = (name: string, mb: number, change: number | null) => ({ agent: name, mb, sessions_mb: mb - 1024, caches_mb: 1024, other_mb: 0, change_mb: change })
+    const session = { workspace: 'dimagi', title: 'Video render', agent: 'ada', mb: 9 * 1024, change_mb: 8 * 1024 }
+    api.getMachine.mockResolvedValue({
+      since: iso(0), until: iso(120), step_seconds: 60, machine: machine(), turns_cut: false, turns: [], outside_turns: [],
+      disk: {
+        measured_at: iso(90), compared_to: iso(0), partial: false, used_mb: 40 * 1024, shared_mb: 4 * 1024, rest_mb: 9 * 1024,
+        agents: [agent('ada', 20 * 1024, 12 * 1024), ...Array.from({ length: 9 }, (_, i) => agent(`a${i}`, 2048, 0))],
+        sessions: [{ ...session, session_id: 's1' }, { ...session, session_id: null, workspace: '', title: '', agent: '' }],
+        session_count: 84, folders: [{ name: '/tmp', mb: 1024 }], step_seconds: 3600, lines: ['ada'],
+        points: [{ at: iso(0), mb: [8 * 1024] }, { at: iso(60), mb: [20 * 1024] }],
+      },
+    })
+    show('/w/dimagi/machines/i-1')
+    const agents = await screen.findByTestId('disk-agents')
+    expect(agents.textContent).toContain('ada20.0 GB+12.0 GB19.0 GB1.0 GB0 MB')
+    expect(agents.textContent).toContain('In use40.0 GB')
+    expect(agents.textContent).not.toContain('a8')
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 10 agents' }))
+    expect(agents.textContent).toContain('a8')
+    expect(screen.getByRole('link', { name: 'Video render' }).getAttribute('href')).toBe('/w/dimagi/sessions/s1')
+    expect(screen.getByTestId('disk-sessions').textContent).toContain('Private')
+    expect(screen.getByText('Disk, by agent')).toBeTruthy()
+  })
+
   it('opens a turn to what it held and the session it was, and names no private one', async () => {
     const d: MachineDetailOut = {
       since: iso(0), until: iso(60), step_seconds: 60, machine: machine(), turns_cut: false,
@@ -139,6 +164,7 @@ describe('the pages', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ada, not measured' }))
     expect(screen.getByTestId('turn-facts').textContent).toContain('Private')
     expect(screen.getByText('python3 300 MB')).toBeTruthy()
+    expect(screen.getByText(/Not measured in this range/)).toBeTruthy()
     // Anywhere on a row of the table opens its run too.
     fireEvent.click(screen.getByTestId('machine-turns').querySelector('tbody tr')!.lastElementChild!)
     expect(screen.getByTestId('turn-facts').textContent).toContain('ace-gdrive 171 MB')

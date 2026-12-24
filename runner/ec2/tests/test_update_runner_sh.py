@@ -73,6 +73,9 @@ class Box:
         self._write_stub("df", f'echo "Filesystem 1024-blocks Used Available Capacity Mounted"\n'
                                f'echo "/dev/root 100 10 $(cat "{self.disk_avail_kb}") '
                                f'$(cat "{self.disk_pct}")% /"\n')
+        self.systemd_run_log = tmp_path / "systemd-run.log"
+        self.systemd_run_fails = tmp_path / "systemd-run-fails"
+        self._write_stub("systemd-run", f'echo "$@" >> "{self.systemd_run_log}"\n[ ! -e "{self.systemd_run_fails}" ]\n')
         self.legacy_busy = tmp_path / "legacy-busy"
         self._write_stub("pgrep", f'[ -e "{self.legacy_busy}" ]\n')
         # gcloud: a fake installer, so no test ever runs apt (a CI runner has
@@ -1089,29 +1092,18 @@ def test_a_box_without_runners_keeps_its_own_users_caches(box):
     assert all(c.exists() for c in caches)
 
 
-def test_at_warn_root_records_where_the_space_is_for_the_runners(runners_box):
-    runners_box.disk_pct.write_text("89")
-    (runners_box.root / "home" / "ubuntu").mkdir(parents=True, exist_ok=True)
-    (runners_box.root / "tmp").mkdir(exist_ok=True)
-    agent = runners_box.root / "var" / "lib" / "canopy-turns" / "dimagi" / "home" / "ada"
-    slow = runners_box.root / "var" / "lib" / "canopy-turns" / "dimagi" / "agents" / "ada"
-    agent.mkdir(parents=True)
-    slow.mkdir(parents=True)
-    runners_box._write_stub("du", 'for p in "$@"; do case "$p" in -*) ;; '
-                                '*ubuntu) printf "37580963840\\t%s\\n" "$p";; '
-                                '*agents/ada) exit 124;; '
-                                '*) printf "1024\\t%s\\n" "$p";; esac; done\n')
-    assert runners_box.run().returncode == 0
-    doc = json.loads((runners_box.home / "disk-usage.json").read_text())
-    assert doc["pct"] == 89
-    assert doc["largest"][0] == [str(runners_box.root / "home" / "ubuntu"), 37580963840]
-    assert str(runners_box.root / "tmp") in [p for p, _ in doc["largest"]]
-    assert str(agent) in [p for p, _ in doc["largest"]]
-    assert doc["missed"] == [str(slow)]                      # said, not left out
-    # Below warn the record goes away, so a runner never quotes a stale one.
-    runners_box.disk_pct.write_text("40")
-    assert runners_box.run().returncode == 0
-    assert not (runners_box.home / "disk-usage.json").exists()
+def test_every_tick_starts_a_measurement_of_the_disk_and_does_not_wait_for_it(box):
+    sha = box.seed_repo(GOOD_RUNNER)
+    box.stamp(sha)
+    box.expect(sha)
+    (box.home / "cloud_runner.py").write_text(GOOD_RUNNER)
+    box.systemd_run_fails.write_text("")      # one still running holds the unit's name
+    assert box.run().returncode == 0
+    (line,) = box.systemd_run_log.read_text().splitlines()
+    assert "--unit=canopy-disk-usage" in line and "IOSchedulingClass=idle" in line
+    assert line.endswith(f"{box.home}/cloud_runner.py --measure-disk") and "--wait" not in line
+    box.run("--check")
+    assert len(box.systemd_run_log.read_text().splitlines()) == 1
 
 
 # --- handing off instead of waiting for idle ------------------------------------

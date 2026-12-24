@@ -243,14 +243,17 @@ def test_the_initiative_migration_does_nothing_on_a_database_with_no_finding_fac
 
 # ---- the weekly review -----------------------------------------------------------------------------------------
 
-def test_the_review_puts_high_stakes_and_unsure_findings_first_and_caps_the_list():
+def test_the_review_ranks_by_what_matters_times_how_sure_and_leaves_out_what_is_too_unsure_to_act_on():
     w = brain_world()
     sure_low = _finding(w, confidence=0.95, stakes="low")
     unsure_low = _finding(w, confidence=0.5, stakes="low")
-    unsure_high = _finding(w, confidence=0.5, stakes="high", route="owner")
+    sure_high = _finding(w, confidence=0.9, stakes="high", route="owner")
+    held = _finding(w, confidence=0.95, stakes="high", route="hold")
+    doubtful = _finding(w, confidence=0.3, stakes="high")
     reach = {"sessions": 1, "people": 1}
-    scores = {o.pk: review.score(o, reach) for o in (sure_low, unsure_low, unsure_high)}
-    assert scores[unsure_high.pk] > scores[unsure_low.pk] > scores[sure_low.pk]
+    scores = {o.pk: review.score(o, reach) for o in (sure_low, unsure_low, sure_high)}
+    assert scores[sure_high.pk] > scores[sure_low.pk] > scores[unsure_low.pk]
     rows, total = review.queue(w["owner"], ["acme"], cap=2)
-    assert total == 3 and [o.pk for o in rows] == [unsure_high.pk, unsure_low.pk]
+    assert total == 3 and [o.pk for o in rows] == [sure_high.pk, sure_low.pk]
+    assert not {held.pk, doubtful.pk} & {o.pk for o in review.queue(w["owner"], ["acme"])[0]}
     assert review.queue(w["alice"], ["acme"])[1] == 0                   # a member who decides nothing is asked nothing
