@@ -45,8 +45,8 @@ class SendPath:
     # signal, and its tests rely on the turn staying queued.
     inline: bool
     # canopy's own chat: a whole-agent turn is refused in a caller's conversation
-    # (`caller_conversation.refuse`). A contact's page, a Slack thread and canopy's own
-    # message have nowhere to send a person on to.
+    # (`caller_conversation.refuse`). Slack has already moved that person to a thread of
+    # their own; a contact's page and canopy's own message have nowhere to send one on to.
     own_chat: bool = False
 
 

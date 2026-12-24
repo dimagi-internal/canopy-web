@@ -9,8 +9,8 @@ agent's whole access. So canopy's chat send paths refuse it (`refuse`, asked by
 `apps.agents.session_context`) and name the way on: `continue_as_yourself.start`, a session
 of that person's own with this conversation quoted in its first message.
 
-Slack and email are not refused here: mail runs on its own thread key per profile, and a
-Slack thread's people are answered in the thread.
+Slack and email are not refused here: mail runs on its own thread key per profile, and
+Slack answers that person in a thread of their own (`slack.services._fork_from_caller`).
 """
 from __future__ import annotations
 

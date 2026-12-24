@@ -129,10 +129,14 @@ The resolver has no separate "limited session" path, but the enforcement stays. 
   would drop its stored words and show its people work done with the whole agent's access. The source is not settled
   or closed: its caller has not been answered. Whether a session is a caller's is
   `caller_conversation.is_confined`, read from the binding and the turns recorded on it, never from who is asking.
+* **In Slack, each message runs as its own author, never as the thread's opener.** A thread a contact opened is one
+  canopy session whose turns run apart by profile (the suffix), so a member's message there is the whole agent's. A
+  thread bound to a caller's own confined session (an emailed conversation shared into Slack) has no such second
+  place, so a whole-agent author gets a thread and session of their own with the caller's quoted
+  (`slack/services.py::_fork_from_caller`), as a confined author does in a member's thread (`_fork_confined`).
 * **The runner's plan never puts a caller's turn into a full session** (`session_sync.resolve_session`): it gets a
   fresh one, without the full session's summary. The other way round is left to `profile_guard`: a whole-agent turn that
-  reaches a confined session on a path that does not refuse (a Slack thread shared from it, a role raised while the turn
-  was queued) is held to the caller's profile, and giving it a fresh session under the same key would drop the
+  reaches a confined session on a path that does not refuse (a role raised while the turn was queued) is held to the caller's profile, and giving it a fresh session under the same key would drop the
   conversation's stored words.
 * **Credentials.** Only `whole_agent` gets delegated credentials and the agent's full login; a confined turn's
   environment never holds the agent's own values (`runner/ec2/cloud_runner.py::_confined_env`).
