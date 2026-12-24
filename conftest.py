@@ -21,6 +21,7 @@ None) must keep seeing an empty database.
 """
 from __future__ import annotations
 
+import asyncio
 import socket
 
 import pytest
@@ -175,6 +176,32 @@ def _transactional_tests_clean_up_cheaply():
     TransactionTestCase._fixture_teardown = teardown
     yield
     TransactionTestCase._fixture_teardown = original
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _socket_tests_wait_for_a_slow_machine():
+    """A websocket test waits this long for a frame that is due, whatever it asked for.
+
+    The test client gives up after one second by default (most tests say two), and on a busy
+    CI machine one consumer's queries can take longer: the merge queue ejected unrelated
+    changes for it (#3414). The wait ends when the frame arrives or the consumer does, so
+    a passing test is no slower. `receive_nothing` and `disconnect` keep their own short
+    waits: those can run to their end in a passing test.
+    """
+    from asgiref.testing import ApplicationCommunicator as Client
+
+    receive = Client.receive_output
+
+    async def receive_output(self, timeout=1):
+        for _ in range(3000):   # 30 seconds
+            if self.future.done() or not self.output_queue.empty():
+                break
+            await asyncio.sleep(0.01)
+        return await receive(self, timeout)
+
+    Client.receive_output = receive_output
+    yield
+    Client.receive_output = receive
 
 
 @pytest.fixture(autouse=True)
