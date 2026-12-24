@@ -251,9 +251,28 @@ def test_the_review_ranks_by_what_matters_times_how_sure_and_leaves_out_what_is_
     held = _finding(w, confidence=0.95, stakes="high", route="hold")
     doubtful = _finding(w, confidence=0.3, stakes="high")
     reach = {"sessions": 1, "people": 1}
-    scores = {o.pk: review.score(o, reach) for o in (sure_low, unsure_low, sure_high)}
+    now = timezone.now()
+    scores = {o.pk: review.score(o, reach, None, now) for o in (sure_low, unsure_low, sure_high)}
     assert scores[sure_high.pk] > scores[sure_low.pk] > scores[unsure_low.pk]
     rows, total = review.queue(w["owner"], ["acme"], cap=2)
     assert total == 3 and [o.pk for o in rows] == [sure_high.pk, sure_low.pk]
     assert not {held.pk, doubtful.pk} & {o.pk for o in review.queue(w["owner"], ["acme"])[0]}
     assert review.queue(w["alice"], ["acme"])[1] == 0                   # a member who decides nothing is asked nothing
+
+
+def test_what_happened_lately_comes_before_the_same_thing_long_ago_and_an_old_problem_never_sinks_to_nothing():
+    w = brain_world()
+    out, now, reach = _finding(w, confidence=0.8, stakes="high"), timezone.now(), {"sessions": 1, "people": 1}
+    at = {d: review.score(out, reach, now - dt.timedelta(days=d), now) for d in (0, 7, 30, 3000)}
+    assert at[0] > at[7] > at[30] > at[3000] > at[0] * review.OLDEST * 0.9
+    # When it happened decides, not when a run last read it; an aggregate pattern never shows when that was.
+    assert review.score(out, reach, None, now) == pytest.approx(at[0], abs=0.01)
+    out.capability.purpose_class = "aggregate"
+    assert review.score(out, reach, now - dt.timedelta(days=30), now) == pytest.approx(at[0], abs=0.01)
+
+
+@pytest.mark.parametrize(("severity", "stakes", "want"), [
+    ("high", "high", "high"), ("high", "low", "high"), ("medium", "high", "high"), ("low", "high", "medium"),
+    ("medium", "low", "medium"), ("", "", "medium"), ("low", "low", "low")])
+def test_impact_is_severity_and_stakes_in_one_word(severity, stakes, want):
+    assert review.impact(BrainOutput(body={"severity": severity}, judgment={"stakes": stakes})) == want

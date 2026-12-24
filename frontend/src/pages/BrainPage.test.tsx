@@ -113,7 +113,7 @@ const SCORECARD = {
 }
 const OUTPUTS = [
   finding(1, {
-    title: 'The runner idles without a delegation', rank: 3, seen: 3, last_seen_at: ago(1),
+    title: 'The runner idles without a delegation', rank: 3, impact: 'high', seen: 3, last_seen_at: ago(1),
     body: {
       severity: 'high', type: 'provision', signal: 'over_claim', suggested_fix: 'surface the 409',
       fix_belongs: { repo: 'canopy', agent: 'ada', skill: 'turn' },
@@ -129,9 +129,9 @@ const OUTPUTS = [
     sessions: [{ session_id: 's1', workspace: 'dimagi', title: 'runner debugging' }], hidden_sessions: 2,
     source_sessions: [{ source: 41, session_id: 's1', workspace: 'dimagi', title: 'runner debugging' }],
   }),
-  finding(2, { title: 'A medium one seen lately', last_seen_at: ago(0), body: { severity: 'medium',
+  finding(2, { title: 'A medium one seen lately', impact: 'medium', last_seen_at: ago(0), body: { severity: 'medium',
     fix_belongs: { repo: 'canopy-web' } } }),
-  finding(3, { title: 'A high one seen long ago', rank: 2, last_seen_at: ago(9), body: { severity: 'high',
+  finding(3, { title: 'A high one seen long ago', rank: 2, impact: 'high', last_seen_at: ago(9), body: { severity: 'high',
     fix_belongs: { repo: 'canopy-web' } } }),
   finding(4, { title: 'An old dismissed one', status: 'dismissed', needs: 'closed', body: { severity: 'high', fix_belongs: { repo: 'ace' } } }),
 ]
@@ -217,7 +217,7 @@ describe('BrainPage', () => {
       came_back: true, recurs_of: 99, sightings: [ago(20), ago(6), ago(1)] }])
     setup(true, '/w/dimagi/brain?tab=findings&group=start')
     const card = await openFinding('The runner idles without a delegation')
-    expect(within(card).getByText(/canopy · 3 sessions · 2 people · read/)).toBeTruthy()
+    expect(within(card).getByText(/canopy · 3 sessions · 2 people/)).toBeTruthy()
     expect(within(card).getByText('Came back')).toBeTruthy()
     expect(within(card).getByRole('group', { name: 'Seen in 3 sessions with 2 people' })).toBeTruthy()
     expect(within(card).getByRole('img', { name: /^Seen 3 times, first / })).toBeTruthy()
@@ -246,8 +246,8 @@ describe('BrainPage', () => {
     fireEvent.click(ask)
     await waitFor(() => expect(askFix).toHaveBeenCalledWith('dimagi', 1, { agent: 'ada', purpose: 'fix', answers: '', note: '' }))
     expect(await within(card).findByText(/Ada is fixing this/)).toBeTruthy()
-    expect(within(card).getByRole('link', { name: 'the conversation' }).getAttribute('href')).toBe('/w/dimagi/sessions/f1')
-    expect(within(card).getByText('Being fixed')).toBeTruthy()
+    expect(within(card).getByRole('link', { name: 'Open the conversation' }).getAttribute('href')).toBe('/w/dimagi/sessions/f1')
+    fireEvent.click(within(card).getByRole('button', { name: /The runner idles/ }))
     setOutputStatus.mockResolvedValue({ ...OUTPUTS[0], status: 'done' })
     fireEvent.click(within(card).getByRole('button', { name: 'Mark done' }))
     await waitFor(() => expect(setOutputStatus).toHaveBeenCalledWith('dimagi', 1, 'done'))
@@ -271,14 +271,14 @@ describe('BrainPage', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Check if this was fixed' }))
     await waitFor(() => expect(askFix).toHaveBeenCalledWith('dimagi', 1, { agent: 'otto', purpose: 'check', answers: '', note: '' }))
     expect(await within(card).findByText(/Otto was asked about this/)).toBeTruthy()
-    expect(within(card).queryByText('Being fixed')).toBeNull()
+    expect(within(card).queryByText(/is fixing this/)).toBeNull()
   })
 
   it('says when a finding happened, apart from when learning read of it', async () => {
     serve([{ ...OUTPUTS[0], happened_at: ago(3) }, ...OUTPUTS.slice(1)])
     setup(true, '/w/dimagi/brain?tab=findings&group=start')
     const card = await openFinding('The runner idles without a delegation')
-    expect(within(card).getByText(/happened 3d ago/)).toBeTruthy()
+    expect(within(card).getAllByText('3 days ago')[0]).toBeTruthy()
     expect(within(card).getByText(/last read by learning 1d ago/)).toBeTruthy()
   })
 
@@ -329,7 +329,7 @@ describe('BrainPage', () => {
       .toBe('/w/dimagi/sessions/s1'))
     const runs = screen.getByRole('region', { name: 'Runs' })
     expect(await within(runs).findByText(/\+1 you do not read/)).toBeTruthy()
-    expect(screen.getByRole('radio', { name: 'Setup and audit' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('link', { name: 'Setup and audit' }).getAttribute('aria-current')).toBe('page')
     expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull()   // not this workspace's owner
     expect(screen.queryByRole('form', { name: 'Add a target' })).toBeNull()
     const aimed = screen.getByRole('region', { name: 'Targets' })
@@ -337,20 +337,18 @@ describe('BrainPage', () => {
     expect(within(aimed).getByText('(paused)', { exact: false })).toBeTruthy()
   })
 
-  it('opens on this week: the few findings to decide, and no other reads until a tab is chosen', async () => {
+  it('opens on what to do, best first, and makes no other read until a tab is chosen', async () => {
     setup(false, '/w/dimagi/brain')
-    const review = await screen.findByTestId('brain-review')
-    expect(screen.getByRole('radio', { name: 'This week' }).getAttribute('aria-checked')).toBe('true')
-    expect(within(review).getByText(/The top 1 of 3 that need your answer or are ready to hand off/)).toBeTruthy()
-    expect(within(review).getByText('The runner idles without a delegation')).toBeTruthy()
-    expect(getBrainReview).toHaveBeenCalledWith('dimagi')
-    expect(listBrainOutputs).not.toHaveBeenCalled()
-    expect(getBrainState).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('radio', { name: 'Findings' }))
-    expect(await screen.findByRole('region', { name: 'Findings' })).toBeTruthy()
+    const findings = await screen.findByRole('region', { name: 'Findings' })
+    expect(within(findings).getByRole('tab', { name: /To do/ }).getAttribute('aria-selected')).toBe('true')
+    expect(within(findings).getByText('The runner idles without a delegation')).toBeTruthy()
     expect(listBrainOutputs).toHaveBeenCalledWith('dimagi', 'live')
-    fireEvent.click(screen.getByRole('radio', { name: 'Setup and audit' }))
+    expect(getBrainReview).not.toHaveBeenCalled()
+    expect(getBrainState).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('link', { name: 'Setup and audit' }))
     expect(await screen.findByRole('region', { name: 'Consent' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('link', { name: 'Findings' }))                             // and back
+    expect(await screen.findByRole('region', { name: 'Findings' })).toBeTruthy()
   })
 
   it('asks for blind labels on audits drawn at random, and a label clears the card', async () => {
@@ -376,11 +374,10 @@ describe('BrainPage', () => {
   it('shows how often people agreed with the auto-decider, and that it only shadows until its gate opens', async () => {
     getBrainReview.mockResolvedValueOnce({ open: 0, cap: 10, findings: [], shadow: [
       { would: 'dismiss', type: 'friction', decided: 12, agreed: 11, disagreement_upper: 0.339, gate_open: false }] })
-    setup(false, '/w/dimagi/brain')
+    setup(false, '/w/dimagi/brain?tab=setup')
     const table = await screen.findByTestId('brain-shadow')
     expect(within(table).getByText('33.9%')).toBeTruthy()
     expect(within(table).getByText('shadow only')).toBeTruthy()
-    expect(screen.getByText('Nothing is waiting on you.')).toBeTruthy()
   })
 
   it('reads an opened finding as what is wrong, the fix, how to tell, and quoted evidence linked to its session', async () => {
@@ -422,7 +419,7 @@ describe('BrainPage', () => {
     expect(within(card).getByText(/owners and admins decide/)).toBeTruthy()
   })
 
-  it('puts each finding in the group for what it needs, says what the group means, and keeps one it changed in view', async () => {
+  it('puts each finding in the group for what it needs, and keeps one still open in view', async () => {
     serve([
       ...OUTPUTS,
       finding(5, { title: 'Nobody saw this lately', needs: 'wait', faded: true }),
@@ -431,17 +428,16 @@ describe('BrainPage', () => {
     ])
     setup(true, '/w/dimagi/brain?tab=findings')
     const findings = await screen.findByRole('region', { name: 'Findings' })
-    expect(await within(findings).findByText('No questions are waiting.')).toBeTruthy()       // what needs the person first
     const tab = (name: RegExp) => within(findings).getByRole('tab', { name })
-    expect(tab(/Ready to hand off/).textContent).toContain('3')
+    await waitFor(() => expect(tab(/To do/).textContent).toContain('3'))
     fireEvent.click(tab(/Not sure yet/))
-    expect(await within(findings).findByText(/one moves up when it happens again/)).toBeTruthy()
+    expect(await within(findings).findByText(/moves to To do when it happens again/)).toBeTruthy()
     const card = within(findings).getByRole('listitem', { name: 'Nobody saw this lately' })
     fireEvent.click(within(card).getByRole('button', { name: /Nobody saw this lately/ }))
     setOutputStatus.mockResolvedValue(finding(5, { title: 'Nobody saw this lately', needs: 'start' }))
     fireEvent.click(within(card).getByRole('button', { name: 'Keep' }))
     await waitFor(() => expect(setOutputStatus).toHaveBeenCalledWith('dimagi', 5, 'open'))
-    await waitFor(() => expect(tab(/Ready to hand off/).textContent).toContain('4'))
+    await waitFor(() => expect(tab(/To do/).textContent).toContain('4'))
     expect(within(findings).getByText('Nobody saw this lately')).toBeTruthy()                  // still here to see
     // An update is only read: no agent is offered, and none is looked up.
     fireEvent.click(tab(/Updates/))
@@ -470,18 +466,66 @@ describe('BrainPage', () => {
     setup(true, '/w/dimagi/brain?tab=findings')
     const card = await screen.findByRole('listitem', { name: 'The report is too big' })
     expect(within(card).getByRole('heading', { level: 3 }).textContent).toBe('Drop the old table?')
-    expect(within(card).getByText(/Supply · High stakes · 70% sure/)).toBeTruthy()
+    expect(within(card).getByText('Needs your answer')).toBeTruthy()
+    expect(within(card).queryByRole('checkbox')).toBeNull()                                     // answered, never handed over blind
     fireEvent.click(within(card).getByRole('button', { name: /Drop the old table/ }))
     expect(within(card).getByText('It stops at the size cap.')).toBeTruthy()                    // a project's own words
     const yes = await enabled(await within(card).findByRole('button', { name: 'Yes, ask Ada to do it' }))
     expect(within(card).getAllByRole('button', { name: 'No, leave it as it is' })).toHaveLength(1)
     expect(within(card).queryByRole('button', { name: 'Not worth fixing' })).toBeNull()
     fireEvent.change(within(card).getByLabelText(/Anything to add/), { target: { value: ' After Friday. ' } })
-    askFix.mockResolvedValue({ output: { ...QUESTION, status: 'accepted', needs: 'working' }, session_id: 'x', session_url: '' })
+    askFix.mockResolvedValue({ output: { ...QUESTION, status: 'accepted', needs: 'working',
+      fix_agent: { slug: 'ada', name: 'Ada' }, fix_session: '/w/dimagi/sessions/s9' }, session_id: 'x', session_url: '' })
     fireEvent.click(yes)
     await waitFor(() => expect(askFix).toHaveBeenCalledWith('dimagi', 8,
       { agent: 'ada', purpose: 'fix', answers: 'Drop the old table?', note: 'After Friday.' }))
-    expect(await within(card).findByText('Being fixed')).toBeTruthy()
+    // It stays where it was, closed, with the way to the conversation on the row itself.
+    expect((await within(card).findByRole('link', { name: 'Open the conversation' })).getAttribute('href')).toBe('/w/dimagi/sessions/s9')
+    expect(within(card).getByText('Ada is fixing this.')).toBeTruthy()
+    expect(within(card).getByRole('button', { name: /The report is too big/ }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  })
+
+  it('takes one it dismisses off the list at once, goes to the next, and puts it back on Undo', async () => {
+    serve(OUTPUTS.map((o) => ({ ...o, may_set_status: true })))
+    setup(true, '/w/dimagi/brain')
+    const card = await openFinding('The runner idles without a delegation')
+    setOutputStatus.mockResolvedValueOnce({ ...OUTPUTS[0], status: 'dismissed', needs: 'closed' })
+    fireEvent.click(await enabled(within(card).getByRole('button', { name: 'Not worth fixing' })))
+    await waitFor(() => expect(screen.queryByRole('listitem', { name: 'The runner idles without a delegation' })).toBeNull())
+    const next = within(screen.getByRole('listitem', { name: 'A high one seen long ago' })).getByRole('button')
+    await waitFor(() => expect(document.activeElement).toBe(next))
+    expect(next.getAttribute('aria-expanded')).toBe('false')                                    // a second click decides nothing
+    expect(screen.getByText('Dismissed: The runner idles without a delegation')).toBeTruthy()
+    setOutputStatus.mockResolvedValueOnce(OUTPUTS[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByRole('listitem', { name: 'The runner idles without a delegation' })).toBeTruthy()
+    expect(setOutputStatus.mock.calls.map((c) => c[2])).toEqual(['dismissed', 'open'])
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  })
+
+  it('shows the three things the order is made of on each row, and says when only the reading has a date', async () => {
+    const day = 86_400_000
+    const ago = (days: number) => new Date(Date.now() - days * day).toISOString()
+    serve([
+      finding(31, { title: 'Dated', needs: 'start', impact: 'high', judgment: { confidence: 0.8 }, happened_at: ago(3), rank: 2 }),
+      finding(32, { title: 'Undated', needs: 'start', impact: 'low', judgment: {}, happened_at: null, last_seen_at: ago(5), rank: 1 }),
+      finding(33, { title: 'Newest', needs: 'start', impact: 'low', judgment: { confidence: 0.5 }, happened_at: ago(1), rank: 0.5 }),
+    ])
+    setup(false, '/w/dimagi/brain')
+    const dated = await screen.findByRole('listitem', { name: 'Dated' })
+    expect(dated.textContent).toMatch(/High impact · 80% sure · 3 days ago/)                    // the line a phone shows
+    expect(dated.textContent).toMatch(/Impact: High/)
+    const undated = screen.getByRole('listitem', { name: 'Undated' })
+    expect(undated.textContent).toMatch(/Not rated/)
+    expect(undated.textContent).toMatch(/read 5 days ago/)
+    const titles = () => screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+    expect(titles()).toEqual(['Dated', 'Undated', 'Newest'])
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'newest' } })
+    expect(titles()).toEqual(['Newest', 'Dated', 'Undated'])
+    expect(screen.getByTestId('filters-toggle').textContent).toContain('· 1')
+    fireEvent.click(screen.getByText('Clear'))
+    expect(titles()[0]).toBe('Dated')
   })
 
   it('closes a question on no, and starts nothing', async () => {
@@ -530,11 +574,11 @@ describe('BrainPage', () => {
     expect(within(about).getByRole('option', { name: 'Supply (12)' })).toBeTruthy()
     fireEvent.change(about, { target: { value: 'Canopy itself' } })
     expect(titles()).toHaveLength(3)
-    const severity = within(findings).getByLabelText('Severity')
-    expect(within(severity).getByRole('option', { name: 'High (2)' })).toBeTruthy()            // counted under the other filters
+    const impact = within(findings).getByLabelText('Impact')
+    expect(within(impact).getByRole('option', { name: 'High (2)' })).toBeTruthy()            // counted under the other filters
     fireEvent.change(within(findings).getByLabelText('Fix belongs in'), { target: { value: 'canopy-web' } })
     expect(titles()).toEqual(['A high one seen long ago', 'A medium one seen lately'])
-    fireEvent.change(within(findings).getByLabelText('Search'), { target: { value: 'long ago' } })
+    fireEvent.change(within(findings).getByLabelText('Search findings'), { target: { value: 'long ago' } })
     expect(titles()).toEqual(['A high one seen long ago'])
   })
 

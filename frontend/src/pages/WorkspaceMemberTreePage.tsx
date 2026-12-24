@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   Badge,
   confirmAction,
-  Input,
   Table,
   TableBody,
   TableCell,
@@ -30,6 +29,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 import { grantableRoles, mayManageMember } from '@/lib/workspaceRoles'
 import { ApiError } from '@/api/problem'
 import { PageHeader } from '@/components/PageHeader'
+import { SearchBox } from '@/components/SearchBox'
 
 // Everyone across this workspace and the ones below it, one row per person,
 // one column per workspace. Owners and admins of a workspace are in every
@@ -156,14 +156,7 @@ export function WorkspaceMemberTreePage(): JSX.Element | null {
       {loadError && <div className="mb-4 text-sm text-destructive">{loadError}</div>}
 
       <div className="mb-4 flex flex-wrap items-center gap-4">
-        <Input
-          type="search"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter by email"
-          aria-label="Filter by email"
-          className="h-8 w-64"
-        />
+        <SearchBox label="Search members" value={filter} onChange={setFilter} placeholder="Email" />
         <label className="flex items-center gap-2 text-[13px] text-foreground">
           <input type="checkbox" checked={gapsOnly} onChange={(e) => setGapsOnly(e.target.checked)} />
           Only show gaps

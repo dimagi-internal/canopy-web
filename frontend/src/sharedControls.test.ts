@@ -44,6 +44,15 @@ describe('shared controls', () => {
     })).toEqual([])
   })
 
+  it('searches a list with SearchBox, on its own or in a FilterBar', () => {
+    expect(found(/\btype="search"|<(?:input|Input)\b(?=(?:=>|[^>])*?\b(?:placeholder|aria-label)="(?:Search|Filter|Find) )/g, {
+      'components/SearchBox.tsx': 'the shared one',
+      'components/work/CommandPalette.tsx': 'the palette’s own line, the whole width of its dialog',
+      'components/sessions/SessionFilterBar.tsx': 'one field of a rail’s joined search and filter control',
+      'components/mail/MailClient.tsx': 'searches on Enter, with its own clear and the / key',
+    })).toEqual([])
+  })
+
   it('waits with Loading, not a line of text or a hand-made grey block', () => {
     expect(found(/<(p|div|span|Centered|Empty)\b[^<>]*>\s*Loading[^<>]*…\s*<\/\1>/g, {
       'pages/SessionSharePage.tsx': 'the light-only public page, outside the tokens',

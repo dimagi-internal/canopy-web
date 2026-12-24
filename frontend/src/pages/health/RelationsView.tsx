@@ -6,6 +6,7 @@ import { getWorkspaceGraph, type GraphEdgeOut, type GraphNodeOut, type Workspace
 import { Td, Th, Tr } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
 import { relativeAge } from '@/lib/relativeAge'
+import { SearchBox } from '@/components/SearchBox'
 import { RelationsReplay } from './RelationsReplay'
 import {
   adjacency, applyFilters, defaultFilters, describeEdge, EDGE_KINDS, EDGE_STYLE, hrefOf, neighbourhood, NODE_STYLE,
@@ -196,10 +197,8 @@ function Search({ nodes, onPick }: { nodes: GraphNodeOut[]; onPick: (id: string)
   const hits = useMemo(() => searchNodes(nodes, q), [nodes, q])
   return (
     <div className="relative">
-      <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a person, agent, session, project or task"
-             aria-label="Find a node"
-             onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) { onPick(hits[0].id); setQ('') } }}
-             className="w-full" />
+      <SearchBox label="Find a node" value={q} onChange={setQ} placeholder="Person, agent, session, project or task"
+                 onEnter={() => { if (hits[0]) { onPick(hits[0].id); setQ('') } }} className="sm:w-full" />
       {hits.length > 0 && (
         <ul className="absolute z-20 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover text-[13px] text-popover-foreground shadow" role="listbox">
           {hits.map((n) => (

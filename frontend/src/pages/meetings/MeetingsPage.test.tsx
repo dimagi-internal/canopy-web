@@ -57,7 +57,7 @@ describe('MeetingsPage', () => {
     page()
     await screen.findByText('Weekly sync')
     fireEvent.change(screen.getByLabelText('Search meetings'), { target: { value: 'budget' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    fireEvent.keyDown(screen.getByLabelText('Search meetings'), { key: 'Enter' })
     await waitFor(() => expect(list).toHaveBeenLastCalledWith({ workspace: 'connect', q: 'budget' }))
   })
 

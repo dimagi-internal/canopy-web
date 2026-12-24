@@ -57,6 +57,9 @@ One control per job, all from `canopy-ui/ui` unless a path is given. `frontend/s
 | Pick one of more, or of a list that changes | a native `<select>`, or its shared picker (`AgentPicker`) |
 | Narrow a list by things that are each on or off | `Chip` |
 | Views of one page | `ObjectTabs` when each has an address, else `ViewTabs` (`components/objectPage/ObjectTabs.tsx`) |
+| Search a list by words | `components/SearchBox.tsx` |
+| Search a list that also has selects to narrow or order it | `components/FilterBar.tsx`: the search in view, each `FilterSelect` behind "Filter and sort" |
+| Take back what was just done to a row that left its list | `components/UndoBar.tsx` |
 | Actions behind a button | `DropdownMenu` |
 | Actions at a point (right-click, long press) | `ContextMenu` |
 | Do something | `Button` |

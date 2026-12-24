@@ -4,8 +4,10 @@ import { Button, buttonVariants } from 'canopy-ui/ui'
 
 import { askFix, setOutputStatus, type BrainOutput } from '@/api/brain'
 import { getPulseOpportunities, type PulseOpportunityOut } from '@/api/pulse'
+import { UndoBar } from '@/components/UndoBar'
 import { useLoad } from '@/hooks/useLoad'
 import { scopedPath } from '@/lib/scopedLinks'
+import { FixConversation } from '../BrainFinding'
 
 // WORTH DOING NEXT: the open findings the person may decide, best first (`apps/pulse/opportunities.py`), a few at a
 // time. Each card is the whole decision: what is wrong, the fix, and a button that starts it or closes it. Everything
@@ -27,15 +29,40 @@ export function Opportunities({ ws, repo, onRepo, onAny }: {
   const [all, setAll] = useState(false)
   const { data, error, setData } = useLoad(
     () => getPulseOpportunities(ws, { repo, limit: all ? MORE : undefined }), [ws, repo, all], { keepData: true })
+  // What was just closed here: off the list, where it was in it, and one tap from being back.
+  const [gone, setGone] = useState<{ card: PulseOpportunityOut; index: number; words: string } | null>(null)
+  const [undo, setUndo] = useState({ busy: false, error: '' })
   const any = !!data && (data.open > 0 || data.opportunities.length > 0)
   useEffect(() => onAny?.(any), [any, onAny])
   if (error && !data) {
     return <p className="text-[13px] text-destructive" role="alert">What is worth doing next did not load: {error.message}</p>
   }
-  if (!data || !any) return null
+  if (!data || (!any && !gone)) return null
   const here = repo === null ? data.open : data.places.find((p) => p.repo === repo)?.open ?? 0
-  const change = (o: BrainOutput) => setData((d) => d && {
-    ...d, opportunities: d.opportunities.map((x) => (x.finding.id === o.id ? { ...x, finding: o } : x)) })
+  const change = (o: BrainOutput) => {
+    const index = data.opportunities.findIndex((x) => x.finding.id === o.id)
+    const closed = o.status === 'dismissed' || o.status === 'done'
+    if (closed && index >= 0) {
+      setGone({ card: data.opportunities[index], index, words: `${o.status === 'done' ? 'Closed' : 'Dismissed'}: ${o.title}` })
+      setUndo({ busy: false, error: '' })
+    }
+    setData((d) => d && { ...d, open: d.open - (closed ? 1 : 0), opportunities: closed
+      ? d.opportunities.filter((x) => x.finding.id !== o.id)
+      : d.opportunities.map((x) => (x.finding.id === o.id ? { ...x, finding: o } : x)) })
+  }
+  const putBack = async () => {
+    if (!gone) return
+    setUndo({ busy: true, error: '' })
+    try {
+      const finding = await setOutputStatus(ws, gone.card.finding.id, 'open')
+      setData((d) => d && { ...d, open: d.open + 1,
+        opportunities: d.opportunities.toSpliced(gone.index, 0, { ...gone.card, finding }) })
+      setGone(null)
+      setUndo({ busy: false, error: '' })
+    } catch (e) {
+      setUndo({ busy: false, error: e instanceof Error ? e.message : 'Could not undo that' })
+    }
+  }
   const asks = data.opportunities.some((o) => o.finding.may_request_fix && o.finding.fixer)
   return (
     <section aria-label="Worth doing next" id={NEXT} className="space-y-3" data-testid="pulse-opportunities">
@@ -67,8 +94,10 @@ export function Opportunities({ ws, repo, onRepo, onAny }: {
         {!all && here > data.opportunities.length && (
           <Button variant="link" size="inline" onClick={() => setAll(true)}>Show more</Button>
         )}
-        <Link className={buttonVariants({ variant: 'link', size: 'inline' })} to={scopedPath(ws, '/brain?tab=findings')}>All findings</Link>
+        <Link className={buttonVariants({ variant: 'link', size: 'inline' })} to={scopedPath(ws, '/brain')}>All findings</Link>
       </p>
+      {undo.error && <p className="text-[12px] text-destructive" role="alert">{undo.error}</p>}
+      {gone && <UndoBar busy={undo.busy} onUndo={() => void putBack()} onClose={() => setGone(null)}>{gone.words}</UndoBar>}
     </section>
   )
 }
@@ -112,17 +141,7 @@ function Card({ ws, o, onChange }: {
               Not worth fixing
             </Button>
           )}
-        </> : status === 'accepted' ? (
-          <p className="text-foreground" role="status">
-            {f.fix_agent?.name ?? 'Someone'} is fixing this{f.fix_session ? <>: <Link className={buttonVariants({ variant: 'link', size: 'inline' })} to={f.fix_session}>the conversation</Link></> : null}.
-          </p>
-        ) : (
-          <p className="text-muted-foreground" role="status">
-            {status === 'dismissed' ? 'Dismissed.' : 'Done.'}{' '}
-            <Button variant="link" size="inline" disabled={busy}
-                    onClick={() => void run(() => setOutputStatus(ws, f.id, 'open'))}>Undo</Button>
-          </p>
-        )}
+        </> : <FixConversation o={f} />}
         <Link className="ml-auto text-[12px] underline" to={scopedPath(ws, `/brain?tab=findings&finding=${f.id}`)}>Details</Link>
       </div>
       {error && <p className="text-[12px] text-destructive" role="alert">{error}</p>}
