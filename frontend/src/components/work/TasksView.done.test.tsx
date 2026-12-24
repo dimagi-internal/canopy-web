@@ -76,6 +76,21 @@ describe('TasksView done stays in place', () => {
     })
   }
 
+  /** Something else moved a task: let the list's delayed re-read run, without waiting for it. */
+  async function reread() {
+    const before = api.listTasks.mock.calls.length
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => {
+        resourceChanged(TASK_RESOURCE)
+        await vi.advanceTimersByTimeAsync(700)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(api.listTasks.mock.calls.length).toBeGreaterThan(before)
+  }
+
   it('a finished task keeps its row, struck through, through a re-read that drops it, and Undo reopens it', async () => {
     api.listTasks.mockResolvedValue([task({ key: 'DIM-1' }), task({ key: 'DIM-2', title: 'Next one' })])
     show('?tab=all')
@@ -83,11 +98,7 @@ describe('TasksView done stays in place', () => {
     await waitFor(() => expect(api.updateTask).toHaveBeenCalledWith('DIM-1', { status: 'done' }))
     // The server's open-work list no longer has it; the list re-reads when any task moves.
     api.listTasks.mockResolvedValue([task({ key: 'DIM-2', title: 'Next one' })])
-    await act(async () => {
-      resourceChanged(TASK_RESOURCE)
-      await new Promise((r) => setTimeout(r, 700))
-    })
-    await waitFor(() => expect(api.listTasks.mock.calls.length).toBeGreaterThan(1))
+    await reread()
     const title = screen.getByText('Ship it')
     expect(title.className).toContain('line-through')
     // Still above the task that followed it.
@@ -120,10 +131,7 @@ describe('TasksView done stays in place', () => {
     })
     await waitFor(() => expect(api.updateTask).toHaveBeenCalledWith('DIM-1', { status: 'done' }))
     api.listTasks.mockResolvedValue([])
-    await act(async () => {
-      resourceChanged(TASK_RESOURCE)
-      await new Promise((r) => setTimeout(r, 700))
-    })
+    await reread()
     expect(screen.getByText('Ship it').className).toContain('line-through')
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Reopen DIM-1' }))

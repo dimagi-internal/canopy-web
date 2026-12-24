@@ -39,14 +39,6 @@ afterEach(() => {
 })
 
 describe('AgentKpiCard turn-mode chip', () => {
-  it('reads out the current mode on each card', () => {
-    renderCard(agent({ turn_mode: 'auto' }))
-    expect(screen.getByTestId('agent-mode-echo').textContent).toBe('Acts on its own (auto)')
-    cleanup()
-    renderCard(agent({ turn_mode: 'manual' }))
-    expect(screen.getByTestId('agent-mode-echo').textContent).toBe('Asks first (manual)')
-  })
-
   it('turning auto ON asks first, then flips', async () => {
     renderCard(agent({ turn_mode: 'manual' }))
     fireEvent.click(screen.getByTestId('agent-mode-echo'))

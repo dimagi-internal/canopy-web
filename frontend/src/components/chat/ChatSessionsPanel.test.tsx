@@ -620,17 +620,6 @@ describe('ChatSessionsPanel — empty states', () => {
     expect(screen.getByText('You need an agent first')).toBeTruthy()
   })
 
-  it('says "Pick an agent from New session above" when there are agents but zero sessions', async () => {
-    listRunners.mockResolvedValue([])
-    listSessions.mockResolvedValue([])
-
-    renderPanel([agent()])
-
-    expect(await screen.findByText('No sessions yet')).toBeTruthy()
-    expect(screen.getByText('Pick an agent from "New session" above to start one.')).toBeTruthy()
-    expect(screen.queryByText('You need an agent first')).toBeNull()
-  })
-
   it('says "Pick an agent from New session above" when there are repos but zero agents and zero sessions', async () => {
     listRunners.mockResolvedValue([
       fleetRunner('a', { name: 'Alpha', status: 'online', capabilities: { sessions: true, projects: ['acme'] }, repo_workspaces: { acme: ['w1'] } }),

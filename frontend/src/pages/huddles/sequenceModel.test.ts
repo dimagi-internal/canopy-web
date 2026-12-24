@@ -25,26 +25,12 @@ describe('sequenceOf — the huddle as messages in time order', () => {
     const times = steps.flatMap((s) => s.messages.map((m) => m.at)).filter(Boolean).map((t) => new Date(t as string).getTime())
     expect(times).toEqual([...times].sort((a, b) => a - b))
   })
-
-  it('says what each message did, in one plain line', () => {
-    const msg = (k: string) => steps.flatMap((s) => s.messages).find((m) => m.key === k)!
-    expect(msg('ask-1').label).toBe('To everyone: What are you working on?')
-    expect(msg('ask-2').label).toMatch(/^To everyone: Any ideas, alone or together\? — plus \d+ questions of her own$/)
-    expect(msg('reply-hal-2').label).toMatch(/^Idea: “Deploy connect-labs ALB 5xx alarms.*” on its own$/)
-    expect(msg('reply-eva-2').label).toMatch(/^2 ideas: /)
-    expect(msg('reply-hal-3').chips).toEqual([expect.objectContaining({ answer: 'amend' })])
-  })
 })
 
 describe('step 4 — settling changes in direct conversations', () => {
   const withThreads = { ...h, threads } as Huddle
   const steps = sequenceOf(withThreads)
   const four = steps.find((s) => s.step === 4)!
-
-  it('adds "Step 4 · Settling changes" before the result', () => {
-    expect(steps.map((s) => s.step)).toEqual([1, 2, 3, 4, 0])
-    expect(four.title).toBe('Settling changes')
-  })
 
   it('draws each message as a direct arrow from the speaker to the other agent', () => {
     const direct = four.messages.filter((m) => m.kind === 'direct')

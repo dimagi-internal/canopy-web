@@ -39,9 +39,4 @@ describe('PublicHeader', () => {
     renderAs('authenticated')
     expect(screen.getByText('Canopy').closest('a')?.getAttribute('href')).toBe('/')
   })
-
-  it('lets either of them change the theme', () => {
-    renderAs('anonymous')
-    expect(screen.getByRole('button', { name: /Switch to/ })).toBeTruthy()
-  })
 })

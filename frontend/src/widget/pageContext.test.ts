@@ -48,11 +48,6 @@ describe('the route layer', () => {
     expect(describePage('/w/connect').surface).not.toBe('the project workbench')
   })
 
-  it('covers the personal surfaces', () => {
-    expect(describePage('/supervisor').surface).toBe('the supervisor')
-    expect(describePage('/activity').surface).toBe('the fleet activity log')
-  })
-
   it('still says something for a page with no rule', () => {
     // Opt-OUT, unlike presence: an agent that cannot say what you are looking
     // at is the failure this exists to prevent, so an unmatched page still

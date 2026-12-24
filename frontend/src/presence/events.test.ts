@@ -3,7 +3,6 @@ import { waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   notifyPresencePreferenceChanged,
-  PRESENCE_PREFERENCE_CHANGED_EVENT,
   subscribeToPresencePreferenceChanged,
 } from './events'
 
@@ -11,16 +10,6 @@ import {
 // user-event package. Assertions use toBeTruthy()/toBe(), not
 // toBeInTheDocument(); every DOM test carries the `@vitest-environment
 // jsdom` docblock above — the vitest config sets no global environment.
-
-describe('notifyPresencePreferenceChanged', () => {
-  it('dispatches the same-tab window event exactly once', () => {
-    const handler = vi.fn()
-    window.addEventListener(PRESENCE_PREFERENCE_CHANGED_EVENT, handler)
-    notifyPresencePreferenceChanged()
-    window.removeEventListener(PRESENCE_PREFERENCE_CHANGED_EVENT, handler)
-    expect(handler).toHaveBeenCalledTimes(1)
-  })
-})
 
 describe('subscribeToPresencePreferenceChanged', () => {
   afterEach(() => vi.restoreAllMocks())

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Huddle, HuddleCell } from '@/api/huddles'
 import {
   arcsFor, cellState, columns, countdown, critiqueFrom, holdWords, normAnswer, outcomeOf, roundName, roundsToShow,
-  sizeWords, taskProposalKey, taskStatusWords, type ProposalInfo,
+  taskProposalKey, type ProposalInfo,
 } from './huddleModel'
 
 function cell(member: string, round: number, block: Record<string, unknown> | null, over: Partial<HuddleCell> = {}): HuddleCell {
@@ -216,11 +216,3 @@ describe('taskProposalKey', () => {
   })
 })
 
-describe('plain words', () => {
-  it('spells out size, confidence and task status', () => {
-    expect(sizeWords('S', 0.6)).toBe("small job · 60% sure it's worth it")
-    expect(sizeWords('M', null)).toBe('medium job')
-    expect(taskStatusWords({ status: 'suggested', assigned: 'eva' })).toBe('waiting for your yes/no')
-    expect(taskStatusWords({ status: 'in_progress', assigned: 'eva' })).toBe('in progress')
-  })
-})

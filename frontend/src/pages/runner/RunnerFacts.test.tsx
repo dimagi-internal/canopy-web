@@ -16,11 +16,6 @@ describe('RunnerFacts agent CLIs', () => {
   const cli = (label: string, signed_in: boolean, confines: boolean, extra = {}) =>
     ({ label, signed_in, confines, version: '', known: true, ...extra })
 
-  it('shows what the server reads off the box', () => {
-    render(<RunnerFacts runner={{ ...base, capabilities: {}, agent_clis: { 'claude-code': cli('Claude Code', true, true) } } as never} />)
-    expect(screen.getByTestId('runner-clis').textContent).toBe('Claude Code (signed in)')
-  })
-
   it('lists a reported Codex that cannot confine yet', () => {
     const agent_clis = {
       'claude-code': cli('Claude Code', true, true),

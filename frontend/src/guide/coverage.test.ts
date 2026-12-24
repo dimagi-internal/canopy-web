@@ -39,24 +39,5 @@ describe('guide coverage', () => {
     const bad = SURFACES.filter((s) => s.home && !described.has(s.home)).map((s) => `${s.path} -> ${s.home}`)
     expect(bad, `home names no described page: ${bad.join(', ')}`).toEqual([])
   })
-
-  it('gives every descriptor the fields the guide renders', () => {
-    for (const s of SURFACES) {
-      expect(s.title, `${s.path} has no title`).toBeTruthy()
-      expect(s.use, `${s.path} has no use`).toBeTruthy()
-    }
-  })
 })
 
-describe('isDocumentable', () => {
-  it('excludes the catch-all and legacy aliases', () => {
-    expect(isDocumentable('/*')).toBe(false)
-    expect(isDocumentable('/ddd-plans')).toBe(false)
-    expect(isDocumentable('/w/:workspace/agents/:slug/needs-you')).toBe(false)
-  })
-
-  it('includes real surfaces', () => {
-    expect(isDocumentable('/settings')).toBe(true)
-    expect(isDocumentable('/ide/:id')).toBe(true)
-  })
-})

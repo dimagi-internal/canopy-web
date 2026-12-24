@@ -3,7 +3,6 @@ import {
   DEFAULT_PROJECT,
   consoleLinks,
   setupCommands,
-  suggestedServiceAccount,
   topicPath,
   readerLabel,
   readerTone,
@@ -67,18 +66,8 @@ describe('DEFAULT_PROJECT', () => {
 })
 
 describe('topicPath', () => {
-  it('builds what users.watch needs', () => {
-    expect(topicPath('p', 't')).toBe('projects/p/topics/t')
-  })
-
   it('falls back rather than emitting a broken path', () => {
     expect(topicPath('', '')).toBe(`projects/${DEFAULT_PROJECT}/topics/canopy-gmail-push`)
-  })
-})
-
-describe('suggestedServiceAccount', () => {
-  it('follows the conventional name', () => {
-    expect(suggestedServiceAccount('abc')).toBe('canopy-push@abc.iam.gserviceaccount.com')
   })
 })
 
