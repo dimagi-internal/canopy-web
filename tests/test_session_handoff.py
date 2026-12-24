@@ -242,6 +242,67 @@ def test_work_that_cannot_be_packed_keeps_the_source_task_open(ctx):
     assert _due(ctx) == [], "a task holding the only copy is never closed unasked"
 
 
+def _could_not_pack(ctx, h):
+    r = ctx.c.post(f"/api/harness/runners/{ctx.source.id}/handoffs/{h.id}/captured",
+                   data={"ok": False, "error": "the work is 61.2 MB packed, over the 24.0 MB cap"},
+                   content_type="application/json")
+    assert r.status_code == 200, r.content
+    h.refresh_from_db()
+
+
+def _newer_code(ctx):
+    ctx.source.code_committed_at = int(timezone.now().timestamp()) + 60
+    ctx.source.save(update_fields=["code_committed_at"])
+
+
+@pytest.mark.parametrize("before_the_field", [False, True])
+def test_newer_runner_code_gets_one_more_try_at_a_pack_that_failed(ctx, before_the_field):
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    _could_not_pack(ctx, h)
+    if before_the_field:
+        SessionHandoff.objects.filter(pk=h.pk).update(pack_failed_at=None)
+    assert _due(ctx) == [], "the same code would fail the same way"
+
+    _newer_code(ctx)
+    (due,) = _due(ctx)
+    assert due["capture"] and not due["close"]
+    SessionHandoff.objects.filter(pk=h.pk).update(settled_at=timezone.now() - dt.timedelta(days=1))
+    ctx.source.code_committed_at = int(timezone.now().timestamp()) - 60  # committed before this try
+    ctx.source.save(update_fields=["code_committed_at"])
+    _could_not_pack(ctx, h)
+    assert h.close_status == SessionHandoff.KEPT and _due(ctx) == [], "one try for each version"
+
+
+CLEAN = {"local_commits": 0, "staged_files": [], "unstaged_files": [], "untracked_files": [], "skipped": []}
+
+
+@pytest.mark.parametrize("over, closes", [
+    (CLEAN, True),
+    ({**CLEAN, "local_commits": 1}, False),
+    ({**CLEAN, "untracked_files": ["notes.md"]}, False),
+    ({**CLEAN, "skipped": [{"path": ".env.local", "why": "its name says it holds a secret"}]}, False),
+])
+def test_a_task_packed_at_last_closes_only_when_it_held_no_work(ctx, over, closes):
+    from apps.canopy_sessions import alerts_handoff
+
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    _could_not_pack(ctx, h)
+    _newer_code(ctx)
+    h = _upload(ctx, h, manifest=_manifest(**over))
+    assert h.capture_status == SessionHandoff.CAPTURED
+    alerts = alerts_handoff.reconcile(timezone.now())
+    if closes:
+        (due,) = _due(ctx)
+        assert due["close"] and not due["capture"] and alerts == []
+    else:
+        assert _due(ctx) == [] and h.close_status == SessionHandoff.KEPT
+        assert "restore it into the session" in alerts[0].body
+
+
 def test_a_source_with_no_worktree_at_all_closes_and_holds_nothing(ctx):
     """No worktree means no work that could be lost: the task is not kept as "the only
     copy", so it never holds a machine that is being emptied."""

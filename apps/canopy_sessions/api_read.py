@@ -67,6 +67,7 @@ from .api import (
     me_router,
     router,
 )
+from .models import Session
 from .session_row import (
     is_brain_only,
     mark_brain_only,
@@ -75,6 +76,7 @@ from .session_row import (
     mark_started_by_you,
     mark_writable,
     prime_agents,
+    prime_runners,
     session_out,
     slim_for_list,
 )
@@ -146,14 +148,18 @@ def list_sessions(
             lineage=LineageFilter(parent_session=parent_session, parent_turn=parent_turn,
                                   ownership=ownership or "", handoff_to=handoff_to,
                                   reap_state=reap_state or "", orphaned=orphaned,
-                                  handoff_stale=handoff_stale),
+                                  handoff_stale=handoff_stale), ranked=True,
         ).order_by("-created_at")
-        return _rows_out(_ranked(rows, request.user, reply=reply)[: clamp_limit(limit)], request.user,
-                         reply=reply)
+        return _rows_out(_ranked(_read(rows, reply=reply))[: clamp_limit(limit)], request.user, reply=reply)
 
 
-def _ranked(rows, viewer, *, reply: bool) -> list:
-    """The list's queryset read and put in the list's order, not yet built into rows.
+def _read(rows, *, reply: bool) -> list:
+    """The list's queryset read, its rows not yet ranked."""
+    return list(slim_for_list(rows, reply=reply, related=False))
+
+
+def _ranked(rows) -> list:
+    """The rows `_read` gave, put in the list's order, not yet built into `SessionOut`s.
 
     Waiting first, then running, then genuinely-most-recent: last_activity_at,
     not created_at, under which a dead repo and a live one "created" in the
@@ -173,12 +179,12 @@ def _ranked(rows, viewer, *, reply: bool) -> list:
     built, marked or validated."""
     # Every row says which mode drove it — the list shows it on each card, so an
     # auto session that just ran and a manual one waiting on you can be told apart.
-    # Ranked on what the order needs (the open turns, read once for the lot); the agents, the first
-    # turn, the newest runner, the last reply and who may do what in it (`_marked`: none of it moves
-    # a row) are read in `_rows_out` for the clamped page only — once for the page, not once per
-    # organisation over every row the clamp then drops.
+    # Ranked on what the order needs (the open turns, the runners, the last message where no runner
+    # reports activity), each read once for the lot, by id, whichever organisation a row is of; the
+    # opening, the agents, the first turn, the newest runner, the last reply and who may do what in
+    # it (`_marked`: none of it moves a row) are read in `_rows_out` for the clamped page only.
     rows = session_state.prime_working_runners(session_state.prime_state(
-        list(slim_for_list(rows, reply=reply, agents=False))))
+        transcript_read.prime_last_message(prime_runners(rows))))
     for s in rows:
         s._rank = _session_order(s)
     rows.sort(key=lambda s: s._rank)
@@ -221,14 +227,21 @@ def list_my_sessions(request: HttpRequest, state: SessionState = "active", limit
     workspace, so a page off any one workspace (Supervisor, the IDE) needs one
     call. Same order — waiting on you, then running, then newest — and the same
     `state`, `reply`, `q` and `limit` (≤ 500)."""
+    def read():
+        # Most of a person's organisations hold no open session, and the rule for one costs as much to
+        # build, plan and compile when it matches nothing. So ask first whether there is anything to judge.
+        held = Session.objects.filter(access.tenant_q(request.user, wsvc.request_workspace_slugs(request)))
+        if not (held.filter(status=Session.ACTIVE) if state == "active" else held).exists():
+            return []
+        return _read(_filtered_sessions(request, state=state, q=q, lineage=LineageFilter(), ranked=True)
+                     .order_by("-created_at"), reply=reply)
+
     with access.read_once():  # a read: the caller's rule is built once, not per organisation
-        # Each organisation ranked, then the lot merged and clamped, and only then built:
-        # a row `limit` cuts is never serialised.
-        ranked = wsvc.each_organisation(request, lambda: _ranked(
-            _filtered_sessions(request, state=state, q=q, lineage=LineageFilter()).order_by("-created_at"),
-            request.user, reply=reply))
-        ranked.sort(key=lambda s: s._rank)
-        return _rows_out(ranked[: clamp_limit(limit)], request.user, reply=reply)
+        # Each organisation read on its own, then the lot ranked once and clamped, and only then
+        # built: a row `limit` cuts is never serialised. By id: a guest's app conversations pass the
+        # tenant gate of every organisation read, and one session is one row.
+        rows = {s.pk: s for s in wsvc.each_organisation(request, read)}
+        return _rows_out(_ranked(rows.values())[: clamp_limit(limit)], request.user, reply=reply)
 
 
 def _encode_cursor(activity: dt.datetime, session_id: uuid.UUID) -> str:

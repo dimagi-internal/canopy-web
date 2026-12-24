@@ -12,6 +12,7 @@ import { AppFrame } from '@/workspaceApps/AppFrame'
 import { AppHeader } from '@/workspaceApps/AppHeader'
 import { readFolded, setAppChrome, useScrollAway, writeFolded } from '@/workspaceApps/appChrome'
 import { SetupList } from '@/workspaceApps/SetupList'
+import { useAppEncryption } from '@/workspaceApps/useAppEncryption'
 import { useWorkspaceList } from '@/workspace/WorkspaceProvider'
 import { useInlineLauncher } from '@/widget/assistant'
 
@@ -38,6 +39,9 @@ import { useInlineLauncher } from '@/widget/assistant'
  * scrolls down (back on scroll up), and its header carries a toggle that folds it away for good,
  * remembered per app (`appChrome.ts`); the app header then sticks to the top as a thin bar.
  *
+ * A live member page of an app with encrypted collections (`needs_key`) opens once the viewer unlocks the
+ * app's key here (`useAppEncryption`), whose bar stays above the page, so it is never drawn full-bleed.
+ *
  * On a phone the floating Canopy AI bubble would sit on the app's own rows, so the
  * header offers the panel from a small button instead
  * (`useInlineLauncher` hides the bubble below `sm` while it is mounted).
@@ -52,6 +56,7 @@ export default function WorkspaceAppPage() {
   const draft = Number(search.get('draft')) || null
   const [app, setApp] = useState<InstalledApp | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [loads, setLoads] = useState(0)
   useInlineLauncher()
 
   useEffect(() => {
@@ -64,7 +69,7 @@ export default function WorkspaceAppPage() {
     return () => {
       cancelled = true
     }
-  }, [workspace, appKey, draft])
+  }, [workspace, appKey, draft, loads])
 
   const memberPages = app?.pages.filter((p) => p.audience === 'member') ?? []
   const publicPages = app?.pages.filter((p) => p.audience === 'public') ?? []
@@ -72,6 +77,7 @@ export default function WorkspaceAppPage() {
   const tabs = draft ? [...memberPages, ...publicPages] : memberPages
   const page = tabs.find((p) => p.slug === pageSlug) ?? tabs.find((p) => p.nav) ?? tabs[0]
   const fullBleed = !!app && !!page && page.layout === 'full' && page.audience === 'member' && !draft && app.enabled
+    && !app.needs_key
 
   // Canopy's chrome around the page: collapsible only where the live page asks for it.
   const collapsible = !!app && !!page && page.chrome === 'collapsible' && page.audience === 'member'
@@ -112,6 +118,8 @@ export default function WorkspaceAppPage() {
     return () => window.removeEventListener('resize', measure)
   }, [app, page?.slug, folded])
 
+  const encryption = useAppEncryption(workspace, app, !draft && page?.audience === 'member', () => setLoads((n) => n + 1))
+
   if (error) return <div className="p-6 text-sm text-destructive">Couldn’t load the app: {error}</div>
   if (!app) return <Loading rows={5} className="p-6" />
 
@@ -144,6 +152,7 @@ export default function WorkspaceAppPage() {
       settings={app.settings as Record<string, unknown>}
       connections={app.connections as unknown as DeclaredConnection[] | undefined}
       viewer={{ email: user?.email ?? '', name: (user as { display_name?: string } | null)?.display_name ?? '' }}
+      appKey={encryption.appKey}
       onGo={go}
       onParams={setParams}
       fill={fill}
@@ -207,7 +216,8 @@ export default function WorkspaceAppPage() {
       {/* A bundle page is its own UI and lays itself out edge to edge; a JSX page, drawn by canopy's
           kit with no margin of its own, gets a narrow gutter. Neither is boxed into a max width. */}
       <div ref={frameBox} className={page?.kind === 'bundle' ? '' : 'px-3 py-3 sm:px-4'}>
-        {page ? frameFor(page) : (
+        {encryption.gate ?? encryption.bar}
+        {encryption.gate ? null : page ? frameFor(page) : (
           <div className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
             This app has no page for your role here. Ask a workspace admin for one of its roles.
           </div>

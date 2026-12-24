@@ -1,0 +1,83 @@
+# Encrypted app data
+
+A workspace app may mark a collection `"encrypted": true`. Its records are then sealed in the browser of the person who
+writes them, under a key that only people hold, and canopy-web stores ciphertext it cannot open. The app's own code does
+not change: it calls `app.query` and `app.act` as for any collection, and never holds a key.
+
+It is for data that must stay unreadable if canopy-web's database is copied, or to someone who administers the
+workspace: a household's finances, health notes, a personnel file. Apps that need the server to read their
+records (public pages, emails, jobs, agents) keep ordinary collections.
+
+## The keys
+
+One set of rules, the vault's ([vault.md](vault.md), [vault-crypto.md](vault-crypto.md)); an app adds no cryptography of
+its own.
+
+| Key | Made by | Kept as |
+|---|---|---|
+| A person's vault key | them, once (Settings → Security) | sealed by their passkey, and a recovery code |
+| The app's vault key | the first person to open the app with a role that reads the data | one copy per person let in (`VaultKeyWrap`), in the app's own `Vault` (`kind=app`, `AppInstallation.vault`) |
+| A data key, numbered | with the vault key, and again at every key change | a value of that vault, `~data-key-<n>` |
+
+A record is `{"_sealed": "zk1:…", "_uid": …, "_dk": n}` in `AppRecord.data`: all its fields as one JSON text, AES-256-GCM
+under data key `n`, bound to the app's vault, the collection and the record's own random `_uid`, so a stored record
+cannot be passed off as another one (`frontend/src/workspaceApps/sealedCalls.ts`, checked in shape by
+`apps/workspace_apps/encrypted_records.py::_envelope`).
+
+The page around the sandbox seals and opens records (`AppFrame` → `sealedCalls`). The opened key lives in that page's
+memory: a reload, or **Lock**, forgets it, and one passkey touch opens it again.
+
+## Who can open it
+
+- **A role makes someone eligible, and opens nothing.** Whoever holds an app role that reads an encrypted collection may
+  hold its key (`encrypted_records.people`, through `vault_members.on_app_members`). They wait until someone who already holds the
+  key lets them in from their own browser, after checking the fingerprint of their vault key with them. An admin
+  can give themselves the role; they then wait like anyone else.
+- **Only people.** An agent's login, a runner and a key keeper never qualify, and an agent working for a person is
+  refused (`agent_host._refuse_encrypted`). The key's routes need a passkey confirmation in the browser, so no token can
+  make, pass on or replace a key, and an act-as-you permission does not reach them (`act_as.EXCLUDED_PATTERNS`).
+- **A new version of the app is approved first.** A page's code sees the opened records, so whoever can publish a version
+  could have it send them somewhere. The live version a holder last accepted is a value under the vault key
+  (`~approved-version`): the page opens nothing for another version until a holder accepts that one, and
+  canopy-web cannot write the value.
+- **Someone who loses the role** is refused at once by the server. The app's bar then asks a holder to change the key: a
+  new vault key and a new data key, copies for the holders who still qualify, and every record sealed again in batches
+  (`encrypted_records.rotate`, `reseal`). What that person already saw, they saw.
+
+## What an app gives up
+
+canopy-web cannot do what needs a field's value. The manifest is refused (`manifest._validate_encrypted`) when an
+encrypted collection has a public projection, a `scope`, `personal`, a file field, a `ref` in or out, a per-field `read`,
+a private link, or an action with `then`, `set`, `when`, effects, a job or params; when its `read` is `member`; or when
+an action's role could write what it cannot read. A retention rule may only delete it, by age.
+
+The page does the rest itself, from the same declarations: types, required fields, defaults, `where`, `order`. One read
+takes at most 2,000 records, so matching or ordering on a field is refused above that. An update names the
+`updated_at` it read and is refused if the record changed since, since the server cannot merge what it cannot read.
+
+A draft's test copy, its fixtures and its scenarios hold sample data and are stored as they are. A page shown on a host
+site or in the browser extension cannot open encrypted records and says to open the app on canopy; and an app with
+encrypted collections offers canopy's agent panel nothing about its page.
+
+## Turning it on for data already there
+
+Publish a version that marks the collection. The first person to unlock the app seals every earlier record in the
+background, keeping its times. Once none is left unencrypted, the values the history kept from before are emptied (who
+did what, and when, stays). Database backups from before keep the old records until they expire. A later version cannot
+stop encrypting a collection that holds sealed records (`encrypted_records.refuse_unsealing`), and one that adds an unencrypted
+collection beside an encrypted one needs an admin (`template_diff.changes`).
+
+## Its limits
+
+- **A copied database** shows how many records there are, their sizes and times, who wrote them, and who holds a key. Not
+  what they say.
+- **canopy-web serves the code that decrypts.** Someone controlling the running servers could serve a page that leaks the
+  data of whoever unlocks it next; encryption in a web page cannot prevent that.
+- **An older copy of a record** put back by someone who can write to the database opens as if current.
+- **What the app sends out is outside this.** A page that asks canopy's model a question sends what it puts in it.
+- **Nobody can recover it.** If every holder loses both passkey and recovery code, the data is gone. Making or changing
+  the key needs a recovery code for that reason; a second holder is the better safeguard.
+
+The routes are `…/{key}/vault` and below in `apps/workspace_apps/api.py`; the screens are
+`frontend/src/workspaceApps/useAppEncryption.tsx` and `frontend/src/vault/appVault.ts`; the whole path runs in a real
+browser in `frontend/e2e/app-encryption.spec.ts`.

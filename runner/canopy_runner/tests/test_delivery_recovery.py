@@ -31,7 +31,9 @@ def _fast(monkeypatch):
     monkeypatch.setattr(delivery, "CONFIRM_POLL", 0.02)
     monkeypatch.setattr(delivery, "UNMATCHED_GRACE", 0.1)
     monkeypatch.setattr(execute, "RECOVERY_CONFIRM_TIMEOUT", 0.2)
-    monkeypatch.setattr(execute, "BUSY_WAIT_TIMEOUT", 0.3)
+    # Real time, so it is generous: a loaded machine must not turn "goes idle" into "timed out".
+    # `_Session` shortens it for a session that never goes idle.
+    monkeypatch.setattr(execute, "BUSY_WAIT_TIMEOUT", 30)
     monkeypatch.setattr(execute, "BUSY_WAIT_POLL", 0.01)
     monkeypatch.setattr(execute, "SNAPSHOT_AFTER_SEND", False)
 
@@ -195,6 +197,8 @@ class _Session:
         self.sends, self.keys, self.reads = [], [], 0
         self.transcript = transcript
         self.looks = list(looks)
+        if self.looks[-1] is BUSY:
+            monkeypatch.setattr(execute, "BUSY_WAIT_TIMEOUT", 0.3)
 
         def open_and_send(task, text, clear_first=False, port=9222, project=""):
             self.sends.append((task, project))
@@ -513,6 +517,7 @@ def test_an_undelivered_event_says_the_watched_transcript_kept_growing(monkeypat
             f.write(json.dumps({"type": "assistant", "message": {"content": "working"}}) + "\n")
         return BUSY
     _Session(monkeypatch, transcript, looks=[busy_and_writing])
+    monkeypatch.setattr(execute, "BUSY_WAIT_TIMEOUT", 0.3)  # never goes idle
     client = _Client()
 
     execute.execute_chat_turn(_cfg(), client, "r-1", _chat_turn())

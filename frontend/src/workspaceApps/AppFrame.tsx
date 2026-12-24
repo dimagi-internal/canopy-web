@@ -18,6 +18,7 @@ import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
 import type { AppHost } from '@/dynamicViews/hostEvents'
 import type { AppContext, AppOp, ViewScope } from '@/dynamicViews/protocol'
 import { trackAppView } from '@/lib/uiAnalytics'
+import { sealedCalls, type AppKey } from './sealedCalls'
 
 export type Surface = 'member' | 'preview' | 'public' | 'link'
 
@@ -37,6 +38,9 @@ interface Props {
   /** The app's declared connections (member surface); the server stays the authority. */
   connections?: readonly DeclaredConnection[]
   viewer: { email: string; name: string }
+  /** The opened key of the app's encrypted collections (`useAppEncryption`). Without it a live page's calls on
+   *  them are refused here; the frame itself never receives it. */
+  appKey?: AppKey | null
   onGo: (page: string, params: Record<string, string>) => void
   /** `canopy.page.setParams`: write the page's params into the host's own URL, with no reload and no new frame. */
   onParams?: (params: Record<string, string>) => void
@@ -58,11 +62,14 @@ function isCollection(s: Record<string, unknown>): s is CollectionSource {
   return typeof s.collection === 'string'
 }
 
-export function AppFrame({ workspace, app, page, roles, params, surface, draft, link, dataModel, settings, connections, viewer, onGo, onParams, fill, pageHref, pages, browser, embed }: Props) {
+export function AppFrame({ workspace, app, page, roles, params, surface, draft, link, dataModel, settings, connections, viewer, appKey, onGo, onParams, fill, pageHref, pages, browser, embed }: Props) {
   const [error, setError] = useState<string | null>(null)
   // Read through a ref, so a new function from the host each render keeps the frame's `app` the same.
   const paramsTo = useRef(onParams)
   paramsTo.current = onParams
+  const opened = useRef<AppKey | null>(null)
+  opened.current = appKey ?? null
+  const encrypted = Object.values(dataModel).some((c) => (c as { encrypted?: boolean } | null)?.encrypted === true)
   const paramsKey = JSON.stringify(params)
   const rolesKey = roles.join(',')
   const modelKey = JSON.stringify([dataModel, settings, page.fills])
@@ -88,12 +95,14 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
   }, [workspace.slug, app.key, page.slug, shownSurface])
 
   const hosted = useMemo(() => {
-    const call = async (op: AppOp) => {
+    const raw = async (op: AppOp) => {
       // On a host site the page's token reaches the app's own routes only (delegation.reaches_app).
       if (embed && op.op === 'ai') throw new Error('canopy\'s AI is not available on a page shown inside another site')
       if (embed && op.op === 'link') throw new Error('a private link is made on canopy, not on a page shown inside another site')
       return callApp(workspace.slug, app.key, op, surface, draft, link?.token)
     }
+    // A draft's test copy holds sample records only, stored as they are.
+    const call = draft ? raw : sealedCalls(raw, dataModel, () => opened.current)
     return {
       context,
       call,
@@ -152,8 +161,9 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
     <>
       {error && <div className={`${fill ? 'absolute inset-x-0 top-0 z-10 m-2' : 'mb-3'} rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive`}>{error}</div>}
       {/* A live member page is the page canopy's panel is on: it may describe itself to the agent bound
-          to this app and offer it actions (its `page_*` tools), as a view does on its own page. */}
-      <DynamicViewFrame view={view} scope={scope} onError={setError} app={hosted} pagePanel={surface === 'member' && !draft && !embed}
+          to this app and offer it actions (its `page_*` tools), as a view does on its own page. Never
+          with encrypted data: what the page tells the agent would leave this browser unencrypted. */}
+      <DynamicViewFrame view={view} scope={scope} onError={setError} app={hosted} pagePanel={surface === 'member' && !draft && !embed && !encrypted}
         browser={surface === 'member' && !draft ? browser : undefined} fill={fill}
         host={surface === 'member' && !draft ? embed?.host : undefined} frameQuery={frameQuery} />
     </>

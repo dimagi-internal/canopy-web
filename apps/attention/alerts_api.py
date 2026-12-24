@@ -109,13 +109,13 @@ def _visible(request: HttpRequest, alert_id: int) -> Alert:
 
 def _history_visible(request: HttpRequest, alert_id: int) -> Alert:
     """History is the audit trail (it must outlive the alert): visible when the
-    workspace is the caller's and the source offers them any action, whatever
-    the alert's status."""
+    workspace is the caller's and either it is their agent login's own alert or
+    the source offers them any action, whatever the alert's status."""
     alert = (Alert.objects.select_related("closed_by", "handler_agent__owner", "handler_user")
              .filter(pk=alert_id, workspace_id__in=wsvc.request_member_slugs(request)).first())
     if alert is not None:
         try:
-            if alerts.source_for(alert.kind).actions(alert, request.user):
+            if alerts.held_by(alert, request.user) or alerts.source_for(alert.kind).actions(alert, request.user):
                 return alert
         except LookupError:
             pass

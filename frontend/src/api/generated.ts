@@ -4807,6 +4807,113 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspace-apps/{workspace}/{key}/vault": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The key of an app's encrypted data: who holds it, who waits, and its ciphertext
+         * @description For someone holding an app role that reads an encrypted collection. The values open only in the browser of a
+         *     person who holds a copy of the key.
+         */
+        readonly get: operations["get_workspace_app_vault"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/vault/enable": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** Set up an app's encryption: its first key, made in your browser */
+        readonly post: operations["enable_workspace_app_vault"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/vault/wraps": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** Let people waiting for an app's key in, from your own copy */
+        readonly post: operations["add_workspace_app_vault_wraps"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/vault/rotate": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** Change an app's key: a new vault key and data key for those who still qualify */
+        readonly post: operations["rotate_workspace_app_vault"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/vault/approved-version": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /** Record, under the app's key, the live version allowed to open its data */
+        readonly put: operations["approve_workspace_app_version"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/vault/reseal": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** Records still to be sealed under the app's current key */
+        readonly get: operations["list_workspace_app_reseal"];
+        readonly put?: never;
+        /** Replace records with the same ones sealed under the app's current key */
+        readonly post: operations["reseal_workspace_app_records"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspace-apps/{workspace}/{key}/grants": {
         readonly parameters: {
             readonly query?: never;
@@ -34993,6 +35100,11 @@ export interface components {
              * @default []
              */
             readonly app_member_roles: readonly string[];
+            /**
+             * Needs Key
+             * @default false
+             */
+            readonly needs_key: boolean;
         };
         /** MenuGroupOut */
         readonly MenuGroupOut: {
@@ -35418,6 +35530,450 @@ export interface components {
             readonly size: number;
             /** Content Type */
             readonly content_type: string;
+        };
+        /**
+         * AppVaultOut
+         * @description The key of an app's encrypted collections (`encrypted_records.py`): ciphertext and public keys only.
+         */
+        readonly AppVaultOut: {
+            readonly zk: components["schemas"]["ZkStateOut"];
+            /** Data Key */
+            readonly data_key: number;
+            /** Clear */
+            readonly clear: number;
+            /** Stale */
+            readonly stale: number;
+            readonly version: components["schemas"]["AppVaultVersionOut"];
+        };
+        /**
+         * AppVaultVersionOut
+         * @description The live version, for the holder deciding whether it may open the data.
+         */
+        readonly AppVaultVersionOut: {
+            /** Number */
+            readonly number: number;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
+            /**
+             * Published By
+             * @default
+             */
+            readonly published_by: string;
+            /** Published At */
+            readonly published_at?: string | null;
+            /**
+             * Reach Changes
+             * @default []
+             */
+            readonly reach_changes: readonly string[];
+        };
+        /**
+         * VaultKeeperPinsOut
+         * @description The keepers' shared record of whose key they trusted: a `zk1` value under the
+         *     vault key at `kv`, bound to the name `~keeper-pins`. Empty `value` until a keeper
+         *     first writes one. Write back over `version`.
+         */
+        readonly VaultKeeperPinsOut: {
+            /**
+             * Value
+             * @default
+             */
+            readonly value: string;
+            /**
+             * Kv
+             * @default 0
+             */
+            readonly kv: number;
+            /**
+             * Version
+             * @default 0
+             */
+            readonly version: number;
+        };
+        /** ZkRotationLackOut */
+        readonly ZkRotationLackOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "device" | "member";
+            /** Target */
+            readonly target: string;
+            /**
+             * Label
+             * @default
+             */
+            readonly label: string;
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
+        };
+        /**
+         * ZkRotationOut
+         * @description A rotation campaign's instruction to whoever holds the vault's key
+         *     (`credentials/rotation_campaigns.py`). `due`: rotate now — every copy at the new key is
+         *     one of each holder's `kem_algs`; `required` (immediate, or past the deadline): nothing
+         *     new is written at the old key until it is rotated, and holders in `lacking` are left out.
+         */
+        readonly ZkRotationOut: {
+            /** Campaign */
+            readonly campaign: string;
+            /** Entry */
+            readonly entry: string;
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            readonly mode: "when_ready" | "immediate";
+            /** Required */
+            readonly required: boolean;
+            /** Due */
+            readonly due: boolean;
+            /** State */
+            readonly state: string;
+            /** Lacking */
+            readonly lacking?: readonly components["schemas"]["ZkRotationLackOut"][];
+            /** Deadline */
+            readonly deadline?: string | null;
+        };
+        /** ZkStateOut */
+        readonly ZkStateOut: {
+            /** Agent */
+            readonly agent: string;
+            /** Agent Id */
+            readonly agent_id: string;
+            /** Enabled */
+            readonly enabled: boolean;
+            /** Kv */
+            readonly kv: number;
+            /** Wraps */
+            readonly wraps: readonly components["schemas"]["ZkWrapOut"][];
+            /** Pending */
+            readonly pending: readonly components["schemas"]["ZkTargetOut"][];
+            /**
+             * Rotation Recommended
+             * @default false
+             */
+            readonly rotation_recommended: boolean;
+            readonly rotation?: components["schemas"]["ZkRotationOut"] | null;
+            /** Values */
+            readonly values?: {
+                readonly [key: string]: string;
+            } | null;
+            /**
+             * Sealed
+             * @default []
+             */
+            readonly sealed: readonly string[];
+            /**
+             * Delegated
+             * @default []
+             */
+            readonly delegated: readonly string[];
+            /**
+             * @default {
+             *       "value": "",
+             *       "kv": 0,
+             *       "version": 0
+             *     }
+             */
+            readonly pins: components["schemas"]["VaultKeeperPinsOut"];
+        };
+        /**
+         * ZkTargetOut
+         * @description A principal with no wrap at the current kv. `public_jwk` is what to wrap
+         *     to: the device's ECDH key, or the person's keyset key.
+         */
+        readonly ZkTargetOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "device" | "member";
+            /** Target */
+            readonly target: string;
+            /** Public Jwk */
+            readonly public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            /** Ecdh Public Jwk */
+            readonly ecdh_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Ecdh Jkt
+             * @default
+             */
+            readonly ecdh_jkt: string;
+            /**
+             * Runner
+             * @default
+             */
+            readonly runner: string;
+            /**
+             * Runner Name
+             * @default
+             */
+            readonly runner_name: string;
+            /**
+             * Label
+             * @default
+             */
+            readonly label: string;
+            /**
+             * Device Kind
+             * @default
+             */
+            readonly device_kind: string;
+            /**
+             * Email
+             * @default
+             */
+            readonly email: string;
+            /**
+             * Role
+             * @default
+             */
+            readonly role: string;
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Rsa Kid */
+            readonly rsa_kid?: string | null;
+            /** Rsa Binding */
+            readonly rsa_binding?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Kem Algs */
+            readonly kem_algs?: readonly string[] | null;
+            /** Reads V3 */
+            readonly reads_v3?: boolean | null;
+            /**
+             * Blocked
+             * @default
+             */
+            readonly blocked: string;
+            /**
+             * Fleet Id
+             * @default
+             */
+            readonly fleet_id: string;
+            /**
+             * Fleet Name
+             * @default
+             */
+            readonly fleet_name: string;
+            /**
+             * Fleet Workspace
+             * @default
+             */
+            readonly fleet_workspace: string;
+        };
+        /** ZkWrapOut */
+        readonly ZkWrapOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "device" | "member" | "recovery";
+            /** Kv */
+            readonly kv: number;
+            /** Target */
+            readonly target?: string | null;
+            /**
+             * Label
+             * @default
+             */
+            readonly label: string;
+            /**
+             * Ecdh Jkt
+             * @default
+             */
+            readonly ecdh_jkt: string;
+            /**
+             * Current
+             * @default true
+             */
+            readonly current: boolean;
+            /** Public Jwk */
+            readonly public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Ecdh Public Jwk */
+            readonly ecdh_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Rsa Kid */
+            readonly rsa_kid?: string | null;
+            /** Rsa Binding */
+            readonly rsa_binding?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Kem Algs */
+            readonly kem_algs?: readonly string[] | null;
+            /** Reads V3 */
+            readonly reads_v3?: boolean | null;
+            /**
+             * Blocked
+             * @default
+             */
+            readonly blocked: string;
+            /** Wrap */
+            readonly wrap: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Created By Email
+             * @default
+             */
+            readonly created_by_email: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+        };
+        /** ZkEnableIn */
+        readonly ZkEnableIn: {
+            /**
+             * Kv
+             * @default 1
+             */
+            readonly kv: number;
+            /** Wraps */
+            readonly wraps: readonly components["schemas"]["ZkWrapIn"][];
+            /** Values */
+            readonly values?: readonly components["schemas"]["ZkValueIn"][];
+        };
+        /** ZkValueIn */
+        readonly ZkValueIn: {
+            /** Name */
+            readonly name: string;
+            /** Value Zk */
+            readonly value_zk: string;
+            /** Expect */
+            readonly expect?: string | null;
+        };
+        /**
+         * ZkWrapIn
+         * @description One wrap of the vault key. `target` is a device key id (`device`), a user
+         *     id (`member`), or null (`recovery`). `wrap` is the zk-v1 wrap JSON object
+         *     (§3 / §5 of the zk-v1 reference) — shape-checked, never opened.
+         */
+        readonly ZkWrapIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "device" | "member" | "recovery";
+            /** Target */
+            readonly target?: string | null;
+            /** Wrap */
+            readonly wrap: {
+                readonly [key: string]: unknown;
+            };
+        };
+        /** ZkEndorsementIn */
+        readonly ZkEndorsementIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "device" | "member";
+            /** Target */
+            readonly target: string;
+            /** Key Jkt */
+            readonly key_jkt: string;
+            /** By Jkt */
+            readonly by_jkt: string;
+            /** Sig */
+            readonly sig: string;
+            /** V */
+            readonly v?: number | null;
+            /** Key Alg */
+            readonly key_alg?: string | null;
+            /** Sig Alg */
+            readonly sig_alg?: string | null;
+        };
+        /** ZkWrapsIn */
+        readonly ZkWrapsIn: {
+            /** Kv */
+            readonly kv: number;
+            /** Wraps */
+            readonly wraps: readonly components["schemas"]["ZkWrapIn"][];
+            /**
+             * Endorsements
+             * @default []
+             */
+            readonly endorsements: readonly components["schemas"]["ZkEndorsementIn"][];
+        };
+        /** ZkRotateIn */
+        readonly ZkRotateIn: {
+            /** New Kv */
+            readonly new_kv: number;
+            /** Wraps */
+            readonly wraps: readonly components["schemas"]["ZkWrapIn"][];
+            /** Values */
+            readonly values?: readonly components["schemas"]["ZkValueIn"][];
+        };
+        /** ZkValuesIn */
+        readonly ZkValuesIn: {
+            /** Kv */
+            readonly kv: number;
+            /** Values */
+            readonly values: readonly components["schemas"]["ZkValueIn"][];
+            /** Copied From */
+            readonly copied_from?: string | null;
+        };
+        /** AppToResealOut */
+        readonly AppToResealOut: {
+            /** Id */
+            readonly id: number;
+            /** Collection */
+            readonly collection: string;
+            /** Updated At */
+            readonly updated_at: string;
+            /** Data */
+            readonly data: {
+                readonly [key: string]: unknown;
+            };
+        };
+        /** AppResealOut */
+        readonly AppResealOut: {
+            /** Done */
+            readonly done: number;
+            /** Clear */
+            readonly clear: number;
+            /** Stale */
+            readonly stale: number;
+        };
+        /** AppResealIn */
+        readonly AppResealIn: {
+            /** Records */
+            readonly records: readonly components["schemas"]["AppResealRecordIn"][];
+        };
+        /** AppResealRecordIn */
+        readonly AppResealRecordIn: {
+            /** Id */
+            readonly id: number;
+            /** Input */
+            readonly input: {
+                readonly [key: string]: unknown;
+            };
         };
         /** GrantOut */
         readonly GrantOut: {
@@ -42958,372 +43514,12 @@ export interface components {
             /** Machine */
             readonly machine: string;
         };
-        /**
-         * VaultKeeperPinsOut
-         * @description The keepers' shared record of whose key they trusted: a `zk1` value under the
-         *     vault key at `kv`, bound to the name `~keeper-pins`. Empty `value` until a keeper
-         *     first writes one. Write back over `version`.
-         */
-        readonly VaultKeeperPinsOut: {
-            /**
-             * Value
-             * @default
-             */
-            readonly value: string;
-            /**
-             * Kv
-             * @default 0
-             */
-            readonly kv: number;
-            /**
-             * Version
-             * @default 0
-             */
-            readonly version: number;
-        };
-        /** ZkRotationLackOut */
-        readonly ZkRotationLackOut: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            readonly kind: "device" | "member";
-            /** Target */
-            readonly target: string;
-            /**
-             * Label
-             * @default
-             */
-            readonly label: string;
-            /** Reason */
-            readonly reason: string;
-            /**
-             * Detail
-             * @default
-             */
-            readonly detail: string;
-        };
-        /**
-         * ZkRotationOut
-         * @description A rotation campaign's instruction to whoever holds the vault's key
-         *     (`credentials/rotation_campaigns.py`). `due`: rotate now — every copy at the new key is
-         *     one of each holder's `kem_algs`; `required` (immediate, or past the deadline): nothing
-         *     new is written at the old key until it is rotated, and holders in `lacking` are left out.
-         */
-        readonly ZkRotationOut: {
-            /** Campaign */
-            readonly campaign: string;
-            /** Entry */
-            readonly entry: string;
-            /** Reason */
-            readonly reason: string;
-            /**
-             * Mode
-             * @enum {string}
-             */
-            readonly mode: "when_ready" | "immediate";
-            /** Required */
-            readonly required: boolean;
-            /** Due */
-            readonly due: boolean;
-            /** State */
-            readonly state: string;
-            /** Lacking */
-            readonly lacking?: readonly components["schemas"]["ZkRotationLackOut"][];
-            /** Deadline */
-            readonly deadline?: string | null;
-        };
-        /** ZkStateOut */
-        readonly ZkStateOut: {
-            /** Agent */
-            readonly agent: string;
-            /** Agent Id */
-            readonly agent_id: string;
-            /** Enabled */
-            readonly enabled: boolean;
-            /** Kv */
-            readonly kv: number;
-            /** Wraps */
-            readonly wraps: readonly components["schemas"]["ZkWrapOut"][];
-            /** Pending */
-            readonly pending: readonly components["schemas"]["ZkTargetOut"][];
-            /**
-             * Rotation Recommended
-             * @default false
-             */
-            readonly rotation_recommended: boolean;
-            readonly rotation?: components["schemas"]["ZkRotationOut"] | null;
-            /** Values */
-            readonly values?: {
-                readonly [key: string]: string;
-            } | null;
-            /**
-             * Sealed
-             * @default []
-             */
-            readonly sealed: readonly string[];
-            /**
-             * Delegated
-             * @default []
-             */
-            readonly delegated: readonly string[];
-            /**
-             * @default {
-             *       "value": "",
-             *       "kv": 0,
-             *       "version": 0
-             *     }
-             */
-            readonly pins: components["schemas"]["VaultKeeperPinsOut"];
-        };
-        /**
-         * ZkTargetOut
-         * @description A principal with no wrap at the current kv. `public_jwk` is what to wrap
-         *     to: the device's ECDH key, or the person's keyset key.
-         */
-        readonly ZkTargetOut: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            readonly kind: "device" | "member";
-            /** Target */
-            readonly target: string;
-            /** Public Jwk */
-            readonly public_jwk: {
-                readonly [key: string]: unknown;
-            };
-            /** Ecdh Public Jwk */
-            readonly ecdh_public_jwk?: {
-                readonly [key: string]: unknown;
-            } | null;
-            /**
-             * Ecdh Jkt
-             * @default
-             */
-            readonly ecdh_jkt: string;
-            /**
-             * Runner
-             * @default
-             */
-            readonly runner: string;
-            /**
-             * Runner Name
-             * @default
-             */
-            readonly runner_name: string;
-            /**
-             * Label
-             * @default
-             */
-            readonly label: string;
-            /**
-             * Device Kind
-             * @default
-             */
-            readonly device_kind: string;
-            /**
-             * Email
-             * @default
-             */
-            readonly email: string;
-            /**
-             * Role
-             * @default
-             */
-            readonly role: string;
-            /** Rsa Public Jwk */
-            readonly rsa_public_jwk?: {
-                readonly [key: string]: unknown;
-            } | null;
-            /** Rsa Kid */
-            readonly rsa_kid?: string | null;
-            /** Rsa Binding */
-            readonly rsa_binding?: {
-                readonly [key: string]: unknown;
-            } | null;
-            /** Kem Algs */
-            readonly kem_algs?: readonly string[] | null;
-            /** Reads V3 */
-            readonly reads_v3?: boolean | null;
-            /**
-             * Blocked
-             * @default
-             */
-            readonly blocked: string;
-            /**
-             * Fleet Id
-             * @default
-             */
-            readonly fleet_id: string;
-            /**
-             * Fleet Name
-             * @default
-             */
-            readonly fleet_name: string;
-            /**
-             * Fleet Workspace
-             * @default
-             */
-            readonly fleet_workspace: string;
-        };
-        /** ZkWrapOut */
-        readonly ZkWrapOut: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            readonly kind: "device" | "member" | "recovery";
-            /** Kv */
-            readonly kv: number;
-            /** Target */
-            readonly target?: string | null;
-            /**
-             * Label
-             * @default
-             */
-            readonly label: string;
-            /**
-             * Ecdh Jkt
-             * @default
-             */
-            readonly ecdh_jkt: string;
-            /**
-             * Current
-             * @default true
-             */
-            readonly current: boolean;
-            /** Public Jwk */
-            readonly public_jwk?: {
-                readonly [key: string]: unknown;
-            } | null;
-            /** Ecdh Public Jwk */
-            readonly ecdh_public_jwk?: {
-                readonly [key: string]: unknown;
-            } | null;
-            /** Rsa Public Jwk */
-            readonly rsa_public_jwk?: {
-                readonly [key: string]: unknown;
-            } | null;
-            /** Rsa Kid */
-            readonly rsa_kid?: string | null;
-            /** Rsa Binding */
-            readonly rsa_binding?: {
-                readonly [key: string]: unknown;
-            } | null;
-            /** Kem Algs */
-            readonly kem_algs?: readonly string[] | null;
-            /** Reads V3 */
-            readonly reads_v3?: boolean | null;
-            /**
-             * Blocked
-             * @default
-             */
-            readonly blocked: string;
-            /** Wrap */
-            readonly wrap: {
-                readonly [key: string]: unknown;
-            };
-            /**
-             * Created By Email
-             * @default
-             */
-            readonly created_by_email: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            readonly created_at: string;
-        };
-        /** ZkEnableIn */
-        readonly ZkEnableIn: {
-            /**
-             * Kv
-             * @default 1
-             */
-            readonly kv: number;
-            /** Wraps */
-            readonly wraps: readonly components["schemas"]["ZkWrapIn"][];
-            /** Values */
-            readonly values?: readonly components["schemas"]["ZkValueIn"][];
-        };
-        /** ZkValueIn */
-        readonly ZkValueIn: {
-            /** Name */
-            readonly name: string;
-            /** Value Zk */
-            readonly value_zk: string;
-            /** Expect */
-            readonly expect?: string | null;
-        };
-        /**
-         * ZkWrapIn
-         * @description One wrap of the vault key. `target` is a device key id (`device`), a user
-         *     id (`member`), or null (`recovery`). `wrap` is the zk-v1 wrap JSON object
-         *     (§3 / §5 of the zk-v1 reference) — shape-checked, never opened.
-         */
-        readonly ZkWrapIn: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            readonly kind: "device" | "member" | "recovery";
-            /** Target */
-            readonly target?: string | null;
-            /** Wrap */
-            readonly wrap: {
-                readonly [key: string]: unknown;
-            };
-        };
         /** ZkValuesOut */
         readonly ZkValuesOut: {
             /** Kv */
             readonly kv: number;
             /** Names */
             readonly names: readonly string[];
-        };
-        /** ZkValuesIn */
-        readonly ZkValuesIn: {
-            /** Kv */
-            readonly kv: number;
-            /** Values */
-            readonly values: readonly components["schemas"]["ZkValueIn"][];
-            /** Copied From */
-            readonly copied_from?: string | null;
-        };
-        /** ZkEndorsementIn */
-        readonly ZkEndorsementIn: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            readonly kind: "device" | "member";
-            /** Target */
-            readonly target: string;
-            /** Key Jkt */
-            readonly key_jkt: string;
-            /** By Jkt */
-            readonly by_jkt: string;
-            /** Sig */
-            readonly sig: string;
-            /** V */
-            readonly v?: number | null;
-            /** Key Alg */
-            readonly key_alg?: string | null;
-            /** Sig Alg */
-            readonly sig_alg?: string | null;
-        };
-        /** ZkWrapsIn */
-        readonly ZkWrapsIn: {
-            /** Kv */
-            readonly kv: number;
-            /** Wraps */
-            readonly wraps: readonly components["schemas"]["ZkWrapIn"][];
-            /**
-             * Endorsements
-             * @default []
-             */
-            readonly endorsements: readonly components["schemas"]["ZkEndorsementIn"][];
         };
         /** ZkMyWrapsOut */
         readonly ZkMyWrapsOut: {
@@ -43338,15 +43534,6 @@ export interface components {
             readonly expected_version: number;
             /** Value */
             readonly value: string;
-        };
-        /** ZkRotateIn */
-        readonly ZkRotateIn: {
-            /** New Kv */
-            readonly new_kv: number;
-            /** Wraps */
-            readonly wraps: readonly components["schemas"]["ZkWrapIn"][];
-            /** Values */
-            readonly values?: readonly components["schemas"]["ZkValueIn"][];
         };
         /** AgentVaultMintStoreOut */
         readonly AgentVaultMintStoreOut: {
@@ -79681,6 +79868,187 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    readonly get_workspace_app_vault: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppVaultOut"];
+                };
+            };
+        };
+    };
+    readonly enable_workspace_app_vault: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ZkEnableIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppVaultOut"];
+                };
+            };
+        };
+    };
+    readonly add_workspace_app_vault_wraps: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ZkWrapsIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppVaultOut"];
+                };
+            };
+        };
+    };
+    readonly rotate_workspace_app_vault: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ZkRotateIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppVaultOut"];
+                };
+            };
+        };
+    };
+    readonly approve_workspace_app_version: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ZkValuesIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppVaultOut"];
+                };
+            };
+        };
+    };
+    readonly list_workspace_app_reseal: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["AppToResealOut"][];
+                };
+            };
+        };
+    };
+    readonly reseal_workspace_app_records: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AppResealIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppResealOut"];
+                };
             };
         };
     };

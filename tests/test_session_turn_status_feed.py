@@ -143,6 +143,33 @@ def test_the_status_is_republished_as_the_turn_moves(monkeypatch):
     assert _statuses(sent, session)[-1]["state"] == "working"
 
 
+def test_a_turn_stopped_while_its_queued_status_is_worked_out_ends_on_cancelled(monkeypatch):
+    """Stop right after a send: "cancelled" goes out first, then the send's older "queued".
+    The page must not be left on "queued"."""
+    from apps.harness import turn_status as ts
+
+    user, ws, agent, session = _ctx()
+    _runner("jj-mbp", runner_owner=user, ws=ws, agent=agent, online=True)
+    turn, _ = harness.enqueue_turn(initiator=_BY_CANOPY, session=session, origin=Turn.ORIGIN_API,
+                                   idempotency_key="k1", prompt="hi")
+    sent = _capture(monkeypatch)
+    resolve, stopped = ts.resolve, []
+
+    def stop_meanwhile(t):
+        status = resolve(t)
+        if not stopped:
+            stopped.append(True)
+            harness.cancel_turn(Turn.objects.get(pk=t.pk))
+        return status
+
+    monkeypatch.setattr(ts, "resolve", stop_meanwhile)
+    status_feed.publish_for_turn(turn)
+
+    states = [s["state"] for s in _statuses(sent, session)]
+    assert "picking_up" in states
+    assert states[-1] == "cancelled"
+
+
 def test_a_non_status_row_does_not_republish(monkeypatch):
     """Every assistant token would otherwise re-derive the status, which means
     a fleet query per token."""

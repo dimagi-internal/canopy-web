@@ -62,6 +62,12 @@ a personal collection, no link opens one, and its actions are members' own (no e
 A ``json`` field holds any JSON value up to ``max_kb`` serialized; it is never matched, ordered,
 public, ``set`` or mailed, and its history records that it changed, never its value.
 
+A collection may be ``encrypted``: every live record is one sealed blob the server cannot open
+(`encrypted_records.py`, docs/architecture/app-encryption.md). canopy's page around the app seals and opens it with a key
+only people hold, so the app's own code reads and writes as usual and never sees a key. What needs the server
+to read a value is refused on it (`_validate_encrypted`): no public projection, scope, link, ref, file, field
+``read``, email, ``set``, ``when``, ``then`` or job, and its writers are its readers.
+
 ``menu`` (optional) groups the member pages in the app's header: ``primary`` pages shown as tabs, and
 named ``groups`` shown as menus; a page it does not list goes under "More" (`_validate_menu`). Without
 it, canopy shows the tabs that fit and puts the rest under "More".
@@ -324,6 +330,17 @@ def _validate_collections(raw, roles: set[str]) -> dict:
             if spec.get("public") is not None or spec.get("scope") is not None:
                 _fail(f"{where}.personal", "a personal collection is its writers' alone: no public projection "
                                            "and no scope")
+        encrypted = spec.get("encrypted", False)
+        if not isinstance(encrypted, bool):
+            _fail(f"{where}.encrypted", "must be true or false")
+        if encrypted:
+            entry["encrypted"] = True
+            if personal or spec.get("public") is not None or spec.get("scope") is not None:
+                _fail(f"{where}.encrypted", "an encrypted collection has no public projection, no scope and is not "
+                                            "personal: its key opens every record of the app")
+            if read == "member" or "link" in (read, *also):
+                _fail(f"{where}.read", "an encrypted collection names a role of its own (not 'member'): that role "
+                                       "is who may be given its key")
         pkey = spec.get("key")
         if pkey is not None:
             if not personal:
@@ -1381,6 +1398,46 @@ def _validate_personal(collections: dict, actions: dict, links: dict) -> None:
             _fail(where, "an action on a personal collection sends no email and has no then steps")
 
 
+def _validate_encrypted(collections: dict, actions: dict, links: dict, retention: list, jobs: dict) -> None:
+    """The server holds an encrypted collection's records as ciphertext (`encrypted_records.py`), so nothing on it may
+    need the server to read, compare or set a value."""
+    sealed = {c for c, spec in collections.items() if spec.get("encrypted")}
+    if not sealed:
+        return
+    for cname, spec in collections.items():
+        for fname, f in spec["fields"].items():
+            where = f"collections.{cname}.fields.{fname}"
+            if f["type"] == "ref" and (cname in sealed or f["collection"] in sealed):
+                _fail(where, "a ref needs the server to read both records: on an encrypted collection keep the other "
+                             "record's id in a number field")
+            if cname in sealed and f["type"] == "file":
+                _fail(where, "an encrypted collection holds no files: a file is stored unencrypted")
+            if cname in sealed and f.get("read"):
+                _fail(where, "one key opens the whole record, so a field of it has no `read` role of its own")
+    for lname, link in links.items():
+        if link["collection"] in sealed:
+            _fail(f"links.{lname}.collection", "an encrypted record is never opened by a link")
+    for aname, a in actions.items():
+        where = f"actions.{aname}"
+        if any(step["collection"] in sealed for step in a["then"]):
+            _fail(f"{where}.then", "a then step runs on the server, which cannot write an encrypted collection")
+        if a["collection"] not in sealed:
+            continue
+        spec = collections[a["collection"]]
+        if a["role"] not in (spec["read"], *(spec.get("read_also") or [])):
+            _fail(f"{where}.role", "writes an encrypted collection, so its role must be one that reads it (they hold the key)")
+        for k in ("set", "when", "then", "effects", "actor_field", "job", "params"):
+            if a.get(k):
+                _fail(f"{where}.{k}", "runs on the server, which cannot read an encrypted record")
+    for i, r in enumerate(retention):
+        if r["collection"] in sealed and (r["where"] or r.get("hold_field") or not r.get("delete")
+                                          or r["date_field"] not in ("created_at", "updated_at")):
+            _fail(f"retention[{i}]", "on an encrypted collection a rule only deletes, by created_at or updated_at")
+    for jname, j in jobs.items():
+        if j["collection"] in sealed:
+            _fail(f"jobs.{jname}.collection", "a job works on a record the server can read")
+
+
 def _field_names(m: dict) -> set[tuple[str, str]]:
     return {(c, f) for c, spec in (m.get("collections") or {}).items() for f in (spec.get("fields") or {})}
 
@@ -1460,4 +1517,5 @@ def validate(raw) -> dict:
     jobs = _validate_jobs(raw.get("jobs"), roles, collections, actions)
     if jobs:  # likewise
         out["jobs"] = jobs
+    _validate_encrypted(collections, actions, links, out["retention"], jobs)
     return out

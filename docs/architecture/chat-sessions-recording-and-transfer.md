@@ -158,7 +158,9 @@ and ignored files never travel.
 - **Close only when the work is elsewhere.** The source closes its task after a verified
   restore, or once a late snapshot is held. Until then its session report does not file
   that task as a new session (`handoff.suppressed_tasks`). A failed close, or a task KEPT
-  because it holds the only copy, raises the `transfer_left_open` alert. A source with no
+  because it holds the only copy, raises the `transfer_left_open` alert. A task kept because
+  its work could not be packed is packed again once its box runs newer code (`handoff.repack_q`):
+  it closes if that finds no work of its own, else the alert asks a person. A source with no
   worktree for the session at all says `nothing` (`HandoffCapturedIn`): no work
   can be lost, so the task closes at once (`SessionHandoff.NOTHING`) and holds no machine.
 - **What the person sees.** A move's prompt opens with `handoff.MOVE_MARK` and one plain

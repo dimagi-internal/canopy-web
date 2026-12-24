@@ -92,6 +92,47 @@ export async function uninstallApp(workspace: string, key: string): Promise<void
   if (res.error) unwrap(res, "Failed to remove the app");
 }
 
+// --- the key of an app's encrypted collections (vault/appVault.ts) ---------------------------
+
+export type AppVault = components["schemas"]["AppVaultOut"];
+type Json<K extends keyof components["schemas"]> = components["schemas"][K];
+
+export async function getAppVault(workspace: string, key: string): Promise<AppVault> {
+  const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}/vault", { params: { path: P(workspace, key) } });
+  return unwrap(res, "Failed to load the app's key") as AppVault;
+}
+
+export async function enableAppVault(workspace: string, key: string, body: Json<"ZkEnableIn">): Promise<AppVault> {
+  const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/vault/enable", { params: { path: P(workspace, key) }, body });
+  return unwrap(res, "Could not set up the encryption") as AppVault;
+}
+
+export async function addAppVaultWraps(workspace: string, key: string, body: Json<"ZkWrapsIn">): Promise<AppVault> {
+  const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/vault/wraps", { params: { path: P(workspace, key) }, body });
+  return unwrap(res, "Could not let them in") as AppVault;
+}
+
+export async function rotateAppVault(workspace: string, key: string, body: Json<"ZkRotateIn">): Promise<AppVault> {
+  const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/vault/rotate", { params: { path: P(workspace, key) }, body });
+  return unwrap(res, "Could not change the key") as AppVault;
+}
+
+export async function approveAppVersion(workspace: string, key: string, body: Json<"ZkValuesIn">): Promise<AppVault> {
+  const res = await apiV2.PUT("/api/workspace-apps/{workspace}/{key}/vault/approved-version", { params: { path: P(workspace, key) }, body });
+  return unwrap(res, "Could not approve the version") as AppVault;
+}
+
+export async function getAppReseal(workspace: string, key: string): Promise<Json<"AppToResealOut">[]> {
+  const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}/vault/reseal", { params: { path: P(workspace, key) } });
+  return Array.from(unwrap(res, "Could not read the records to encrypt")) as Json<"AppToResealOut">[];
+}
+
+export async function postAppReseal(workspace: string, key: string,
+                                    body: { records: { id: number; input: Record<string, unknown> }[] }): Promise<Json<"AppResealOut">> {
+  const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/vault/reseal", { params: { path: P(workspace, key) }, body });
+  return unwrap(res, "Could not encrypt the records");
+}
+
 // --- the life cycle --------------------------------------------------------------------------
 
 export async function getDraft(workspace: string, key: string): Promise<AppDraft | null> {

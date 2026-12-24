@@ -315,7 +315,7 @@ for _person in (user, mp_user):
     UserVaultKeyset.objects.get_or_create(
         user=_person, defaults={"public_jwk": {"kty": "EC", "crv": "P-256", "x": "e2e", "y": "e2e"}})
 
-# People for vault-new-key.spec.ts, one per scenario because each replaces their key.
+# People for vault-new-key.spec.ts and app-encryption.spec.ts, one per scenario because each replaces their key.
 # Each already holds a key sealed by a passphrase nobody knows (random ciphertext of
 # the real shape): they have lost it, which is the state that screen is for.
 import base64
@@ -334,10 +334,12 @@ SEEDED_ATTEMPTS = 2
 _lost_jwk = {"kty": "EC", "crv": "P-256", "x": _b64u(32), "y": _b64u(32)}
 vault_sessions = {}
 for _name in [_n + ("" if _r == 0 else f"-r{_r}") for _r in range(SEEDED_ATTEMPTS)
-              for _n in ("vault-lost", "vault-noprf", "vault-prf", "vault-conversation", "vault-wrong")]:
+              for _n in ("vault-lost", "vault-noprf", "vault-prf", "vault-conversation", "vault-wrong",
+                         "app-key-first", "app-key-second")]:
     _person, _ = User.objects.get_or_create(username=f"e2e-{_name}", defaults={"email": f"e2e-{_name}@dimagi.com"})
     if ws is not None:
-        wsvc.ensure_member(ws, _person)
+        # app-encryption.spec.ts: its first person installs the app and gives its role out.
+        wsvc.ensure_member(ws, _person, *(["admin"] if _name.startswith("app-key-first") else []))
     # A database kept from an earlier run: start each of them over.
     Passkey.objects.filter(user=_person).delete()
     SessionKeyWrap.objects.filter(user=_person).delete()

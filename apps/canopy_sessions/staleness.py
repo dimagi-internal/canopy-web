@@ -449,10 +449,11 @@ def open_reason():
     return Case(*whens, default=Value(UNCLASSIFIED), output_field=CharField())
 
 
-def active(sessions):
+def active(sessions, *, unseen: Q | None = None):
     """`state=active`: open, and still being observed — the ONE rule for "open
-    sessions", read by the session list and the per-runner count alike."""
-    return sessions.filter(status="active").exclude(unseen_q())
+    sessions", read by the session list and the per-runner count alike. `unseen`: an
+    `unseen_q()` already built for this request, for a list that asks it once per organisation."""
+    return sessions.filter(status="active").exclude(unseen_q() if unseen is None else unseen)
 
 
 def archive_stale_sessions(session_model) -> int:

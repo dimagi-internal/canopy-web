@@ -501,7 +501,10 @@ def read_facts(vault: Vault, *, members: set | None = None) -> _Facts:
 
 def eligible_device_keys(vault: Vault, facts: _Facts | None = None) -> list:
     """Active keys with an approved ECDH key, on a runner that serves an agent this
-    vault is attached to, whose person is a member of the vault."""
+    vault is attached to, whose person is a member of the vault. An app vault: none, ever
+    (its key opens only in a person's browser)."""
+    if vault.kind == Vault.APP:
+        return []
     facts = facts or _Facts(vault)
     if facts._eligible_devices is not None:
         return list(facts._eligible_devices)
@@ -623,6 +626,11 @@ def set_values(vault: Vault, *, kv: int, values: list, user, copied_from: Vault 
                           + ", ".join(sorted(names - set(src))))
         set_at = src
     return engine.set_values(_store(vault), kv=kv, values=values, user=user, set_at=set_at)
+
+
+def drop_values(vault: Vault, names) -> None:
+    """Delete stored values by name (an app vault's data keys nothing is sealed under any more)."""
+    VaultSecret.objects.filter(vault=vault, name__in=list(names)).delete()
 
 
 def set_runner_values(vault: Vault, *, kv: int, values: dict[str, str], user) -> list[str]:
