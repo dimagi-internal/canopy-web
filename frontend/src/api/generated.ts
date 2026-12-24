@@ -15224,6 +15224,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/{fleet_id}/report": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Whether a runner fleet has the right number and size of machines
+         * @description Over the last `hours` (up to 180 days): how often no machine had room, how often one could
+         *     have been done without, how long turns waited, what a turn used, every change of size and
+         *     why, and `shapes`: the same work replayed on machines of other sizes (from the machines'
+         *     own minutes, kept 30 days).
+         */
+        readonly get: operations["get_runner_fleet_report"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/{fleet_id}/replacements": {
         readonly parameters: {
             readonly query?: never;
@@ -53954,6 +53977,127 @@ export interface components {
         readonly FleetCharterWithdrawIn: {
             /** Tree */
             readonly tree?: string | null;
+        };
+        /** RunnerFleetChangeOut */
+        readonly RunnerFleetChangeOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            readonly at: string;
+            /** Decision */
+            readonly decision: string;
+            /** Why */
+            readonly why: string;
+            /**
+             * Did
+             * @default []
+             */
+            readonly did: readonly string[];
+            /** Desired */
+            readonly desired: number;
+        };
+        /**
+         * RunnerFleetMachinesOut
+         * @description Machines in service over the recorded minutes, and the bounds now.
+         */
+        readonly RunnerFleetMachinesOut: {
+            /** Median */
+            readonly median?: number | null;
+            /** P90 */
+            readonly p90?: number | null;
+            /** P99 */
+            readonly p99?: number | null;
+            /** Most */
+            readonly most?: number | null;
+            /** Fewest Allowed */
+            readonly fewest_allowed: number;
+            /** Most Allowed */
+            readonly most_allowed: number;
+        };
+        /**
+         * RunnerFleetReportOut
+         * @description Whether a fleet has enough machines, too many, and of the right size. Shares are 0 to 1,
+         *     of the minutes recorded; null when none were.
+         */
+        readonly RunnerFleetReportOut: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            readonly until: string;
+            /** Minutes */
+            readonly minutes: number;
+            /** Work Minutes */
+            readonly work_minutes: number;
+            readonly machines: components["schemas"]["RunnerFleetMachinesOut"];
+            /** No Room */
+            readonly no_room?: number | null;
+            /** At Most And No Room */
+            readonly at_most_and_no_room?: number | null;
+            /** Spare */
+            readonly spare?: number | null;
+            /** Stuck */
+            readonly stuck?: number | null;
+            /** Turns */
+            readonly turns: number;
+            readonly wait_seconds: components["schemas"]["SpreadOut"];
+            /** Oom Kills */
+            readonly oom_kills: number;
+            readonly turn_peak_mb: components["schemas"]["SpreadOut"];
+            readonly turn_average_mb: components["schemas"]["SpreadOut"];
+            readonly turn_cpu_seconds: components["schemas"]["SpreadOut"];
+            readonly turn_peak_cores_pct: components["schemas"]["SpreadOut"];
+            /**
+             * Shapes
+             * @default []
+             */
+            readonly shapes: readonly components["schemas"]["RunnerFleetShapeOut"][];
+            /**
+             * Changes
+             * @default []
+             */
+            readonly changes: readonly components["schemas"]["RunnerFleetChangeOut"][];
+        };
+        /**
+         * RunnerFleetShapeOut
+         * @description The recorded work on machines of one size: how many it would have taken each minute.
+         */
+        readonly RunnerFleetShapeOut: {
+            /** Shape */
+            readonly shape: string;
+            /** Processors */
+            readonly processors: number;
+            /** Memory Mb */
+            readonly memory_mb: number;
+            readonly machines: components["schemas"]["SpreadOut"];
+            /** Average */
+            readonly average: number;
+            /** Processor Hours */
+            readonly processor_hours: number;
+            /** Limited By Processor */
+            readonly limited_by_processor: number;
+            /** Limited By Memory */
+            readonly limited_by_memory: number;
+        };
+        /**
+         * SpreadOut
+         * @description Where a measure lay: the middle one, the 90th and 99th of 100, and the most. Null: not measured.
+         */
+        readonly SpreadOut: {
+            /** Median */
+            readonly median?: number | null;
+            /** P90 */
+            readonly p90?: number | null;
+            /** P99 */
+            readonly p99?: number | null;
+            /** Most */
+            readonly most?: number | null;
         };
         /** RunnerFleetProblemOut */
         readonly RunnerFleetProblemOut: {
@@ -93509,6 +93653,30 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["FleetCharterOfferOut"][];
+                };
+            };
+        };
+    };
+    readonly get_runner_fleet_report: {
+        readonly parameters: {
+            readonly query?: {
+                readonly hours?: number;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetReportOut"];
                 };
             };
         };

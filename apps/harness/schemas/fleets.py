@@ -172,6 +172,67 @@ class RunnerFleetReplacementSessionOut(Schema):
     title: str = ""
 
 
+class SpreadOut(Schema):
+    """Where a measure lay: the middle one, the 90th and 99th of 100, and the most. Null: not measured."""
+
+    median: int | None = None
+    p90: int | None = None
+    p99: int | None = None
+    most: int | None = None
+
+
+class RunnerFleetMachinesOut(SpreadOut):
+    """Machines in service over the recorded minutes, and the bounds now."""
+
+    fewest_allowed: int
+    most_allowed: int
+
+
+class RunnerFleetShapeOut(Schema):
+    """The recorded work on machines of one size: how many it would have taken each minute."""
+
+    shape: str
+    processors: int
+    memory_mb: int
+    machines: SpreadOut
+    average: float
+    processor_hours: float  # what they add up to: compare shapes by this and by price
+    limited_by_processor: float  # the share of minutes it, not memory, decided how many
+    limited_by_memory: float
+
+
+class RunnerFleetChangeOut(Schema):
+    at: dt.datetime
+    decision: str  # hold / grow / shrink / replace
+    why: str
+    did: list[str] = []
+    desired: int
+
+
+class RunnerFleetReportOut(Schema):
+    """Whether a fleet has enough machines, too many, and of the right size. Shares are 0 to 1,
+    of the minutes recorded; null when none were."""
+
+    since: dt.datetime
+    until: dt.datetime
+    minutes: int  # the scaler recorded
+    work_minutes: int  # the machines recorded, which `shapes` replays
+    machines: RunnerFleetMachinesOut
+    no_room: float | None = None  # no machine could have taken a heavy turn
+    at_most_and_no_room: float | None = None  # ... and the fleet may run no more
+    spare: float | None = None  # one machine could have been done without
+    stuck: float | None = None  # a chat waited on a full machine while another had room
+    turns: int
+    wait_seconds: SpreadOut  # from sent to started
+    oom_kills: int
+    turn_peak_mb: SpreadOut
+    turn_average_mb: SpreadOut
+    turn_cpu_seconds: SpreadOut
+    turn_peak_cores_pct: SpreadOut  # 100 is one whole processor
+    shapes: list[RunnerFleetShapeOut] = []
+    changes: list[RunnerFleetChangeOut] = []  # the last 200
+
+
 class RunnerFleetReplacementOut(Schema):
     """A used machine being emptied and deleted, or one that was: kept as history."""
 

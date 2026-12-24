@@ -1,0 +1,321 @@
+"""Which machine of a fleet takes work, and when the fleet grows and shrinks: by the room each
+machine measured (`capacity.Room`), never by a fixed order or a count of turns."""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+
+from apps.agents.models import Agent
+from apps.canopy_sessions.models import Session, SessionHandoff
+from apps.harness import capacity, claim, fleet_minutes, fleets
+from apps.harness.models import (
+    MachineSample,
+    Runner,
+    RunnerAssignment,
+    RunnerFleet,
+    RunnerFleetMinute,
+    RunnerLeave,
+    Turn,
+)
+from apps.harness.models import RunnerFleetReplacement as Row
+from tests.fixtures.runner_fleets import CURRENT_SHA, STALE_SHA, FakeAws, approved_fleet
+from tests.fixtures.runner_fleets import member as _member
+from tests.fixtures.runner_fleets import turn as _turn
+from tests.fixtures.runner_fleets import waiting_chat as _waiting_chat
+from tests.fixtures.runner_invitations import make_org
+
+pytestmark = pytest.mark.django_db
+User = get_user_model()
+I1, I2 = "i-0123456789abcdef0", "i-0fedcba9876543210"
+I3 = "i-0cccccccccccccccc"
+GB = 1024
+
+
+def _says(runner, *, free=13 * GB, cpu=0.0, why="", turns_mb=0, ago=0):
+    MachineSample.objects.filter(runner=runner).delete()
+    MachineSample.objects.create(
+        runner=runner, at=timezone.now() - dt.timedelta(seconds=ago), turn_cap=30, not_claiming=why, cpus=4,
+        mem_total_mb=16 * GB, mem_available_mb=free, cpu_wait_pct=cpu, cpu_pct=min(100, cpu), turns_mb=turns_mb)
+
+
+def _busy(world, runner, n=1, *, minutes=5):
+    at = timezone.now() - dt.timedelta(minutes=minutes)
+    for i in range(n):
+        _turn(world["agent"], f"busy-{runner.pk}-{minutes}-{i}", status=Turn.RUNNING, claimed_by=runner, claimed_at=at)
+
+
+@pytest.fixture
+def aws(monkeypatch):
+    fake = FakeAws()
+    monkeypatch.setattr(fleets, "get", lambda region: fake)
+    return fake
+
+
+@pytest.fixture
+def world(aws):
+    org = make_org()
+    fleet = approved_fleet(org)
+    agent = Agent.objects.create(slug="echo", name="Echo", workspace=org["ws"], owner=org["user"])
+    aws.add(I1)
+    one = _member(fleet, I1)
+    RunnerAssignment.objects.create(agent=agent, runner=one, rank=0)
+    return {"fleet": fleet, "agent": agent, "one": one, "org": org}
+
+
+@pytest.fixture
+def two(world, aws):
+    """Two machines of one fleet, listed at one rank as `sync_routing` lists them, both empty."""
+    aws.add(I2)
+    aws.desired = 2
+    second = _member(world["fleet"], I2)
+    RunnerAssignment.objects.create(agent=world["agent"], runner=second, rank=0)
+    _says(world["one"])
+    _says(second)
+    first, last = sorted((world["one"], second), key=lambda r: r.name)
+    return {**world, "first": first, "last": last}
+
+
+def _takes(world, runner, key="new", **kw):
+    turn = Turn.objects.filter(idempotency_key=key).first() or _turn(world["agent"], key, **kw)
+    got = claim.claim_next_turn(Runner.objects.get(pk=runner.pk))
+    return got is not None and got.pk == turn.pk
+
+
+# ---- who takes the next turn ----------------------------------------------------------
+
+@pytest.mark.parametrize("load", [{"free": 3 * GB}, {"cpu": 80.0}])
+@pytest.mark.parametrize(("strained", "other"), [("first", "last"), ("last", "first")])
+def test_a_machine_without_room_leaves_new_work_to_one_with_room(two, load, strained, other):
+    _says(two[strained], **load)
+    assert not _takes(two, two[strained])
+    assert _takes(two, two[other])
+
+
+def test_a_full_machine_holds_no_turn_back(two):
+    _says(two["first"], why="memory")
+    assert _takes(two, two["last"])
+
+
+def test_light_work_gathers_on_one_machine_and_spills_at_one_turn_per_processor(two):
+    _busy(two, two["first"], 3)
+    assert not _takes(two, two["last"]) and _takes(two, two["first"])
+    _busy(two, two["first"], 1, minutes=6)
+    assert not _takes(two, two["first"], "next") and _takes(two, two["last"], "next")
+
+
+def test_a_burst_since_the_last_sample_counts(two):
+    """The sample says 9 GB free; four turns claimed since are taken to hold 1 GB each."""
+    _says(two["first"], free=9 * GB, ago=50)
+    _busy(two, two["first"], 4, minutes=0.1)
+    room = capacity.rooms([two["first"]])[two["first"].pk]
+    assert room.free_mb == 5 * GB and not room.has
+
+
+def test_every_runner_of_a_machine_counts(two):
+    """Another organisation's runner on the same machine fills the same memory."""
+    neighbour = Runner.objects.create(name="other-tree", kind=Runner.CLOUD, host="h", status=Runner.ONLINE,
+                                      owner=two["first"].owner, instance_id=two["first"].instance_id)
+    _busy(two, neighbour, 2)
+    assert capacity.rooms([two["first"]])[two["first"].pk].turns == 2
+
+
+def test_the_machine_that_should_take_a_turn_has_ten_seconds_to(two):
+    assert not _takes(two, two["last"], age_seconds=5)
+    Turn.objects.filter(idempotency_key="new").update(created_at=timezone.now() - dt.timedelta(seconds=11))
+    assert _takes(two, two["last"])
+
+
+def test_a_claim_records_the_room_every_machine_had(two):
+    assert _takes(two, two["first"])
+    event = Turn.objects.get(idempotency_key="new").events.filter(kind="status").order_by("-seq").first()
+    assert {m["runner"]: m["room"] for m in event.payload["machines"]} == {two["first"].name: True, two["last"].name: True}
+
+
+def test_a_current_machine_that_is_full_does_not_keep_work_from_one_behind(two, settings):
+    settings.RUNNER_CLOUD_CODE_SHA = CURRENT_SHA
+    Runner.objects.filter(pk=two["first"].pk).update(code_sha=CURRENT_SHA)
+    Runner.objects.filter(pk=two["last"].pk).update(code_sha=STALE_SHA)
+    assert not _takes(two, two["last"])
+    _says(two["first"], why="memory")
+    assert _takes(two, two["last"])
+
+
+# ---- growing --------------------------------------------------------------------------
+
+def test_the_fleet_grows_before_anyone_waits_when_no_machine_has_room(two, aws):
+    _busy(two, two["first"])
+    _busy(two, two["last"])
+    _says(two["first"], free=4 * GB)
+    fleets.tick()
+    assert aws.calls == []  # the other has room
+    _says(two["last"], cpu=70.0)
+    fleets.tick()
+    assert aws.calls == [("desired", 3)]
+    minute = RunnerFleetMinute.objects.first()
+    assert (minute.decision, minute.with_room) == ("grow", 0) and "no machine had room" in minute.why
+    # The new one is busy setting itself up: that is no reason for another yet.
+    aws.add(I3)
+    _says(_member(two["fleet"], I3), cpu=90.0)
+    RunnerFleet.objects.update(max_members=4)
+    fleets.tick()
+    assert aws.calls == [("desired", 3)]
+    RunnerFleetMinute.objects.update(at=timezone.now() - dt.timedelta(minutes=6))
+    fleets.tick()
+    assert aws.calls[-1] == ("desired", 4)
+
+
+def test_one_machine_at_a_time_is_started_for_room(two, aws):
+    _says(two["first"], free=4 * GB)
+    _says(two["last"], free=4 * GB)
+    aws.add(I3, lifecycle="Pending")
+    aws.desired = 3
+    fleets.tick()
+    assert aws.calls == []
+
+
+def test_a_machine_that_has_said_nothing_yet_is_not_taken_for_full(two, aws):
+    _says(two["first"], free=4 * GB)
+    MachineSample.objects.filter(runner=two["last"]).delete()
+    fleets.tick()
+    assert aws.calls == []
+
+
+def test_a_chat_stuck_on_a_full_machine_moves_and_buys_nothing(two, aws):
+    _says(two["one"], why="memory")
+    _waiting_chat(two, age=90)
+    fleets.tick()
+    assert aws.calls == []
+
+
+# ---- shrinking ------------------------------------------------------------------------
+
+def _spare_for(fleet, minutes, *, hole=False):
+    now = timezone.now()
+    for m in range(minutes, 0, -1):
+        if not (hole and 3 <= m <= 8):
+            RunnerFleetMinute.objects.create(fleet=fleet, at=now - dt.timedelta(minutes=m), spare=True)
+
+
+def test_a_machine_another_could_stand_in_for_goes_though_it_is_never_idle(two, aws):
+    _busy(two, two["first"], 2)
+    _busy(two, two["last"], 1)
+    fleets.tick()
+    assert not RunnerLeave.objects.exists() and RunnerFleetMinute.objects.get().spare
+    RunnerFleetMinute.objects.all().delete()
+    _spare_for(two["fleet"], 11)
+    fleets.tick()
+    leave = RunnerLeave.objects.get()
+    assert leave.runner_id == two["last"].pk  # the one running least
+    assert leave.time_limit_minutes is None  # and what it runs is never stopped for it
+
+
+@pytest.mark.parametrize("why", ["not_long_enough", "a_hole", "needed"])
+def test_a_machine_stays_while(two, aws, why):
+    _busy(two, two["first"], 2)
+    _busy(two, two["last"], 1)
+    _spare_for(two["fleet"], 5 if why == "not_long_enough" else 12, hole=why == "a_hole")
+    if why == "needed":
+        _says(two["first"], free=7 * GB)
+        _says(two["last"], free=9 * GB, turns_mb=4 * GB)
+        MachineSample.objects.filter(runner=two["first"]).update(turns_mb=6 * GB)
+    fleets.tick()
+    assert not RunnerLeave.objects.exists()
+
+
+@pytest.mark.parametrize("elsewhere", ["a_stuck_chat", "kept_work", "behind"])
+def test_trouble_on_one_machine_does_not_keep_an_idle_one(two, aws, settings, elsewhere):
+    one, idle = two["one"], next(r for r in (two["first"], two["last"]) if r.pk != two["one"].pk)
+    _busy(two, one, 1, minutes=0)
+    if elsewhere == "a_stuck_chat":
+        aws.add(I3)
+        aws.desired = 3
+        _says(_member(two["fleet"], I3))
+        _says(one, why="memory")
+        _waiting_chat(two, age=90)
+    elif elsewhere == "kept_work":
+        session = Session.objects.create(workspace=two["org"]["ws"], created_by=two["org"]["user"], agent=two["agent"])
+        SessionHandoff.objects.create(session=session, source_runner=one, target_runner=idle, source_session_key="k",
+                                      close_status=SessionHandoff.KEPT, settled_at=timezone.now())
+    else:
+        settings.RUNNER_CLOUD_CODE_SHA = CURRENT_SHA
+        Runner.objects.update(code_sha=CURRENT_SHA)
+        Runner.objects.filter(pk=one.pk).update(code_sha=STALE_SHA)
+    fleets.tick()
+    assert RunnerLeave.objects.exists() and not RunnerLeave.objects.filter(runner=one).exists()
+
+
+def test_a_due_machine_is_replaced_at_the_most_allowed_once_another_can_stand_in(two, aws):
+    RunnerFleet.objects.update(max_members=2, rotate_after_hours=24)
+    Runner.objects.filter(pk=two["first"].pk).update(paired_at=timezone.now() - dt.timedelta(hours=30))
+    _busy(two, two["first"], 1)
+    _busy(two, two["last"], 1)
+    fleets.tick()
+    row = Row.objects.get()
+    assert (row.instance_id, row.status, row.reason) == (two["first"].instance_id, Row.DRAINING, Row.AGE)
+
+
+def test_an_unneeded_machine_with_something_that_cannot_move_works_again(two, aws, monkeypatch):
+    row = Row.objects.create(fleet=two["fleet"], instance_id=two["last"].instance_id, reason=Row.IDLE,
+                             status=Row.DRAINING, replacement_instance_id=two["first"].instance_id,
+                             problem="1 session cannot move. The machine is kept until that is settled",
+                             problems=[{"at": "x", "problem": "1 session cannot move"}],
+                             problem_since=timezone.now() - dt.timedelta(minutes=11), leaves=[str(two["last"].pk)])
+    RunnerLeave.objects.create(runner=two["last"], to_runner=two["first"], started_by=two["org"]["user"])
+    monkeypatch.setattr("apps.harness.fleet_replacements._standing", lambda *a: {"note": "", "problem": row.problem})
+    _busy(two, two["last"], 1)
+    fleets.tick()
+    row.refresh_from_db()
+    assert row.status == Row.CANCELLED and not RunnerLeave.objects.exists()
+    _spare_for(two["fleet"], 12)
+    fleets.tick()  # and it is not tried again at once: the other one goes instead
+    assert not RunnerLeave.objects.filter(runner=two["last"]).exists()
+
+
+# ---- the record and the report ---------------------------------------------------------
+
+def test_one_minute_is_written_down_a_minute(two, aws):
+    _busy(two, two["first"])
+    _busy(two, two["last"])
+    fleets.tick()
+    fleets.tick()
+    assert RunnerFleetMinute.objects.count() == 1
+    minute = RunnerFleetMinute.objects.get()
+    assert (minute.in_service, minute.with_room, len(minute.machines)) == (2, 2, 2) and minute.why
+
+
+def test_the_report_replays_the_work_on_other_shapes(two, aws):
+    now = timezone.now()
+    for m in range(30):
+        at = now - dt.timedelta(minutes=m + 1)
+        MachineSample.objects.create(runner=two["first"], at=at, mem_total_mb=16 * GB, mem_available_mb=14 * GB,
+                                     cpu_pct=1, cpus=4, turns=0)
+        MachineSample.objects.create(runner=two["last"], at=at, mem_total_mb=16 * GB, mem_available_mb=8 * GB,
+                                     cpu_pct=100, cpus=4, turns=8)
+    Turn.objects.create(agent=two["agent"], origin=Turn.ORIGIN_API, idempotency_key="t", status=Turn.DONE,
+                        claimed_by=two["last"], claimed_at=now, memory_use={"peak_mb": 900, "cpu_seconds": 40})
+    fleets.tick()
+    out = fleet_minutes.report(two["fleet"], now - dt.timedelta(hours=1), now + dt.timedelta(minutes=1))
+    small, _, big, _ = out["shapes"]
+    assert small["machines"]["median"] == 2 and small["limited_by_processor"] > 0.9
+    assert big["machines"]["median"] == 1
+    assert out["turn_peak_mb"]["median"] == 900 and out["turn_cpu_seconds"]["most"] == 40
+    assert out["machines"]["most"] == 2 and out["minutes"] == 1
+
+
+def test_only_the_fleets_owner_reads_its_report(two, client):
+    url = f"/api/harness/runner-fleets/{two['fleet'].pk}/report"
+    assert client.get(url).status_code == 401
+    client.force_login(two["org"]["user"])
+    res = client.get(url)
+    assert res.status_code == 200 and res.json()["minutes"] == 0
+    stranger = User.objects.create_user(username="stranger", email="stranger@example.org")
+    client.force_login(stranger)
+    assert client.get(url).status_code == 404
+
+
+def test_old_minutes_are_pruned(two):
+    RunnerFleetMinute.objects.create(fleet=two["fleet"], at=timezone.now() - dt.timedelta(days=181))
+    assert fleet_minutes.prune() == 1

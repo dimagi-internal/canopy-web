@@ -6,7 +6,7 @@ import { Route, Routes } from 'react-router-dom'
 import type { RunnerFleetMachineOut, RunnerFleetOut, RunnerFleetReplacementOut, RunnerLeaveOut } from '@/api/runnerFleets'
 
 const api = {
-  listRunnerFleets: vi.fn(), getRunnerFleet: vi.fn(), listFleetMachines: vi.fn(), listFleetReplacements: vi.fn(), listFleetAgents: vi.fn(),
+  listRunnerFleets: vi.fn(), getRunnerFleet: vi.fn(), listFleetMachines: vi.fn(), listFleetReplacements: vi.fn(), getFleetReport: vi.fn(), listFleetAgents: vi.fn(),
   setFleetSize: vi.fn(), setFleetRotation: vi.fn(), replaceFleetMachine: vi.fn(), cancelFleetReplacement: vi.fn(), getRunnerLeave: vi.fn(),
   approveFleetRsaKey: vi.fn(),
 }
@@ -63,6 +63,13 @@ beforeEach(() => {
   api.getRunnerFleet.mockResolvedValue(fleet())
   api.listFleetMachines.mockResolvedValue([machine(), machine({ instance_id: NEW, state: 'spare', in_service_since: null, disk_pct: null, runners: [] })])
   api.listFleetReplacements.mockResolvedValue([])
+  const spread = { median: 1, p90: 2, p99: 90, most: 3 }
+  api.getFleetReport.mockResolvedValue({
+    minutes: 100, no_room: 0.12, at_most_and_no_room: 0, spare: 0.4, stuck: 0, turns: 5, oom_kills: 2,
+    wait_seconds: spread, machines: { ...spread, fewest_allowed: 1, most_allowed: 3 },
+    shapes: [{ shape: '4 processors, 16 GB', processors: 4, memory_mb: 15700, machines: spread, average: 1.4, processor_hours: 920 }],
+    changes: [{ at: new Date().toISOString(), decision: 'grow', why: 'no machine had room for a heavy turn', did: ['x'], desired: 2 }],
+  })
   api.listFleetAgents.mockResolvedValue([])
   api.replaceFleetMachine.mockResolvedValue(replacement({ status: 'waiting' }))
   api.setFleetRotation.mockImplementation((_id, body) => Promise.resolve(fleet(body)))
@@ -81,6 +88,15 @@ describe('the fleet page', () => {
     expect(api.replaceFleetMachine).not.toHaveBeenCalled()
     fireEvent.click(await screen.findByRole('button', { name: 'Replace it' }))
     await waitFor(() => expect(api.replaceFleetMachine).toHaveBeenCalledWith('f1', OLD))
+  })
+
+  it('says whether the number and size of machines are right, and why it last changed', async () => {
+    show()
+    const report = await screen.findByTestId('fleet-report')
+    expect(report.textContent).toContain('No machine had room for a heavy run12% of the time')
+    expect(report.textContent).toContain('90 s for the slowest 1 in 100')
+    expect(within(report).getByTestId('fleet-shapes').textContent).toContain('4 processors, 16 GB13920')
+    expect(within(report).getByLabelText('Latest changes').textContent).toContain('no machine had room')
   })
 
   it('edits the rotation and the time limit, and an empty interval turns it off', async () => {

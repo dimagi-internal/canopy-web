@@ -31,17 +31,22 @@ RUNNER_SCALER_TICK_S (default 30 s), per active fleet:
    moved to a live member (`placement.move_queued_turns`, carrying its work when the
    old member still answers, else from its history) — before demand is measured,
    so a moved turn counts against the member it moved to. A chat that has waited
-   RUNNER_FULL_MOVE_S (3 min) on a live member that is FULL moves to one with room
+   RUNNER_FULL_MOVE_S (20 s) on a live member that is FULL moves to one with room
    (`relieve_full`);
-3. **grow** when turns the fleet could take have waited past RUNNER_WAKE_AFTER_S
-   (60 s), not counting a turn queued only behind its own agent's or session's
-   current turn: `ceil(starving / member_turns)` more members, up to `max_members`;
+3. **grow** by one as soon as NO machine in service has room for a heavy turn
+   (`capacity.Room.has`: measured memory and processor, never a count of turns), before
+   anyone waits; and when turns the fleet could take have waited past RUNNER_WAKE_AFTER_S
+   (30 s) anyway: `ceil(starving / member_turns)` more, up to `max_members`. Not counted:
+   a turn queued only behind its own agent's or session's current turn, and a chat on a
+   full machine that a sibling has room for (it moves; a new machine is no use to it);
 4. **replace and remove** used machines (`fleet_replacements.py`): one that has reached
-   the fleet's age, that a person asked to replace, or that has been idle
-   RUNNER_IDLE_STOP_S (30 min) above `min_members` is emptied and then deleted with its
+   the fleet's age, that a person asked to replace, or that the fleet has not needed for
+   RUNNER_IDLE_STOP_S (10 min) above `min_members` (idle, or another machine would still
+   have room with its work too) is emptied and then deleted with its
    disk, one at a time. AWS never picks a member: every one is protected from scale-in
    until canopy-web has emptied it;
-5. refresh the fleet's copy of each vault key from a member that holds it.
+5. refresh the fleet's copy of each vault key from a member that holds it;
+6. write down what it saw, what it decided and why (`fleet_minutes.py`), once a minute.
 
 Members are routed AS THE FLEET (`sync_routing`): a member joins with the rows its
 fleet holds in agents' runner lists and workspaces' runner orders, and each tick
@@ -80,11 +85,12 @@ from apps.events import activity
 from apps.workspaces import permissions as perms
 
 from . import (
-    capacity,
-    aws_iam_proof,
     account_lists,
+    aws_iam_proof,
+    capacity,
     device_keys,
     fleet_charters,
+    fleet_minutes,
     fleet_replacements,
     fleet_rsa,
     machine_names,
@@ -123,11 +129,11 @@ def _seconds(name: str, default: int) -> dt.timedelta:
 
 
 def wake_after() -> dt.timedelta:
-    return _seconds("RUNNER_WAKE_AFTER_S", 60)
+    return _seconds("RUNNER_WAKE_AFTER_S", 30)
 
 
 def idle_stop_after() -> dt.timedelta:
-    return _seconds("RUNNER_IDLE_STOP_S", 30 * 60)
+    return _seconds("RUNNER_IDLE_STOP_S", 10 * 60)
 
 
 def tree_grace() -> dt.timedelta:
@@ -141,11 +147,17 @@ def failover_after() -> dt.timedelta:
 
 def full_move_after() -> dt.timedelta:
     """How long a chat waits on a full member before it moves to one with room; 0 = never."""
-    return _seconds("RUNNER_FULL_MOVE_S", 3 * 60)
+    return _seconds("RUNNER_FULL_MOVE_S", 20)
 
 
 #: A chat that just moved stays put this long, so it never bounces between busy machines.
 MOVE_AGAIN_AFTER = dt.timedelta(minutes=15)
+
+#: After growing, how long before growing again only because no machine has room.
+SETTLE_FOR = dt.timedelta(minutes=5)
+
+#: How many chats one machine is given in one tick: what they take shows in its next sample.
+MOVES_PER_TARGET = 3
 
 #: How many times a turn whose member died is queued again before it is left lost.
 MAX_REQUEUES = 2
@@ -1540,6 +1552,7 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
         return did  # retired: canopy-web no longer sizes its group
     did += relieve_full(live, now)
     f = facts(live, now)
+    room = machine_rooms(live, now)
 
     # 3. grow — by machines: one more member is one more runner for every tree
     machines = _instances(live)
@@ -1550,30 +1563,82 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
                    and power_of(in_group[i]["lifecycle"]) == Runner.POWER_WAKING)
     # Work only a held tree's runners could take grows nothing: a new member's runner
     # for that tree would be held too.
-    starving = set().union(*(f[m.pk].starving for m in live if m.power != Runner.POWER_HELD)) if live else set()
+    waiting = set().union(*(f[m.pk].starving for m in live if m.power != Runner.POWER_HELD)) if live else set()
+    placed, stuck = _placed(live, now)
+    starving = waiting - placed
     desired = group["desired"]
+    # No machine could take a heavy turn: none is removed, and with none on its way one is
+    # started now, before work waits. Not twice within SETTLE_FOR: a new machine is busy
+    # setting itself up at first.
+    no_room = not FleetHold.is_held() and _no_room(fleet, in_service, room)
+    tight = (no_room and not coming and not unjoined
+             and not fleet_minutes.grew_since(fleet, now - SETTLE_FOR))
     # 4. replace and remove used machines — first, so that work which wants a machine the
     # fleet was about to delete keeps that one rather than starting another.
-    moved, resized = fleet_replacements.step(fleet_replacements.View(
-        fleet=fleet, aws=aws, group=group, machines=machines, facts=f, starving=bool(starving), now=now))
+    view = fleet_replacements.View(fleet=fleet, aws=aws, group=group, machines=machines, facts=f,
+                                   starving=bool(starving) or no_room, now=now, rooms=room)
+    moved, resized = fleet_replacements.step(view)
     did += moved
     want = desired
-    if starving and not resized:
+    if (starving or tight) and not resized:
         absorbs = (len(coming) + unjoined) * fleet.member_turns
-        extra = math.ceil(max(0, len(starving) - absorbs) / fleet.member_turns)
+        extra = max(math.ceil(max(0, len(starving) - absorbs) / fleet.member_turns), int(tight))
         want = min(fleet.max_members, max(desired, len(in_service) + len(coming) + unjoined + extra))
     want = max(want, fleet_replacements.floor(fleet))
     if want > desired and not resized:
         aws.set_desired(fleet.group_name, want)
-        did.append(f"desired {desired} → {want} for {len(starving)} waiting turn(s)")
+        did.append(f"desired {desired} → {want} for {len(starving)} waiting turn(s)" if starving else
+                   f"desired {desired} → {want}: no machine has room for a heavy turn")
         activity.emit(activity.RUNNER_FLEET_SCALED, workspace=fleet.workspace_id, surface="runner",
                       ref=str(fleet.pk), meta={"fleet": fleet.name, "from": desired, "to": want,
-                                               "waiting": len(starving)})
+                                               "waiting": len(starving), "no_room": tight})
+    try:
+        with transaction.atomic():
+            fleet_minutes.note(fleet, now, view=view, desired=desired, want=want, coming=len(coming) + unjoined,
+                               starving=starving, stuck=stuck, no_room=no_room, did=did)
+    except Exception:  # noqa: BLE001 — a record that cannot be written never stops the scaler
+        logger.exception("fleet %s: could not record the minute", fleet.name)
 
     # 5. each tree's copy of each vault key
     for holder in _holders(fleet):
         refresh_wraps(holder)
     return did
+
+
+def machine_rooms(live: list[Runner], now: dt.datetime) -> dict:
+    """{instance id: `capacity.Room`} of each machine. Full when any of its runners is."""
+    found = capacity.rooms(live, now)
+    out = {}
+    for iid, rs in _instances(live).items():
+        mine = [found[r.pk] for r in rs if r.power == Runner.POWER_ON] or [found[r.pk] for r in rs]
+        best = max(mine, key=lambda x: (x.known, x.full))
+        out[iid] = best
+    return out
+
+
+def _no_room(fleet: RunnerFleet, in_service_: dict, room: dict) -> bool:
+    """Every machine taking work has said how it is, and none has room. One that joined a
+    moment ago has said nothing yet, and may well have room: wait for its first minute."""
+    out_ = fleet_replacements.emptying(fleet)
+    up = [i for i, rs in in_service_.items() if i not in out_
+          and any(r.live_status == Runner.ONLINE and not r.paused for r in rs)]
+    return bool(up) and all(room[i].known and not room[i].has for i in up)
+
+
+def _placed(live: list[Runner], now: dt.datetime) -> tuple[set, set]:
+    """The waiting messages one more machine is no use to, and those of them stuck on a full
+    one. A chat runs where it is bound: one on a member in service waits for that member (or
+    for its own move there), and one on a FULL member moves to a sibling that has room
+    (`relieve_full`). Only with no such sibling does it want a machine more."""
+    found = capacity.rooms(live, now)
+    up = in_service(live)
+    taking = {m.pk for m in up if not found[m.pk].full}
+    full = {m.pk for m in live if found[m.pk].full and any(
+        t.pk in taking and found[t.pk].known
+        and (t.fleet_tree_id, t.owner_id) == (m.fleet_tree_id, m.owner_id) for t in up)}
+    rows = Turn.objects.filter(status=Turn.QUEUED, chat_session__runner_binding__runner_id__in=taking | full)
+    by = dict(rows.values_list("pk", "chat_session__runner_binding__runner_id"))
+    return set(by), {pk for pk, runner in by.items() if runner in full}
 
 
 def _retire_gone(m: Runner, now: dt.datetime, *, note: str = "retired: its instance left the fleet's group") -> None:
@@ -1642,7 +1707,12 @@ def in_service(members: list[Runner]) -> list[Runner]:
     # when stopped, or every box for a few minutes after a deploy) takes a chat only when no
     # current member of its tree and owner can.
     lag = {m.pk: bool(fleet_replacements.behind(m)) for m in up}
-    current = {(m.fleet_tree_id, m.owner_id) for m in up if not lag[m.pk]}
+    if not any(lag.values()):
+        return up
+    # ... can: a full one cannot, and canopy releases many times a day, so without this a
+    # release sends every chat to whichever machine updated first.
+    room = capacity.rooms(up)
+    current = {(m.fleet_tree_id, m.owner_id) for m in up if not lag[m.pk] and not room[m.pk].full}
     return [m for m in up if not lag[m.pk] or (m.fleet_tree_id, m.owner_id) not in current]
 
 
@@ -1659,7 +1729,8 @@ def yields_to_current(runner: Runner) -> bool:
     siblings = list(Runner.objects.filter(fleet_id=runner.fleet_id, fleet_tree_id=runner.fleet_tree_id,
                                           owner_id=runner.owner_id, power=Runner.POWER_ON)
                     .exclude(status=Runner.RETIRED).exclude(pk=runner.pk))
-    return any(not fleet_replacements.behind(m) for m in in_service(siblings))
+    room = capacity.rooms(siblings)
+    return any(not fleet_replacements.behind(m) and not room[m.pk].full for m in in_service(siblings))
 
 
 def loads(members: list[Runner]) -> dict:
@@ -1773,8 +1844,8 @@ def relieve_full(live: list[Runner], now: dt.datetime) -> list[str]:
     as the turns ahead of it run, and a machine added for it is one it cannot use.
 
     `placement.move_queued_turns` moves it, as in `fail_over`, but the full member still
-    answers, so its work is packed and restored first. At most one chat per target each
-    tick: what a moved chat takes shows in the target's next sample, not this one."""
+    answers, so its work is packed and restored first. At most MOVES_PER_TARGET chats per
+    target each tick."""
     from apps.canopy_sessions import placement as session_placement  # noqa: PLC0415 — canopy_sessions imports harness
 
     from . import initiator as who  # noqa: PLC0415 — initiator imports the agents stack
@@ -1788,17 +1859,17 @@ def relieve_full(live: list[Runner], now: dt.datetime) -> list[str]:
     if not waiting:
         return []
     targets = [m for m in in_service(live) if m.pk not in full and capacity.has_room(m, now)]
-    load = loads(targets)
+    room, given = capacity.rooms(targets, now), dict.fromkeys((m.pk for m in targets), 0)
     did = []
     for t in waiting:
         session = t.chat_session
         binding = getattr(session, "runner_binding", None)
         source = full[binding.runner_id if binding else t.pinned_runner_id]
         mine = [m for m in targets if m.fleet_tree_id == source.fleet_tree_id
-                and m.owner_id == source.owner_id]
+                and m.owner_id == source.owner_id and given[m.pk] < MOVES_PER_TARGET]
         if not mine:
             continue
-        target = min(mine, key=lambda m: load[m.pk])
+        target = min(mine, key=lambda m: (given[m.pk], room[m.pk].order(m.name)))
         try:
             moved = session_placement.move_queued_turns(
                 session=session, placement=str(target.id), user=source.owner, why="was full",
@@ -1806,7 +1877,7 @@ def relieve_full(live: list[Runner], now: dt.datetime) -> list[str]:
         except (LookupError, ValueError, RuntimeError) as exc:
             logger.info("fleet: could not move session %s off full %s: %s", session.pk, source.name, exc)
             continue
-        targets.remove(target)
+        given[target.pk] += 1
         did.append(f"moved {len(moved)} turn(s) of session {str(session.pk)[:8]} "
                    f"off full {source.name} to {target.name}")
     return did

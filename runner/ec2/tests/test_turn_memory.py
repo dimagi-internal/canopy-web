@@ -158,6 +158,41 @@ def test_a_restarted_daemon_goes_on_from_the_peak_already_seen(box):
     assert (use["peak_mb"], use["average_mb"], use["samples"]) == (900, 600, 2)
 
 
+def _cpu(box, pid, seconds, *, started=100):
+    ticks = int(seconds * box._CLOCK_TICKS)
+    (box.proc / str(pid) / "stat").write_text(
+        f"{pid} (a (b) c) S 1 " + " ".join(["0"] * 9) + f" {ticks} 0 0 0 20 0 1 0 {started} 0")
+
+
+def test_a_turn_says_how_much_processor_it_used(box, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(box.time, "monotonic", lambda: clock[0])
+    _proc(box.proc, 10, 1, "claude", 280)
+    _proc(box.proc, 11, 10, "pytest", 100)
+    _cpu(box, 10, 2)
+    _cpu(box, 11, 1)
+    box._watch_turn_memory(TURN, 10)
+    box._sample_turn_memory()
+    clock[0] = 5.0
+    _cpu(box, 11, 11)                 # 10 s in 5 s: two processors
+    box._sample_turn_memory()
+    clock[0] = 10.0
+    _cpu(box, 11, 1, started=900)     # another process, given the same pid
+    box._sample_turn_memory()
+    out = box._turn_memory_take(TURN)
+    assert (out["cpu_seconds"], out["peak_cores_pct"]) == (14, 200)
+
+
+def test_a_restarted_daemon_does_not_count_the_processor_twice(box):
+    _proc(box.proc, 10, 1, "claude", 280)
+    _cpu(box, 10, 30)
+    box._watch_turn_memory(TURN, 10, kept={"cpu_s": 30.0})
+    box._sample_turn_memory()
+    _cpu(box, 10, 31)
+    box._sample_turn_memory()
+    assert box._turn_memory_take(TURN)["cpu_seconds"] == 31
+
+
 def test_a_turn_with_no_state_gets_none_and_one_that_left_is_forgotten(box, monkeypatch):
     _proc(box.proc, 10, 1, "claude", 900)
     box._watch_turn_memory(TURN, 10)
