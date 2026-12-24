@@ -789,6 +789,11 @@ def due_for(runner) -> list[dict]:
     unpacked = (SessionHandoff.PENDING, SessionHandoff.UNREACHABLE, SessionHandoff.TIMED_OUT)
     out = []
     settle_superseded(SessionHandoff.objects.filter(source_runner=runner))
+    for h in SessionHandoff.objects.filter(held_here_q(), source_runner=runner):
+        if h.manifest and not own_work(h.manifest) and not sensitivity.is_sensitive(h.session):
+            # Kept when its pack failed, and packed since: there was nothing of its own in it.
+            SessionHandoff.objects.filter(pk=h.pk, close_status=SessionHandoff.KEPT).update(
+                close_status=SessionHandoff.PENDING, close_error="")
     rows = (SessionHandoff.objects.filter(source_runner=runner)
             .filter(Q(close_status=SessionHandoff.PENDING) | repack_q(runner))
             .exclude(source_session_key="").order_by("created_at")[:20])
