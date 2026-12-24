@@ -16,11 +16,13 @@ Every piece of evidence (`body.evidence`, `{source, index, quote}`) must be a qu
 (`grounding.check`): one that is not is refused whole, naming the item and why, so the run fixes it and emits again.
 The sources evidence names are cited with the ones in `source_ids`. A finding carries its `judgment` (`judgment`).
 A finding's `body.outcome_signal`, the number its fix should move, is one of a closed list, checked here
-(`outcomes.check_signal`): one that is not refuses the emit whole."""
+(`outcomes.check_signal`): one that is not refuses the emit whole. A new finding whose `judgment.link` is a pull request
+one of its own sessions opened and merged is refused (`_shipped_there`): that session was the fix."""
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 from django.db import transaction
 from django.utils import timezone
@@ -49,6 +51,8 @@ MAX_BODY_CHARS, MAX_SOURCES = 20_000, 50
 class EmitRefusedError(ValueError):
     """The output asked for may not be written (a 422 at the route), with the reason in words."""
 
+
+_PR = re.compile(r"^https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<number>\d+)(?:[/?#]|$)")
 
 #: The output kind of a project judge: not a `BrainOutput` but a `SourceLink` (layer 3 of `associate`).
 LINK = "link"
@@ -155,6 +159,11 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         if run.subject_type == "group" and len({p for s in sources for p in reading.tied_to(run, s)}) < 2:
             raise EmitRefusedError("a learning group's finding rests on two or more of its projects: cite a session of "
                                    "each, or leave it to that project's own run")
+        came_back_of = findings.came_back_of(run, kind=kind, key=clean_key, workspace=workspace)
+        if came_back_of is None and (judged or {}).get("link") and _shipped_there(judged["link"], sources):
+            raise EmitRefusedError(f"already fixed: a session this cites opened and merged {judged['link']} itself, so "
+                                   "there is nothing to hand anyone. Drop it. Only if the session shows something that "
+                                   "pull request leaves broken, emit that alone, without this link")
         left = budget.run_left(run)["outputs"]
         if left <= 0:
             raise EmitRefusedError("this run's budget of outputs is spent (its target's per run or per day): "
@@ -164,7 +173,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
             capability=cap, kind=kind, workspace_id=workspace, subject_type=run.subject_type,
             subject=run.subject, title=clean_title, body=scrubbed, turn_id=turn_id, run=run,
             fingerprint=fingerprint, key=clean_key, judgment=judged or {}, last_seen_at=now, sightings=findings.sighted([], run, now),
-            recurs_of=findings.came_back_of(run, kind=kind, key=clean_key, workspace=workspace))
+            recurs_of=came_back_of)
         write_lineage(run, out, cited=ids)
         if kind == findings.FINDING:
             facts.raised(out)
@@ -188,6 +197,17 @@ def write_lineage(run: BrainRun, out: BrainOutput, *, cited) -> None:
         ignore_conflicts=True)
     # One already there (an earlier emit of this run, or the run it folds into) keeps its people and may gain a cite.
     OutputLineage.objects.filter(**of_out, source_id__in=cited & set(read), cited=False).update(cited=True)
+
+
+def _shipped_there(link: str, sources) -> bool:
+    """Whether `link` is a pull request one of `sources`' sessions both opened and merged (`Session.activity`; on a
+    merge-queue repository, sent to the queue)."""
+    m = _PR.match(link)
+    if m is None:
+        return False
+    return any((pr.get("repo") or "").lower() == m["repo"].lower() and pr.get("number") == int(m["number"])
+               and {"created", "merge"} <= set(pr.get("actions") or [])
+               for s in sources if s.session is not None for pr in (s.session.activity or {}).get("prs") or [])
 
 
 def _evidence_sources(evidence) -> set[int]:

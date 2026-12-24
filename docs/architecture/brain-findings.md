@@ -98,6 +98,8 @@ A `finding` carries a **judgment** (`BrainOutput.judgment`, required by `brain_e
 module docstring): how sure, on what basis, the stakes, the next step (`route`), a prediction checked by a set day, and
 the link of the work on it. High stakes never route to `act` (an agent shipping the fix itself). A repeat brings the newer judgment, but a prediction still waiting stays, so a finding seen every week is still checked.
 The run that saw it last adds the `link` of its own fix by emitting it again: no sighting, and the finding's words stay.
+A new finding whose `link` is a pull request one of its cited sessions opened and merged is refused (`emit._shipped_there`):
+that session was the fix. A repeat, or one that came back after being done, still takes such a link.
 
 A later run of the same learner, subject and workspace is told the predictions whose day has come (`predictions_due`) and
 marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/brain/run/prediction`). A marked one is
