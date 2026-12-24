@@ -18,8 +18,11 @@ from .models import ApprovalRequest
 
 KIND = "approval_request"
 SEVERITY = "action"
+HANDLER = "people"
 CONFIRM_WITHIN: timedelta | None = None
 CLOSING_ACTION_IDS = ("approve", "decline")
+#: It asks the viewer for their own yes or no (`alerts.needs_you`).
+DECISION = True
 
 
 def _subject(req: ApprovalRequest) -> str:

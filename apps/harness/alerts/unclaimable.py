@@ -52,6 +52,7 @@ from ..models import Turn
 
 KIND = "unclaimable_turns"
 SEVERITY = "blocking"
+HANDLER = "people"
 CONFIRM_WITHIN = timedelta(minutes=30)
 CLOSING_ACTION_IDS = ("cancel", "route")
 

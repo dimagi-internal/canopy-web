@@ -366,6 +366,7 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         "feed_status": feed_status,
         "attention": attention,
         "handback": session.handback,
+        "close_when_finished": session.close_when_finished,
         "prompt_blocked": bool(getattr(session, "_prompt_blocked", False)),
         "created_by": session.created_by.email if session.created_by_id else None,
         "provenance": provenance.public(session.provenance),

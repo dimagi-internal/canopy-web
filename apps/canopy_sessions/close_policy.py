@@ -1,0 +1,188 @@
+"""When a session may close itself: the explicit `Session.close_when_finished`.
+
+Three settings, and nothing infers one from another:
+
+* `True`: it closes itself once its work succeeded (`judge`);
+* `False`: it stays open until a person closes it (neither the settle nor the long-quiet close archives it);
+* `None`: nobody said, and the settle reads its last words (`ownership.classify`).
+
+It is apart from auto mode, which is what an agent may do without asking. Whoever starts a session or a turn may set
+it (`create_session`, `enqueue_turn`, `POST /api/canopy-sessions/{id}/close-when-finished`); a turn's is taken by the
+session its runner makes for it (`adopt_from_turn`).
+
+**The work it is for** (`work_kind`, `work_ref`) is set by canopy's own code only, never through the API: the app that
+owns that work answers whether it succeeded. It registers a reader from `AppConfig.ready()` (`register`), so this module
+names no kind and imports no owner. With no work named, the agent's own `finished` is the whole answer.
+
+**The close** happens in the turn-end settle (`housekeeping.settle`). `work_changed` runs that same settle when the work
+changes after the turn ended; the settle's clock is the backstop.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from django.db import transaction
+from django.utils import timezone
+
+from apps.harness.models import Turn
+
+from . import ownership, staleness, transcript_read
+from .models import Message, Session
+
+logger = logging.getLogger(__name__)
+
+ASKS, FINISHED = "asks", "finished"
+
+#: `Turn.initiator_via` of a turn canopy sent into the conversation while a person is named as its asker: a move, a
+#: lost box, the brief a button sends, a child's report. None of them is that person writing here.
+CANOPYS_OWN_VIAS = ("brain-fix", "cap_pause", "fleet", "leave", "transfer")
+_CHILD_NEWS = "report_back"
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What the owner of a session's work says of it. `final`: the outcome is itself the agent's closing word (a check
+    that reports its result), so no `finished` is owed after it and its last words ask nobody anything."""
+
+    done: bool
+    why: str
+    final: bool = False
+
+
+@dataclass(frozen=True)
+class Setting:
+    """What a starter asks for: the setting, and the work the session is for."""
+
+    enabled: bool | None = None
+    work_kind: str = ""
+    work_ref: str = ""
+
+    def turn_fields(self) -> dict:
+        return {"close_when_finished": self.enabled, "work_kind": self.work_kind, "work_ref": self.work_ref}
+
+
+_readers: dict[str, Callable[[Session], Outcome]] = {}
+
+
+def register(kind: str, reader: Callable[[Session], Outcome]) -> None:
+    """`reader(session)` answers for the sessions whose `work_kind` is `kind`."""
+    _readers[kind] = reader
+
+
+# -- setting it --------------------------------------------------------------------
+
+def stamp(session: Session, setting: Setting | None) -> None:
+    """Put `setting` on a session being made (not saved here)."""
+    if setting is None:
+        return
+    session.close_when_finished = setting.enabled
+    session.close_when_finished_at = timezone.now() if setting.enabled is not None else None
+    session.work_kind, session.work_ref = setting.work_kind, setting.work_ref
+
+
+def set_for(session: Session, setting: Setting) -> None:
+    """Set it on a session that exists. Setting it again starts it afresh: what was written before no longer keeps the
+    session open. The work it is for changes only when `setting` names one."""
+    session.close_when_finished = setting.enabled
+    session.close_when_finished_at = timezone.now() if setting.enabled is not None else None
+    fields = ["close_when_finished", "close_when_finished_at", "updated_at"]
+    if setting.work_kind:
+        session.work_kind, session.work_ref = setting.work_kind, setting.work_ref
+        fields += ["work_kind", "work_ref"]
+    session.save(update_fields=fields)
+
+
+def adopt_from_turn(session: Session | None, turn: Turn | None) -> bool:
+    """The session a runner made for `turn` takes the turn's setting. Never a session that has one, or that another
+    turn drove first: that is someone else's conversation."""
+    if session is None or turn is None or turn.close_when_finished is None:
+        return False
+    if session.close_when_finished is not None or staleness.driving_turns_of(session).exclude(pk=turn.pk).exists():
+        return False
+    set_for(session, Setting(turn.close_when_finished, turn.work_kind, turn.work_ref))
+    return True
+
+
+def work_changed(kind: str, ref: str) -> None:
+    """The work `ref` changed: once this commits, settle the open sessions it is for. Never raises."""
+    def settle() -> None:
+        from . import housekeeping  # noqa: PLC0415 — housekeeping imports this module
+
+        try:
+            ids = list(Session.objects.filter(work_kind=kind, work_ref=ref, close_when_finished=True)
+                       .exclude(status=Session.ARCHIVED).values_list("pk", flat=True))
+            if ids and housekeeping.settle_enabled() and housekeeping.is_on(housekeeping.SETTLE):
+                housekeeping.settle(dry_run=False, session_ids=ids)
+        except Exception:  # noqa: BLE001 — tidying a session is never worth a failed change to its work
+            logger.exception("settle after %s %s changed failed", kind, ref)
+
+    transaction.on_commit(settle)
+
+
+# -- judging it --------------------------------------------------------------------
+
+def judge(session: Session) -> tuple[str, str]:
+    """`(verdict, why)` in `ownership.classify`'s terms, for a session set to close when finished. INERT (close it)
+    needs all of: its last turn ended cleanly with nothing queued or waiting; no child session still at work; no person
+    wrote in it since it was set; its work succeeded; and the agent said `finished` in that turn. ASKS: the agent said
+    `asks`, or said nothing and its last words ask. Everything else is UNSURE, and stays open."""
+    busy, last = ownership.unsettled(session)
+    if busy:
+        return ownership.UNSURE, busy
+    if _child_at_work(session):
+        return ownership.UNSURE, "a session it started is still open"
+    if _person_wrote(session):
+        return ownership.UNSURE, "a person wrote in it since it was set to close when finished"
+    said = session.handback if session.handback_at and session.handback_at >= last.created_at else ""
+    asking = _asking(session)
+    if said == ASKS:
+        return ownership.ASKS, asking or "its agent says it needs an answer"
+    outcome = outcome_of(session)
+    if outcome.done and (said == FINISHED or outcome.final):
+        return ownership.INERT, f"finished: {outcome.why}"
+    if asking and said != FINISHED and not outcome.final:
+        return ownership.ASKS, asking
+    return ownership.UNSURE, outcome.why if not outcome.done else "its agent has not said it finished"
+
+
+def outcome_of(session: Session) -> Outcome:
+    if not session.work_kind:
+        return Outcome(True, "its agent says the work is done")
+    reader = _readers.get(session.work_kind)
+    if reader is None:
+        return Outcome(False, f"nothing here can say whether its {session.work_kind} is done")
+    return reader(session)
+
+
+def _asking(session: Session) -> str:
+    text, agent_last = ownership.last_words(session)
+    return ownership.asking_line(text) if agent_last and text and ownership._asks_something(text) else ""
+
+
+def _child_at_work(session: Session) -> bool:
+    return (Session.objects.filter(parent_session=session, ownership=ownership.MANAGED)
+            .exclude(status=Session.ARCHIVED).exists()
+            or Turn.objects.filter(parent_session=session, status__in=list(Turn.NON_TERMINAL)).exists())
+
+
+def _person_wrote(session: Session) -> bool:
+    """Whether a person wrote here since it was set: a turn they asked for, or a line they typed on its machine. The
+    turn the session began with is the work itself, whoever asked for it."""
+    since = session.close_when_finished_at
+    if since is None:
+        return False
+    canopys, theirs = [], False
+    turns = staleness.driving_turns_of(session).select_related("initiator_user__agent_identity").order_by("created_at")
+    for i, t in enumerate(turns):
+        person = t.initiator_contact_id or (t.initiator_kind == "user"
+                                            and getattr(t.initiator_user, "agent_identity", None) is None)
+        if i == 0 or not person or t.initiator_via in CANOPYS_OWN_VIAS or t.initiator_via.startswith(_CHILD_NEWS):
+            canopys.append(transcript_read._normalized_prompt(t.prompt))
+        elif t.created_at >= since:
+            theirs = True
+    if theirs:
+        return True
+    typed = session.messages.filter(role=Message.USER, typed=True, created_at__gte=since)
+    return any(transcript_read._normalized_prompt(m.plaintext) not in canopys for m in typed.only("plaintext"))

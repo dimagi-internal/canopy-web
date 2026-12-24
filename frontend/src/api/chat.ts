@@ -436,6 +436,15 @@ export function setSessionOwnership(id: string, body: OwnershipChange): Promise<
   });
 }
 
+/** Whether the session closes itself when its work is finished: yes, never, or (null) canopy decides. */
+export function setCloseWhenFinished(id: string, enabled: boolean | null): Promise<ChatSession> {
+  return request<ChatSession>(`/api/canopy-sessions/${encodeURIComponent(id)}/close-when-finished`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
 export function unarchiveSession(id: string): Promise<ChatSession> {
   return request<ChatSession>(`/api/canopy-sessions/${encodeURIComponent(id)}/unarchive`, { method: "POST" });
 }

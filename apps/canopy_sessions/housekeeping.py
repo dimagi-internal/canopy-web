@@ -9,8 +9,8 @@ runnable by hand with a dry run, each with a kill switch.
   activity, no turn created or finished) is archived through the reaper's own close
   (`control.archive_session`, history kept). Never one with a turn queued, running or waiting on
   a person, a dialog up, a handoff (unless someone's to themselves, `ownership.own_handoff_q`)
-  or a `needs_judgment` decision open, a managed child (the orphan reaper's), a Slack thread, a
-  learning run's own conversation, or a sensitive one.
+  or a `needs_judgment` decision open, one set to stay open (`close_policy`), a managed child (the
+  orphan reaper's), a Slack thread, a learning run's own conversation, or a sensitive one.
 * **The turn-end settle** — `settle`: a TOP-LEVEL session whose last turn ran unattended
   (`staleness.unattended_q`) is archived when clearly done (`reap_state=settled`), handed
   to the person accountable for the work when its last reply asks something (a
@@ -23,6 +23,8 @@ runnable by hand with a dry run, each with a kill switch.
   itself when it ends (`brain.runs.finish`), and a hand-off would make the person it goes to
   a participant of a conversation no one may read. One whose
   agent stopped mid-work is not done: it opens a failure investigation (`stopped_midwork`).
+  A session with `close_when_finished` on is judged by its work instead of its words, attended or not
+  (`close_policy.judge`); one with it off is never archived here.
 * **Stale-handoff nudges** — `nudge_stale_handoffs`: a handoff open longer than
   `SESSION_HANDOFF_STALE` and untouched (`ownership.stale_handoffs`) gets ONE push to its
   person, and its attention row rises again (`attention.items` reads the nudge's time).
@@ -42,7 +44,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models import Exists, F, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, ProblemError
@@ -52,7 +54,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
-from . import access, control, ownership, staleness, stopped_midwork, transcript_read
+from . import access, close_policy, control, ownership, staleness, stopped_midwork, transcript_read
 from .models import BRAIN_RUN_METADATA_KEY, Session, SessionOwnershipEvent, SessionSweepSwitch
 
 logger = logging.getLogger(__name__)
@@ -250,6 +252,7 @@ def quiet_candidates_q() -> Q:
     no_dialog = Q(runner_binding__pending_question__isnull=True) | Q(runner_binding__pending_question={})
     return (Q(parent_session__isnull=True) & Q(parent_turn__isnull=True)
             & (Q(ownership="") | ownership.own_handoff_q())
+            & (Q(close_when_finished__isnull=True) | Q(close_when_finished=True))
             & ~Q(status=Session.ARCHIVED) & ~Q(reap_state=ownership.NEEDS_JUDGMENT)
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
             & staleness.cloud_held_q() & no_dialog)
@@ -299,12 +302,16 @@ def close_quiet(*, dry_run: bool, session_ids=None, workspace_slugs=None, actor=
 # -- the turn-end settle ------------------------------------------------------------
 
 def candidates_q() -> Q:
-    """A top-level session nobody attended, open, not yet decided (or settled once and
-    reopened since), not bound to a Slack thread, and not a learning run's own conversation."""
-    return (Q(parent_session__isnull=True) & Q(parent_turn__isnull=True) & Q(ownership="")
-            & ~Q(status=Session.ARCHIVED) & (Q(reap_state="") | Q(reap_state=ownership.SETTLED))
+    """An open session, not yet decided (or settled once and reopened since), not bound to a Slack thread and not a
+    learning run's own conversation, that is either top-level and unattended, or set to close when finished
+    (`close_policy`). One settle handed to a person is a candidate again only once it was set anew after that."""
+    unattended = (Q(parent_session__isnull=True) & Q(parent_turn__isnull=True) & Q(ownership="")
+                  & staleness.unattended_q())
+    set_anew = Q(ownership=ownership.HANDOFF) & Q(reaped_at__lt=F("close_when_finished_at"))
+    closes = Q(close_when_finished=True) & (Q(ownership="") | set_anew)
+    return (~Q(status=Session.ARCHIVED) & (Q(reap_state="") | Q(reap_state=ownership.SETTLED))
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
-            & staleness.unattended_q())
+            & (unattended | closes))
 
 
 def _why_not(session: Session) -> str:
@@ -325,13 +332,14 @@ def _why_not(session: Session) -> str:
 
 
 def handoff_person(session: Session):
-    """Who a settled session that asks something goes to: the person who set up the
+    """Who a settled session that asks something goes to: the person who started it when it was
+    set to close when finished, the person who set up the
     trigger or schedule that started it, else its agent's owner — a member here, never an
     agent's login. None when there is nobody."""
     from apps.harness import triggers  # noqa: PLC0415 — triggers reaches harness services
 
     first = staleness.driving_turns_of(session).order_by("created_at").first()
-    candidates = []
+    candidates = [session.created_by] if session.close_when_finished and session.created_by_id else []
     if first is not None:
         trigger = triggers.of_turn(first)
         if trigger is not None:
@@ -364,12 +372,16 @@ def _settle_one(session: Session, *, dry_run: bool, actor, now, may_investigate:
             return ownership.Row(session, LEFT_OPEN, "it stopped mid-work a moment ago")
         if stopped:
             return _stopped_row(session, turn, may_open=may_investigate, dry_run=dry_run, actor=actor)
-        verdict, why = ownership.classify(session, empty_is_inert=False)
+        closes = session.close_when_finished
+        verdict, why = (close_policy.judge(session) if closes
+                        else ownership.classify(session, empty_is_inert=False))
     except Exception:  # noqa: BLE001 — doubt leaves it open, never closes
         logger.exception("settle could not classify %s", session.pk)
         return ownership.Row(session, LEFT_OPEN, "could not be read: left open")
     if verdict == ownership.UNSURE:
         return ownership.Row(session, LEFT_OPEN, why)
+    if verdict == ownership.INERT and closes is False:
+        return ownership.Row(session, LEFT_OPEN, "it is set to stay open until a person closes it")
     if verdict == ownership.ASKS:
         person = handoff_person(session)
         if person is None:
@@ -392,7 +404,8 @@ def _settle_one(session: Session, *, dry_run: bool, actor, now, may_investigate:
             session.reap_state, session.reaped_at = ownership.SETTLED, now
             Session.objects.filter(pk=session.pk).update(reap_state=ownership.SETTLED, reaped_at=now)
             ownership._log(session, SessionOwnershipEvent.SETTLED, before="", actor=actor,
-                           reason="unattended and done: archived", system=ownership.SYS_SETTLE)
+                           reason=ownership.one_line(why) if closes else "unattended and done: archived",
+                           system=ownership.SYS_SETTLE)
     return ownership.Row(session, ownership.SETTLED, why)
 
 
@@ -427,6 +440,16 @@ def settle(*, dry_run: bool, session_ids=None, since=None, agent: str = "", work
         except Exception:  # noqa: BLE001 — one row must not stop the sweep
             logger.exception("settle could not settle %s", session.pk)
     return out
+
+
+def closing_of(session: Session) -> dict:
+    """Whether `session` closes itself, and what the settle would do with it now (the Session info panel)."""
+    now = ""
+    if session.close_when_finished and session.status != Session.ARCHIVED:
+        rows = settle(dry_run=True, session_ids=[session.pk])
+        now = rows[0].why if rows else ""
+    return {"enabled": session.close_when_finished, "set_at": session.close_when_finished_at,
+            "work_kind": session.work_kind, "now": now}
 
 
 def settle_after_turn(turn_id) -> None:

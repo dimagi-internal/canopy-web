@@ -25,6 +25,7 @@ from ..models import Runner, RunnerFleet, RunnerFleetReplacement, RunnerLeave
 
 KIND = "runner_fleet"
 SEVERITY = "action"
+HANDLER = "source"
 CONFIRM_WITHIN = timedelta(hours=2)
 CLOSING_ACTION_IDS = ("open", "dismiss")
 

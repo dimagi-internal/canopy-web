@@ -22,6 +22,7 @@ from .. import latency
 
 KIND = "reply_latency"
 SEVERITY = "action"
+HANDLER = "agent"
 CONFIRM_WITHIN = timedelta(hours=2)
 CLOSING_ACTION_IDS = ("dismiss",)
 

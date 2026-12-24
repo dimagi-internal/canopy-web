@@ -161,6 +161,14 @@ class Session(models.Model):
     #: after `handback_at` makes it unknown again.
     handback = models.CharField(max_length=16, blank=True, default="", db_default="")
     handback_at = models.DateTimeField(null=True, blank=True)
+    #: Whether it may close itself (apps/canopy_sessions/close_policy.py): True once its work succeeded, False never,
+    #: None nobody said. And when that was last set: only what a person writes after it keeps the session open.
+    close_when_finished = models.BooleanField(null=True, blank=True)
+    close_when_finished_at = models.DateTimeField(null=True, blank=True)
+    #: The work it is for, whose owner says whether it succeeded (`close_policy.register`). Set by canopy's own code
+    #: only, never by a caller.
+    work_kind = models.CharField(max_length=32, blank=True, default="", db_default="")
+    work_ref = models.CharField(max_length=200, blank=True, default="", db_default="")
     #: What the session DID — repos, cwd, branches, PRs, edited directories and MCP
     #: tools — folded from its transcript rows as they are ingested. Shape, sources
     #: and limits: apps/canopy_sessions/activity.py. Served on SessionOut and

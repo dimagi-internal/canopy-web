@@ -82,6 +82,12 @@ class AlertOut(Schema):
     # was handed to. Both empty: unassigned, the people who can close it.
     handler_agent: str = ""
     handler_email: str = ""
+    # Whether it needs THIS viewer (`alerts.needs_you`): `now` (handed to you, or nobody has
+    # it and it is blocking or your decision), `later` (nobody has it, nothing is stopped),
+    # `no` (someone else has it, or it is closed).
+    needs_you: Literal["now", "later", "no"] = "no"
+    # The agent that has it has not started, or not finished, in time (`alerts.overdue`).
+    overdue: bool = False
 
 
 class AlertEventOut(Schema):
@@ -94,3 +100,9 @@ class AlertEventOut(Schema):
 
 class AlertActIn(Schema):
     action: str
+
+
+class AlertHandOffIn(Schema):
+    # The one thing the person is asked to do, in a sentence.
+    what_to_do: str = Field(min_length=1, max_length=300)
+    to_email: str = ""

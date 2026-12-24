@@ -21,6 +21,7 @@ from ..models import ProjectOptIn, Runner
 
 KIND = "canopy_projects_off"
 SEVERITY = "setup"
+HANDLER = "people"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("choose",)
 

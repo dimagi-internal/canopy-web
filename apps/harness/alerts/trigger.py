@@ -22,6 +22,7 @@ from ..models import AgentSchedule
 
 KIND = "trigger_stopped"
 SEVERITY = "action"
+HANDLER = "agent"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("triggers",)
 
@@ -58,6 +59,11 @@ def _trigger_of(alert):
         return None
     return (AgentSchedule.objects.select_related("agent")
             .filter(pk=int(parts[1]), agent__workspace_id=alert.workspace_id).first())
+
+
+def default_person(alert):
+    trigger = _trigger_of(alert)
+    return trigger.agent.owner if trigger is not None else None
 
 
 def actions(alert, user) -> list[Action]:

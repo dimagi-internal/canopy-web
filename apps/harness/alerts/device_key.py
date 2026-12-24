@@ -53,6 +53,7 @@ from .home import workspace_of
 
 KIND = "device_key_pending"
 SEVERITY = "blocking"
+HANDLER = "people"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("approve", "reject", "revoke", "dismiss")
 

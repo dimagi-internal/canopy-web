@@ -9,6 +9,7 @@ The rules the project, task, knowledge-base and proposal routes enforce that the
 
 ## Reading and visibility
 - A project is readable by members of its workspace, of its lead agent's workspace, and of a workspace it is shared with (and the ones below it); a MEMBER agent's workspace is not enough (`gates.py::project_in_reach`). A project nobody may read, or that does not exist, is the same 404 (`project_ws_or_404`). A personal project is also gated by `services.may_read_project`: a workspace admin does not read it.
+- **Use of a specialty** (`apps/agents/api_specialty_sharing.py`): `…/use-grants/` is the specialty's own side (an admin offers and withdraws), `/api/shared-specialties/` the side it is given to (its admin accepts or declines, whoever may change an agent has it adopt) → [specialties.md](specialties.md) § Giving use to others.
 - Task reads go through `services.task_read_q`, applied FIRST: `waiting=me` adds unrouted open asks from whatever queryset it is handed, so an unscoped query would leak other tenants' asks (`api_fleet.py::task_query`).
 - Filtering an agent's task list by `?project=` returns EVERY task in that project that the agent leads or works on and the caller may read, not just the agent's share (`api_board.py::list_tasks`).
 

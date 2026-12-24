@@ -3,6 +3,7 @@ import {
   getSessionContext,
   getSessionInfo,
   getTurnContext,
+  setCloseWhenFinished,
   type SessionContexts,
   type SessionInfo,
   type SessionInfoTurn,
@@ -179,6 +180,19 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
             {first?.prompt && <Row label="Brief" value={first.prompt.slice(0, 400) + (first.prompt.length > 400 ? "…" : "")} />}
           </Section>
 
+          <Section title="When it closes">
+            <ClosingRows
+              key={s.id}
+              closing={info.closing}
+              closed={s.status === "archived"}
+              onSet={async (enabled) => {
+                await setCloseWhenFinished(s.id, enabled);
+                const fresh = await getSessionInfo(s.id);
+                if (s.id === current.current) setInfo(fresh);
+              }}
+            />
+          </Section>
+
           <Section title="Ownership">
             <div data-testid="session-info-ownership">
               <Row label="Owned" value={ownershipText(s)} />
@@ -288,6 +302,54 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
           </Section>
         </>
       )}
+    </div>
+  );
+}
+
+const CLOSING: { value: string; enabled: boolean | null; label: string }[] = [
+  { value: "auto", enabled: null, label: "Canopy decides" },
+  { value: "on", enabled: true, label: "When its work is finished" },
+  { value: "off", enabled: false, label: "Only when a person closes it" },
+];
+
+/** `close_when_finished`, and what an open session set to close is waiting for. */
+function ClosingRows({
+  closing,
+  closed,
+  onSet,
+}: {
+  closing: SessionInfo["closing"];
+  closed: boolean;
+  onSet: (enabled: boolean | null) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const enabled = closing?.enabled ?? null;
+  const current = CLOSING.find((c) => c.enabled === enabled) ?? CLOSING[0];
+  return (
+    <div data-testid="session-info-closing">
+      <label className="flex items-center gap-2">
+        <span className="text-muted-foreground">Closes itself</span>
+        <select
+          className="w-auto"
+          value={current.value}
+          disabled={busy || closed}
+          onChange={(e) => {
+            const next = CLOSING.find((c) => c.value === e.target.value) ?? CLOSING[0];
+            setBusy(true);
+            setError("");
+            onSet(next.enabled)
+              .catch((err) => setError(err instanceof Error ? err.message : "Could not change it."))
+              .finally(() => setBusy(false));
+          }}
+        >
+          {CLOSING.map((c) => (
+            <option key={c.value} value={c.value}>{c.label}</option>
+          ))}
+        </select>
+      </label>
+      <Row label="Right now" value={closing?.now ?? ""} />
+      {error && <p className="text-destructive">{error}</p>}
     </div>
   );
 }

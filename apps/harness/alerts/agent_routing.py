@@ -36,6 +36,7 @@ from .. import topology
 
 KIND = "agent_cant_run"
 SEVERITY = "setup"
+HANDLER = "agent"
 CONFIRM_WITHIN: timedelta | None = None
 CLOSING_ACTION_IDS = ("routing", "dismiss")
 
@@ -136,6 +137,11 @@ def _agent_of(alert):
     if len(parts) != 3 or parts[0] != "agent" or parts[2] != "routing":
         return None
     return Agent.objects.filter(slug=parts[1], workspace_id=alert.workspace_id).first()
+
+
+def default_person(alert):
+    agent = _agent_of(alert)
+    return agent.owner if agent is not None else None
 
 
 def actions(alert, user) -> list[Action]:

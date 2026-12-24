@@ -22,6 +22,7 @@ from .models import Agent
 
 KIND = "agent_token_expiring"
 SEVERITY = "action"
+HANDLER = "people"
 CONFIRM_WITHIN: timedelta | None = None
 CLOSING_ACTION_IDS = ("remint", "dismiss")
 WARN_WITHIN = timedelta(days=14)

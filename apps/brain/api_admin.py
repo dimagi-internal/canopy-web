@@ -449,7 +449,8 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
         if actor.is_agent and payload.status == findings.DONE and not refs and not out.fix_refs:
             raise evidence.RefRefusedError(evidence.AGENT_NEEDS_A_REF)
         out = findings.set_status(out, payload.status, by=user, acting=actor.record() if actor.is_agent else None,
-                                  refs=refs, initiative=actor.initiative, signal=signal)
+                                  refs=refs, initiative=actor.initiative, signal=signal,
+                                  worth_knowing=" ".join((payload.worth_knowing or "").split()))
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]

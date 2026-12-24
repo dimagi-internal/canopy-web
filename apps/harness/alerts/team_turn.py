@@ -24,6 +24,7 @@ from ..models import Turn
 
 KIND = "team_turn_failed"
 SEVERITY = "blocking"
+HANDLER = "people"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("dismiss",)
 

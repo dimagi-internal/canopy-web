@@ -35,7 +35,7 @@ const STATUS_TONE: Record<string, StatusTone> = { done: 'success', dismissed: 'n
 const QUOTES_SHOWN = 2
 /** The body fields drawn on purpose; every other one is under "More about this finding". */
 const KNOWN = new Set(['severity', 'type', 'signal', 'fix_belongs', 'what_happened', 'suggested_fix', 'evidence', 'proof',
-  'not_checked', 'success_measure', 'merged_from', 'summary', 'first_step'])
+  'not_checked', 'success_measure', 'merged_from', 'summary', 'first_step', 'worth_knowing'])
 
 export const statusOf = (o: BrainOutput) => o.status || 'open'
 const fixBelongs = (o: BrainOutput): Record<string, unknown> => {
@@ -262,6 +262,7 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
           </ul>
         </Field>
       )}
+      {str(body.worth_knowing) && <Field label="Worth knowing">{str(body.worth_knowing)}</Field>}
       {evidence.length > 0 && (
         <div ref={evidenceRef}>
           <Evidence items={evidence} bySource={bySource} open={allQuotes} setOpen={setAllQuotes} />

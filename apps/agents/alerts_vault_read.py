@@ -42,6 +42,7 @@ from .models import Agent, AgentCredentialAlert
 
 KIND = "vault_read_anomaly"
 SEVERITY = "blocking"
+HANDLER = "source"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("pause_runner", "hold_agent", "dismiss")
 #: The `AgentCredentialAlert.kind`s this source tells.

@@ -15,6 +15,7 @@ from .models import BrainRunArtifact
 
 KIND = "learning_removal"
 SEVERITY = "action"
+HANDLER = "source"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("acknowledge",)
 

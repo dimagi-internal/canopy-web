@@ -30,6 +30,7 @@ from .runner_credential import runner_path, watches
 
 KIND = "runner_refresh"
 SEVERITY = "action"
+HANDLER = "source"
 CONFIRM_WITHIN = timedelta(hours=2)
 CLOSING_ACTION_IDS = ("open", "dismiss")
 

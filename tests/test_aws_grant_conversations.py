@@ -14,15 +14,18 @@ import json
 import uuid
 
 import pytest
+from django.test import Client
 from django.utils import timezone
 
-from apps.agents import api_aws, roles
+from apps.agents import api_aws, aws_sealed, roles
 from apps.agents.models import Agent, AgentAwsRoleRequest
+from apps.approvals import asker
 from apps.approvals.models import ApprovalRequest
 from apps.canopy_sessions import send as session_send
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import initiator, turn_agent_tokens
 from apps.harness.models import Runner, Turn, TurnAgentToken
+from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
@@ -327,3 +330,32 @@ def test_a_second_ask_says_the_conversation_already_holds_the_role(w, sts):
     second = _plan(_ask(talk, "go live").json())
     assert held in second and "adds time, not access" in second
     assert held not in _plan(_ask(w.talk(title="Another"), "something else").json())
+
+
+# --- new keys ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("ran_out", [True, False])
+def test_new_keys_wake_the_asking_conversation_only_when_the_last_had_run_out(
+        w, sts, settings, monkeypatch, django_capture_on_commit_callbacks, ran_out):
+    settings.CHAT_STUB_EXECUTOR = False
+    monkeypatch.setattr(aws_sealed, "check_devices", lambda *a, **k: None)   # test_aws_sealed_roles pins both
+    monkeypatch.setattr(aws_sealed, "may_mint", lambda *a, **k: True)
+    chat = w.chat(created_by=w.owner)
+    with django_capture_on_commit_callbacks(execute=True):
+        card = _granted(w, w.login(w.turn(chat=chat, by=w.owner)))
+    assert Turn.objects.filter(chat_session=chat, initiator_via=asker.VIA).count() == 1      # the approval itself
+    _seal(card["id"], settings)
+    Turn.objects.filter(chat_session=chat).update(status=Turn.DONE)
+    if ran_out:
+        AgentAwsRoleRequest.objects.filter(pk=card["id"]).update(sealed_session_expires_at=timezone.now())
+    ends = timezone.now() + dt.timedelta(minutes=40)
+    page = Client()
+    page.force_login(w.owner)
+    grant_step_up(page)
+    with django_capture_on_commit_callbacks(execute=True):
+        r = page.put(f"/api/agents/ace/aws-role-requests/{card['id']}/sealed-session",
+                     json.dumps({"value_zk": "zks1:y", "expires_at": ends.isoformat()}), content_type=J)
+    assert r.status_code == 200, r.content
+    told = Turn.objects.filter(chat_session=chat, initiator_via=asker.VIA, prompt__contains="has new keys")
+    assert told.count() == (1 if ran_out else 0)
