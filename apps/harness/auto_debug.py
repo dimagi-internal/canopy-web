@@ -19,7 +19,8 @@ module is the brakes. Each one, and the incident class it stops:
   uuids/hex ids, numbers, paths, urls and the turn's own runner/session/agent
   names become placeholders) and hashed. A repeat while the investigation is
   open only adds an occurrence — ten agents hitting the same broken emdash is
-  one thing to fix, never ten turns.
+  one thing to fix, never ten turns. An agent's refused Google login is one fingerprint
+  whatever the command said (`login_refusal`).
 * A FAILED DEBUG TURN NEVER SPAWNS ANOTHER. Debug turns carry
   `origin_ref.auto_debug`; when one fails, its investigations are marked
   `debugger_failed` and nothing is enqueued. They are reported, once, in the
@@ -95,7 +96,7 @@ from apps.attention import alerts
 from apps.attention.models import Alert
 from apps.workspaces import services as wsvc
 
-from . import investigation_subjects
+from . import investigation_subjects, login_refusal
 from . import runners as harness_runners
 from . import turn_access
 from .models import FailureInvestigation, Runner, RunnerDrill, Turn
@@ -334,7 +335,8 @@ def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") ->
     agent_slug = _agent_of(turn)
     runner = _runner_name(turn)
     known = {runner: "<runner>", turn.session_key: "<session>", agent_slug: "<agent>"}
-    normalized = normalized or normalize_note(note, known=known)
+    normalized = (normalized or login_refusal.fault_key(note, agent_slug)
+                  or normalize_note(note, known=known))
     fp = fingerprint(status, normalized)
     now = timezone.now()
 
@@ -388,7 +390,8 @@ def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> bool:
     inv.recurred_after_resolve = True
     has = runner_has_fix(runner, inv)
     name = runner.name if runner is not None else "a runner canopy does not know"
-    if inv.fix_commit and has is False:
+    login = login_refusal.google_login_refused(inv.sample_note)
+    if inv.fix_commit and has is False and not login:
         # The fix is merged, not live there: this is the old code failing as
         # it always did. Count it, keep it quiet, keep waiting for the deploy.
         inv.status = FailureInvestigation.PENDING_DEPLOY
@@ -396,7 +399,12 @@ def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> bool:
     if _debugger_may_retry(inv):
         return True
     sha = inv.fix_commit[:10]
-    if has:
+    if login:
+        # Its last cause says nothing about this one: a login can be revoked again on any
+        # code, so it is never filed as an old fix not deployed, nor called one that failed.
+        ask = (f"Google refused {agent_slug}'s login again, on {name}. Reconnect its Google mailbox in its "
+               f"Settings → Credentials; until then its Gmail and Drive turns fail.")
+    elif has:
         ask = f"It came back on {name}, which runs the fix {sha}: the fix did not hold."
     elif inv.fix_commit:
         ask = (f"It came back on {name} after the fix {sha}; canopy cannot tell whether "
