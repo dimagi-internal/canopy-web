@@ -19,7 +19,7 @@ import tokenize
 
 import pytest
 
-pytestmark = pytest.mark.guard
+pytestmark = pytest.mark.advisory
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Every tracked source file is scanned wherever it lives: a new top-level directory needs no edit here.

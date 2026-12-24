@@ -3,7 +3,7 @@
 `door` and `ask` (as the name of read mode) were a second vocabulary for the same things, and the
 agent sense of `capability` (one entry of an agent's published document) is now a host site, read
 mode or a profile. The frontend's
-half is `frontend/src/turnContextWords.test.ts`.
+half is `frontend/src/turnContextWords.advisory.test.ts`.
 
 Guarded here, the text canopy-web writes for a person or an AI to read:
 * every string the server builds outside docstrings (refusals, `why`, errors, labels, notices): a
@@ -27,7 +27,7 @@ import pytest
 
 from tests._source import ROOT
 
-pytestmark = pytest.mark.guard
+pytestmark = pytest.mark.advisory
 
 DOOR = re.compile(r"\bdoors?\b", re.I)
 # `ask` as a NAME: read mode's old name, a published entry, an agent's `:ask` command. Not the verb, and

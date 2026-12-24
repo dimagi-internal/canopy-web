@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.guard
+pytestmark = pytest.mark.advisory
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVICES = ROOT / "apps" / "harness" / "services.py"

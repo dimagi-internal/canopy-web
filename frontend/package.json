@@ -12,6 +12,7 @@
     "test:e2e": "playwright test",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:advisory": "VITEST_ADVISORY=1 vitest run .advisory.test",
     "build:widget": "vite build --config vite.widget.config.ts"
   },
   "workspaces": [

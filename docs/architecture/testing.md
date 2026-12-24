@@ -67,6 +67,12 @@ Declared in `pyproject.toml`:
   or table must be listed somewhere). Every PR runs `-m "guard and not slow_guard"`, so a guard
   breaks the PR, not the merge queue behind it. A new test that walks the source, the model
   registry or the route table is a guard: mark it (the function alone, in a file of DB tests).
+- `advisory`: a check on wording, docs or bookkeeping, whose failure hurts nobody using canopy
+  (comment history, doc links and evidence, vocabulary, lazy-import counts; the frontend's are
+  named `*.advisory.test.ts`). It warns on the PR and never blocks: fix what it names when you
+  touch that text. `nightly-walks.yml` keeps one `advisory-checks` issue listing what is off on
+  main. A check on access, tenancy, secrets, a published contract or what breaks a page is a
+  `guard`, never this.
 - `slow_guard`: a guard too slow for every PR (a tenancy sweep over every route). It runs in the
   merge queue only.
 - `needs_migrations`: walks the real migration history. CI runs these on PostgreSQL, outside the
@@ -80,6 +86,7 @@ Declared in `pyproject.toml`:
 ```bash
 uv run pytest -n 4 tests/test_agents.py           # the files you touched
 uv run python scripts/guards.py                    # the guards
+uv run pytest -n 4 -m advisory                     # the advisory checks (frontend: npm run test:advisory)
 uv run pytest -n 4 -p randomly tests/test_x.py     # in a random order, as CI runs it
 PYTEST_SHARD=2/2 uv run pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
 ```
@@ -153,17 +160,17 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
 
 - Next to what they test: `TasksView.tsx` → `TasksView.test.tsx`; a large component's facets as
   `Foo.<facet>.test.tsx` (`TasksView.done.test.tsx`).
-- Repo-wide scans of the source (`designTokens.test.ts`, `uiVocabulary.test.ts`,
-  `turnContextWords.test.ts`, `scopedPathLiterals.test.ts`, `dataTableConvention.test.ts`)
-  live at the top of `frontend/src/`. `vitest related` never selects them; the PR job runs the
-  design-token ratchet by name and the merge queue runs them all.
-- A scan that parses source (`uiVocabulary.test.ts`, `turnContextWords.test.ts`) first asks a
+- Repo-wide scans of the source (`designTokens.advisory.test.ts`, `uiVocabulary.advisory.test.ts`,
+  `turnContextWords.advisory.test.ts`, `scopedPathLiterals.test.ts`, `dataTableConvention.advisory.test.ts`)
+  live at the top of `frontend/src/`. `vitest related` never selects them; the PR job runs them
+  all, and an `.advisory.` one only warns.
+- A scan that parses source (`uiVocabulary.advisory.test.ts`, `turnContextWords.advisory.test.ts`) first asks a
   cheap question of the whole file, raw and with its escapes read: could any rule's word be in
   it? Only the files that say yes are parsed. The prefilter must stay a superset of the rules,
   and each file has a self-test that spells every word every way a literal can (escapes, line
   continuations, case, JSX text and attributes) and fails if the prefilter would skip one; a new
   rule's words go into the prefilter and the self-test with it. A line scan
-  (`designTokens.test.ts`) splits only the files its
+  (`designTokens.advisory.test.ts`) splits only the files its
   pattern matches as a whole (multiline, so a per-line match is always a whole-file match).
 - Helpers shared by tests live in `frontend/src/testing/` and are imported as
   `@/testing/<module>`. Nothing in the app imports them.
@@ -253,8 +260,7 @@ with a plain function: there is nothing to race, and 300 ms each would not fit t
 ### Guards worth knowing
 
 Some tests guard rules for the whole app, and none may be weakened to make a change pass:
-the design-token ratchet, the UI vocabulary and turn-context words, scoped path literals, the
-data-table convention, the generated-API contract, and every test about permissions,
+scoped path literals, wide tables on a phone, contrast, the generated-API contract, and every test about permissions,
 refusals, the vault, passkeys or secrets.
 
 ## Browser suite

@@ -267,7 +267,8 @@ export default defineConfig({
   // Frontend tests: docs/architecture/testing.md § Frontend tests.
   test: {
     include: ['{src,packages,scripts}/**/*.{test,spec}.{ts,tsx}'],
-    exclude: ['e2e/**', '**/node_modules/**', '**/dist/**'],
+    // `*.advisory.test.*` checks wording and style: `npm run test:advisory` runs those alone.
+    exclude: ['e2e/**', '**/node_modules/**', '**/dist/**', ...(process.env.VITEST_ADVISORY ? [] : ['**/*.advisory.test.*'])],
     // Testing Library's 1 s findBy/waitFor default is too tight on a loaded CI
     // runner (vitest.setup.ts); the test timeout sits above it.
     setupFiles: ['./vitest.setup.ts'],

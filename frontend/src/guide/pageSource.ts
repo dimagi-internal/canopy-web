@@ -1,7 +1,7 @@
 import type { RouteObject } from 'react-router-dom'
 
 /**
- * Finds the source text a route's page is made of, for guide/labels.test.tsx.
+ * Finds the source text a route's page is made of, for guide/labels.advisory.test.tsx.
  *
  * A route's element names its component (or, for a lazy section, carries the
  * import() that loads it). The page's text lives in that file and in the

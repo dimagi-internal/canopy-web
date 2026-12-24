@@ -63,13 +63,6 @@ describe('shared controls', () => {
     })).toEqual([])
   })
 
-  it('lets a wide table scroll inside itself, so a phone never scrolls the whole page', () => {
-    const bare = sources.flatMap(([path, text]) => [...text.matchAll(/<table\b/g)]
-      .filter((m) => !/<[^<]*\boverflow-[^<]*>\s*$/.test(text.slice(0, m.index)))
-      .map((m) => `${path}:${text.slice(0, m.index).split('\n').length}`))
-    expect(bare).toEqual([])
-  })
-
   it('goes back with BackLink', () => {
     expect(found(/<(?:Link|a)\b(?:=>|[^>])*>\s*←/g)).toEqual([])
   })

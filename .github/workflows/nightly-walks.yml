@@ -8,6 +8,8 @@ name: Exhaustive walks (nightly)
 # them out. The specific session and refusal cases in those files still run in
 # the queue.
 #
+# Its second job lists the advisory checks that are off on main.
+#
 # Kept apart from pg-nightly.yml so that this run fails only when a walk does:
 # a failure here means someone's access to an agent changed. It files ONE
 # tracking issue (label `nightly-walks`), comments on it each failing night, and
@@ -93,4 +95,51 @@ jobs:
           issue=$(gh issue list --label nightly-walks --state open --limit 1 --json number --jq '.[0].number // empty')
           if [ -n "$issue" ]; then
             gh issue close "$issue" --comment "The walks passed: $RUN_URL"
+          fi
+
+  # The wording, docs and bookkeeping checks (`advisory`) only warn on a PR. This keeps ONE
+  # issue (label `advisory-checks`) listing what is off on main, closed by the first clean night.
+  advisory:
+    name: Advisory checks on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run them
+        run: |
+          uv python install 3.13 && uv sync --extra dev
+          uv run pytest -n auto -q -m advisory --junitxml=advisory.xml || true
+          cd frontend && npm ci --ignore-scripts
+          npm run test:advisory -- --reporter=default --reporter=junit --outputFile.junit=advisory.xml || true
+
+      - name: Keep the one issue true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 scripts/ci_advisory_report.py advisory.xml frontend/advisory.xml --markdown /tmp/issue.md
+          gh label create advisory-checks --color FBCA04 \
+            --description "Wording, docs and bookkeeping to tidy; blocks nothing" 2>/dev/null || true
+          issue=$(gh issue list --label advisory-checks --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -s /tmp/issue.md ]; then
+            printf '\nRun: %s\n' "$RUN_URL" >> /tmp/issue.md
+            if [ -n "$issue" ]; then
+              gh issue edit "$issue" --body-file /tmp/issue.md
+            else
+              gh issue create --label advisory-checks --title "Advisory checks to tidy on main" --body-file /tmp/issue.md
+            fi
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "All clean: $RUN_URL"
           fi

@@ -51,7 +51,7 @@ at the bottom.
 4. **An empty value is "—"**; an absent thing is a sentence ("No projects yet").
 5. **Internal names go behind Details**: ids, enums, runner names, template versions.
 
-`frontend/src/uiVocabulary.test.ts` fails when a retired word from the table reaches a member's
+`frontend/src/uiVocabulary.advisory.test.ts` fails when a retired word from the table reaches a member's
 screen: in JSX text, in a prose string of any `.ts`/`.tsx` file ("turn" included, "Chat" as a
 heading), or as a raw `{x.status}` / `{x.origin}` child. A screen where this doc keeps a word gets
 an exemption for that one rule, on that one line, with the reason (`EXEMPT`); the screens not yet

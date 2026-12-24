@@ -33,7 +33,7 @@ import re
 
 import pytest
 
-pytestmark = pytest.mark.guard
+pytestmark = pytest.mark.advisory
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = [ROOT / "docs/architecture/hcp-conformance.md", ROOT / "docs/architecture/hcp-service.md"]

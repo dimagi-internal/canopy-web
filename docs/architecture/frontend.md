@@ -30,7 +30,7 @@ one change (`pages.md` § One editor per object).
 
 ## Choosing an agent
 
-**One agent dropdown: `src/components/agents/AgentPicker.tsx`.** The screen decides which agents it offers and passes `empty`, the sentence shown instead of a dropdown with nothing in it; the picker groups by workspace and keeps a saved choice that dropped off visible. A hand-built agent `<select>` fails `src/agentPickerIsShared.test.ts`.
+**One agent dropdown: `src/components/agents/AgentPicker.tsx`.** The screen decides which agents it offers and passes `empty`, the sentence shown instead of a dropdown with nothing in it; the picker groups by workspace and keeps a saved choice that dropped off visible. A hand-built agent `<select>` fails `src/agentPickerIsShared.advisory.test.ts`.
 
 ## Design tokens (no raw palette literals)
 
@@ -43,11 +43,11 @@ The whole authenticated app styles off semantic tokens. `frontend/packages/canop
 - **Status / categorical accents:** `success`, `warning`, `info`, `special`, `destructive`. Each has a `-foreground` for solid fills; tinted badges use `bg-<token>/10 text-<token> border-<token>/30`.
 - **Placeholders:** `placeholder:text-placeholder` on an input surface (the `--placeholder` token: no one value clears 3:1 on both themes' `--input`, so it differs per theme in `index.css`, the one value kept there).
 - **The one exception:** the public share viewer `/w/:workspace/share/:token` (`frontend/src/pages/SessionSharePage.tsx` + `frontend/src/components/transcript/` + `frontend/src/components/ShareRouteErrorBoundary.tsx`) is a deliberately light-themed page mounted outside the app shell (`bg-white`) and uses neutral literals.
-- **Enforced** by `frontend/src/designTokens.test.ts`, which scans `frontend/src/` and `frontend/packages/canopy-ui/src/` for palette literals and `dark:` variants. Its allowlists (`ALLOWED`, `PLAIN_ALLOWED`, each entry with a reason) are the share viewer above, the stock shadcn `dark:` variants and categorical per-person hues in `canopy-ui`, and media backdrops. A colour no token covers gets a token in `tokens.css`, not an allowlist entry. The same test bans literal `text-white` / `bg-white` / `bg-black` (a fill's text is `text-primary-foreground` or its own `-foreground`; a scrim is `bg-background/80`).
+- **Enforced** by `frontend/src/designTokens.advisory.test.ts`, which scans `frontend/src/` and `frontend/packages/canopy-ui/src/` for palette literals and `dark:` variants. Its allowlists (`ALLOWED`, `PLAIN_ALLOWED`, each entry with a reason) are the share viewer above, the stock shadcn `dark:` variants and categorical per-person hues in `canopy-ui`, and media backdrops. A colour no token covers gets a token in `tokens.css`, not an allowlist entry. The same test bans literal `text-white` / `bg-white` / `bg-black` (a fill's text is `text-primary-foreground` or its own `-foreground`; a scrim is `bg-background/80`).
 
 ## Which control
 
-One control per job, all from `canopy-ui/ui` unless a path is given. `frontend/src/sharedControls.test.ts` fails on a hand-built copy.
+One control per job, all from `canopy-ui/ui` unless a path is given. `frontend/src/sharedControls.advisory.test.ts` fails on a hand-built copy.
 
 | The job | Use |
 | --- | --- |
@@ -74,15 +74,15 @@ One control per job, all from `canopy-ui/ui` unless a path is given. `frontend/s
 - **A confirm's button says the act** ("Delete", "Take back"), not "OK", and its body says what is lost and what stays.
 - `confirmAction` and the others are drawn by `ConfirmHost`, mounted once in the app. The embed has none, so there they fall back to the browser's box.
 
-**A text field, a `<textarea>` and a `<select>` are the native elements, styled once by `frontend/packages/canopy-ui/src/tokens/controls.css`** (imported by `index.css`, so also the embed and a dynamic view's frame): the box, height, text size, focus, and a select's arrow and open list where the browser lets a page style it. They are 44px tall with 16px text on a phone (smaller text makes iOS zoom) and 32px with 13px from `sm`. A screen adds only a width or a face; a borderless field takes `border-0 min-h-0`. A field's fill is `bg-background`; `--input` is its border (`src/formControls.test.ts`). `color-scheme` follows the theme, so a checkbox, a scrollbar and a date picker are drawn in it too. `Field` ties a label, a hint and an error to its control.
+**A text field, a `<textarea>` and a `<select>` are the native elements, styled once by `frontend/packages/canopy-ui/src/tokens/controls.css`** (imported by `index.css`, so also the embed and a dynamic view's frame): the box, height, text size, focus, and a select's arrow and open list where the browser lets a page style it. They are 44px tall with 16px text on a phone (smaller text makes iOS zoom) and 32px with 13px from `sm`. A screen adds only a width or a face; a borderless field takes `border-0 min-h-0`. A field's fill is `bg-background`; `--input` is its border (`src/formControls.advisory.test.ts`). `color-scheme` follows the theme, so a checkbox, a scrollbar and a date picker are drawn in it too. `Field` ties a label, a hint and an error to its control.
 
 ## Tables
 
 Dense app tables are written with `<Th>`, `<Td>` and `<Tr>` from `frontend/src/components/DataTable.tsx`, not hand-copied `<th className="py-1 font-medium">` / `<td className="py-1.5 pr-3 …">` / `<tr className="border-b …">`. The props (density, tone, alignment, `hideBelow`, rule) and the density table (`PAD_CLASS`) are documented in that file.
 
-- A `<table>` sits directly in a `<div className="overflow-x-auto">`, so a wide one scrolls inside itself on a phone (`frontend/src/sharedControls.test.ts`).
+- A `<table>` sits directly in a `<div className="overflow-x-auto">`, so a wide one scrolls inside itself on a phone (`frontend/src/wideTables.test.ts`).
 - A row-dependent class (a status colour, `opacity-60`, a selected background) goes in `className` and is appended after the convention's classes. Semantic tokens only.
-- `frontend/src/dataTableConvention.test.ts` fails on a raw `<th>`/`<td>`/`<tr>` whose `className` carries anything those props own, on any hand-written `<th>`, and on a raw `<td>`/`<tr>` with a computed `className` beyond the counts in `NOT_YET_MIGRATED` / `COMPUTED_CLASS`, which can only shrink. A genuinely different cell (its own padding, a one-off width) keeps its extra classes in `className` on a `Td`. A pattern that repeats across files gets a prop, not a copy. The `canopy-ui` `Table` primitives are a separate, card-bordered style and are not used here.
+- `frontend/src/dataTableConvention.advisory.test.ts` fails on a raw `<th>`/`<td>`/`<tr>` whose `className` carries anything those props own, on any hand-written `<th>`, and on a raw `<td>`/`<tr>` with a computed `className` beyond the counts in `NOT_YET_MIGRATED` / `COMPUTED_CLASS`, which can only shrink. A genuinely different cell (its own padding, a one-off width) keeps its extra classes in `className` on a `Td`. A pattern that repeats across files gets a prop, not a copy. The `canopy-ui` `Table` primitives are a separate, card-bordered style and are not used here.
 
 ## Session filters
 
@@ -94,7 +94,7 @@ Dense app tables are written with `<Th>`, `<Td>` and `<Tr>` from `frontend/src/c
 
 An overlay on a scrim is the shared `Dialog` / `DialogContent` / `DialogTitle` from `canopy-ui/ui` (`frontend/packages/canopy-ui/src/ui/dialog.tsx`): it owns the focus trap, Escape, the scrim click, the built-in close button and `role="dialog"` with the title as its label. Size and surface go in `className` on `DialogContent` (`block w-[calc(100%-2rem)] max-w-lg bg-card p-4`; it is a grid with `p-6` by default). Base UI does not set `aria-modal`, and `pages/work/TriagePage.tsx` and `components/work/KeyboardHelp.tsx` look for `[aria-modal="true"]` to know another dialog owns the keyboard, so pass `aria-modal="true"` to `DialogContent`. A dialog that is mounted only while shown uses `<Dialog open onOpenChange={(o) => { if (!o) onClose() }}>`. A test that presses Escape fires it on the dialog (`fireEvent.keyDown(dialog, …)`), not on `window`.
 
-A hand-built `fixed inset-0` overlay stays only where the shared one cannot do the job, each with a `shared-dialog-exception: <why>` comment (`grep -rn shared-dialog-exception frontend/src` lists them). `frontend/src/modalConvention.test.ts` fails on any other hand-built overlay and on a stale entry. An inline `role="dialog"` panel (the Emergency Kit, the recovery code, the vault unlock form, the memory popovers) is not an overlay and is not covered.
+A hand-built `fixed inset-0` overlay stays only where the shared one cannot do the job, each with a `shared-dialog-exception: <why>` comment (`grep -rn shared-dialog-exception frontend/src` lists them). `frontend/src/modalConvention.advisory.test.ts` fails on any other hand-built overlay and on a stale entry. An inline `role="dialog"` panel (the Emergency Kit, the recovery code, the vault unlock form, the memory popovers) is not an overlay and is not covered.
 
 ## Light and dark themes
 
