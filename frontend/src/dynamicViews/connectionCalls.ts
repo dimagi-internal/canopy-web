@@ -376,7 +376,9 @@ export class ConnectionCalls {
       ...(agent ? { agent } : {}),
       ...(r.allowDuplicates === true || r.allow_duplicates === true ? { allow_duplicates: true } : {}),
     }
-    if (isRead) return method === 'GET' ? this.read(provider, base, clicked) : this.send(provider, base)
+    // A file's contents are never kept for the next ask: they can be large, and private.
+    const content = provider === 'google' && /^files\/[^/]+\/content$/.test(path)
+    if (isRead) return method === 'GET' && !content ? this.read(provider, base, clicked) : this.send(provider, base)
     this.reads.clear()
 
     const key = surfaceKey(surface)

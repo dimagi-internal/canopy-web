@@ -292,9 +292,15 @@ class Provider:
     def is_configured(self) -> bool:
         return bool(self.app is not None and self.client_id and self.client_secret)
 
-    def requested_scopes(self) -> tuple[str, ...]:
-        """What the authorize URL asks for: the provider's own scopes plus the app's chosen ones."""
-        extra = self.app.extra_scopes if self.app is not None else ()
+    def _extra_scopes(self, only: tuple[str, ...] | None) -> tuple[str, ...]:
+        """The app's chosen scopes, or those of them in `only` (`screen_scopes.needed`) when it is given."""
+        chosen = self.app.extra_scopes if self.app is not None else ()
+        return tuple(chosen) if only is None else tuple(s for s in chosen if s in only)
+
+    def requested_scopes(self, only: tuple[str, ...] | None = None) -> tuple[str, ...]:
+        """What the authorize URL asks for: the provider's own scopes plus the app's chosen ones (`only` those
+        an app's pages need, when given)."""
+        extra = self._extra_scopes(only)
         return tuple(dict.fromkeys((*self.scopes, *extra)))
 
     def access_token_lifetime(self) -> timedelta:
@@ -356,7 +362,7 @@ class Provider:
 
     def authorize_url(self, state: str, redirect_uri: str, code_challenge: str, *,
                       owner_kind: Literal["user", "agent"] = "user", owner: Any = None,
-                      temporary: bool = False) -> str:
+                      temporary: bool = False, only: tuple[str, ...] | None = None) -> str:
         query = {
             **self.authorize_params(owner_kind=owner_kind, owner=owner),
             **(self.temporary_params() if temporary else {}),
@@ -364,7 +370,7 @@ class Provider:
             "client_id": self.client_id,
             "redirect_uri": redirect_uri,
             "state": state,
-            "scope": " ".join(self.requested_scopes()),
+            "scope": " ".join(self.requested_scopes(only)),
         }
         if self.pkce:
             query |= {"code_challenge": code_challenge, "code_challenge_method": "S256"}
@@ -395,14 +401,14 @@ class Provider:
                 areas.setdefault(area, []).append(scope)
         return [f"{a} (read only)" if all(s.endswith(".readonly") for s in held) else a for a, held in areas.items()]
 
-    def missing_scopes(self, granted: tuple[str, ...]) -> tuple[str, ...]:
+    def missing_scopes(self, granted: tuple[str, ...], only: tuple[str, ...] | None = None) -> tuple[str, ...]:
         """The required scopes a grant lacks: the provider's own required ones
-        and every extra scope the app chose. An empty `granted` means the
+        and every extra scope the app chose (`only` these, when given). An empty `granted` means the
         provider did not say, which is taken as what was asked for."""
         if not granted:
             return ()
         held = set(granted).union(*(self.scope_implies.get(s, ()) for s in granted))
-        extra = self.app.extra_scopes if self.app is not None else ()
+        extra = self._extra_scopes(only)
         return tuple(s for s in dict.fromkeys((*self.required_scopes, *extra)) if s not in held)
 
     def revoke(self, token: str, *, hint: Literal["refresh_token", "access_token"] = "refresh_token") -> None:

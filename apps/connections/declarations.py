@@ -202,12 +202,32 @@ def _line(where: str, raw, kind: str) -> dict:
     return {"method": method, "path": path, "shown": shown, "kind": kind}
 
 
+def _probe(provider: str, path: str) -> str:
+    """A declared path with an id where it says `*`, as `calls.match` takes one. `*` stands for one segment;
+    `*:verb` for one that ends in Google's custom method (`*:batchUpdate`)."""
+    stand_in = _PLACEHOLDER.get(provider, _PLACEHOLDER["salesforce"])
+    return "/".join(stand_in if s == "*" else stand_in + s[1:] if s.startswith("*:") else s for s in path.split("/"))
+
+
+def viewer_rules(declared: list[dict], provider: str) -> list[calls.Rule]:
+    """The allowlist's rule for each line `declared` asks of the viewer's own `provider`. A line the
+    allowlist no longer holds is left out: no call on it would pass either."""
+    out = []
+    for e in declared or []:
+        if e.get("provider") != provider or e.get("as", "viewer") != "viewer":
+            continue
+        for line in (*(e.get("reads") or []), *(e.get("writes") or [])):
+            try:
+                out.append(calls.match(provider, line["method"], _probe(provider, line["path"])).rule)
+            except calls.NotAllowed:
+                continue
+    return out
+
+
 def _check_line(entry_provider: str, line: dict) -> dict:
     shown, kind, method, path = line["shown"], line["kind"], line["method"], line["path"]
     segments = path.split("/")
-    stand_in = _PLACEHOLDER.get(entry_provider, _PLACEHOLDER["salesforce"])
-    # `*` stands for one segment; `*:verb` for one that ends in Google's custom method (`*:batchUpdate`).
-    probe = "/".join(stand_in if s == "*" else stand_in + s[1:] if s.startswith("*:") else s for s in segments)
+    probe = _probe(entry_provider, path)
     try:
         found = calls.match(entry_provider, method, probe)
     except calls.NotAllowed as exc:

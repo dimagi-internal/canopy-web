@@ -44,7 +44,7 @@ from django.utils import timezone
 
 from apps.workspaces.models import Workspace
 
-from . import choices, providers, server_key, server_tokens, services, temporary
+from . import choices, providers, screen_scopes, server_key, server_tokens, services, temporary
 from .models import Connection
 
 #: What Settings shows as last used is written at most this often per connection.
@@ -105,9 +105,11 @@ class GrantSource:
         row = grant_for(user, provider, surface)
         if row is None:
             raise services.NotConnected(f"This page needs your {name} for the next hour. Allow it, then try again.")
-        # An hour allowed before the app's admin ticked another permission: the provider would refuse what
-        # needs it, so ask again now rather than spend a write on a call bound to be refused.
-        if providers.for_app(row.app).missing_scopes(tuple(row.scopes.split())):
+        # An hour allowed before the app's admin ticked another permission, or before the app declared a call
+        # that needs one: the provider would refuse what needs it, so ask again now rather than spend a write
+        # on a call bound to be refused.
+        only = screen_scopes.needed(surface, provider, tuple(row.app.extra_scopes))
+        if providers.for_app(row.app).missing_scopes(tuple(row.scopes.split()), only):
             again = services.ConnectionError("scope_added", f"This page now needs more of your {name} than you "
                                                             "allowed. Allow it again, then try again.")
             again.connect_again = True
