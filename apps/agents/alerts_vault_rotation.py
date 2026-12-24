@@ -37,6 +37,7 @@ from .models import RotationItem, Vault
 
 KIND = "vault_rotation_dropped"
 SEVERITY = "blocking"
+HANDLER = "people"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("give_access", "dismiss")
 

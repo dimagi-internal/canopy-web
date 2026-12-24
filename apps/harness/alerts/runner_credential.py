@@ -69,6 +69,7 @@ from .home import workspace_of
 
 KIND = "runner_credential"
 SEVERITY = "blocking"
+HANDLER = "people"
 CONFIRM_WITHIN = timedelta(hours=2)
 CLOSING_ACTION_IDS = ("replace", "remove")
 

@@ -290,6 +290,7 @@ function AlertRow({ alert, busy, onAct }: { alert: Alert; busy: boolean; onAct: 
           >
             {relativeAge(alert.first_seen_at, now, { seconds: false })}
             {alert.occurrences > 1 ? ` · ${alert.occurrences}×` : ''}
+            {alert.overdue ? ` · ${alert.handler_agent} has not finished it` : ''}
           </span>
         </button>
         <span className="flex shrink-0 items-center gap-1">

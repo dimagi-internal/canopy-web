@@ -43,7 +43,7 @@ const alert = (over: Partial<Alert>): Alert => ({
   last_notify: '',
   handler_agent: '',
   handler_email: '',
-  needs_you: 'now',
+  overdue: false, needs_you: 'now',
   ...over,
 })
 
