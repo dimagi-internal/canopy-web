@@ -20,6 +20,8 @@ against the type; `runs.start` keeps the one the run was started with (`BrainRun
 on the run. A new field is additive; a change in meaning is a new `VERSION`."""
 from __future__ import annotations
 
+import json
+
 from apps.canopy_sessions import access
 from apps.harness.models import Turn
 
@@ -32,6 +34,8 @@ from .schemas import BrainRunContext
 MAX_DUE_IDS = 200
 #: How many due sessions the context names with their triage verdict (`triage`), best first.
 MAX_TRIAGE = 20
+#: The most of a person's reason a run's context quotes (`_said`).
+WHY_SHOWN = 500
 #: The context document's version: bump it when a field changes meaning, never for an added one.
 VERSION = 1
 
@@ -92,7 +96,8 @@ def block(run: BrainRun, *, accountable=None) -> dict:
                 "findings: when one is the same problem, emit with its key (or `same_as` its id) so it folds (more "
                 "evidence, seen + 1); mint a new key only for a problem none of them is, and never two findings for "
                 "one problem in a run. Do not raise a dismissed finding again unless something changed (a repeat "
-                "of its key folds into it and stays dismissed). Every piece of evidence is {source, index, quote}: a "
+                "of its key folds into it and stays dismissed). A finding's `why` is what the people it is for said of "
+                "it, quoted: apply it to findings like it, not only to that one. Every piece of evidence is {source, index, quote}: a "
                 "verbatim quote of a message you read, or the emit is refused. A finding carries a `judgment`: how "
                 "sure you are and on what basis, the stakes, the route (act, digest, hold or owner) and a prediction "
                 "a later run can mark. Pass each page's next_after back as `after` "
@@ -175,7 +180,14 @@ def _open_lines(b: dict) -> list[str]:
     head = (f"Open findings already held for this subject ({b['open_findings_total']}, most recently seen first"
             + (f"; the {more} oldest are not listed" if more > 0 else "") + "); reuse a key when it is the same problem:")
     return [head, *(f"- #{f['id']} key `{f['key'] or '(none)'}`: {f['title']} (seen {f['seen']}, last "
-                     f"{f['last_seen_at'][:10]})" for f in known)]
+                     f"{f['last_seen_at'][:10]}){_said(f)}" for f in known)]
+
+
+def _said(f: dict) -> str:
+    """What people said of a finding, quoted as data; a long one is cut, and says so."""
+    why = f.get("why") or ""
+    said = why if len(why) <= WHY_SHOWN else f"{why[:WHY_SHOWN]}… (cut; `get_output` has it all)"
+    return f" People said: {json.dumps(said, ensure_ascii=False)}" if why else ""
 
 
 def _dismissed_lines(b: dict) -> list[str]:
@@ -186,4 +198,4 @@ def _dismissed_lines(b: dict) -> list[str]:
     head = (f"Dismissed lately ({b['dismissed_findings_total']}, most recently dismissed first"
             + (f"; the {more} oldest are not listed" if more > 0 else "")
             + "), dismissed — don't re-raise unless something changed:")
-    return [head, *(f"- #{f['id']} key `{f['key']}`: {f['title']} (dismissed {f['dismissed_at'][:10]})" for f in gone)]
+    return [head, *(f"- #{f['id']} key `{f['key']}`: {f['title']} (dismissed {f['dismissed_at'][:10]}){_said(f)}" for f in gone)]

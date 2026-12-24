@@ -197,3 +197,22 @@ def test_a_project_tasks_own_words_reach_the_agent(w):
         kind="task", body={"summary": "The weekly run stops at its size cap.", "first_step": "Measure it once."})
     brief = _as(w["owner"]).get(_url(w)).json()["brief"]
     assert "The weekly run stops at its size cap." in brief and "Measure it once." in brief
+
+
+def test_talking_starts_no_work_and_leaves_the_finding_where_it_is(w):
+    plan = _as(w["owner"]).get(_url(w)).json()
+    assert plan["talk"]["label"] == "Talk to Ada" and "starts nothing until you ask" in plan["talk"]["what_happens"]
+    got = _ask(w, purpose="talk", note="Is this still true?").json()
+    assert got["output"]["status"] == "open" and got["output"]["fix_session"]
+    session = Session.objects.get(pk=got["session_id"])
+    prompt = _prompt(got)
+    assert session.title.startswith("Talk: ") and session.close_when_finished is not True
+    assert "Start no work" in prompt and "`why`" in prompt and prompt.endswith("added: Is this still true?")
+    assert "asked you to talk with them about finding" in prompt
+    assert _ask(w, purpose="fix").json()["session_id"] == str(session.pk)          # deciding to fix it carries on there
+
+
+def test_an_agent_that_may_not_set_the_status_is_not_told_to_keep_a_reason(w):
+    _agent(w, "otto", w["ws"])
+    brief = _as(w["owner"]).get(_url(w, "?agent=otto")).json()["talk"]["brief"]
+    assert "set_output_status" not in brief and "`why`" not in brief and "to set it on the finding" in brief

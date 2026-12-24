@@ -22,8 +22,7 @@ export function Scorecard({ ws, version }: { ws: string; version: number }): JSX
       title="Learner scorecard"
       note={<>The last eight weeks of each target&apos;s findings that you may see. Taken up is the share of the decided
         ones that were accepted or done; it says learning was right only as far as somebody other than the agent running
-        it decided. Useful is what people said for themselves. Came back: a finding seen again
-        after it was done. Right when sure: of the predictions made at each confidence and checked since, how many
+        it decided. Came back: a finding seen again after it was done. Right when sure: of the predictions made at each confidence and checked since, how many
         held. Runs: its latest runs, one dot each, by whether it read all it was served (hover for what a run
         reported).</>}
     >
@@ -36,7 +35,6 @@ export function Scorecard({ ws, version }: { ws: string; version: number }): JSX
                 <Th>Target</Th>
                 <Th>Weekly findings</Th>
                 <Th align="right">Taken up</Th>
-                <Th align="right">Useful</Th>
                 <Th align="right">Open</Th>
                 <Th align="right">Faded</Th>
                 <Th align="right">Came back</Th>
@@ -59,10 +57,6 @@ export function Scorecard({ ws, version }: { ws: string; version: number }): JSX
                     {decided(t) > 0 && (
                       <span className="block text-xs text-muted-foreground">{t.by_people ?? 0} of {decided(t)} by a person</span>
                     )}
-                  </Td>
-                  <Td numeric align="right">
-                    {(t.useful ?? 0) + (t.not_useful ?? 0) === 0 ? <span className="text-muted-foreground">Nobody said</span>
-                      : `${t.useful ?? 0} yes, ${t.not_useful ?? 0} no`}
                   </Td>
                   <Td numeric align="right">{t.open_now ?? 0}</Td>
                   <Td numeric align="right">{t.faded_now ?? 0}</Td>
