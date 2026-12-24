@@ -79,7 +79,7 @@ Declared in `pyproject.toml`:
 
 ```bash
 uv run pytest -n 4 tests/test_agents.py           # the files you touched
-uv run pytest -n 4 -m guard                        # the guards
+uv run python scripts/guards.py                    # the guards
 uv run pytest -n 4 -p randomly tests/test_x.py     # in a random order, as CI runs it
 PYTEST_SHARD=2/2 uv run pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
 ```
