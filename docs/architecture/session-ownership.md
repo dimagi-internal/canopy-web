@@ -191,7 +191,8 @@ links. The one difference: a managed child is NOT also listed as
 its own top-level row while its parent's row is in the tree (`collapsedIds`); it shows only as the
 usual link under the parent. A handoff child keeps its own row as well as the link. A managed child
 whose parent has no row (filtered out, archived, not listed, or itself collapsed) keeps its own row,
-so nothing vanishes. "Started by me" also keeps sessions handed to you (`isMine`). The row menu offers Take over and Hand back
+so nothing vanishes. Opening a collapsed child opens its parent's folder and links, and the chat header
+links any session's parent (`frontend/src/components/chat/ParentSessionLink.tsx`). "Started by me" also keeps sessions handed to you (`isMine`). The row menu offers Take over and Hand back
 (`SessionContextMenu.tsx`); Session info shows ownership, owner agent, children and the log
 (`SessionInfoPanel.tsx`).
 

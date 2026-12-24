@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { fixRefText, outcomeText } from './BrainFindings'
+import { fixRefText, outcomeText } from './BrainFinding'
 
 describe('what fixed a finding, in words', () => {
   it('names a regression test by its repo, path and test', () => {

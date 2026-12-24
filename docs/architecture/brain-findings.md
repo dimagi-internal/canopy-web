@@ -41,6 +41,10 @@ finding's workspace and the ones below it, it is `outcome` on each done finding 
 status asks the learner's operator, or any agent of the finding's organisation that would answer them whole
 (`fixes.askable`), to `fix` it (it becomes `accepted`) or only to `check` whether it is already fixed (it stays as it
 is). Asking gives the agent no permission: one that may set the status closes it, any other reports back.
+A finding whose next step is a person's to choose carries a question. Asking `fix` with `answers` set to that question
+is the person's yes, and the brief says it covers what the question asks and nothing wider; without it the brief calls
+the question still open. A question that changed since the person read it is refused (409). Their own `note` is added
+after. The question stays with what the run wrote, inside the fence; only the yes and the note stand as the person's.
 
 **When it happened** (`apps/brain/happened.py`): `happened_at` is the time of the message its evidence quotes, read not
 stored; `last_seen_at` is when a run last read of it, often a day later. Compare a fix with the first, never the second.
@@ -94,7 +98,21 @@ marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/
 kept with the confidence it was made at (`scored`), and the scorecard counts them per band of confidence. An open finding
 is said again by the people who may set its status, or an admin agent under the same rule
 (`POST /api/w/<ws>/brain/outputs/{id}/restate`): its judgment and its words, never its evidence, as an `output.restated`
-event that names what changed and not the words. The Findings tab filters by next step.
+event that names what changed and not the words.
+
+## What a finding needs next (`apps/brain/needs.py`)
+
+`needs.of` is the one rule, sent as `needs` on every output and the groups of the Findings tab:
+
+- `answer`: open, and its next step is a person's to choose (`route: owner`), however sure the learner is.
+- `start`: open, at least `needs.SURE` sure, nothing to choose: an agent can take it on.
+- `working`: accepted.
+- `wait`: open but unsure, unrated, held (`route: hold`) or faded.
+- `read`: an update or a contributor page, which is read and not fixed.
+- `closed`: done, dismissed or a duplicate.
+
+`rank` is `review.score`, the order inside a group. The outputs list takes `status=live` or `closed` as well as one
+status, and `GET /api/w/<ws>/brain/outputs/{id}` reads one, so a link opens a finding however old it is.
 
 ## Run health (`apps/brain/health.py`, `alerts_run_health.py`)
 
@@ -120,8 +138,9 @@ only by the Wilson lower bound of people's acceptance in it (`MIN_BAND_PRECISION
 
 ## The weekly review (`apps/brain/review.py`, `GET /api/brain/review`)
 
-A person is asked to decide at most `review.CAP` findings a week, ranked by `review.score` (stakes, how unsure the
-learner was, a shadow proposal, how long it has waited, how often seen), never the whole inbox. Only findings they may
+A person is asked to decide at most `review.CAP` findings a week, never the whole inbox: those that need an answer or
+are ready to start (`needs`), ranked by `review.score` (how much it matters times how sure the learner is, then how
+far it reaches). Only findings they may
 decide (`findings.acts_for`), as themselves only. It is the Learning page's default tab ("This week",
 `frontend/src/pages/BrainReview.tsx`), with the auto-decider's agreement under it.
 

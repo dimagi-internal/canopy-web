@@ -34,6 +34,15 @@ describe('SessionContextMenu', () => {
     expect(onAction).toHaveBeenCalledWith({ kind: 'info' })
   })
 
+  it('asks an agent about it, except a private one', () => {
+    const onAction = open(session())
+    fireEvent.click(screen.getByTestId('ide-menu-ask-about'))
+    expect(onAction).toHaveBeenCalledWith({ kind: 'ask-about' })
+    cleanup()
+    open(session({ sensitive: true }))
+    expect(screen.queryByTestId('ide-menu-ask-about')).toBeNull()
+  })
+
   it('transfers to an eligible runner other than the current one', () => {
     const onAction = open(session(), [runner('cloud'), runner('laptop'), runner('off', { status: 'offline' })])
     fireEvent.click(screen.getByTestId('ide-menu-transfer'))

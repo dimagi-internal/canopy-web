@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import pathlib
 import subprocess
 import sys
 import warnings
@@ -16,7 +17,9 @@ from apps.common import log_every, request_timing
 from apps.common.log_format import JsonFormatter
 from apps.common.log_redact import RedactRequestDetail
 from apps.common.request_context import RequestIdFilter
-from tests.test_logs_carry_no_request_detail import ROOT, _production_env
+from tests.fixtures.production_settings import production_env
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 pytestmark = pytest.mark.django_db
 
@@ -137,7 +140,7 @@ for name in ("httpx", "httpx2", "dulwich.server", "mcp.server.streamable_http_ma
     logging.getLogger(name).info("a call to http://x/api/secret-id")
 logging.getLogger("uvicorn.error").error("Exception in ASGI application\\n", exc_info=ValueError("no"))
 """
-    out = subprocess.run([sys.executable, "-c", code], env=_production_env(), capture_output=True, text=True, cwd=ROOT)
+    out = subprocess.run([sys.executable, "-c", code], env=production_env(), capture_output=True, text=True, cwd=ROOT)
     assert out.returncode == 0, out.stderr
     got = [json.loads(line) for line in out.stderr.splitlines() if line.strip()]
     ours = [(x["logger"], x["message"].strip()[:29]) for x in got if x["logger"].startswith(("uvicorn", "py.", "http", "dul", "mcp"))]

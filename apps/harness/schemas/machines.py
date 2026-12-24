@@ -18,6 +18,36 @@ class ProgramMemoryIn(Schema):
     mb: int = Field(ge=0, le=10**8)
 
 
+class DiskAgentIn(Schema):
+    agent: str = Field(max_length=100)
+    sessions_mb: int = Field(ge=0, le=10**9)
+    caches_mb: int = Field(ge=0, le=10**9)
+    other_mb: int = Field(ge=0, le=10**9)
+
+
+class DiskSessionIn(Schema):
+    session: uuid.UUID
+    agent: str = Field("", max_length=100)
+    mb: int = Field(ge=0, le=10**9)
+
+
+class DiskFolder(Schema):
+    name: str = Field(max_length=200)
+    mb: int = Field(ge=0, le=10**9)
+
+
+class DiskUseIn(Schema):
+    """What this runner's agents and sessions hold on the machine's disk."""
+
+    took_s: float = Field(0, ge=0, le=10**6)  # to measure
+    partial: bool = False  # cut short at its time limit: something is missing
+    agents: list[DiskAgentIn] = Field(default=[], max_length=500)
+    sessions: list[DiskSessionIn] = Field(default=[], max_length=200)  # the largest
+    session_count: int = Field(0, ge=0, le=10**6)  # all there are
+    shared_mb: int = Field(0, ge=0, le=10**9)  # the runner's own files, and what its agents share
+    folders: list[DiskFolder] = Field(default=[], max_length=100)  # of no runner
+
+
 class MachineSampleIn(Schema):
     """One minute of a box (`models.MachineSample`). A fact it could not read is left out."""
 
@@ -41,6 +71,7 @@ class MachineSampleIn(Schema):
     turns_mb: int | None = Field(None, ge=0, le=10**8)
     turn_memory: list[TurnMemoryIn] = Field(default=[], max_length=200)
     outside_turns: list[ProgramMemoryIn] = Field(default=[], max_length=20)
+    disk_use: DiskUseIn | None = None  # on the first sample after a measurement
 
 
 class RunnerWarningIn(Schema):
@@ -113,6 +144,7 @@ class MachineOut(Schema):
     recorded_minutes: int = 0
     expected_minutes: int = 0
     first_sample_at: dt.datetime | None = None
+    disk_largest: list[DiskFolder] = []  # the agents that hold the most, on the list only
 
 
 class MachineAgentOut(Schema):
@@ -175,6 +207,48 @@ class ProgramMemoryOut(Schema):
     mb: int
 
 
+class DiskAgentOut(Schema):
+    agent: str  # "" for the agents the caller cannot see, together
+    mb: int
+    sessions_mb: int
+    caches_mb: int  # downloads and tools of its own, which can be fetched again
+    other_mb: int
+    change_mb: int | None = None  # since `compared_to`
+
+
+class DiskSessionOut(Schema):
+    # Blank unless the caller may read the session.
+    session_id: uuid.UUID | None = None
+    workspace: str = ""
+    title: str = ""
+    agent: str = ""
+    mb: int
+    change_mb: int | None = None
+
+
+class DiskPointOut(Schema):
+    at: dt.datetime
+    mb: list[int]  # of each of `lines`
+
+
+class MachineDiskOut(Schema):
+    """Where the machine's disk goes, as last measured in the range (about every half hour)."""
+
+    measured_at: dt.datetime
+    compared_to: dt.datetime | None = None  # the first measurement in the range
+    partial: bool = False
+    used_mb: int
+    agents: list[DiskAgentOut]
+    sessions: list[DiskSessionOut]  # the largest
+    session_count: int
+    shared_mb: int  # every agent's: the runner's own files and the plugins
+    folders: list[DiskFolder]
+    rest_mb: int  # the system, and what nothing measured
+    step_seconds: int
+    lines: list[str]  # the agents drawn, largest first
+    points: list[DiskPointOut]
+
+
 class MachineDetailOut(Schema):
     since: dt.datetime
     until: dt.datetime
@@ -183,3 +257,4 @@ class MachineDetailOut(Schema):
     turns: list[MachineTurnOut]
     turns_cut: bool = False  # more ran than are listed
     outside_turns: list[ProgramMemoryOut] = []  # as of the newest sample
+    disk: MachineDiskOut | None = None  # None until the machine was measured in the range

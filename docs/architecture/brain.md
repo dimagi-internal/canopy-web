@@ -430,7 +430,8 @@ count. `tests/test_brain_workspace_scope.py` pins each role's slice.
   an output's citation of it, is a count (`state.run_page`, `api_admin._cited`). A sub-workspace's owner never sees a
   sibling's or a parent's aggregate, runs or findings; a canopy admin also sees the unscoped runs. The runs list reads
   again while one is open.
-- **Tabs.** Findings (`frontend/src/pages/BrainFindings.tsx`). A quote names a source id, mapped to a
+- **Tabs.** Findings (`frontend/src/pages/BrainFindings.tsx`, one finding in `BrainFinding.tsx`), in a group per thing
+  it needs next (brain-findings.md § What a finding needs next). A quote names a source id, mapped to a
   session only through `source_sessions` (sessions the viewer reads, `api_admin._cited`). The decision on a finding is
   done, dismissed, or **ask an operator to fix it** (`apps/brain/fixes.py`): the person's own conversation with
   `fixes.fixer`, never an agent of another organisation since the brief carries what the run read, the plan shown

@@ -1,0 +1,57 @@
+"""What an output needs next, and from whom: the one rule that sorts the Learning page, so no screen works it out again.
+
+- `answer`: the fix turns on a choice only a person makes (`judgment.route` is `owner`), put to them as its question.
+- `start`: nothing is left to choose and learning is at least `SURE` sure; an agent can do it once it is asked.
+- `working`: someone took it up (`accepted`).
+- `wait`: too little to act on yet: held by its run, under `SURE`, never rated, or not seen again lately (faded).
+- `read`: words to read, not a problem to fix (`READING`).
+- `closed`: done, dismissed or merged away.
+
+A question waits for its answer however unsure learning is of it: only the ranking (`review.score`) puts it lower."""
+from __future__ import annotations
+
+from apps.agents.models import Agent, AgentProject
+
+from . import findings, judgment
+from .models import BrainOutput, LearningGroup
+
+ANSWER, START, WORKING, WAIT, READ, CLOSED = "answer", "start", "working", "wait", "read", "closed"
+#: The kinds of output that are something to read.
+READING = ("update_draft", "contributor_page")
+#: How sure learning must be before a finding is offered as ready to start: more likely right than not.
+SURE = 0.5
+
+
+def of(out: BrainOutput, *, faded: bool) -> str:
+    """What `out` needs next; `faded` is `findings.faded` of it, which the caller reads once per page."""
+    if out.status not in findings.FOLDS_INTO:
+        return CLOSED
+    if out.kind in READING:
+        return READ
+    if out.status == findings.ACCEPTED:
+        return WORKING
+    j = out.judgment or {}
+    if faded or j.get("route") == judgment.HOLD:
+        return WAIT
+    if j.get("route") == judgment.OWNER:
+        return ANSWER
+    return START if (j.get("confidence") or 0) >= SURE else WAIT
+
+
+def question(out: BrainOutput) -> str:
+    """The one yes-or-no question `out` puts to a person, or "" when it asks none."""
+    j = out.judgment or {}
+    return str(j.get("question") or "").strip() if j.get("route") == judgment.OWNER else ""
+
+
+def about(rows) -> dict[int, str]:
+    """What each of `rows` is about, by name: its project, learning group or agent. "" for canopy as a whole and for a
+    person, whom the page never names here. For rows the reader already sees, each kind read once."""
+    ids = {o.pk: (o.subject_project_id, o.subject_group_id, o.subject_agent_id) for o in rows}
+
+    def names(model, at: int) -> dict[int, str]:
+        wanted = {i[at] for i in ids.values() if i[at] is not None}
+        return dict(model.objects.filter(pk__in=wanted).values_list("pk", "name")) if wanted else {}
+
+    projects, groups, agents = names(AgentProject, 0), names(LearningGroup, 1), names(Agent, 2)
+    return {pk: projects.get(p) or groups.get(g) or agents.get(a) or "" for pk, (p, g, a) in ids.items()}

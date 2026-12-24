@@ -39,13 +39,19 @@ export async function getBrainScorecard(ws: string): Promise<BrainScorecard> {
   return unwrap(await apiV2.GET('/api/brain/scorecard', { headers: pin(ws) }), 'Failed to load the scorecard') as BrainScorecard
 }
 
-/** How many findings one read of the list asks for, newest first. */
-export const OUTPUTS_READ = 300
+/** How many findings one read of the list asks for, newest first: the most the server gives. */
+export const OUTPUTS_READ = 500
 
-/** What learning produced at `ws` that you may see. */
-export async function listBrainOutputs(ws: string): Promise<BrainOutput[]> {
-  const res = await apiV2.GET('/api/brain/outputs/', { params: { query: { limit: OUTPUTS_READ } }, headers: pin(ws) })
+/** What learning produced at `ws` that you may see: `live` (open or being fixed) or `closed`. */
+export async function listBrainOutputs(ws: string, status: 'live' | 'closed'): Promise<BrainOutput[]> {
+  const res = await apiV2.GET('/api/brain/outputs/', { params: { query: { limit: OUTPUTS_READ, status } }, headers: pin(ws) })
   return unwrap(res, 'Failed to load outputs') as BrainOutput[]
+}
+
+/** One thing learning produced, whatever its status or age. */
+export async function getBrainOutput(ws: string, id: number): Promise<BrainOutput> {
+  const res = await apiV2.GET('/api/brain/outputs/{output_id}', { params: { path: { output_id: id } }, headers: pin(ws) })
+  return unwrap(res, 'Could not load that finding') as BrainOutput
 }
 
 export type BrainReview = components['schemas']['BrainReviewOut']
@@ -180,11 +186,16 @@ export async function getFixPlan(ws: string, id: number, agent = ''): Promise<Br
   return unwrap(res, 'Could not load what asking does') as BrainFixPlan
 }
 
-/** Ask an agent to fix a finding (it becomes Fixing) or to check whether it is already fixed (it stays as it is):
- * your conversation with that agent about it. */
-export async function askFix(ws: string, id: number, body: { agent?: string; purpose?: 'fix' | 'check' } = {}): Promise<BrainFixStarted> {
+/** Ask an agent to fix a finding (it becomes Being fixed) or to check whether it is already fixed (it stays as it is):
+ * your conversation with that agent about it. `answers` is the question you say yes to, as you read it; `note` is
+ * anything else you tell the agent. */
+export async function askFix(ws: string, id: number, body: {
+  agent?: string; purpose?: 'fix' | 'check'; answers?: string; note?: string
+} = {}): Promise<BrainFixStarted> {
   const res = await apiV2.POST('/api/brain/outputs/{output_id}/fix', {
-    params: { path: { output_id: id } }, body: { agent: body.agent ?? '', purpose: body.purpose ?? 'fix' }, headers: pin(ws),
+    params: { path: { output_id: id } },
+    body: { agent: '', purpose: 'fix', answers: '', note: '', ...body },
+    headers: pin(ws),
   })
   return unwrap(res, 'Could not ask the agent') as BrainFixStarted
 }

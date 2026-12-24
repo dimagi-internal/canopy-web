@@ -170,12 +170,19 @@ class BrainOutputFixPlanOut(StrictModel):
     brief: str = Field("", description="The message the agent gets, word for word.")
     continues: bool = Field(False, description="You already have a conversation with this agent about it: "
                             "asking continues it.")
+    question: str = Field("", description="The yes-or-no question asking for the fix answers yes to, if it puts one: "
+                          "send it back as `answers`.")
 
 
 class BrainOutputFixIn(StrictModel):
     agent: str = Field("", description="The slug of the agent to ask, one of the plan's `agents`. Left out, the "
                        "learner's operator.")
     purpose: Literal["fix", "check"] = Field("fix", description="`fix` it, or only `check` whether it is already fixed.")
+    answers: str = Field("", max_length=400, description="With `fix`: the question you are saying yes to, exactly as "
+                         "the plan gave it. Refused (409) if the finding asks something else by now. Left out of one "
+                         "that asks, the agent is told the question is still open.")
+    note: str = Field("", max_length=2000, description="Anything you want to tell the agent, in your own words: added "
+                      "to the brief as yours.")
 
 
 class BrainFixRef(StrictModel):
@@ -243,6 +250,12 @@ class BrainOutputOut(StrictModel):
     judgment: dict = Field(default_factory=dict, description="A finding's {confidence, basis, stakes, route, question, "
                            "prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, "
                            "at}], link}.")
+    needs: str = Field("", description="What it needs next (`apps/brain/needs.py`). answer: a person's yes or no to "
+                       "its question. start: nothing to choose; an agent can do it once asked. working: someone took it "
+                       "up. wait: too little to act on yet. read: an update or page, nothing to fix. closed.")
+    rank: float = Field(0, description="How much it matters times how sure learning is; higher is first.")
+    about: str = Field("", description="The name of the project, learning group or agent it is about; empty for canopy "
+                       "as a whole.")
     may_set_status: bool = Field(False, description="Whether you may change its status, or restate it.")
     fixer: BrainOutputAgent | None = Field(None, description="The agent asked unless you choose another: its "
                                            "learner's operator.")

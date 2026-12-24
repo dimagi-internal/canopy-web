@@ -5,12 +5,12 @@ import { getBrainReview, type BrainOutput, type BrainReview as Review } from '@/
 import { Td, Th } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
 import { BrainAudits } from './BrainAudits'
-import { FindingRow } from './BrainFindings'
+import { FindingRow } from './BrainFinding'
 
 // THIS WEEK'S REVIEW (/w/:workspace/brain, the default tab): the audits drawn for the viewer (`BrainAudits.tsx`), then
-// the few open findings the viewer should decide, ranked by
-// the server (`apps/brain/review.py`: stakes, how unsure the learner was, whether the shadow auto-decider proposed
-// something, how long it waited), never the whole inbox. Deciding one here is the Findings tab's own row. Below, how
+// the few open findings that need the viewer's answer or can be started now, ranked by the server
+// (`apps/brain/review.py`: how much each matters times how sure learning is), never the whole inbox. Each is the
+// Findings tab's own row. Below, how
 // often people have agreed with the shadow auto-decider (`apps/brain/autodecide.py`): it changes nothing until that
 // agreement is high enough, over enough decisions, for its gate to open.
 
@@ -28,11 +28,11 @@ export function BrainReview({ ws }: { ws: string }): JSX.Element {
       <BrainAudits ws={ws} />
       <section aria-label="This week's review" className="space-y-2">
         <header>
-          <h2 className="text-[14px] font-semibold text-foreground">Decide these this week</h2>
+          <h2 className="text-[14px] font-semibold text-foreground">Most worth your time this week</h2>
           <p className="text-[12px] text-muted-foreground">
             {data.open === 0 ? 'Nothing is waiting on you.'
-              : `The ${data.findings.length} of ${data.open} open findings you can decide that matter most`
-                + `${decided ? ` — ${decided} done` : ''}. The rest stay in Findings.`}
+              : `The top ${data.findings.length} of ${data.open} that need your answer or are ready to hand off, by how much each `
+                + `matters and how sure learning is${decided ? ` (${decided} dealt with)` : ''}. The rest are in Findings.`}
           </p>
         </header>
         {rowError && <p className="text-[12px] text-destructive">{rowError}</p>}
