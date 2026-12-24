@@ -369,3 +369,101 @@ def test_only_the_shown_page_is_marked_and_once_for_every_organisation(world, mo
     assert {r["workspace"] for r in c.get("/api/me/sessions/").json()} == {"dimagi", "other"}
     assert marked[0] == 3, marked
     assert all(r["started_by_you"] for r in resp.json())
+
+
+def _organisation(user, slug):
+    ws = Workspace.objects.create(slug=slug, display_name=slug, created_by=user)
+    WorkspaceMembership.objects.create(workspace=ws, user=user, role=WorkspaceMembership.OWNER)
+    return ws
+
+
+def test_an_organisation_with_no_open_session_costs_one_small_query(world):
+    """Prod: 53 queries and half a second of Python for one list. The whole read rule (a 12 KB
+    statement) was built, compiled, planned and run for every organisation the person is in, most
+    of which hold no open session. Such a one is now asked only whether it holds any."""
+    def whole_rule():  # the statements that ask the read rule of every session of an organisation
+        c = Client()
+        c.force_login(world["jj"])
+        with CaptureQueriesContext(connection) as ctx:
+            c.get("/api/me/sessions/")
+        return sum("canopy_sessions_sessionparticipant" in q["sql"] and '"handoff_to_id"' in q["sql"]
+                   and "ORDER BY" in q["sql"] for q in ctx.captured_queries)
+
+    _session(world, 0, world["live"])
+    before, _ = _list(world["jj"])
+    empty = _organisation(world["jj"], "empty")
+    closed = _organisation(world["jj"], "closed")
+    Session.objects.create(workspace=closed, created_by=world["jj"], title="done", status=Session.ARCHIVED)
+    after, rows = _list(world["jj"])
+    assert [r["title"] for r in rows] == ["s0"]
+    assert after == before + 2, (before, after)
+    assert whole_rule() == 1
+    # The check is about open sessions only while open ones are asked for.
+    _, everything = _list(world["jj"], "/api/me/sessions/?state=all")
+    assert {r["title"] for r in everything} == {"s0", "done"}
+    # And it answers for the organisation as it is now.
+    Session.objects.create(workspace=empty, created_by=world["jj"], title="new")
+    _, rows = _list(world["jj"])
+    assert {r["title"] for r in rows} == {"s0", "new"}
+
+
+def test_a_second_organisation_with_sessions_costs_the_check_and_its_own_read(world):
+    """What ranks the rows (runners, open turns, last messages) is read once for every organisation
+    together, not once for each."""
+    from apps.canopy_sessions.models import RunnerBinding
+
+    here = _session(world, 0, world["live"])
+    RunnerBinding.objects.create(session=here, runner=world["live"], session_key="k0", thread_key="t0")
+    before, _ = _list(world["jj"])
+    other = _organisation(world["jj"], "other")
+    there = Session.objects.create(workspace=other, created_by=world["jj"], title="there")
+    RunnerBinding.objects.create(session=there, runner=world["live"], session_key="k1", thread_key="t1")
+    after, rows = _list(world["jj"])
+    assert {r["title"] for r in rows} == {"s0", "there"}
+    assert after == before + 2, (before, after)
+
+
+@pytest.mark.parametrize("path", ["/api/me/sessions/", "/api/canopy-sessions/"])
+def test_the_opening_and_last_message_are_not_asked_of_every_ranked_row(world, path):
+    """The list ranks every open session and shows a page: the opening is read for the page, the
+    last message only where no runner reports activity. Both still reach the row."""
+    from apps.canopy_sessions.models import Message, RunnerBinding
+
+    quiet, reported = _session(world, 0, world["live"]), _session(world, 1, world["live"])
+    seen = timezone.now() - timezone.timedelta(hours=3)
+    RunnerBinding.objects.create(session=reported, runner=world["live"], session_key="k", thread_key="t",
+                                 last_interacted_at=seen)
+    said = {}
+    for s in (quiet, reported):
+        Message.objects.create(session=s, role=Message.USER, typed=True, plaintext=f"please {s.title}", turn_index=0)
+        said[s.title] = Message.objects.create(session=s, role=Message.ASSISTANT, plaintext="ok", turn_index=1)
+    when = timezone.now() - timezone.timedelta(minutes=5)
+    Message.objects.filter(pk__in=[m.pk for m in said.values()]).update(created_at=when)
+    c = Client()
+    c.force_login(world["jj"])
+    with CaptureQueriesContext(connection) as ctx:
+        rows = {r["title"]: r for r in c.get(path).json()}
+    listing = [q["sql"] for q in ctx.captured_queries
+               if "canopy_sessions_runnerbinding" in q["sql"] and "ORDER BY" in q["sql"]
+               and '"canopy_sessions_session"."title"' in q["sql"]]
+    assert listing and not any("canopy_sessions_message" in q for q in listing)
+    assert {t: r["opening"] for t, r in rows.items()} == {"s0": "please s0", "s1": "please s1"}
+    from django.utils.dateparse import parse_datetime
+    assert parse_datetime(rows["s0"]["last_activity_at"]) == when
+    assert parse_datetime(rows["s1"]["last_activity_at"]) == seen
+
+
+def test_a_guests_app_conversation_is_listed_once_however_many_organisations_they_are_in(world):
+    """A guest's app conversations pass the tenant gate whatever organisation is read
+    (`access._guest_app_q`), so each one used to be a row per organisation."""
+    from apps.agents import app_entries
+
+    guest = get_user_model().objects.create_user(username="g", email="g@dimagi.com")
+    _organisation(guest, "one")
+    _organisation(guest, "two")
+    WorkspaceMembership.objects.create(workspace=world["ws"], user=guest, role=WorkspaceMembership.GUEST,
+                                       scope={"apps": {"notes": {}}})
+    s = Session.objects.create(workspace=world["ws"], created_by=guest, title="in the app", metadata={
+        app_entries.WORKSPACE_APP_KEY: app_entries.stamp_of("dimagi", "notes")})
+    _, rows = _list(guest)
+    assert [r["id"] for r in rows] == [str(s.pk)]

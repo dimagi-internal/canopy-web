@@ -169,12 +169,19 @@ def _filtered_sessions(
     since: dt.datetime | None = None,
     until: dt.datetime | None = None, runner: str = "", of_user: int | None = None,
     slack_channel: str = "", lineage: LineageFilter | None = None, agent: str = "",
+    ranked: bool = False,
 ):
     """Every session the caller may see, narrowed by the list filters, with
     `_last_msg_at`, `_activity` (= `last_activity_at`, computed in SQL) and
     `_opening` annotated. Unordered — each route orders it its own way. The
     list and the search route share it so a filter (and, above all, the
-    delegated-app scoping) cannot exist on one and not the other."""
+    delegated-app scoping) cannot exist on one and not the other.
+
+    `ranked`: for a list that reads every row, ranks it in Python and shows a page
+    (`api_read._ranked`). It leaves the three annotations out — each is a subquery per row
+    of every organisation read — since `_ranked` reads the last message only for the rows
+    whose runner reports no activity, and `transcript_read.prime_page` the opening only for
+    the page. A `since` / `until` window still brings `_activity`."""
     if state not in ("active", "archived", "all"):
         raise HttpError(422, "state must be one of: active, archived, all")
 
@@ -185,6 +192,10 @@ def _filtered_sessions(
         # The brain's project leg too: a row of one read only through it carries no words
         # (`session_row._brain_scrubbed`).
         _site_scoped(request, access.readable_sessions(request.user, workspace_slugs=slugs, brain=True))
+        # The rule's own tenant gate again, beside the semi-join instead of only inside it. It drops
+        # no row; without it Postgres judges `state` for every open session canopy holds and only
+        # then keeps this organisation's.
+        .filter(access.tenant_q(request.user, slugs))
         .select_related("agent", "created_by", "runner_binding", "runner_binding__runner",
                         "owner_agent", "handoff_to", "runner_binding__runner__owner", "runner_binding__runner__fleet",
                         "runner_binding__runner__fleet_tree")
@@ -277,7 +288,10 @@ def _filtered_sessions(
     # cursor can be applied to it.
     # No DISTINCT: the read rule is a semi-join (`access.readable_sessions`) and every
     # filter above is on the session or a single-valued relation, so a row is never repeated.
-    rows = transcript_read.with_activity(transcript_read.with_opening(rows))
+    if not ranked:
+        rows = transcript_read.with_activity(transcript_read.with_opening(rows))
+    elif since is not None or until is not None:
+        rows = transcript_read.with_activity(rows)
     # While filtering on a reaper/settle decision, the window is when it was decided.
     at = "reaped_at" if lineage is not None and lineage.windows_decision else "_activity"
     if since is not None:
@@ -285,7 +299,7 @@ def _filtered_sessions(
     if until is not None:
         rows = rows.filter(**{f"{at}__lt": _aware(until)})
     if state == "active":
-        rows = staleness.active(rows)
+        rows = staleness.active(rows, unseen=access.once("unseen_q", staleness.unseen_q))
     elif state == "archived":
         rows = rows.filter(Q(status=Session.ARCHIVED) | staleness.unseen_q())
     return rows

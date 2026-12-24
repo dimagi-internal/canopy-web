@@ -921,14 +921,21 @@ def readable_sessions(user, *, workspace_slugs=None, brain: bool = False):
     slugs = _tenant_slugs(user)
     if workspace_slugs is not None:
         slugs &= set(workspace_slugs)
-    legs = (Session.objects.filter(Q(workspace_id__in=slugs) | _guest_app_q(user))
-            .filter(visible_session_q(user, brain=brain)))
+    legs = Session.objects.filter(tenant_q(user, slugs)).filter(visible_session_q(user, brain=brain))
     # A semi-join, not the legs' joins plus DISTINCT: the legs OR across participants,
     # bindings and agents, so joined in place one session came back once per matching
     # row and DISTINCT ran over every column a caller annotates — the session list's
     # correlated subqueries (opening, last message, state, driving turn) were computed
     # for each duplicate, then compared. Here each session is one row, matched by id.
     return Session.objects.filter(pk__in=legs.values("pk"))
+
+
+def tenant_q(user, slugs) -> Q:
+    """`readable_sessions`' tenant gate alone: the sessions of these workspaces, and of a guest's apps.
+    NOT a read rule: it says nothing about who may read them. For a list that asks whether an
+    organisation holds any session at all before it builds the whole rule for it, and that names the
+    gate beside the rule, so the database narrows by workspace before it judges the rest."""
+    return Q(workspace_id__in=slugs) | _guest_app_q(user)
 
 
 def _guest_app_q(user) -> Q:
