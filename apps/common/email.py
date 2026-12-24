@@ -48,7 +48,7 @@ def _drop_suppressed(message) -> bool:
     for field in ("to", "cc", "bcc"):
         kept = [a for a in (getattr(message, field, None) or []) if _address(a) not in gone]
         setattr(message, field, kept)
-    logger.info("email %r not sent to %d test address(es)", message.subject, len(gone))
+    logger.info("email not sent to %d test address(es)", len(gone))
     return bool(message.recipients())
 
 
@@ -103,7 +103,6 @@ class NotConfiguredEmailBackend(BaseEmailBackend):
     def send_messages(self, email_messages) -> int:
         for message in email_messages or []:
             logger.warning(
-                "email not sent (CANOPY_EMAIL_ENABLED is off): %r to %s",
-                message.subject, ", ".join(message.recipients()),
+                "email not sent (CANOPY_EMAIL_ENABLED is off): to %d address(es)", len(message.recipients()),
             )
         return 0
