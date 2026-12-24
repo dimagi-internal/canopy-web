@@ -1,7 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Navigate, useLocation, useParams } from 'react-router-dom'
 import { getRunner } from '@/api/harness'
-import { WorkbenchSkeleton } from 'canopy-ui'
 import { scopedPath } from '@/lib/scopedLinks'
 
 // `/runners/:runnerId/:tab?` — a runner's page for a caller that knows the runner
@@ -22,5 +22,5 @@ export function RunnerRedirect(): JSX.Element {
       alive = false
     }
   }, [runnerId, tab, hash])
-  return to ? <Navigate to={to} replace /> : <div className="p-6"><WorkbenchSkeleton /></div>
+  return to ? <Navigate to={to} replace /> : <div className="p-6"><Loading rows={5} /></div>
 }

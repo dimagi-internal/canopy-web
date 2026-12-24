@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, confirmAction, Segmented, showNotice } from 'canopy-ui/ui'
+import { Button, confirmAction, Segmented, showNotice, Loading } from 'canopy-ui/ui'
 import {
   deleteNarrative,
   deleteNarrativeVersion,
@@ -328,7 +328,7 @@ export function NarrativeLanding({ slug }: { slug: string }) {
   }
 
   if (error) return <div className="p-8 text-sm text-destructive/90">Error: {error}</div>
-  if (!detail) return <div className="p-8 text-sm text-muted-foreground">Loading…</div>
+  if (!detail) return <Loading rows={5} className="p-8" />
 
   const currentVersion = detail.current_version?.version ?? null
 
@@ -337,7 +337,7 @@ export function NarrativeLanding({ slug }: { slug: string }) {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0">
           <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Narrative</div>
-          <h1 className="text-2xl font-semibold text-foreground">{detail.title || detail.slug}</h1>
+          <h1 className="text-xl font-semibold text-foreground">{detail.title || detail.slug}</h1>
           <div className="mt-1 flex items-center gap-3 text-xs text-muted-foreground">
             <span className="font-mono">{detail.slug}</span>
             {detail.phase && (

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Navigate, useParams } from 'react-router-dom'
-import { WorkbenchSkeleton } from 'canopy-ui'
 import { listCheckins } from '@/api/checkins'
 import { scopedPath } from '../../lib/scopedLinks'
 
@@ -25,5 +25,5 @@ export function LegacyGroupRedirect() {
       alive = false
     }
   }, [workspace, slug])
-  return to ? <Navigate to={to} replace /> : <div className="p-6"><WorkbenchSkeleton /></div>
+  return to ? <Navigate to={to} replace /> : <div className="p-6"><Loading rows={5} /></div>
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useSearchParams } from 'react-router-dom'
 import { confirmMyAddress, listMyAddresses, type PersonAddress } from '@/api/people'
 import { useAuth } from '@/auth/AuthProvider'
@@ -79,9 +80,7 @@ export function ContactDetailsPanel(): JSX.Element {
         </div>
       )}
       {error && <div className="mt-2 text-[12px] text-destructive">{error}</div>}
-      {addresses === null ? (
-        <div className="mt-3 h-10 animate-pulse rounded-lg bg-muted" />
-      ) : (
+      {addresses === null ? (!error && <Loading rows={1} className="mt-3" />) : (
         <MyAddressesEditor addresses={addresses} who={me} onChange={setAddresses} />
       )}
     </div>

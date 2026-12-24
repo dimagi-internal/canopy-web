@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useLocation, useOutletContext } from 'react-router-dom'
 import { listAgentSyncs, listAgentTurns, type AgentSyncOut, type AgentTurnOut } from '@/api/agents'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { SyncCard, TurnCard } from '@/components/agents/cards'
 import { Section } from '@/components/objectPage/settingsLayout'
-import { WorkbenchSkeleton } from 'canopy-ui'
 import { PageHeader } from '@/components/PageHeader'
 
 // Turns, and the periodic report on them.
@@ -44,7 +44,7 @@ export function AgentTurnsSection() {
     <div className="max-w-4xl px-6 py-8">
       <PageHeader title="Activity" count={turns?.length} />
       {turns === null ? (
-        <WorkbenchSkeleton />
+        <Loading rows={5} />
       ) : turns.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">
           No runs yet. A packaged run records the request it advanced, what the agent did, the
@@ -65,7 +65,7 @@ export function AgentTurnsSection() {
           description={`Periodic reviews ${agent.name} writes about its own work, with its own grades.`}
         >
           {reports === null ? (
-            <WorkbenchSkeleton />
+            <Loading rows={5} />
           ) : reports.length === 0 ? (
             <p className="text-[13px] text-muted-foreground">No status reports yet.</p>
           ) : (

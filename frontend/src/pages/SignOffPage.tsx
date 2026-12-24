@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { ApiError } from '@/api/problem'
 import { decideSignOff, getSignOff, type SignOffOut } from '@/api/signOffs'
 import { leavePage } from '@/lib/leavePage'
@@ -57,7 +57,7 @@ export function SignOffPage(): JSX.Element | null {
       </div>
     )
   }
-  if (!row) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (!row) return <Loading className="max-w-2xl" />
 
   async function decide(approve: boolean) {
     if (!row) return

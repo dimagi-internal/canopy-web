@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { Segmented } from 'canopy-ui/ui'
+import { Segmented, Loading } from 'canopy-ui/ui'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { LoadFailed } from '@/components/vault/LoadFailed'
 import type { VaultLogEntryOut } from '@/api/vault'
@@ -25,7 +25,7 @@ export function VaultLog({ load, onLoaded }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   if (failed) return <LoadFailed what="its log" />
-  if (entries === null) return <p className="text-[12px] text-muted-foreground">Loading…</p>
+  if (entries === null) return <Loading rows={2} />
   if (entries.length === 0) return <p className="text-[12px] text-muted-foreground">Nothing yet.</p>
   const shown = only === 'all' ? entries : entries.filter((e) => e.kind === only)
   return (
@@ -35,23 +35,25 @@ export function VaultLog({ load, onLoaded }: {
         { value: 'change', label: 'Changes', testId: 'vault-log-only-change' },
         { value: 'read', label: 'Reads', testId: 'vault-log-only-read' },
       ]} />
-      <table className="w-full text-[12px]">
-        <thead>
-          <Tr head="label">
-            <Th weight="normal">When</Th><Th weight="normal">Who</Th><Th weight="normal">What</Th><Th weight="normal">From</Th>
-          </Tr>
-        </thead>
-        <tbody className="divide-y divide-border">
-          {shown.map((e, i) => (
-            <tr key={`${e.at}-${i}`} data-testid="vault-log-row">
-              <Td density="cozy" tone="muted">{when(e.at)}</Td>
-              <Td density="cozy" tone="foreground">{e.who}</Td>
-              <Td density="cozy" tone="foreground">{e.what}</Td>
-              <Td density="cozy" tone="muted">{e.where}{e.turn_id ? ` · turn ${e.turn_id.slice(0, 8)}` : ''}</Td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12px]">
+          <thead>
+            <Tr head="label">
+              <Th weight="normal">When</Th><Th weight="normal">Who</Th><Th weight="normal">What</Th><Th weight="normal">From</Th>
+            </Tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {shown.map((e, i) => (
+              <tr key={`${e.at}-${i}`} data-testid="vault-log-row">
+                <Td density="cozy" tone="muted">{when(e.at)}</Td>
+                <Td density="cozy" tone="foreground">{e.who}</Td>
+                <Td density="cozy" tone="foreground">{e.what}</Td>
+                <Td density="cozy" tone="muted">{e.where}{e.turn_id ? ` · turn ${e.turn_id.slice(0, 8)}` : ''}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

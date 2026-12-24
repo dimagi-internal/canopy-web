@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { getPersonVaultWaits, type PersonVaultWaitsOut } from '@/api/vault'
 import { ObjectPage } from '@/components/objectPage/ObjectPage'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -57,7 +57,7 @@ export function ConfirmVaultKeyPage(): JSX.Element {
       </div>
     )
   }
-  if (!data) return <div className="h-8 w-64 animate-pulse rounded-md bg-muted" data-testid="confirm-key-loading" />
+  if (!data) return <Loading rows={1} className="w-64" data-testid="confirm-key-loading" />
 
   const who = data.name || data.email
   const pinned = [...new Set(data.vaults.flatMap((v) => v.pinned_jkts))]
@@ -113,29 +113,31 @@ export function ConfirmVaultKeyPage(): JSX.Element {
           </p>
         ) : (
           <>
-            <table className="w-full" data-testid="confirm-key-vaults">
-              <thead>
-                <Tr head="label">
-                  <Th weight="normal">Vault</Th>
-                  <Th weight="normal">Why they wait</Th>
-                  <Th weight="normal">Who can grant it</Th>
-                </Tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {data.vaults.map((v) => (
-                  <tr key={v.vault_id} data-testid={`confirm-key-vault-${v.vault_id}`}>
-                    <Td density="cozy" tone="foreground">
-                      <Link to={vaultLink(workspace, v)} className="hover:underline">{v.name}</Link>
-                      <span className="text-muted-foreground"> · {v.kind === 'agent' ? 'agent vault' : 'workspace vault'}</span>
-                    </Td>
-                    <Td density="cozy" tone="muted">{REASON[v.reason] ?? v.reason}</Td>
-                    <Td density="cozy" tone="muted">
-                      {v.can_grant ? 'you' : v.granters.length ? v.granters.join(', ') : 'nobody holding its key manages it'}
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="w-full" data-testid="confirm-key-vaults">
+                <thead>
+                  <Tr head="label">
+                    <Th weight="normal">Vault</Th>
+                    <Th weight="normal">Why they wait</Th>
+                    <Th weight="normal">Who can grant it</Th>
+                  </Tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {data.vaults.map((v) => (
+                    <tr key={v.vault_id} data-testid={`confirm-key-vault-${v.vault_id}`}>
+                      <Td density="cozy" tone="foreground">
+                        <Link to={vaultLink(workspace, v)} className="hover:underline">{v.name}</Link>
+                        <span className="text-muted-foreground"> · {v.kind === 'agent' ? 'agent vault' : 'workspace vault'}</span>
+                      </Td>
+                      <Td density="cozy" tone="muted">{REASON[v.reason] ?? v.reason}</Td>
+                      <Td density="cozy" tone="muted">
+                        {v.can_grant ? 'you' : v.granters.length ? v.granters.join(', ') : 'nobody holding its key manages it'}
+                      </Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
             {grantable.length > 0 ? (
               <section className="space-y-2 rounded-md border border-warning/40 bg-warning/10 p-3">

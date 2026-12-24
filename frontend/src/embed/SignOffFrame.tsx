@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { createCanopyClient, CanopyRestError, type CanopyClient } from 'canopy-client'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 
 import { credentialToJSON, toRequestOptions } from '../auth/webauthn'
 import type { SignOffOut } from '@/api/signOffs'
@@ -130,7 +130,7 @@ export function SignOffFrame({ link, app, signOffId }: { link: HostLink; app: st
         {row ? `${row.site} asks for your approval` : 'Approve with your passkey'}
       </h1>
       {loadError && <p className="mt-2 text-[13px] text-destructive" role="alert">{loadError}</p>}
-      {!row && !loadError && <div className="mt-3 h-16 animate-pulse rounded-md bg-muted" />}
+      {!row && !loadError && <Loading rows={2} className="mt-3" />}
       {row && (
         <>
           <p className="mt-2 text-[14px]" data-testid="sign-off-title">{row.action_title}</p>

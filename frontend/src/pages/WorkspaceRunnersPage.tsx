@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import {
   getRunnerTopology,
   listWorkspacePrivateRunners,
@@ -79,7 +79,7 @@ function Topology({ slug }: { slug: string }): JSX.Element {
     )
   }
   if (error) return <p className="text-[13px] text-destructive">{error}</p>
-  if (!topo) return <p className="text-[13px] text-muted-foreground">Loading…</p>
+  if (!topo) return <Loading />
 
   const agentCount = topo.workspaces.reduce((n, w) => n + w.agents.length, 0)
   const selectedRunner = selected ? runners.get(selected) : undefined
@@ -281,24 +281,26 @@ function PrivateRunners({ slug }: { slug: string }): JSX.Element | null {
       <h3 className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
         Your computers (used in Claude Code) · people running agents in their own Claude Code
       </h3>
-      <table className="w-full text-[12px]">
-        <tbody className="divide-y divide-border">
-          {rows.map((w) => (
-            <Tr key={w.id} className={clsx(w.retired && 'opacity-60')}>
-              <Td density="cozy-gap" tone="foreground">
-                {w.name} <span className="text-muted-foreground">— {w.owner_name}&rsquo;s computer</span>
-              </Td>
-              <Td density="cozy-gap">{w.agents.join(', ')}</Td>
-              <Td density="cozy-gap" tone="muted" numeric align="right">
-                {w.local_turns} direct turn{w.local_turns === 1 ? '' : 's'}
-              </Td>
-              <Td density="cozy" tone="muted" align="right">
-                {w.last_seen_at ? relativeAge(w.last_seen_at) : '—'}
-              </Td>
-            </Tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12px]">
+          <tbody className="divide-y divide-border">
+            {rows.map((w) => (
+              <Tr key={w.id} className={clsx(w.retired && 'opacity-60')}>
+                <Td density="cozy-gap" tone="foreground">
+                  {w.name} <span className="text-muted-foreground">— {w.owner_name}&rsquo;s computer</span>
+                </Td>
+                <Td density="cozy-gap">{w.agents.join(', ')}</Td>
+                <Td density="cozy-gap" tone="muted" numeric align="right">
+                  {w.local_turns} direct turn{w.local_turns === 1 ? '' : 's'}
+                </Td>
+                <Td density="cozy" tone="muted" align="right">
+                  {w.last_seen_at ? relativeAge(w.last_seen_at) : '—'}
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   )
 }

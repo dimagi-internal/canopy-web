@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { BackLink } from '@/components/BackLink'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import {
@@ -88,7 +88,7 @@ export function AccessRequestPage(): JSX.Element | null {
       </div>
     )
   }
-  if (!req) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (!req) return <Loading className="max-w-2xl" />
 
   async function decide(kind: 'approve' | 'deny') {
     if (!slug || !req) return

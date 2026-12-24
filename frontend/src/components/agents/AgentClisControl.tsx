@@ -70,43 +70,45 @@ export function AgentClisControl({ slug, initialClis, initialModels, canEdit }: 
   const rows = [...order, ...CLIS.filter((c) => !order.includes(c))]
   return (
     <div data-testid="agent-clis">
-      <table className="w-full text-[13px]">
-        <thead>
-          <Tr head="label">
-            <Th weight="normal" className="w-8">On</Th>
-            <Th weight="normal">CLI</Th>
-            <Th weight="normal">Model (blank = its default)</Th>
-            <Th weight="inherit" />
-          </Tr>
-        </thead>
-        <tbody>
-          {rows.map((cli) => {
-            const on = order.includes(cli)
-            const rank = order.indexOf(cli)
-            return (
-              <Tr rule="top" key={cli}>
-                <Td density="cozy">
-                  <input type="checkbox" checked={on} onChange={() => toggle(cli)} aria-label={`Run on ${cliLabel(cli)}`} />
-                </Td>
-                <Td density="cozy" tone="foreground">{on ? `${rank + 1}. ` : ''}{cliLabel(cli)}</Td>
-                <Td density="cozy">
-                  <input value={models[cli] ?? ''} disabled={!on} aria-label={`${cliLabel(cli)} model`}
-                         onChange={(e) => { touch(); setModels((m) => ({ ...m, [cli]: e.target.value })) }}
-                         className="w-48 font-mono" />
-                </Td>
-                <Td density="cozy" align="right">
-                  {on && rank > 0 && (
-                    <Button onClick={() => prefer(cli)}
-                            variant="outline" size="xs">
-                      Prefer {cliLabel(cli)}
-                    </Button>
-                  )}
-                </Td>
-              </Tr>
-            )
-          })}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[13px]">
+          <thead>
+            <Tr head="label">
+              <Th weight="normal" className="w-8">On</Th>
+              <Th weight="normal">CLI</Th>
+              <Th weight="normal">Model (blank = its default)</Th>
+              <Th weight="inherit" />
+            </Tr>
+          </thead>
+          <tbody>
+            {rows.map((cli) => {
+              const on = order.includes(cli)
+              const rank = order.indexOf(cli)
+              return (
+                <Tr rule="top" key={cli}>
+                  <Td density="cozy">
+                    <input type="checkbox" checked={on} onChange={() => toggle(cli)} aria-label={`Run on ${cliLabel(cli)}`} />
+                  </Td>
+                  <Td density="cozy" tone="foreground">{on ? `${rank + 1}. ` : ''}{cliLabel(cli)}</Td>
+                  <Td density="cozy">
+                    <input value={models[cli] ?? ''} disabled={!on} aria-label={`${cliLabel(cli)} model`}
+                           onChange={(e) => { touch(); setModels((m) => ({ ...m, [cli]: e.target.value })) }}
+                           className="w-48 font-mono" />
+                  </Td>
+                  <Td density="cozy" align="right">
+                    {on && rank > 0 && (
+                      <Button onClick={() => prefer(cli)}
+                              variant="outline" size="xs">
+                        Prefer {cliLabel(cli)}
+                      </Button>
+                    )}
+                  </Td>
+                </Tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
       <div className="mt-2 flex items-center gap-2">
         <Button onClick={save} disabled={!dirty || busy || order.length === 0}
                 variant="outline" size="sm">

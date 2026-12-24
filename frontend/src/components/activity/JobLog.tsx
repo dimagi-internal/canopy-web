@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { Loading } from 'canopy-ui/ui';
 import { getTurn } from "@/api/harness";
 import { listTurnEvents } from "@/api/turns";
 import { usePolled } from "@/hooks/usePolled";
@@ -65,7 +66,7 @@ export function JobLog({ turnId, resultNote, status }: { turnId: string; resultN
         error ? (
           <p className="text-xs text-destructive">{error.message || "Failed to load the output"}</p>
         ) : (
-          <p className="text-xs text-muted-foreground">Loading output…</p>
+          <Loading label="Loading output…" rows={2} />
         )
       ) : data.text === "" ? (
         <p className="text-xs text-muted-foreground">{going ? "Nothing printed yet." : "The job printed nothing."}</p>

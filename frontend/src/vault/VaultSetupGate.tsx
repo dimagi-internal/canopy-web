@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { getKeyset, getVaultSetup } from '@/api/vault'
 import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import { registerThisDevice } from '@/api/passkeys'
@@ -54,7 +54,7 @@ export function VaultSetupGate({ children }: { children: ReactNode }) {
   if (required === null) {
     return (
       <div className="min-h-screen bg-background text-muted-foreground flex items-center justify-center text-sm">
-        Loading…
+        <Loading inline />
       </div>
     )
   }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Loading } from 'canopy-ui/ui';
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Button } from 'canopy-ui/ui';
 import { ViewTabs } from '@/components/objectPage/ObjectTabs';
@@ -124,7 +125,7 @@ export default function ActivityPage() {
       {error && <p className="text-sm text-destructive">{error}</p>}
 
       {!error && (turns === null ? (
-        <SkeletonRows />
+        <Loading rows={5} />
       ) : shown.length === 0 ? (
         <NoRuns hasTurns={(turns ?? []).length > 0} />
       ) : (
@@ -258,16 +259,6 @@ function FilterRow({ label, value, options, onChange, display = (o) => o }: {
         {options.map((o) => (<option key={o} value={o}>{display(o)}</option>))}
       </select>
     </label>
-  );
-}
-
-function SkeletonRows() {
-  return (
-    <div className="space-y-2" aria-busy="true">
-      {Array.from({ length: 6 }).map((_, i) => (
-        <div key={i} className="h-8 animate-pulse rounded bg-muted" />
-      ))}
-    </div>
   );
 }
 

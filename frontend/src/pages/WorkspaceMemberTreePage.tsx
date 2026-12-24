@@ -10,6 +10,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  Loading,
 } from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { useAuth } from '@/auth/AuthProvider'
@@ -170,9 +171,7 @@ export function WorkspaceMemberTreePage(): JSX.Element | null {
         </label>
       </div>
 
-      {tree === null || rows === null ? (
-        <div className="h-32 animate-pulse rounded-lg bg-muted" />
-      ) : (
+      {tree === null || rows === null ? (!loadError && <Loading />) : (
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>

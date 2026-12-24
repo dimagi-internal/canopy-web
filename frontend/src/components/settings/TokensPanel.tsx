@@ -154,46 +154,48 @@ export function TokensPanel() {
       {tokens.length === 0 ? (
         <p className="text-sm text-muted-foreground">No tokens yet.</p>
       ) : (
-        <table className="w-full text-xs">
-          <thead>
-            <Tr head="plain">
-              <Th>Label</Th>
-              <Th>Created</Th>
-              <Th>Last used</Th>
-              <Th>Status</Th>
-              <Th density="none" weight="inherit" />
-            </Tr>
-          </thead>
-          <tbody>
-            {tokens.map((t) => (
-              <Tr rule="top" key={t.id}>
-                <Td density="cozy" tone="secondary">{t.label}</Td>
-                <Td density="cozy" tone="muted">{t.created_at.slice(0, 10)}</Td>
-                <Td density="cozy" tone="muted">
-                  <span className={recentlyUsed(t) && !t.revoked_at ? 'text-foreground' : undefined}>
-                    {t.last_used_at ? relativeAge(t.last_used_at) : 'never'}
-                  </span>
-                  {t.last_used_client && (
-                    <div className="max-w-[28ch] truncate" title={t.last_used_client}>
-                      {t.last_used_client}
-                    </div>
-                  )}
-                </Td>
-                <Td density="cozy" tone="muted">{tokenStatus(t)}</Td>
-                <Td density="cozy" align="right">
-                  {t.revoked_at ? null : (
-                    <Button
-                      onClick={() => void onRevoke(t)}
-                      variant="link-danger" size="inline"
-                    >
-                      Revoke
-                    </Button>
-                  )}
-                </Td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <Tr head="plain">
+                <Th>Label</Th>
+                <Th>Created</Th>
+                <Th>Last used</Th>
+                <Th>Status</Th>
+                <Th density="none" weight="inherit" />
               </Tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {tokens.map((t) => (
+                <Tr rule="top" key={t.id}>
+                  <Td density="cozy" tone="secondary">{t.label}</Td>
+                  <Td density="cozy" tone="muted">{t.created_at.slice(0, 10)}</Td>
+                  <Td density="cozy" tone="muted">
+                    <span className={recentlyUsed(t) && !t.revoked_at ? 'text-foreground' : undefined}>
+                      {t.last_used_at ? relativeAge(t.last_used_at) : 'never'}
+                    </span>
+                    {t.last_used_client && (
+                      <div className="max-w-[28ch] truncate" title={t.last_used_client}>
+                        {t.last_used_client}
+                      </div>
+                    )}
+                  </Td>
+                  <Td density="cozy" tone="muted">{tokenStatus(t)}</Td>
+                  <Td density="cozy" align="right">
+                    {t.revoked_at ? null : (
+                      <Button
+                        onClick={() => void onRevoke(t)}
+                        variant="link-danger" size="inline"
+                      >
+                        Revoke
+                      </Button>
+                    )}
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

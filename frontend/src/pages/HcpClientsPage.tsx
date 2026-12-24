@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 
-import { Button, confirmAction } from 'canopy-ui/ui'
+import { Button, confirmAction, Loading } from 'canopy-ui/ui'
 import { PageHeader } from '@/components/PageHeader'
 import { MY_CATEGORIES, listHcpClients, listHcpScopes, registerHcpClient, updateHcpClient } from '../api/people'
 import type { HcpClientRow } from '../api/people'
@@ -127,7 +127,7 @@ export function HcpClientsPage() {
   }
 
   if (error) return <div className="max-w-4xl text-destructive">{error}</div>
-  if (clients === null || held === null) return <div className="p-6 text-muted-foreground">Loading…</div>
+  if (clients === null || held === null) return <Loading rows={5} className="p-6" />
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 px-4 py-8">

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { WorkbenchSkeleton } from 'canopy-ui'
-import { StatusBadge } from 'canopy-ui/ui'
+import { StatusBadge, Loading } from 'canopy-ui/ui'
 import { BackLink } from '@/components/BackLink'
 import { getHuddle, type Huddle } from '@/api/huddles'
 import { getHuddleThreads } from '@/api/threads'
@@ -189,7 +188,7 @@ export function HuddlePage() {
     return (
       <div className="mx-auto max-w-7xl p-6">
         <BackLink to={scopedPath(workspace, '/huddles')}>Huddles</BackLink>
-        {error ? <p className="mt-4 text-sm text-destructive">Couldn’t load this huddle: {error}</p> : <div className="mt-4"><WorkbenchSkeleton /></div>}
+        {error ? <p className="mt-4 text-sm text-destructive">Couldn’t load this huddle: {error}</p> : <div className="mt-4"><Loading rows={5} /></div>}
       </div>
     )
   }

@@ -90,9 +90,9 @@ export function GuidePage() {
                 id={s.path}
                 className="scroll-mt-20 rounded-lg border border-border bg-card p-4"
               >
-                <div className="flex items-baseline justify-between gap-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                   <h3 className="text-sm font-semibold text-foreground">{s.title}</h3>
-                  <code className="shrink-0 text-[11px] text-foreground-subtle">{s.path}</code>
+                  <code className="min-w-0 break-all text-[11px] text-foreground-subtle">{s.path}</code>
                 </div>
                 <p className="mt-2 text-[13px] leading-relaxed text-foreground-secondary">{s.use}</p>
               </article>

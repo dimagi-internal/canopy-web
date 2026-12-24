@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Button, confirmAction } from 'canopy-ui/ui'
+import { BackLink } from '@/components/BackLink'
+import { PageHeader } from '@/components/PageHeader'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Button, confirmAction, Loading } from 'canopy-ui/ui'
 import {
   deleteDynamicView,
   getDynamicView,
@@ -107,7 +109,7 @@ export default function DynamicViewPage() {
   )
 
   if (error) return <div className="p-6 text-sm text-destructive">Couldn’t load the view: {error}</div>
-  if (!view || !shown || !scope) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>
+  if (!view || !shown || !scope) return <Loading rows={5} className="p-6" />
 
   const setEditing = (on: boolean) => {
     const next = new URLSearchParams(search)
@@ -119,23 +121,16 @@ export default function DynamicViewPage() {
   return (
     // pb-28: room under the view for the site-wide floating "Canopy AI" button.
     <div className="mx-auto max-w-6xl p-6 pb-28">
-      <header className="mb-4 flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-xs text-muted-foreground">
-            <Link className="hover:underline" to={scoped('/views')}>Views</Link>
-            {' · '}
-            {view.project ? (
-              <Link className="hover:underline" to={scoped(`/projects/${view.project}`)}>{view.project_name ?? view.project}</Link>
-            ) : (
-              workspaceName
-            )}
-          </div>
-          <h1 className="text-2xl font-semibold">{view.title}</h1>
-          {view.description && <p className="max-w-prose text-sm text-muted-foreground">{view.description}</p>}
+      <BackLink to={scoped(view.project ? `/projects/${view.project}` : '/views')}>{view.project ? view.project_name ?? view.project : 'Views'}</BackLink>
+      <PageHeader
+        className="mt-1"
+        title={view.title}
+        subtitle={<>
+          {view.description && <p className="max-w-prose">{view.description}</p>}
           <DeclaredTasks tasks={view.agent_tasks} taskActions={view.task_actions} className="mt-1" />
           <DeclaredConnections connections={view.connections as DeclaredConnection[] | undefined} className="mt-1" />
-        </div>
-        <div className="flex items-center gap-2 text-sm">
+        </>}
+        actions={<>
           <span className="text-xs text-muted-foreground">v{view.version}</span>
           <Button variant="outline" size="sm" onClick={() => setShowHistory((s) => !s)}>
             History
@@ -145,8 +140,8 @@ export default function DynamicViewPage() {
               {editing ? 'Close editor' : 'Edit'}
             </Button>
           )}
-        </div>
-      </header>
+        </>}
+      />
 
       {showHistory && <History view={view} canEdit={canEdit} onRestored={(v) => setView(v)} />}
 
@@ -290,33 +285,35 @@ function History({ view, canEdit, onRestored }: { view: DynamicView; canEdit: bo
   return (
     <div className="mb-4 rounded-lg border border-border bg-card p-3">
       {error && <div className="text-sm text-destructive">{error}</div>}
-      {!revs && !error && <div className="text-sm text-muted-foreground">Loading…</div>}
+      {!revs && !error && <Loading />}
       {revs && (
-        <table className="w-full border-collapse text-sm">
-          <tbody>
-            {revs.map((r) => (
-              <Tr rule="bottom-last" key={r.version}>
-                <Td density="dense" numeric>v{r.version}</Td>
-                <Td density="dense">{r.note || <span className="text-muted-foreground">—</span>}</Td>
-                <Td density="dense" tone="muted">
-                  {new Date(r.changed_at).toLocaleString()}
-                  {r.changed_by_email ? ` · ${r.changed_by_email}` : ''}
-                </Td>
-                <Td density="dense" align="right">
-                  {canEdit && r.version !== view.version && (
-                    <Button
-                      
-                      variant="link" size="inline" className="text-sm"
-                      onClick={() => rollbackDynamicView(view.id, r.version).then(onRestored).catch((e) => setError(String(e)))}
-                    >
-                      Restore
-                    </Button>
-                  )}
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-sm">
+            <tbody>
+              {revs.map((r) => (
+                <Tr rule="bottom-last" key={r.version}>
+                  <Td density="dense" numeric>v{r.version}</Td>
+                  <Td density="dense">{r.note || <span className="text-muted-foreground">—</span>}</Td>
+                  <Td density="dense" tone="muted">
+                    {new Date(r.changed_at).toLocaleString()}
+                    {r.changed_by_email ? ` · ${r.changed_by_email}` : ''}
+                  </Td>
+                  <Td density="dense" align="right">
+                    {canEdit && r.version !== view.version && (
+                      <Button
+                        
+                        variant="link" size="inline" className="text-sm"
+                        onClick={() => rollbackDynamicView(view.id, r.version).then(onRestored).catch((e) => setError(String(e)))}
+                      >
+                        Restore
+                      </Button>
+                    )}
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

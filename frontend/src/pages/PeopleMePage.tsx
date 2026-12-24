@@ -1,8 +1,9 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
+import { PageHeader } from '@/components/PageHeader'
 import { AlertTriangle, ChevronDown, Download, Eye, X } from 'lucide-react'
 
 import { useParams } from 'react-router-dom'
-import { Button, IconButton, Segmented, Switch } from 'canopy-ui/ui'
+import { Button, IconButton, Segmented, Switch, Loading } from 'canopy-ui/ui'
 
 import { MY_CATEGORIES, exportMine, listPersonPageSearches } from '../api/people'
 import type { MemoryViewers, PersonFactDetail } from '../api/people'
@@ -134,7 +135,7 @@ export function PeopleMePage({ viewing }: { viewing?: number } = {}) {
   }
 
   if (fatal) return <div className="p-6 text-destructive">{fatal}</div>
-  if (me === null) return <div className="p-6 text-muted-foreground">Loading…</div>
+  if (me === null) return <Loading rows={5} className="p-6" />
 
   // Memory is on only for the people settings.HCP_PEOPLE names, for now. Outside
   // that: nothing here at all — unless canopy already holds some of yours, which
@@ -145,8 +146,7 @@ export function PeopleMePage({ viewing }: { viewing?: number } = {}) {
   if (!enabled && !me.memory_paused) {
     return (
       <div className="max-w-4xl px-6 py-8">
-        <h1 className="text-2xl font-semibold text-foreground">Your memory</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Memory isn&apos;t available for you yet.</p>
+        <PageHeader title="Your memory" subtitle="Memory isn’t available for you yet." />
       </div>
     )
   }
@@ -191,10 +191,10 @@ export function PeopleMePage({ viewing }: { viewing?: number } = {}) {
       )}
       {/* --- the answer, before the detail ------------------------------------------ */}
       <header className="space-y-3">
-        <h1 className="text-2xl font-semibold text-foreground">
+        <PageHeader className="mb-0" title={<>
           {readOnly ? `What agents know about ${firstName}` : 'What agents know about you'}
           {!enabled && <span className="ml-2 text-base font-normal text-muted-foreground">(paused)</span>}
-        </h1>
+        </>} />
         {/* The answer in one sentence, before any detail. */}
         <p className="text-base text-foreground">
           {!enabled

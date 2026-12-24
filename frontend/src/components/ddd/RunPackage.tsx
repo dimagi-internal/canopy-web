@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Button, buttonVariants, confirmAction, showNotice } from 'canopy-ui/ui'
+import { Button, buttonVariants, confirmAction, showNotice, Loading } from 'canopy-ui/ui'
 import {
   deleteRun,
   getRun,
@@ -327,7 +327,7 @@ export function RunPackage({ runId }: { runId: string }) {
 
   if (error)
     return <div className="p-8 text-sm text-destructive/90">Error: {error}</div>
-  if (!run) return <div className="p-8 text-sm text-muted-foreground">Loading run…</div>
+  if (!run) return <Loading label="Loading run…" rows={5} className="p-8" />
 
   // The clean, shareable RELEASE (summary) page for this run. It resolves for a
   // member whenever the run has at least one rendered artifact (build_release

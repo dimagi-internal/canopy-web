@@ -38,35 +38,37 @@ export function AgentLoginRequestsPanel() {
         Accepting makes your canopy account the agent&rsquo;s own login: its token then signs in as you,
         with everything you can reach. Decline unless this account was made for the agent.
       </p>
-      <table className="w-full text-[12px]">
-        <tbody>
-          {rows.map((r) => (
-            <Tr rule="top" key={r.id}>
-              <Td density="cozy" tone="foreground">
-                <span className="font-medium">{r.agent_name || r.agent_slug}</span>{' '}
-                <span className="text-muted-foreground">({r.workspace_id})</span>
-              </Td>
-              <Td density="cozy" tone="muted">asked by {r.requested_by_email || 'an admin'}</Td>
-              <Td density="cozy" align="right">
-                <Button
-                  disabled={busy !== null}
-                  onClick={() => void decide(r.id, false)}
-                  variant="outline" size="xs" className="mr-2"
-                >
-                  Decline
-                </Button>
-                <Button
-                  disabled={busy !== null}
-                  onClick={() => void decide(r.id, true)}
-                  size="xs"
-                >
-                  Accept
-                </Button>
-              </Td>
-            </Tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12px]">
+          <tbody>
+            {rows.map((r) => (
+              <Tr rule="top" key={r.id}>
+                <Td density="cozy" tone="foreground">
+                  <span className="font-medium">{r.agent_name || r.agent_slug}</span>{' '}
+                  <span className="text-muted-foreground">({r.workspace_id})</span>
+                </Td>
+                <Td density="cozy" tone="muted">asked by {r.requested_by_email || 'an admin'}</Td>
+                <Td density="cozy" align="right">
+                  <Button
+                    disabled={busy !== null}
+                    onClick={() => void decide(r.id, false)}
+                    variant="outline" size="xs" className="mr-2"
+                  >
+                    Decline
+                  </Button>
+                  <Button
+                    disabled={busy !== null}
+                    onClick={() => void decide(r.id, true)}
+                    size="xs"
+                  >
+                    Accept
+                  </Button>
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {error && <p className="text-[12px] text-destructive" role="alert">{error}</p>}
     </div>
   )

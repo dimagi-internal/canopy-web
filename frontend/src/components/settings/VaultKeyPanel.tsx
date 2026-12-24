@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { getKeyset, reportVaultClient, type VaultKeysetOut } from '@/api/vault'
 import {
   createVaultKeyWithPasskey,
@@ -204,7 +204,7 @@ export function VaultKeyPanel({ email = '', onlyWhenLinked = false, embedded = f
       {kit && <EmergencyKit secretKey={kit} email={email} onDone={() => setKit(null)} />}
 
       {ks === null ? (
-        <p className="text-sm text-muted-foreground">{error || 'Loading…'}</p>
+        error ? <p className="text-sm text-muted-foreground">{error}</p> : <Loading />
       ) : !ks.exists ? (
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">Not set up yet. Choose how to protect it — you can add the other later.</p>
@@ -238,7 +238,7 @@ export function VaultKeyPanel({ email = '', onlyWhenLinked = false, embedded = f
               {mode === 'new-test-key' && passphraseForm}
             </div>
           )}
-          {!ks.test_key && <table className="w-full text-xs">
+          {!ks.test_key && <div className="overflow-x-auto"><table className="w-full text-xs">
             <thead>
               <Tr head="plain">
                 <Th>Opens your agents&rsquo; secrets</Th>
@@ -261,7 +261,7 @@ export function VaultKeyPanel({ email = '', onlyWhenLinked = false, embedded = f
                 </Td>
               </Tr>
             </tbody>
-          </table>}
+          </table></div>}
           {!ks.test_key && <div className="flex flex-wrap gap-2">
             {unsealed.length > 0 && passkeyOk && (
               <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => addPasskeyToVaultKey(prompt))}

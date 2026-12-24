@@ -5,8 +5,8 @@
 // the Projects page's dialog with this agent as its lead, so the project
 // carries the agent's `P<n>` alias.
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useOutletContext, useParams } from 'react-router-dom'
-import { WorkbenchSkeleton } from 'canopy-ui'
 
 import { listProjects as listAgentProjects } from '@/api/agents'
 import { listProjects, type Project } from '@/api/work'
@@ -73,7 +73,7 @@ export function AgentProjectsSection(): JSX.Element {
       />
       <ProjectFilters status={status} onStatus={setStatus} q={q} onQ={setQ} sort={sort} onSort={setSort} />
       {!fresh ? (
-        <WorkbenchSkeleton />
+        <Loading rows={5} />
       ) : fresh.error ? (
         <p className="text-[13px] text-destructive">{fresh.error}</p>
       ) : (

@@ -3,7 +3,7 @@ import { clsx } from 'clsx'
 import type { DragEvent, KeyboardEvent } from 'react'
 import { REFERENCE_MIME } from 'canopy-ui/chat'
 
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { setSessionTitle, type ChatSession } from '@/api/chat'
 import type { AgentOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
@@ -135,7 +135,7 @@ export function IdeTree({
   const agentName = (slug: string | null | undefined) => (slug ? agents.find((a) => a.slug === slug)?.name ?? slug : '')
   return (
     <div className="py-1 text-[13px]" onKeyDown={onKeyDown} data-testid="ide-tree">
-      {loading && sessions.length === 0 && <p className="px-3 py-2 text-muted-foreground">Loading…</p>}
+      {loading && sessions.length === 0 && <Loading className="px-3 py-2" />}
       {error && <p className="px-3 py-2 text-destructive">{error}</p>}
       {!loading && tree.length === 0 && !error && (
         <p className="px-3 py-2 text-muted-foreground">No sessions match these filters.</p>

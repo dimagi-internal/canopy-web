@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import {
   enrollRunnerWorkspace,
   listRunnerWorkspaces,
@@ -61,7 +61,7 @@ export function RunnerWorkspaces({ runnerId }: { runnerId: string }): JSX.Elemen
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3" data-testid="runner-workspaces">
       <span className="text-[11px] uppercase tracking-wide text-muted-foreground">Serves workspaces</span>
       {rows === null ? (
-        <div className="h-6 w-40 animate-pulse rounded-md bg-muted" />
+        <Loading rows={1} className="w-40" />
       ) : rows.length === 0 ? (
         <p className="text-[12px] text-muted-foreground" data-testid="runner-workspaces-empty">
           None — this box claims no work anywhere.

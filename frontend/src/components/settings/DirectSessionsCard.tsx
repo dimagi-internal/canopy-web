@@ -90,51 +90,53 @@ export function DirectSessionsCard() {
       {data.sessions.length === 0 ? (
         <p className="text-xs text-muted-foreground">No sessions with your agents from your computer yet.</p>
       ) : (
-        <table className="w-full text-sm">
-          <thead>
-            <Tr head="label">
-              <Th>Session</Th>
-              <Th>Agent</Th>
-              <Th>Dates</Th>
-              <Th>Share with coach</Th>
-            </Tr>
-          </thead>
-          <tbody>
-            {data.sessions.map((s) => {
-              const label = sessionLabel(s)
-              const busy = saving === s.turn_id
-              const failed = rowError?.id === s.turn_id ? rowError.message : ''
-              return (
-                <Tr key={s.turn_id} top>
-                  <Td>{label}</Td>
-                  <Td>{s.agent_name}</Td>
-                  <Td nowrap tone="muted">
-                    {sessionDates(s)}
-                    {s.status === 'running' && <span className="ml-1 text-foreground">· open now</span>}
-                  </Td>
-                  <Td>
-                    <div className="flex items-center gap-2">
-                      <Switch
-                        checked={s.included}
-                        label={`Share with coach: ${label}`}
-                        disabled={saving !== ''}
-                        onCheckedChange={(on) => void change(s.turn_id, on)}
-                      />
-                      <span className="text-xs text-foreground" data-testid={`share-state-${s.turn_id}`}>
-                        {busy ? 'Saving…' : s.included ? 'Shared' : 'Not shared'}
-                      </span>
-                    </div>
-                    {failed && (
-                      <p role="alert" className="mt-1 text-xs text-destructive">
-                        {failed}
-                      </p>
-                    )}
-                  </Td>
-                </Tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <Tr head="label">
+                <Th>Session</Th>
+                <Th>Agent</Th>
+                <Th>Dates</Th>
+                <Th>Share with coach</Th>
+              </Tr>
+            </thead>
+            <tbody>
+              {data.sessions.map((s) => {
+                const label = sessionLabel(s)
+                const busy = saving === s.turn_id
+                const failed = rowError?.id === s.turn_id ? rowError.message : ''
+                return (
+                  <Tr key={s.turn_id} top>
+                    <Td>{label}</Td>
+                    <Td>{s.agent_name}</Td>
+                    <Td nowrap tone="muted">
+                      {sessionDates(s)}
+                      {s.status === 'running' && <span className="ml-1 text-foreground">· open now</span>}
+                    </Td>
+                    <Td>
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          checked={s.included}
+                          label={`Share with coach: ${label}`}
+                          disabled={saving !== ''}
+                          onCheckedChange={(on) => void change(s.turn_id, on)}
+                        />
+                        <span className="text-xs text-foreground" data-testid={`share-state-${s.turn_id}`}>
+                          {busy ? 'Saving…' : s.included ? 'Shared' : 'Not shared'}
+                        </span>
+                      </div>
+                      {failed && (
+                        <p role="alert" className="mt-1 text-xs text-destructive">
+                          {failed}
+                        </p>
+                      )}
+                    </Td>
+                  </Tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   )

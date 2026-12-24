@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Button, StatusBadge } from 'canopy-ui/ui'
+import { Button, StatusBadge, Loading } from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 
 import {
@@ -144,7 +144,7 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
       </p>
       {error && <p className="text-xs text-destructive" role="alert">{error}</p>}
       {!rows ? (
-        error ? null : <p className="text-xs text-muted-foreground">Loading…</p>
+        error ? null : <Loading rows={2} />
       ) : all.length === 0 ? (
         <p className="text-xs text-muted-foreground">Nothing yet.</p>
       ) : (

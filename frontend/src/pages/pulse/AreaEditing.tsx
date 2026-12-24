@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type JSX } from 'react'
-import { Button, confirmAction, Dialog, DialogContent, DialogTitle, Input, Textarea } from 'canopy-ui/ui'
+import { Button, confirmAction, Dialog, DialogContent, DialogTitle, Input, Textarea, Loading } from 'canopy-ui/ui'
 
 import { editArea, listAreaChanges, retireArea, type AreaChangeOut, type PulseProductAreaOut } from '@/api/products'
 import { Ago } from '@/components/Ago'
@@ -103,7 +103,7 @@ export function AreaHistory({ product, edits }: {
 function Changes({ product, edits }: { product: string; edits: number }): JSX.Element {
   const { data, error } = useLoad(() => listAreaChanges(product), [product, edits], { keepData: true })
   if (error) return <p className="text-[12px] text-destructive">{error.message}</p>
-  if (!data) return <p className="text-[12px] text-muted-foreground">Loading…</p>
+  if (!data) return <Loading rows={2} />
   if (data.length === 0) return <p className="text-[12px] text-muted-foreground">Nothing yet.</p>
   return (
     <ul className="mt-2 max-h-80 space-y-1 overflow-y-auto rounded-md border border-border p-3 text-[12px] text-muted-foreground"

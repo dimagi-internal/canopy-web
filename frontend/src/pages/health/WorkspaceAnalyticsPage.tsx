@@ -1,7 +1,7 @@
 import { useState, type JSX, type ReactNode } from 'react'
 import { useParams } from 'react-router-dom'
 
-import { Segmented } from 'canopy-ui/ui'
+import { Segmented, Loading } from 'canopy-ui/ui'
 import { getWorkspaceAnalytics, type WorkspaceAnalyticsOut } from '@/api/workspaces'
 import { relativeAge } from '@/lib/relativeAge'
 import { DailyBars } from './DailyBars'
@@ -41,7 +41,7 @@ export function WorkspaceAnalyticsPage(): JSX.Element {
       </div>}
       {forbidden ? <AdminOnly what="workspace analytics" />
         : error ? <p className="text-[13px] text-destructive">{error}</p>
-          : !data ? <p className="text-[13px] text-muted-foreground">Loading…</p>
+          : !data ? <Loading />
             : <Analytics a={data} />}
     </div>
   )
@@ -97,25 +97,27 @@ function Analytics({ a }: { a: WorkspaceAnalyticsOut }): JSX.Element {
 
       <section aria-label="People" className="overflow-x-auto">
         <h2 className="mb-2 text-[13px] font-semibold text-foreground">People</h2>
-        <table className="w-full min-w-[920px] text-[12px] [&_td]:pr-3 [&_th]:pr-3" data-testid="analytics-people">
-          <thead className="text-left text-muted-foreground">
-            <tr><Th>Person</Th><NumHead>Active days</NumHead><NumHead>Messages</NumHead><NumHead>Turns</NumHead>
-              <NumHead>Chats</NumHead><NumHead>Settings changed</NumHead><NumHead>MCP calls</NumHead>
-              <Th density="none">Works with most</Th>
-              <Th density="none">Last active</Th></tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {a.users.map((u) => (
-              <tr key={u.user_id}>
-                <Td density="cozy" tone="foreground">{u.email}</Td>
-                <Num>{u.active_days}</Num><Num>{u.messages}</Num><Num>{u.turns}</Num><Num>{u.sessions}</Num>
-                <Num>{u.settings}</Num><Num>{u.mcp_calls}</Num>
-                <Td density="none" tone="secondary" mono>{u.top.join(', ') || '—'}</Td>
-                <Td density="none" tone="secondary">{u.last_at ? relativeAge(u.last_at, new Date(), { seconds: false }) : '—'}</Td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[920px] text-[12px] [&_td]:pr-3 [&_th]:pr-3" data-testid="analytics-people">
+            <thead className="text-left text-muted-foreground">
+              <tr><Th>Person</Th><NumHead>Active days</NumHead><NumHead>Messages</NumHead><NumHead>Turns</NumHead>
+                <NumHead>Chats</NumHead><NumHead>Settings changed</NumHead><NumHead>MCP calls</NumHead>
+                <Th density="none">Works with most</Th>
+                <Th density="none">Last active</Th></tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {a.users.map((u) => (
+                <tr key={u.user_id}>
+                  <Td density="cozy" tone="foreground">{u.email}</Td>
+                  <Num>{u.active_days}</Num><Num>{u.messages}</Num><Num>{u.turns}</Num><Num>{u.sessions}</Num>
+                  <Num>{u.settings}</Num><Num>{u.mcp_calls}</Num>
+                  <Td density="none" tone="secondary" mono>{u.top.join(', ') || '—'}</Td>
+                  <Td density="none" tone="secondary">{u.last_at ? relativeAge(u.last_at, new Date(), { seconds: false }) : '—'}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         {a.users.length === 0 && <p className="py-3 text-[12px] text-muted-foreground">Nobody did anything here in this range.</p>}
       </section>
     </div>
@@ -139,24 +141,26 @@ function Breakdown({ title, column, testid, rows, note, empty }: {
     <section aria-label={title} className="overflow-x-auto">
       <h2 className="text-[13px] font-semibold text-foreground">{title}</h2>
       {note && <p className="text-[11px] text-muted-foreground">{note}</p>}
-      <table className="mt-2 w-full min-w-[820px] text-[12px] [&_td]:pr-3 [&_th]:pr-3" data-testid={testid}>
-        <thead className="text-left text-muted-foreground">
-          <tr><Th>{column}</Th>
-            <NumHead>Turns</NumHead><NumHead>Failed or lost</NumHead><NumHead>Chats</NumHead>
-            <NumHead>Messages</NumHead><NumHead>People</NumHead>
-            <Th density="none">Last activity</Th></tr>
-        </thead>
-        <tbody className="divide-y divide-border">
-          {rows.map(({ name, row: r }) => (
-            <tr key={name}>
-              <Td density="cozy" tone="foreground" mono>{name}</Td>
-              <Num>{r.turns}</Num><Num>{r.failed}</Num><Num>{r.sessions}</Num><Num>{r.messages}</Num>
-              <Num>{r.people}</Num>
-              <Td density="none" tone="secondary">{r.last_at ? relativeAge(r.last_at, now, { seconds: false }) : '—'}</Td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="mt-2 w-full min-w-[820px] text-[12px] [&_td]:pr-3 [&_th]:pr-3" data-testid={testid}>
+          <thead className="text-left text-muted-foreground">
+            <tr><Th>{column}</Th>
+              <NumHead>Turns</NumHead><NumHead>Failed or lost</NumHead><NumHead>Chats</NumHead>
+              <NumHead>Messages</NumHead><NumHead>People</NumHead>
+              <Th density="none">Last activity</Th></tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {rows.map(({ name, row: r }) => (
+              <tr key={name}>
+                <Td density="cozy" tone="foreground" mono>{name}</Td>
+                <Num>{r.turns}</Num><Num>{r.failed}</Num><Num>{r.sessions}</Num><Num>{r.messages}</Num>
+                <Num>{r.people}</Num>
+                <Td density="none" tone="secondary">{r.last_at ? relativeAge(r.last_at, now, { seconds: false }) : '—'}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {rows.length === 0 && empty && <p className="py-3 text-[12px] text-muted-foreground">{empty}</p>}
     </section>
   )

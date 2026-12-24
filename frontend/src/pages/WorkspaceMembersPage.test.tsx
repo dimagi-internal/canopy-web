@@ -115,6 +115,14 @@ afterEach(() => {
 })
 
 describe('WorkspaceMembersPage', () => {
+  it('stops loading when the members cannot be read, and says why', async () => {
+    listMembers.mockRejectedValue(new Error('The server is busy.'))
+    listInvites.mockResolvedValue([])
+    renderPage()
+    expect(await screen.findByText('The server is busy.')).toBeTruthy()
+    expect(screen.queryByText('Loading…')).toBeNull()
+  })
+
   it('lists members with roles and pending invites', async () => {
     listMembers.mockResolvedValue([
       member({ user_id: 1, email: 'alice@dimagi.com', role: 'owner' }),

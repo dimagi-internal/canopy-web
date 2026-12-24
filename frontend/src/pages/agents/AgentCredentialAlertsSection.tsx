@@ -93,29 +93,31 @@ function Sentence({ g }: { g: AlertGroup }) {
 export function AlertRows({ alerts }: { alerts: readonly AgentCredentialAlertOut[] }) {
   const groups = groupAlerts(alerts)
   return (
-    <table className="w-full text-[11px]">
-      <tbody className="divide-y divide-border">
-        {groups.map((g) => (
-          <tr key={g.key} data-testid={`credential-alert-${g.latest.id}`}>
-            <Td density="compact-gutter" tone="muted" nowrap>{relativeAge(g.lastAt)}</Td>
-            <Td density="compact-gutter">
-              <span
-                className={`rounded border px-1.5 py-0.5 ${
-                  isExpected(g.kind)
-                    ? 'border-border bg-muted text-muted-foreground'
-                    : 'border-warning/30 bg-warning/10 text-warning'
-                }`}
-              >
-                {ALERT_LABEL[g.kind] ?? g.kind}
-              </span>
-            </Td>
-            <Td density="compact-gutter" tone="foreground">
-              <Sentence g={g} />
-            </Td>
-            <Td tone="muted" nowrap align="right">{g.count > 1 ? `${g.count}×` : ''}</Td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="overflow-x-auto">
+      <table className="w-full text-[11px]">
+        <tbody className="divide-y divide-border">
+          {groups.map((g) => (
+            <tr key={g.key} data-testid={`credential-alert-${g.latest.id}`}>
+              <Td density="compact-gutter" tone="muted" nowrap>{relativeAge(g.lastAt)}</Td>
+              <Td density="compact-gutter">
+                <span
+                  className={`rounded border px-1.5 py-0.5 ${
+                    isExpected(g.kind)
+                      ? 'border-border bg-muted text-muted-foreground'
+                      : 'border-warning/30 bg-warning/10 text-warning'
+                  }`}
+                >
+                  {ALERT_LABEL[g.kind] ?? g.kind}
+                </span>
+              </Td>
+              <Td density="compact-gutter" tone="foreground">
+                <Sentence g={g} />
+              </Td>
+              <Td tone="muted" nowrap align="right">{g.count > 1 ? `${g.count}×` : ''}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }

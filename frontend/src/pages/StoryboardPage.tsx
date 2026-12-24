@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import {
   getStoryboard,
@@ -73,7 +74,7 @@ export default function StoryboardPage() {
     }
   }, [slug, token, workspace, reloads])
 
-  if (state.kind === 'loading') return <Centered>Loading…</Centered>
+  if (state.kind === 'loading') return <Centered><Loading inline /></Centered>
   if (state.kind === 'not_found')
     return (
       <Centered>

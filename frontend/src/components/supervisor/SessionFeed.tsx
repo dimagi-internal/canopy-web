@@ -140,7 +140,7 @@ export function SessionFeed({
     // Placeholder cards, pulsing: on a slow load a line of grey text read as
     // nothing happening.
     return (
-      <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading sessions" data-testid="feed-loading">
+      <div className="flex flex-col gap-3" role="status" aria-busy="true" aria-label="Loading sessions" data-testid="feed-loading">
         {[0, 1, 2].map((i) => (
           <div key={i} className="animate-pulse rounded-lg border border-border bg-card p-3">
             <div className="h-4 w-1/3 rounded bg-muted" />

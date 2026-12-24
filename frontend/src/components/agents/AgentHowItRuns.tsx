@@ -213,19 +213,21 @@ export function AgentHowItRuns({
           ) : using.length === 0 ? (
             <p className="mt-1 text-[12px] text-muted-foreground">Nobody yet.</p>
           ) : (
-            <table className="mt-1 w-full text-[12px]" data-testid="local-users">
-              <tbody className="divide-y divide-border">
-                {using.slice(0, 5).map((l) => (
-                  <tr key={l.user_id}>
-                    <Td density="compact-gutter" tone="foreground" title={l.email}>{l.name}</Td>
-                    <Td density="compact-gutter" tone="muted">{l.private_runners?.join(', ') || '—'}</Td>
-                    <Td tone="muted" align="right">
-                      {l.last_used_at ? relativeAge(l.last_used_at) : '—'}
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="mt-1 w-full text-[12px]" data-testid="local-users">
+                <tbody className="divide-y divide-border">
+                  {using.slice(0, 5).map((l) => (
+                    <tr key={l.user_id}>
+                      <Td density="compact-gutter" tone="foreground" title={l.email}>{l.name}</Td>
+                      <Td density="compact-gutter" tone="muted">{l.private_runners?.join(', ') || '—'}</Td>
+                      <Td tone="muted" align="right">
+                        {l.last_used_at ? relativeAge(l.last_used_at) : '—'}
+                      </Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
           <a href="#operators" className="mt-1 inline-block text-[12px] text-primary hover:underline">
             {using.length > 5 ? `All ${using.length}` : 'Licences'}
@@ -245,39 +247,41 @@ export function AgentHowItRuns({
               None. It runs only when someone uses it in Claude Code.
             </p>
           ) : (
-            <table className="mt-1 w-full text-[12px]" data-testid="routed-runners">
-              <tbody className="divide-y divide-border">
-                {routes.map((r) => {
-                  const box = byId.get(r.id)
-                  const state: Light = r.online && r.ready ? 'ready' : r.online ? 'waiting' : 'off'
-                  const vault = zkOn ? VAULT_LABEL[vaultReach(r.id, zk!, agentKeys ?? [])] : null
-                  return (
-                    <tr key={r.id} data-runner={r.name}>
-                      <Td density="compact-gutter">
-                        <span className="flex items-center gap-1.5 text-foreground">
-                          <Dot light={state} label={r.online ? (r.ready ? 'online, ready' : 'online, not ready') : 'offline'} />
-                          {r.name}
-                        </span>
-                      </Td>
-                      <Td density="compact-gutter" tone="muted">
-                        {box ? (box.private ? 'private' : 'shared') : ''}
-                        {' · '}
-                        {r.online ? (r.ready ? 'ready' : 'not ready') : 'offline'}
-                      </Td>
-                      <Td density="compact-gutter" tone="muted">{r.why}</Td>
-                      {zkOn && (
-                        <Td align="right" data-testid={`vault-${r.name}`}>
-                          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                            <Dot light={vault!.light} label={vault!.text} />
-                            {vault!.text}
+            <div className="overflow-x-auto">
+              <table className="mt-1 w-full text-[12px]" data-testid="routed-runners">
+                <tbody className="divide-y divide-border">
+                  {routes.map((r) => {
+                    const box = byId.get(r.id)
+                    const state: Light = r.online && r.ready ? 'ready' : r.online ? 'waiting' : 'off'
+                    const vault = zkOn ? VAULT_LABEL[vaultReach(r.id, zk!, agentKeys ?? [])] : null
+                    return (
+                      <tr key={r.id} data-runner={r.name}>
+                        <Td density="compact-gutter">
+                          <span className="flex items-center gap-1.5 text-foreground">
+                            <Dot light={state} label={r.online ? (r.ready ? 'online, ready' : 'online, not ready') : 'offline'} />
+                            {r.name}
                           </span>
                         </Td>
-                      )}
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+                        <Td density="compact-gutter" tone="muted">
+                          {box ? (box.private ? 'private' : 'shared') : ''}
+                          {' · '}
+                          {r.online ? (r.ready ? 'ready' : 'not ready') : 'offline'}
+                        </Td>
+                        <Td density="compact-gutter" tone="muted">{r.why}</Td>
+                        {zkOn && (
+                          <Td align="right" data-testid={`vault-${r.name}`}>
+                            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                              <Dot light={vault!.light} label={vault!.text} />
+                              {vault!.text}
+                            </span>
+                          </Td>
+                        )}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
           {pendingGrants > 0 && (
             <p className="mt-1 text-[12px] text-warning" data-testid="grant-pending">

@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
 import { listTasks, type Task } from '@/api/work'
 import { listSessions, type ChatSession } from '@/api/chat'
@@ -91,7 +92,7 @@ export function AgentOverviewSection(): JSX.Element {
           : undefined}
       >
         {waitingRows == null ? (
-          <Loading />
+          <Loading className="px-3 py-2" />
         ) : waitingRows.length === 0 ? (
           <Empty>Nothing from {agent.name} is waiting on you.</Empty>
         ) : (
@@ -113,7 +114,7 @@ export function AgentOverviewSection(): JSX.Element {
           : undefined}
       >
         {sessionRows == null ? (
-          <Loading />
+          <Loading className="px-3 py-2" />
         ) : sessionRows.length === 0 ? (
           <Empty>No sessions with {agent.name} yet. Ask it something above to start one.</Empty>
         ) : (
@@ -169,10 +170,6 @@ function Row({ children }: { children: ReactNode }): JSX.Element {
       {children}
     </div>
   )
-}
-
-function Loading(): JSX.Element {
-  return <p className="px-3 py-2 text-[13px] text-muted-foreground">Loading…</p>
 }
 
 function Empty({ children }: { children: ReactNode }): JSX.Element {

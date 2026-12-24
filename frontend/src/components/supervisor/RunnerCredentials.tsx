@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
-import { Button, confirmAction } from 'canopy-ui/ui'
+import { Button, confirmAction, Loading } from 'canopy-ui/ui'
 import { cliLabel } from '@/lib/clis'
 import {
   addRunnerLogin,
@@ -182,7 +182,7 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
   }
 
   if (status === null && error === null) {
-    return <div className="h-6 w-48 animate-pulse rounded-md bg-muted" data-testid="runner-credentials-loading" />
+    return <Loading rows={1} className="w-48" data-testid="runner-credentials-loading" />
   }
 
   const entries = status?.credentials ?? []

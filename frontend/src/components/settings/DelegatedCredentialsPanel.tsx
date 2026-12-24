@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import {
   listMyDelegatedCredentials,
   withdrawMyDelegatedCredential,
@@ -61,49 +61,51 @@ export function DelegatedCredentialsPanel() {
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
       {rows === null ? (
-        !error && <p className="text-sm text-muted-foreground">Loading…</p>
+        !error && <Loading />
       ) : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">You have delegated no credentials to an agent.</p>
       ) : (
-        <table className="w-full text-xs">
-          <thead>
-            <Tr head="plain">
-              <Th>Agent</Th>
-              <Th>Account</Th>
-              <Th>Machines that can open it</Th>
-              <Th>Status</Th>
-              <Th density="none" weight="inherit" />
-            </Tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <Tr rule="top" top key={r.id}>
-                <Td density="cozy" tone="secondary">{r.agent_name || r.agent}</Td>
-                <Td density="cozy" tone="muted">{account(r)}</Td>
-                <Td density="cozy" tone="muted">
-                  {(r.machines ?? []).join(', ') || 'none yet'}
-                  {(r.waiting ?? []).length ? <> · waiting: {(r.waiting ?? []).join(', ')}</> : null}
-                </Td>
-                <Td density="cozy" className={r.in_force ? 'text-muted-foreground' : 'text-destructive'}>
-                  {r.in_force ? r.label.split(' · ').slice(2).join(' · ') || 'In use' : 'Not used: you are no longer its admin'}
-                </Td>
-                <Td density="cozy" nowrap align="right">
-                  <Button
-                    onClick={() => void onWithdraw(r)}
-                    variant="link-danger" size="inline"
-                  >
-                    Withdraw
-                  </Button>
-                  {REVOKE[r.provider] && (
-                    <a href={REVOKE[r.provider]} target="_blank" rel="noreferrer" className="ml-2 text-primary hover:underline">
-                      Revoke at {providerName(r.provider)}
-                    </a>
-                  )}
-                </Td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <Tr head="plain">
+                <Th>Agent</Th>
+                <Th>Account</Th>
+                <Th>Machines that can open it</Th>
+                <Th>Status</Th>
+                <Th density="none" weight="inherit" />
               </Tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <Tr rule="top" top key={r.id}>
+                  <Td density="cozy" tone="secondary">{r.agent_name || r.agent}</Td>
+                  <Td density="cozy" tone="muted">{account(r)}</Td>
+                  <Td density="cozy" tone="muted">
+                    {(r.machines ?? []).join(', ') || 'none yet'}
+                    {(r.waiting ?? []).length ? <> · waiting: {(r.waiting ?? []).join(', ')}</> : null}
+                  </Td>
+                  <Td density="cozy" className={r.in_force ? 'text-muted-foreground' : 'text-destructive'}>
+                    {r.in_force ? r.label.split(' · ').slice(2).join(' · ') || 'In use' : 'Not used: you are no longer its admin'}
+                  </Td>
+                  <Td density="cozy" nowrap align="right">
+                    <Button
+                      onClick={() => void onWithdraw(r)}
+                      variant="link-danger" size="inline"
+                    >
+                      Withdraw
+                    </Button>
+                    {REVOKE[r.provider] && (
+                      <a href={REVOKE[r.provider]} target="_blank" rel="noreferrer" className="ml-2 text-primary hover:underline">
+                        Revoke at {providerName(r.provider)}
+                      </a>
+                    )}
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

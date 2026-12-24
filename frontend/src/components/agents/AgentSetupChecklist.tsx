@@ -115,9 +115,9 @@ export function SetupSteps({ steps, canFix = true, extra }: {
   return (
     <ol className="divide-y divide-border">
       {steps.map((step, i) => (
-        <li key={step.key} className="flex gap-3 px-4 py-3" data-step={step.key} data-status={step.status}>
+        <li key={step.key} className="flex flex-wrap gap-x-3 gap-y-1 px-4 py-3 sm:flex-nowrap" data-step={step.key} data-status={step.status}>
           <StatusIcon status={step.status} />
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-0">
             <div className="flex flex-wrap items-baseline gap-x-2">
               <span className="text-[13px] font-semibold text-foreground">
                 {i + 1}. {step.title}
@@ -134,7 +134,7 @@ export function SetupSteps({ steps, canFix = true, extra }: {
             {canFix && extra?.(step)}
           </div>
           {canFix && step.status !== 'done' && (step.href || (step.links?.length ?? 0) > 0) && (
-            <div className="flex shrink-0 flex-col items-end gap-1 self-start">
+            <div className="flex w-full flex-col items-start gap-1 pl-7 sm:w-auto sm:shrink-0 sm:items-end sm:self-start sm:pl-0">
               {step.href && <StepLink href={step.href} label={step.action || 'Open'} />}
               {/* Further choices beside the main one, e.g. the runner step's "Pair your laptop". */}
               {(step.links ?? []).map((l) => (
@@ -149,7 +149,7 @@ export function SetupSteps({ steps, canFix = true, extra }: {
 }
 
 function StepLink({ href, label }: { href: string; label: string }): JSX.Element {
-  const cls = 'shrink-0 self-start text-right text-[12px] text-primary hover:underline'
+  const cls = 'shrink-0 self-start sm:self-end sm:text-right text-[12px] text-primary hover:underline'
   return href.startsWith('http') ? (
     <a href={href} target="_blank" rel="noreferrer" className={cls}>
       {label} ↗

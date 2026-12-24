@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { addAgentDefault, listAgentDefaults, removeAgentDefault, type AccessLineOut, type AgentDefaultsOut } from '@/api/agents'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { AccessLineForm } from './AccessLineForm'
@@ -48,34 +48,36 @@ export function WorkspaceAgentDefaults({ workspace }: { workspace: string }) {
       </p>
 
       {data === null ? (
-        error ? null : <div className="h-12 animate-pulse rounded-lg bg-muted" />
+        error ? null : <Loading rows={2} />
       ) : data.lines.length === 0 ? (
         <p className="m-0 mb-3 text-[12px] text-muted-foreground">No defaults yet.</p>
       ) : (
-        <table className="mb-3 w-full text-[12px]">
-          <tbody>
-            {data.lines.map((l) => (
-              <Tr rule="bottom-soft" key={l.id} data-testid="agent-default">
-                <Td density="compact-gap" tone="foreground">{l.who}</Td>
-                <Td density="compact-gap" tone="foreground">{lineWhat(l, data?.roles)}</Td>
-                <Td tone="muted">
-                  {l.manual_only ? 'needs approval before anything goes out' : ''}
-                </Td>
-                <Td align="right">
-                  {l.can_edit && (
-                    <Button
-                      onClick={() => void remove(l)}
-                      aria-label={`Remove default for ${l.who}`}
-                      variant="destructive" size="xs"
-                    >
-                      Remove
-                    </Button>
-                  )}
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="mb-3 w-full text-[12px]">
+            <tbody>
+              {data.lines.map((l) => (
+                <Tr rule="bottom-soft" key={l.id} data-testid="agent-default">
+                  <Td density="compact-gap" tone="foreground">{l.who}</Td>
+                  <Td density="compact-gap" tone="foreground">{lineWhat(l, data?.roles)}</Td>
+                  <Td tone="muted">
+                    {l.manual_only ? 'needs approval before anything goes out' : ''}
+                  </Td>
+                  <Td align="right">
+                    {l.can_edit && (
+                      <Button
+                        onClick={() => void remove(l)}
+                        aria-label={`Remove default for ${l.who}`}
+                        variant="destructive" size="xs"
+                      >
+                        Remove
+                      </Button>
+                    )}
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {error && (

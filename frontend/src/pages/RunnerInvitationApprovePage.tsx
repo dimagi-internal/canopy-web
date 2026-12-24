@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { usePolled } from '@/hooks/usePolled'
 import { runnerHref } from '@/lib/scopedLinks'
 import {
@@ -78,7 +78,7 @@ export function RunnerInvitationApprovePage(): JSX.Element | null {
       </div>
     )
   }
-  if (!inv) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (!inv) return <Loading className="max-w-2xl" />
   const runners = inv.runners ?? []
   // A FLEET's invitation (`apps/harness/fleets.py`): approving it lets every
   // instance of one Auto Scaling group join, and is used up by the approval.
@@ -149,26 +149,28 @@ export function RunnerInvitationApprovePage(): JSX.Element | null {
           </p>
         ) : runners.length > 0 ? (
           <>
-            <table className="mt-4 w-full text-left text-[13px]" aria-label="Runners">
-              <thead className="text-[12px] text-muted-foreground">
-                <tr>
-                  <Th density="compact-gap">Runner</Th>
-                  <Th density="compact-gap">Serves</Th>
-                  <Th density="compact-gap">Workspace</Th>
-                  <Th>Paired</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {runners.map((r) => (
-                  <Tr rule="top" key={r.name} data-testid="invitation-runner">
-                    <Td density="compact-gap" mono>{r.name}</Td>
-                    <Td density="compact-gap">{r.kind === 'agent' ? `only agent ${r.slug}` : 'its workspace tree'}</Td>
-                    <Td density="compact-gap">{r.workspace}</Td>
-                    <Td mono className="text-[12px]">{r.runner_id ?? '—'}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="mt-4 w-full text-left text-[13px]" aria-label="Runners">
+                <thead className="text-[12px] text-muted-foreground">
+                  <tr>
+                    <Th density="compact-gap">Runner</Th>
+                    <Th density="compact-gap">Serves</Th>
+                    <Th density="compact-gap">Workspace</Th>
+                    <Th>Paired</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {runners.map((r) => (
+                    <Tr rule="top" key={r.name} data-testid="invitation-runner">
+                      <Td density="compact-gap" mono>{r.name}</Td>
+                      <Td density="compact-gap">{r.kind === 'agent' ? `only agent ${r.slug}` : 'its workspace tree'}</Td>
+                      <Td density="compact-gap">{r.workspace}</Td>
+                      <Td mono className="text-[12px]">{r.runner_id ?? '—'}</Td>
+                    </Tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <p className="mt-3 text-[12px] text-muted-foreground">
               Approving makes each of these {runners.length} runners yours in its workspace: each is its own user on
               the machine with its own key, holds no token, and serves nothing until you route work to it

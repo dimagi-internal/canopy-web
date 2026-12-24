@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 
-import { Button, confirmAction } from 'canopy-ui/ui'
+import { Button, confirmAction, Loading } from 'canopy-ui/ui'
 import { grantAgentAdmin, revokeAgentAdmin } from '@/api/agents'
 import {
   getAgentTopology,
@@ -91,7 +91,7 @@ function AgentAccess({ slug }: { slug: string }): JSX.Element {
     )
   }
   if (error) return <p className="text-[13px] text-destructive">{error}</p>
-  if (!topo) return <p className="text-[13px] text-muted-foreground">Loading…</p>
+  if (!topo) return <Loading />
 
   const list = topo.agents
   const fixable = grantable(topo.edges)

@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
-import { Button, buttonVariants } from 'canopy-ui/ui'
+import { Button, buttonVariants, Loading } from 'canopy-ui/ui'
 import type { ShareStateOut } from '@/api/connections'
 import { ObjectPage } from '@/components/objectPage/ObjectPage'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -65,7 +65,7 @@ export function ConnectionPage(): JSX.Element | null {
     )
   }
   if (share.loadError) return <p className="max-w-2xl text-sm text-destructive">{share.loadError}</p>
-  if (!state) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (!state) return <Loading className="max-w-2xl" />
 
   const owner = state.owner_agent
   const ownerName = owner ? owner.name || owner.slug : ''

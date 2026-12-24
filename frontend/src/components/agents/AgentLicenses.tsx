@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import {
   approveAgentLicense,
   listAgentLicenses,
@@ -69,7 +69,7 @@ export function AgentLicenses({ agentSlug, canEdit }: { agentSlug: string; canEd
         {error}
       </p>
     ) : (
-      <div className="h-16 animate-pulse rounded-lg bg-muted" />
+      <Loading rows={2} />
     )
   }
 
@@ -86,60 +86,62 @@ export function AgentLicenses({ agentSlug, canEdit }: { agentSlug: string; canEd
           their computer; their first session asks for a license.
         </p>
       ) : (
-        <table className="w-full text-[12px]">
-          <thead className="text-left text-muted-foreground">
-            <tr>
-              <Th density="compact-gap">Person</Th>
-              <Th density="compact-gap">License</Th>
-              <Th density="compact-gap">Why</Th>
-              <Th density="compact-gap">Computers</Th>
-              <Th density="compact-gap">Last used</Th>
-              <Th density="compact-gap" className="text-right">Runs</Th>
-              <Th density="compact-gap" className="text-right">Reads</Th>
-              {canEdit && <Th weight="inherit" />}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {rows.map((r) => (
-              <tr key={r.user_id}>
-                <Td density="cozy-gap" title={r.email}>
-                  {r.name}
-                </Td>
-                <Td density="cozy-gap" className={STATUS_CLASS[r.status]} title={r.note || undefined}>
-                  {STATUS_LABEL[r.status]}
-                </Td>
-                <Td density="cozy-gap" tone="muted">{r.basis || r.note || '—'}</Td>
-                <Td density="cozy-gap">{r.private_runners?.join(', ') || '—'}</Td>
-                <Td density="cozy-gap" tone="muted">
-                  {r.last_used_at ? relativeAge(r.last_used_at) : '—'}
-                </Td>
-                <Td density="cozy-gap" numeric align="right">{r.local_turns ?? 0}</Td>
-                <Td density="cozy-gap" numeric align="right">{r.credential_reads ?? 0}</Td>
-                {canEdit && (
-                  <Td density="cozy" align="right">
-                    {r.status === 'active' ? (
-                      <Button
-                        variant="link-danger" size="inline"
-                        disabled={busy === r.user_id}
-                        onClick={() => void act(r.user_id, revokeAgentLicense)}
-                      >
-                        Revoke
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="link" size="inline"
-                        disabled={busy === r.user_id}
-                        onClick={() => void act(r.user_id, approveAgentLicense)}
-                      >
-                        Approve
-                      </Button>
-                    )}
-                  </Td>
-                )}
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12px]">
+            <thead className="text-left text-muted-foreground">
+              <tr>
+                <Th density="compact-gap">Person</Th>
+                <Th density="compact-gap">License</Th>
+                <Th density="compact-gap">Why</Th>
+                <Th density="compact-gap">Computers</Th>
+                <Th density="compact-gap">Last used</Th>
+                <Th density="compact-gap" className="text-right">Runs</Th>
+                <Th density="compact-gap" className="text-right">Reads</Th>
+                {canEdit && <Th weight="inherit" />}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {rows.map((r) => (
+                <tr key={r.user_id}>
+                  <Td density="cozy-gap" title={r.email}>
+                    {r.name}
+                  </Td>
+                  <Td density="cozy-gap" className={STATUS_CLASS[r.status]} title={r.note || undefined}>
+                    {STATUS_LABEL[r.status]}
+                  </Td>
+                  <Td density="cozy-gap" tone="muted">{r.basis || r.note || '—'}</Td>
+                  <Td density="cozy-gap">{r.private_runners?.join(', ') || '—'}</Td>
+                  <Td density="cozy-gap" tone="muted">
+                    {r.last_used_at ? relativeAge(r.last_used_at) : '—'}
+                  </Td>
+                  <Td density="cozy-gap" numeric align="right">{r.local_turns ?? 0}</Td>
+                  <Td density="cozy-gap" numeric align="right">{r.credential_reads ?? 0}</Td>
+                  {canEdit && (
+                    <Td density="cozy" align="right">
+                      {r.status === 'active' ? (
+                        <Button
+                          variant="link-danger" size="inline"
+                          disabled={busy === r.user_id}
+                          onClick={() => void act(r.user_id, revokeAgentLicense)}
+                        >
+                          Revoke
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="link" size="inline"
+                          disabled={busy === r.user_id}
+                          onClick={() => void act(r.user_id, approveAgentLicense)}
+                        >
+                          Approve
+                        </Button>
+                      )}
+                    </Td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

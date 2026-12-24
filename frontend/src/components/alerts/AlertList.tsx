@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
 import clsx from 'clsx'
 
-import { Button, buttonVariants, Chip } from 'canopy-ui/ui'
+import { Button, buttonVariants, Chip, Loading } from 'canopy-ui/ui'
 import {
   actOnAlert, loadAlertHistory, loadAlerts, undismissAlert,
   type Alert, type AlertAction, type AlertEvent, type AlertSeverity,
@@ -378,7 +378,7 @@ function AlertDetail({ alert, now }: { alert: Alert; now: Date }): JSX.Element {
         {historyError ? (
           <p className="m-0 text-destructive">{historyError}</p>
         ) : history === null ? (
-          <p className="m-0 text-muted-foreground">Loading…</p>
+          <Loading />
         ) : (
           <ol className="m-0 flex list-none flex-col gap-0.5 p-0" data-testid="alert-history">
             {history.map((e, i) => (

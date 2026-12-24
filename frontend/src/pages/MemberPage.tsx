@@ -1,7 +1,7 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
-import { buttonVariants } from 'canopy-ui/ui'
+import { buttonVariants, Loading } from 'canopy-ui/ui'
 import { BackLink } from '@/components/BackLink'
 import { getMember, type MemberProfileOut } from '@/api/workspaces'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
@@ -69,7 +69,7 @@ export function MemberPage(): JSX.Element {
       </div>
     )
   }
-  if (!member) return <div className="max-w-3xl"><div className="h-32 animate-pulse rounded-lg bg-muted" /></div>
+  if (!member) return <div className="max-w-3xl"><Loading /></div>
 
   const name = member.name || member.email
 
@@ -82,7 +82,7 @@ export function MemberPage(): JSX.Element {
           {name.charAt(0).toUpperCase()}
         </span>
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-foreground">{name}</h1>
+          <h1 className="text-xl font-semibold text-foreground">{name}</h1>
           {member.name && <div className="text-[13px] text-muted-foreground">{member.email}</div>}
           <div className="mt-1 flex flex-wrap gap-2 text-[12px]">
             <span className="rounded bg-muted px-2 py-0.5 capitalize text-foreground">{memberRoleWord(member.role)}</span>

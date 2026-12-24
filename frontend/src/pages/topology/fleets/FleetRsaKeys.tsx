@@ -47,36 +47,38 @@ export function FleetRsaKeys({ fleet, onSaved }: {
         fingerprints, which are meant to differ. Both keys live in AWS KMS. Compare the fingerprint here with
         the RSA one <code>fleet.sh keys</code> (or <code>fleet.sh up</code>) printed from KMS before you approve it.
       </p>
-      <table className="w-full text-[13px]" data-testid="fleet-rsa-keys">
-        <thead className="text-left text-[12px] text-muted-foreground">
-          <Tr rule="bottom">
-            <Th density="roomy-gap">Workspace</Th><Th density="roomy-gap">Fingerprint</Th>
-            <Th density="roomy-gap">Status</Th>
-          </Tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <Tr rule="bottom" key={r.key}>
-              <Td density="roomy-gap" tone="foreground">{r.workspace}</Td>
-              <Td density="roomy-gap"><span className="font-mono text-[12px]">{r.fingerprint}</span></Td>
-              <Td density="roomy-gap">
-                {!r.waiting && <StatusBadge tone="success">Approved</StatusBadge>}
-                {r.waiting && r.own && (
-                  <Button type="button" size="sm" disabled={busy} onClick={() => void approve()}>
-                    {busy ? 'Approving…' : 'Approve'}
-                  </Button>
-                )}
-                {r.waiting && !r.own && (
-                  <span className="text-[12px] text-muted-foreground">
-                    <StatusBadge tone="warning">Needs approval</StatusBadge>{' '}
-                    an admin of {r.workspace} approves it on <a href={r.approveUrl} className="text-primary hover:underline">its page</a>
-                  </span>
-                )}
-              </Td>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[13px]" data-testid="fleet-rsa-keys">
+          <thead className="text-left text-[12px] text-muted-foreground">
+            <Tr rule="bottom">
+              <Th density="roomy-gap">Workspace</Th><Th density="roomy-gap">Fingerprint</Th>
+              <Th density="roomy-gap">Status</Th>
             </Tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <Tr rule="bottom" key={r.key}>
+                <Td density="roomy-gap" tone="foreground">{r.workspace}</Td>
+                <Td density="roomy-gap"><span className="font-mono text-[12px]">{r.fingerprint}</span></Td>
+                <Td density="roomy-gap">
+                  {!r.waiting && <StatusBadge tone="success">Approved</StatusBadge>}
+                  {r.waiting && r.own && (
+                    <Button type="button" size="sm" disabled={busy} onClick={() => void approve()}>
+                      {busy ? 'Approving…' : 'Approve'}
+                    </Button>
+                  )}
+                  {r.waiting && !r.own && (
+                    <span className="text-[12px] text-muted-foreground">
+                      <StatusBadge tone="warning">Needs approval</StatusBadge>{' '}
+                      an admin of {r.workspace} approves it on <a href={r.approveUrl} className="text-primary hover:underline">its page</a>
+                    </span>
+                  )}
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {error && <p className="mt-2 text-[13px] text-destructive">{error}</p>}
     </section>
   )

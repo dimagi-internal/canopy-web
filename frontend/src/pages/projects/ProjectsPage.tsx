@@ -5,7 +5,7 @@
 // opens the project's one page, `/w/<ws>/projects/<handle>`.
 import { useEffect, useMemo, useState, type FormEvent, type JSX } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Dialog, DialogContent, DialogTitle } from 'canopy-ui/ui'
+import { Button, Dialog, DialogContent, DialogTitle, Loading } from 'canopy-ui/ui'
 
 import { createWorkspaceProject, listProjects, type Project } from '@/api/work'
 import { invalidateDirectory, useDirectory } from '@/components/work/useDirectory'
@@ -70,7 +70,7 @@ export function ProjectsPage(): JSX.Element {
       />
       <ProjectFilters status={status} onStatus={setStatus} q={q} onQ={setQ} sort={sort} onSort={setSort} />
       {fresh?.error && <p className="text-[13px] text-destructive">{fresh.error}</p>}
-      {!fresh && <p className="text-[13px] text-muted-foreground">Loading…</p>}
+      {!fresh && <Loading />}
       {fresh?.rows && (
         <ProjectTable
           projects={rows}

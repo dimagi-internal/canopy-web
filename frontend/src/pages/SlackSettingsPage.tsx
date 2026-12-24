@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
-import { WorkbenchSkeleton } from 'canopy-ui'
-import { Button, buttonVariants, confirmAction } from 'canopy-ui/ui'
+import { Button, buttonVariants, confirmAction, Loading } from 'canopy-ui/ui'
 import {
   allowSlackChannel,
   clearSlackConfigToken,
@@ -81,7 +80,7 @@ export function SlackSettingsPage(): JSX.Element {
     return (
       <div className="max-w-3xl">
         <PageHeader title="Slack" />
-        <WorkbenchSkeleton />
+        {note ? <p role="alert" className="text-[13px] text-destructive">{note.text}</p> : <Loading rows={5} />}
       </div>
     )
   }

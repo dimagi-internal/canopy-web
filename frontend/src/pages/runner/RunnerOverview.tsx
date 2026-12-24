@@ -57,18 +57,20 @@ export function RunnerFacts({ runner }: { runner: RunnerOut }): JSX.Element {
   if (runner.code_branch) rows.push(['branch', runner.code_branch])
   rows.push(['status', runner.status ?? 'unknown'])
   return (
-    <table className="w-full text-[13px]" data-testid="runner-facts">
-      <tbody>
-        {rows.map(([label, value, testId]) => (
-          <Tr rule="bottom-last" key={label}>
-            <Th density="cozy-gap" weight="normal" align="left" scope="row" className="w-32 text-[11px] uppercase tracking-wide text-muted-foreground">
-              {label}
-            </Th>
-            <Td density="cozy" tone="foreground" className="min-w-0 truncate" data-testid={testId}>{value}</Td>
-          </Tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="overflow-x-auto">
+      <table className="w-full text-[13px]" data-testid="runner-facts">
+        <tbody>
+          {rows.map(([label, value, testId]) => (
+            <Tr rule="bottom-last" key={label}>
+              <Th density="cozy-gap" weight="normal" align="left" scope="row" className="w-32 text-[11px] uppercase tracking-wide text-muted-foreground">
+                {label}
+              </Th>
+              <Td density="cozy" tone="foreground" className="min-w-0 truncate" data-testid={testId}>{value}</Td>
+            </Tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

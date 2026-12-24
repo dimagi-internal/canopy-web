@@ -59,33 +59,35 @@ export function RunnerHealth({
         </span>
       </div>
       {checks.length > 0 && (
-        <table className="w-full text-[12px]">
-          <tbody>
-            {checks.map((c) => {
-              const tone = TONE[c.status] ?? TONE.ok
-              return (
-                <Tr rule="bottom-last" key={c.name} data-testid={`runner-health-${c.name}`}>
-                  <Td className="w-4 align-top">
-                    <span className={`mt-1.5 inline-block h-2 w-2 rounded-full ${tone.dot}`} />
-                  </Td>
-                  <Td density="compact-gap" tone="foreground" nowrap mono className="align-top text-[11px]">{c.name}</Td>
-                  <Td className={`align-top ${tone.text}`}>
-                    {c.detail || c.status}
-                    {c.status !== 'ok' && fixHref(c.name, agentWorkspace) && (
-                      <Link
-                        to={fixHref(c.name, agentWorkspace)!}
-                        className="ml-1 whitespace-nowrap text-primary hover:underline"
-                        data-testid={`runner-health-fix-${c.name}`}
-                      >
-                        Fix it →
-                      </Link>
-                    )}
-                  </Td>
-                </Tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12px]">
+            <tbody>
+              {checks.map((c) => {
+                const tone = TONE[c.status] ?? TONE.ok
+                return (
+                  <Tr rule="bottom-last" key={c.name} data-testid={`runner-health-${c.name}`}>
+                    <Td className="w-4 align-top">
+                      <span className={`mt-1.5 inline-block h-2 w-2 rounded-full ${tone.dot}`} />
+                    </Td>
+                    <Td density="compact-gap" tone="foreground" nowrap mono className="align-top text-[11px]">{c.name}</Td>
+                    <Td className={`align-top ${tone.text}`}>
+                      {c.detail || c.status}
+                      {c.status !== 'ok' && fixHref(c.name, agentWorkspace) && (
+                        <Link
+                          to={fixHref(c.name, agentWorkspace)!}
+                          className="ml-1 whitespace-nowrap text-primary hover:underline"
+                          data-testid={`runner-health-fix-${c.name}`}
+                        >
+                          Fix it →
+                        </Link>
+                      )}
+                    </Td>
+                  </Tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
       {runner.health_bootstrapped_at ? (
         <p className="text-[11px] text-muted-foreground">

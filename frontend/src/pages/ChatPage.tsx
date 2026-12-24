@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { SessionAudienceLine } from '@/components/SessionAudienceLine'
 import { useParams } from 'react-router-dom'
 import {
@@ -386,7 +386,7 @@ function ChatPageInner({
           data-testid="chat-loading"
         >
           <span className="h-6 w-6 animate-spin rounded-full border-2 border-muted border-t-primary" aria-hidden="true" />
-          <div>Loading the conversation…</div>
+          <Loading inline label="Loading the conversation…" />
         </div>
       ) : refusal ? (
         // Not "type a message below": the note above the composer says why you can't, and how to fix it.

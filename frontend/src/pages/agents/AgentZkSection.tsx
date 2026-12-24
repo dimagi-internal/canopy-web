@@ -162,44 +162,46 @@ export function AgentZkSection({
           <p className="text-foreground" data-testid="zk-on">
             Only you (your passkey) and the machines you approve can open these — canopy-web can&rsquo;t.
           </p>
-          <table className="w-full text-[12px]" data-testid="zk-wraps">
-            <thead>
-              <Tr head="plain">
-                <Th>Can open them</Th>
-                <Th />
-                <Th />
-              </Tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {current.map((w) => (
-                <tr key={`${w.kind}:${w.target ?? ''}`}>
-                  <Td density="cozy" tone="foreground">
-                    {w.kind === 'recovery' ? 'Recovery code' : w.kind === 'device' ? w.label.split(' · ')[0] : w.label}
-                  </Td>
-                  <Td density="cozy" tone="muted">{KIND_LABEL[w.kind] ?? w.kind}</Td>
-                  <Td density="cozy" align="right">
-                    {!w.current && <span className="text-warning">no longer allowed — change the key</span>}
-                  </Td>
-                </tr>
-              ))}
-              {pending.map((p) => (
-                <tr key={`pending:${p.kind}:${p.target}`} data-testid={`zk-pending-${p.target}`}>
-                  <Td density="cozy" tone="foreground">
-                    {p.kind === 'device' ? p.runner_name || p.label || 'a machine' : p.email}
-                    {/* A fleet's machines are let in together, once, on the fleet's page. */}
-                    {p.kind === 'device' && p.fleet_id && p.fleet_workspace && (
-                      <a href={scopedPath(p.fleet_workspace, `/settings/topology/fleets/${p.fleet_id}#agents`)}
-                         className="ml-1 text-primary hover:underline" data-testid={`zk-pending-fleet-${p.target}`}>
-                        ({p.fleet_name} fleet: one approval lets every machine in)
-                      </a>
-                    )}
-                  </Td>
-                  <Td density="cozy" tone="muted">{KIND_LABEL[p.kind] ?? p.kind}</Td>
-                  <Td density="cozy" align="right" className="text-warning">waiting</Td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[12px]" data-testid="zk-wraps">
+              <thead>
+                <Tr head="plain">
+                  <Th>Can open them</Th>
+                  <Th />
+                  <Th />
+                </Tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {current.map((w) => (
+                  <tr key={`${w.kind}:${w.target ?? ''}`}>
+                    <Td density="cozy" tone="foreground">
+                      {w.kind === 'recovery' ? 'Recovery code' : w.kind === 'device' ? w.label.split(' · ')[0] : w.label}
+                    </Td>
+                    <Td density="cozy" tone="muted">{KIND_LABEL[w.kind] ?? w.kind}</Td>
+                    <Td density="cozy" align="right">
+                      {!w.current && <span className="text-warning">no longer allowed — change the key</span>}
+                    </Td>
+                  </tr>
+                ))}
+                {pending.map((p) => (
+                  <tr key={`pending:${p.kind}:${p.target}`} data-testid={`zk-pending-${p.target}`}>
+                    <Td density="cozy" tone="foreground">
+                      {p.kind === 'device' ? p.runner_name || p.label || 'a machine' : p.email}
+                      {/* A fleet's machines are let in together, once, on the fleet's page. */}
+                      {p.kind === 'device' && p.fleet_id && p.fleet_workspace && (
+                        <a href={scopedPath(p.fleet_workspace, `/settings/topology/fleets/${p.fleet_id}#agents`)}
+                           className="ml-1 text-primary hover:underline" data-testid={`zk-pending-fleet-${p.target}`}>
+                          ({p.fleet_name} fleet: one approval lets every machine in)
+                        </a>
+                      )}
+                    </Td>
+                    <Td density="cozy" tone="muted">{KIND_LABEL[p.kind] ?? p.kind}</Td>
+                    <Td density="cozy" align="right" className="text-warning">waiting</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {state.rotation_recommended && (
             <p className="text-warning" data-testid="zk-rotate-recommended">
               A machine or person who is no longer allowed could still open these. Change the key to shut them out.

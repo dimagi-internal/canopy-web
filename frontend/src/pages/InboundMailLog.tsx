@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { Loading } from 'canopy-ui/ui'
 
 import { fetchInboundLog, type MailInboundLogOut } from '@/api/mail'
 import { relativeAge } from '@/lib/relativeAge'
@@ -71,39 +72,41 @@ export function InboundMailLog({ workspace, domainId }: { workspace: string; dom
       {error ? (
         <p role="alert" className="mt-1 text-[12px] text-destructive">{error}</p>
       ) : rows === null ? (
-        <p className="mt-1 text-[12px] text-muted-foreground">Loading…</p>
+        <Loading rows={2} className="mt-1" />
       ) : rows.length === 0 ? (
         <p className="mt-1 text-[12px] text-muted-foreground">
           {filter ? 'Nothing for that address.' : 'No mail has reached this domain yet.'}
         </p>
       ) : (
-        <table className="mt-1 w-full text-[12px]">
-          <thead className="text-left text-muted-foreground">
-            <Tr rule="bottom">
-              <Th density="compact-gap">When</Th>
-              <Th density="compact-gap">To</Th>
-              <Th density="compact-gap">From</Th>
-              <Th density="compact-gap">Subject</Th>
-              <Th>What happened</Th>
-            </Tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => {
-              const o = DELIVERY[r.delivery ?? ''] ?? describe(r.outcome)
-              return (
-                <Tr rule="bottom" top key={r.id}>
-                  <Td density="cozy-gap" tone="muted" nowrap>
-                    <time dateTime={r.created_at} title={new Date(r.created_at).toLocaleString()}>{relativeAge(r.created_at)}</time>
-                  </Td>
-                  <Td density="cozy-gap" tone="foreground">{r.recipient}</Td>
-                  <Td density="cozy-gap" tone="secondary">{r.original_from || '—'}</Td>
-                  <Td density="cozy-gap" tone="secondary" className="max-w-[18rem] truncate" title={r.subject}>{r.subject || '(no subject)'}</Td>
-                  <Td density="cozy" className={o.bad ? 'text-destructive' : 'text-foreground'}>{o.text}</Td>
-                </Tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="mt-1 w-full text-[12px]">
+            <thead className="text-left text-muted-foreground">
+              <Tr rule="bottom">
+                <Th density="compact-gap">When</Th>
+                <Th density="compact-gap">To</Th>
+                <Th density="compact-gap">From</Th>
+                <Th density="compact-gap">Subject</Th>
+                <Th>What happened</Th>
+              </Tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const o = DELIVERY[r.delivery ?? ''] ?? describe(r.outcome)
+                return (
+                  <Tr rule="bottom" top key={r.id}>
+                    <Td density="cozy-gap" tone="muted" nowrap>
+                      <time dateTime={r.created_at} title={new Date(r.created_at).toLocaleString()}>{relativeAge(r.created_at)}</time>
+                    </Td>
+                    <Td density="cozy-gap" tone="foreground">{r.recipient}</Td>
+                    <Td density="cozy-gap" tone="secondary">{r.original_from || '—'}</Td>
+                    <Td density="cozy-gap" tone="secondary" className="max-w-[18rem] truncate" title={r.subject}>{r.subject || '(no subject)'}</Td>
+                    <Td density="cozy" className={o.bad ? 'text-destructive' : 'text-foreground'}>{o.text}</Td>
+                  </Tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { confirmMyHostGrant, getMyHostGrant, stopMyHostGrant, type HostGrant } from '@/api/hostGrants'
 import { scopePhrases, siteName } from '@/embed/grantWords'
 
@@ -36,7 +36,7 @@ export function PagePermissionConfirmPage(): JSX.Element | null {
   }, [id])
 
   if (!Number.isInteger(id)) return null
-  if (state === 'loading') return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (state === 'loading') return <Loading className="max-w-2xl" />
   if (state === 'gone' || !grant) {
     return (
       <p className="max-w-2xl text-sm text-foreground-secondary" data-testid="page-permission-gone">

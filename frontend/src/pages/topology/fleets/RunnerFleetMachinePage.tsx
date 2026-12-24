@@ -1,6 +1,6 @@
 import { useState, type JSX, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Button, StatusBadge } from 'canopy-ui/ui'
+import { Button, StatusBadge, Loading } from 'canopy-ui/ui'
 import { cn } from 'canopy-ui/lib'
 
 import { closeSession } from '@/api/chat'
@@ -47,7 +47,7 @@ export function RunnerFleetMachinePage(): JSX.Element {
           {error instanceof ApiError && error.status === 404 ? 'Not found. Only its owner can open a fleet.' : error.message}
         </p>
       )}
-      {!data && !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
+      {!data && !error && <Loading />}
       {data && !data.machine && !data.replacement && (
         <p className="text-[13px] text-muted-foreground">
           This machine is not in the fleet. <Link to={scopedPath(workspace, `/settings/topology/fleets/${fleetId}`)} className="text-primary hover:underline">Back to {data.fleet.name}</Link>
@@ -275,26 +275,28 @@ function Runners({ machine }: { machine: RunnerFleetMachineOut }): JSX.Element {
   return (
     <section>
       <h3 className="mb-1 text-[15px] font-semibold text-foreground">Runners on it</h3>
-      <table className="w-full text-[13px]">
-        <thead className="text-left text-[12px] text-muted-foreground">
-          <Tr rule="bottom">
-            <Th density="roomy-gap">Runner</Th><Th density="roomy-gap">Workspace</Th>
-            <Th density="roomy-gap">Status</Th><Th density="roomy-gap" align="right">Open sessions</Th>
-          </Tr>
-        </thead>
-        <tbody>
-          {(machine.runners ?? []).map((x) => (
-            <Tr rule="bottom" key={x.runner_id}>
-              <Td density="roomy-gap" className="font-mono">
-                <Link to={runnerHref({ id: x.runner_id, workspace: x.workspace })} className="text-primary hover:underline">{x.name}</Link>
-              </Td>
-              <Td density="roomy-gap">{x.workspace}</Td>
-              <Td density="roomy-gap">{x.live_status}</Td>
-              <Td density="roomy-gap" align="right" numeric>{x.open_sessions}</Td>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[13px]">
+          <thead className="text-left text-[12px] text-muted-foreground">
+            <Tr rule="bottom">
+              <Th density="roomy-gap">Runner</Th><Th density="roomy-gap">Workspace</Th>
+              <Th density="roomy-gap">Status</Th><Th density="roomy-gap" align="right">Open sessions</Th>
             </Tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {(machine.runners ?? []).map((x) => (
+              <Tr rule="bottom" key={x.runner_id}>
+                <Td density="roomy-gap" className="font-mono">
+                  <Link to={runnerHref({ id: x.runner_id, workspace: x.workspace })} className="text-primary hover:underline">{x.name}</Link>
+                </Td>
+                <Td density="roomy-gap">{x.workspace}</Td>
+                <Td density="roomy-gap">{x.live_status}</Td>
+                <Td density="roomy-gap" align="right" numeric>{x.open_sessions}</Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   )
 }

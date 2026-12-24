@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
-import { Button, IconButton } from 'canopy-ui/ui'
+import { Button, IconButton, Loading } from 'canopy-ui/ui'
 
 import { enrollRunnerWorkspace, type RunnerOut } from '@/api/harness'
 import { getRunnerOrder, setRunnerOrder, type RunnerOrderRowOut } from '@/api/workspaces'
@@ -87,7 +87,7 @@ export function WorkspaceOrderPanel({
         </p>
       </div>
 
-      {rows === null && !error && <div className="h-16 animate-pulse rounded-md bg-muted" />}
+      {rows === null && !error && <Loading rows={2} />}
       {rows !== null && rows.length === 0 && (
         <p className="m-0 text-[12px] text-muted-foreground">
           {inheritsFrom

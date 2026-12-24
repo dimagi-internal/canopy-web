@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { BackLink } from '@/components/BackLink'
+import { PageHeader } from '@/components/PageHeader'
 import { Link, useParams } from 'react-router-dom'
-import { Segmented } from 'canopy-ui/ui'
+import { Segmented, Loading } from 'canopy-ui/ui'
 import { getRecipe, listRecipeRuns, type RecipeDetail, type RecipeRunSummary, type RecipeVersion } from '@/api/recipes'
 import { errorText } from '@/api/problem'
 import { useScopedPath } from '@/lib/scopedLinks'
@@ -52,7 +54,7 @@ export default function RecipePage() {
   }, [slug, workspace])
 
   if (error) return <div className="mx-auto max-w-5xl p-6 text-sm text-destructive">Couldn’t load this recipe: {error}</div>
-  if (!recipe || !runs) return <div className="mx-auto max-w-5xl p-6 text-sm text-muted-foreground">Loading…</div>
+  if (!recipe || !runs) return <Loading rows={5} className="mx-auto max-w-5xl p-6" />
   return <RecipeView recipe={recipe} runs={runs} />
 }
 
@@ -62,15 +64,9 @@ export function RecipeView({ recipe, runs }: { recipe: RecipeDetail; runs: Recip
   const versionChanges = useMemo(() => new Map(recipe.versions.map((v) => [v.number, v.changes])), [recipe.versions])
   return (
     <div className="mx-auto max-w-5xl p-6">
-      <nav className="mb-2 text-[12px] text-muted-foreground">
-        <Link className="hover:underline" to={scoped('/recipes')}>Recipes</Link>
-      </nav>
-      <header className="mb-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold">{recipe.title}</h1>
-          <ScopeBadge recipe={recipe} />
-        </div>
-        {recipe.purpose && <p className="mt-1 text-[15px] text-foreground-secondary">{recipe.purpose}</p>}
+      <BackLink to={scoped('/recipes')}>Recipes</BackLink>
+      <div className="mb-6">
+        <PageHeader className="mb-0 mt-1" title={recipe.title} status={<ScopeBadge recipe={recipe} />} subtitle={recipe.purpose} />
         {recipe.standing?.trim() && (
           <section className="mt-3 rounded-lg border border-border bg-card px-3 py-2" aria-labelledby="recipe-standing">
             <h2 id="recipe-standing" className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Where it stands</h2>
@@ -83,7 +79,7 @@ export function RecipeView({ recipe, runs }: { recipe: RecipeDetail; runs: Recip
           {runs.length === 1 ? 'run' : 'runs'}
           {recipe.agent && <> · runs on {recipe.agent}</>}
         </p>
-      </header>
+      </div>
 
       {runs[0] && <LatestRun run={runs[0]} runs={runs} specs={specs} />}
 

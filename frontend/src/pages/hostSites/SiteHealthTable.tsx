@@ -39,47 +39,49 @@ export function SiteHealthTable({
   return (
     <section className="space-y-2">
       <h2 className="text-sm font-medium text-foreground">Acting as visitors</h2>
-      <table className="w-full border-collapse text-xs">
-        <thead>
-          <Tr rule="bottom" head="plain">
-            <Th density="compact-gutter" weight="normal">Site</Th>
-            <Th density="compact-gutter" weight="normal">Live probe</Th>
-            <Th density="compact-gutter" weight="normal">Probed</Th>
-            <Th density="compact-gutter" weight="normal">Last grant</Th>
-            <Th density="compact-gutter" weight="normal">Last call</Th>
-            <Th density="compact-gutter" weight="normal" align="right">Refusals 24h</Th>
-          </Tr>
-        </thead>
-        <tbody>
-          {rows.map((app) => (
-            <Tr rule="bottom-last" top key={app.id}>
-              <Td density="compact-gutter" tone="foreground">{app.name}</Td>
-              <Td density="compact-gutter">
-                <ProbeBadge probe={app.live_probe} />
-                {app.live_probe.ok !== true && app.live_probe.step_label && (
-                  <span
-                    className="ml-2 text-foreground-secondary"
-                    title={app.live_probe.reason}
-                  >
-                    {app.live_probe.ok === false ? app.live_probe.step_label : app.live_probe.reason}
-                  </span>
-                )}
-              </Td>
-              <Td density="compact-gutter" tone="muted">{ago(app.live_probe.at, now)}</Td>
-              <Td density="compact-gutter" tone="muted">{ago(app.traffic.last_redeemed_at, now)}</Td>
-              <Td density="compact-gutter" tone="muted">{ago(app.traffic.last_site_call_at, now)}</Td>
-              <Td
-                density="compact-gutter"
-                align="right"
-                numeric
-                className={app.traffic.refusals_24h > 0 ? 'text-warning' : 'text-muted-foreground'}
-              >
-                {app.traffic.refusals_24h}
-              </Td>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <Tr rule="bottom" head="plain">
+              <Th density="compact-gutter" weight="normal">Site</Th>
+              <Th density="compact-gutter" weight="normal">Live probe</Th>
+              <Th density="compact-gutter" weight="normal">Probed</Th>
+              <Th density="compact-gutter" weight="normal">Last grant</Th>
+              <Th density="compact-gutter" weight="normal">Last call</Th>
+              <Th density="compact-gutter" weight="normal" align="right">Refusals 24h</Th>
             </Tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((app) => (
+              <Tr rule="bottom-last" top key={app.id}>
+                <Td density="compact-gutter" tone="foreground">{app.name}</Td>
+                <Td density="compact-gutter">
+                  <ProbeBadge probe={app.live_probe} />
+                  {app.live_probe.ok !== true && app.live_probe.step_label && (
+                    <span
+                      className="ml-2 text-foreground-secondary"
+                      title={app.live_probe.reason}
+                    >
+                      {app.live_probe.ok === false ? app.live_probe.step_label : app.live_probe.reason}
+                    </span>
+                  )}
+                </Td>
+                <Td density="compact-gutter" tone="muted">{ago(app.live_probe.at, now)}</Td>
+                <Td density="compact-gutter" tone="muted">{ago(app.traffic.last_redeemed_at, now)}</Td>
+                <Td density="compact-gutter" tone="muted">{ago(app.traffic.last_site_call_at, now)}</Td>
+                <Td
+                  density="compact-gutter"
+                  align="right"
+                  numeric
+                  className={app.traffic.refusals_24h > 0 ? 'text-warning' : 'text-muted-foreground'}
+                >
+                  {app.traffic.refusals_24h}
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   )
 }

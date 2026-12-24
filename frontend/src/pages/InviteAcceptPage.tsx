@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Button, buttonVariants } from 'canopy-ui/ui'
+import { Button, buttonVariants, Loading } from 'canopy-ui/ui'
 import { useAuth } from '@/auth/AuthProvider'
 import { inviteSignupHref, loginHref } from '@/auth/loginHref'
 import { getCsrfToken } from '@/api/base'
@@ -110,7 +110,7 @@ export function InviteAcceptPage(): JSX.Element | null {
   if (state.kind === 'loading') {
     return (
       <Centered>
-        <p className="text-sm text-muted-foreground">Loading invite…</p>
+        <Loading inline label="Loading invite…" />
       </Centered>
     )
   }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
 
-import { Button, confirmAction } from 'canopy-ui/ui'
+import { Button, confirmAction, Loading } from 'canopy-ui/ui'
 import { getAgentDefaultOrder, putAgentRunners, type AgentDefaultOrderOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
 import { RunnerAssignments } from '@/components/agents/RunnerAssignments'
@@ -58,7 +58,7 @@ export function AgentDefaultRunners({
     return error ? (
       <span className="text-[11px] text-destructive">{error}</span>
     ) : (
-      <div className="h-6 w-full animate-pulse rounded bg-muted" />
+      <Loading rows={1} />
     )
   }
 

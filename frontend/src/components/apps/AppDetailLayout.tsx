@@ -1,5 +1,6 @@
 import type { JSX, ReactNode } from 'react'
-import { StatusBadge } from 'canopy-ui/ui'
+import { PageHeader } from '@/components/PageHeader'
+import { StatusBadge, Loading } from 'canopy-ui/ui'
 import { BackLink } from '@/components/BackLink'
 
 /**
@@ -14,7 +15,7 @@ export function AppDetailPending({ back, error }: { back: string; error: string 
       <BackLink to={back}>Apps</BackLink>
       {error
         ? <p className="mt-4 text-sm text-destructive">{error}</p>
-        : <p className="mt-4 text-sm text-muted-foreground">Loading…</p>}
+        : <Loading className="mt-4" />}
     </div>
   )
 }
@@ -47,17 +48,11 @@ export function AppDetailLayout({
   return (
     <div className="mx-auto max-w-5xl p-6" data-testid="app-detail">
       <BackLink to={back}>Apps</BackLink>
-      <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 max-w-prose">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-semibold">{name}</h1>
-            {badge}
-          </div>
-          <div className="mt-0.5 text-xs text-muted-foreground">{byline}</div>
-          {tagline && <p className="mt-2 text-base">{tagline}</p>}
-        </div>
-        {action && <div className="flex flex-col items-end gap-1 text-sm">{action}</div>}
-      </div>
+      <PageHeader className="mt-1" title={name} status={badge} actions={action}
+        subtitle={<>
+          <div className="text-xs">{byline}</div>
+          {tagline && <p className="mt-2 max-w-prose text-base text-foreground">{tagline}</p>}
+        </>} />
       {error && <div className="mt-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
       {media}
       <div className="mt-8 grid gap-8 lg:grid-cols-3">

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { clsx } from 'clsx'
-import { Button, confirmAction, Segmented } from 'canopy-ui/ui'
+import { Button, confirmAction, Segmented, Loading } from 'canopy-ui/ui'
 import { closeSession, listSessions, type ChatSession, type SessionState } from '@/api/chat'
 import { listMyAgents, type AgentOut } from '@/api/agents'
 import { listRunners, recentRunners, type RunnerOut } from '@/api/harness'
@@ -476,7 +476,7 @@ export function ChatSessionsPanel({
         </div>
       )}
       {loading ? (
-        <div className="py-6 text-sm text-muted-foreground">Loading sessions…</div>
+        <Loading label="Loading sessions…" className="py-6" />
       ) : visible.length === 0 ? (
         agentFilter && sessions.length === 0 ? (
           <div data-testid="sessions-agent-empty">

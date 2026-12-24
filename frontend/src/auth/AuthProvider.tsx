@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { buttonVariants } from 'canopy-ui/ui'
+import { buttonVariants, Loading } from 'canopy-ui/ui'
 import { bootstrapCsrf } from '@/api/csrf'
 import { isLoginBounceInFlight, noteAuthSucceeded } from '@/api/client.v2'
 import { getMe, type MeOut as MeResponse } from '@/api/me'
@@ -91,7 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   if (state.status === 'loading') {
     return (
       <div className="min-h-screen bg-background text-muted-foreground flex items-center justify-center text-sm">
-        Loading…
+        <Loading inline />
       </div>
     )
   }

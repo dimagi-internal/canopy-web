@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Button, StatusBadge } from 'canopy-ui/ui'
+import { Button, StatusBadge, Loading } from 'canopy-ui/ui'
 
 import { listFleetAgents, type RunnerFleetAgentOut } from '@/api/runnerFleets'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -46,7 +46,7 @@ export function FleetAgents({ fleetId }: { fleetId: string }): JSX.Element {
         it once for the fleet: that one approval covers every machine, now and after replacements.
       </p>
       {!data && error && <p className="text-[13px] text-destructive">{error.message}</p>}
-      {!data && !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
+      {!data && !error && <Loading />}
       {data && data.length === 0 && (
         <p className="py-3 text-[13px] text-muted-foreground">No agent&rsquo;s work is routed to this fleet yet.</p>
       )}

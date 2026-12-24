@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
-import { Button, Input, Switch } from 'canopy-ui/ui'
+import { Button, Input, Switch, Loading } from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { listAgents, type AgentOut } from '@/api/agents'
 import {
@@ -157,7 +157,7 @@ export function HostSitesPage(): JSX.Element | null {
       <section className="space-y-3">
         <h2 className="text-sm font-medium text-foreground">Sites</h2>
         {apps === null && !loadError && (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <Loading />
         )}
         {apps?.length === 0 && (
           <p className="text-sm text-muted-foreground">No sites connected yet.</p>

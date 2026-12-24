@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Link } from 'react-router-dom'
 
 import { getPulseProducts, type PulseProductOut } from '@/api/products'
@@ -18,7 +19,7 @@ export function ProductsView({ slug, weeks }: { slug: string; weeks: number }): 
   // Kept while another range loads, or a key that is shown only once would go with the card it is on.
   const { data, error, reload } = useLoad(() => getPulseProducts(slug, weeks), [slug, weeks], { keepData: true })
   const failed = error && <p className="text-[13px] text-destructive">{error.message}</p>
-  if (!data) return failed || <p className="text-[13px] text-muted-foreground">Loading…</p>
+  if (!data) return failed || <Loading />
   return (
     <div className="space-y-6" data-testid="pulse-products">
       {failed}

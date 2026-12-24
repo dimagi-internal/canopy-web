@@ -1,7 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { PageHeader } from '@/components/PageHeader'
 import { listMcpServers, type McpServerOut } from '@/api/agents'
 import { relativeAge } from '@/lib/relativeAge'
@@ -43,7 +43,7 @@ export function McpServersPage(): JSX.Element {
       />
 
       {error && <p className="mt-4 text-sm text-destructive">{error}</p>}
-      {!servers && !error && <p className="mt-4 text-sm text-muted-foreground">Loading…</p>}
+      {!servers && !error && <Loading className="mt-4" />}
       {servers && servers.length === 0 && (
         <p className="mt-4 rounded border border-border bg-card p-4 text-[13px] text-foreground-secondary">
           No project here serves an MCP server yet. A project's knowledge gets one when its steward publishes it.

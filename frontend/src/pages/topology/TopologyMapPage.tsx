@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { grantAgentAdmin, revokeAgentAdmin } from '@/api/agents'
 import { listRunners, type RunnerOut } from '@/api/harness'
 import { getAgentTopology, getRunnerTopology } from '@/api/workspaces'
@@ -147,7 +147,7 @@ function FleetMapView({ slug }: { slug: string }): JSX.Element {
     )
   }
   if (error) return <div><TopologyViews /><p className="text-[13px] text-destructive">{error}</p></div>
-  if (!map || !map.root) return <div><TopologyViews /><p className="text-[13px] text-muted-foreground">Loading…</p></div>
+  if (!map || !map.root) return <div><TopologyViews /><Loading /></div>
 
   const allSlugs = collectSlugs(map.root)
   return (

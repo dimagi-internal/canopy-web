@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type React
 import { useSearchParams } from 'react-router-dom'
 import { ChevronDown, ChevronRight, ListFilter, Search, X } from 'lucide-react'
 import { cn } from 'canopy-ui/lib'
-import { Button, Chip, Segmented } from 'canopy-ui/ui'
+import { Button, Chip, Segmented, Loading } from 'canopy-ui/ui'
 import { ViewTabs } from '@/components/objectPage/ObjectTabs'
 import { CreateButton } from '@/components/CreateButton'
 
@@ -658,9 +658,7 @@ export function TasksView({
         </div>
       )}
 
-      {shown === null ? (
-        <div role="status" aria-label="Loading tasks" className="h-48 animate-pulse rounded-lg bg-muted" />
-      ) : state.layout === 'board' ? (
+      {shown === null ? (!list.error && <Loading label="Loading tasks…" rows={5} />) : state.layout === 'board' ? (
         <TaskBoard
           tasks={shown}
           names={names}

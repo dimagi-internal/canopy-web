@@ -111,25 +111,27 @@ function AreaTable({ p, g, areas, at, since, onEdit }: Week & {
       <h3 className="text-[13px] font-medium text-foreground">
         {g.title} <span className="font-normal text-muted-foreground">{g.help}</span>
       </h3>
-      <table aria-label={`${g.title} of ${p.name}`}
-             className="w-full table-fixed text-[12px] sm:min-w-[760px] [&_td]:pr-3 [&_th]:pr-3">
-        <thead className="text-left text-muted-foreground">
-          <tr>
-            <Th density="none">Area</Th>
-            <Th density="none" align="right" className="w-[84px]">Use</Th>
-            {g.columns.map((c) => (
-              <Th key={c.label} density="none" align="right" hideBelow="sm" className={c.width}>{c.label}</Th>
+      <div className="overflow-x-auto">
+        <table aria-label={`${g.title} of ${p.name}`}
+               className="w-full table-fixed text-[12px] sm:min-w-[760px] [&_td]:pr-3 [&_th]:pr-3">
+          <thead className="text-left text-muted-foreground">
+            <tr>
+              <Th density="none">Area</Th>
+              <Th density="none" align="right" className="w-[84px]">Use</Th>
+              {g.columns.map((c) => (
+                <Th key={c.label} density="none" align="right" hideBelow="sm" className={c.width}>{c.label}</Th>
+              ))}
+              <Th density="none" hideBelow="sm" className="w-[108px]">{g.line.label}</Th>
+              <Th density="none" hideBelow="sm" className="w-[190px]">Flag</Th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {areas.map((a) => (
+              <AreaRow key={a.key} p={p} g={g} a={a} at={at} since={since} onEdit={onEdit && (() => onEdit(a))} />
             ))}
-            <Th density="none" hideBelow="sm" className="w-[108px]">{g.line.label}</Th>
-            <Th density="none" hideBelow="sm" className="w-[190px]">Flag</Th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border">
-          {areas.map((a) => (
-            <AreaRow key={a.key} p={p} g={g} a={a} at={at} since={since} onEdit={onEdit && (() => onEdit(a))} />
-          ))}
-        </tbody>
-      </table>
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

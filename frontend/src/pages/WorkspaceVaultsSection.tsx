@@ -45,27 +45,29 @@ export function WorkspaceVaultsSection({ slug }: { slug: string }): JSX.Element 
       </p>
       {vaults.length === 0 && <p className="text-[12px] text-muted-foreground">No vaults yet.</p>}
       {vaults.length > 0 && (
-        <table className="w-full text-[12px]" data-testid="ws-vault-list">
-          <thead>
-            <Tr head="label">
-              <Th weight="normal">Vault</Th><Th weight="normal">Key</Th>
-              <Th weight="normal">Secrets</Th><Th weight="normal">Serves</Th>
-            </Tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {vaults.map((v) => (
-              <tr key={v.vault_id} data-testid={`ws-vault-${v.vault_id}`}>
-                <Td density="cozy">
-                  <Link to={vaultHref(v.workspace, v.vault_id)} className="font-medium text-primary hover:underline">{v.name}</Link>
-                  {v.approved_jobs_only && <span className="ml-1.5 text-muted-foreground">locked</span>}
-                </Td>
-                <Td density="cozy" className={v.kv ? 'text-muted-foreground' : 'text-warning'}>{v.kv ? `version ${v.kv}` : 'none yet'}</Td>
-                <Td density="cozy" tone="muted">{v.secrets.length}</Td>
-                <Td density="cozy" tone="muted">{serves(v)}</Td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12px]" data-testid="ws-vault-list">
+            <thead>
+              <Tr head="label">
+                <Th weight="normal">Vault</Th><Th weight="normal">Key</Th>
+                <Th weight="normal">Secrets</Th><Th weight="normal">Serves</Th>
+              </Tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {vaults.map((v) => (
+                <tr key={v.vault_id} data-testid={`ws-vault-${v.vault_id}`}>
+                  <Td density="cozy">
+                    <Link to={vaultHref(v.workspace, v.vault_id)} className="font-medium text-primary hover:underline">{v.name}</Link>
+                    {v.approved_jobs_only && <span className="ml-1.5 text-muted-foreground">locked</span>}
+                  </Td>
+                  <Td density="cozy" className={v.kv ? 'text-muted-foreground' : 'text-warning'}>{v.kv ? `version ${v.kv}` : 'none yet'}</Td>
+                  <Td density="cozy" tone="muted">{v.secrets.length}</Td>
+                  <Td density="cozy" tone="muted">{serves(v)}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {/* Making a vault is the owner's (api_vaults.py): a form anyone else could
           only submit into a 403 is not offered. */}

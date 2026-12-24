@@ -63,33 +63,35 @@ export function AuthorizedAppsPanel() {
       {data && data.apps.length === 0 ? (
         <p className="text-sm text-muted-foreground">No apps connected yet.</p>
       ) : data ? (
-        <table className="w-full text-xs">
-          <thead>
-            <Tr head="plain">
-              <Th>App</Th>
-              <Th>Connected</Th>
-              <Th>Last used</Th>
-              <Th density="none" weight="inherit" />
-            </Tr>
-          </thead>
-          <tbody>
-            {data.apps.map((a) => (
-              <Tr rule="top" key={a.id}>
-                <Td density="cozy" tone="secondary">{a.client_name}</Td>
-                <Td density="cozy" tone="muted">{a.connected_at.slice(0, 10)}</Td>
-                <Td density="cozy" tone="muted">
-                  {a.last_used_at ? a.last_used_at.slice(0, 10) : 'never'}
-                </Td>
-                <Td density="cozy" align="right">
-                  <Button onClick={() => void onDisconnect(a.id, a.client_name)}
-                          variant="link-danger" size="inline">
-                    Disconnect
-                  </Button>
-                </Td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <Tr head="plain">
+                <Th>App</Th>
+                <Th>Connected</Th>
+                <Th>Last used</Th>
+                <Th density="none" weight="inherit" />
               </Tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {data.apps.map((a) => (
+                <Tr rule="top" key={a.id}>
+                  <Td density="cozy" tone="secondary">{a.client_name}</Td>
+                  <Td density="cozy" tone="muted">{a.connected_at.slice(0, 10)}</Td>
+                  <Td density="cozy" tone="muted">
+                    {a.last_used_at ? a.last_used_at.slice(0, 10) : 'never'}
+                  </Td>
+                  <Td density="cozy" align="right">
+                    <Button onClick={() => void onDisconnect(a.id, a.client_name)}
+                            variant="link-danger" size="inline">
+                      Disconnect
+                    </Button>
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : null}
     </div>
   )

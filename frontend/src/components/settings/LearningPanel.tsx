@@ -128,33 +128,35 @@ export function LearningPanel() {
             </Button>
           </div>
         )}
-        <table className="w-full text-sm">
-          <thead>
-            <Tr head="label">
-              <Th>On</Th>
-              <Th>Class</Th>
-              <Th>What it means</Th>
-              <Th>Seen by</Th>
-            </Tr>
-          </thead>
-          <tbody>
-            {data.classes.map((c) => (
-              <Tr key={c.name}>
-                <Td>
-                  <Switch
-                    label={`Allow ${c.name} learning`}
-                    checked={c.on}
-                    disabled={busy}
-                    onCheckedChange={(next) => toggle(c.name, next)}
-                  />
-                </Td>
-                <Td>{c.name}</Td>
-                <Td>{c.summary}</Td>
-                <Td tone="muted">{c.seen_by}</Td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <Tr head="label">
+                <Th>On</Th>
+                <Th>Class</Th>
+                <Th>What it means</Th>
+                <Th>Seen by</Th>
               </Tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {data.classes.map((c) => (
+                <Tr key={c.name}>
+                  <Td>
+                    <Switch
+                      label={`Allow ${c.name} learning`}
+                      checked={c.on}
+                      disabled={busy}
+                      onCheckedChange={(next) => toggle(c.name, next)}
+                    />
+                  </Td>
+                  <Td>{c.name}</Td>
+                  <Td>{c.summary}</Td>
+                  <Td tone="muted">{c.seen_by}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         {data.workspaces.length > 0 && (
           <p className="text-xs text-muted-foreground">Only in: {data.workspaces.join(', ')}.</p>
         )}
@@ -228,26 +230,28 @@ export function LearningPanel() {
         {days.length === 0 ? (
           <p className="text-xs text-muted-foreground">Nothing has been read yet.</p>
         ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <Tr head="label">
-                <Th>Day</Th>
-                <Th>Learner</Th>
-                <Th align="right">Reads</Th>
-                <Th align="right">Sessions</Th>
-              </Tr>
-            </thead>
-            <tbody>
-              {days.map((d) => (
-                <Tr key={`${d.day}-${d.learner}`}>
-                  <Td>{d.day}</Td>
-                  <Td>{d.learner}</Td>
-                  <Td numeric>{d.reads}</Td>
-                  <Td numeric>{d.sources}</Td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <Tr head="label">
+                  <Th>Day</Th>
+                  <Th>Learner</Th>
+                  <Th align="right">Reads</Th>
+                  <Th align="right">Sessions</Th>
                 </Tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {days.map((d) => (
+                  <Tr key={`${d.day}-${d.learner}`}>
+                    <Td>{d.day}</Td>
+                    <Td>{d.learner}</Td>
+                    <Td numeric>{d.reads}</Td>
+                    <Td numeric>{d.sources}</Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </div>

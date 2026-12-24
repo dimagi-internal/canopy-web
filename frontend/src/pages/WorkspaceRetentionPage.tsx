@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
 
-import { Button, confirmAction } from 'canopy-ui/ui'
+import { Button, confirmAction, Loading } from 'canopy-ui/ui'
 import {
   deleteRetentionRule,
   getRetention,
@@ -129,7 +129,7 @@ export function WorkspaceRetentionPage(): JSX.Element {
   if (!policy) {
     return error
       ? <p className="text-[13px] text-destructive" data-testid="retention-error">{error}</p>
-      : <p className="text-[13px] text-muted-foreground">Loading…</p>
+      : <Loading />
   }
 
   const manage = policy.can_manage
@@ -164,39 +164,41 @@ export function WorkspaceRetentionPage(): JSX.Element {
             None. {policy.inherited.length ? 'The inherited rules below apply.' : 'Everything is kept forever.'}
           </p>
         ) : (
-          <table className="mt-2 w-full text-[12px]" data-testid="retention-rules">
-            <thead className="text-left text-muted-foreground">
-              <Tr rule="bottom">
-                <Th density="compact-gap">Rule</Th>
-                <Th density="compact-gap">Why</Th>
-                <Th density="compact-gap">Set by</Th>
-                {manage && <Th weight="inherit" />}
-              </Tr>
-            </thead>
-            <tbody>
-              {policy.rules.map((r) => (
-                <Tr rule="bottom" key={r.id} data-testid={`retention-rule-${r.id}`}>
-                  <Td density="cozy-gap" tone="foreground">{r.summary}</Td>
-                  <Td density="cozy-gap" tone="secondary">{r.note}</Td>
-                  <Td density="cozy-gap" tone="muted">{r.created_by}</Td>
-                  {manage && (
-                    <Td density="cozy" nowrap align="right">
-                      <Button variant="link" size="inline" className="px-2" onClick={() => startEdit(r)}>
-                        Edit
-                      </Button>
-                      <Button
-                        variant="link-danger" size="inline" className="px-2"
-                        onClick={() => void remove(r)}
-                        data-testid={`retention-delete-${r.id}`}
-                      >
-                        Remove
-                      </Button>
-                    </Td>
-                  )}
+          <div className="overflow-x-auto">
+            <table className="mt-2 w-full text-[12px]" data-testid="retention-rules">
+              <thead className="text-left text-muted-foreground">
+                <Tr rule="bottom">
+                  <Th density="compact-gap">Rule</Th>
+                  <Th density="compact-gap">Why</Th>
+                  <Th density="compact-gap">Set by</Th>
+                  {manage && <Th weight="inherit" />}
                 </Tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {policy.rules.map((r) => (
+                  <Tr rule="bottom" key={r.id} data-testid={`retention-rule-${r.id}`}>
+                    <Td density="cozy-gap" tone="foreground">{r.summary}</Td>
+                    <Td density="cozy-gap" tone="secondary">{r.note}</Td>
+                    <Td density="cozy-gap" tone="muted">{r.created_by}</Td>
+                    {manage && (
+                      <Td density="cozy" nowrap align="right">
+                        <Button variant="link" size="inline" className="px-2" onClick={() => startEdit(r)}>
+                          Edit
+                        </Button>
+                        <Button
+                          variant="link-danger" size="inline" className="px-2"
+                          onClick={() => void remove(r)}
+                          data-testid={`retention-delete-${r.id}`}
+                        >
+                          Remove
+                        </Button>
+                      </Td>
+                    )}
+                  </Tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 
@@ -301,16 +303,18 @@ export function WorkspaceRetentionPage(): JSX.Element {
                 Nothing here is past its rule yet.
               </p>
             ) : (
-              <table className="mt-2 w-full text-[12px]" data-testid="retention-preview-table">
-                <tbody>
-                  {preview.by_rule.map((row) => (
-                    <Tr rule="bottom" key={row.rule_id}>
-                      <Td density="cozy-gap" tone="foreground">{row.summary}</Td>
-                      <Td density="cozy" tone="secondary">{countsText(row.counts)}</Td>
-                    </Tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="overflow-x-auto">
+                <table className="mt-2 w-full text-[12px]" data-testid="retention-preview-table">
+                  <tbody>
+                    {preview.by_rule.map((row) => (
+                      <Tr rule="bottom" key={row.rule_id}>
+                        <Td density="cozy-gap" tone="foreground">{row.summary}</Td>
+                        <Td density="cozy" tone="secondary">{countsText(row.counts)}</Td>
+                      </Tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )
           )}
         </section>
@@ -321,16 +325,18 @@ export function WorkspaceRetentionPage(): JSX.Element {
         {policy.inherited.length === 0 ? (
           <p className="mt-2 text-[12px] text-muted-foreground">No rules above this workspace.</p>
         ) : (
-          <table className="mt-2 w-full text-[12px]" data-testid="retention-inherited">
-            <tbody>
-              {policy.inherited.map((r) => (
-                <Tr rule="bottom" key={r.id}>
-                  <Td density="cozy-gap" tone="muted" mono className="w-40">{r.workspace || 'deployment'}</Td>
-                  <Td density="cozy" tone="secondary">{r.summary}</Td>
-                </Tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="mt-2 w-full text-[12px]" data-testid="retention-inherited">
+              <tbody>
+                {policy.inherited.map((r) => (
+                  <Tr rule="bottom" key={r.id}>
+                    <Td density="cozy-gap" tone="muted" mono className="w-40">{r.workspace || 'deployment'}</Td>
+                    <Td density="cozy" tone="secondary">{r.summary}</Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         <p className="mt-2 max-w-3xl text-[12px] text-muted-foreground">
           Which rule applies: this workspace&rsquo;s rules first, then each workspace above it, then the

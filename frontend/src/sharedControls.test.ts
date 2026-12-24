@@ -44,7 +44,41 @@ describe('shared controls', () => {
     })).toEqual([])
   })
 
+  it('waits with Loading, not a line of text or a hand-made grey block', () => {
+    expect(found(/<(p|div|span|Centered|Empty)\b[^<>]*>\s*Loading[^<>]*…\s*<\/\1>/g, {
+      'pages/SessionSharePage.tsx': 'the light-only public page, outside the tokens',
+    })).toEqual([])
+    // A pulsing block; a small round pulsing dot is a live status, not a wait.
+    expect(found(/className="(?=[^"]*\banimate-pulse\b)(?![^"]*\brounded-full\b)[^"]*"/g, {
+      'components/supervisor/SessionFeed.tsx': 'cards the shape of the feed’s own',
+    })).toEqual([])
+  })
+
+  it('lets a wide table scroll inside itself, so a phone never scrolls the whole page', () => {
+    const bare = sources.flatMap(([path, text]) => [...text.matchAll(/<table\b/g)]
+      .filter((m) => !/<[^<]*\boverflow-[^<]*>\s*$/.test(text.slice(0, m.index)))
+      .map((m) => `${path}:${text.slice(0, m.index).split('\n').length}`))
+    expect(bare).toEqual([])
+  })
+
   it('goes back with BackLink', () => {
     expect(found(/<(?:Link|a)\b(?:=>|[^>])*>\s*←/g)).toEqual([])
+  })
+
+  it('names an app page with PageHeader, at one size', () => {
+    // 2xl and up is for pages with a look of their own: public, sign-in and first-run ones.
+    expect(found(/<h1\b[^>]*\btext-(?:2|3|4)xl\b/g, {
+      'auth/AuthProvider.tsx': 'sign-in',
+      'ext/ExtSignedInPage.tsx': 'the browser extension’s sign-in',
+      'pages/AboutBrainPage.tsx': 'public',
+      'pages/AboutPage.tsx': 'public',
+      'pages/DddReleasePage.tsx': 'public',
+      'pages/GetStartedPage.tsx': 'public',
+      'pages/ListenPage.tsx': 'the recorder, a page with no app frame',
+      'pages/NarrativeReviewPage.tsx': 'public',
+      'pages/StoryboardPage.tsx': 'public',
+      'pages/WalkthroughViewerPage.tsx': 'public',
+      'pages/recipes/RecipeSharePage.tsx': 'public',
+    })).toEqual([])
   })
 })

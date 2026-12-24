@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { BackLink } from '@/components/BackLink'
+import { PageHeader } from '@/components/PageHeader'
 import { Link, useParams } from 'react-router-dom'
 import { copyText } from 'canopy-ui/lib'
-import { Button, buttonVariants, confirmAction } from 'canopy-ui/ui'
+import { Button, buttonVariants, confirmAction, Loading } from 'canopy-ui/ui'
 import { createSession, sendMessage } from '@/api/chat'
 import {
   addHelper,
@@ -87,16 +89,11 @@ export function NotAMaintainer({ workspace, app }: { workspace: string; app: Ins
   }, [workspace])
   return (
     <div className="mx-auto max-w-3xl space-y-4 p-6">
-      <header>
-        <div className="text-xs text-muted-foreground">
-          <Link className="hover:underline" to={scoped('/apps')}>Apps</Link> · <Link className="hover:underline" to={scoped(`/apps/${app.key}`)}>{app.name}</Link>
-        </div>
-        <h1 className="text-2xl font-semibold">Customize {app.name}</h1>
-        <p className="text-sm text-muted-foreground">This is where new versions of {app.name} are drafted, tested and published.</p>
-      </header>
+      <BackLink to={scoped(`/apps/${app.key}`)}>{app.name}</BackLink>
+      <PageHeader title={`Customize ${app.name}`} subtitle={<>This is where new versions of {app.name} are drafted, tested and published.</>} />
       <Section title="You can't change this app yet">
         <p className="mb-2 text-sm">Changing it needs the app's maintainer role. A workspace admin can give it to you on this page.</p>
-        {admins === null ? <p className="text-sm text-muted-foreground">Loading admins…</p>
+        {admins === null ? <Loading label="Loading admins…" />
           : admins.length > 0 ? (
             <ul className="mb-3 space-y-0.5 text-sm">
               {admins.map((a) => <li key={a.user_id}><a className="hover:underline" href={`mailto:${a.email}`}>{a.display_name || a.email}</a>
@@ -155,23 +152,17 @@ export default function WorkspaceAppCustomizePage() {
   }
 
   if (error && !app) return <div className="p-6 text-sm text-destructive">{error}</div>
-  if (!app) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>
+  if (!app) return <Loading rows={5} className="p-6" />
   if (!app.may_maintain) return <NotAMaintainer workspace={workspace} app={app} />
   const m = (draftApp?.manifest ?? app.manifest) as unknown as Manifest
   const testHref = (slug: string) => scoped(`/apps/${app.key}/${slug}?draft=${draft?.id}`)
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-6">
-      <header>
-        <div className="text-xs text-muted-foreground">
-          <Link className="hover:underline" to={scoped('/apps')}>Apps</Link> · <Link className="hover:underline" to={scoped(`/apps/${app.key}`)}>{app.name}</Link>
-        </div>
-        <h1 className="text-2xl font-semibold">Customize {app.name}</h1>
-        <p className="text-sm text-muted-foreground">
+      <BackLink to={scoped(`/apps/${app.key}`)}>{app.name}</BackLink>
+      <PageHeader title={`Customize ${app.name}`} subtitle={<>
           Live: version {app.live_version}, on the {app.template} template {app.template_version}. Your changes are kept apart from the
-          template, so its updates still reach you.
-        </p>
-      </header>
+          template, so its updates still reach you.</>} />
       {error && <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
       {notice && <div className="rounded-md border border-border bg-muted p-3 text-sm">{notice}</div>}
 
@@ -212,39 +203,41 @@ export default function WorkspaceAppCustomizePage() {
       )}
 
       <Section title="Versions">
-        <table className="w-full text-sm">
-          <thead><Tr rule="bottom" head="xs">
-            <Th density="cozy" weight="inherit">Version</Th><Th density="none" weight="inherit">What</Th><Th density="none" weight="inherit">Template</Th><Th density="none" weight="inherit">Changes</Th><Th density="none" weight="inherit">Published</Th><Th density="none" weight="inherit" />
-          </Tr></thead>
-          <tbody>
-            {versions.map((v) => (
-              <Tr rule="bottom-last" key={v.number}>
-                <Td density="cozy">{v.number} {v.status === 'published' && <span className="ml-1 rounded bg-success/15 px-1.5 text-xs text-success">live</span>}{v.status === 'draft' && <span className="ml-1 rounded bg-warning/15 px-1.5 text-xs">draft</span>}</Td>
-                <td>{v.origin}{v.note ? ` — ${v.note}` : ''}</td>
-                <td>{v.template_version}</td>
-                <td>{v.changes}</td>
-                <td>
-                  {v.published_at ? `${v.published_at.slice(0, 10)} by ${v.published_by ?? '—'}` : '—'}
-                  {v.published_under.startsWith('maintainer') && <span className="ml-1 text-xs text-muted-foreground">(as maintainer)</span>}
-                  {v.reach_changes.length > 0 && (
-                    <ul className="mt-0.5 list-disc pl-4 text-xs text-warning">
-                      {v.reach_changes.map((c) => <li key={c}>{c}</li>)}
-                    </ul>
-                  )}
-                </td>
-                <Td density="none" align="right">
-                  {(v.status === 'superseded') && !draft && (
-                    <Button variant="link" size="inline" disabled={busy}
-                      onClick={async () => (await confirmAction({ title: `Make version ${v.number} live again?`, body: 'It becomes a new version; nothing is lost.', action: 'Restore' }))
-                        && run(() => rollbackTo(workspace, app.key, v.number), `Version ${v.number} is live again.`)}>
-                      Restore
-                    </Button>
-                  )}
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead><Tr rule="bottom" head="xs">
+              <Th density="cozy" weight="inherit">Version</Th><Th density="none" weight="inherit">What</Th><Th density="none" weight="inherit">Template</Th><Th density="none" weight="inherit">Changes</Th><Th density="none" weight="inherit">Published</Th><Th density="none" weight="inherit" />
+            </Tr></thead>
+            <tbody>
+              {versions.map((v) => (
+                <Tr rule="bottom-last" key={v.number}>
+                  <Td density="cozy">{v.number} {v.status === 'published' && <span className="ml-1 rounded bg-success/15 px-1.5 text-xs text-success">live</span>}{v.status === 'draft' && <span className="ml-1 rounded bg-warning/15 px-1.5 text-xs">draft</span>}</Td>
+                  <td>{v.origin}{v.note ? ` — ${v.note}` : ''}</td>
+                  <td>{v.template_version}</td>
+                  <td>{v.changes}</td>
+                  <td>
+                    {v.published_at ? `${v.published_at.slice(0, 10)} by ${v.published_by ?? '—'}` : '—'}
+                    {v.published_under.startsWith('maintainer') && <span className="ml-1 text-xs text-muted-foreground">(as maintainer)</span>}
+                    {v.reach_changes.length > 0 && (
+                      <ul className="mt-0.5 list-disc pl-4 text-xs text-warning">
+                        {v.reach_changes.map((c) => <li key={c}>{c}</li>)}
+                      </ul>
+                    )}
+                  </td>
+                  <Td density="none" align="right">
+                    {(v.status === 'superseded') && !draft && (
+                      <Button variant="link" size="inline" disabled={busy}
+                        onClick={async () => (await confirmAction({ title: `Make version ${v.number} live again?`, body: 'It becomes a new version; nothing is lost.', action: 'Restore' }))
+                          && run(() => rollbackTo(workspace, app.key, v.number), `Version ${v.number} is live again.`)}>
+                        Restore
+                      </Button>
+                    )}
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </Section>
 
       {app.may_manage && <Publishers workspace={workspace} app={app} />}
@@ -273,18 +266,20 @@ function Privacy({ workspace, app }: { workspace: string; app: InstalledApp }) {
         These rules run on their own twice a day. Anonymized records keep their counts for reports, without anything that identifies the person.
       </p>
       {rules && rules.length > 0 ? (
-        <table className="mt-3 w-full text-sm">
-          <thead><Tr head="plain"><Th weight="inherit">Rule</Th><Th density="none" weight="inherit">Due now</Th><Th density="none" weight="inherit">Examples</Th></Tr></thead>
-          <tbody>
-            {rules.map((r) => (
-              <tr key={r.name} className="border-t">
-                <Td density="cozy">{r.label}</Td>
-                <td>{r.count} to {r.does}</td>
-                <Td density="none" tone="muted">{r.examples.map((x) => x.title).filter(Boolean).slice(0, 3).join(', ')}</Td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="mt-3 w-full text-sm">
+            <thead><Tr head="plain"><Th weight="inherit">Rule</Th><Th density="none" weight="inherit">Due now</Th><Th density="none" weight="inherit">Examples</Th></Tr></thead>
+            <tbody>
+              {rules.map((r) => (
+                <tr key={r.name} className="border-t">
+                  <Td density="cozy">{r.label}</Td>
+                  <td>{r.count} to {r.does}</td>
+                  <Td density="none" tone="muted">{r.examples.map((x) => x.title).filter(Boolean).slice(0, 3).join(', ')}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : <p className="mt-2 text-sm">This app has no retention rules.</p>}
       {rules && rules.some((r) => r.count > 0) && (
         <Button variant="outline" className="mt-3" onClick={async () => {
@@ -777,7 +772,7 @@ export function Maintainers({ workspace, app }: { workspace: string; app: Instal
         </select>
       </label>
       {members === null
-        ? <p className="text-[12px] text-muted-foreground">Loading members…</p>
+        ? <Loading label="Loading members…" rows={2} />
         : <ShareWithPicker choices={choices} onAdd={(c) => void add(c)} disabled={busy} label="to" placeholder="Choose a member or a team"
             empty={`Everyone here already has ${role}.`} testId="app-grant-picker" />}
       <p className="mt-1 text-xs text-muted-foreground">To let someone publish new versions, use <b>Who can publish new versions</b> above. Only members of this workspace are listed, and the teams you are in: a team's role is held by each of its people who is a member of this workspace. For someone outside it, invite them under <b>App members</b> below.</p>
@@ -817,29 +812,31 @@ function Publishers({ workspace, app }: { workspace: string; app: InstalledApp }
         <p className="mt-1">Every version records who published it and what it changed.</p>
       </details>
       {error && <div className="mb-2 text-sm text-destructive">{error}</div>}
-      <table className="mb-3 w-full text-sm">
-        <tbody>
-          {rows.map((r) => (
-            <Tr rule="bottom-last" key={r.id}>
-              <Td density="cozy">{r.name}{r.agent && <span className="ml-1 text-xs text-muted-foreground">agent</span>}
-                <div className="text-xs text-muted-foreground">{r.email}</div></Td>
-              <td>
-                <select aria-label={`Level for ${r.name}`}
-                  value={r.level} onChange={(e) => change(() => setMaintainer(workspace, app.key, r.email, e.target.value as MaintainerLevel))}>
-                  {LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
-                </select>
-              </td>
-              <Td density="none" tone="muted" className="text-xs">{r.granted_by ? `by ${r.granted_by}, ` : ''}{r.granted_at.slice(0, 10)}</Td>
-              <Td density="none" align="right">
-                <Button variant="link-danger" size="inline" className="text-xs"
-                  onClick={async () => (await confirmAction({ title: `Stop ${r.name} publishing new versions of ${app.name}?`, action: 'Stop' }))
-                    && change(() => removeMaintainer(workspace, app.key, r.id))}>Remove</Button>
-              </Td>
-            </Tr>
-          ))}
-          {rows.length === 0 && <Tr><Td density="cozy" tone="muted">Only workspace admins, for now.</Td></Tr>}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="mb-3 w-full text-sm">
+          <tbody>
+            {rows.map((r) => (
+              <Tr rule="bottom-last" key={r.id}>
+                <Td density="cozy">{r.name}{r.agent && <span className="ml-1 text-xs text-muted-foreground">agent</span>}
+                  <div className="text-xs text-muted-foreground">{r.email}</div></Td>
+                <td>
+                  <select aria-label={`Level for ${r.name}`}
+                    value={r.level} onChange={(e) => change(() => setMaintainer(workspace, app.key, r.email, e.target.value as MaintainerLevel))}>
+                    {LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
+                  </select>
+                </td>
+                <Td density="none" tone="muted" className="text-xs">{r.granted_by ? `by ${r.granted_by}, ` : ''}{r.granted_at.slice(0, 10)}</Td>
+                <Td density="none" align="right">
+                  <Button variant="link-danger" size="inline" className="text-xs"
+                    onClick={async () => (await confirmAction({ title: `Stop ${r.name} publishing new versions of ${app.name}?`, action: 'Stop' }))
+                      && change(() => removeMaintainer(workspace, app.key, r.id))}>Remove</Button>
+                </Td>
+              </Tr>
+            ))}
+            {rows.length === 0 && <Tr><Td density="cozy" tone="muted">Only workspace admins, for now.</Td></Tr>}
+          </tbody>
+        </table>
+      </div>
       <AddPeoplePicker candidates={candidates} loading={members === null} options={LEVELS} defaultRole="content"
         onAdd={(email, level) => setMaintainer(workspace, app.key, email, level as MaintainerLevel).then(load)} />
       <p className="mt-1 text-xs text-muted-foreground">Only members of this workspace are listed; an agent appears once its login is a member.</p>

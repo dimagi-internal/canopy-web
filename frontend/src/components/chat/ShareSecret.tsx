@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button } from 'canopy-ui/ui';
+import { Button, Loading } from 'canopy-ui/ui';
 import {
   deleteSecret,
   getSecretRecipients,
@@ -168,7 +168,7 @@ export function ShareSecretForm({ sessionId, agentSlug, onDone }: {
       <section className="space-y-1" data-testid="secrets-available">
         <span className="text-[12px] text-muted-foreground">Available to this session</span>
         {shared === null ? (
-          <p className="text-muted-foreground">Loading…</p>
+          <Loading />
         ) : shared.length === 0 ? (
           <p className="text-muted-foreground">None yet.</p>
         ) : (

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import {
   getWorkspaceVault, getWorkspaceVaultLog, getWorkspaceVaultZk, renameWorkspaceVault, type WorkspaceVaultOut, type ZkStateOut,
 } from '@/api/vault'
@@ -87,7 +87,7 @@ export function VaultPage(): JSX.Element {
       </div>
     )
   }
-  if (!vault) return <div className="h-8 w-64 animate-pulse rounded-md bg-muted" data-testid="vault-page-loading" />
+  if (!vault) return <Loading rows={1} className="w-64" data-testid="vault-page-loading" />
   if (vault.workspace !== workspace) return <Navigate to={scopedPath(vault.workspace, `/vaults/${vault.vault_id}`)} replace />
 
   const ctx: VaultOutletContext = { vault, onChange: setVault, reload: load, unlock: unlocker.unlock }

@@ -82,40 +82,42 @@ export function VaultMembers({
   return (
     <div>
       {note && <p className="mb-2 text-[12px] text-muted-foreground">{note}</p>}
-      <table className="w-full text-[12px]" data-testid={ids.table}>
-        <thead>
-          <Tr head="label">
-            <Th weight="normal">Person</Th>
-            <Th weight="normal">Role</Th>
-            <Th weight="normal">Why they can</Th>
-            <Th density="none" weight="inherit"><span className="sr-only">Actions</span></Th>
-          </Tr>
-        </thead>
-        <tbody className="divide-y divide-border">
-          {members.map((m) => (
-            <tr key={m.user_id} data-testid={ids.row(m.user_id)}>
-              <Td density="cozy" tone="foreground">{m.email}</Td>
-              <Td density="cozy" tone="muted">{VAULT_ROLE_LABEL[m.role] ?? m.role}</Td>
-              <Td density="cozy" tone="muted">
-                {m.sources.map((s) => sourceLabel(s, self)).join(' · ')}
-                {memberWaiting(m, holders) && <span className="text-warning"> · {memberWaiting(m, holders)}</span>}
-              </Td>
-              <Td density="cozy" align="right">
-                {manages && m.sources.includes('direct') && (
-                  <Button
-                    disabled={busy}
-                    data-testid={ids.remove(m.user_id)}
-                    onClick={() => onRemove(m.user_id)}
-                    variant="link-muted" size="inline" className="text-[12px] px-2"
-                  >
-                    Remove
-                  </Button>
-                )}
-              </Td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12px]" data-testid={ids.table}>
+          <thead>
+            <Tr head="label">
+              <Th weight="normal">Person</Th>
+              <Th weight="normal">Role</Th>
+              <Th weight="normal">Why they can</Th>
+              <Th density="none" weight="inherit"><span className="sr-only">Actions</span></Th>
+            </Tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {members.map((m) => (
+              <tr key={m.user_id} data-testid={ids.row(m.user_id)}>
+                <Td density="cozy" tone="foreground">{m.email}</Td>
+                <Td density="cozy" tone="muted">{VAULT_ROLE_LABEL[m.role] ?? m.role}</Td>
+                <Td density="cozy" tone="muted">
+                  {m.sources.map((s) => sourceLabel(s, self)).join(' · ')}
+                  {memberWaiting(m, holders) && <span className="text-warning"> · {memberWaiting(m, holders)}</span>}
+                </Td>
+                <Td density="cozy" align="right">
+                  {manages && m.sources.includes('direct') && (
+                    <Button
+                      disabled={busy}
+                      data-testid={ids.remove(m.user_id)}
+                      onClick={() => onRemove(m.user_id)}
+                      variant="link-muted" size="inline" className="text-[12px] px-2"
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <VaultWaitingNote members={members} holders={holders} testId={ids.waiting} />
       {manages && (
         <div className="mt-2 flex flex-wrap items-center gap-2">

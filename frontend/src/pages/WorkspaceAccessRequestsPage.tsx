@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Loading } from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import {
   listAccessRequests,
@@ -129,7 +129,7 @@ export function WorkspaceAccessRequestsPage(): JSX.Element | null {
       <PageHeader title="Access requests" count={pendingCount} />
       {error && <div className="mb-4 text-sm text-destructive">{error}</div>}
       {rows === null && !error ? (
-        <div className="h-16 animate-pulse rounded-lg bg-muted" />
+        <Loading rows={2} />
       ) : (rows ?? []).length === 0 ? (
         <p className="text-[13px] text-muted-foreground">No access requests yet.</p>
       ) : (

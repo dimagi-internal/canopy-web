@@ -12,8 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { Link, Navigate, Outlet, useLocation, useMatch, useParams } from 'react-router-dom'
 import { ArrowRight, MessageSquarePlus } from 'lucide-react'
-import { Button, Clamp, buttonVariants } from 'canopy-ui/ui'
-import { WorkbenchSkeleton } from 'canopy-ui'
+import { Button, Clamp, buttonVariants, Loading } from 'canopy-ui/ui'
 
 import { errorText } from '@/api/problem'
 import { getProjectByAddress, updateProject, type ProjectPatch } from '@/api/work'
@@ -115,7 +114,7 @@ export function ProjectPage(): JSX.Element {
             {(error as { status?: number }).status === 404 ? `No project ${workspace}/${handle}.` : errorText(error, 'Could not load the project')}
           </p>
         ) : (
-          <WorkbenchSkeleton />
+          <Loading rows={5} />
         )}
       </div>
     )

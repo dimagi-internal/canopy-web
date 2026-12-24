@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Link } from 'react-router-dom'
 import { listRunners, type RunnerOut } from '@/api/harness'
 import { Td, Tr } from '@/components/DataTable'
@@ -134,71 +135,73 @@ export function RunnersPanel() {
         </p>
       </div>
       {runners === null ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Loading />
       ) : runners.length === 0 ? (
         <p className="text-sm text-muted-foreground">You don&apos;t administer any runners.</p>
       ) : (
         <>
-          <table className="w-full text-[13px]">
-            <tbody>
-              {items.map((item) =>
-                item.kind === 'runner' ? (
-                  <RunnerRow key={item.runner.id} r={item.runner} />
-                ) : (
-                  <Fragment key={item.id}>
-                    <Tr rule="top" className="first:border-t-0" data-testid={`fleet-${item.id}`}>
-                      <Td density="cozy" tone="foreground" className="font-medium">
-                        <button
-                          type="button"
-                          onClick={() => toggle(item.id)}
-                          aria-expanded={open.has(item.id)}
-                          className="inline-flex items-center gap-1 hover:underline"
-                        >
-                          <span aria-hidden="true" className="w-3 text-muted-foreground">{open.has(item.id) ? '▾' : '▸'}</span>
-                          {item.name}
-                        </button>
-                      </Td>
-                      <Td density="cozy" tone="muted" colSpan={2}>{fleetSummary(item.machines)}</Td>
-                      <Td density="cozy" align="right">
-                        {item.workspace && (
-                          <Link to={scopedPath(item.workspace, `/settings/topology/fleets/${item.id}`)} className="text-primary hover:underline">
-                            Fleet →
-                          </Link>
-                        )}
-                      </Td>
-                    </Tr>
-                    {open.has(item.id) &&
-                      item.machines.map((m) => (
-                        <Tr key={m.instanceId} data-testid={`machine-${m.instanceId}`}>
-                          <Td density="compact" tone="secondary" className="pl-4">machine {shortMachine(m.instanceId)}</Td>
-                          <Td density="compact" tone="muted">
-                            {m.runners.map((r, i) => (
-                              <Fragment key={r.id}>
-                                {i > 0 && ' · '}
-                                <Link to={runnerHref(r)} className="hover:underline" title={`The ${r.fleet_tree} runner on this machine: its Claude login and admins`}>
-                                  {r.fleet_tree}
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]">
+              <tbody>
+                {items.map((item) =>
+                  item.kind === 'runner' ? (
+                    <RunnerRow key={item.runner.id} r={item.runner} />
+                  ) : (
+                    <Fragment key={item.id}>
+                      <Tr rule="top" className="first:border-t-0" data-testid={`fleet-${item.id}`}>
+                        <Td density="cozy" tone="foreground" className="font-medium">
+                          <button
+                            type="button"
+                            onClick={() => toggle(item.id)}
+                            aria-expanded={open.has(item.id)}
+                            className="inline-flex items-center gap-1 hover:underline"
+                          >
+                            <span aria-hidden="true" className="w-3 text-muted-foreground">{open.has(item.id) ? '▾' : '▸'}</span>
+                            {item.name}
+                          </button>
+                        </Td>
+                        <Td density="cozy" tone="muted" colSpan={2}>{fleetSummary(item.machines)}</Td>
+                        <Td density="cozy" align="right">
+                          {item.workspace && (
+                            <Link to={scopedPath(item.workspace, `/settings/topology/fleets/${item.id}`)} className="text-primary hover:underline">
+                              Fleet →
+                            </Link>
+                          )}
+                        </Td>
+                      </Tr>
+                      {open.has(item.id) &&
+                        item.machines.map((m) => (
+                          <Tr key={m.instanceId} data-testid={`machine-${m.instanceId}`}>
+                            <Td density="compact" tone="secondary" className="pl-4">machine {shortMachine(m.instanceId)}</Td>
+                            <Td density="compact" tone="muted">
+                              {m.runners.map((r, i) => (
+                                <Fragment key={r.id}>
+                                  {i > 0 && ' · '}
+                                  <Link to={runnerHref(r)} className="hover:underline" title={`The ${r.fleet_tree} runner on this machine: its Claude login and admins`}>
+                                    {r.fleet_tree}
+                                  </Link>
+                                </Fragment>
+                              ))}
+                            </Td>
+                            <Td density="compact" tone="muted">{machineLabel(m)}</Td>
+                            <Td density="compact" align="right">
+                              {item.workspace && (
+                                <Link
+                                  to={scopedPath(item.workspace, `/settings/topology/fleets/${item.id}/machines/${m.instanceId}`)}
+                                  className="text-primary hover:underline"
+                                >
+                                  Machine →
                                 </Link>
-                              </Fragment>
-                            ))}
-                          </Td>
-                          <Td density="compact" tone="muted">{machineLabel(m)}</Td>
-                          <Td density="compact" align="right">
-                            {item.workspace && (
-                              <Link
-                                to={scopedPath(item.workspace, `/settings/topology/fleets/${item.id}/machines/${m.instanceId}`)}
-                                className="text-primary hover:underline"
-                              >
-                                Machine →
-                              </Link>
-                            )}
-                          </Td>
-                        </Tr>
-                      ))}
-                  </Fragment>
-                ),
-              )}
-            </tbody>
-          </table>
+                              )}
+                            </Td>
+                          </Tr>
+                        ))}
+                    </Fragment>
+                  ),
+                )}
+              </tbody>
+            </table>
+          </div>
           {anyOffline && <p className="text-xs text-muted-foreground">{LAPTOP_HINT}</p>}
         </>
       )}

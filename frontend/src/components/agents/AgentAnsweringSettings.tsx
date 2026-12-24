@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Switch } from 'canopy-ui/ui'
+import { Button, Switch, Loading } from 'canopy-ui/ui'
 import {
   deleteAgentHostSite,
   getAgentSettingsHistory,
@@ -142,7 +142,7 @@ export function ReadModeCard({ agentSlug, agentName, canEdit, onChange }: {
     return () => { cancelled = true }
   }, [agentSlug, setError])
 
-  if (data === null) return error ? <Failure error={error} /> : <p className="m-0 text-[12px] text-muted-foreground">Loading…</p>
+  if (data === null) return error ? <Failure error={error} /> : <Loading rows={2} />
   const custom = data.source === 'custom'
   return (
     <div data-testid="read-mode" className="flex flex-col gap-2 rounded-md border border-border p-2">
@@ -231,7 +231,7 @@ export function HostSitesCard({ agentSlug, agentName, canEdit, onChange }: {
     return () => { cancelled = true }
   }, [agentSlug, setError])
 
-  if (data === null) return error ? <Failure error={error} /> : <p className="m-0 text-[12px] text-muted-foreground">Loading…</p>
+  if (data === null) return error ? <Failure error={error} /> : <Loading rows={2} />
   const connected = new Set(data.sites.map((r) => r.site))
   const addable = data.available.filter((s) => !connected.has(s))
   return (
@@ -240,72 +240,74 @@ export function HostSitesCard({ agentSlug, agentName, canEdit, onChange }: {
       {data.sites.length === 0 ? (
         <p className="m-0 text-[12px] text-muted-foreground">{agentName} cannot be reached from any site.</p>
       ) : (
-        <table className="w-full text-[12px]">
-          <thead>
-            <Tr head="small">
-              <Th>Site</Th>
-              <Th>Site tools it may use</Th>
-              <Th>Its own login</Th>
-              <Th>Handles sensitive data</Th>
-              {canEdit && <Th>{''}</Th>}
-            </Tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {data.sites.map((row) => (
-              <tr key={row.site} data-testid="host-site">
-                <Td density="cozy" tone="foreground" className="align-top">
-                  {siteName(row.site)}
-                  <div className="text-[11px] text-muted-foreground">internal name: <span className="font-mono">{row.key}</span></div>
-                  {row.description && <div className="text-[11px] text-muted-foreground">{row.description}</div>}
-                  <details className="text-[11px] text-muted-foreground">
-                    <summary className="cursor-pointer">What it may do here</summary>
-                    <ul className="m-0 list-disc pl-5 text-foreground-secondary">
-                      {describeProfile(row).map((l) => <li key={l} className="break-words">{l}</li>)}
-                    </ul>
-                  </details>
-                  {editing === row.site && (
-                    <SiteForm
-                      row={row}
-                      busy={busy}
-                      onCancel={() => setEditing(null)}
-                      onSave={(fields) => void run(() => putAgentHostSite(agentSlug, row.site, fields)).then((saved) => saved && setEditing(null))}
-                    />
-                  )}
-                </Td>
-                <Td density="cozy" tone="secondary" mono className="align-top text-[11px]">
-                  {(row.ceiling ?? []).length ? (row.ceiling ?? []).map((g) => <div key={g}>{g}</div>) : <span className="font-sans">whatever the site allows</span>}
-                </Td>
-                <Td density="cozy" tone="secondary" mono className="align-top text-[11px]">
-                  {(row.own_login ?? []).length ? (row.own_login ?? []).map((n) => <div key={n}>{n}</div>) : <span className="font-sans">none</span>}
-                </Td>
-                <Td density="cozy" className="align-top">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {canEdit ? (
-                      <Switch
-                        checked={Boolean(row.sensitive)}
-                        label={`Handles sensitive data on ${siteName(row.site)}`}
-                        disabled={busy}
-                        onCheckedChange={(on) => void run(() => putAgentHostSite(agentSlug, row.site, { sensitive: on }))}
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12px]">
+            <thead>
+              <Tr head="small">
+                <Th>Site</Th>
+                <Th>Site tools it may use</Th>
+                <Th>Its own login</Th>
+                <Th>Handles sensitive data</Th>
+                {canEdit && <Th>{''}</Th>}
+              </Tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {data.sites.map((row) => (
+                <tr key={row.site} data-testid="host-site">
+                  <Td density="cozy" tone="foreground" className="align-top">
+                    {siteName(row.site)}
+                    <div className="text-[11px] text-muted-foreground">internal name: <span className="font-mono">{row.key}</span></div>
+                    {row.description && <div className="text-[11px] text-muted-foreground">{row.description}</div>}
+                    <details className="text-[11px] text-muted-foreground">
+                      <summary className="cursor-pointer">What it may do here</summary>
+                      <ul className="m-0 list-disc pl-5 text-foreground-secondary">
+                        {describeProfile(row).map((l) => <li key={l} className="break-words">{l}</li>)}
+                      </ul>
+                    </details>
+                    {editing === row.site && (
+                      <SiteForm
+                        row={row}
+                        busy={busy}
+                        onCancel={() => setEditing(null)}
+                        onSave={(fields) => void run(() => putAgentHostSite(agentSlug, row.site, fields)).then((saved) => saved && setEditing(null))}
                       />
-                    ) : null}
-                    <span
-                      data-testid={row.sensitive ? 'handles-sensitive' : undefined}
-                      className={row.sensitive ? 'font-medium text-warning' : 'text-muted-foreground'}
-                    >
-                      {row.sensitive ? 'On' : 'Off'}
-                    </span>
-                  </div>
-                </Td>
-                {canEdit && (
-                  <Td density="cozy" className="align-top whitespace-nowrap">
-                    <Button variant="link-muted" size="inline" className="text-[12px]" aria-label={`Change ${siteName(row.site)}`} onClick={() => setEditing(row.site)}>Change</Button>{' '}
-                    <Button disabled={busy} variant="link-danger" size="inline" className="text-[12px]" aria-label={`Remove ${siteName(row.site)}`} onClick={() => void run(() => deleteAgentHostSite(agentSlug, row.site))}>Remove</Button>
+                    )}
                   </Td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  <Td density="cozy" tone="secondary" mono className="align-top text-[11px]">
+                    {(row.ceiling ?? []).length ? (row.ceiling ?? []).map((g) => <div key={g}>{g}</div>) : <span className="font-sans">whatever the site allows</span>}
+                  </Td>
+                  <Td density="cozy" tone="secondary" mono className="align-top text-[11px]">
+                    {(row.own_login ?? []).length ? (row.own_login ?? []).map((n) => <div key={n}>{n}</div>) : <span className="font-sans">none</span>}
+                  </Td>
+                  <Td density="cozy" className="align-top">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canEdit ? (
+                        <Switch
+                          checked={Boolean(row.sensitive)}
+                          label={`Handles sensitive data on ${siteName(row.site)}`}
+                          disabled={busy}
+                          onCheckedChange={(on) => void run(() => putAgentHostSite(agentSlug, row.site, { sensitive: on }))}
+                        />
+                      ) : null}
+                      <span
+                        data-testid={row.sensitive ? 'handles-sensitive' : undefined}
+                        className={row.sensitive ? 'font-medium text-warning' : 'text-muted-foreground'}
+                      >
+                        {row.sensitive ? 'On' : 'Off'}
+                      </span>
+                    </div>
+                  </Td>
+                  {canEdit && (
+                    <Td density="cozy" className="align-top whitespace-nowrap">
+                      <Button variant="link-muted" size="inline" className="text-[12px]" aria-label={`Change ${siteName(row.site)}`} onClick={() => setEditing(row.site)}>Change</Button>{' '}
+                      <Button disabled={busy} variant="link-danger" size="inline" className="text-[12px]" aria-label={`Remove ${siteName(row.site)}`} onClick={() => void run(() => deleteAgentHostSite(agentSlug, row.site))}>Remove</Button>
+                    </Td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <p className="m-0 text-[11px] text-muted-foreground">
         Turned on, a conversation on that site runs only in its confined list, for everyone including the owner. Who may use {agentName} from a site is on the Roles tab.
@@ -368,26 +370,28 @@ export function AgentAnsweringSettings({ agentSlug, agentName, canEdit = false }
       {history && history.length > 0 && (
         <div data-testid="settings-history" className="flex flex-col gap-1">
           <div className="text-[12px] font-medium text-foreground">Change history</div>
-          <table className="w-full text-[12px]">
-            <thead>
-              <Tr head="small">
-                <Th>When</Th>
-                <Th>Who</Th>
-                <Th>Through</Th>
-                <Th>Change</Th>
-              </Tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {history.slice(0, 10).map((c) => (
-                <tr key={c.id}>
-                  <Td tone="secondary">{new Date(c.created_at).toLocaleString()}</Td>
-                  <Td tone="secondary">{c.actor_email || 'someone'}</Td>
-                  <Td tone="secondary">{c.via}</Td>
-                  <Td tone="secondary">{changeLabel(c)}</Td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[12px]">
+              <thead>
+                <Tr head="small">
+                  <Th>When</Th>
+                  <Th>Who</Th>
+                  <Th>Through</Th>
+                  <Th>Change</Th>
+                </Tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {history.slice(0, 10).map((c) => (
+                  <tr key={c.id}>
+                    <Td tone="secondary">{new Date(c.created_at).toLocaleString()}</Td>
+                    <Td tone="secondary">{c.actor_email || 'someone'}</Td>
+                    <Td tone="secondary">{c.via}</Td>
+                    <Td tone="secondary">{changeLabel(c)}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

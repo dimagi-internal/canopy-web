@@ -7,7 +7,7 @@ import { approvalModeHelp, approvalModeLabel } from '@/lib/vocabulary'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { useOperatorCheck } from '@/workspace/useOperatorCheck'
-import { buttonVariants, Input } from 'canopy-ui/ui'
+import { buttonVariants, Input, Loading } from 'canopy-ui/ui'
 import { scopedPath } from '../lib/scopedLinks'
 import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
 import { ActorAvatar, ActorChip } from '@/components/people/ActorChip'
@@ -110,7 +110,7 @@ export function AgentsPage() {
       />
 
       {error && <p className="text-sm text-destructive">{error}</p>}
-      {!agents && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {!agents && !error && <Loading />}
 
       {agents && agents.length > 0 && (
         <Input
@@ -131,102 +131,104 @@ export function AgentsPage() {
         <div className="overflow-x-auto rounded border border-border">
           {/* Fixed on a phone, so the one visible column (the agent and its phone line)
               is the table's width instead of widening it. */}
-          <table className="w-full table-fixed text-[13px] sm:table-auto">
-            <thead className="bg-card text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <Th density="roomy">Agent</Th>
-                <Th density="roomy" hideBelow="sm" title="What the agent is for (hover for its full description)">About</Th>
-                <Th density="roomy" hideBelow="sm">Last run</Th>
-                {ops && <Th density="roomy" hideBelow="sm" className="text-right" title="Runs in the last 7 days">Runs (7 days)</Th>}
-                {ops && <Th density="roomy" hideBelow="sm" className="text-right" title="Failed or lost in the last 7 days">Failed</Th>}
-                <Th density="roomy" hideBelow="sm" className="text-right" title="Open tasks on its board: its Tasks tab">Open</Th>
-                <Th density="roomy" hideBelow="sm" className="text-right" title="Its open tasks waiting on you: its Tasks tab, Waiting on you">Waiting on you</Th>
-                <Th density="roomy" hideBelow="sm" className="text-right" title="Open projects it leads or works on: its Projects tab">Projects</Th>
-                {ops && <Th density="roomy" hideBelow="sm" title="Approval mode: whether the agent asks a person before outbound actions">Approval mode</Th>}
-                <Th density="roomy" hideBelow="sm">Owner</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((a) => {
-                const about = agentSummary(a.name, a.description)
-                const rowOps = operatorIn(a.workspace)
-                return (
-                <Tr rule="top" top key={a.slug} className="hover:bg-card/60">
-                  <Td density="roomy">
-                    <div className="flex items-center justify-between gap-3">
-                      <Link to={a.url} className="flex min-w-0 items-center gap-2.5">
-                        <ActorAvatar actor={{ kind: 'agent', slug: a.slug, name: a.name, avatarUrl: a.avatar_url }} size="md" />
-                        <span className="truncate font-medium text-foreground hover:text-primary">{a.name}</span>
-                      </Link>
-                      {/* The agent's Overview with the Ask box focused (`?ask=1`,
-                          the `?new=1` pattern Tasks and Projects use). `a.url` is the
-                          agent page the server addressed (`/w/<ws>/agents/<slug>`). */}
-                      <Link
-                        to={`${a.url}/overview?ask=1`}
-                        aria-label={`Ask ${a.name}`}
-                        title={`Ask ${a.name}`}
-                        className={buttonVariants({ variant: 'outline', size: 'xs', className: 'shrink-0' })}
-                      >
-                        Ask
-                      </Link>
-                    </div>
-                    <WorkspaceBadge workspace={a.workspace} className="ml-9 mt-0.5" />
-                    {/* A phone's card: what it is for, then when it last ran and what
-                        is open and waiting on you — the columns hidden below sm. */}
-                    <PhoneLine className="ml-9" data-testid={`phone-line-${a.slug}`}>
-                      {about && <span className="line-clamp-2 basis-full text-foreground-secondary" title={a.description}>{about}</span>}
-                      <span>
-                        Last run <LastRun a={a} now={now} ops={rowOps} />
-                      </span>
-                      <Link to={`${a.url}/tasks?tab=all`} className="hover:underline">{a.open_tasks} open</Link>
-                      {a.waiting_on_you > 0 && (
-                        <Link to={`${a.url}/tasks?tab=waiting`} className="font-medium text-warning hover:underline">
-                          {a.waiting_on_you} waiting on you
+          <div className="overflow-x-auto">
+            <table className="w-full table-fixed text-[13px] sm:table-auto">
+              <thead className="bg-card text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <Th density="roomy">Agent</Th>
+                  <Th density="roomy" hideBelow="sm" title="What the agent is for (hover for its full description)">About</Th>
+                  <Th density="roomy" hideBelow="sm">Last run</Th>
+                  {ops && <Th density="roomy" hideBelow="sm" className="text-right" title="Runs in the last 7 days">Runs (7 days)</Th>}
+                  {ops && <Th density="roomy" hideBelow="sm" className="text-right" title="Failed or lost in the last 7 days">Failed</Th>}
+                  <Th density="roomy" hideBelow="sm" className="text-right" title="Open tasks on its board: its Tasks tab">Open</Th>
+                  <Th density="roomy" hideBelow="sm" className="text-right" title="Its open tasks waiting on you: its Tasks tab, Waiting on you">Waiting on you</Th>
+                  <Th density="roomy" hideBelow="sm" className="text-right" title="Open projects it leads or works on: its Projects tab">Projects</Th>
+                  {ops && <Th density="roomy" hideBelow="sm" title="Approval mode: whether the agent asks a person before outbound actions">Approval mode</Th>}
+                  <Th density="roomy" hideBelow="sm">Owner</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((a) => {
+                  const about = agentSummary(a.name, a.description)
+                  const rowOps = operatorIn(a.workspace)
+                  return (
+                  <Tr rule="top" top key={a.slug} className="hover:bg-card/60">
+                    <Td density="roomy">
+                      <div className="flex items-center justify-between gap-3">
+                        <Link to={a.url} className="flex min-w-0 items-center gap-2.5">
+                          <ActorAvatar actor={{ kind: 'agent', slug: a.slug, name: a.name, avatarUrl: a.avatar_url }} size="md" />
+                          <span className="truncate font-medium text-foreground hover:text-primary">{a.name}</span>
                         </Link>
+                        {/* The agent's Overview with the Ask box focused (`?ask=1`,
+                            the `?new=1` pattern Tasks and Projects use). `a.url` is the
+                            agent page the server addressed (`/w/<ws>/agents/<slug>`). */}
+                        <Link
+                          to={`${a.url}/overview?ask=1`}
+                          aria-label={`Ask ${a.name}`}
+                          title={`Ask ${a.name}`}
+                          className={buttonVariants({ variant: 'outline', size: 'xs', className: 'shrink-0' })}
+                        >
+                          Ask
+                        </Link>
+                      </div>
+                      <WorkspaceBadge workspace={a.workspace} className="ml-9 mt-0.5" />
+                      {/* A phone's card: what it is for, then when it last ran and what
+                          is open and waiting on you — the columns hidden below sm. */}
+                      <PhoneLine className="ml-9" data-testid={`phone-line-${a.slug}`}>
+                        {about && <span className="line-clamp-2 basis-full text-foreground-secondary" title={a.description}>{about}</span>}
+                        <span>
+                          Last run <LastRun a={a} now={now} ops={rowOps} />
+                        </span>
+                        <Link to={`${a.url}/tasks?tab=all`} className="hover:underline">{a.open_tasks} open</Link>
+                        {a.waiting_on_you > 0 && (
+                          <Link to={`${a.url}/tasks?tab=waiting`} className="font-medium text-warning hover:underline">
+                            {a.waiting_on_you} waiting on you
+                          </Link>
+                        )}
+                      </PhoneLine>
+                    </Td>
+                    <Td density="roomy" hideBelow="sm">
+                      {about ? (
+                        <span className="line-clamp-2 max-w-md whitespace-normal text-[12px] leading-snug text-foreground-secondary md:min-w-[16rem]"
+                          title={a.description}>
+                          {about}
+                        </span>
+                      ) : (
+                        <span className="text-[12px] text-muted-foreground">No description yet</span>
                       )}
-                    </PhoneLine>
-                  </Td>
-                  <Td density="roomy" hideBelow="sm">
-                    {about ? (
-                      <span className="line-clamp-2 max-w-md whitespace-normal text-[12px] leading-snug text-foreground-secondary md:min-w-[16rem]"
-                        title={a.description}>
-                        {about}
-                      </span>
-                    ) : (
-                      <span className="text-[12px] text-muted-foreground">No description yet</span>
+                    </Td>
+                    <Td density="roomy" nowrap hideBelow="sm">
+                      <LastRun a={a} now={now} ops={rowOps} title />
+                    </Td>
+                    {ops && <Td density="roomy" align="right" hideBelow="sm">{rowOps ? <Num n={a.turns_7d} /> : <EmptyValue />}</Td>}
+                    {ops && (
+                      <Td density="roomy" align="right" hideBelow="sm">
+                        {!rowOps ? <EmptyValue /> : a.failed_7d ? <span className="tabular-nums font-medium text-destructive">{a.failed_7d}</span> : <Num n={0} />}
+                      </Td>
                     )}
-                  </Td>
-                  <Td density="roomy" nowrap hideBelow="sm">
-                    <LastRun a={a} now={now} ops={rowOps} title />
-                  </Td>
-                  {ops && <Td density="roomy" align="right" hideBelow="sm">{rowOps ? <Num n={a.turns_7d} /> : <EmptyValue />}</Td>}
-                  {ops && (
                     <Td density="roomy" align="right" hideBelow="sm">
-                      {!rowOps ? <EmptyValue /> : a.failed_7d ? <span className="tabular-nums font-medium text-destructive">{a.failed_7d}</span> : <Num n={0} />}
+                      <CountLink n={a.open_tasks} to={`${a.url}/tasks?tab=all`} label="open tasks" />
                     </Td>
-                  )}
-                  <Td density="roomy" align="right" hideBelow="sm">
-                    <CountLink n={a.open_tasks} to={`${a.url}/tasks?tab=all`} label="open tasks" />
-                  </Td>
-                  <Td density="roomy" align="right" hideBelow="sm">
-                    <CountLink n={a.waiting_on_you} to={`${a.url}/tasks?tab=waiting`} label="tasks waiting on you" warn />
-                  </Td>
-                  <Td density="roomy" align="right" hideBelow="sm">
-                    <CountLink n={a.active_projects} to={`${a.url}/projects`} label="open projects" />
-                  </Td>
-                  {ops && (
-                    <Td density="roomy" tone="secondary" nowrap hideBelow="sm" title={(rowOps && approvalModeHelp(a.turn_mode)) || undefined}>
-                      {(rowOps && approvalModeLabel(a.turn_mode)) || <EmptyValue />}
+                    <Td density="roomy" align="right" hideBelow="sm">
+                      <CountLink n={a.waiting_on_you} to={`${a.url}/tasks?tab=waiting`} label="tasks waiting on you" warn />
                     </Td>
-                  )}
-                  <Td density="roomy" tone="secondary" hideBelow="sm">
-                    {a.owner_email ? <ActorChip actor={{ kind: 'person', email: a.owner_email }} /> : <EmptyValue />}
-                  </Td>
-                </Tr>
-                )
-              })}
-            </tbody>
-          </table>
+                    <Td density="roomy" align="right" hideBelow="sm">
+                      <CountLink n={a.active_projects} to={`${a.url}/projects`} label="open projects" />
+                    </Td>
+                    {ops && (
+                      <Td density="roomy" tone="secondary" nowrap hideBelow="sm" title={(rowOps && approvalModeHelp(a.turn_mode)) || undefined}>
+                        {(rowOps && approvalModeLabel(a.turn_mode)) || <EmptyValue />}
+                      </Td>
+                    )}
+                    <Td density="roomy" tone="secondary" hideBelow="sm">
+                      {a.owner_email ? <ActorChip actor={{ kind: 'person', email: a.owner_email }} /> : <EmptyValue />}
+                    </Td>
+                  </Tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

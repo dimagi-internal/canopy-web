@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useOutletContext } from 'react-router-dom'
 import {
   getAgentCapabilities,
@@ -60,7 +61,7 @@ export function AgentCapabilitiesSection() {
           {error}
         </p>
       )}
-      {!data && !error && <p className="mt-4 text-[13px] text-muted-foreground">Loading…</p>}
+      {!data && !error && <Loading className="mt-4" />}
 
       {data && caps.length === 0 && (
         <p className="mt-4 text-[13px] text-muted-foreground">

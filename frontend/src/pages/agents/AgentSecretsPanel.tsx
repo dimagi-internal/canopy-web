@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { WorkbenchSkeleton } from 'canopy-ui'
+import { Loading } from 'canopy-ui/ui'
 
 import {
   deleteAgentCredential,
@@ -114,7 +114,7 @@ export function AgentSecretsPanel({
     getAgentMailbox(agent.slug).then((m) => setHosted(m.kind === 'hosted'), () => setHosted(true))
   }, [agent.slug, agent.email])
 
-  if (rows === null) return <WorkbenchSkeleton />
+  if (rows === null) return <Loading rows={5} />
 
   const implied = agent.email?.trim() && !hosted ? [GOG_TOKEN_REF] : []
   const sec = sections(rows, implied)

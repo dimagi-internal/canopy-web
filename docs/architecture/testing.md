@@ -125,6 +125,7 @@ cd frontend
 npx vitest run src/pages/AgentsPage.test.tsx      # the files you touched
 npx vitest related --run src/pages/AgentsPage.tsx # every test that imports a source file
 npm run test                                      # the whole suite (CI runs it in one job)
+# Never --maxWorkers=1: with one worker, mocks leak between files and the vault and API tests fail.
 VITEST_SLOW_MOCKS_MS=300 npx vitest run <files>   # the slow-runner model (below)
 ```
 

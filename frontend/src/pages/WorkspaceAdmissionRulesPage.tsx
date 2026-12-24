@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 
-import { Button, confirmAction, Switch } from 'canopy-ui/ui'
+import { Button, confirmAction, Switch, Loading } from 'canopy-ui/ui'
 import {
   createAdmissionRule,
   deleteAdmissionRule,
@@ -139,7 +139,7 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
   if (!policy) {
     return error
       ? <p className="text-[13px] text-destructive" data-testid="admission-error">{error}</p>
-      : <p className="text-[13px] text-muted-foreground">Loading…</p>
+      : <Loading />
   }
 
   const manage = policy.can_manage
@@ -198,79 +198,81 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
             None. Every turn is admitted.
           </p>
         ) : (
-          <table className="w-full text-[12px]" data-testid="admission-rules">
-            <thead className="text-left text-muted-foreground">
-              <Tr rule="bottom">
-                <Th density="compact-gap">On</Th>
-                <Th density="compact-gap">Rule</Th>
-                <Th density="compact-gap">Why</Th>
-                <Th density="compact-gap">Notices</Th>
-                <Th density="compact-gap">Fired</Th>
-                {manage && <Th weight="inherit" />}
-              </Tr>
-            </thead>
-            <tbody>
-              {policy.rules.map((r) => (
-                <Tr
-                  rule="bottom"
-                  top
-                  key={r.id}
-                  ref={r.id === highlighted ? highlightRef : undefined}
-                  className={clsx(
-                    r.id === highlighted && 'bg-primary/10 outline outline-1 outline-primary',
-                    !r.enabled && 'opacity-60')}
-                  data-testid={`admission-rule-${r.id}`}
-                  data-highlighted={r.id === highlighted ? 'true' : undefined}
-                >
-                  <Td density="cozy-gap">
-                    <Switch
-                      label={`Rule ${r.id} enabled`}
-                      checked={r.enabled}
-                      disabled={!manage || busy}
-                      data-testid={`admission-toggle-${r.id}`}
-                      onCheckedChange={() => void toggle(r)}
-                    />
-                  </Td>
-                  <Td density="cozy-gap" tone="foreground">
-                    <span className={clsx('mr-1 rounded border px-1 text-[11px]',
-                      r.action === 'reject'
-                        ? 'border-destructive/30 bg-destructive/10 text-destructive'
-                        : r.action === 'auto'
-                          ? 'border-warning/30 bg-warning/10 text-warning'
-                          : 'border-success/30 bg-success/10 text-success')}>
-                      {r.action}
-                    </span>
-                    <span title={r.origin ? `Channel: ${r.origin}` : undefined}>{r.summary}</span>
-                    {r.seeded && <span className="ml-1 text-[11px] text-muted-foreground">(default)</span>}
-                    {r.refusal && (
-                      <span className="ml-1 text-[11px] text-muted-foreground" data-testid={`admission-refusal-${r.id}`}>
-                        · always refused; this sets the notices
-                      </span>
-                    )}
-                  </Td>
-                  <Td density="cozy-gap" tone="secondary">{r.reason}</Td>
-                  <Td density="cozy-gap" tone="muted">{notices(r, policy.sender_notices_enabled)}</Td>
-                  <Td density="cozy-gap" tone="muted" nowrap data-testid={`admission-fired-${r.id}`}>
-                    {fired(r)}
-                  </Td>
-                  {manage && (
-                    <Td density="cozy" nowrap align="right">
-                      <Button variant="link" size="inline" className="px-2" onClick={() => startEdit(r)}>
-                        Edit
-                      </Button>
-                      <Button
-                        variant="link-danger" size="inline" className="px-2"
-                        onClick={() => void remove(r)}
-                        data-testid={`admission-delete-${r.id}`}
-                      >
-                        Remove
-                      </Button>
-                    </Td>
-                  )}
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-[12px]" data-testid="admission-rules">
+              <thead className="text-left text-muted-foreground">
+                <Tr rule="bottom">
+                  <Th density="compact-gap">On</Th>
+                  <Th density="compact-gap">Rule</Th>
+                  <Th density="compact-gap">Why</Th>
+                  <Th density="compact-gap">Notices</Th>
+                  <Th density="compact-gap">Fired</Th>
+                  {manage && <Th weight="inherit" />}
                 </Tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {policy.rules.map((r) => (
+                  <Tr
+                    rule="bottom"
+                    top
+                    key={r.id}
+                    ref={r.id === highlighted ? highlightRef : undefined}
+                    className={clsx(
+                      r.id === highlighted && 'bg-primary/10 outline outline-1 outline-primary',
+                      !r.enabled && 'opacity-60')}
+                    data-testid={`admission-rule-${r.id}`}
+                    data-highlighted={r.id === highlighted ? 'true' : undefined}
+                  >
+                    <Td density="cozy-gap">
+                      <Switch
+                        label={`Rule ${r.id} enabled`}
+                        checked={r.enabled}
+                        disabled={!manage || busy}
+                        data-testid={`admission-toggle-${r.id}`}
+                        onCheckedChange={() => void toggle(r)}
+                      />
+                    </Td>
+                    <Td density="cozy-gap" tone="foreground">
+                      <span className={clsx('mr-1 rounded border px-1 text-[11px]',
+                        r.action === 'reject'
+                          ? 'border-destructive/30 bg-destructive/10 text-destructive'
+                          : r.action === 'auto'
+                            ? 'border-warning/30 bg-warning/10 text-warning'
+                            : 'border-success/30 bg-success/10 text-success')}>
+                        {r.action}
+                      </span>
+                      <span title={r.origin ? `Channel: ${r.origin}` : undefined}>{r.summary}</span>
+                      {r.seeded && <span className="ml-1 text-[11px] text-muted-foreground">(default)</span>}
+                      {r.refusal && (
+                        <span className="ml-1 text-[11px] text-muted-foreground" data-testid={`admission-refusal-${r.id}`}>
+                          · always refused; this sets the notices
+                        </span>
+                      )}
+                    </Td>
+                    <Td density="cozy-gap" tone="secondary">{r.reason}</Td>
+                    <Td density="cozy-gap" tone="muted">{notices(r, policy.sender_notices_enabled)}</Td>
+                    <Td density="cozy-gap" tone="muted" nowrap data-testid={`admission-fired-${r.id}`}>
+                      {fired(r)}
+                    </Td>
+                    {manage && (
+                      <Td density="cozy" nowrap align="right">
+                        <Button variant="link" size="inline" className="px-2" onClick={() => startEdit(r)}>
+                          Edit
+                        </Button>
+                        <Button
+                          variant="link-danger" size="inline" className="px-2"
+                          onClick={() => void remove(r)}
+                          data-testid={`admission-delete-${r.id}`}
+                        >
+                          Remove
+                        </Button>
+                      </Td>
+                    )}
+                  </Tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 

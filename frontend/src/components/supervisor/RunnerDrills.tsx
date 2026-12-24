@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { startDrill, listDrills, type RunnerDrillOut } from '@/api/drills'
 import { relativeAge } from '@/lib/relativeAge'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -149,7 +149,7 @@ export function RunnerDrills({ runnerId }: { runnerId: string }): JSX.Element {
       )}
 
       {drills === null ? (
-        <div className="h-8 w-full animate-pulse rounded-md bg-muted" data-testid="runner-drills-loading" />
+        <Loading rows={1} data-testid="runner-drills-loading" />
       ) : drills.length === 0 ? (
         <p className="text-[12px] text-muted-foreground">No readiness checks yet.</p>
       ) : (

@@ -10,6 +10,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ChevronDown, ChevronRight, MoreHorizontal, ThumbsDown, ThumbsUp } from 'lucide-react'
 import {
   askText, Button, buttonVariants, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, StatusBadge,
+  Loading,
 } from 'canopy-ui/ui'
 import { cn, type StatusTone } from 'canopy-ui/lib'
 
@@ -239,7 +240,7 @@ export function TriagePage(): JSX.Element {
         </p>
       )}
       {error && <p className="mb-2 text-[13px] text-destructive">{error}</p>}
-      {rows === null && !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
+      {rows === null && !error && <Loading />}
 
       {rows !== null && rows.length === 0 && (
         <div className="rounded-lg border border-border bg-card px-4 py-6 text-[13px] text-muted-foreground" data-testid="triage-empty">

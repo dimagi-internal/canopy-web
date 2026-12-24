@@ -2,7 +2,7 @@
 // order and row, with the way to the rest.
 import { useState, type JSX } from 'react'
 import { Link } from 'react-router-dom'
-import { buttonVariants } from 'canopy-ui/ui'
+import { buttonVariants, Loading } from 'canopy-ui/ui'
 
 import { listTasks } from '@/api/work'
 import { errorText } from '@/api/problem'
@@ -48,7 +48,7 @@ export function NextTasks(): JSX.Element {
     >
       {(error || list.error) && <p role="alert" className="mb-2 text-[12px] text-destructive">{error ?? list.error}</p>}
       {rows === null ? (
-        !list.error && <div className="h-40 animate-pulse rounded-lg bg-muted" aria-label="Loading tasks" role="status" />
+        !list.error && <Loading label="Loading tasks…" rows={5} />
       ) : (
         <TaskTable
           tasks={rows.slice(0, SHOWN)}

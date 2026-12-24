@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { PeopleTable, type PersonRow } from '@/components/people/PeopleTable'
 import type { RoleOption } from '@/components/people/roles'
 import {
@@ -128,7 +128,7 @@ export function RunnerAdmins({
           Only someone who already administers this box can see its list.
         </p>
       ) : admins === null ? (
-        <div className="h-6 w-40 animate-pulse rounded-md bg-muted" data-testid="runner-admins-loading" />
+        <Loading rows={1} className="w-40" data-testid="runner-admins-loading" />
       ) : (
         <>
           {rows.length > 0 && <PeopleTable rows={rows} actions={canManage} />}

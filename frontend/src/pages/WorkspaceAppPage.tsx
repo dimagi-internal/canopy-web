@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getInstalledApp, type InstalledApp } from '@/api/workspaceApps'
 import { inMenu, putInMenu, takeOutOfMenu, workspaceAppEntryId } from '@/api/accountMenu'
@@ -112,7 +113,7 @@ export default function WorkspaceAppPage() {
   }, [app, page?.slug, folded])
 
   if (error) return <div className="p-6 text-sm text-destructive">Couldn’t load the app: {error}</div>
-  if (!app) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>
+  if (!app) return <Loading rows={5} className="p-6" />
 
   const params = Object.fromEntries([...search.entries()].filter(([k]) => k !== 'draft'))
   const go = (slug: string, p: Record<string, string>) => {

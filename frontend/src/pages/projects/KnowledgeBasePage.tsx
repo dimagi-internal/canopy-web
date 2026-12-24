@@ -1,7 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
-import { StatusBadge, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
+import { StatusBadge, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Loading } from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 
 import { PageHeader } from '@/components/PageHeader'
@@ -50,7 +50,7 @@ export function KnowledgeBasePage(): JSX.Element {
   }, [workspace, handle, key])
 
   if (loadError) return <p className="p-6 text-sm text-destructive">{loadError}</p>
-  if (!data || data.key !== key) return <p className="p-6 text-sm text-muted-foreground">Loading {key}…</p>
+  if (!data || data.key !== key) return <Loading label={`Loading ${key}…`} rows={5} className="p-6" />
 
   const current = data.versions.find((v) => v.current)
 

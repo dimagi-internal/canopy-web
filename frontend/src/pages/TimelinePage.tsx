@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { relativeAge } from '@/lib/relativeAge'
 import {
   WorkbenchShell,
@@ -9,7 +9,6 @@ import {
   WorkbenchNavItem,
   EmptyState,
   ErrorState,
-  LoadingSpinner,
 } from 'canopy-ui'
 import {
   listTimeline,
@@ -123,7 +122,7 @@ function TimelineRail({
     <WorkbenchRail
       header={
         <div className="px-4 py-3">
-          <div className="text-sm font-semibold text-foreground">Activity</div>
+          <h1 className="text-sm font-semibold text-foreground">Activity</h1>
           <div className="text-[11px] text-muted-foreground">Across the workspace</div>
         </div>
       }
@@ -205,7 +204,7 @@ export function TimelinePage() {
       <WorkbenchMain>
         <div className="mx-auto max-w-3xl">
           {loading ? (
-            <LoadingSpinner label="Loading activity…" />
+            <Loading label="Loading activity…" rows={5} />
           ) : error ? (
             <div className="p-4">
               <ErrorState message={error} onRetry={() => void load()} />

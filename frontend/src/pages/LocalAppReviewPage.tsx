@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react'
+import { PageHeader } from '@/components/PageHeader'
 import { Link, useParams } from 'react-router-dom'
-import { Button, confirmAction, StatusBadge, Textarea } from 'canopy-ui/ui'
+import { Button, confirmAction, StatusBadge, Textarea, Loading } from 'canopy-ui/ui'
 import { BackLink } from '@/components/BackLink'
 import {
   diffOf,
@@ -111,7 +112,7 @@ export default function LocalAppReviewPage(): JSX.Element {
   const back = <BackLink to={scoped('/apps?tab=personal')}>Apps</BackLink>
   if (missing) return <div className="mx-auto max-w-5xl p-6">{back}<p className="mt-4 text-sm text-muted-foreground" data-testid="local-app-review-missing">Not found, or not yours.</p></div>
   if (error && !sub) return <div className="mx-auto max-w-5xl p-6">{back}<p className="mt-4 text-sm text-destructive">{error}</p></div>
-  if (!sub) return <div className="mx-auto max-w-5xl p-6">{back}<p className="mt-4 text-sm text-muted-foreground">Loading…</p></div>
+  if (!sub) return <div className="mx-auto max-w-5xl p-6">{back}<Loading className="mt-4" /></div>
 
   const status = STATUS[sub.status] ?? { label: sub.status, tone: 'neutral' as const }
   const facts = factsOf(sub)
@@ -123,19 +124,19 @@ export default function LocalAppReviewPage(): JSX.Element {
   return (
     <div className="mx-auto max-w-5xl p-6">
       {back}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <h1 className="text-2xl font-semibold">{sub.name} {sub.version}</h1>
-        <StatusBadge tone={status.tone} data-testid="local-app-review-status">{status.label}</StatusBadge>
-      </div>
+      <PageHeader className="mt-1" title={`${sub.name} ${sub.version}`}
+        status={<StatusBadge tone={status.tone} data-testid="local-app-review-status">{status.label}</StatusBadge>} />
 
-      <table className="mt-3 text-[13px]">
-        <tbody>
-          <Tr><Th density="flush" className="font-medium text-muted-foreground">Package sha256</Th><Td density="flush" mono className="break-all">{sub.sha256}</Td></Tr>
-          <Tr><Th density="flush" className="font-medium text-muted-foreground">Size</Th><Td density="flush">{size(sub.size)}</Td></Tr>
-          <Tr><Th density="flush" className="font-medium text-muted-foreground">Submitted by</Th><Td density="flush">{sub.submitted_by || 'Someone no longer here'}, {new Date(sub.submitted_at).toLocaleString()}</Td></Tr>
-          <Tr><Th density="flush" className="font-medium text-muted-foreground">Compared with</Th><Td density="flush">{sub.prior_version ? `version ${sub.prior_version}` : 'nothing: this is its first release'}</Td></Tr>
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="mt-3 text-[13px]">
+          <tbody>
+            <Tr><Th density="flush" className="font-medium text-muted-foreground">Package sha256</Th><Td density="flush" mono className="break-all">{sub.sha256}</Td></Tr>
+            <Tr><Th density="flush" className="font-medium text-muted-foreground">Size</Th><Td density="flush">{size(sub.size)}</Td></Tr>
+            <Tr><Th density="flush" className="font-medium text-muted-foreground">Submitted by</Th><Td density="flush">{sub.submitted_by || 'Someone no longer here'}, {new Date(sub.submitted_at).toLocaleString()}</Td></Tr>
+            <Tr><Th density="flush" className="font-medium text-muted-foreground">Compared with</Th><Td density="flush">{sub.prior_version ? `version ${sub.prior_version}` : 'nothing: this is its first release'}</Td></Tr>
+          </tbody>
+        </table>
+      </div>
 
       {sub.approval_id !== null && sub.approval_id !== undefined && (
         <ApprovalLink id={sub.approval_id} pending={sub.status === 'pending'} />
@@ -188,14 +189,16 @@ export default function LocalAppReviewPage(): JSX.Element {
         </div>
         <details className="mt-2 text-[13px]">
           <summary className="cursor-pointer">{facts.files.length} {facts.files.length === 1 ? 'file' : 'files'}</summary>
-          <table className="mt-1">
-            <thead><Tr head="xs"><Th density="flush">Path</Th><Th density="flush" align="right">Size</Th></Tr></thead>
-            <tbody>
-              {facts.files.map((f) => (
-                <Tr key={f.path}><Td density="flush" mono>{f.path}</Td><Td density="flush" tone="muted" align="right" nowrap>{size(f.size)}</Td></Tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="mt-1">
+              <thead><Tr head="xs"><Th density="flush">Path</Th><Th density="flush" align="right">Size</Th></Tr></thead>
+              <tbody>
+                {facts.files.map((f) => (
+                  <Tr key={f.path}><Td density="flush" mono>{f.path}</Td><Td density="flush" tone="muted" align="right" nowrap>{size(f.size)}</Td></Tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </details>
       </section>
 

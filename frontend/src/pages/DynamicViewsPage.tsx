@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { PageHeader } from '@/components/PageHeader'
 import { createDynamicView, getDynamicViewGuide, listDynamicViews, type DynamicViewSummary } from '@/api/dynamicViews'
 import { useScopedPath } from '@/lib/scopedLinks'
@@ -71,43 +71,45 @@ export default function DynamicViewsPage() {
       </p>
 
       {error && <div className="text-sm text-destructive">Couldn’t load views: {error}</div>}
-      {!error && rows === null && <div className="text-sm text-muted-foreground">Loading…</div>}
+      {!error && rows === null && <Loading />}
       {rows && rows.length === 0 && <div className="text-sm text-muted-foreground">No views yet.</div>}
       {rows && rows.length > 0 && (
-        <table className="w-full border-collapse text-sm">
-          <thead>
-            <Tr rule="bottom" head="xs">
-              <Th density="tight">View</Th>
-              <Th density="tight">For</Th>
-              <Th density="tight" className="text-right">Version</Th>
-              <Th density="tight">Last changed</Th>
-            </Tr>
-          </thead>
-          <tbody>
-            {[...rows]
-              .sort((a, b) => Number(!!a.project) - Number(!!b.project) || a.title.localeCompare(b.title))
-              .map((v) => (
-                <Tr rule="bottom-last" key={v.id}>
-                  <Td density="tight">
-                    <Link className="font-medium hover:underline" to={scoped(`/views/${v.slug}`)}>{v.title}</Link>
-                    {v.description && <div className="text-xs text-muted-foreground">{v.description}</div>}
-                  </Td>
-                  <Td density="tight">
-                    {v.project ? (
-                      <Link className="hover:underline" to={scoped(`/projects/${v.project}`)}>{v.project_name ?? v.project}</Link>
-                    ) : (
-                      <span className="text-muted-foreground">Workspace</span>
-                    )}
-                  </Td>
-                  <Td density="tight" numeric align="right">{v.version}</Td>
-                  <Td density="tight" tone="muted">
-                    {new Date(v.updated_at).toLocaleString()}
-                    {v.updated_by_email ? ` · ${v.updated_by_email}` : ''}
-                  </Td>
-                </Tr>
-              ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <Tr rule="bottom" head="xs">
+                <Th density="tight">View</Th>
+                <Th density="tight">For</Th>
+                <Th density="tight" className="text-right">Version</Th>
+                <Th density="tight">Last changed</Th>
+              </Tr>
+            </thead>
+            <tbody>
+              {[...rows]
+                .sort((a, b) => Number(!!a.project) - Number(!!b.project) || a.title.localeCompare(b.title))
+                .map((v) => (
+                  <Tr rule="bottom-last" key={v.id}>
+                    <Td density="tight">
+                      <Link className="font-medium hover:underline" to={scoped(`/views/${v.slug}`)}>{v.title}</Link>
+                      {v.description && <div className="text-xs text-muted-foreground">{v.description}</div>}
+                    </Td>
+                    <Td density="tight">
+                      {v.project ? (
+                        <Link className="hover:underline" to={scoped(`/projects/${v.project}`)}>{v.project_name ?? v.project}</Link>
+                      ) : (
+                        <span className="text-muted-foreground">Workspace</span>
+                      )}
+                    </Td>
+                    <Td density="tight" numeric align="right">{v.version}</Td>
+                    <Td density="tight" tone="muted">
+                      {new Date(v.updated_at).toLocaleString()}
+                      {v.updated_by_email ? ` · ${v.updated_by_email}` : ''}
+                    </Td>
+                  </Tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

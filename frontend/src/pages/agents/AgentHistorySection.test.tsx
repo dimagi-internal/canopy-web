@@ -194,7 +194,7 @@ describe('the credential notice names who must act', () => {
   it('owner_not_connected, seen by someone else: names the owner and offers no Connect', async () => {
     withState({ credential_state: 'owner_not_connected', viewer_is_owner: false })
     renderAt()
-    const notice = await screen.findByRole('status')
+    const notice = await screen.findByRole('status', { busy: false })
     expect(notice.textContent).toContain('Olive Owner’s GitHub connection')
     expect(notice.textContent).toContain('Olive Owner hasn’t connected GitHub')
     expect(screen.queryByRole('link', { name: 'Connect GitHub' })).toBeNull()
@@ -203,14 +203,14 @@ describe('the credential notice names who must act', () => {
   it('owner_not_connected, seen by the owner: offers Connect GitHub', async () => {
     withState({ credential_state: 'owner_not_connected', viewer_is_owner: true })
     renderAt()
-    await screen.findByRole('status')
+    await screen.findByRole('status', { busy: false })
     expect(screen.getByRole('link', { name: 'Connect GitHub' }).getAttribute('href')).toBe('/settings')
   })
 
   it('repo_not_granted: names the repo and links the installation screen', async () => {
     withState({ credential_state: 'repo_not_granted' })
     renderAt()
-    const notice = await screen.findByRole('status')
+    const notice = await screen.findByRole('status', { busy: false })
     expect(notice.textContent).toContain('https://github.com/o/ace')
     expect(notice.textContent).toContain('Olive Owner can add it')
     expect(screen.getByRole('link', { name: 'Choose repositories on GitHub' }).getAttribute('href'))
@@ -220,7 +220,7 @@ describe('the credential notice names who must act', () => {
   it('repo_not_granted with no App configured: no dead install link', async () => {
     withState({ credential_state: 'repo_not_granted', install_url: '' })
     renderAt()
-    await screen.findByRole('status')
+    await screen.findByRole('status', { busy: false })
     expect(screen.queryByRole('link', { name: 'Choose repositories on GitHub' })).toBeNull()
   })
 

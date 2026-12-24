@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { PageHeader } from '@/components/PageHeader'
 import { BackLink } from '@/components/BackLink'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
@@ -55,7 +55,7 @@ export function BetaRequestsPage(): JSX.Element {
   }, [])
 
   if (error) return <p className="max-w-2xl text-[13px] text-muted-foreground">{error}</p>
-  if (!reqs) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (!reqs) return <Loading className="max-w-2xl" />
   return (
     <div className="max-w-2xl space-y-3">
       <PageHeader
@@ -125,7 +125,7 @@ export function BetaRequestPage(): JSX.Element {
       </div>
     )
   }
-  if (!req) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (!req) return <Loading className="max-w-2xl" />
 
   async function decide(kind: 'invite' | 'decline') {
     if (!req) return

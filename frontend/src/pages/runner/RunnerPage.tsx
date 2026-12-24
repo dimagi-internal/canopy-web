@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Link, Navigate, Outlet, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import { BackLink } from '@/components/BackLink'
 import { listMyAgents, type AgentOut } from '@/api/agents'
@@ -92,7 +93,7 @@ export function RunnerPage(): JSX.Element {
       </div>
     )
   }
-  if (!runner) return <div className="h-8 w-64 animate-pulse rounded-md bg-muted" data-testid="runner-page-loading" />
+  if (!runner) return <Loading rows={1} className="w-64" data-testid="runner-page-loading" />
 
   // The address names the runner's workspace; a link with another one still opens
   // it, at its own address.

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Link } from 'react-router-dom'
 import { PageHeader } from '@/components/PageHeader'
 import { listNarratives, type DddNarrativeListItem } from '@/api/ddd'
@@ -70,7 +71,7 @@ export function NarrativeGallery() {
       />
 
       {error && <div className="text-sm text-destructive/90">Error: {error}</div>}
-      {!narratives && !error && <div className="text-sm text-muted-foreground">Loading…</div>}
+      {!narratives && !error && <Loading />}
       {narratives && narratives.length === 0 && (
         <div className="rounded-xl border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
           No narratives yet.

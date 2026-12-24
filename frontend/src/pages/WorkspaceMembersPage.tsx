@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import { copyText } from 'canopy-ui/lib'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
+import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Loading } from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { useAuth } from '@/auth/AuthProvider'
 import {
@@ -285,9 +285,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
             </label>
           </div>
         )}
-        {people === null ? (
-          <div className="h-24 animate-pulse rounded-lg bg-muted" />
-        ) : (
+        {people === null ? (!loadError && <Loading />) : (
           <PeopleTable
             actions={canManage}
             rows={people.map((m): PersonRow => {
@@ -397,9 +395,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
             </code>
           </div>
         )}
-        {invites === null ? (
-          <div className="h-16 animate-pulse rounded-lg bg-muted" />
-        ) : outstandingInvites.length === 0 ? (
+        {invites === null ? (!loadError && <Loading rows={2} />) : outstandingInvites.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">No pending invites.</p>
         ) : (
           <Table>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useParams } from 'react-router-dom'
 import { getSharedRecipeRun, type RecipeRunShared } from '@/api/recipes'
 import { errorText } from '@/api/problem'
@@ -52,7 +53,7 @@ export default function RecipeSharePage() {
       <div className="flex min-h-screen flex-col bg-background text-foreground">
         <PublicHeader />
         <div className="mx-auto flex max-w-3xl flex-1 items-center justify-center px-6 text-center">
-          {state.kind === 'loading' && <p className="text-muted-foreground">Loading…</p>}
+          {state.kind === 'loading' && <Loading />}
           {state.kind === 'missing' && (
             <div>
               <p className="text-foreground">This run isn’t available.</p>

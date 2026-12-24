@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { StatusBadge } from 'canopy-ui/ui'
+import { StatusBadge, Loading } from 'canopy-ui/ui'
 
 import { BackLink } from '@/components/BackLink'
 import { getMachine, type MachineDetailOut, type MachineTurnOut } from '@/api/machines'
@@ -36,7 +36,7 @@ export function MachinePage(): JSX.Element {
           <p className="text-[13px] text-destructive">
             {error instanceof ApiError && error.status === 404 ? 'No machine you can see has this name.' : error.message}
           </p>
-        ) : <p className="text-[13px] text-muted-foreground">Loading…</p>}
+        ) : <Loading />}
     </div>
   )
 }

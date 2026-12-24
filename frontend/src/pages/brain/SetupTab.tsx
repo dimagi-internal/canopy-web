@@ -1,5 +1,5 @@
 import { Fragment, useState, type JSX } from 'react'
-import { Button, StatusBadge } from 'canopy-ui/ui'
+import { Button, StatusBadge, Loading } from 'canopy-ui/ui'
 
 import { getBrainState, type BrainState } from '@/api/brain'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -32,7 +32,7 @@ export function SetupTab({ ws }: { ws: string }): JSX.Element {
     <>
       {error && <p className="text-[13px] text-destructive">{messageOf(error, 'Could not load')}</p>}
       {state ? <Setup ws={ws} state={state} version={version} onChanged={onChanged} />
-        : !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
+        : !error && <Loading />}
     </>
   )
 }

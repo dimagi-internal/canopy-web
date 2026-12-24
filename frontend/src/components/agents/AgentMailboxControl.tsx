@@ -1,5 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
-import { Button, Input } from 'canopy-ui/ui'
+import { Button, Input, Loading } from 'canopy-ui/ui'
 import { getAgentMailbox, setAgentMailbox, type AgentMailboxOut } from '@/api/mail'
 import { AgentAddressList } from './AgentAddressList'
 import { scopedPath } from '../../lib/scopedLinks'
@@ -26,7 +26,7 @@ export function AgentMailboxControl({ slug, workspace, canEdit }: {
     getAgentMailbox(slug).then(setBox).catch(() => setBox({ kind: 'none' } as AgentMailboxOut))
   }, [slug])
 
-  if (box === null) return <p className="text-[12px] text-muted-foreground">Loading…</p>
+  if (box === null) return <Loading rows={2} />
 
   const save = async () => {
     setBusy(true)

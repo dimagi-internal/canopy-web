@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { Switch } from 'canopy-ui/ui'
+import { Switch, Loading } from 'canopy-ui/ui'
 import { getRunnerOnlyAgents, setRunnerOnlyAgents, type RunnerOnlyAgents as Choices, type RunnerOut } from '@/api/harness'
 import { SettingRow } from '@/components/objectPage/SettingRow'
 
@@ -75,7 +75,7 @@ export function RunnerOnlyAgents({
       }
       control={<Switch checked={on} onCheckedChange={toggle} disabled={saving} label="Allowlist agents" data-testid="runner-only-agents-toggle" />}
     >
-      {on && choices === null && !err && <p className="text-[12px] text-muted-foreground">Loading agents…</p>}
+      {on && choices === null && !err && <Loading label="Loading agents…" rows={2} />}
       {on && choices !== null && (
         <ul className="flex flex-col gap-1 pt-1" data-testid="runner-only-agents-list">
           {choices.length === 0 && (

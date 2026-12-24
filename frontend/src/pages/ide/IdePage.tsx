@@ -576,6 +576,8 @@ export function IdePage() {
 
   return (
     <WorkbenchShell>
+      {/* An open conversation brings its own heading. */}
+      {!id && <h1 className="sr-only">Sessions</h1>}
       {listShown && (
       <div
         // The dragged width is the desktop rail's; on a phone the list takes the screen.

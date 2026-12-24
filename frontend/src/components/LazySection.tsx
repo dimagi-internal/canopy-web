@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { lazyRoute } from '@/pwa/staleChunk'
 
 /**
@@ -18,7 +19,7 @@ export function LazySection({ children }: { children: React.ReactNode }) {
   return (
     <Suspense
       fallback={
-        <div className="max-w-4xl px-6 py-8 text-[13px] text-muted-foreground">Loading…</div>
+        <Loading className="max-w-4xl px-6 py-8" />
       }
     >
       {children}
