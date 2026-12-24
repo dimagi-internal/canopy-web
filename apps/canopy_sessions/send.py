@@ -287,7 +287,8 @@ def _send_message(
             resealed = ["plaintext", "content", "sealed"]
         # The ledger path writes its own row, so it records the author directly
         # rather than through the transcript marker.
-        if user is not None and getattr(user, "is_authenticated", False):
+        canopys = turn is not None and authorship.is_canopys(turn)
+        if user is not None and getattr(user, "is_authenticated", False) and not canopys:
             message.author = {"name": (user.get_full_name() or "").strip() or user.email,
                               "user_id": user.pk}
         if turn is not None:
@@ -461,7 +462,7 @@ def queued_messages(session: Session) -> list[dict]:
             continue
         # From the turn, not its delivered prompt: a slash command goes
         # unmarked but somebody still typed it.
-        author = authorship.author_of(t)
+        author = authorship.CANOPY if authorship.is_canopys(t) else authorship.author_of(t)
         out.append({
             "turn_id": str(t.pk),
             "client_id": str((t.origin_ref or {}).get("client_id") or ""),
@@ -527,7 +528,7 @@ def ended_sends(session: Session) -> list[dict]:
         out.append({
             "turn_id": str(t.pk),
             "client_id": str((t.origin_ref or {}).get("client_id") or ""),
-            "author": authorship.author_of(t),
+            "author": authorship.CANOPY if authorship.is_canopys(t) else authorship.author_of(t),
             "text": t.prompt or "",
             "sent_at": t.created_at.isoformat(),
             "state": t.status,

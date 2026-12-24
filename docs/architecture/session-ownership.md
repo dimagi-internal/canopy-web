@@ -103,9 +103,9 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   person there; the person is still pushed it. A person answering it in the child is told to the parent
   as their decision (`child_signals.tell_answered`, from the `answer-menu` route; never the managing
   agent's own answer). A child turn that ends done with nothing queued, running or waiting, and no report
-  of any kind during it, is told to the parent at once, once per turn (`child_signals.tell_idle`, on
-  `turn_closed`; `child_signals.idle_tick`, run with the reaper, is the backstop for a reply that had not
-  arrived; never for a sensitive child, whose words cannot be read to tell idle from just started); one
+  of any kind during it, is told to the parent once per turn, as soon as the reply it ended with is stored
+  (`child_signals.tell_idle`, on `turn_closed` and on rows that land after it; `child_signals.idle_tick`,
+  every minute, is the backstop for a reply that had not arrived or cannot be told from an earlier remark; never for a sensitive child, whose words cannot be read to tell idle from just started); one
   that reported `final` is closed at once when `reaper.reap` is sure. A sensitive child's words are
   never repeated.
 * **A managed child's message to a session other than its parent is not a report.** The send route

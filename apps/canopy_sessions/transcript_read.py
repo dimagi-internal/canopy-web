@@ -112,7 +112,8 @@ def program_prompts(session: Session) -> set[str]:
     not all of it was typed by a person: a scheduled turn (`/hal:turn`), an
     email turn, an MCP/API caller or a transfer preamble lands there too. The
     turns that drove the session say which: a chat send (`authorship.
-    is_chat_send`) is a person; every other turn on the session — a chat-bound
+    is_chat_send`) is a person, unless canopy sent it (`authorship.is_canopys`);
+    every other turn on the session — a chat-bound
     one, or an agent turn the runner opened this session for (same agent and
     `session_key`, the `with_driving_turn` rule) — is a program, and its prompt
     is what its USER row reads.
@@ -125,13 +126,16 @@ def program_prompts(session: Session) -> set[str]:
         match |= Q(agent_id=session.agent_id, session_key=binding.session_key)
     turns = Turn.objects.filter(match).only(
         "prompt", "origin", "idempotency_key", "chat_session_id",
-        "initiator_user_id", "initiator_contact_id", "origin_ref",
+        "initiator_user_id", "initiator_contact_id", "initiator_kind", "origin_ref",
     )
     out = set()
     for t in turns:
-        if not t.prompt or authorship.is_chat_send(t):
+        if not t.prompt or (authorship.is_chat_send(t) and not authorship.is_canopys(t)):
             continue
         out.add(_normalized_prompt(t.prompt))
+        if authorship.is_canopys(t):
+            # A laptop types it without its line breaks (`transcript_ingest._squash`).
+            out.add(transcript_ingest._squash(_normalized_prompt(t.prompt)))
         # A move that planned to resume carries the prompt for a box that could not
         # (`handoff.settle`): the runner sends that one instead, and it is a program's too.
         cold = ((t.origin_ref or {}).get("handoff") or {}).get("cold_prompt") \
@@ -305,7 +309,8 @@ def is_human_input(message, program: set[str], injected: InjectedPrompts | None 
         return False
     if getattr(message, "author", None):
         return True
-    return _normalized_prompt(text) not in program
+    said = _normalized_prompt(text)
+    return said not in program and transcript_ingest._squash(said) not in program
 
 
 def is_automatic(message) -> bool:

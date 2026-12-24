@@ -90,9 +90,25 @@ _CHAT_ORIGINS = frozenset({"canopy_web_chat", "slack", "ace_web", "site_message"
 _SEND_KEY_PREFIX = "chat:"
 
 
+def is_canopys(turn) -> bool:
+    """Canopy itself sent this (`initiator.system`: a child session's news, a report
+    back). Its `initiator_user` is who the work is accountable to, never who said it."""
+    return (getattr(turn, "initiator_kind", "") or "") == "system"
+
+
+#: Who a line canopy sent is from, where a list of sends names one.
+CANOPY = {"name": "Canopy"}
+
+
+def canopy_said(message) -> bool:
+    """A stored line canopy sent: linked to its turn, with no author, typed by nobody."""
+    return bool(getattr(message, "source_turn_id", None)) and not message.author and not message.typed
+
+
 def is_chat_send(turn) -> bool:
-    """A person's own chat line — the only kind of turn that carries a marker,
-    and the only kind the queued list shows."""
+    """A line sent through the chat: a person's own, or canopy's (`is_canopys`).
+    The only kind of turn whose line is matched to its transcript row, and the only
+    kind the queued list shows."""
     if not turn.chat_session_id:
         return False
     if not str(getattr(turn, "idempotency_key", "") or "").startswith(_SEND_KEY_PREFIX):
@@ -106,7 +122,9 @@ def is_chat_send(turn) -> bool:
 
 
 def author_of(turn) -> dict | None:
-    """The person behind a turn, in the marker's own shape — or None."""
+    """The person who said a turn's line, in the marker's own shape — or None."""
+    if is_canopys(turn):
+        return None
     if turn.initiator_user_id:
         return {"name": " ".join(_display_name(turn.initiator_user).split()),
                 "user_id": turn.initiator_user_id}

@@ -51,7 +51,7 @@ from apps.harness import machine_names, runner_sync, sensitivity, turn_close
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
-from . import carry_on, lifecycle, services, transcript_ingest
+from . import authorship, carry_on, lifecycle, services, transcript_ingest
 from .models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff, TransferRequest
 
 logger = logging.getLogger(__name__)
@@ -321,6 +321,8 @@ def _cut(text: str, limit: int) -> str:
 def _speaker(m) -> str:
     if m.role != Message.USER:
         return "Agent"
+    if authorship.canopy_said(m):
+        return authorship.CANOPY["name"]
     name = (m.author or {}).get("name") if isinstance(m.author, dict) else ""
     return f"Person ({name})" if name else "Person"
 
