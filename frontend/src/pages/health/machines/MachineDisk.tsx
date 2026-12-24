@@ -56,7 +56,7 @@ export function MachineDisk({ disk: d, frame }: {
         {title}
         <p className="text-muted-foreground">
           Measured {relativeAge(d.measured_at, new Date(), { words: true })}{since && `; growth is ${since}`}.
-          {d.partial && ' It ran out of time, so some folders are missing or too small.'}
+          {d.partial && ' Not finished yet, so some folders are missing or too small; the next passes add them.'}
         </p>
       </div>
       {points.length > 1 && (

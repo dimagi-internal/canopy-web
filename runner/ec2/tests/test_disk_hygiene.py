@@ -265,7 +265,7 @@ def _near(got: int, want: int) -> bool:
 
 def test_the_disk_is_measured_by_agent_and_session(cloud_runner, monkeypatch, machine):
     real = cloud_runner._du
-    monkeypatch.setattr(cloud_runner, "_du", lambda paths, limit: real([p for p in paths if str(machine) in p], limit))
+    monkeypatch.setattr(cloud_runner, "_du", lambda paths, *a: real([p for p in paths if str(machine) in p], *a))
     assert cloud_runner.measure_disk_main() == 0
     doc = cloud_runner._disk_usage()
     (ada,) = doc["agents"]
@@ -279,6 +279,25 @@ def test_the_disk_is_measured_by_agent_and_session(cloud_runner, monkeypatch, ma
     # Not again until it is due, and later still when one took long.
     monkeypatch.setattr(cloud_runner, "_du", lambda *a: pytest.fail("measured again at once"))
     assert cloud_runner.measure_disk_main() == 0
+
+
+def test_a_pass_out_of_time_is_finished_by_the_next_ones(cloud_runner, monkeypatch, tmp_path):
+    clock, asked = [0.0], []
+    monkeypatch.setattr(cloud_runner, "DISK_USAGE_DIR", tmp_path)
+    monkeypatch.setattr(cloud_runner.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(cloud_runner.time, "time", lambda: 1000 + clock[0])
+
+    def du(paths, limit, depth):
+        asked.append(paths[0])
+        clock[0] += min(limit, 400)
+        return {paths[0]: 1}, limit < 400
+    monkeypatch.setattr(cloud_runner, "_du", du)
+    parts = {name: ([f"/{name}"], 0) for name in "abc"}
+    assert cloud_runner._measure_parts(parts) == ({"/a": 1, "/b": 1}, True)     # b was cut, c not reached
+    assert cloud_runner._measure_parts(parts)[1] is True        # b whole; c in what was left
+    assert cloud_runner._measure_parts(parts) == ({"/a": 1, "/b": 1, "/c": 1}, False)
+    assert asked == ["/a", "/b", "/b", "/c", "/c", "/a"]        # a was cut, and kept its whole answer
+    assert cloud_runner._measure_parts({"a": parts["a"]}) == ({"/a": 1}, False)      # b and c are gone
 
 
 def test_a_measurement_cut_short_keeps_what_it_has_and_says_so(cloud_runner, monkeypatch, tmp_path):
