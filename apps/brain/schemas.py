@@ -215,6 +215,17 @@ class BrainOutcomeOut(StrictModel):
                          "after window has not ended): a two-proportion z-test at the 5% level.")
 
 
+class BrainRecord(StrictModel):
+    held: int
+    checked: int
+
+
+class BrainOpinionIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    useful: bool | None = Field(description="Whether it was useful to you; null takes back what you said.")
+
+
 class BrainOutputOut(StrictModel):
     id: int
     learner: str = Field(description="The slug of the learning feature that produced it.")
@@ -272,6 +283,12 @@ class BrainOutputOut(StrictModel):
     outcome: BrainOutcomeOut | None = Field(None, description="For a done finding with an outcome signal (its "
                                             "`body.outcome_signal`, else its `fix_belongs.agent`'s failed runs): "
                                             "whether that number moved after the fix.")
+    useful: bool | None = Field(None, description="What you said to \"was this useful to you?\", if anything.")
+    may_say_useful: bool = Field(False, description="Whether you may say so (`/useful`): a person, as themselves.")
+    after: str = Field("", description="For a done finding, what happened since: came_back (a later finding repeats it), "
+                       "watching (done less than two weeks ago) or quiet (not seen again).")
+    record: BrainRecord | None = Field(None, description="Of the predictions its learner made as sure as this and "
+                                       "checked since, how many held; null while too few were checked.")
     created_at: dt.datetime
     sessions: list[BrainOutputSession] = Field(default_factory=list,
                                                description="The sessions it cites that you read yourself.")
@@ -1145,6 +1162,10 @@ class BrainTargetScore(StrictModel):
     dismissed: int = 0
     precision: float | None = Field(None, description="(accepted + done) / (accepted + done + dismissed) over these "
                                     "weeks; null while none was decided.")
+    by_people: int = Field(0, description="Of those decided, how many a person decided; an agent decided the rest.")
+    useful: int = Field(0, description="Of the findings made in these weeks, how many somebody found useful to them.")
+    not_useful: int = Field(0, description="How many somebody said were not useful to them.")
+    quiet: str = Field("", description="Why it has never run, in words, for one that is on and has not; else empty.")
     open_now: int = Field(0, description="Open or accepted now and fresh.")
     faded_now: int = Field(0, description="Open or accepted now but faded: no run re-saw it within its type's window.")
     came_back: int = Field(0, description="Made in these weeks as a repeat of a finding already done.")

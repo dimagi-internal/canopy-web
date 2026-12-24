@@ -365,6 +365,18 @@ class BrainOutput(models.Model):
                                                name="brain_output_once_per_run")]
 
 
+class OutputOpinion(models.Model):
+    """Whether one person found one output useful to them (`opinions`): theirs alone to say, apart from its status."""
+
+    output = models.ForeignKey(BrainOutput, on_delete=models.CASCADE, related_name="opinions")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    useful = models.BooleanField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["output", "user"], name="brain_opinion_once_per_person")]
+
+
 class OutputLineage(models.Model):
     """One output's one source: written by `brain_emit` from the turn's ACTUAL reads, so the cascade
     knows what to withdraw. `output_kind` names the store (`brain.output` now; an existing store later

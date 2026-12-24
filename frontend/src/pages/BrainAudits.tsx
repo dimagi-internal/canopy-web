@@ -4,7 +4,7 @@ import { Button } from 'canopy-ui/ui'
 import { getBrainAudits, labelBrainAudit, type BrainAudit, type BrainAuditLabel } from '@/api/brain'
 import { useLoad } from '@/hooks/useLoad'
 
-// RANDOM AUDITS (under the Learning page's findings): findings and sessions drawn at random for the viewer to label,
+// RANDOM AUDITS (one line above the Learning page's findings, opened to answer them): findings and sessions drawn at random for the viewer to label,
 // so Brain is measured on a sample nobody chose (`apps/brain/audits.py`). The label is blind on purpose: the page is
 // never sent the learner's stated confidence, nor what it found in a session. A label changes no finding.
 
@@ -32,9 +32,12 @@ export function BrainAudits({ ws }: { ws: string }): JSX.Element | null {
     }
   }
   return (
-    <section aria-label="Audits" className="space-y-2" data-testid="brain-audits">
+    <section aria-label="Audits" data-testid="brain-audits">
+     <details className="space-y-2">
+      <summary className="cursor-pointer text-[13px] font-medium text-foreground">
+        {data.pending.length === 1 ? 'One quick check waits' : `${data.pending.length} quick checks wait`} for you: is learning right?
+      </summary>
       <header>
-        <h2 className="text-[14px] font-semibold text-foreground">Help measure Brain ({data.pending.length})</h2>
         <p className="text-[12px] text-muted-foreground">
           Drawn at random, so Brain is judged on what nobody picked. You are not shown how sure it was, or what it found
           in a session: judge it as you see it. A label changes nothing; it is how we learn whether Brain is right.
@@ -50,6 +53,7 @@ export function BrainAudits({ ws }: { ws: string }): JSX.Element | null {
           </li>
         ))}
       </ul>
+     </details>
     </section>
   )
 }

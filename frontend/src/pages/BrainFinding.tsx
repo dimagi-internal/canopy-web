@@ -4,7 +4,7 @@ import { Button, StatusBadge } from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 
 import {
-  askFix, getFixPlan, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
+  askFix, getFixPlan, sayOutputUseful, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
 } from '@/api/brain'
 import { AgentPicker } from '@/components/agents/AgentPicker'
 import { Ago } from '@/components/Ago'
@@ -31,6 +31,12 @@ const IMPACT_DOT: Record<string, string> = { high: 'bg-destructive', medium: 'bg
 /** How a closed one ended. */
 const STATUS_WORD: Record<string, string> = { done: 'Done', dismissed: 'Dismissed' }
 const STATUS_TONE: Record<string, StatusTone> = { done: 'success', dismissed: 'neutral' }
+/** What has happened since one was done (the server's `after`): a fix that went out is not yet a problem that stopped. */
+const AFTER: Record<string, { word: string; tone: StatusTone; says: string }> = {
+  watching: { word: 'Fixed, watching', tone: 'info', says: 'Done less than two weeks ago: too soon to say it held.' },
+  quiet: { word: 'Not seen since', tone: 'success', says: 'Learning has not seen it again since it was done.' },
+  came_back: { word: 'Came back', tone: 'warning', says: 'Learning saw it again after it was done: the fix did not hold.' },
+}
 /** How many quotes show before "Show N more". */
 const QUOTES_SHOWN = 2
 /** The body fields drawn on purpose; every other one is under "More about this finding". */
@@ -125,6 +131,7 @@ export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, o
   ].filter(Boolean).join(' · ')
   const detailId = `finding-${o.id}`
   const impact = o.impact ?? ''
+  const after = AFTER[o.after ?? '']
   const c = surenessOf(o)
   const dot = <span aria-hidden className={`size-2 shrink-0 rounded-full ${IMPACT_DOT[impact] ?? 'bg-muted-foreground'}`} />
   return (
@@ -146,8 +153,10 @@ export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, o
             </span>
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               {question && <StatusBadge tone="info">Needs your answer</StatusBadge>}
-              {(status === 'done' || status === 'dismissed') && <StatusBadge tone={STATUS_TONE[status]}>{STATUS_WORD[status]}</StatusBadge>}
-              {o.came_back && <StatusBadge tone="warning">Came back</StatusBadge>}
+              {(status === 'done' || status === 'dismissed') && (
+                <StatusBadge tone={after?.tone ?? STATUS_TONE[status]}>{after?.word ?? STATUS_WORD[status]}</StatusBadge>
+              )}
+              {o.came_back && <StatusBadge tone="warning">{after ? 'Was a repeat' : 'Came back'}</StatusBadge>}
               <span>{meta}</span>
             </span>
           </span>
@@ -179,7 +188,10 @@ export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, o
       {open && (
         <div id={detailId} className="grid gap-5 border-t border-border bg-background/40 px-4 py-4 md:grid-cols-[minmax(0,1fr)_17rem]">
           <FindingDetail o={o} />
-          <Decide ws={ws} o={o} onChange={onChange} onError={onError} />
+          <div className="space-y-5">
+            <Decide ws={ws} o={o} onChange={onChange} onError={onError} />
+            {o.may_say_useful && <Useful ws={ws} o={o} onChange={onChange} onError={onError} />}
+          </div>
         </div>
       )}
     </li>
@@ -233,6 +245,11 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
       {typeof j.confidence === 'number' && (
         <Field label="How sure">
           {percent(j.confidence)} sure. {str(j.basis)}
+          {o.record && (
+            <span className="mt-1 block text-xs text-muted-foreground">
+              When it was about this sure before, it was right {o.record.held} of {o.record.checked} times.
+            </span>
+          )}
           {j.stakes === 'high' && ' The stakes are high.'}
           {j.prediction?.claim && (
             <span className="mt-1 block text-xs text-muted-foreground">
@@ -346,6 +363,37 @@ export function outcomeText(oc: NonNullable<BrainOutput['outcome']>): string {
     (oc.derived ? ' (read from the agent it belongs to)' : '') + '.'
 }
 
+/** The viewer's own yes or no: whether learning works for them, which no agent and no status can say. */
+function Useful({ ws, o, onChange, onError }: {
+  ws: string; o: BrainOutput; onChange: (o: BrainOutput) => void; onError: (e: string) => void
+}): JSX.Element {
+  const [busy, setBusy] = useState(false)
+  const said = o.useful ?? null
+  const say = async (useful: boolean) => {
+    setBusy(true)
+    onError('')
+    try {
+      onChange(await sayOutputUseful(ws, o.id, said === useful ? null : useful))
+    } catch (e) {
+      onError(e instanceof Error ? e.message : 'Could not save that')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div role="group" aria-label="Was this useful to you?" className="space-y-1 md:border-l md:border-border md:pl-5">
+      <p className="text-foreground">Was this useful to you?</p>
+      <div className="flex gap-2">
+        {([[true, 'Yes'], [false, 'No']] as const).map(([v, word]) => (
+          <Button key={word} size="sm" variant={said === v ? 'default' : 'outline'} aria-pressed={said === v} disabled={busy}
+                  onClick={() => void say(v)}>{word}</Button>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">It changes nothing here. It is how we tell whether learning works for you.</p>
+    </div>
+  )
+}
+
 /** The one decision a finding asks for, each choice saying what it does. */
 function Decide({ ws, o, onChange, onError }: {
   ws: string; o: BrainOutput; onChange: (o: BrainOutput) => void; onError: (e: string) => void
@@ -393,7 +441,8 @@ function Decide({ ws, o, onChange, onError }: {
   return (
     <aside aria-label="What to do with it" className="space-y-3 md:border-l md:border-border md:pl-5">
       {status === 'done' && <p className="text-foreground">Done{o.status_by ? `, marked by ${o.status_by}` : ''}.</p>}
-      {status === 'done' && o.outcome && <p className="text-xs text-muted-foreground">{outcomeText(o.outcome)}</p>}
+      {status === 'done' && AFTER[o.after ?? ''] && <p className="text-xs text-muted-foreground">{AFTER[o.after ?? ''].says}</p>}
+      {status === 'done' && o.outcome && !o.outcome.derived && <p className="text-xs text-muted-foreground">{outcomeText(o.outcome)}</p>}
       {status === 'dismissed' && <p className="text-foreground">Dismissed{o.status_by ? ` by ${o.status_by}` : ''}.</p>}
       {!may ? (
         status === 'open' && !reading && <p className="text-xs text-muted-foreground">Its workspace's owners and admins decide what happens to it.</p>

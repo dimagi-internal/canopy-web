@@ -14,7 +14,7 @@ import { HealthViews } from './health/HealthViews'
 // every read is pinned to this workspace. Its owners and admins (or an ancestor's, or a canopy admin) turn "Learning
 // reads" on or off here, enable and configure the learners whose operator lives here, and start a learner's run
 // ("Run now"), reading only this subtree. It opens on the findings (what to decide next, best first, and
-// everything else learning found, `BrainFindings.tsx`, then the random audits, `BrainAudits.tsx`). Behind it: "By level"
+// everything else learning found, `BrainFindings.tsx`, under a line for the random audits, `BrainAudits.tsx`). Behind it: "By level"
 // (`?tab=levels`: whether anything learns at each level and how well, for its owners and admins, `BrainLevels.tsx`)
 // and "Setup and audit" (`?tab=setup`: everything that makes learning run and what it read, `brain/SetupTab.tsx`).
 
@@ -38,7 +38,7 @@ export function BrainPage(): JSX.Element {
       {tab && <BackLink to="?">Findings</BackLink>}
       {tab === 'setup' ? <SetupTab key={workspace} ws={workspace} />
         : tab === 'levels' ? <BrainLevels key={workspace} ws={workspace} />
-          : <div key={workspace} className="space-y-8"><Findings ws={workspace} /><BrainAudits ws={workspace} /></div>}
+          : <div key={workspace} className="space-y-8"><BrainAudits ws={workspace} /><Findings ws={workspace} /></div>}
     </div>
   )
 }
