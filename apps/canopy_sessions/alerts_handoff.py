@@ -31,6 +31,7 @@ from .session_names import session_label
 
 KIND = "transfer_left_open"
 SEVERITY = "action"
+HANDLER = "agent"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("close", "dismiss")
 #: Older than this, a left-open task is history, not a to-do.
@@ -92,6 +93,12 @@ def _may_act(user, h) -> bool:
     if h.source_runner_id and can_administer_runner(user, h.source_runner):
         return True
     return access.can_write(user, h.session)
+
+
+def default_person(alert):
+    """Whoever started the session: they know what was in it."""
+    h = _handoff_of(alert)
+    return h.session.created_by if h is not None else None
 
 
 def actions(alert, user) -> list[Action]:

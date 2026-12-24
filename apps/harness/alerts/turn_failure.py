@@ -61,6 +61,7 @@ from __future__ import annotations
 import re
 
 from apps.agents.models import Agent
+from apps.attention import alerts
 from apps.attention.alerts import DISMISS, Action, Raise
 from apps.workspaces import services as wsvc
 
@@ -70,6 +71,7 @@ from . import stuck_message
 
 KIND = "turn_failure"
 SEVERITY = "action"
+HANDLER = "source"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("mark_resolved", DISMISS.id)
 
@@ -218,6 +220,8 @@ def raise_for(inv) -> Raise:
         handler_agent=agent_id,
         handler_user=user_id,
         ask=inv.ask if user_id else "",
+        work=(alerts.TO_START if inv.status in (FailureInvestigation.HELD, FailureInvestigation.DEBUGGER_FAILED)
+              else alerts.NOTHING_OWED if inv.status == FailureInvestigation.PENDING_DEPLOY else alerts.STARTED),
         # The people whose stuck messages, or scheduled runs, it holds: told once each, in their words
         # (`stuck_message.informs_for`), so the message gets this one alert, not a second.
         inform=stuck_message.informs_for(inv),

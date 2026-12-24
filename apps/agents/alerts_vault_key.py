@@ -48,6 +48,7 @@ from .models import Agent, AgentCredentialAlert, AgentVaultWrap
 
 KIND = "vault_key_missing"
 SEVERITY = "blocking"
+HANDLER = "people"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("confirm", "give")
 #: How far back a refusal still names a machine as waiting. Past it, a machine

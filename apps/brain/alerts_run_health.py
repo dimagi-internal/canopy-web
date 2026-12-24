@@ -14,7 +14,7 @@ it again (its fingerprint is the run). A failed turn is told by `harness.alerts.
 and the run's own one-line reports; never a word of a session."""
 from __future__ import annotations
 
-from apps.attention.alerts import DISMISS, Action, Raise
+from apps.attention.alerts import DISMISS, NOTHING_OWED, Action, Raise
 from apps.harness.models import FailureInvestigation, Turn
 
 from . import actor as actor_mod
@@ -23,6 +23,7 @@ from .models import BrainRun, BrainTarget
 
 KIND = "learning_run_health"
 SEVERITY = "action"
+HANDLER = "source"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("dismiss",)
 
@@ -77,6 +78,7 @@ def reconcile(now) -> list[Raise]:
             fingerprint=f"brain-run:{run.pk}:{row['health']}",
             handler_user=getattr(person, "pk", None),
             handler_agent=None if person is not None else agent.pk,
+            work=NOTHING_OWED,  # the next run reads what this one could not
             ask=f"{name} has failed to read its sessions twice in a row." if person is not None else "",
         ))
     return out
