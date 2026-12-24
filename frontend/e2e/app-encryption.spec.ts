@@ -8,18 +8,35 @@ import type { Page } from '@playwright/test'
 
 const SECRET = 'plaintext-marker-e2e'
 
-const manifest = (key: string, version: string, heading: string) => ({
-  key, name: 'Ledger e2e', version,
-  roles: { keeper: { description: 'Reads and writes the ledger' } },
-  collections: { entry: { read: 'keeper', encrypted: true, fields: { title: { type: 'text', required: true } } } },
-  actions: { add_entry: { role: 'keeper', op: 'create', collection: 'entry', input: ['title'] } },
-  pages: [{ slug: 'home', title: 'Home', audience: 'member', role: 'keeper', sources: [{ alias: 'rows', collection: 'entry' }],
-    code: `function View({ data, app }) {
-      const [rows, setRows] = React.useState(data.rows)
-      const add = async () => { await app.act('add_entry', { input: { title: '${SECRET}' } }); setRows(await app.query('entry')) }
-      return <div><h1>${heading}</h1><button onClick={add}>Add</button>
-        <p>{Array.isArray(rows) ? 'rows: ' + rows.map((r) => r.title).join('|') : 'error: ' + rows.error}</p></div>
-    }` }],
+const PAGE_JS = `
+const { ready } = canopy
+ready.then(async ({ app }) => {
+  const show = async () => {
+    try {
+      const rows = await app.query('entry')
+      document.querySelector('p').textContent = 'rows: ' + rows.map((r) => r.title).join('|')
+    } catch (e) { document.querySelector('p').textContent = 'error: ' + e.message }
+  }
+  document.querySelector('button').addEventListener('click', async () => {
+    await app.act('add_entry', { input: { title: '${SECRET}' } })
+    await show()
+  })
+  await show()
+})
+`
+
+const release = (key: string, version: string, heading: string) => ({
+  manifest: {
+    key, name: 'Ledger e2e', version,
+    roles: { keeper: { description: 'Reads and writes the ledger' } },
+    collections: { entry: { read: 'keeper', encrypted: true, fields: { title: { type: 'text', required: true } } } },
+    actions: { add_entry: { role: 'keeper', op: 'create', collection: 'entry', input: ['title'] } },
+    pages: [{ slug: 'home', title: 'Home', audience: 'member', role: 'keeper', kind: 'bundle', entry: 'home/index.html' }],
+  },
+  files: [
+    { path: 'home/index.html', text: `<!doctype html><html><body><h1>${heading}</h1><button>Add</button><p>…</p><script src="home.js"></script></body></html>` },
+    { path: 'home/home.js', text: PAGE_JS },
+  ],
 })
 
 /** A passkey, a vault key it opens, and the recovery code that whoever sets an app's encryption up needs. */
@@ -52,7 +69,7 @@ test('an encrypted app: set up, written, let in, updated and re-keyed, with noth
 
   const key = `enc-${Date.now().toString(36)}`
   const at = `/api/workspace-apps/dimagi/${key}`
-  await api(a, 'POST', '/api/workspace-apps/dimagi/', { manifest: manifest(key, '1', 'One') })
+  await api(a, 'POST', '/api/workspace-apps/dimagi/', release(key, '1', 'One'))
   try {
     await api(a, 'POST', `${at}/grants`, { email: `e2e-${first}@dimagi.com`, role: 'keeper' })
     const theirs = await api(a, 'POST', `${at}/grants`, { email: `e2e-${second}@dimagi.com`, role: 'keeper' })
@@ -62,7 +79,7 @@ test('an encrypted app: set up, written, let in, updated and re-keyed, with noth
     // The first person sets it up and writes a record.
     await a.goto(home)
     await a.getByTestId('app-key-setup').click()
-    await expect(text(a)).toHaveText('rows: ', { timeout: 20_000 })
+    await expect(text(a)).toHaveText('rows:', { timeout: 20_000 })
     await a.frameLocator('iframe[title="Home"]').getByRole('button', { name: 'Add' }).click()
     await expect(text(a)).toHaveText(`rows: ${SECRET}`)
 
@@ -96,7 +113,7 @@ test('an encrypted app: set up, written, let in, updated and re-keyed, with noth
     await expect(text(b)).toHaveText(`rows: ${SECRET}`, { timeout: 20_000 })
 
     // A new version: its code runs only once a holder accepts it, and that covers the other.
-    await api(a, 'POST', `${at}/versions`, { manifest: manifest(key, '2', 'Two') })
+    await api(a, 'POST', `${at}/versions`, release(key, '2', 'Two'))
     await b.reload()
     await b.getByTestId('app-key-unlock').click()
     await expect(b.getByTestId('app-key-gate')).toContainText('Version 2 is new', { timeout: 20_000 })
