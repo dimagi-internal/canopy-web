@@ -52,6 +52,8 @@ READERS: dict[str, str] = {
     "apps/canopy_sessions/handoff.py": ("a transfer recaps the conversation for the session's own next agent, "
                                         "on a box that cannot resume it (`conversation_recap`): never a sensitive "
                                         "conversation's words, scrubbed, into that session's own turn only"),
+    "apps/canopy_sessions/child_signals.py": ("whether a managed child's agent row was stored after its turn ended, so "
+                                              "its parent is told the closing words; reads times, no word"),
     "apps/canopy_sessions/close_policy.py": ("the settle asks whether a person typed in a session set to close when "
                                              "finished, to keep it open if so; keeps and sends no word"),
     "apps/canopy_sessions/judging.py": ("the sweeps ask whether a finished session's last reply asks anything, "

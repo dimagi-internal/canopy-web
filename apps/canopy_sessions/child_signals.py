@@ -15,7 +15,8 @@ remember to look:
   decided and by whom, so a later report does not read as though nothing happened.
 * **idle** — a turn in the child ended done, nothing more is queued, running or waiting on
   a dialog, and the child sent its parent no report of any kind during that turn. Nobody
-  heard the end of that work, so the parent is told at once rather than after
+  heard the end of that work, so the parent is told as soon as the child's closing words are
+  stored (`_reply_landed`: they can trail the turn's end) rather than after
   `SESSION_ORPHAN_TTL`, with the child's last reply (clipped), its asking line when that asks
   something, and the other sessions it messaged that turn instead (`side_send_note`). One message per turn.
   Never for a sensitive child: its words cannot be read to tell idle from just started.
@@ -43,11 +44,11 @@ from django.utils import timezone
 from apps.harness import initiator as who
 from apps.harness import sensitivity
 from apps.harness.models import Turn
-from apps.harness.signals import session_menu_changed, turn_closed
+from apps.harness.signals import session_menu_changed, transcript_rows_streamed, turn_closed
 from apps.workspaces import links
 
 from . import access, judging, lineage, ownership, reaper, send_paths, serializers, session_state, staleness
-from .models import Session
+from .models import Message, Session
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +279,20 @@ def _busy(child: Session) -> bool:
             or staleness.driving_turns_of(child).filter(status__in=list(Turn.NON_TERMINAL)).exists())
 
 
+def _reply_landed(child: Session, turn: Turn, reply: str, now=None) -> bool:
+    """Whether `reply`, the newest stored one, is what `turn` ended with. The runner ships the
+    transcript apart from the finish, so just after the end the newest stored reply can be a
+    remark from the middle of the work. Sure when the turn's own note ends with it, or when an
+    agent row was stored after the turn ended; after `DONE_LANDING_GRACE` it is taken as is."""
+    if turn.finished_at is None or (now or timezone.now()) - turn.finished_at >= staleness.DONE_LANDING_GRACE:
+        return True
+    said, note = "".join(reply.split()), "".join((turn.result_note or "").split())
+    if said and note.endswith(said):
+        return True
+    return child.messages.filter(role=Message.ASSISTANT, created_at__gte=turn.finished_at).exclude(
+        plaintext="").exists()
+
+
 def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     """`turn`, `child`'s newest, ended done. If the child is now idle and sent its parent no
     report during that turn, tell the parent (once per turn). If it reported finished and is
@@ -302,8 +317,10 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     verdict, why = judging.classify(child)
     if verdict == judging.UNSURE:
         return None  # its reply has not arrived yet, or cannot be read: the backstop tries again
-    asking = why if verdict == judging.ASKS else ""
     reply = judging.last_agent_reply(child)
+    if not _reply_landed(child, turn, reply):
+        return None  # told when the rest arrives (`_on_rows`), or by the backstop
+    asking = why if verdict == judging.ASKS else ""
     others = _side_sends_since(child, turn.created_at)
     told = _tell(child, via=VIA_IDLE, key=str(turn.pk), text=(
         "its turn ended and nothing more is queued, but it sent this conversation no report. "
@@ -344,9 +361,24 @@ def _on_turn_closed(sender, turn, **kwargs):
         transaction.on_commit(lambda: _safely("idle", _on_done, turn.pk))
 
 
+def _on_reply(session_id) -> None:
+    child = Session.objects.select_related("parent_session", "parent_turn", "runner_binding").get(pk=session_id)
+    turn = staleness.driving_turns_of(child).order_by("-created_at").first()
+    if turn is not None and turn.status == Turn.DONE:
+        tell_idle(child, turn)
+
+
+@receiver(transcript_rows_streamed, dispatch_uid="managed_child_reply_arrived_after_its_turn")
+def _on_rows(sender, session, rows, **kwargs):
+    """The closing words of a turn that had already ended: tell the parent now."""
+    if session.ownership == ownership.MANAGED and any(kind == "assistant" for _index, kind, _text in rows):
+        _safely("idle, reply arrived", _on_reply, session.pk)
+
+
 def idle_tick(now=None) -> int:
     """The backstop for `tell_idle`: a managed child whose newest turn ended done in the last
-    `IDLE_WINDOW` and whose reply had not arrived when it ended. Run with the reaper. Returns
+    `IDLE_WINDOW` and whose reply had not arrived, or could not be told from an earlier remark,
+    when it ended. Runs every minute (`harness.sweeps.tell_quiet_children`). Returns
     how many parents were told or children closed."""
     now = now or timezone.now()
     in_flight = staleness.driving_turns().filter(status__in=list(Turn.NON_TERMINAL))

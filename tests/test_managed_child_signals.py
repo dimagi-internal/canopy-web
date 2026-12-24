@@ -11,11 +11,24 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 
-from apps.canopy_sessions import child_signals, lineage, lineage_api, ownership
+from apps.canopy_sessions import (
+    child_signals,
+    exports,
+    handoff,
+    lineage,
+    lineage_api,
+    ownership,
+    send,
+    services,
+    staleness,
+    transcript_read,
+)
 from apps.canopy_sessions.models import Message, RunnerBinding, Session
-from apps.harness import caller_context
+from apps.canopy_sessions.transcript_ingest import record_transcript
+from apps.harness import caller_context, sweeps
+from apps.harness import initiator as who
 from apps.harness.models import Turn
-from apps.harness.signals import session_menu_changed
+from apps.harness.signals import session_menu_changed, transcript_rows_streamed
 from apps.harness.turn_close import close_turn
 from tests.token_helpers import pat_client
 
@@ -52,9 +65,13 @@ def _reply(child, text, index=1):
     Message.objects.create(session=child, role=Message.ASSISTANT, plaintext=text, turn_index=index)
 
 
-def _end(capture, turn, status=Turn.DONE):
+def _end(capture, turn, status=Turn.DONE, *, reply_landed=True):
+    """End `turn`. `reply_landed`: the runner's note is what the session last said."""
+    child = turn.chat_session or turn.canopy_session
+    last = child.messages.filter(role=Message.ASSISTANT).order_by("-turn_index").first()
+    note = last.plaintext if reply_landed and last else "the closing words"
     with capture(execute=True):
-        assert close_turn(turn, status, "", from_states=[Turn.RUNNING])
+        assert close_turn(turn, status, note, from_states=[Turn.RUNNING])
 
 
 def _bind(child, w, **fields):
@@ -138,6 +155,18 @@ def test_the_parent_is_told_what_the_quiet_child_last_said(w, django_capture_on_
     assert len(told.prompt) < child_signals._REPLY_MAX + 1500
 
 
+def test_a_report_back_typed_without_its_line_breaks_is_still_canopys(w):
+    parent = w["parent"]
+    parent.metadata = {**(parent.metadata or {}), services.TRANSCRIPT_SOURCED: True}
+    parent.save(update_fields=["metadata"])
+    turn = lineage_api.report_back(_managed_child(w), asker=w["jj"], summary="line one\nline two", kind="final",
+                                   initiator=who.system(via=lineage_api.REPORT_VIA, accountable=w["jj"]))
+    Turn.objects.filter(pk=turn.pk).update(claimed_at=timezone.now())
+    _stream(parent, (640, "user", turn.prompt.replace("\n", "")))
+    row = parent.messages.get(role=Message.USER, turn_index__gte=640)
+    assert (row.author, row.typed) == (None, False)
+
+
 def test_a_child_that_reported_this_turn_or_is_still_busy_says_nothing(w, django_capture_on_commit_callbacks):
     child = _managed_child(w)
     turn = _child_turn(child)
@@ -193,6 +222,59 @@ def test_the_backstop_tells_once_the_reply_has_arrived(w, django_capture_on_comm
     _reply(child, "Built it.")
     assert child_signals.idle_tick() == 1
     assert _told(w, child_signals.VIA_IDLE).count() == 1
+
+
+def _stream(session, *rows):
+    record_transcript(session, [{"index": i, "role": role, "text": text} for i, role, text in rows])
+    transcript_rows_streamed.send(sender=Session, session=session, rows=list(rows))
+
+
+def test_a_remark_from_mid_work_is_never_told_as_the_last_reply(w, django_capture_on_commit_callbacks):
+    """The runner ships the closing words after the finish: the parent waits for them."""
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    _reply(child, "I can't read the check, so I'll read the run itself.")
+    _end(django_capture_on_commit_callbacks, turn, reply_landed=False)
+    assert child_signals.idle_tick() == 0
+    assert not _told(w, child_signals.VIA_IDLE).exists()
+    _stream(child, (64, "assistant", "All three are published."))
+    told = _told(w, child_signals.VIA_IDLE).get()
+    assert "Its last reply: “All three are published.”" in told.prompt
+    assert "read the run itself" not in told.prompt
+
+
+def test_a_reply_that_cannot_be_matched_is_told_after_the_grace(w, django_capture_on_commit_callbacks):
+    """A long turn's note is cut, so it need not end with the reply."""
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    _reply(child, "Built it.")
+    _end(django_capture_on_commit_callbacks, turn, reply_landed=False)
+    Turn.objects.filter(pk=turn.pk).update(finished_at=timezone.now() - staleness.DONE_LANDING_GRACE)
+    sweeps.tell_quiet_children()
+    assert "Built it." in _told(w, child_signals.VIA_IDLE).get().prompt
+
+
+def test_canopys_message_is_never_the_persons_line(w, django_capture_on_commit_callbacks):
+    """It is accountable to the person, who did not say it: automatic, no author, and queued as Canopy's."""
+    parent = w["parent"]
+    parent.metadata = {**(parent.metadata or {}), services.TRANSCRIPT_SOURCED: True}
+    parent.save(update_fields=["metadata"])
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    _reply(child, "Done.")
+    _end(django_capture_on_commit_callbacks, turn)
+    told = _told(w, child_signals.VIA_IDLE).get()
+    assert told.initiator_user == w["jj"]
+    [queued] = send.queued_messages(parent)
+    assert queued["author"] == {"name": "Canopy"}
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    Turn.objects.filter(pk=told.pk).update(status=Turn.RUNNING, claimed_at=timezone.now())
+    _stream(parent, (640, "user", told.prompt))
+    row = parent.messages.get(plaintext=told.prompt)
+    assert (row.author, row.typed, row.source_turn_id) == (None, False, told.pk)
+    assert transcript_read.is_automatic(row)
+    assert exports._speaker(row) == handoff._speaker(row) == "Canopy"
+    assert send.queued_messages(parent) == []  # its line landed
 
 
 # -- report kinds -----------------------------------------------------------------------------

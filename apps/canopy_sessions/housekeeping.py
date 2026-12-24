@@ -223,13 +223,7 @@ def _why_not_orphan(s: Session, *, ignore_ttl: bool) -> str:
 def reaper_tick() -> list[reaper.Row]:
     if not is_on(REAPER):
         return []
-    rows = reaper.reap() + close_quiet(dry_run=False)
-    # A managed child whose turn ended before its reply arrived: its parent hears now
-    # (`child_signals.idle_tick`, the backstop for the turn-end check).
-    from . import child_signals  # noqa: PLC0415 — child_signals imports this module lazily
-
-    child_signals.idle_tick()
-    return rows
+    return reaper.reap() + close_quiet(dry_run=False)
 
 
 # -- the long-quiet close ------------------------------------------------------------

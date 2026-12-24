@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
+from . import authorship
 from .models import Message, Session
 
 #: A tool's input or output past this is shortened — the web view collapses them
@@ -66,6 +67,8 @@ def _cut(s: str, n: int) -> str:
 
 
 def _speaker(m: Message, unnamed: str = "You") -> str:
+    if authorship.canopy_said(m):
+        return authorship.CANOPY["name"]
     author = m.author or {}
     return author.get("name") or author.get("email") or unnamed
 

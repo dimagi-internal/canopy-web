@@ -630,7 +630,9 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
                         matched = pool.claim(text)
                         if matched is not None:
                             matched_author = authorship.author_of(matched)
-                            if matched_author is not None:
+                            # Canopy's own line has no author, but it is still that
+                            # turn's line: linked, so it stops reading as queued.
+                            if matched_author is not None or authorship.is_canopys(matched):
                                 author, turn_hex = matched_author, matched.pk.hex
                                 client_id = _sent_client_id(matched.origin_ref)
                                 # The author says who sent it, so the runner's own
