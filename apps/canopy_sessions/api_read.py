@@ -77,6 +77,7 @@ from .session_row import (
     mark_writable,
     prime_agents,
     prime_runners,
+    prime_tails,
     session_out,
     slim_for_list,
 )
@@ -181,7 +182,7 @@ def _ranked(rows) -> list:
     # auto session that just ran and a manual one waiting on you can be told apart.
     # Ranked on what the order needs (the open turns, the runners, the last message where no runner
     # reports activity), each read once for the lot, by id, whichever organisation a row is of; the
-    # opening, the agents, the first turn, the newest runner, the last reply and who may do what in
+    # opening, the tails, the agents, the first turn, the newest runner, the last reply and who may do what in
     # it (`_marked`: none of it moves a row) are read in `_rows_out` for the clamped page only.
     rows = session_state.prime_working_runners(session_state.prime_state(
         transcript_read.prime_last_message(prime_runners(rows))))
@@ -196,7 +197,7 @@ def _rows_out(rows, viewer, *, reply: bool) -> list[dict]:
     rows = _marked(prime_agents(rows), viewer)
     if reply:
         # The feed's verdict asks, per row, whether you may act in it: read once here.
-        rows = mark_writable(rows, viewer)
+        rows = mark_writable(prime_tails(rows), viewer)
     rows = transcript_read.prime_page(rows, reply=reply, viewer=viewer)
     return [session_out(s, reply=reply, viewer=viewer) for s in mark_transferable(rows, viewer)]
 

@@ -4,7 +4,7 @@ A session is yours when you started it, or when it was found on your own box and
 is not an agent's own work: `access.sessions_of_q`, asked for one row by
 `access.is_own_session`. The two must agree. A task you typed straight into an
 agent's repo on your own box stays the agent's, but is yours to the filter
-(`access._typed_on_your_box`) unless a turn someone else started drives it. It is also yours when an agent you
+(`access._typed_on_your_box_q`) unless a turn someone else started drives it. It is also yours when an agent you
 asked dispatched it from a conversation of yours (`parent_session`), however deep.
 """
 from __future__ import annotations

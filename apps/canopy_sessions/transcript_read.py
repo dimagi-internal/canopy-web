@@ -564,34 +564,31 @@ def prime_page(rows, *, reply: bool, viewer=None) -> list:
     return rows
 
 
-def last_reply_from(rows) -> tuple[str, bool]:
-    """(the agent's last reply, did the agent have the last word) from
-    chronological (role, text) pairs. Tool and system rows are not speech.
+def last_reply_of(session, binding) -> tuple[str, bool]:
+    """(the agent's last reply, did the agent have the last word) for one session (needs
+    `with_last_reply` for web chats). Tool and system rows are not speech.
 
     The reply is WHOLE, never trimmed: the feed renders it in place, and a cap
     here (it was 2400 chars) cut off the end of every long answer with no way to
     expand past it. The list sends it only when it is the person's turn
-    (api._out), which is what bounds the payload."""
-    spoken = [(r, t) for r, t in rows if r in _SPOKEN_ROLES and (t or "").strip()]
-    if not spoken:
-        return "", False
-    reply = next((t for r, t in reversed(spoken) if r == Message.ASSISTANT), "")
-    return reply.strip(), spoken[-1][0] == Message.ASSISTANT
-
-
-def last_reply_of(session, binding) -> tuple[str, bool]:
-    """The feed's reply for one session (needs `with_last_reply` for web chats).
+    (`session_row.session_out`), which is what bounds the payload.
 
     The runner-reported tail wins when there is one: a discovered session holds
     no Message rows until somebody opens it, and the tail is refreshed on every
     report — so an emdash task that finished while nobody watched still shows
-    what it said.
+    what it said. Read from its end and only as far back as the agent's last words: a
+    list asks this of every row, and judging a whole tail's prompts (`_tail_injected`) was
+    the most Python any row of it cost.
     """
-    tail = tail_as_messages(session, binding)
-    if tail:
-        return last_reply_from([(m.role, m.plaintext) for m in tail if not _tail_injected(m)])
+    last_word, any_row = None, False
+    for m in _tail_newest_first(session, binding):
+        any_row = True
+        if _spoken_in_tail(m):
+            last_word = last_word or m.role
+            if m.role == Message.ASSISTANT:
+                return m.plaintext.strip(), last_word == Message.ASSISTANT
     speaker = getattr(session, "_last_speaker", None)
-    if speaker is None:
+    if any_row or speaker is None:
         return "", False
     return (getattr(session, "_last_reply", None) or "").strip(), speaker == Message.ASSISTANT
 
@@ -600,12 +597,17 @@ def person_spoke_last(session, binding) -> bool:
     """The newest spoken row is one a person typed — the same reading as
     `last_reply_of` (tail first, else `with_last_reply`), and False when nobody
     has said anything yet."""
-    tail = tail_as_messages(session, binding)
-    if tail:
-        spoken = [m for m in tail if m.role in _SPOKEN_ROLES and (m.plaintext or "").strip()
-                  and not _tail_injected(m)]
-        return bool(spoken) and spoken[-1].role == Message.USER
-    return getattr(session, "_last_speaker", None) == Message.USER
+    any_row = False
+    for m in _tail_newest_first(session, binding):
+        any_row = True
+        if _spoken_in_tail(m):
+            return m.role == Message.USER
+    return not any_row and getattr(session, "_last_speaker", None) == Message.USER
+
+
+def _spoken_in_tail(message) -> bool:
+    return (message.role in _SPOKEN_ROLES and bool((message.plaintext or "").strip())
+            and not _tail_injected(message))
 
 
 def _tail_injected(message) -> bool:
@@ -969,12 +971,18 @@ def tail_as_messages(session, binding) -> list[TailMessage]:
     render in the human's own bubble. Sharing the prefix list fixes new runners; filtering here is what
     fixes every runner already in the field.
     """
+    return list(_tail_newest_first(session, binding))[::-1]
+
+
+def _tail_newest_first(session, binding):
+    """`tail_as_messages`, one row at a time from the end: a reader after the last words
+    stops there."""
     if binding is None or not binding.tail:
-        return []
+        return
     ts = binding.last_interacted_at or session.created_at
     n = len(binding.tail)
-    rows = []
-    for i, m in enumerate(binding.tail):
+    for i in range(n - 1, -1, -1):
+        m = binding.tail[i]
         if not isinstance(m, dict):
             continue
         role = m.get("role") or Message.ASSISTANT
@@ -996,12 +1004,11 @@ def tail_as_messages(session, binding) -> list[TailMessage]:
         # row leaves its slot empty rather than shifting its neighbours, so the
         # tail keeps ordering consistently against itself.
         idx = i - n
-        rows.append(TailMessage(
+        yield TailMessage(
             pk=f"tail:{idx}", turn_index=idx, role=role,
             plaintext=text, created_at=ts, author=author,
             content={"text": text, **({"record": m["record"]} if isinstance(m.get("record"), dict) else {})},
-        ))
-    return rows
+        )
 
 
 def visible_transcript(session, *, full: bool = False):

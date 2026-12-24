@@ -467,3 +467,45 @@ def test_a_guests_app_conversation_is_listed_once_however_many_organisations_the
         app_entries.WORKSPACE_APP_KEY: app_entries.stamp_of("dimagi", "notes")})
     _, rows = _list(guest)
     assert [r["id"] for r in rows] == [str(s.pk)]
+
+
+def test_a_deeper_chain_of_parents_costs_one_small_query_a_level(world):
+    """Prod: 13 of the list's 54 queries were "started by you" walking up the parents, five a level.
+    Now a level costs the one read of its parents, and the rows and ancestors are judged together."""
+    from apps.canopy_sessions import access
+
+    bot = get_user_model().objects.create_user(username="bot", email="bot@dimagi.com")
+    made = [Session.objects.create(workspace=world["ws"], created_by=world["jj"], title="root")]
+    for i in range(6):
+        made.append(Session.objects.create(workspace=world["ws"], created_by=bot, title=f"d{i}",
+                                           parent_session=made[-1]))
+    stray = Session.objects.create(workspace=world["ws"], created_by=bot, title="stray")
+
+    def cost(rows):
+        with CaptureQueriesContext(connection) as ctx:
+            assert access.started_by_you_among(world["jj"], rows) == {r.pk for r in rows if r != stray}
+        return len(ctx.captured_queries)
+
+    assert cost([made[1], stray]) == 2  # its parent, then the judgement
+    assert cost([made[6], stray]) == 7  # six levels, then the judgement
+    # A loop of parents ends.
+    Session.objects.filter(pk=stray.pk).update(parent_session=stray)
+    assert access.started_by_you_among(world["jj"], [Session.objects.get(pk=stray.pk)]) == set()
+
+
+def test_ranking_reads_no_tail(world):
+    """The feed's reply reads a runner's tail, for the rows shown: ranking decoded every open one."""
+    from apps.canopy_sessions.models import RunnerBinding
+
+    for i in range(3):
+        RunnerBinding.objects.create(session=_session(world, i, world["live"]), runner=world["live"],
+                                     session_key=f"k{i}", thread_key=f"t{i}",
+                                     last_interacted_at=timezone.now() - timezone.timedelta(minutes=i),
+                                     tail=[{"role": "assistant", "text": f"a{i}"}])
+    c = Client()
+    c.force_login(world["jj"])
+    with CaptureQueriesContext(connection) as ctx:
+        rows = c.get("/api/me/sessions/?reply=true&limit=1").json()
+    assert [r["last_reply"] for r in rows if r["agent_spoke_last"]] == ["a0"]
+    tails = [q["sql"] for q in ctx.captured_queries if '"canopy_sessions_runnerbinding"."tail"' in q["sql"]]
+    assert len(tails) == 1 and 'FROM "canopy_sessions_runnerbinding"' in tails[0], tails  # not the list's own read

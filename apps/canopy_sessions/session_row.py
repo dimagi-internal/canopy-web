@@ -26,7 +26,7 @@ from . import (
     transcript_read,
 )
 from . import activity as session_activity
-from .models import Session
+from .models import RunnerBinding, Session
 
 
 def _runner_online(runner) -> bool | None:
@@ -100,11 +100,11 @@ def slim_for_list(rows, *, reply: bool = False, related: bool = True):
     feed's reply (`transcript_read.last_reply_of`), so without `reply` it stays behind too.
 
     `related=False` leaves both to the caller: the runners to `prime_runners`, read once for every
-    organisation's rows together, and the agents to `prime_agents`: a list ranks every open session
-    and shows `limit` of them, and ranking reads no agent."""
+    organisation's rows together, and the agents and the tail to `prime_agents` and `prime_tails`: a
+    list ranks every open session and shows `limit` of them, and ranking reads neither."""
     rows = (
         rows.select_related(None).select_related("created_by", "handoff_to", "runner_binding")
-        .defer(*LIST_DEFERRED_SESSION, *(() if reply else ("runner_binding__tail",)))
+        .defer(*LIST_DEFERRED_SESSION, *(() if reply and related else ("runner_binding__tail",)))
     )
     return rows.prefetch_related(_runner_prefetch(), *_agent_prefetches()) if related else rows
 
@@ -124,6 +124,16 @@ def prime_runners(rows) -> list:
 def _agent_prefetches() -> tuple:
     agents = Agent.objects.defer(*LIST_DEFERRED_AGENT)
     return Prefetch("agent", queryset=agents), Prefetch("owner_agent", queryset=agents)
+
+
+def prime_tails(rows) -> list:
+    """`rows` read by `slim_for_list(related=False)`, each binding given its reported tail, in one
+    read: whole conversations' ends, decoded for the rows shown and not for every row ranked."""
+    rows = list(rows)
+    bound = {b.pk: b for s in rows if (b := getattr(s, "runner_binding", None)) is not None}
+    for pk, tail in RunnerBinding.objects.filter(pk__in=list(bound)).values_list("pk", "tail"):
+        bound[pk].tail = tail
+    return rows
 
 
 def prime_agents(rows) -> list:

@@ -514,30 +514,23 @@ def is_own_session(user, session) -> bool:
 MAX_LINEAGE_DEPTH = 32
 
 
-def _scheduled_by(user, pks) -> set:
-    """The pks among `pks` driven by a schedule `user` set up: a turn canopy's
-    scheduler fired (`schedule_turns.schedule_initiator` records the schedule's
-    creator as the turn's `initiator_user`)."""
-    if not pks:
-        return set()
-    theirs = staleness.driving_turns().filter(
-        origin=Turn.ORIGIN_CANOPY_SCHEDULER, initiator_user=user)
-    return set(Session.objects.filter(pk__in=pks).filter(Exists(theirs))
-               .values_list("pk", flat=True))
+def _scheduled_by_q(user) -> Q:
+    """Sessions driven by a schedule `user` set up: a turn canopy's scheduler fired
+    (`schedule_turns.schedule_initiator` records the schedule's creator as the turn's
+    `initiator_user`)."""
+    return Q(Exists(staleness.driving_turns().filter(
+        origin=Turn.ORIGIN_CANOPY_SCHEDULER, initiator_user=user)))
 
 
-def _mailed_by(user, pks) -> set:
-    """The pks among `pks` driven by an email `user` sent an agent: the thread's
-    anchor session and the one the work runs in. Neither has a `created_by`."""
-    if not pks:
-        return set()
-    theirs = staleness.driving_turns().filter(origin=Turn.ORIGIN_EMAIL, initiator_user=user)
-    return set(Session.objects.filter(pk__in=pks, created_by__isnull=True).filter(Exists(theirs))
-               .values_list("pk", flat=True))
+def _mailed_by_q(user) -> Q:
+    """Sessions driven by an email `user` sent an agent: the thread's anchor session
+    and the one the work runs in. Neither has a `created_by`."""
+    return Q(created_by__isnull=True) & Q(Exists(staleness.driving_turns().filter(
+        origin=Turn.ORIGIN_EMAIL, initiator_user=user)))
 
 
-def _typed_on_your_box(user, pks) -> set:
-    """The pks among `pks` that `user` typed straight into an agent's repo on a box
+def _typed_on_your_box_q(user) -> Q:
+    """Sessions `user` typed straight into an agent's repo on a box
     they own: runner-discovered, filed as the agent's (`session_sync.session_home`
     files a task in an agent's repo under that agent), started by no canopy login,
     and driven by no turn anyone else started (a canopy turn fired by an email,
@@ -547,23 +540,20 @@ def _typed_on_your_box(user, pks) -> set:
     button as accountable for it (`drills.start_drill`)."""
     from apps.harness import drills  # noqa: PLC0415 — drills reaches harness services
 
-    if not pks:
-        return set()
     others = staleness.driving_turns().filter(~Q(initiator_user=user) | drills.drill_turn_q())
-    return set(Session.objects.filter(
-        pk__in=pks, origin=Session.ORIGIN_RUNNER, created_by__isnull=True, agent__isnull=False,
-        runner_binding__runner__owner=user,
-    ).filter(~Exists(others)).values_list("pk", flat=True))
+    return Q(origin=Session.ORIGIN_RUNNER, created_by__isnull=True, agent__isnull=False,
+             runner_binding__runner__owner=user) & ~Q(Exists(others))
 
 
 def started_by_you_among(user, sessions) -> set:
     """The pks among `sessions` that `user` started: their own (`is_own_session`),
-    one they typed into an agent's repo on their own box (`_typed_on_your_box`),
-    one a schedule of theirs fired (`_scheduled_by`), one an email of theirs started
-    (`_mailed_by`), or one dispatched from any —
+    one they typed into an agent's repo on their own box (`_typed_on_your_box_q`),
+    one a schedule of theirs fired (`_scheduled_by_q`), one an email of theirs started
+    (`_mailed_by_q`), or one dispatched from any —
     an agent created it under its own login, so `created_by` is the agent, but
     `parent_session` leads back to the chat they typed in or the scheduled run they
-    set up. A few queries per level of nesting for the whole page.
+    set up. One small query per level of nesting to read the parents, then ONE that
+    judges every row and ancestor (it was five per level: 13 of a list's 54 queries).
 
     A DISPLAY rule for the "Started by me" filter, never an access one: it grants
     nothing, which is why it is not folded into `sessions_of_q` (review grants and
@@ -571,30 +561,28 @@ def started_by_you_among(user, sessions) -> set:
     if not getattr(user, "is_authenticated", False):
         return set()
     mine = {s.pk for s in sessions if is_own_session(user, s)}
-    mine |= _typed_on_your_box(user, {s.pk for s in sessions} - mine)
-    mine |= _scheduled_by(user, {s.pk for s in sessions} - mine)
-    mine |= _mailed_by(user, {s.pk for s in sessions} - mine)
-    # frontier: row pk -> the ancestor we are asking about
-    frontier = {s.pk: s.parent_session_id for s in sessions
-                if s.pk not in mine and s.parent_session_id}
+    rest = [s for s in sessions if s.pk not in mine]
+    if not rest:
+        return mine
+    parent = {s.pk: s.parent_session_id for s in rest}  # session -> its parent, as far up as the walk goes
+    level = {p for p in parent.values() if p} - parent.keys()
     for _ in range(MAX_LINEAGE_DEPTH):
-        if not frontier:
+        if not level:
             break
-        asked = set(frontier.values())
-        own = set(Session.objects.filter(sessions_of_q([user.pk]), pk__in=asked)
-                  .values_list("pk", flat=True))
-        own |= _typed_on_your_box(user, asked - own)
-        own |= _scheduled_by(user, asked - own)
-        own |= _mailed_by(user, asked - own)
-        parents = dict(Session.objects.filter(pk__in=asked - own, parent_session_id__isnull=False)
-                       .values_list("pk", "parent_session_id"))
-        nxt = {}
-        for pk, ancestor in frontier.items():
-            if ancestor in own:
-                mine.add(pk)
-            elif ancestor in parents and parents[ancestor] != pk:
-                nxt[pk] = parents[ancestor]
-        frontier = nxt
+        above = dict(Session.objects.filter(pk__in=level).values_list("pk", "parent_session_id"))
+        parent.update({pk: above.get(pk) for pk in level})
+        level = {p for p in above.values() if p} - parent.keys()
+    theirs = set(Session.objects.filter(pk__in=list(parent)).filter(
+        sessions_of_q([user.pk]) | _typed_on_your_box_q(user) | _scheduled_by_q(user) | _mailed_by_q(user),
+    ).values_list("pk", flat=True))
+    for s in rest:
+        at, seen = s.pk, set()
+        while at and at not in seen and len(seen) <= MAX_LINEAGE_DEPTH:
+            if at in theirs:
+                mine.add(s.pk)
+                break
+            seen.add(at)
+            at = parent.get(at)
     return mine
 
 
