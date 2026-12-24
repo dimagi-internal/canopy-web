@@ -89,7 +89,7 @@ describe('an app’s key', () => {
     // Trusted now, so asked no more; the same person under another key stops and asks, naming the change.
     seen.sent.length = 0
     const ask = vi.fn(no)
-    const swapped = { ...who, ...target(b, thief.jwk) }
+    const swapped = { ...who, public_jwk: { ...thief.jwk } }
     expect(await letIn(REF, state, swapped, a.me, ask)).toBeNull()
     expect(ask).toHaveBeenCalledWith(expect.objectContaining({ verdict: expect.objectContaining({ status: 'changed' }) }))
     expect(seen.sent).toEqual([])
