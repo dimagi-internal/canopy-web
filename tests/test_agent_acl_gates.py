@@ -216,8 +216,10 @@ def test_every_action_is_deliberately_tiered():
                    AgentTaskAction.HANDBACK,
                    # A comment is words only: any reader of the task, and it starts nothing.
                    AgentTaskAction.COMMENT}
-    assert _EDITOR_ACTIONS | interaction == all_actions, (
-        f"unclassified actions: {all_actions - (_EDITOR_ACTIONS | interaction)}"
+    # canopy's own record of a wait nobody answered: nobody may post it (tests/test_stale_waits.py).
+    nobodys = {AgentTaskAction.LAPSED}
+    assert _EDITOR_ACTIONS | interaction | nobodys == all_actions, (
+        f"unclassified actions: {all_actions - (_EDITOR_ACTIONS | interaction | nobodys)}"
     )
     assert not (_EDITOR_ACTIONS & interaction)
 

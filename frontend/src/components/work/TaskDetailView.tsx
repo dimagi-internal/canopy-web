@@ -672,6 +672,7 @@ const ACTION_WORDS: Record<string, string> = {
   backlog: 'moved it to the backlog',
   snooze: 'snoozed it',
   duplicate: 'marked it a duplicate',
+  handback: 'did their part',
 }
 
 function shown(field: string, value: string, nameOf: NameOf, names?: Record<string, string> | null): string {
@@ -685,6 +686,7 @@ function shown(field: string, value: string, nameOf: NameOf, names?: Record<stri
 function eventLine(e: TaskEvent, nameOf: NameOf, names?: Record<string, string> | null): string {
   const who = e.by_agent ? nameOf(e.by_agent) : e.by_name || (e.by_email ? displayPerson(e.by_email) : 'Someone')
   if (e.kind === 'created') return `${who} filed it`
+  if (e.kind === 'action' && e.field === 'lapsed') return 'Nobody answered, so canopy gave it back to the agent'
   if (e.kind === 'action') return `${who} ${ACTION_WORDS[e.field] ?? e.field}`
   if (e.kind === 'relation') {
     const rel = RELATION_WORDS[e.field] ?? e.field

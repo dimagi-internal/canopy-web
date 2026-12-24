@@ -42211,6 +42211,10 @@ export interface components {
             readonly drive_folder_url?: string | null;
             /** Waiting On Email */
             readonly waiting_on_email?: string | null;
+            /** Ask Body */
+            readonly ask_body?: string | null;
+            /** Ask Kind */
+            readonly ask_kind?: ("" | "review" | "question") | null;
             /** Assignee */
             readonly assignee?: string | null;
             /** Title */

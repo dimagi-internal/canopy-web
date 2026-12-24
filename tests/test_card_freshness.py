@@ -39,7 +39,8 @@ def _card(agent, **over):
 
 def _waiting(u, agent, **over):
     task = _card(agent, **over)
-    return services.patch_task(task, {"waiting_on_email": u.email, "next_action": "Approve the key"},
+    return services.patch_task(task, {"waiting_on_email": u.email, "next_action": "Approve the key",
+                                      "ask_body": "Is the new key right?"},
                                by_agent=agent)
 
 
