@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('agents', '0174_vault_approved_jobs_only'),
+        ('agents', '0175_specialty_grants'),
     ]
 
     operations = [

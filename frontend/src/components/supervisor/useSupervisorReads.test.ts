@@ -23,7 +23,7 @@ afterEach(() => {
   listMyTasks.mockReset()
 })
 
-describe('the supervisor header’s two counts, read by the agent in the panel', () => {
+describe('the person’s alerts and waiting tasks, read by the agent in the panel', () => {
   it('offers both reads while the page is mounted, and withdraws them after', () => {
     const { unmount } = renderHook(() => useSupervisorReads())
     expect(currentSpecs().map((s) => s.name)).toEqual(['reviewFleetAlerts', 'reviewWaitingTasks'])
@@ -34,13 +34,13 @@ describe('the supervisor header’s two counts, read by the agent in the panel',
   it('answers with every open alert the person sees, and who has each', async () => {
     loadAlerts.mockResolvedValue([
       { id: 7, kind: 'turn_failure', severity: 'action', title: 'A failure', body: 'x'.repeat(TEXT_MAX + 50),
-        handler_agent: 'ada', handler_email: '', actions: [{ id: 'dismiss', label: 'Dismiss', closes: true, href: '' }] },
+        handler_agent: 'ada', handler_email: '', needs_you: 'no', actions: [{ id: 'dismiss', label: 'Dismiss', closes: true, href: '' }] },
     ])
     renderHook(() => useSupervisorReads())
     const out = (await runPageAction('reviewFleetAlerts', {})) as { count: number; alerts: Record<string, unknown>[] }
     expect(loadAlerts).toHaveBeenCalledWith(undefined, 'open')
     expect(out.count).toBe(1)
-    expect(out.alerts[0]).toMatchObject({ id: 7, handler_agent: 'ada', actions: [{ id: 'dismiss', label: 'Dismiss' }] })
+    expect(out.alerts[0]).toMatchObject({ id: 7, handler_agent: 'ada', needs_you: 'no', actions: [{ id: 'dismiss', label: 'Dismiss' }] })
     expect(String(out.alerts[0].body)).toHaveLength(TEXT_MAX + 1)
   })
 

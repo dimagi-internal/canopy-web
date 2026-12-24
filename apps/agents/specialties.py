@@ -22,18 +22,21 @@ That line, and the skills behind it, are instructions to somebody else's agent, 
   that agent nor the specialty, its login defines and publishes nothing;
 * `project_files.agent_may_publish`: its files are published by its lead agent or its
   people; another member agent drafts;
+* `specialty_sharing`: another organisation gets USE of one, accepted by its own admin,
+  and its agents adopt it without joining the project (`adopt`);
 * it holds no vault, so adopting never carries a secret, and it is never personal.
 
 Doc: `docs/architecture/specialties.md`.
 """
 from __future__ import annotations
 
+from django.db import transaction
 from django.db.models import Q
 
 from apps.harness import turn_asker
 
-from . import access, project_members
-from .models import Agent, AgentProject
+from . import access, project_members, specialty_sharing
+from .models import Agent, AgentProject, SpecialtyAdoption, SpecialtyGrant
 from .services import ProjectScopeError, project_read_q
 
 USE_WHEN_MAX = 300
@@ -82,6 +85,10 @@ def before_patch(user, project: AgentProject, data: dict) -> set[int]:
     if becoming and not may_define(user, project):
         raise ProjectScopeError("making a project a specialty is for its people, an owner of its workspace or its "
                                 "lead agent", 403)
+    if (project.is_specialty and data.get("kind") not in (None, AgentProject.SPECIALTY)
+            and project.use_grants.exists()):
+        raise ProjectScopeError("others have been given use of this specialty: remove them from its access list "
+                                "before making it an ordinary project", 409)
     if project.is_specialty and any(_differs(project, k, v) for k, v in data.items() if k in _DEFINING):
         require_define(user, project)
     if (project.is_specialty and project.status != AgentProject.ACTIVE
@@ -109,9 +116,15 @@ def settle(user, project: AgentProject, adopted_before: set[int] = frozenset()) 
     require_adoptable(user, project.member_agents.exclude(pk__in=adopted_before).select_related("workspace", "owner"))
 
 
+def _held_by_q(agent: Agent) -> Q:
+    """The active specialties `agent` works from: as a member agent, or by use it was given."""
+    return Q(kind=AgentProject.SPECIALTY, status=AgentProject.ACTIVE) & (
+        Q(pk__in=AgentProject.member_agents.through.objects.filter(agent=agent).values("agentproject_id"))
+        | Q(pk__in=specialty_sharing.adopted_project_ids(agent)))
+
+
 def _held(agent: Agent) -> int:
-    return AgentProject.objects.filter(project_read_q(None), kind=AgentProject.SPECIALTY,
-                                       status=AgentProject.ACTIVE, member_agents=agent).count()
+    return AgentProject.objects.filter(project_read_q(None)).filter(_held_by_q(agent)).count()
 
 
 def _refuse_past_cap(agent: Agent, others: int) -> None:
@@ -130,13 +143,32 @@ def require_adoptable(user, agents) -> None:
                                     f"{access.edit_refusal(agent)}", 403)
 
 
+def adopt(user, grant: SpecialtyGrant, agent: Agent) -> SpecialtyAdoption:
+    """`agent` works from the specialty `grant` gives use of. Asks what adopting always asks
+    (`require_adoptable`), and that the grant is accepted and covers the agent."""
+    project = grant.project
+    if grant.accepted_at is None:
+        raise ProjectScopeError("this offer has not been accepted yet", 409)
+    if not project.is_specialty or project.status != AgentProject.ACTIVE:
+        raise ProjectScopeError(f"{project.address} is not in use right now", 409)
+    if not specialty_sharing.covers(grant, agent):
+        raise ProjectScopeError(f"use of {project.address} was not given to {agent.slug}")
+    if project.member_agents.filter(pk=agent.pk).exists():
+        raise ProjectScopeError(f"{agent.slug} is already on {project.address}", 409)
+    with transaction.atomic():
+        row, made = SpecialtyAdoption.objects.get_or_create(
+            grant=grant, agent=agent, defaults={"adopted_by": specialty_sharing.principal(user)})
+        if made:
+            require_adoptable(user, [agent])
+    return row
+
+
 def held_by(agent: Agent | None) -> list[dict]:
     """The specialties `agent` holds, for its turn: `[{address, name, use_when}]`. Only one
     that is active and carries something, since the line says to open it."""
     if agent is None:
         return []
-    rows = (AgentProject.objects.filter(project_read_q(None), kind=AgentProject.SPECIALTY,
-                                        status=AgentProject.ACTIVE, member_agents=agent)
+    rows = (AgentProject.objects.filter(project_read_q(None)).filter(_held_by_q(agent))
             .filter(Q(served__isnull=False) | Q(file_revisions__status="published"))
             .distinct().order_by("workspace_id", "handle")[:HELD_MAX])
     return [{"address": p.address, "name": p.name, "use_when": p.use_when} for p in rows]

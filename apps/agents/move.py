@@ -69,7 +69,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import roles
+from . import roles, specialty_sharing
 from .agent_login import follow_agent
 from .models import (
     Agent,
@@ -78,6 +78,8 @@ from .models import (
     AgentProject,
     AgentSkill,
     AgentTask,
+    SpecialtyAdoption,
+    SpecialtyGrant,
     Vault,
     VaultAttachment,
     VaultLink,
@@ -420,10 +422,25 @@ def _project_memberships(p: Plan, apply: bool) -> None:
 
 
 @register
+def _specialty_adoptions(p: Plan, apply: bool) -> None:
+    """Specialties it works from by use given to a workspace (`SpecialtyGrant`) that does not
+    reach the new home stop, and are reported. Use given to the agent itself follows it."""
+    after = _as_moved(p.agent, p.dest)
+    gone = [a for a in SpecialtyAdoption.objects.filter(agent=p.agent).select_related("grant__project")
+            if not specialty_sharing.covers(a.grant, after)]
+    if gone:
+        p.breaks("specialty_adoptions", f"{p.agent.slug} stops working from {len(gone)} specialty(ies) given to "
+                 f"'{p.source.slug}': " + ", ".join(a.grant.project.address for a in gone))
+        if apply:
+            for a in gone:
+                a.delete()
+
+
+@register
 def _follows(p: Plan, apply: bool) -> None:
     """Agent-keyed tables with no workspace FK: they move by moving the agent."""
 
-    for model in (AgentSkill, AgentSchedule, RunnerAssignment):
+    for model in (AgentSkill, AgentSchedule, RunnerAssignment, SpecialtyGrant):
         p.moves(model._meta.label, model.objects.filter(agent=p.agent).count(), "follows the agent")
 
 

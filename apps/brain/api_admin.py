@@ -33,6 +33,7 @@ from . import (
     happened,
     judgment,
     needs,
+    opinions,
     outcomes,
     outputs,
     person,
@@ -52,6 +53,7 @@ from .schemas import (
     BrainOutputRefsIn,
     BrainOutputFixPlanOut,
     BrainOutputMergeIn,
+    BrainOpinionIn,
     BrainOutputOut,
     BrainOutputStatusIn,
     BrainRestateIn,
@@ -370,6 +372,9 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     about = needs.about(rows)
     now = timezone.now()
     faded = {o.pk: findings.faded(o, findings.fade_days_of(o, fades)) for o in rows}
+    said = opinions.mine(user, rows) if as_person else {}
+    after = opinions.after(rows, now)
+    record = opinions.records(user, rows, as_person=as_person, acting=acting)
     memo_fixer: dict = {}
     fixer = {}
     for o in rows:                       # one placement per learner, workspace and finding run's agent, not per row
@@ -402,6 +407,8 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "fix_session": asked.get(o.pk, {}).get("url"), "fix_agent": asked.get(o.pk, {}).get("agent"),
              "fix_refs": [r for r in (o.fix_refs or []) if isinstance(r, dict)],
              "outcome": moved.get(o.pk),
+             "useful": said.get(o.pk), "may_say_useful": as_person and acting is None,
+             "after": after.get(o.pk, ""), "record": record.get(o.pk),
              "may_request_fix": as_person and acting is None and may_set(o),
              "sessions": [named[s] for s in cited.get(str(o.pk), []) if s in named],
              "hidden_sessions": sum(1 for s in cited.get(str(o.pk), []) if s not in named),
@@ -454,6 +461,22 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+
+
+@router.put("/brain/outputs/{output_id}/useful", response={200: BrainOutputOut, **refusals(403, 404)},
+            summary="Say whether something learning produced was useful to you")
+@gate("self", kind="telemetry")  # any person who may read it (visible_to), as themselves; it changes no status
+def say_output_useful(request: HttpRequest, output_id: int, payload: BrainOpinionIn) -> dict:
+    """Your own yes or no on one learning output you may read; null takes it back. Only a person, as themselves: an
+    agent's opinion of its own work would tell nobody whether learning works. It changes nothing about the finding; the
+    scorecard counts it per learner."""
+    user = person.the_person(request)
+    out = (outputs.visible_to(user, as_person=True).select_related("capability", "status_by", "run__session__agent")
+           .filter(workspace_id__in=scope.of_request(request), pk=output_id).first())
+    if out is None:
+        raise ProblemError(404, "No such output", type_=TYPE_NOT_FOUND)
+    opinions.say(user, out, payload.useful)
+    return outputs_out(user, [out], as_person=True)[0]
 
 
 @router.post("/brain/outputs/{output_id}/refs", response={200: BrainOutputOut, **refusals(403, 404, 422)},
