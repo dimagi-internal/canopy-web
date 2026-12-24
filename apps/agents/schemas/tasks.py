@@ -200,6 +200,69 @@ class ProjectShareRemovedOut(StrictModel):
     removed_agents: list[str] = Field(default_factory=list)
 
 
+class SpecialtyGrantIn(StrictModel):
+    """Who to give use of a specialty to: exactly one."""
+
+    #: A workspace of any organisation, and the ones below it.
+    workspace: str = Field(default="", max_length=100)
+    #: One agent, of a workspace you are in.
+    agent: str = Field(default="", max_length=100)
+    #: One person you share a workspace with.
+    email: str = Field(default="", max_length=254)
+
+
+class SpecialtyGrantOut(StrictModel):
+    """A line of a specialty's access list, as its own side reads it."""
+
+    id: int
+    kind: Literal["workspace", "agent", "person"]
+    #: The workspace's slug, the agent's slug or the person's email.
+    subject: str
+    #: `waiting` until the side it names accepts; nothing opens before that.
+    status: Literal["waiting", "accepted"]
+    offered_by: str | None = None
+    created_at: dt.datetime
+    accepted_at: dt.datetime | None = None
+
+
+class SharedSpecialtySkillOut(StrictModel):
+    name: str
+    description: str = ""
+
+
+class SharedSpecialtyOut(StrictModel):
+    """A specialty another workspace gives you use of, as the receiving side reads it."""
+
+    id: int
+    #: How to open it: `open_project("<address>")`.
+    address: str
+    name: str
+    use_when: str
+    outcome: str
+    #: The workspace that gives it.
+    from_name: str
+    kind: Literal["workspace", "agent", "person"]
+    subject: str
+    #: `paused`: accepted, and its own side has switched it off for now.
+    status: Literal["waiting", "accepted", "paused"]
+    offered_by: str | None = None
+    created_at: dt.datetime
+    accepted_at: dt.datetime | None = None
+    #: Its README.md: what your agents are told when they open it.
+    guide: str = ""
+    skills: list[SharedSpecialtySkillOut] = Field(default_factory=list)
+    #: Your agents working from it, and the others that could.
+    agents: list[str] = Field(default_factory=list)
+    available_agents: list[str] = Field(default_factory=list)
+    #: You may accept it, or decline or stop it.
+    may_decide: bool = False
+
+
+class SpecialtyGrantEndedOut(StrictModel):
+    #: Agents that no longer work from it.
+    stopped_agents: list[str] = Field(default_factory=list)
+
+
 class KbUploadOut(StrictModel):
     """Where to PUT a kb.sqlite.gz (straight to storage, never through canopy),
     then name `key` to `POST …/kb/publish`."""

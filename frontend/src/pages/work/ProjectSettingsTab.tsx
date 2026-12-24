@@ -27,6 +27,7 @@ import { useSave } from './ProjectFacts'
 import { PersonPublishes } from './ProjectFiles'
 import { ProjectMembers } from './ProjectMembers'
 import { ProjectShares } from './ProjectShares'
+import { SpecialtyUse } from './SpecialtyUse'
 import { LeadAgentPublishes } from './ProjectUpdates'
 import { ReachNote } from './ReachNote'
 import { primaryLink, projectAgents, sayList, useProject } from './projectContext'
@@ -42,6 +43,7 @@ export function ProjectSettingsTab(): JSX.Element {
       {detail.may_edit && <Definition key={detail.id} />}
       {shared && <ProjectMembers detail={detail} workspace={workspace} handle={handle} onChanged={reload} />}
       {shared && <ProjectShares detail={detail} workspace={workspace} handle={handle} onChanged={reload} />}
+      {detail.kind === 'specialty' && <SpecialtyUse workspace={workspace} handle={handle} />}
       {(detail.may_edit || detail.may_decide) && (
         <Section id="project-publishing" title="Publishing">
           <div className={LIST}>

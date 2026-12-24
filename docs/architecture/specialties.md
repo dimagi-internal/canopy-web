@@ -18,6 +18,17 @@ The line and the skills are instructions to somebody else's agent, so each step 
 - **Its files** are published by its lead agent or its people (`project_files.agent_may_publish`; 403 `lead_publishes` for another member agent, whose draft becomes one task on the lead agent's board, closed when the draft is published or discarded: `specialty_upkeep.draft_waits`). Its people may still choose that only a person publishes.
 - **No vault, never personal.** `workspace_vaults.attachment` refuses one on a specialty, and a project a vault serves cannot become one, so adopting never carries a secret. A skill that needs a secret belongs to an ordinary project or an agent.
 
+## Giving use to others
+
+A specialty's **access list** has two kinds of line. A share (`ProjectShare`, [work.md](work.md) § Sharing a project across its workspace tree) opens the whole project, and stays inside one organisation. **Use** (`SpecialtyGrant`, `apps/agents/specialty_sharing.py`) opens the guide, skills and files, and may name a workspace (with those below it), one agent or one person in any organisation. It is its own table so that nothing reading shares can take one for the other.
+
+- **What use opens:** `open_project`, `project_skill` and `project_file` of the projects connection, while the specialty is active. Not its page, tasks, people, turns, updates, drafts or knowledge base, and no edit: every REST route of the project stays a 404.
+- **Two sides agree.** An admin of the specialty's workspace offers (`may_offer`); an admin of the workspace or agent named, or the person, accepts (`may_accept`). Nothing opens before that, inside one organisation too. Either side ends it at once. An agent's login does either only in a turn acting for a person, when both hold the right.
+- **Adopting is separate** (`specialties.adopt`, `SpecialtyAdoption`): it takes `may_edit_agent`, counts towards `HELD_MAX`, and does not make the agent a member agent, which may edit the project. It goes with its grant, and `specialty_sharing.covers` is asked again at each read, so an agent that moves out of reach stops.
+- **It is the live version.** What the specialty's people publish reaches every adopter's next turn, in the other organisation too; there is no pin to a revision. Accepting shows the guide and its skills first.
+- **Who sees what.** The specialty's side sees whom it gave use to, and use in its totals only. Which agents adopted it, and the call log of their use, stay on the side that uses it.
+- A specialty with such lines cannot become an ordinary project, and one moved to another organisation leaves them behind (`services.promote_project`).
+
 ## Whether it is used
 
 The projects connection writes a call-log row each time a specialty is opened (`open_project`) or one of its skills is loaded (`project_skill`), and only for a specialty: an ordinary project may be personal, and a workspace's admins read the log. `specialty_upkeep.use` counts them over 30 days, in total, per skill and per agent on it; `GET …/files/` returns them as `use` and the project page shows them.

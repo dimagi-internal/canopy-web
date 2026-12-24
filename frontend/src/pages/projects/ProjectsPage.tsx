@@ -19,6 +19,7 @@ import {
 } from '@/components/work/ProjectTable'
 import { agentName } from '@/components/work/meta'
 import { UpdatesDueChip } from '@/components/work/projectBits'
+import { SharedSpecialties } from './SharedSpecialties'
 import { PageHeader } from '@/components/PageHeader'
 import { CreateButton } from '@/components/CreateButton'
 import { roleAllows } from '@/lib/workspaceRoles'
@@ -68,6 +69,7 @@ export function ProjectsPage(): JSX.Element {
           <CreateButton onClick={() => setCreating(true)}>New project</CreateButton>
         )}
       />
+      <SharedSpecialties workspace={workspace} />
       <ProjectFilters status={status} onStatus={setStatus} q={q} onQ={setQ} sort={sort} onSort={setSort} />
       {fresh?.error && <p className="text-[13px] text-destructive">{fresh.error}</p>}
       {!fresh && <Loading />}

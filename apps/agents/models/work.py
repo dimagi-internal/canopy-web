@@ -384,8 +384,8 @@ class ProjectShare(models.Model):
 
     The shared workspace is in the project's own organisation (same tree root)
     and neither the project's own workspace nor one above it, which already
-    reach it; nothing is ever shared across organisations
-    (`services.share_project`). A share makes the project readable there and
+    reach it; a project is never shared across organisations
+    (`services.share_project`; use of a specialty is `SpecialtyGrant`). A share makes the project readable there and
     lets that side's agents join it as members; it does not let them lead it.
     A share with a TEAM lets the team's people and agents read it, and nothing
     more: its agents never join it (`services.project_share_slugs(teams=False)`).
@@ -405,6 +405,66 @@ class ProjectShare(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"{self.project_id} shared with {self.workspace_id}"
+
+
+class SpecialtyGrant(models.Model):
+    """USE of a specialty, given to a workspace (and those below it), one agent or one person,
+    in any organisation. A line of the project's access list beside `ProjectShare`, and far
+    less: it opens the guide, skills and files through the projects connection and lets
+    an agent it covers adopt it (`SpecialtyAdoption`). Never the project itself: its page,
+    tasks, people, turns, knowledge base or any edit.
+
+    Its own table, not a role on `ProjectShare`, so nothing that reads shares can take a
+    use line for one that opens the project. Nothing works until the side named accepts
+    (`accepted_at`). Rules: `apps/agents/specialty_sharing.py`.
+    """
+
+    project = models.ForeignKey(AgentProject, on_delete=models.CASCADE, related_name="use_grants")
+    workspace = models.ForeignKey("workspaces.Workspace", null=True, blank=True, on_delete=models.CASCADE,
+                                  related_name="specialty_grants")
+    agent = models.ForeignKey(Agent, null=True, blank=True, on_delete=models.CASCADE, related_name="specialty_grants")
+    person = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE,
+                               related_name="specialty_grants")
+    offered_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    accepted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name="+")
+    #: Null while the offer waits for the side it names.
+    accepted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(name="specialty_grant_one_subject", condition=(
+                models.Q(workspace__isnull=False, agent__isnull=True, person__isnull=True)
+                | models.Q(workspace__isnull=True, agent__isnull=False, person__isnull=True)
+                | models.Q(workspace__isnull=True, agent__isnull=True, person__isnull=False))),
+            models.UniqueConstraint(fields=["project", "workspace"], name="specialty_grant_workspace_once"),
+            models.UniqueConstraint(fields=["project", "agent"], name="specialty_grant_agent_once"),
+            models.UniqueConstraint(fields=["project", "person"], name="specialty_grant_person_once"),
+        ]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"use of {self.project_id} for {self.workspace_id or self.agent_id or self.person_id}"
+
+
+class SpecialtyAdoption(models.Model):
+    """An agent working from a specialty it only has use of. Not `member_agents`: a member
+    agent may edit the project and draft its files. Goes with its grant."""
+
+    grant = models.ForeignKey(SpecialtyGrant, on_delete=models.CASCADE, related_name="adoptions")
+    agent = models.ForeignKey(Agent, on_delete=models.CASCADE, related_name="specialty_adoptions")
+    adopted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [models.UniqueConstraint(fields=["grant", "agent"], name="specialty_adoption_once")]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"{self.agent_id} through {self.grant_id}"
 
 
 class ProjectService(models.Model):
