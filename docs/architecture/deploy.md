@@ -60,7 +60,7 @@ gh workflow run "Deploy to Labs (AWS)" --ref main -f reason="<what ships>" -f se
 #   add -f skip_migrations=true only in an EMERGENCY
 ```
 
-**Whoever merges a canopy-web change deploys it at once**, then checks it is live and that the logs are clean about 5 minutes after. Only infrastructure changes (`deploy/aws`, CloudFormation, task roles) and changes to the access or permission model wait for the owner's yes before deploying.
+**Whoever merges a canopy-web change deploys it at once**, then checks it is live and that the logs are clean about 5 minutes after. **Merge and deploy are one decision, made by whoever merges**: don't ask for a deploy separately. Every deploy ships main's tip, so merged work goes live with anyone's next deploy, and "merged, but not live until you say so" cannot be kept. Infrastructure changes (`deploy/aws`, CloudFormation, task roles) and new or wider access need the owner's yes once, before the merge; it covers both. Work that must wait stays in an open PR, or merges behind a setting that is off by default.
 
 `reason` and `session` are required and non-blank: every session deploys as the same GitHub user, so the run's name (`Deploy canopy-web: <reason> [<session>]`) is what tells deploys apart in `gh run list`.
 
