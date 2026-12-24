@@ -37,6 +37,7 @@ from . import (
     outcomes,
     outputs,
     person,
+    recheck,
     registry,
     reporting,
     review,
@@ -249,6 +250,8 @@ def manager_leg_open(request: HttpRequest) -> bool:
 
 #: `status` words of the outputs list that stand for more than one status.
 _STATUS_SETS = {"live": findings.FOLDS_INTO, "closed": (findings.DONE, findings.DISMISSED)}
+#: ... and the one that is worked out (`recheck`), not a status.
+_RECHECK = "recheck"
 
 
 @router.get("/brain/outputs/", response=list[BrainOutputOut], summary="What learning produced, for you")
@@ -261,7 +264,8 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     as yourself only. Pinned to a workspace (`/api/w/<ws>/…`), only that workspace's and the ones below it;
     unpinned, your one organisation's (the read rule every list follows). Never a withdrawn or stale one. `status`
     narrows to open, accepted, dismissed, done or duplicate (one merged into another, left out unless asked for), or
-    to `live` (open or accepted) or `closed` (done or dismissed).
+    to `live` (open or accepted), `closed` (done or dismissed) or `recheck` (live, and a month since it happened or was
+    last checked: look whether it still holds; the longest open first).
     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones."""
     as_person = manager_leg_open(request)
     acting = None if as_person else actor_mod.resolve(request)[0]
@@ -273,6 +277,8 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
         qs = qs.filter(subject_type=subject_type)
     if subject:
         qs = qs.filter(subject=subject)
+    if status == _RECHECK:
+        return outputs_out(request.user, recheck.due_among(qs, max(1, min(limit, 500))), as_person=as_person, acting=acting)
     qs = qs.filter(status__in=_STATUS_SETS.get(status, (status,))) if status else qs.exclude(status=findings.DUPLICATE)
     rows = outputs_out(request.user, list(qs[:max(1, min(limit, 500))]), as_person=as_person, acting=acting)
     return sorted(rows, key=lambda o: o["faded"])                   # stable: newest first within fresh and faded
@@ -391,6 +397,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "state": o.state, "status": o.status, "status_at": o.status_at,
              "status_by": getattr(o.status_by, "email", "") or "", "status_why": o.status_why, "key": o.key, "seen": o.seen,
              "last_seen_at": o.last_seen_at, "happened_at": happened_at.get(o.pk), "created_at": o.created_at,
+             "checked_at": o.checked_at, "recheck_due": recheck.due(o, happened_at.get(o.pk), now),
              "faded": faded[o.pk], "merged_into": o.merged_into_id,
              "recurs_of": o.recurs_of_id, "came_back": o.recurs_of_id is not None,
              "sessions_seen": reach[o.pk]["sessions"], "people_seen": reach[o.pk]["people"],
@@ -443,7 +450,8 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     A repeat later folds into it while it is open or accepted. Every change is in its workspace's log. With `done`, an
     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
     back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
-    finding and told to its learner's next runs. Send it with the status it already has to add only the reason."""
+    finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
+    Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`)."""
     actor = actor_mod.of(request)
     user = actor.user
     acting = actor if actor.is_agent else None

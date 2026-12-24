@@ -24813,7 +24813,8 @@ export interface paths {
          *     as yourself only. Pinned to a workspace (`/api/w/<ws>/…`), only that workspace's and the ones below it;
          *     unpinned, your one organisation's (the read rule every list follows). Never a withdrawn or stale one. `status`
          *     narrows to open, accepted, dismissed, done or duplicate (one merged into another, left out unless asked for), or
-         *     to `live` (open or accepted) or `closed` (done or dismissed).
+         *     to `live` (open or accepted), `closed` (done or dismissed) or `recheck` (live, and a month since it happened or was
+         *     last checked: look whether it still holds; the longest open first).
          *     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones.
          */
         readonly get: operations["list_outputs"];
@@ -24933,6 +24934,7 @@ export interface paths {
          *     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
          *     back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
          *     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
+         *     Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
          */
         readonly post: operations["set_output_status"];
         readonly delete?: never;
@@ -52836,6 +52838,17 @@ export interface components {
              * @default false
              */
             readonly faded: boolean;
+            /**
+             * Checked At
+             * @description When somebody last set its status or said it again.
+             */
+            readonly checked_at?: string | null;
+            /**
+             * Recheck Due
+             * @description Open or accepted, and a month since it last happened or was last checked, whichever is later: it may be fixed or overtaken by now, so look before acting on it.
+             * @default false
+             */
+            readonly recheck_due: boolean;
             /**
              * Merged Into
              * @description For a `duplicate`: the output it was merged into.

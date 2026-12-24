@@ -369,7 +369,8 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
     change was started, on its decided and done facts. A done finding set back to open or accepted is reopened
     (`facts.reopened`): the people saying a fix did not do it. `worth_knowing` is the fixer's one line for the people who
     read it, put on its body (`WORTH_KNOWING`). `why` is the reason in the person's words (`status_why`): the next status
-    replaces it, and given with the status it already has it only adds the reason."""
+    replaces it, and given with the status it already has it only adds the reason. Any call says somebody looked
+    (`checked_at`, `recheck`), so an open finding set open again is one found still true."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
     if (refs or signal or worth_knowing) and status != DONE:
@@ -381,18 +382,24 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
         keep = status in FOLDS_INTO and faded(row, fade_days_of(row))
         was, now = row.status, timezone.now()
         same = status == was and not keep
-        if same and why:
-            BrainOutput.objects.filter(pk=out.pk).update(status_why=why)
+        if same:
+            BrainOutput.objects.filter(pk=out.pk).update(checked_at=now, **({"status_why": why} if why else {}))
         if not same:
+            why = why or (row.status_why if status == was else "")     # a faded one kept: the reason still stands
             extra = {"fix_refs": evidence.merged(row.fix_refs, refs)} if refs else {}
             extra |= _with_signal(row, signal)
             if worth_knowing:
                 body = extra.get("body") or (row.body if isinstance(row.body, dict) else {})
                 extra["body"] = {**body, WORTH_KNOWING: worth_knowing}
             BrainOutput.objects.filter(pk=out.pk).update(status=status, status_at=now, status_by=by, status_why=why,
+                                                         checked_at=now,
                                                          **({"last_seen_at": now} if keep else {}), **extra)
-    if same and why:
+    if same:
         out.refresh_from_db()
+    if same and not (why or refs or signal):
+        _record(out, was, by, acting or {}, kind="output.checked",
+                summary=f"{out.capability.slug} output {out.pk}: checked, still {was}")
+    if same and why:
         _record(out, was, by, {**(acting or {}), "why": True}, summary=f"{out.capability.slug} output {out.pk}: a reason given")
         knowledge.after_commit(output_ids=[out.pk])
     if same:
