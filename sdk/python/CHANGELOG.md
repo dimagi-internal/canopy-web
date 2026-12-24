@@ -2,6 +2,16 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.52.0 — 2026-12-24
+
+**In Django, a 5xx your code returned is counted at the view that answered.**
+
+- A view that answers 503 without raising was counted as `LoggedError` in Django's own `log_message`, so every such answer
+  of a product was one problem that named no view. It is now `HTTP503` at the view's function (plain, class-based, REST
+  framework or django-ninja), with `request.request_id` when your middleware sets one.
+- An exception your code caught, logged and turned into a 500 was counted twice. It is counted once, as the exception,
+  when `request_id=` is given and `request.request_id` holds the same id.
+
 ## 0.51.1 — 2026-12-24
 
 **A sleeping server's page no longer says who is holding it awake, or why it failed to start.**

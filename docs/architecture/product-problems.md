@@ -22,6 +22,9 @@ The client counts every line logged at ERROR or above, in any thread or backgrou
 at that moment. So an error that was caught, logged and survived is seen; that is most of what goes unnoticed. Being
 refused (404, 403, a bad request) is not a problem; an upstream service refusing the product is.
 
+In Django, a 5xx a view returned without raising is `HTTP503` (its status) at that view, with the request's id. A 500 that
+a caught exception became is only that exception, matched by request id.
+
 ## One record per problem
 
 `ProductProblem` is keyed on (class, own file, own function). The line and the release are not in the key: a problem does

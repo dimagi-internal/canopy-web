@@ -7,10 +7,14 @@
 It signs with the host site the project already is (``CANOPY_HOST``), covers web requests, Celery
 tasks and management commands, and does nothing while the project is not connected to canopy.
 It says whether the process is the web server or the worker, so canopy notices when one of them stops.
+A 5xx a view returned without raising is counted at that view, with ``request.request_id`` when your
+middleware sets one.
 ``manage.py canopy_test_error`` then proves the connection.
 """
 from __future__ import annotations
 
+import inspect
+import logging
 import os
 import sys
 
@@ -55,8 +59,58 @@ def install(product: str, *, client=None, release: str = "", root: str = "", **o
 
     options.setdefault("heartbeat", keeps_running())
     options.setdefault("source", source())
-    return errors.install(client or (lambda: _host_client(product)), release=release,
-                          root=str(root or getattr(settings, "BASE_DIR", "") or ""), **options)
+    reporter = errors.install(client or (lambda: _host_client(product)), release=release,
+                              root=str(root or getattr(settings, "BASE_DIR", "") or ""), **options)
+    requests = logging.getLogger(REQUESTS)
+    if not any(isinstance(f, _ReturnedErrors) for f in requests.filters):
+        requests.addFilter(_ReturnedErrors())
+    reporter.counted_elsewhere = frozenset({REQUESTS})
+    return reporter
+
+
+#: Where Django logs every answer of 400 and above.
+REQUESTS = "django.request"
+errors._PLUMBING.add(os.path.normcase(__file__))   # the filter below is never where an error came from
+
+
+class _ReturnedErrors(logging.Filter):
+    """Counts the 5xx answers Django logs with no exception, and lets every line through. A filter, because the request
+    is put on a record only after the record factory, and because Django logs from its own code (on ASGI, from another
+    thread), where neither the stack nor the current context says which view it was."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            status, reporter = getattr(record, "status_code", None), errors._installed
+            if reporter is not None and isinstance(status, int) and status >= 500 and record.levelno >= logging.ERROR \
+                    and not record.exc_info and sys.exc_info()[1] is None:
+                request = getattr(record, "request", None)
+                reporter.server_error(status, _view(request), str(getattr(request, "request_id", "") or ""))
+        except Exception:  # noqa: BLE001 - counting an error must never be one
+            pass
+        return True
+
+
+def _view(request):
+    """The function of the product's that answered ``request``, or None: middleware did, or it cannot be told."""
+    view = getattr(getattr(request, "resolver_match", None), "func", None)
+    if view is None:
+        return None
+    for cell in getattr(view, "__closure__", None) or ():   # django-ninja: one wrapper per path, a function per method
+        find = getattr(_content(cell), "_find_operation", None)
+        if callable(find):
+            view = getattr(find(request), "view_func", view)
+            break
+    cls = getattr(view, "view_class", None) or getattr(view, "cls", None)   # Django's class views, REST framework's
+    if cls is not None:
+        view = getattr(cls, (request.method or "").lower(), None) or getattr(cls, "dispatch", None)
+    return inspect.unwrap(view) if callable(view) else None
+
+
+def _content(cell):
+    try:
+        return cell.cell_contents
+    except ValueError:   # not filled in yet
+        return None
 
 
 def _host_client(product: str):

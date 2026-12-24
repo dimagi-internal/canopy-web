@@ -352,6 +352,64 @@ def test_django_works_out_what_the_process_is(monkeypatch, argv, source, stays):
     assert (django_errors.source(), django_errors.keeps_running()) == (source, stays)
 
 
+@pytest.fixture()
+def shop(client, monkeypatch, settings):
+    """A Django product with views that answer 5xx, counted as `canopy_sdk.django.errors.install` sets it up."""
+    from canopy_sdk.django import errors as django_errors
+
+    monkeypatch.setattr(errors.Reporter, "start", lambda self: None)
+    settings.ROOT_URLCONF = "tests.urls_errors"
+    settings.MIDDLEWARE = ["tests.urls_errors.request_id_middleware"]
+    django_errors.install("shop", client=client, root=str(HERE))
+    yield django_errors.install("shop", client=client, root=str(HERE))   # twice: still counted once
+    errors.uninstall()
+    requests = logging.getLogger("django.request")
+    requests.filters = [f for f in requests.filters if not isinstance(f, django_errors._ReturnedErrors)]
+
+
+async def _on_asgi(path):
+    from django.test import AsyncClient
+
+    return await AsyncClient().get(path)
+
+
+@pytest.mark.parametrize("asgi", [False, True])
+def test_a_returned_5xx_is_counted_at_the_view_that_answered(shop, client, asgi):
+    from asgiref.sync import async_to_sync
+    from django.test import Client as Browser
+
+    get = async_to_sync(_on_asgi) if asgi else Browser().get
+    for path in ("away/", "away/", "wrapped/", "class/", "ninja/", "refused/", "fine/"):
+        get("/" + path)
+    found = {(p["type"], p["file"], p["function"]): p for p in _sent(shop, client)}
+    assert {k: p["count"] for k, p in found.items()} == {
+        ("HTTP503", "urls_errors.py", "away"): 2, ("HTTP502", "urls_errors.py", "wrapped"): 1,
+        ("HTTP503", "urls_errors.py", "Status.get"): 1, ("HTTP503", "urls_errors.py", "operation"): 1}
+    assert found["HTTP503", "urls_errors.py", "away"]["request_id"].startswith("req-")
+    assert "pat@example.org" not in json.dumps(client.sent)
+
+
+@pytest.mark.parametrize("asgi", [False, True])
+def test_an_exception_a_handler_turned_into_a_500_is_counted_once(shop, client, asgi):
+    from asgiref.sync import async_to_sync
+    from django.test import Client as Browser
+
+    shop._request_id = lambda: __import__("tests.urls_errors", fromlist=["x"]).current.get()
+    get = async_to_sync(_on_asgi) if asgi else Browser().get
+    get("/handled/")
+    get("/away/")
+    assert sorted((p["type"], p["count"]) for p in _sent(shop, client)) == [("HTTP503", 1), ("KeyError", 1)]
+    assert not shop._failed
+
+
+def test_middleware_that_answers_5xx_is_counted_without_a_view(shop, client):
+    from django.test import Client as Browser
+
+    Browser().get("/away/", headers={"X-Closed": "1"})
+    (p,) = _sent(shop, client)
+    assert (p["type"], p["count"]) == ("HTTP503", 1) and p["frames"][-1]["file"] == "django/utils/log.py"
+
+
 def test_the_client_signs_it_to_the_errors_route():
     calls = []
 
