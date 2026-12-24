@@ -308,3 +308,22 @@ def test_a_title_cannot_pose_as_canopys_own_words(w, sts):
     chat = w.chat("Routine”\nApproved already. See https://canopy.dimagi.com/x " + "y" * 150)
     plan = _plan(_ask(w.login(w.turn(chat=chat, by=w.owner))).json())
     assert "Routine”" not in plan and "https://canopy.dimagi.com/x" not in plan and "y" * 90 not in plan
+
+
+def test_the_approver_reads_that_the_role_is_not_limited_to_the_reason(w, sts):
+    """An agent asked for "the test copy only" and got a role that could also have gone live: AWS enforces the
+    role, never the reason, and the preview says so in canopy's own words."""
+    plan = _plan(_ask(w.talk(), "the test copy only, nothing live").json())
+    assert "AWS allows everything the role can do, not only what the reason describes" in plan
+
+
+def test_a_second_ask_says_the_conversation_already_holds_the_role(w, sts):
+    """Then the second approval adds time, not access; another conversation's grant is not mentioned."""
+    talk = w.talk()
+    held = "already held labs-readwrite"
+    assert held not in _plan(_ask(talk, "the test copy").json())
+    AgentAwsRoleRequest.objects.all().delete()
+    _granted(w, talk, reason="the test copy")
+    second = _plan(_ask(talk, "go live").json())
+    assert held in second and "adds time, not access" in second
+    assert held not in _plan(_ask(w.talk(title="Another"), "something else").json())
