@@ -45,8 +45,8 @@ def reconcile(now) -> list[Raise]:
     return [Raise(
         subject_key=f"agent:{turn.agent_id}",
         workspace=turn.agent.workspace_id,
-        title=f"{turn.agent.name} could not finish a turn",
-        body="Whatever it was asked may not have been answered. Its Turns tab says what went wrong.",
+        title=f"{turn.agent.name} could not finish something it was asked",
+        body="Whoever asked may not have had an answer. Open it to see what went wrong, then ask again.",
         url=_turns_path(turn.agent.workspace_id, turn.agent.slug),
         scopes=(f"agent:{turn.agent.slug}", f"workspace:{turn.agent.workspace_id}"),
         fingerprint=str(turn.pk),

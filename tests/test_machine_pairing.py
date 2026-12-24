@@ -274,7 +274,7 @@ def test_the_live_single_runner_box_is_adopted_keeping_its_id_bindings_and_wraps
 
     assert mail.outbox == []  # told through the unified alert, raised at the event
     (alert,) = Alert.objects.filter(kind="device_key_pending")
-    assert alert.title == "cloud-ec2-2 has a new key" and "own Unix user" in alert.body
+    assert alert.title == "Did you set up cloud-ec2-2 again?" and "own Unix user" in alert.details
     assert res.json() == {"status": "reattached", "runner_id": str(live_box["runner"].pk),
                           "runners": {"cloud-ec2-2": str(live_box["runner"].pk)},
                           "device_keys": {"cloud-ec2-2": str(live_box["key"].pk)}, "waiting": []}

@@ -67,9 +67,12 @@ def test_the_agent_stages_are_alerts_the_debugger_holds(fleet, ada, status):
     (r,) = src.reconcile(timezone.now())
     assert r.subject_key == f"investigation:{inv.pk}"
     assert r.workspace == "dimagi"
-    lead = "Fix pending deploy" if status == "pending_deploy" else "Turns keep failing"
-    assert r.title == (f"{lead} for ace on cloud-ec2-2, ghost-box: "
-                       "Couldn't confirm your message was delivered to the session.")
+    pending = status == "pending_deploy"
+    assert r.title == "Ace keeps failing to finish work" + (": the fix is on its way" if pending else "")
+    assert r.body.startswith("Nothing is needed from you.")
+    lead = "Fix pending deploy" if pending else "Turns keep failing"
+    assert r.details.startswith(f"{lead} for ace on cloud-ec2-2, ghost-box: "
+                                "Couldn't confirm your message was delivered to the session.")
     assert r.scopes == ("workspace:dimagi", f"runner:{runner.pk}", "agent:ace")  # unknown runner skipped
     assert r.url == f"/w/dimagi/investigations/{inv.pk}"   # its own page
     assert src.failed_turns_path(inv) == "/w/dimagi/agents/ace/turns"
@@ -82,10 +85,10 @@ def test_escalated_is_the_persons_with_the_ask(fleet, ada):
     _inv(fleet, handler=fleet["jj"], ask="Sign Claude back in on cloud-ec2-2.")
     (r,) = src.reconcile(timezone.now())
     assert (r.handler_agent, r.handler_user) == (None, fleet["jj"].pk)
-    assert r.title.startswith("Needs you — turns keep failing for ace on cloud-ec2-2")
+    assert r.title == "Ace keeps failing to finish work and needs you"
     # The person reads the ask, not the runner's raw error.
     assert r.body == r.ask == "Sign Claude back in on cloud-ec2-2."
-    assert "delivered" not in r.title
+    assert "delivered" not in r.title and r.details == ""  # the note is not theirs to read
 
 
 def test_a_hand_off_email_says_the_ask_once(fleet, ada, monkeypatch, django_capture_on_commit_callbacks):
@@ -118,10 +121,10 @@ def test_the_runners_owner_gets_the_alert_in_the_runners_workspace(fleet, ada):
 
 
 @pytest.mark.parametrize("occurrences, escalated, lead", [
-    (1, True, "Needs you — a turn failed for ace on cloud-ec2-2"),
-    (2, True, "Needs you — turns keep failing for ace on cloud-ec2-2"),
-    (1, False, "A turn failed for ace on cloud-ec2-2"),
-    (5, False, "Turns keep failing for ace on cloud-ec2-2"),
+    (1, True, "Ace could not finish something and needs you"),
+    (2, True, "Ace keeps failing to finish work and needs you"),
+    (1, False, "Ace could not finish something"),
+    (5, False, "Ace keeps failing to finish work"),
 ])
 def test_the_title_says_keep_failing_only_when_it_has_recurred(fleet, ada, occurrences, escalated, lead):
     """Investigation 26: one test turn read as "turns keep failing", and its owner went looking for an outage."""
@@ -159,8 +162,9 @@ def test_title_is_capped_and_url_falls_back(fleet):
     inv.sample_note = "x" * 400
     inv.save()
     (r,) = src.reconcile(timezone.now())
-    assert len(r.title.split(": ", 1)[1]) <= 120
-    assert r.title.startswith("Turns keep failing on ")
+    first = r.details.split("\n", 1)[0]
+    assert len(first.split(": ", 1)[1]) <= 120 and first.startswith("Turns keep failing on ")
+    assert r.title.startswith("An agent keeps failing")
     assert src.failed_turns_path(inv) == "/w/dimagi/activity?status=failed"
 
 
@@ -190,14 +194,15 @@ def test_a_credential_abort_names_whose_login_and_the_service_and_links_the_late
     runner that was not at fault, neither agent, and linked the FIRST agent's turns
     when the failure that mailed him was the second agent's."""
     Agent.objects.create(slug="budgy", name="Budgy", workspace=fleet["ws"], owner=fleet["jj"])
-    _inv(fleet, handler=fleet["jj"], ask="Look.", agents=["budgy", "ace"],
+    _inv(fleet, status=FailureInvestigation.OPEN, agents=["budgy", "ace"],
          runners=["cloud-ec2-live"], occurrences=2)
     inv = FailureInvestigation.objects.get()
     inv.sample_note = SF_ABORT
     inv.save()
     (r,) = src.reconcile(timezone.now())
-    assert r.title == ("Needs you — turns keep failing for budgy, ace on cloud-ec2-live: "
-                       "their salesforce login was refused (Error: Not authenticated)")
+    assert r.title.startswith("Budgy and Ace keep failing")
+    assert r.details.startswith("Turns keep failing for budgy, ace on cloud-ec2-live: "
+                                "their salesforce login was refused (Error: Not authenticated)")
     assert src.failed_turns_path(inv) == "/w/dimagi/agents/ace/turns"
 
 
@@ -207,7 +212,8 @@ def test_a_credential_abort_in_a_non_mcp_tool_names_the_tool(fleet, ada):
                        "agent's credentials: gog: token expired")
     inv.save()
     (r,) = src.reconcile(timezone.now())
-    assert r.title == "A turn failed for ace on cloud-ec2-2, ghost-box: its Bash login was refused (gog: token expired)"
+    assert r.details.startswith("A turn failed for ace on cloud-ec2-2, ghost-box: its Bash login was refused "
+                                "(gog: token expired)")
 
 
 def test_mark_resolved_keeps_the_open_ask_on_the_resolution(fleet):

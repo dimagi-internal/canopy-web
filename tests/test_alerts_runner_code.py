@@ -45,8 +45,8 @@ def _set(runner, **fields):
 def test_outdated_live_runner_raises_for_its_admins(box):
     (r,) = src.reconcile(timezone.now())
     assert r.subject_key == f"runner_code:{box['runner'].pk}"
-    assert r.title == "jj-mbp is running an older runner than shipped"
-    assert src.UPDATE_CMD in r.body and "aaaaaaaaaaaa" in r.body and "bbbbbbbbbbbb" in r.body
+    assert r.title == "jj-mbp did not update itself"
+    assert src.UPDATE_CMD in r.details and "aaaaaaaaaaaa" in r.details and "bbbbbbbbbbbb" in r.details
     alerts.tick(timezone.now())
     a = Alert.objects.get(kind=src.KIND)
     assert a.severity == "action"
@@ -58,8 +58,8 @@ def test_outdated_live_runner_raises_for_its_admins(box):
 def test_wrong_branch_outranks_outdated(box):
     _set(box["runner"], code_branch="feature/x")
     (r,) = src.reconcile(timezone.now())
-    assert r.title == 'jj-mbp is running branch "feature/x", not main'
-    assert src.BRANCH_CMD in r.body
+    assert r.title == "jj-mbp is running a test version of Canopy" and 'branch "feature/x"' in r.details
+    assert src.BRANCH_CMD in r.details
 
 
 def test_a_long_branch_name_fits_the_alert(box):

@@ -58,20 +58,23 @@ def reconcile(now) -> list[Raise]:
         # Named for the person who acts: the session's agent and who started it, and a fleet
         # machine as "fleet · machine 045459" (the task key and the runner's full name are
         # exact but say nothing; the key stays in the body).
-        source = runner_label(h.source_runner) if h.source_runner_id else "the old runner"
+        source = runner_label(h.source_runner) if h.source_runner_id else "the old computer"
         what = session_label(h.session)
+        what = f"a {what[2:]}" if what.startswith("A ") else what   # mid-sentence
         failed = h.close_status == SessionHandoff.PENDING
         out.append(Raise(
             subject_key=f"handoff:{h.pk}",
             workspace=h.session.workspace_id,
-            title=(f"Closing the task of {what} on {source} after its transfer keeps failing" if failed
-                   else f"{what} was left open on {source} after its transfer"),
+            title=(f"An old copy of {what} will not close" if failed
+                   else f"An old copy of {what} is still open"),
             url=scoped_path(h.session.workspace_id, f"/sessions/{h.session_id}"),
             scopes=(f"workspace:{h.session.workspace_id}",
                     *([f"runner:{h.source_runner_id}"] if h.source_runner_id else []),
                     *([f"agent:{h.session.agent.slug}"] if h.session.agent_id else [])),
-            body="\n".join(x for x in (h.close_error,
-                                        f"Its task there: {h.source_session_key}" if h.source_session_key else "")
+            body=(f"The conversation moved to another computer. {source} still has the old copy, which may hold "
+                  "files that were not moved. Save anything you need from it, then close it."),
+            details="\n".join(x for x in (h.close_error,
+                                           f"Its task there: {h.source_session_key}" if h.source_session_key else "")
                             if x),
             fingerprint=f"{h.close_status}:{h.close_error}",
         ))
@@ -107,7 +110,7 @@ def actions(alert, user) -> list[Action]:
     h = _handoff_of(alert)
     if h is None or not _may_act(user, h):
         return []
-    label = "Retry close" if h.close_status == SessionHandoff.PENDING else "Close it anyway"
+    label = "Try closing it again" if h.close_status == SessionHandoff.PENDING else "Close it anyway"
     return [Action("close", label, True), DISMISS]
 
 

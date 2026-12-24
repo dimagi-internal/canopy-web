@@ -24,6 +24,7 @@ from apps.workspaces import services as wsvc
 
 from . import alerts
 from .models import Alert, AlertEvent
+from .plain import refuse_jargon
 from .schemas import AlertActIn, AlertActionOut, AlertEventOut, AlertHandOffIn, AlertOut
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,7 @@ def _dismiss_offered(alert: Alert, user) -> bool:
 def _out(alert: Alert, user, organisation: str, actions: list[alerts.Action]) -> AlertOut:
     return AlertOut(
         id=alert.pk, kind=alert.kind, severity=alert.severity, title=alert.title, body=alert.body,
-        url=alert.url, workspace=alert.workspace_id, organisation=organisation, scopes=list(alert.scopes),
+        details=alert.details, url=alert.url, workspace=alert.workspace_id, organisation=organisation, scopes=list(alert.scopes),
         status=alert.status, first_seen_at=alert.first_seen_at, last_seen_at=alert.last_seen_at,
         occurrences=alert.occurrences, closed_by_email=alert.closed_by.email if alert.closed_by else "",
         closed_at=alert.closed_at,
@@ -196,7 +197,8 @@ def act_on_alert(request: HttpRequest, id: int, payload: AlertActIn) -> AlertOut
 @gate("self", kind="action")  # only the own login of the agent that has it; checked again under the lock
 def hand_off_alert(request: HttpRequest, id: int, payload: AlertHandOffIn) -> AlertOut:
     """For the agent that has the alert, when only a person can finish it. `what_to_do` is the one
-    thing they are asked to do, and they are told once. `to_email` defaults to the person the
+    thing they are asked to do, for someone who does not know how canopy works (422 names the words
+    to take out); they are told once. `to_email` defaults to the person the
     alert is most likely for, else your owner; they must be able to close it. 404 unless it is
     with you; 422 says why it cannot be handed to them. A failed turn or a product's problem is
     handed on through its investigation (`hand_off_failure_investigation`)."""
@@ -210,6 +212,7 @@ def hand_off_alert(request: HttpRequest, id: int, payload: AlertHandOffIn) -> Al
             raise ProblemError(422, "No such member", detail=f"{payload.to_email} is not a member of "
                                                              f"{alert.workspace_id}")
     try:
+        refuse_jargon(payload.what_to_do)
         alerts.hand_off(alert, ask=payload.what_to_do, to=to, by=request.user)
     except alerts.ActionNotOffered as e:
         raise _not_offered(str(e)) from e

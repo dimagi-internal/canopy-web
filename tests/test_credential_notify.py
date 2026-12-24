@@ -138,7 +138,7 @@ def test_auth_required_with_no_probe_check_is_the_unified_alert_not_a_mail(box):
     assert mail.outbox == [] and box["pushed"] == []
     (a,) = _unified()
     assert a.subject_key == f"runner:{box['runner'].pk}:cred:reported:claude_auth_required"
-    assert a.title == "A Claude credential on cloud-ec2-fork needs signing in again"
+    assert a.title == "Sign in to Claude again on cloud-ec2-fork"
     assert a.workspace_id == "connect" and a.severity == "blocking"
     alerts.tick(timezone.now())
     assert sorted(m.to[0] for m in mail.outbox) == ["ad@dimagi.com", "jj@dimagi.com"]
@@ -185,7 +185,7 @@ def test_a_signed_out_laptop_is_its_local_alert_until_it_signs_in(box):
     _post(box, _alert(kind="claude_auth_required", key=f"auth-required:{box['runner'].pk}"))
     (a,) = _unified()
     assert a.subject_key == f"runner:{box['runner'].pk}:cred:local"
-    assert a.title == "Claude is not signed in on cloud-ec2-fork"
+    assert a.title == "Sign in to Claude on cloud-ec2-fork"
     later = timezone.now() + src.SIGNED_OUT_GRACE + dt.timedelta(minutes=1)
     Runner.objects.filter(pk=box["runner"].pk).update(ready=False, ready_note=f"{SIGNED_OUT_NOTE}: x")
     alerts.tick(later)

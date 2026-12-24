@@ -303,9 +303,9 @@ def test_the_first_members_owner_is_told_the_key_is_theirs_to_give(org, sts, aws
     alerts.notify_new_blocking(t0 + zk_notify.GRACE)
     [msg] = mailoutbox  # the unified alert's notice, handed to the owner alone
     assert msg.to == [fleet.owner.email]
-    assert msg.subject == f"Canopy: your runner {one.name} needs the key to its Claude credentials"
-    assert "keeper" not in msg.body and "you need to" in msg.body
-    assert "once for the dimagi fleet" in msg.body
+    assert msg.subject == f"Canopy: Your computer {one.name} cannot start work yet"
+    assert "keeper" not in msg.body and "let it in with one passkey touch" in msg.body
+    assert "You do this once: computers added to dimagi" in msg.body
 
 
 def test_a_fleets_waiting_machines_are_one_question_not_one_each(org, sts, aws):

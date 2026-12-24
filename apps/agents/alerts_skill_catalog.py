@@ -38,12 +38,13 @@ def reconcile(now) -> list[Raise]:
         out.append(Raise(
             subject_key=f"agent:{agent.slug}:skill-catalog",
             workspace=agent.workspace_id,
-            title=f"{agent.display_name} has no skill catalog",
+            title=f"Canopy cannot tell what {agent.display_name} knows how to do",
             url=agent_path(agent.workspace_id, agent.slug),
             scopes=(f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"),
-            body=("No runner that may hold this agent reports its plugin's skills, and the agent has "
-                  "not published a catalog. Install its plugin on a runner it is routed to (the runner "
-                  "reports it within minutes), or run `canopy agent skills` from its repo."),
+            body="It can still work, but its page lists no skills, so people cannot see what to ask it.",
+            details=("No runner that may hold this agent reports its plugin's skills, and the agent has "
+                     "not published a catalog. Install its plugin on a runner it is routed to (the runner "
+                     "reports it within minutes), or run `canopy agent skills` from its repo."),
             fingerprint="empty",
         ))
     return out

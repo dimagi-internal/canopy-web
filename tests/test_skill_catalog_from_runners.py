@@ -293,7 +293,7 @@ def test_an_agent_with_no_catalog_after_a_day_is_raised_and_resolves_when_filled
     Agent.objects.filter(pk=agent.pk).update(created_at=now - timedelta(days=2))
     alerts.tick(now + timedelta(minutes=1))
     alert = Alert.objects.get(kind=src.KIND)
-    assert alert.status == Alert.OPEN and "no skill catalog" in alert.title
+    assert alert.status == Alert.OPEN and "cannot tell what Trellis knows" in alert.title
     assert [a.id for a in src.actions(alert, w["jj"])] == ["open", "dismiss"]
     _report(w["box"], [_cmd("trellis:turn")])
     skill_catalog.refresh(agent)

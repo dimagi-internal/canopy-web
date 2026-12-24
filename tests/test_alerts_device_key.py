@@ -67,7 +67,7 @@ def test_pending_key_raises_and_approval_resolves(box):
     (r,) = src.reconcile(t0)
     assert r.subject_key == f"device_key:{key.pk}"
     assert r.workspace == "dimagi"
-    assert r.title == "haldimagi-mbp has a new device key waiting for approval"
+    assert r.title == "Is haldimagi-mbp your computer? It is waiting for your approval"
     assert r.url == f"/settings?device_key={key.pk}#your-runners"
     alerts.tick(t0)
     a = Alert.objects.get(kind=src.KIND)
@@ -96,7 +96,7 @@ def test_pending_key_no_longer_mails_directly(box, django_capture_on_commit_call
     assert mail.outbox == []  # the alert's own blocking notice reaches the approvers
     alerts.tick(timezone.now())
     assert sorted(m.to[0] for m in mail.outbox) == ["ad@dimagi.com", "jj@dimagi.com"]
-    assert "waiting for approval" in mail.outbox[0].subject
+    assert "waiting for your approval" in mail.outbox[0].subject
 
 
 def _private(box):
@@ -143,11 +143,11 @@ def test_a_new_ecdh_key_raises_a_re_approval_and_approving_it_resolves(box, djan
     assert mail.outbox == []
     a = Alert.objects.get(kind=src.KIND)
     assert a.subject_key == f"device_key_reapproval:{key.pk}:ecdh:ecdh-thumb-1"
-    assert a.title == "haldimagi-mbp needs re-approving" and "stays online" in a.body
+    assert a.title == "Approve haldimagi-mbp again" and "stays online" in a.body
     assert [x.id for x in src.actions(a, box["jj"])] == ["approve", "revoke"]
     alerts.tick(timezone.now())
     assert sorted(m.to[0] for m in mail.outbox) == ["ad@dimagi.com", "jj@dimagi.com"]
-    assert "needs re-approving" in mail.outbox[0].subject
+    assert "Approve haldimagi-mbp again" in mail.outbox[0].subject
     alerts.tick(timezone.now())
     assert Alert.objects.get(pk=a.pk).status == Alert.OPEN  # still waiting: still open
     RunnerDeviceKey.objects.filter(pk=key.pk).update(ecdh_approved_at=timezone.now())
@@ -178,7 +178,7 @@ def test_a_rekey_raises_one_alert_revoke_closes_it(box, django_capture_on_commit
         device_key_notify.notify_rekeyed_on_commit(key, adopted=True)
     a = Alert.objects.get(kind=src.KIND)
     assert a.subject_key == f"device_key_rekeyed:{key.pk}:jkt-a"
-    assert a.title == "haldimagi-mbp has a new key" and "own Unix user" in a.body
+    assert a.title == "Did you set up haldimagi-mbp again?" and "own Unix user" in a.details
     assert [x.id for x in src.actions(a, box["admin"])] == ["revoke", "dismiss"]
     alerts.tick(timezone.now())
     assert sorted(m.to[0] for m in mail.outbox) == ["ad@dimagi.com", "jj@dimagi.com"]

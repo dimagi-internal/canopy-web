@@ -131,7 +131,7 @@ def test_the_steward_hands_it_to_a_person_who_keeps_it_across_ticks(w):
     t0 = timezone.now()
     a = _tick([_raise()], t0)
     url = f"/api/me/alerts/{a.pk}/hand-off"
-    body = {"what_to_do": "Restart the box", "to_email": "bob@dimagi.com"}
+    body = {"what_to_do": "Restart that computer", "to_email": "bob@dimagi.com"}
     # Only the agent that has it, and it sees it with no action offered.
     assert _client(w.owner).post(url, body, content_type="application/json").status_code == 404
     c = _client(w.login)

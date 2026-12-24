@@ -37,9 +37,9 @@ CLOSING_ACTION_IDS = ("open", "dismiss")
 STUCK_AFTER = timedelta(minutes=30)
 
 _WHY = {
-    "offline": "it is not heartbeating",
-    "busy": "it is waiting for its turns in flight to finish",
-    "floor": "it restarted itself recently and waits out its floor",
+    "offline": "it is switched off or offline",
+    "busy": "it is finishing the work it has",
+    "floor": "it restarted a moment ago and waits before doing so again",
 }
 
 
@@ -47,21 +47,21 @@ def _raise(runner, now) -> Raise:
     st = status(runner, now)
     minutes = int((now - runner.refresh_requested_at).total_seconds() // 60)
     why = [_WHY[w] + (f" ({st.in_flight})" if w == "busy" else "") for w in st.waiting_on]
-    body = (f"Requested {minutes} min ago and still waiting: " + "; ".join(why) + "."
-            if why else f"Requested {minutes} min ago. Nothing it reports is in the way, but it has not "
-                        "reported a new bootstrap — check its log on that machine.")
+    body = (f"You asked for it {minutes} minutes ago. It is waiting because " + " and ".join(why) + "."
+            if why else f"You asked for it {minutes} minutes ago, and nothing it reports explains the wait.")
+    details = "" if why else "It has not reported a new bootstrap since the request. Check its log on that machine."
     slugs = agents_routed_to(runner).values_list("slug", flat=True)
     return Raise(
         subject_key=f"{KIND}:{runner.pk}",
         workspace=runner.workspace_id,
-        title=f"{runner.name}'s refresh has not run yet",
+        title=f"{runner.name} has not refreshed yet",
         url=runner_path(runner),
         scopes=(f"runner:{runner.pk}", f"workspace:{runner.workspace_id}", *[f"agent:{s}" for s in slugs]),
         body=body,
+        details=details,
         # One request is one fact: the minutes ticking up are not news.
         fingerprint=runner.refresh_requested_at.isoformat(),
         handler_user=runner.refresh_requested_by_id,
-        ask=f"You asked {runner.name} to refresh {minutes} min ago and it has not run yet.",
     )
 
 
@@ -89,7 +89,7 @@ def actions(alert, user) -> list[Action]:
     runner = _runner_of(alert)
     if runner is None or not can_administer_runner(user, runner):
         return []
-    return [Action("open", "Open runner", True, href=runner_path(runner)), DISMISS]
+    return [Action("open", "Open this computer", True, href=runner_path(runner)), DISMISS]
 
 
 def perform(alert, user, action_id) -> None:

@@ -61,11 +61,11 @@ def reconcile(now) -> list[Raise]:
         out.append(Raise(
             subject_key=f"agent:{agent.slug}:canopy-token",
             workspace=agent.workspace_id,
-            title=f"{agent.display_name}'s canopy login expires {when:%Y-%m-%d}",
+            title=f"{agent.display_name} stops working on {when:%d %B} unless its login is renewed",
             url=settings_path(agent.workspace_id, agent.slug),
             scopes=(f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"),
-            body=("Nothing rotates it. Turn on automatic rotation under Settings → Security → Canopy login, "
-                  "or give the agent a fresh login there."),
+            body=("Open its Settings, then Security, and turn on automatic renewal under Canopy login. You will not "
+                  "be asked again."),
             fingerprint=f"{when:%Y-%m-%d}",
         ))
     return out
@@ -85,7 +85,7 @@ def actions(alert, user) -> list[Action]:
     agent = _agent_of(alert)
     if agent is None or not agent.is_admin(user):
         return []
-    return [Action("remint", "Open its credentials", True,
+    return [Action("remint", "Open its Settings", True,
                    href=settings_path(agent.workspace_id, agent.slug)), DISMISS]
 
 

@@ -20708,7 +20708,8 @@ export interface paths {
         /**
          * Give an alert you have to a person
          * @description For the agent that has the alert, when only a person can finish it. `what_to_do` is the one
-         *     thing they are asked to do, and they are told once. `to_email` defaults to the person the
+         *     thing they are asked to do, for someone who does not know how canopy works (422 names the words
+         *     to take out); they are told once. `to_email` defaults to the person the
          *     alert is most likely for, else your owner; they must be able to close it. 404 unless it is
          *     with you; 422 says why it cannot be handed to them. A failed turn or a product's problem is
          *     handed on through its investigation (`hand_off_failure_investigation`).
@@ -62705,6 +62706,11 @@ export interface components {
              * @default
              */
             readonly body: string;
+            /**
+             * Details
+             * @default
+             */
+            readonly details: string;
             /**
              * Url
              * @default

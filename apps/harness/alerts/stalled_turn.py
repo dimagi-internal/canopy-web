@@ -142,8 +142,8 @@ def _raise(turn: Turn, since: dt.datetime) -> Raise | None:
     where = f" in the session “{title}”" if title else ""
     url = (f"/w/{session.workspace_id}/sessions/{session.pk}" if opens
            else f"/w/{workspace}/agents/{agent.slug}")
-    todo = ("Open the session. If it is stuck, stop it and send a message to carry on; if someone is waiting on "
-            "this work, they may need to hear it is late." if opens else
+    todo = ("Open it. If it is stuck, press Stop and send a message to carry on. If someone is waiting for this, "
+            "tell them it is late." if opens else
             f"Look at {name}'s runs, and stop this one if it is stuck.")
     return Raise(
         subject_key=f"turn:{turn.pk}",
@@ -153,8 +153,8 @@ def _raise(turn: Turn, since: dt.datetime) -> Raise | None:
         scopes=(f"workspace:{workspace}", f"runner:{turn.claimed_by_id}",
                 *([f"agent:{agent.slug}"] if agent is not None else []),
                 *([f"session:{session.pk}"] if session is not None else [])),
-        body=(f"{name} is still marked as running{where}, on {turn.claimed_by.name}, but has done nothing since "
-              f"{since:%H:%M} UTC on {since:%a %d %b}. Canopy has not stopped it.\nWhat you need to do: {todo}"),
+        body=f"It still looks busy{where}, but it has done nothing for a while. Canopy has not stopped it.\n\n{todo}",
+        details=f"Quiet since {since:%H:%M} UTC on {since:%a %d %b}, on {turn.claimed_by.name}. Turn {turn.pk}.",
         fingerprint=since.isoformat(),
         handler_user=user.pk,
     )

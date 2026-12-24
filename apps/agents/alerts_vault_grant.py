@@ -69,39 +69,38 @@ def _phrase(told: dict) -> str:
     """One wait, as a line of a summary."""
     why, person, machine = told.get("why", ""), told.get("person", ""), told.get("machine", "")
     if why == zk_notify._NEW_KEY:
-        return f"{person} has a new vault key (confirm it is theirs)"
+        return f"{person} set up their security key again (check it is really them)"
     if why == zk_notify._FIRST_TIME:
         return f"{person} is joining for the first time"
     if why == zk_notify._ROTATED:
-        return f"{person} is waiting for the new key"
+        return f"{person} needs to be let back in"
     if why == zk_notify._OWN_MACHINE:
-        return f"your machine {machine}"
+        return f"your computer {machine}"
     if why == zk_notify._MACHINE:
-        return f"{person}'s machine {machine}" if person else f"machine {machine}"
-    return (told.get("title") or "someone is waiting").removeprefix("Canopy vault · ")
+        return f"{person}'s computer {machine}" if person else f"computer {machine}"
+    return told.get("title") or "someone is waiting"
 
 
 def summary(items: list[dict]) -> tuple[str, str]:
     """(title, body) of one person's summary. One wait keeps its own words (they say what
     to check before granting); several are listed by vault."""
     if len(items) == 1:
-        return items[0].get("title") or "Someone is waiting for a vault's key", items[0].get("body") or ""
+        return items[0].get("title") or "Someone is waiting for you to let them in", items[0].get("body") or ""
     by_vault: dict[str, list[dict]] = defaultdict(list)
     for i in items:
-        by_vault[i.get("what") or i.get("agent") or "a vault"].append(i)
+        by_vault[i.get("what") or i.get("agent") or "something you look after"].append(i)
     n = len(by_vault)
-    title = (f"{n} vaults are waiting on you" if n > 1
-             else f"{len(items)} people and machines are waiting for {next(iter(by_vault))}'s key")
+    title = (f"{len(items)} requests for access are waiting for you" if n > 1
+             else f"{len(items)} requests for access to {next(iter(by_vault))} are waiting for you")
     lines = [f"• {what}: " + "; ".join(_phrase(i) for i in waits) for what, waits in by_vault.items()]
     whys = {i.get("why") for i in items}
-    advice = ["Open the link to review them and grant each with a passkey touch."]
+    advice = ["Open the link to look at them and let each one in with a passkey touch."]
     if zk_notify._FIRST_TIME in whys:
-        advice.append("If you didn't expect someone to join, find out who added them before you grant anything.")
+        advice.append("If you didn't expect someone to join, find out who added them first.")
     if zk_notify._NEW_KEY in whys:
-        advice.append("For a new vault key, check its fingerprint with the person directly (Slack or a call) "
-                      "before you confirm it.")
-    lead = (f"{len(items)} waits across {n} vaults need someone who holds the key, and you do."
-            if n > 1 else f"{len(items)} waits on {next(iter(by_vault))} need someone who holds its key, and you do.")
+        advice.append("Where someone set up their security key again, ask them on Slack or a call what code "
+                      "they see, and check it is the one on the page, before you confirm.")
+    lead = "These people and computers cannot open the saved logins they need until you let them in."
     return title, f"{lead}\n\n" + "\n".join(lines) + "\n\n" + " ".join(advice)
 
 
@@ -203,7 +202,7 @@ def actions(alert, user) -> list[Action]:
     """Its person only: a summary is about the waits on them."""
     if not getattr(user, "is_authenticated", False) or _person_of(alert) != user.pk:
         return []
-    label = "Confirm their new key" if "/confirm-vault-key" in (alert.url or "") else "Review and grant"
+    label = "Check and confirm" if "/confirm-vault-key" in (alert.url or "") else "Review and let in"
     return [Action("grant", label, True, href=alert.url), DISMISS]
 
 

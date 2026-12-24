@@ -79,19 +79,21 @@ def fault(runner) -> str:
 
 def _raise(runner, kind: str) -> Raise:
     if kind == "branch":
-        title = f'{runner.name} is running branch "{runner.code_branch}", not main'
-        body = f"Its turns run stale or wrong code. On that machine: {BRANCH_CMD}"
+        title = f"{runner.name} is running a test version of Canopy"
+        body = "Agents working on it may behave wrongly. It needs putting back on the normal version."
+        details = f'It is on branch "{runner.code_branch}", not main. On that machine: {BRANCH_CMD}'
         fingerprint = f"branch:{runner.code_branch}"
     else:
         version = runner.code_version or "an unknown version"
-        title = f"{runner.name} is running an older runner than shipped"
+        title = f"{runner.name} did not update itself"
+        body = "It is running an old version of Canopy. It still works, but it misses recent fixes."
         updater = "update_runner.sh" if runner.kind == Runner.CLOUD else "~/.canopy/updater.log"
         behind = runner_behind.signal(runner)
         part = next((p for p in (behind.parts if behind else []) if p.name == runner_behind.CODE), None)
         far = f" ({part.how_far()} older)" if part and part.how_far() else ""
-        body = (f"It runs {version} built from {runner.code_sha[:12]}{far}; "
-                f"{runner.expected_code_sha()[:12]} has shipped and its updater hasn't installed it. "
-                f"On that machine check {updater} and ~/.canopy/hold-updates, or reinstall: {UPDATE_CMD}")
+        details = (f"It runs {version} built from {runner.code_sha[:12]}{far}; "
+                   f"{runner.expected_code_sha()[:12]} has shipped and its updater hasn't installed it. "
+                   f"On that machine check {updater} and ~/.canopy/hold-updates, or reinstall: {UPDATE_CMD}")
         fingerprint = f"outdated:{runner.expected_code_sha()}"
     slugs = agents_routed_to(runner).values_list("slug", flat=True)
     return Raise(
@@ -101,6 +103,7 @@ def _raise(runner, kind: str) -> Raise:
         url=runner_path(runner),
         scopes=(f"runner:{runner.pk}", f"workspace:{runner.workspace_id}", *[f"agent:{s}" for s in slugs]),
         body=body,
+        details=details,
         fingerprint=fingerprint,
     )
 
@@ -153,7 +156,7 @@ def actions(alert, user) -> list[Action]:
     runner = _runner_of(alert)
     if runner is None or not can_administer_runner(user, runner):
         return []
-    return [Action("open", "Open runner", True, href=runner_path(runner))]
+    return [Action("open", "Open this computer", True, href=runner_path(runner))]
 
 
 def perform(alert, user, action_id) -> None:

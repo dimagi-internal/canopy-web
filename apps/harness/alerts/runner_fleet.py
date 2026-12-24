@@ -34,12 +34,10 @@ STUCK_AFTER = timedelta(minutes=10)
 #: Sessions named one by one in the body; any more are counted.
 LISTED = 10
 
-KEPT_HOW = ("To settle each one: open it and copy out anything you still need, then press "
-            "\"Close it anyway\" on its \"was left open on <runner> after its transfer\" alert "
-            "in Canopy (Dismiss that alert instead if you already closed the task by hand). "
-            "The machine is replaced on its own once none is left.")
-REFUSED_HOW = ("To settle each one: fix what it names, or close the session; then press "
-               "Replace on this machine on the fleet page to try the move again.")
+KEPT_HOW = ("Open each one and save anything you still need. Then press \"Close it anyway\" on its own alert, "
+            "\"An old copy of ... is still open\". The computer is replaced by itself once none is left.")
+REFUSED_HOW = ("Fix what each one names, or close the conversation. Then press Replace on this computer's page "
+               "to try again.")
 
 
 def _path(fleet: RunnerFleet) -> str:
@@ -78,7 +76,7 @@ def _sessions(r: RunnerFleetReplacement) -> str:
                       .order_by("created_at"))]
     if kept:
         here = machine_label(r.fleet.name, r.instance_id)
-        parts.append("\n".join([f"Holding work that exists only on {here}:", *_listed(kept), "",
+        parts.append("\n".join([f"These conversations have work saved only on {here}:", *_listed(kept), "",
                                  KEPT_HOW]))
     refused = []
     for leave in RunnerLeave.objects.filter(runner__in=mine).select_related(
@@ -90,13 +88,15 @@ def _sessions(r: RunnerFleetReplacement) -> str:
             refused.append(f"- {session_label(s)} ({runner_label(leave.runner)}): "
                            f"{whys.get(str(s.pk)) or 'it cannot move'}\n  {_link(s)}")
     if refused:
-        parts.append("\n".join(["Cannot move:", *_listed(refused), "", REFUSED_HOW]))
+        parts.append("\n".join(["These conversations cannot move to another computer:", *_listed(refused), "", REFUSED_HOW]))
     return "\n\n".join(parts)
 
 
 def _body(r: RunnerFleetReplacement) -> str:
+    """What it means and what settles it; the fleet's own words for the fault are `details`."""
+    lead = "It keeps working until it is replaced, so nothing is broken yet."
     detail = _sessions(r)
-    return f"{r.problem}\n\n{detail}" if detail else r.problem
+    return f"{lead}\n\n{detail}" if detail else f"{lead} Ask your agent to find out what is in the way."
 
 
 def reconcile(now) -> list[Raise]:
@@ -106,12 +106,12 @@ def reconcile(now) -> list[Raise]:
             .select_related("fleet"))
     return [Raise(
         subject_key=f"{KIND}:{r.pk}", workspace=r.fleet.workspace_id,
-        title=f"The fleet cannot replace {machine_label(r.fleet.name, r.instance_id)}",
-        url=_path(r.fleet), scopes=(f"workspace:{r.fleet.workspace_id}",), body=_body(r),
+        title=f"A shared computer cannot be replaced: {machine_label(r.fleet.name, r.instance_id)}",
+        url=_path(r.fleet), scopes=(f"workspace:{r.fleet.workspace_id}",), body=_body(r), details=r.problem,
         # The wording may carry a count that moves: what started it is the fact.
         fingerprint=f"{r.status}:{r.problem_since.isoformat()}",
         handler_user=r.fleet.owner_id,
-        ask=f"Fleet {r.fleet.name} cannot replace one of its machines without you.") for r in rows]
+        ask=f"{r.fleet.name} cannot replace one of its computers without you.") for r in rows]
 
 
 def _row_of(alert):
@@ -128,7 +128,7 @@ def actions(alert, user) -> list[Action]:
     row = _row_of(alert)
     if row is None or getattr(user, "pk", None) != row.fleet.owner_id:
         return []
-    return [Action("open", "Open fleet", True, href=_path(row.fleet)), DISMISS]
+    return [Action("open", "See these computers", True, href=_path(row.fleet)), DISMISS]
 
 
 def perform(alert, user, action_id) -> None:

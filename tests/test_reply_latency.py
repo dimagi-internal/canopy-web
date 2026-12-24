@@ -179,7 +179,7 @@ def test_the_budget_alert_raises_on_a_slow_warm_window_only(w):
         _traced(w, total=total)
     [r] = reply_latency.reconcile(timezone.now())
     assert r.subject_key == f"reply_latency:{w['ws'].slug}"
-    assert "budget 15s" in r.title
+    assert "over 15 seconds" in r.title and "Budget p95 15s" in r.details
 
 
 def test_too_few_turns_say_nothing_about_a_p95(w):

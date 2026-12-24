@@ -106,7 +106,8 @@ def test_signed_out_probe_raises_with_label(fleet):
     assert r.url == f"/w/{runner.workspace_id}/runners/{runner.pk}"
     assert r.scopes == (f"runner:{runner.pk}", "workspace:dimagi", "agent:eva")
     # "hal" is cloud-ec2-2's only token: it can be replaced, not removed.
-    assert r.body == "Claude rejects it. It is this runner's only token, so it can't be removed. Replace it with a new token."
+    assert r.body == ("Claude no longer accepts it. It is this computer's only token, so it can't be removed. "
+                      "Replace it with a new token.")
 
 
 def test_the_live_cli_wording_also_counts(fleet):
@@ -132,7 +133,7 @@ def test_an_account_out_of_credit_raises_its_own_alert(fleet):
         "subscription-1", detail="out of credit — someone has to add credit to its account"))
     (r,) = src.reconcile(timezone.now())
     assert r.title == 'The "hal" token on cloud-ec2-2 is out of credit'
-    assert r.body.startswith("Its account has no credit left")
+    assert r.body.startswith("Its Claude account has no credit left")
     assert "Add credit to its account" in r.body
 
 
@@ -184,8 +185,8 @@ def test_a_laptop_login_probe_raises_a_sign_in_alert_that_its_next_probe_resolve
     detail = "not signed in — sign in with `claude /login` on this machine · probed 2026-11-20T22:30:00Z"
     _set_checks(runner, _check("local", detail=detail))
     (r,) = src.reconcile(timezone.now())
-    assert r.title == "Claude is not signed in on cloud-ec2-2"
-    assert "claude /login" in r.body and "2 minutes" in r.body
+    assert r.title == "Sign in to Claude on cloud-ec2-2"
+    assert "/login" in r.body and "2 minutes" in r.body
     assert [a.id for a in src.actions(SimpleAlert(r.subject_key, r.scopes), fleet["jj"])] == ["replace"]
     t0 = timezone.now()
     alerts.tick(t0)
@@ -262,7 +263,7 @@ def test_a_token_with_a_backup_can_be_replaced_or_removed(fleet):
     runner = fleet["runner"]
     add_runner_credential(runner, kind=RunnerLogin.TOKEN, name="spare")
     (r,) = src.reconcile(timezone.now())
-    assert r.body == "Claude rejects it. Replace it with a new token, or remove it."
+    assert r.body == "Claude no longer accepts it. Replace it with a new token, or remove it."
     alerts.tick(timezone.now())
     acts = src.actions(_alert(), fleet["jj"])
     assert [(x.id, x.label, x.closes) for x in acts] == [

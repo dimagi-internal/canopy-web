@@ -145,7 +145,8 @@ def test_a_cloud_box_behind_on_canopy_for_a_day_raises(box):
     assert src.reconcile(timezone.now()) == []
     _since(box, hours=25)
     (r,) = src.reconcile(timezone.now())
-    assert r.title == "cloud-ec2-live has run canopy 0.2.931 for 1 day; 0.2.1010 has shipped (79 releases behind)"
+    assert r.title == "cloud-ec2-live has not updated Canopy for 1 day"
+    assert r.details.startswith("It runs canopy 0.2.931; 0.2.1010 has shipped (79 releases behind).")
     assert r.fingerprint == "canopy:0.2.931"
     alerts.tick(timezone.now())
     a = Alert.objects.get(kind=src.KIND)
@@ -161,7 +162,7 @@ def test_a_laptop_gets_a_week(box):
     assert src.reconcile(timezone.now()) == []
     _since(box, days=21)
     (r,) = src.reconcile(timezone.now())
-    assert r.title.startswith("acedimagi-mbp-cdp has run canopy 0.2.931 for 3 weeks")
+    assert r.title == "acedimagi-mbp-cdp has not updated Canopy for 3 weeks"
 
 
 def test_a_quiet_box_raises_nothing(box):

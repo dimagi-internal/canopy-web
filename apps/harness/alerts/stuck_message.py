@@ -311,7 +311,7 @@ def _down(reach, user) -> dict | None:
     names = ", ".join(r.name for r in reach.runners)
     state = "paused" if paused else "offline"
     if all(_personal(r, user) for r in reach.runners):
-        fix = (f"Unpause {names} in Canopy (Runners → {reach.runners[0].name}); your message starts by itself "
+        fix = (f"Unpause {names} in Canopy on its own page; your message starts by itself "
                f"once it is running again." if paused else
                f"Turn on {names} and make sure Canopy is running on it; your message starts by itself once it "
                f"is back online.")
@@ -359,9 +359,9 @@ def _waiting_item(turn: Turn, waited: dt.timedelta, verdict: dict) -> dict:
             "happened": happened, "why": "", "url": _url(turn), "investigation_id": inv_id,
             "investigation_url": _investigation_url(turn, inv_id), "theirs": False}
     if verdict.get("blocking") and verdict.get("why") == feed.PROMPT_HELD:
-        return {**item, "handled": "Only you can fix this: there is unsent text in that session's prompt box, "
+        return {**item, "handled": "Only you can fix this: someone typed text in that session and did not send it, "
                                    "and your message is held behind it.",
-                "todo": "Open the session and send or clear the text in its prompt box.", "theirs": True}
+                "todo": "Open the session and send or clear that text.", "theirs": True}
     reach = claim_reach.turn_reach(turn)
     down = _down(reach, turn.initiator_user)
     if down is not None:
@@ -420,9 +420,9 @@ def _ended_item(turn: Turn, verdict: dict) -> dict:
               f"before you ask again." if begun else
               "Your message did not get an answer, so if you still need one, send it again.")
     if verdict.get("blocking") and verdict.get("why") == feed.PROMPT_HELD:
-        return {**item, "handled": "Only you can fix this: there was unsent text in that session's prompt box, "
+        return {**item, "handled": "Only you can fix this: someone typed text in that session and did not send it, "
                                    "and your message was held behind it.",
-                "todo": "Open the session, send or clear the text in its prompt box, then send your message again.",
+                "todo": "Open the session, send or clear that text, then send your message again.",
                 "theirs": True}
     retried = faults.retried_how(turn)
     tried = "Canopy already tried it again once by itself, and that try did not finish either. " if retried else ""

@@ -47,7 +47,9 @@ def subject_key(item) -> str:
 
 
 def _name(vault: Vault) -> str:
-    return f"{vault.agent.slug}'s vault" if vault.kind == Vault.AGENT else f"The {vault.name} vault"
+    if vault.kind == Vault.AGENT:
+        return f"{vault.agent.display_name or vault.agent.slug}'s saved logins"
+    return f"The {vault.name} vault"
 
 
 def _path(vault: Vault) -> str:
@@ -73,19 +75,21 @@ def raise_for(item, vault: Vault) -> Raise | None:
         return None
     lines = [f"- {d['label']} ({'machine' if d['kind'] == 'device' else 'person'}): {d['detail']}. "
              f"To restore: {d['restore']}." for d in out]
-    body = (f"{_name(vault)} got a new key for the rotation campaign "
-            f"'{item.campaign.reason}'. It could not be given to:\n\n" + "\n".join(lines)
-            + "\n\nThey can no longer read anything written to it from now on.")
+    who = "\n".join(f"- {d['label']}" for d in out)
+    body = (f"The lock on {_name(vault)} was changed, and these could not be given the new key:\n{who}\n"
+            "They cannot open anything saved there from now on. If they still should, give them access again.")
+    details = f"Rotation campaign: {item.campaign.reason}\n" + "\n".join(lines)
     scopes = [f"workspace:{vault.workspace_id}", f"vault:{vault.pk}"]
     if vault.kind == Vault.AGENT:
         scopes.insert(1, f"agent:{vault.agent.slug}")
     return Raise(
         subject_key=subject_key(item),
         workspace=vault.workspace_id,
-        title=f"{_name(vault)}: {len(out)} left out of the new key",
+        title=f"{len(out)} lost access to {_name(vault)}",
         url=_path(vault),
         scopes=tuple(scopes),
         body=body,
+        details=details,
         # Who is still out: one coming back is a change, never a reopen of a dismiss.
         fingerprint="out:" + ",".join(sorted(f"{d['kind']}:{d['target']}" for d in out)),
     )

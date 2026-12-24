@@ -40,7 +40,7 @@ def test_a_token_about_to_expire_with_no_rotation_is_raised_to_admins(w):
     _token(w["bot"], 10)
     alerts.tick(timezone.now())
     alert = Alert.objects.get(kind=src.KIND)
-    assert "automatic rotation under Settings" in alert.body and "1Password" not in alert.body
+    assert "turn on automatic renewal" in alert.body and "1Password" not in alert.body
     assert [a.id for a in src.actions(alert, w["jj"])] == ["remint", "dismiss"]
     assert src.actions(alert, w["ed"]) == []  # not an admin: cannot mint it
 

@@ -340,7 +340,7 @@ def test_a_refused_device_proof_names_the_box_the_request_names(fleet, sts):
     [alert] = _alerts("device-proof")
     assert alert.runner_id == fleet["runner"].pk
     assert f"login on {fleet['runner'].name} asked for eva\u2019s secrets" in alert.detail
-    assert f"login on {fleet['runner'].name} asked for eva\u2019s secrets" in _unified("device-proof").body
+    assert f"login on {fleet['runner'].name} asked for eva\u2019s secrets" in _unified("device-proof").details
     assert "resolve by" not in alert.detail
 
 
@@ -371,7 +371,7 @@ def test_a_refused_device_proof_says_who_asked_and_what_the_turn_is(fleet, sts):
     assert ctx["proof_missing"] == "no device key enrolled for user cu-dimagi"
     assert ctx["user_agent"].startswith("canopy-cli/") and ctx["claude_session"] == "claude-123"
     assert "/eva:turn" not in str(ctx)  # never the prompt
-    body = _unified("device-proof").body
+    body = _unified("device-proof").details
     assert f"When: during eva\u2019s scheduled turn, started by {fleet['user'].email}" in body
     assert f"(turn {turn.pk})" in body
     assert "Why the caller sent no proof: no device key enrolled for user cu-dimagi" in body
@@ -400,10 +400,10 @@ def test_a_refusal_on_a_runners_own_token_says_the_runner_asked_not_its_owner(fl
     assert alert.detail.startswith(f"The runner {box.name} asked for eva\u2019s secrets")
     assert "not something jj@dimagi.com did" in alert.detail
     told = _unified("device-proof")
-    assert "unproven machine" in told.title
-    assert told.body.startswith("What to do: nothing, if you know the machine")
-    assert "When: during eva\u2019s Canopy chat turn" in told.body
-    assert f"/sessions/{chat.pk}" in told.body
+    assert told.title == "Canopy blocked a request for Eva's saved logins"
+    assert told.body.startswith("Nothing was given out, and you did nothing wrong.")
+    assert "When: during eva\u2019s Canopy chat turn" in told.details
+    assert f"/sessions/{chat.pk}" in told.details
     assert told.url.endswith("#cred-device-keys")
 
 
@@ -456,7 +456,7 @@ def test_the_stored_login_naming_a_running_turn_still_alerts_and_says_the_machin
     assert _ask(stored, turn).status_code == 401
     (alert,) = _alerts("device-proof")
     assert alert.context["login"] == {"kind": "stored"}
-    assert "Which machine: not proven." in _unified("device-proof").body
+    assert "Which machine: not proven." in _unified("device-proof").details
 
 
 def test_a_turns_own_login_with_a_bad_proof_alerts_and_names_the_machine(fleet, sts):
@@ -464,7 +464,7 @@ def test_a_turns_own_login_with_a_bad_proof_alerts_and_names_the_machine(fleet, 
     assert _ask(_turn_login(turn, fleet["runner"]), turn, HTTP_DPOP="junk").status_code == 401
     (alert,) = _alerts("device-proof")
     assert alert.context["login"] == {"kind": "turn", "turn": str(turn.pk), "runner": fleet["runner"].name}
-    assert f"Which machine: {fleet['runner'].name}." in _unified("device-proof").body
+    assert f"Which machine: {fleet['runner'].name}." in _unified("device-proof").details
 
 
 def test_a_persons_login_or_another_agents_turn_still_alerts(fleet, sts):
@@ -483,9 +483,9 @@ def test_a_persons_login_or_another_agents_turn_still_alerts(fleet, sts):
 
 
 @pytest.mark.parametrize("refusal,says", [
-    ("", "did you, or someone you know, just run a script"),
-    ("unknown-key", "did you just set up a new machine for Eva?"),
-    ("bad-proof", "if you do not know the machine or the login"),
+    ("", "Did you, or someone you know, just try something new"),
+    ("unknown-key", "Did you just set up a new computer for Eva?"),
+    ("bad-proof", "Someone using jj@dimagi.com's login"),
 ])
 def test_the_alert_opens_with_what_to_do(fleet, refusal, says):
     from django.test import RequestFactory
@@ -497,9 +497,9 @@ def test_the_alert_opens_with_what_to_do(fleet, refusal, says):
     if refusal:
         setattr(request, vault_alerts.REFUSAL_ATTR, refusal)
     vault_alerts.device_proof_refused(fleet["agent"], request, reason="refused")
-    body = _unified("device-proof").body
-    assert body.startswith("What to do: ") and says in body.split("\n\n")[0]
-    assert "The command that asked: canopy cred exec" in body
+    told = _unified("device-proof")
+    assert told.body.startswith("Nothing was given out.") and says in told.body
+    assert "The command that asked: canopy cred exec" in told.details and "canopy cred exec" not in told.body
 
 
 def test_an_alert_names_the_boxs_software_and_says_when_it_is_stale(fleet, settings):
@@ -515,7 +515,7 @@ def test_an_alert_names_the_boxs_software_and_says_when_it_is_stale(fleet, setti
     sw = alert.context["software"]
     assert sw["reported"]["runner code"] == "0.9.1 (b30ccc100000)"
     assert sw["expected"]["runner code"] == "12b481800000" and sw["stale"] == ["runner code"]
-    body = _unified("device-proof").body
+    body = _unified("device-proof").details
     assert "Software on the box: runner code 0.9.1 (b30ccc100000)" in body
     assert "Canopy expects: runner code 12b481800000" in body
     assert "NOT on the code Canopy expects" in body
@@ -526,7 +526,7 @@ def test_an_alert_names_the_boxs_software_and_says_when_it_is_stale(fleet, setti
     box.save(update_fields=["code_sha"])
     alert = vault_alerts.raise_alert(fleet["agent"], "burst", detail="burst", runner=box)
     assert alert.context["software"]["stale"] == []
-    assert "NOT on the code" not in _unified("burst").body
+    assert "NOT on the code" not in _unified("burst").details
 
 
 def test_a_debounced_repeat_keeps_who_asked(fleet, sts):
@@ -545,7 +545,7 @@ def test_a_turn_id_that_names_no_turn_is_said_plainly(fleet, sts):
     _resolve_described(fleet, "not-a-uuid")
     [alert] = _alerts("device-proof")
     assert alert.context["turn"] == {"id": "not-a-uuid", "found": False}
-    assert "Turn not-a-uuid: no such turn on canopy-web" in _unified("device-proof").body
+    assert "Turn not-a-uuid: no such turn on canopy-web" in _unified("device-proof").details
 
 
 def test_the_alert_list_returns_the_context(fleet, sts):
@@ -567,8 +567,8 @@ def test_a_box_read_without_a_turn_id_alerts(proven_box, fleet):
     [alert] = _alerts("no-turn")
     assert alert.refs == ["CANOPY_WEB_PAT"] and alert.runner_id == fleet["runner"].pk
     assert _alerts() == [alert]
-    body = _unified("no-turn").body
-    assert "stolen or misused runner token" in body and "revoke its token" in body
+    told = _unified("no-turn")
+    assert "stolen or misused runner token" in told.details and "remove its access" in told.body
 
 
 def test_a_proven_box_read_without_a_turn_id_alerts(fleet, sts):
@@ -598,8 +598,8 @@ def test_a_verification_check_still_alerts_but_says_it_is_one(proven_box, fleet)
     assert _alerts("no-turn") == []
     [alert] = _alerts("no-turn-check")
     assert "labelled as a verification check: vault laptop check (by hal@box)" in alert.detail
-    body = _unified("no-turn-check").body
-    assert "verification check" in body and "not proof" in body and "revoke its token" in body
+    told = _unified("no-turn-check")
+    assert "only a check" in told.body and "not proof" in told.details and "remove its access" in told.body
 
 
 def test_a_labelled_check_does_not_use_up_the_hours_real_alert(proven_box, fleet):

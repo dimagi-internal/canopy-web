@@ -126,7 +126,7 @@ def _names(agents) -> str:
     return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def _turn_line(row) -> str:
+def _details_of_turn(row) -> str:
     turn = ((row.context or {}).get("turn") or {})
     if turn.get("found") and turn.get("id"):
         return f" The last refusal was turn {turn['id']}."
@@ -164,29 +164,23 @@ def raise_for(key, now, *, refusals=None) -> Raise | None:
     if len(by_person) == len(agents):
         label = row_label(key, by_person)
         if label == GIVE and runner.fleet_id:
-            title = f"Give the {fleet_name(runner)} fleet access so it can run {names}"
-            fix = ("Give access is one passkey touch in the fleet's Agents section, and it covers "
-                   "every machine of the fleet, now and after replacements.")
+            title = f"Let the {fleet_name(runner)} computers run {names}"
+            fix = "Press Give access and touch your passkey. You do this once for all of these computers."
         elif label == GIVE:
-            title = f"Give {runner.name} access so it can run {names}"
-            fix = ("Give access is one passkey touch on that machine's row in Settings → Your "
-                   "runners.")
+            title = f"Let {runner.name} run {names}"
+            fix = "Press Give access and touch your passkey."
         else:
-            title = f"Confirm {runner.name} so it can run {names}"
-            fix = ("Confirm access is one passkey touch on that machine's row in Settings → Your "
-                   "runners; a keeper then gives it the key within minutes.")
+            title = f"Confirm that {runner.name} may run {names}"
+            fix = "Press Confirm access and touch your passkey. It starts working within minutes."
         url = give_path(key, by_person[0]) if label == GIVE and runner.fleet_id else approve_path(key)
     else:
-        title = f"Give {runner.name} access so it can run {names}"
-        fix = ("An admin of the agent gives it access from the agent's approved machines "
-               "(one passkey touch)." if one else
-               "Each agent's admin gives it access from that agent's approved machines (one "
-               "passkey touch); Confirm access covers the ones its own person can sign for.")
+        title = f"Let {runner.name} run {names}"
+        fix = ("Press Give access and touch your passkey." if one else
+               "Press the button and touch your passkey. Each agent's admin does this for their own agent.")
         admin_agent = next(a for a, route, _ in wait if route != "person")
         url = approve_path(key) if by_person else give_path(key, admin_agent)
-    body = (f"{runner.name} is approved but was never given "
-            f"{'this agent' if one else 'these agents'}' vault key, so every turn it runs for "
-            f"{'it' if one else 'them'} fails on its first secret read. {fix}{_turn_line(newest)}")
+    body = (f"{runner.name} is approved, but it does not have the key to {names}'s saved logins yet, so {names} "
+            f"cannot work on it. {fix}")
     workspace = runner.workspace_id or agents[0].workspace_id
     return Raise(
         subject_key=f"vault_key:{key.pk}",
@@ -195,6 +189,7 @@ def raise_for(key, now, *, refusals=None) -> Raise | None:
         url=url,
         scopes=(f"runner:{runner.pk}", f"workspace:{workspace}", *[f"agent:{a.slug}" for a in agents]),
         body=body,
+        details=f"The machine has no copy of the vault key (zk-wrap-missing).{_details_of_turn(newest)}",
         fingerprint=",".join(a.slug for a in agents),
     )
 

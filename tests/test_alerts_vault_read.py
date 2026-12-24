@@ -50,13 +50,14 @@ def test_a_flagged_read_raises_one_alert_handed_to_the_owner(box, mailoutbox, dj
         _read(box)
     a = _alert()
     assert a.status == Alert.OPEN and a.severity == "blocking"
-    assert a.title == "dimagi-fleet-1 read Ada's secrets outside a turn"
+    assert a.title == "Ada's saved logins were opened while it was not working"
     assert a.url == "/w/dimagi/agents/ada/settings/security#cred-alerts"
-    assert "stolen or misused runner token" in a.body and "Seen 1 time" in a.body
+    assert "dimagi-fleet-1 opened Ada's saved logins" in a.body
+    assert "stolen or misused runner token" in a.details and "Seen 1 time" in a.details
     assert "agent:ada" in a.scopes and f"runner:{box['runner'].pk}" in a.scopes
     assert a.handler_user_id == box["jj"].pk
     (msg,) = mailoutbox  # the hand-off is the one notice, to the owner
-    assert msg.to == ["jj@dimagi.com"] and "outside a turn" in msg.subject
+    assert msg.to == ["jj@dimagi.com"] and "while it was not working" in msg.subject and "runner token" not in msg.body
 
 
 def test_repeats_update_the_same_alert_and_tell_no_one_again(box, mailoutbox, django_capture_on_commit_callbacks):
@@ -68,7 +69,7 @@ def test_repeats_update_the_same_alert_and_tell_no_one_again(box, mailoutbox, dj
         alerts.tick(timezone.now())
     assert Alert.objects.filter(kind=src.KIND).count() == 1
     a = _alert()
-    assert "Seen 3 times" in a.body
+    assert "Seen 3 times" in a.details
     assert a.events.filter(kind=AlertEvent.RAISED).count() == 1
     assert len(mailoutbox) == 1
 
@@ -89,7 +90,7 @@ def test_actions_per_viewer(box):
     mine = src.actions(a, box["jj"])
     assert [x.id for x in mine] == ["pause_runner", "hold_agent", "dismiss"]
     assert mine[0].label == "Pause dimagi-fleet-1" and mine[0].closes and not mine[0].href
-    assert mine[1].label == "Put ada on hold" and mine[1].closes
+    assert mine[1].label == "Put Ada on hold" and mine[1].closes
     assert src.actions(a, box["other"]) == []  # neither the box's nor the agent's admin
 
 

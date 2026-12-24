@@ -23,28 +23,33 @@ import { relativeAge } from '@/lib/relativeAge'
 // personal hide, and there is no "quiet" fold — an open alert stays until the
 // thing underneath is fixed or someone dismisses it. → docs/architecture/alerts.md
 
-/** Source chip text per alert kind; an unknown kind shows its raw name. */
+/** Source chip text per alert kind; an unknown kind says only that it is an alert. */
 export const KIND_LABEL: Record<string, string> = {
-  runner_credential: 'Runner credential',
-  runner_code: 'Runner code',
-  runner_refresh: 'Runner refresh',
-  runner_behind: 'Runner behind',
-  runner_fleet: 'Runner fleet',
-  turn_failure: 'Failures',
-  unclaimable_turns: 'Stuck runs',
-  stalled_turn: 'Stalled run',
-  device_key_pending: 'Device key',
-  vault_key_missing: 'Vault key',
-  vault_read_anomaly: 'Vault read',
-  vault_grant_waiting: 'Vault key wait',
-  vault_rotation_dropped: 'Vault rotation',
-  agent_cant_run: 'Agent routing',
-  agent_token_expiring: 'Agent login',
+  runner_credential: 'Claude sign-in',
+  runner_code: 'Computer',
+  runner_refresh: 'Computer',
+  runner_behind: 'Computer',
+  runner_fleet: 'Computer',
+  device_key_pending: 'Computer',
+  turn_failure: 'Problem',
+  team_turn_failed: 'Problem',
+  stalled_turn: 'Stuck',
+  stuck_message: 'Stuck',
+  unclaimable_turns: 'Stuck',
+  agent_cant_run: 'Agent setup',
+  agent_token_expiring: 'Agent setup',
+  skill_catalog_empty: 'Agent setup',
+  trigger_stopped: 'Agent setup',
+  vault_key_missing: 'Access',
+  vault_grant_waiting: 'Access',
+  vault_rotation_dropped: 'Access',
+  vault_read_anomaly: 'Security',
   approval_request: 'Approval',
-  canopy_projects_off: 'Opted-in repos',
-  team_turn_failed: 'Failed run',
-  trigger_stopped: 'Triggers',
-  transfer_left_open: 'Transfers',
+  canopy_projects_off: 'Setup',
+  transfer_left_open: 'Old copy',
+  reply_latency: 'Slow replies',
+  learning_removal: 'Learning',
+  learning_run_health: 'Learning',
 }
 
 /** Kinds that are a request for the viewer's own yes or no, not a problem to
@@ -54,8 +59,8 @@ const DECISION_KINDS = new Set(['approval_request'])
 export const isDecision = (kind: string): boolean => DECISION_KINDS.has(kind)
 
 const SEVERITIES: { id: AlertSeverity; label: string; dot: string }[] = [
-  { id: 'blocking', label: 'Blocking', dot: 'bg-destructive' },
-  { id: 'action', label: 'Action', dot: 'bg-warning' },
+  { id: 'blocking', label: 'Urgent', dot: 'bg-destructive' },
+  { id: 'action', label: 'To fix', dot: 'bg-warning' },
   { id: 'setup', label: 'Setup', dot: 'bg-muted-foreground' },
 ]
 const DOT: Record<AlertSeverity, string> = Object.fromEntries(SEVERITIES.map((s) => [s.id, s.dot])) as Record<
@@ -295,16 +300,7 @@ function AlertRow({ alert, busy, onAct }: { alert: Alert; busy: boolean; onAct: 
         </button>
         <span className="flex shrink-0 items-center gap-1">
           {actions.map((a) => {
-            // On a decision the buttons are the answer itself, so they say only
-            // that; the "closes / stays open" hint is for fixes.
-            const inner = decision ? a.label : (
-              <>
-                {a.label}
-                <span className={clsx('text-[10px]', a.closes ? 'text-success' : 'text-muted-foreground')}>
-                  {a.closes ? 'closes' : 'stays open'}
-                </span>
-              </>
-            )
+            const inner = a.label
             const cls = buttonVariants({ variant: decision && a.id === 'approve' ? 'default' : 'outline', size: 'xs' })
             if (a.href) {
               // Following a link is logged (fire-and-forget); navigation never waits on it.
@@ -343,12 +339,12 @@ const EVENT_LABEL: Record<string, string> = {
   undismissed: 'Put back', resolved: 'Resolved', reopened: 'Came back', assigned: 'Handed to',
 }
 
-/** The expanded alert: facts, the whole text (the diagnosis first, the raw error
- *  below it, folded when long), and its history, read when first opened. */
+/** The expanded alert: facts, what to do in everyday words, the technical side folded,
+ *  and its history, read when first opened. */
 function AlertDetail({ alert, now }: { alert: Alert; now: Date }): JSX.Element {
   const [history, setHistory] = useState<AlertEvent[] | null>(null)
   const [historyError, setHistoryError] = useState('')
-  const [fullText, setFullText] = useState(false)
+  const [technical, setTechnical] = useState(false)
   useEffect(() => {
     let live = true
     loadAlertHistory(alert.id)
@@ -357,9 +353,6 @@ function AlertDetail({ alert, now }: { alert: Alert; now: Date }): JSX.Element {
     return () => { live = false }
   }, [alert.id])
 
-  const [lead, ...rest] = alert.body.split(/\n\s*\n/)
-  const detail = rest.join('\n\n').trim()
-  const long = detail.length > 600
   const when = (iso: string) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   const facts = [
     `First seen ${when(alert.first_seen_at)} (${relativeAge(alert.first_seen_at, now, { seconds: false })})`,
@@ -377,22 +370,20 @@ function AlertDetail({ alert, now }: { alert: Alert; now: Date }): JSX.Element {
           <> · <Link to={alert.url} className="text-primary hover:underline">Open</Link></>
         )}
       </p>
-      {lead && <p className="m-0 whitespace-pre-wrap text-[13px] text-foreground">{lead.trim()}</p>}
-      {detail && (
+      {alert.body && (
+        <p className="m-0 whitespace-pre-wrap text-[13px] text-foreground" data-testid="alert-body">{alert.body.trim()}</p>
+      )}
+      {alert.details && (
         <div>
-          <pre
-            className={clsx(
-              'm-0 whitespace-pre-wrap break-words rounded border border-border bg-background p-2 font-mono text-[11px] text-foreground-secondary',
-              long && !fullText && 'max-h-28 overflow-hidden',
-            )}
-          >
-            {detail}
-          </pre>
-          {long && (
-            <Button onClick={() => setFullText((v) => !v)}
-              variant="link-muted" size="inline" className="mt-0.5 text-[12px]">
-              {fullText ? 'Show less' : 'Show all'}
-            </Button>
+          <Button onClick={() => setTechnical((v) => !v)} aria-expanded={technical}
+            variant="link-muted" size="inline" className="text-[12px]">
+            <span aria-hidden className="mr-1 inline-block w-2">{technical ? '▾' : '▸'}</span>
+            Technical details
+          </Button>
+          {technical && (
+            <pre className="m-0 mt-1 whitespace-pre-wrap break-words rounded border border-border bg-background p-2 font-mono text-[11px] text-foreground-secondary">
+              {alert.details}
+            </pre>
           )}
         </div>
       )}
@@ -440,7 +431,7 @@ function SourceChip({ kind }: { kind: string }): JSX.Element {
   return (
     <span className={clsx('shrink-0 rounded px-1.5 py-px text-[10px] font-medium uppercase tracking-wide',
       decision ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground')}>
-      {decision ? 'Your decision' : (KIND_LABEL[kind] ?? kind)}
+      {decision ? 'Your decision' : (KIND_LABEL[kind] ?? 'Alert')}
     </span>
   )
 }

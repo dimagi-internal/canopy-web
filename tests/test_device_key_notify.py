@@ -100,7 +100,7 @@ def test_an_active_key_with_a_new_ecdh_key_asks_for_re_approval(box, django_capt
     assert mail.outbox == []
     (alert,) = _alerts()
     assert alert.subject_key.startswith(f"device_key_reapproval:{kid}:ecdh:")
-    assert "needs re-approving" in alert.title and "stays online" in alert.body
+    assert alert.title.startswith("Approve ") and "stays online" in alert.body
 
 
 def test_a_failing_notice_never_fails_the_registration(box, monkeypatch, django_capture_on_commit_callbacks):
@@ -148,7 +148,7 @@ def test_the_notice_names_the_computer_not_its_kernel(box, django_capture_on_com
                       data={**data, "ecdh_public_jwk": _jwk(ec.generate_private_key(ec.SECP256R1()))},
                       HTTP_AUTHORIZATION=f"Bearer {box['pat']}")
     (alert,) = _alerts()
-    assert "the canopy runner on the Mac named DIM-SA-A126" in alert.body
+    assert "(the Mac named DIM-SA-A126)" in alert.body
     assert "Darwin" not in alert.body
 
 
