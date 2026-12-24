@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
+import type * as AgentsApi from '@/api/agents'
 
-const listMcpServers = vi.fn()
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  listMcpServers: (...a: unknown[]) => listMcpServers(...a),
+const listMcpServers = vi.fn<typeof AgentsApi.listMcpServers>()
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  listMcpServers: (...a) => listMcpServers(...a),
 }))
 
 const { McpServersPage } = await import('./McpServersPage')

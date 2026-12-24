@@ -4,14 +4,20 @@
 // a device key + granting it in ONE passkey touch. The REAL crypto module runs;
 // only the REST calls and the WebAuthn ceremony are mocked.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as VaultApi from '@/api/vault'
+import type * as DeviceKeysApi from '@/api/deviceKeys'
+import type { ZkStateOut } from '@/api/vault'
+import { sent } from '@/testing/vault'
+import type { RecoveryWrap, VaultWrap } from './zk'
+import { partial, type DeepPartial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  getKeyset: vi.fn(), putKeyset: vi.fn(), getZkState: vi.fn(), enableZk: vi.fn(), addZkWraps: vi.fn(),
-  putZkValues: vi.fn(), rotateZk: vi.fn(), addZkEndorsements: vi.fn(), addMyZkWraps: vi.fn(),
+  getKeyset: vi.fn<typeof VaultApi.getKeyset>(), putKeyset: vi.fn<typeof VaultApi.putKeyset>(), getZkState: vi.fn<typeof VaultApi.getZkState>(), enableZk: vi.fn<typeof VaultApi.enableZk>(), addZkWraps: vi.fn<typeof VaultApi.addZkWraps>(),
+  putZkValues: vi.fn<typeof VaultApi.putZkValues>(), rotateZk: vi.fn<typeof VaultApi.rotateZk>(), addZkEndorsements: vi.fn<typeof VaultApi.addZkEndorsements>(), addMyZkWraps: vi.fn<typeof VaultApi.addMyZkWraps>(),
 }))
-vi.mock('@/api/vault', () => api)
-const { approveRunnerDeviceKey } = vi.hoisted(() => ({ approveRunnerDeviceKey: vi.fn() }))
-vi.mock('@/api/deviceKeys', () => ({ approveRunnerDeviceKey }))
+vi.mock(import('@/api/vault'), () => api)
+const { approveRunnerDeviceKey } = vi.hoisted(() => ({ approveRunnerDeviceKey: vi.fn<typeof DeviceKeysApi.approveRunnerDeviceKey>() }))
+vi.mock(import('@/api/deviceKeys'), () => ({ approveRunnerDeviceKey }))
 const prf = vi.hoisted(() => ({ assertWithPrf: vi.fn() }))
 vi.mock('@/vault/prf', async (orig) => ({ ...(await orig<typeof import('./prf')>()), ...prf }))
 
@@ -30,9 +36,9 @@ function unlocked(me: Awaited<ReturnType<typeof principal>>) {
   return async () => ({ userId: USER, privateKey: me.privateKey, publicJwk: me.publicJwk })
 }
 
-function baseState(over: Record<string, unknown> = {}) {
-  return { agent: 'eva', agent_id: AGENT_ID, enabled: true, kv: 1, rotation_recommended: false, values: null,
-           wraps: [], pending: [], sealed: [], ...over }
+function baseState(over: DeepPartial<ZkStateOut> = {}) {
+  return partial<ZkStateOut>({ agent: 'eva', agent_id: AGENT_ID, enabled: true, kv: 1, rotation_recommended: false, values: null,
+           wraps: [], pending: [], sealed: [], ...over })
 }
 
 beforeEach(() => {
@@ -119,7 +125,7 @@ describe('born zero-knowledge (kv 0)', () => {
   it('creating the vault key opens each sealed value with my keyset', async () => {
     const me = await principal()
     const stored = await zk.sealValue('kin', AGENT_ID, 'kindora', 0, [{ kind: 'member', target: USER, publicJwk: me.publicJwk }])
-    api.getKeyset.mockResolvedValue({ user_id: USER, exists: true, public_jwk: me.publicJwk, seals: [], passkeys: [] })
+    api.getKeyset.mockResolvedValue(partial({ user_id: USER, exists: true, public_jwk: me.publicJwk, seals: [], passkeys: [] }))
     api.getZkState.mockResolvedValue(baseState({ kv: 0, values: { kindora: stored }, sealed: ['kindora'],
       pending: [{ kind: 'member', target: USER, public_jwk: me.publicJwk }] }))
     api.enableZk.mockResolvedValue(baseState())
@@ -127,7 +133,7 @@ describe('born zero-knowledge (kv 0)', () => {
     const code = ready.code
     await ready.commit()
     const body = api.enableZk.mock.calls[0][1]
-    const rec = body.wraps.find((w: { kind: string }) => w.kind === 'recovery').wrap
+    const rec = sent<RecoveryWrap>(body.wraps.find((w) => w.kind === 'recovery')?.wrap)
     const vk = await zk.unwrapRecovery(rec, AGENT_ID, 1, zk.parseRecoveryCode(code))
     expect(await zk.decryptValue(vk, AGENT_ID, 'kindora', 1, body.values[0].value_zk)).toBe('kin')
   })
@@ -137,7 +143,7 @@ describe('born zero-knowledge (kv 0)', () => {
     const stored = await zk.sealValue('kin', AGENT_ID, 'kindora', 0, [
       { kind: 'member', target: USER, publicJwk: me.publicJwk },
       { kind: 'device', target: device.jkt, publicJwk: device.publicJwk }])
-    api.getKeyset.mockResolvedValue({ user_id: USER, exists: true, public_jwk: me.publicJwk, seals: [], passkeys: [] })
+    api.getKeyset.mockResolvedValue(partial({ user_id: USER, exists: true, public_jwk: me.publicJwk, seals: [], passkeys: [] }))
     api.getZkState.mockResolvedValue(baseState({ kv: 0, values: { kindora: stored }, sealed: ['kindora'],
       pending: [{ kind: 'device', target: 'dk1', public_jwk: device.publicJwk, ecdh_jkt: device.jkt },
                 { kind: 'member', target: USER, public_jwk: me.publicJwk }] }))
@@ -147,15 +153,15 @@ describe('born zero-knowledge (kv 0)', () => {
     expect(await ops.makeFirstKey('eva', withScalar)).toBe(true)
     const body = api.enableZk.mock.calls[0][1]
     // Me and the machine that read the kv-0 value; no recovery code shown (mine covers it).
-    expect(body.wraps.map((w: { kind: string; target?: string }) => `${w.kind}:${w.target ?? ''}`).sort())
+    expect(body.wraps.map((w) => `${w.kind}:${w.target ?? ''}`).sort())
       .toEqual(['device:dk1', `member:${USER}`])
     // The machine opens the new key with its own key, and reads the value under it.
-    const devWrap = body.wraps.find((w: { kind: string }) => w.kind === 'device').wrap
+    const devWrap = sent<VaultWrap>(body.wraps.find((w) => w.kind === 'device')?.wrap)
     const vkDevice = await zk.unwrapEcdhEs(devWrap, device.privateKey, device.publicJwk, zk.deviceInfo(AGENT_ID, 1, device.jkt))
     expect(await zk.decryptValue(vkDevice, AGENT_ID, 'kindora', 1, body.values[0].value_zk)).toBe('kin')
     // What I wrapped to, I vouch for (zk-v1 §7), as Grant pending does.
     expect(JSON.stringify(api.addZkEndorsements.mock.calls)).toContain(device.jkt)
-    const mine = body.wraps.find((w: { kind: string }) => w.kind === 'member')
+    const mine = body.wraps.find((w) => w.kind === 'member')
     const vk = await ops.openVk({ ...baseState(), wraps: [{ ...mine, kv: 1, current: true }] } as never,
       await unlocked(me)() as never)
     expect(await zk.decryptValue(vk, AGENT_ID, 'kindora', 1, body.values[0].value_zk)).toBe('kin')
@@ -174,10 +180,10 @@ describe('approve = wrap', () => {
     const vk = zk.randomBytes(32)
     const prfOut = zk.randomBytes(32)
     const seal = await zk.sealUserKey(me.scalar, USER, 'cred-1', prfOut)
-    api.getKeyset.mockResolvedValue({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
-                                      seals: [seal], passkeys: [] })
+    api.getKeyset.mockResolvedValue(partial({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
+                                      seals: [seal], passkeys: [] }))
     prf.assertWithPrf.mockResolvedValue({ cred: 'cred-1', prf: prfOut })
-    approveRunnerDeviceKey.mockResolvedValue({ id: 'dk1', status: 'active', zk_pending_agents: ['eva'] })
+    approveRunnerDeviceKey.mockResolvedValue(partial({ id: 'dk1', status: 'active', zk_pending_agents: ['eva'] }))
     const myWrap = await zk.wrapEcdhEs(vk, me.publicJwk, zk.memberInfo(AGENT_ID, 1, USER))
     const state = baseState({
       wraps: [{ kind: 'member', kv: 1, target: USER, current: true, wrap: myWrap }],
@@ -191,7 +197,7 @@ describe('approve = wrap', () => {
     expect(prf.assertWithPrf.mock.invocationCallOrder[0]).toBeLessThan(approveRunnerDeviceKey.mock.invocationCallOrder[0])
     expect(out).toMatchObject({ granted: ['eva'], failed: [] })
     const { wraps } = api.addZkWraps.mock.calls[0][1]
-    expect(Array.from(await zk.unwrapEcdhEs(wraps[0].wrap, device.privateKey, device.publicJwk,
+    expect(Array.from(await zk.unwrapEcdhEs(sent<VaultWrap>(wraps[0].wrap), device.privateKey, device.publicJwk,
       zk.deviceInfo(AGENT_ID, 1, device.jkt)))).toEqual(Array.from(vk))
   })
 
@@ -199,13 +205,13 @@ describe('approve = wrap', () => {
     const me = await principal(), device = await principal()
     const prfOut = zk.randomBytes(32)
     const seal = await zk.sealUserKey(me.scalar, USER, 'cred-1', prfOut)
-    api.getKeyset.mockResolvedValue({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
-                                      seals: [seal, { alg: 'recovery' }], passkeys: [] })
+    api.getKeyset.mockResolvedValue(partial({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
+                                      seals: [seal, { alg: 'recovery' }], passkeys: [] }))
     prf.assertWithPrf.mockResolvedValue({ cred: 'cred-1', prf: prfOut })
-    approveRunnerDeviceKey.mockResolvedValue({ id: 'dk1', status: 'active', zk_pending_agents: ['eva'] })
+    approveRunnerDeviceKey.mockResolvedValue(partial({ id: 'dk1', status: 'active', zk_pending_agents: ['eva'] }))
     const stored = await zk.sealValue('kin', AGENT_ID, 'kindora', 0,
       [{ kind: 'member', target: USER, publicJwk: me.publicJwk }])
-    const devicePending = { kind: 'device', target: 'dk1', public_jwk: device.publicJwk, ecdh_jkt: device.jkt }
+    const devicePending = { kind: 'device' as const, target: 'dk1', public_jwk: device.publicJwk, ecdh_jkt: device.jkt }
     api.getZkState.mockResolvedValueOnce(baseState({ kv: 0, values: { kindora: stored }, sealed: ['kindora'],
       pending: [{ kind: 'member', target: USER, public_jwk: me.publicJwk }, devicePending] }))
     api.getZkState.mockResolvedValueOnce(baseState({ kv: 0, values: { kindora: stored }, sealed: ['kindora'],
@@ -216,9 +222,9 @@ describe('approve = wrap', () => {
     expect(prf.assertWithPrf).toHaveBeenCalledTimes(1)
     expect(out).toMatchObject({ granted: ['eva'], failed: [] })
     const body = api.enableZk.mock.calls[0][1]
-    expect(body.wraps.map((w: { kind: string }) => w.kind).sort()).toEqual(['device', 'member'])  // no per-agent code
-    const dw = body.wraps.find((w: { kind: string }) => w.kind === 'device')
-    const vk = await zk.unwrapEcdhEs(dw.wrap, device.privateKey, device.publicJwk, zk.deviceInfo(AGENT_ID, 1, device.jkt))
+    expect(body.wraps.map((w) => w.kind).sort()).toEqual(['device', 'member'])  // no per-agent code
+    const dw = body.wraps.find((w) => w.kind === 'device')
+    const vk = await zk.unwrapEcdhEs(sent<VaultWrap>(dw?.wrap), device.privateKey, device.publicJwk, zk.deviceInfo(AGENT_ID, 1, device.jkt))
     expect(await zk.decryptValue(vk, AGENT_ID, 'kindora', 1, body.values[0].value_zk)).toBe('kin')
   })
 
@@ -226,11 +232,11 @@ describe('approve = wrap', () => {
     const me = await principal(), device = await principal()
     const prfOut = zk.randomBytes(32)
     const seal = await zk.sealUserKey(me.scalar, USER, 'cred-1', prfOut)
-    api.getKeyset.mockResolvedValue({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
-                                      seals: [seal], passkeys: [] })
+    api.getKeyset.mockResolvedValue(partial({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
+                                      seals: [seal], passkeys: [] }))
     prf.assertWithPrf.mockResolvedValue({ cred: 'cred-1', prf: prfOut })
-    approveRunnerDeviceKey.mockResolvedValue({ id: 'dk1', status: 'active', zk_pending_agents: ['eva'],
-                                               ecdh_jkt: device.jkt, ecdh_public_jwk: device.publicJwk })
+    approveRunnerDeviceKey.mockResolvedValue(partial({ id: 'dk1', status: 'active', zk_pending_agents: ['eva'],
+                                               ecdh_jkt: device.jkt, ecdh_public_jwk: device.publicJwk }))
     // kv 1 and no wrap of mine: I cannot open the vault key, so the grant fails.
     api.getZkState.mockResolvedValue(baseState({
       pending: [{ kind: 'device', target: 'dk1', public_jwk: device.publicJwk, ecdh_jkt: device.jkt }] }))
@@ -250,12 +256,12 @@ describe('approve = wrap', () => {
     const me = await principal(), device = await principal()
     const prfOut = zk.randomBytes(32)
     const seal = await zk.sealUserKey(me.scalar, USER, 'cred-1', prfOut)
-    api.getKeyset.mockResolvedValue({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
-                                      seals: [seal], passkeys: [] })
+    api.getKeyset.mockResolvedValue(partial({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
+                                      seals: [seal], passkeys: [] }))
     prf.assertWithPrf.mockResolvedValue({ cred: 'cred-1', prf: prfOut })
-    approveRunnerDeviceKey.mockResolvedValue({ id: 'dk1', status: 'active', zk_pending_agents: [],
+    approveRunnerDeviceKey.mockResolvedValue(partial({ id: 'dk1', status: 'active', zk_pending_agents: [],
       zk_vouch_agents: [{ slug: 'gshubdesk', agent_id: AGENT_ID }],
-      ecdh_jkt: device.jkt, ecdh_public_jwk: device.publicJwk })
+      ecdh_jkt: device.jkt, ecdh_public_jwk: device.publicJwk }))
     api.addZkEndorsements.mockResolvedValue({ stored: 1 })
     const out = await ops.approveAndGrant('dk1', [], vi.fn())
     expect(out.vouched).toEqual(['gshubdesk'])
@@ -272,12 +278,12 @@ describe('approve = wrap', () => {
     const myWrap = await zk.wrapEcdhEs(vk, me.publicJwk, zk.memberInfo(AGENT_ID, 1, USER))
     const prfOut = zk.randomBytes(32)
     const seal = await zk.sealUserKey(me.scalar, USER, 'cred-1', prfOut)
-    api.getKeyset.mockResolvedValue({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
-                                      seals: [seal], passkeys: [] })
+    api.getKeyset.mockResolvedValue(partial({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
+                                      seals: [seal], passkeys: [] }))
     prf.assertWithPrf.mockResolvedValue({ cred: 'cred-1', prf: prfOut })
-    approveRunnerDeviceKey.mockResolvedValue({ id: 'dk1', status: 'active', zk_pending_agents: [],
+    approveRunnerDeviceKey.mockResolvedValue(partial({ id: 'dk1', status: 'active', zk_pending_agents: [],
       zk_vouch_agents: [{ slug: 'eva', agent_id: AGENT_ID, kv: 1, my_wrap: myWrap }],
-      ecdh_jkt: device.jkt, ecdh_public_jwk: device.publicJwk })
+      ecdh_jkt: device.jkt, ecdh_public_jwk: device.publicJwk }))
     api.addZkEndorsements.mockResolvedValue({ stored: 1 })
     api.addMyZkWraps.mockResolvedValue({ granted: 1 })
     const out = await ops.approveAndGrant('dk1', [], vi.fn())
@@ -288,7 +294,7 @@ describe('approve = wrap', () => {
     expect(body.kv).toBe(1)
     expect(body.wraps).toHaveLength(1)
     expect(body.wraps[0]).toMatchObject({ kind: 'device', target: 'dk1' })
-    const opened = await zk.unwrapEcdhEs(body.wraps[0].wrap, device.privateKey, device.publicJwk,
+    const opened = await zk.unwrapEcdhEs(sent<VaultWrap>(body.wraps[0].wrap), device.privateKey, device.publicJwk,
       zk.deviceInfo(AGENT_ID, 1, device.jkt))
     expect(Array.from(opened)).toEqual(Array.from(vk))
   })
@@ -297,12 +303,12 @@ describe('approve = wrap', () => {
     const me = await principal(), device = await principal()
     const prfOut = zk.randomBytes(32)
     const seal = await zk.sealUserKey(me.scalar, USER, 'cred-1', prfOut)
-    api.getKeyset.mockResolvedValue({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
-                                      seals: [seal], passkeys: [] })
+    api.getKeyset.mockResolvedValue(partial({ user_id: USER, exists: true, public_jwk: me.publicJwk, prf_input: 'cHJm',
+                                      seals: [seal], passkeys: [] }))
     prf.assertWithPrf.mockResolvedValue({ cred: 'cred-1', prf: prfOut })
-    approveRunnerDeviceKey.mockResolvedValue({ id: 'dk1', status: 'active', zk_pending_agents: [],
+    approveRunnerDeviceKey.mockResolvedValue(partial({ id: 'dk1', status: 'active', zk_pending_agents: [],
       zk_vouch_agents: [{ slug: 'eva', agent_id: AGENT_ID, kv: 1, my_wrap: null }],
-      ecdh_jkt: device.jkt, ecdh_public_jwk: device.publicJwk })
+      ecdh_jkt: device.jkt, ecdh_public_jwk: device.publicJwk }))
     api.addZkEndorsements.mockResolvedValue({ stored: 1 })
     const out = await ops.approveAndGrant('dk1', [], vi.fn())
     expect(out.vouched).toEqual(['eva'])
@@ -310,7 +316,7 @@ describe('approve = wrap', () => {
   })
 
   it('a key no zero-knowledge agent waits on is just approved', async () => {
-    approveRunnerDeviceKey.mockResolvedValue({ id: 'dk1', status: 'active', zk_pending_agents: [] })
+    approveRunnerDeviceKey.mockResolvedValue(partial({ id: 'dk1', status: 'active', zk_pending_agents: [] }))
     const out = await ops.approveAndGrant('dk1', [], vi.fn())
     expect(out.granted).toEqual([])
     expect(prf.assertWithPrf).not.toHaveBeenCalled()

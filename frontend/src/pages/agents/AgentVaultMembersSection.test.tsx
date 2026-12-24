@@ -5,24 +5,27 @@
 // since a linked one goes with the person's access to the agent.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as VaultApi from '@/api/vault'
+import type { VaultMembersOut } from '@/api/vault'
+import { partial } from '@/testing/partial'
 
 const { getVaultMembers, addVaultMember, removeVaultMember, setVaultAgentLink } = vi.hoisted(() => ({
-  getVaultMembers: vi.fn(),
-  addVaultMember: vi.fn(),
-  removeVaultMember: vi.fn(),
-  setVaultAgentLink: vi.fn(),
+  getVaultMembers: vi.fn<typeof VaultApi.getVaultMembers>(),
+  addVaultMember: vi.fn<typeof VaultApi.addVaultMember>(),
+  removeVaultMember: vi.fn<typeof VaultApi.removeVaultMember>(),
+  setVaultAgentLink: vi.fn<typeof VaultApi.setVaultAgentLink>(),
 }))
-vi.mock('@/api/vault', () => ({ getVaultMembers, addVaultMember, removeVaultMember, setVaultAgentLink }))
+vi.mock(import('@/api/vault'), () => ({ getVaultMembers, addVaultMember, removeVaultMember, setVaultAgentLink }))
 
 const { AgentVaultMembersSection } = await import('./AgentVaultMembersSection')
 
-const STATE = {
+const STATE = partial<VaultMembersOut>({
   vault_id: 'v1', kind: 'agent', name: 'ace', agent_link: { linked: true, role: 'member' }, you: 'owner',
   members: [
     { user_id: 1, email: 'jj@dimagi.com', role: 'owner', sources: ['agent:ace'], has_vault_key: true },
     { user_id: 2, email: 'tm@dimagi.com', role: 'member', sources: ['direct'], has_vault_key: false },
   ],
-}
+})
 
 afterEach(() => {
   cleanup()

@@ -6,20 +6,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type * as AgentsApi from '@/api/agents'
+import type * as WorkApi from '@/api/work'
+import { partial, type DeepPartial } from '@/testing/partial'
+import type { Project } from '@/api/work'
 
 const { agentProjects, workProjects, createWorkspaceProject, ctx } = vi.hoisted(() => ({
-  agentProjects: vi.fn(async () => [] as unknown[]),
-  workProjects: vi.fn(async () => [] as unknown[]),
-  createWorkspaceProject: vi.fn(async () => ({ url: '/w/connect/projects/launch' })),
+  agentProjects: vi.fn<typeof AgentsApi.listProjects>(async () => []),
+  workProjects: vi.fn<typeof WorkApi.listProjects>(async () => []),
+  createWorkspaceProject: vi.fn<typeof WorkApi.createWorkspaceProject>(async () => partial({ url: '/w/connect/projects/launch' })),
   ctx: { canEdit: true, waiting: 0, refreshWaiting: () => {} },
 }))
 
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
   listProjects: agentProjects,
 }))
-vi.mock('@/api/work', async (orig) => ({
-  ...(await orig<typeof import('@/api/work')>()),
+vi.mock(import('@/api/work'), async (orig) => ({
+  ...(await orig()),
   listProjects: workProjects,
   createWorkspaceProject,
 }))
@@ -34,14 +38,14 @@ vi.mock('react-router-dom', async (orig) => ({
 
 const { AgentProjectsSection } = await import('./AgentProjectsSection')
 
-function project(over: Record<string, unknown> = {}) {
-  return {
+function project(over: DeepPartial<Project> = {}) {
+  return partial<Project>({
     id: 1, agent_slug: 'eva', member_agents: ['eva'], workspace: 'connect', handle: 'enterprise', ext_id: 'P1',
     address: 'connect/enterprise', url: '/w/connect/projects/enterprise', name: 'Connect Enterprise',
     outcome: 'A clear explanation', status: 'active', owner_email: 'jonathan@dimagi.com', health: 'on_track',
     update_missing: false, task_count: 4, done_task_count: 1, open_task_count: 3, waiting_task_count: 1,
     created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-05T00:00:00Z', ...over,
-  }
+  })
 }
 
 function show() {

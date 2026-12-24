@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
+import type * as AgentsApi from '@/api/agents'
+import type * as WorkApi from '@/api/work'
 
-const listMyTasks = vi.fn()
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  listMyTasks: (...a: unknown[]) => listMyTasks(...a),
+const listMyTasks = vi.fn<typeof AgentsApi.listMyTasks>()
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  listMyTasks: (...a) => listMyTasks(...a),
 }))
-const updateTask = vi.fn()
-vi.mock('@/api/work', async (orig) => ({
-  ...(await orig<typeof import('@/api/work')>()),
-  updateTask: (...a: unknown[]) => updateTask(...a),
+const updateTask = vi.fn<typeof WorkApi.updateTask>()
+vi.mock(import('@/api/work'), async (orig) => ({
+  ...(await orig()),
+  updateTask: (...a) => updateTask(...a),
 }))
 vi.mock('@/components/work/useDirectory', () => ({
   useDirectory: () => ({ people: [], agents: [], labels: [], projects: [] }),

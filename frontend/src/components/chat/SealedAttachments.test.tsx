@@ -7,11 +7,12 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { generateKeyPair } from '@/vault/zk'
 import { sealAttachment } from '@/vault/sealedFiles'
+import type * as ChatApi from '@/api/chat'
 
-const fetchSealedAttachment = vi.fn()
-vi.mock('@/api/chat', () => ({
-  fetchSealedAttachment: (...a: unknown[]) => fetchSealedAttachment(...a),
-  listSealedAttachments: vi.fn(),
+const fetchSealedAttachment = vi.fn<typeof ChatApi.fetchSealedAttachment>()
+vi.mock(import('@/api/chat'), () => ({
+  fetchSealedAttachment: (...a) => fetchSealedAttachment(...a),
+  listSealedAttachments: vi.fn<typeof ChatApi.listSealedAttachments>(),
 }))
 
 const { LOCKED_FILE, SealedAttachments, sealedAttachmentHost } = await import('./SealedAttachments')

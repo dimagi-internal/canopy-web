@@ -3,16 +3,18 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { openMenu as openTrigger } from '@/testing/interact'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type * as WorkApi from '@/api/work'
+import type * as LearningApi from '@/api/learning'
 
-const getMySessionLearning = vi.fn()
-vi.mock('@/api/learning', () => ({
+const getMySessionLearning = vi.fn<typeof LearningApi.getMySessionLearning>()
+vi.mock(import('@/api/learning'), () => ({
   getMySessionLearning,
-  removeMySession: vi.fn(),
-  restoreMySession: vi.fn(),
-  declareMySessionProject: vi.fn(),
-  undeclareMySessionProject: vi.fn(),
+  removeMySession: vi.fn<typeof LearningApi.removeMySession>(),
+  restoreMySession: vi.fn<typeof LearningApi.restoreMySession>(),
+  declareMySessionProject: vi.fn<typeof LearningApi.declareMySessionProject>(),
+  undeclareMySessionProject: vi.fn<typeof LearningApi.undeclareMySessionProject>(),
 }))
-vi.mock('@/api/work', () => ({ listProjects: vi.fn().mockResolvedValue([]) }))
+vi.mock(import('@/api/work'), () => ({ listProjects: vi.fn<typeof WorkApi.listProjects>().mockResolvedValue([]) }))
 
 const { ChatSessionMenu } = await import('./ChatSessionMenu')
 
@@ -39,7 +41,7 @@ async function openMenu() {
 
 describe('ChatSessionMenu — Learning…', () => {
   it('shows a participant the item, marked when removed, and opens the control', async () => {
-    getMySessionLearning.mockResolvedValue({ session_id: 's1', excluded: true, projects: [] })
+    getMySessionLearning.mockResolvedValue({ session_id: 's1', excluded: true, elsewhere: false, projects: [] })
     renderWithRouter(<ChatSessionMenu {...props} />)
     await waitFor(() => expect(getMySessionLearning).toHaveBeenCalledWith('s1'))
     await openMenu()

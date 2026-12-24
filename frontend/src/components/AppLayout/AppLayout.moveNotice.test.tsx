@@ -7,20 +7,22 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import type { WorkspaceOut } from '@/api/workspaces'
 import { makeMe } from '@/testing/factories'
 import type { AgentRosterRow } from '@/api/agents'
+import type * as WorkspacesApi from '@/api/workspaces'
+import type * as AgentsApi from '@/api/agents'
 
-const listWorkspaces = vi.fn<() => Promise<WorkspaceOut[]>>()
-vi.mock('@/api/workspaces', () => ({ listWorkspaces }))
+const listWorkspaces = vi.fn<typeof WorkspacesApi.listWorkspaces>()
+vi.mock(import('@/api/workspaces'), () => ({ listWorkspaces }))
 
 // The client pins the tenant from the URL (client.v2's rewrite), so answer by
 // the URL the page is on when it asks — the same thing the server keys on.
 let currentWorkspace = ''
 const AGENTS: Record<string, string[]> = { strategy: [], connect: ['ace', 'hal'] }
-const listAgentRoster = vi.fn(async () =>
+const listAgentRoster = vi.fn<typeof AgentsApi.listAgentRoster>(async () =>
   (AGENTS[currentWorkspace] ?? []).map(
     (slug) => ({ slug, name: slug.toUpperCase(), url: `/w/${currentWorkspace}/agents/${slug}` }) as unknown as AgentRosterRow,
   ),
 )
-vi.mock('@/api/agents', () => ({ listAgentRoster }))
+vi.mock(import('@/api/agents'), () => ({ listAgentRoster }))
 
 const { AppLayout, SWITCHED } = await import('./AppLayout')
 const { AgentsPage } = await import('@/pages/AgentsPage')

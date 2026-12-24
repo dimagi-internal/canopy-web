@@ -2,9 +2,11 @@
 // the record, counts as them only through a succession their old key signed.
 import { describe, expect, it, vi } from 'vitest'
 import type { ZkStateOut } from '@/api/vault'
+import type * as VaultApi from '@/api/vault'
+import { partial } from '@/testing/partial'
 
-const { getKeyset } = vi.hoisted(() => ({ getKeyset: vi.fn() }))
-vi.mock('@/api/vault', async (orig) => ({ ...(await orig<typeof import('@/api/vault')>()), getKeyset }))
+const { getKeyset } = vi.hoisted(() => ({ getKeyset: vi.fn<typeof VaultApi.getKeyset>() }))
+vi.mock(import('@/api/vault'), async (orig) => ({ ...(await orig()), getKeyset }))
 
 const { writeRecord } = await import('./record')
 const zk = await import('./zk')
@@ -28,14 +30,14 @@ describe('writeRecord after a key succession', () => {
     const succession = await zk.signSuccession(old, next.publicJwk)
     const link = { user_id: '7', old_jkt: await zk.jkt(old.publicJwk), new_jkt: await zk.jkt(next.publicJwk),
                    old_jwk: old.publicJwk, ...succession }
-    getKeyset.mockResolvedValue({ successions: [link] })
+    getKeyset.mockResolvedValue(partial({ successions: [link] }))
     const put = putter()
     expect(await writeRecord(s2, vk, next, () => {}, put, async () => s2)).toBe(true)
     const rec = JSON.parse(await zk.decryptValue(vk, '42', '~keeper-pins', 1, put.mock.calls[0][0].value))
     expect(rec.body.people['7'].jkt).toBe(await zk.jkt(next.publicJwk))
 
     // A new key with no succession from the recorded one is not an admin of the record.
-    getKeyset.mockResolvedValue({ successions: [{ ...link, sig: succession.sig.replace(/^./, (c) => (c === 'A' ? 'B' : 'A')) }] })
+    getKeyset.mockResolvedValue(partial({ successions: [{ ...link, sig: succession.sig.replace(/^./, (c) => (c === 'A' ? 'B' : 'A')) }] }))
     const put2 = putter()
     expect(await writeRecord(s2, vk, next, () => {}, put2, async () => s2)).toBe(false)
     expect(put2).not.toHaveBeenCalled()

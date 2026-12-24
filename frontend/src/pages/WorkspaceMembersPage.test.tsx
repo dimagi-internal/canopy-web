@@ -6,22 +6,23 @@ import { Route, Routes } from 'react-router-dom'
 import type { MemberOut, InviteOut, WorkspaceOut } from '@/api/workspaces'
 import { ApiError } from '@/api/problem'
 import { makeMe, makeWorkspace } from '@/testing/factories'
+import type * as WorkspacesApi from '@/api/workspaces'
 
 // vi.mock is hoisted above these declarations, but the factories aren't invoked
 // until the dynamic `import('./WorkspaceMembersPage')` below actually pulls in
 // '@/api/workspaces' — same pattern as
 // RunnerAssignments.test.tsx / ChatSessionsPanel.test.tsx.
-const listMembers = vi.fn<(slug: string) => Promise<MemberOut[]>>()
-const removeMember = vi.fn<(slug: string, userId: number) => Promise<void>>()
-const setMemberRole = vi.fn<(slug: string, userId: number, role: string) => Promise<MemberOut>>()
-const listInvites = vi.fn<(slug: string) => Promise<InviteOut[]>>()
-const createInvite = vi.fn<(slug: string, email: string, role: string) => Promise<InviteOut>>()
-const revokeInvite = vi.fn<(slug: string, inviteId: number) => Promise<void>>()
-const listTeamCandidates = vi.fn<(slug: string) => Promise<unknown[]>>()
-const addTreeMember = vi.fn<(slug: string, userId: number, role: string) => Promise<MemberOut>>()
-const reissueInvite = vi.fn<(slug: string, inviteId: number) => Promise<InviteOut>>()
+const listMembers = vi.fn<typeof WorkspacesApi.listMembers>()
+const removeMember = vi.fn<typeof WorkspacesApi.removeMember>()
+const setMemberRole = vi.fn<typeof WorkspacesApi.setMemberRole>()
+const listInvites = vi.fn<typeof WorkspacesApi.listInvites>()
+const createInvite = vi.fn<typeof WorkspacesApi.createInvite>()
+const revokeInvite = vi.fn<typeof WorkspacesApi.revokeInvite>()
+const listTeamCandidates = vi.fn<typeof WorkspacesApi.listTeamCandidates>()
+const addTreeMember = vi.fn<typeof WorkspacesApi.addTreeMember>()
+const reissueInvite = vi.fn<typeof WorkspacesApi.reissueInvite>()
 
-vi.mock('@/api/workspaces', () => ({
+vi.mock(import('@/api/workspaces'), () => ({
   listMembers,
   removeMember,
   setMemberRole,

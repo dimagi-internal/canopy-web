@@ -7,12 +7,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
 import { renderWithRouter } from '@/testing/render'
+import type * as WorkApi from '@/api/work'
+import type { Project } from '@/api/work'
+import { partial, type DeepPartial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  listProjects: vi.fn(async () => [] as unknown[]),
-  createWorkspaceProject: vi.fn(),
+  listProjects: vi.fn<typeof WorkApi.listProjects>(async () => []),
+  createWorkspaceProject: vi.fn<typeof WorkApi.createWorkspaceProject>(),
 }))
-vi.mock('@/api/work', async (orig) => ({ ...(await orig<typeof import('@/api/work')>()), ...api }))
+vi.mock(import('@/api/work'), async (orig) => ({ ...(await orig()), ...api }))
 vi.mock('@/components/work/useDirectory', () => ({
   useDirectory: () => ({
     people: [{ user_id: 1, email: 'jj@dimagi.com' }],
@@ -34,7 +37,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-const project = (over: Record<string, unknown>) => ({
+const project = (over: DeepPartial<Project>) => partial<Project>({
   id: 1, agent_slug: 'eva', workspace: 'dimagi', handle: 'idm-talk', steward_slug: 'eva', member_agents: ['eva', 'hal'],
   address: 'dimagi/idm-talk', url: '/w/dimagi/projects/idm-talk', ext_id: 'P1', name: 'IDM talk', outcome: 'A talk',
   status: 'active', owner_email: 'jj@dimagi.com', health: 'on_track', update_missing: false, target_date: '2026-11-15',

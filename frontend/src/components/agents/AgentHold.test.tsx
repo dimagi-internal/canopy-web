@@ -3,11 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import type { AgentHold } from '@/api/agents'
+import type * as AgentsApi from '@/api/agents'
 
-const holdAgent = vi.fn<(slug: string, note: string) => Promise<AgentHold>>()
-const releaseAgentHold = vi.fn<(slug: string) => Promise<AgentHold>>()
+const holdAgent = vi.fn<typeof AgentsApi.holdAgent>()
+const releaseAgentHold = vi.fn<typeof AgentsApi.releaseAgentHold>()
 
-vi.mock('@/api/agents', () => ({ holdAgent, releaseAgentHold }))
+vi.mock(import('@/api/agents'), () => ({ holdAgent, releaseAgentHold }))
 
 const { AgentHoldBanner, AgentHoldControl } = await import('./AgentHold')
 

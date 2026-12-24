@@ -3,9 +3,10 @@
 // client, the reason it gave and when it was last seen. Nothing for someone who may not read it.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import type * as StoredLoginApi from '@/api/storedLogin'
 
-const api = vi.hoisted(() => ({ listStoredLoginUses: vi.fn() }))
-vi.mock('@/api/storedLogin', () => api)
+const api = vi.hoisted(() => ({ listStoredLoginUses: vi.fn<typeof StoredLoginApi.listStoredLoginUses>() }))
+vi.mock(import('@/api/storedLogin'), () => api)
 
 const { AgentStoredLoginUses } = await import('./AgentStoredLoginUses')
 

@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as WorkApi from '@/api/work'
 
-const listProjectMembers = vi.fn()
-const addProjectMember = vi.fn()
-const removeProjectMember = vi.fn()
-vi.mock('@/api/work', async (orig) => ({
-  ...(await orig<typeof import('@/api/work')>()),
-  listProjectMembers: (...a: unknown[]) => listProjectMembers(...a),
-  addProjectMember: (...a: unknown[]) => addProjectMember(...a),
-  removeProjectMember: (...a: unknown[]) => removeProjectMember(...a),
+const listProjectMembers = vi.fn<typeof WorkApi.listProjectMembers>()
+const addProjectMember = vi.fn<typeof WorkApi.addProjectMember>()
+const removeProjectMember = vi.fn<typeof WorkApi.removeProjectMember>()
+vi.mock(import('@/api/work'), async (orig) => ({
+  ...(await orig()),
+  listProjectMembers: (...a) => listProjectMembers(...a),
+  addProjectMember: (...a) => addProjectMember(...a),
+  removeProjectMember: (...a) => removeProjectMember(...a),
 }))
 
 const { ProjectMembers } = await import('./ProjectMembers')

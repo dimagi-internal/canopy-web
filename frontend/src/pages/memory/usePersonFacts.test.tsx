@@ -2,34 +2,38 @@
 import { act, cleanup, render, renderHook, screen, fireEvent, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { PersonFactDetail } from '@/api/people'
+import type { PersonFactDetail, PersonMe, HcpGrant } from '@/api/people'
 import { FactRow, sourceOf } from './FactRow'
 import { usePersonFacts } from './usePersonFacts'
+import type * as PeopleApi from '@/api/people'
+import type * as WorkspacesApi from '@/api/workspaces'
+import { makeWorkspace } from '@/testing/factories'
+import { partial, type DeepPartial } from '@/testing/partial'
 
 const people = vi.hoisted(() => ({
-  addMyEntry: vi.fn(),
-  correctMyEntry: vi.fn(),
-  getMyPerson: vi.fn(),
-  getPersonPage: vi.fn(),
-  listMyAudit: vi.fn(),
-  listMyCollections: vi.fn(),
-  listMyGrants: vi.fn(),
-  listPersonPageAudit: vi.fn(),
-  retractFact: vi.fn(),
-  revokeMyGrant: vi.fn(),
-  setMyAgentMemory: vi.fn(),
+  addMyEntry: vi.fn<typeof PeopleApi.addMyEntry>(),
+  correctMyEntry: vi.fn<typeof PeopleApi.correctMyEntry>(),
+  getMyPerson: vi.fn<typeof PeopleApi.getMyPerson>(),
+  getPersonPage: vi.fn<typeof PeopleApi.getPersonPage>(),
+  listMyAudit: vi.fn<typeof PeopleApi.listMyAudit>(),
+  listMyCollections: vi.fn<typeof PeopleApi.listMyCollections>(),
+  listMyGrants: vi.fn<typeof PeopleApi.listMyGrants>(),
+  listPersonPageAudit: vi.fn<typeof PeopleApi.listPersonPageAudit>(),
+  retractFact: vi.fn<typeof PeopleApi.retractFact>(),
+  revokeMyGrant: vi.fn<typeof PeopleApi.revokeMyGrant>(),
+  setMyAgentMemory: vi.fn<typeof PeopleApi.setMyAgentMemory>(),
 }))
-const workspaces = vi.hoisted(() => ({ listWorkspaces: vi.fn() }))
-vi.mock('@/api/people', async (orig) => ({ ...(await orig<object>()), ...people }))
-vi.mock('@/api/workspaces', async (orig) => ({ ...(await orig<object>()), ...workspaces }))
+const workspaces = vi.hoisted(() => ({ listWorkspaces: vi.fn<typeof WorkspacesApi.listWorkspaces>() }))
+vi.mock(import('@/api/people'), async (orig) => ({ ...(await orig()), ...people }))
+vi.mock(import('@/api/workspaces'), async (orig) => ({ ...(await orig()), ...workspaces }))
 
-const me = {
+const me = partial<PersonMe>({
   id: 7,
   display_name: 'Jo Bloggs',
   agent_memory: { record: { available: true, default: false }, use: { available: true, default: true } },
   facts: [],
-}
-const grant = (over: object = {}) => ({
+})
+const grant = (over: DeepPartial<HcpGrant> = {}) => partial<HcpGrant>({
   grantId: 'g1',
   status: 'active',
   grantType: 'persistent',
@@ -45,9 +49,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   people.getMyPerson.mockResolvedValue(me)
   people.listMyGrants.mockResolvedValue([grant(), grant({ grantId: 'g0', status: 'revoked' })])
-  people.listMyAudit.mockResolvedValue({ events: [{ eventId: 'a1', eventType: 'preference.read' }, { eventId: 'a2', eventType: 'preference.created' }], nextCursor: 'c1' })
+  people.listMyAudit.mockResolvedValue(partial({ events: [{ eventId: 'a1', eventType: 'preference.read' }, { eventId: 'a2', eventType: 'preference.created' }], nextCursor: 'c1' }))
   people.listMyCollections.mockResolvedValue({ collections: [] })
-  workspaces.listWorkspaces.mockResolvedValue([{ slug: 'ws' }])
+  workspaces.listWorkspaces.mockResolvedValue([makeWorkspace({ slug: 'ws' })])
   vi.stubGlobal('confirm', vi.fn(() => true))
 })
 afterEach(() => {
@@ -68,7 +72,7 @@ describe('usePersonFacts', () => {
   })
 
   it('reads someone else’s page through the viewer routes only', async () => {
-    people.getPersonPage.mockResolvedValue({ me, grants: [], collections: null })
+    people.getPersonPage.mockResolvedValue(partial({ me, grants: [], collections: undefined }))
     people.listPersonPageAudit.mockResolvedValue({ events: [], nextCursor: null })
     const { result } = renderHook(() => usePersonFacts(42))
     await waitFor(() => expect(result.current.me).not.toBeNull())
@@ -126,7 +130,7 @@ describe('usePersonFacts', () => {
   })
 
   it('turning a switch off confirms; turning one on does not', async () => {
-    people.setMyAgentMemory.mockResolvedValue(undefined)
+    people.setMyAgentMemory.mockResolvedValue(partial({}))
     const confirmFn = vi.fn(() => true)
     vi.stubGlobal('confirm', confirmFn)
     const { result } = renderHook(() => usePersonFacts())
@@ -152,10 +156,10 @@ describe('usePersonFacts', () => {
   })
 
   it('pages the audit log by cursor', async () => {
-    people.listMyAudit.mockResolvedValueOnce({ events: [{ eventId: 'a1', eventType: 'x' }], nextCursor: 'c1' })
+    people.listMyAudit.mockResolvedValueOnce(partial({ events: [{ eventId: 'a1', eventType: 'x' }], nextCursor: 'c1' }))
     const { result } = renderHook(() => usePersonFacts())
     await waitFor(() => expect(result.current.nextCursor).toBe('c1'))
-    people.listMyAudit.mockResolvedValueOnce({ events: [{ eventId: 'a9', eventType: 'x' }], nextCursor: null })
+    people.listMyAudit.mockResolvedValueOnce(partial({ events: [{ eventId: 'a9', eventType: 'x' }], nextCursor: null }))
     let more = false
     await act(async () => { more = await result.current.loadMoreAudit() })
     expect(more).toBe(true)

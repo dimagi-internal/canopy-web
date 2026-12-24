@@ -1,24 +1,27 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
+import type * as WorkspacesApi from '@/api/workspaces'
+import type { TeamPageOut } from '@/api/workspaces'
+import { partial, type DeepPartial } from '@/testing/partial'
 
-const getTeam = vi.fn()
-const setTeamPurpose = vi.fn()
-vi.mock('@/api/workspaces', () => ({ getTeam, setTeamPurpose }))
+const getTeam = vi.fn<typeof WorkspacesApi.getTeam>()
+const setTeamPurpose = vi.fn<typeof WorkspacesApi.setTeamPurpose>()
+vi.mock(import('@/api/workspaces'), () => ({ getTeam, setTeamPurpose }))
 
 const { TeamPage } = await import('./TeamPage')
 const { renderWithRouter } = await import('@/testing/render')
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
-function team(over: Record<string, unknown> = {}) {
-  return {
+function team(over: DeepPartial<TeamPageOut> = {}) {
+  return partial<TeamPageOut>({
     slug: 'strategy-board-1a2b', name: 'Virtual board', workspace: 'strategy', role: 'owner', can_manage: true,
     people: [{ user_id: 1, email: 'jj@example.com', name: 'Jonathan', role: 'owner' }],
     agents: [{ slug: 'paul-graham-ai', name: 'Paul Graham', role: 'viewer', email: 'paul-graham-ai@example.com' }],
     machines: [{ name: 'cloud-ec2-live', kind: 'cloud', online: true, owner_name: 'Jonathan', agents: ['paul-graham-ai'] }],
     ...over,
-  }
+  })
 }
 
 function show(path = '/w/strategy-board-1a2b/team') {

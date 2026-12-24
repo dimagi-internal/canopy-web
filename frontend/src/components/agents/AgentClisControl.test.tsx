@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type * as AgentsApi from '@/api/agents'
 
-const setAgentClis = vi.fn(async (_slug: string, clis: string[], models: Record<string, string>) => ({
+const setAgentClis = vi.fn<typeof AgentsApi.setAgentClis>(async (_slug: string, clis: string[], models: Record<string, string>) => ({
   clis, cli_models: models,
 }))
-vi.mock('@/api/agents', () => ({ setAgentClis: (...a: unknown[]) => setAgentClis(...(a as [string, string[], Record<string, string>])) }))
+vi.mock(import('@/api/agents'), () => ({ setAgentClis: (...a) => setAgentClis(...a) }))
 
 const { AgentClisControl } = await import('./AgentClisControl')
 

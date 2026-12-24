@@ -3,11 +3,14 @@
 // is no passkey yet, and which passkey unlocks the vault key.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type * as PasskeysApi from '@/api/passkeys'
+import type * as VaultApi from '@/api/vault'
+import { partial } from '@/testing/partial'
 
-const passkeys = vi.hoisted(() => ({ listPasskeys: vi.fn(), registerThisDevice: vi.fn(), deletePasskey: vi.fn() }))
-vi.mock('@/api/passkeys', () => passkeys)
-const vault = vi.hoisted(() => ({ getKeyset: vi.fn() }))
-vi.mock('@/api/vault', () => vault)
+const passkeys = vi.hoisted(() => ({ listPasskeys: vi.fn<typeof PasskeysApi.listPasskeys>(), registerThisDevice: vi.fn<typeof PasskeysApi.registerThisDevice>(), deletePasskey: vi.fn<typeof PasskeysApi.deletePasskey>() }))
+vi.mock(import('@/api/passkeys'), () => passkeys)
+const vault = vi.hoisted(() => ({ getKeyset: vi.fn<typeof VaultApi.getKeyset>() }))
+vi.mock(import('@/api/vault'), () => vault)
 
 const { PasskeysPanel } = await import('./PasskeysPanel')
 
@@ -28,7 +31,7 @@ afterEach(() => {
 describe('PasskeysPanel', () => {
   it('shows the register form when there is no passkey', async () => {
     passkeys.listPasskeys.mockResolvedValue([])
-    vault.getKeyset.mockResolvedValue({ exists: false, passkeys: [], seals: [] })
+    vault.getKeyset.mockResolvedValue(partial({ exists: false, passkeys: [], seals: [] }))
     render(<PasskeysPanel />)
     expect(await screen.findByTestId('passkey-register')).toBeTruthy()
     expect(screen.queryByTestId('passkeys-vault-status')).toBeNull()
@@ -36,8 +39,8 @@ describe('PasskeysPanel', () => {
 
   it('with passkeys: hides the form behind "Add another passkey" and marks the one that unlocks the vault', async () => {
     passkeys.listPasskeys.mockResolvedValue([pk(1, 'a'), pk(2, 'b')])
-    vault.getKeyset.mockResolvedValue({ exists: true, passkeys: [{ credential_id: 'a', sealed: true }, { credential_id: 'b', sealed: false }],
-      seals: [{ alg: 'prf' }] })
+    vault.getKeyset.mockResolvedValue(partial({ exists: true, passkeys: [{ credential_id: 'a', sealed: true }, { credential_id: 'b', sealed: false }],
+      seals: [{ alg: 'prf' }] }))
     render(<PasskeysPanel />)
     expect(await screen.findByTestId('passkey-unlocks-vault-1')).toBeTruthy()
     expect(screen.queryByTestId('passkey-unlocks-vault-2')).toBeNull()

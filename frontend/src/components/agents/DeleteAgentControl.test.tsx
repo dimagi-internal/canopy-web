@@ -4,10 +4,11 @@ import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
 import { renderWithRouter } from '@/testing/render'
 
-vi.mock('@/api/agents', () => ({ deleteAgent: vi.fn(async () => undefined) }))
+vi.mock(import('@/api/agents'), () => ({ deleteAgent: vi.fn<typeof AgentsApi.deleteAgent>(async () => undefined) }))
 
 import { deleteAgent } from '@/api/agents'
 import { DeleteAgentControl } from './DeleteAgentControl'
+import type * as AgentsApi from '@/api/agents'
 
 const del = deleteAgent as unknown as ReturnType<typeof vi.fn>
 

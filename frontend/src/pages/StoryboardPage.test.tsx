@@ -6,10 +6,11 @@ import { Routes, Route } from 'react-router-dom'
 import { ThemeProvider } from '@/theme/ThemeProvider'
 import StoryboardPage from './StoryboardPage'
 import * as api from '@/api/storyboards'
+import type * as StoryboardsApi from '@/api/storyboards'
 
-vi.mock('@/api/storyboards', async () => {
+vi.mock(import('@/api/storyboards'), async () => {
   const actual = await vi.importActual<typeof api>('@/api/storyboards')
-  return { ...actual, getStoryboard: vi.fn(), leaveFeedback: vi.fn(), getStoryboardNotes: vi.fn() }
+  return { ...actual, getStoryboard: vi.fn<typeof StoryboardsApi.getStoryboard>(), leaveFeedback: vi.fn<typeof StoryboardsApi.leaveFeedback>(), getStoryboardNotes: vi.fn<typeof StoryboardsApi.getStoryboardNotes>() }
 })
 
 const getStoryboard = api.getStoryboard as unknown as ReturnType<typeof vi.fn>

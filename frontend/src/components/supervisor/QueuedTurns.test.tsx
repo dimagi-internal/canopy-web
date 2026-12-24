@@ -2,12 +2,14 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { UnclaimableTurn } from '@/api/harness'
+import type * as HarnessApi from '@/api/harness'
+import { partial } from '@/testing/partial'
 
 // Every queued turn the list shows can be cancelled from the list itself.
 
-const cancelTurn = vi.fn()
-vi.mock('@/api/harness', () => ({
-  cancelTurn: (...a: unknown[]) => cancelTurn(...a),
+const cancelTurn = vi.fn<typeof HarnessApi.cancelTurn>()
+vi.mock(import('@/api/harness'), () => ({
+  cancelTurn: (...a) => cancelTurn(...a),
 }))
 
 const { QueuedTurns } = await import('./QueuedTurns')
@@ -31,7 +33,7 @@ describe('QueuedTurns', () => {
   })
 
   it('cancels one turn', async () => {
-    cancelTurn.mockResolvedValue({})
+    cancelTurn.mockResolvedValue(partial({}))
     render(<QueuedTurns turns={[turn('a')]} onCancelled={onCancelled} />)
     expect(screen.queryByTestId('stuck-cancel-all')).toBeNull()
     fireEvent.click(screen.getByTestId('stuck-cancel-a'))
@@ -39,7 +41,7 @@ describe('QueuedTurns', () => {
   })
 
   it('cancels all it may, and offers nothing on a turn it may not', async () => {
-    cancelTurn.mockResolvedValue({})
+    cancelTurn.mockResolvedValue(partial({}))
     render(<QueuedTurns turns={[turn('a'), turn('b'), turn('c', { can_cancel: false })]}
       onCancelled={onCancelled} />)
     expect(screen.queryByTestId('stuck-cancel-c')).toBeNull()

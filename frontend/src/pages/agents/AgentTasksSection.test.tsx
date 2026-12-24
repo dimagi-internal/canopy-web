@@ -16,20 +16,23 @@ import {
 } from 'react-router-dom'
 import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
+import type * as WorkApi from '@/api/work'
+import { partial, type DeepPartial } from '@/testing/partial'
+import type { Task } from '@/api/work'
 
 const { listTasks, updateTask, refreshWaiting } = vi.hoisted(() => ({
-  listTasks: vi.fn<(q?: unknown, ws?: string) => Promise<unknown[]>>(async () => []),
-  updateTask: vi.fn(async (key: string, body: Record<string, unknown>) => ({ ...task({ key }), ...body })),
+  listTasks: vi.fn<typeof WorkApi.listTasks>(async () => []),
+  updateTask: vi.fn<typeof WorkApi.updateTask>(async (key: string, body) => Object.assign(task({ key }), body)),
   refreshWaiting: vi.fn(),
 }))
 
-vi.mock('@/api/work', async (orig) => ({
-  ...(await orig<typeof import('@/api/work')>()),
+vi.mock(import('@/api/work'), async (orig) => ({
+  ...(await orig()),
   listTasks,
   updateTask,
-  countTasks: vi.fn(async () => 2),
-  getTaskSettings: vi.fn(async () => ({ workspace: 'connect', prefix: 'CON', status_names: {}, update_cadence_days: 7 })),
-  listViews: vi.fn(async () => []),
+  countTasks: vi.fn<typeof WorkApi.countTasks>(async () => 2),
+  getTaskSettings: vi.fn<typeof WorkApi.getTaskSettings>(async () => partial({ workspace: 'connect', prefix: 'CON', status_names: {}, update_cadence_days: 7 })),
+  listViews: vi.fn<typeof WorkApi.listViews>(async () => []),
 }))
 vi.mock('@/components/work/useDirectory', () => ({
   useDirectory: () => ({ people: [], agents: [], labels: [], projects: [] }),
@@ -52,16 +55,16 @@ const { KeepQueryRedirect } = await import('./KeepQueryRedirect')
 // The agent's own routes, not the app's whole route table (~90 pages).
 const { agentRouteChildren } = await import('./agentRoutes')
 
-function task(over: Record<string, unknown> = {}) {
-  return {
-    id: 1, key: 'CON-1', url: '', workspace: 'connect', ext_id: 'T1', kind: 'work', title: 'Ship the thing',
+function task(over: DeepPartial<Task> = {}) {
+  return partial<Task>({
+    key: 'CON-1', url: '', workspace: 'connect', ext_id: 'T1', kind: 'work', title: 'Ship the thing',
     next_action: '', status: 'in_progress', category: 'started', priority: 0, labels: [], owner: '',
     assigned: '', agent_slug: 'eva', assignee_email: null, ask_kind: '', ask_body: '', ask_open: false,
     batch_key: '', idempotency_key: '', origin: '', confidence: '', score: '', review: '', rationale: '',
     source_url: '', plan: '', due: null, notes: '', position: 0, rank: 0, drive_folder_id: '',
     drive_folder_url: '', created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z',
     ...over,
-  }
+  })
 }
 
 function Where() {

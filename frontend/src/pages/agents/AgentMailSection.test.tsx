@@ -2,19 +2,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type * as MailApi from '@/api/mail'
+import type { MailThreadOut } from '@/api/mail'
+import { partial } from '@/testing/partial'
 
 const { fetchInbox, fetchMailThread, getAgentMailbox, sendMail, ctx } = vi.hoisted(() => ({
   ctx: { canEdit: false },
-  sendMail: vi.fn(),
-  fetchInbox: vi.fn(),
-  fetchMailThread: vi.fn(),
-  getAgentMailbox: vi.fn(),
+  sendMail: vi.fn<typeof MailApi.sendMail>(),
+  fetchInbox: vi.fn<typeof MailApi.fetchInbox>(),
+  fetchMailThread: vi.fn<typeof MailApi.fetchMailThread>(),
+  getAgentMailbox: vi.fn<typeof MailApi.getAgentMailbox>(),
 }))
-vi.mock('@/api/mail', () => ({
+vi.mock(import('@/api/mail'), () => ({
   fetchInbox, fetchMailThread, getAgentMailbox,
-  setMailThreadState: vi.fn(async () => ({})), replyToThread: vi.fn(), sendMail,
-  fetchMailDrafts: vi.fn(async () => []), saveMailDraft: vi.fn(async () => ({})), deleteMailDraft: vi.fn(async () => undefined),
-  deleteMailThread: vi.fn(), emptyMailFolder: vi.fn(), uploadMailAttachment: vi.fn(),
+  setMailThreadState: vi.fn<typeof MailApi.setMailThreadState>(async () => partial({})), replyToThread: vi.fn<typeof MailApi.replyToThread>(), sendMail,
+  fetchMailDrafts: vi.fn<typeof MailApi.fetchMailDrafts>(async () => []), saveMailDraft: vi.fn<typeof MailApi.saveMailDraft>(async () => partial({})), deleteMailDraft: vi.fn<typeof MailApi.deleteMailDraft>(async () => undefined),
+  deleteMailThread: vi.fn<typeof MailApi.deleteMailThread>(), emptyMailFolder: vi.fn<typeof MailApi.emptyMailFolder>(), uploadMailAttachment: vi.fn<typeof MailApi.uploadMailAttachment>(),
 }))
 vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),
@@ -27,7 +30,7 @@ const { mailTiming } = await import('@/components/mail/MailClient')
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); ctx.canEdit = false })
 beforeEach(() => {
-  getAgentMailbox.mockResolvedValue({ kind: 'none', addresses: [] })
+  getAgentMailbox.mockResolvedValue(partial({ kind: 'none', addresses: [] }))
   mailTiming.sendDelayMs = 0
 })
 
@@ -35,7 +38,7 @@ const thread = {
   thread_id: 't1', address: 'echo@mail.example.org', agent: 'echo', subject: 'Grant question',
   counterpart: 'amy@x.org', message_count: 2, unread: true, archived: false, last_message_at: '2026-10-11T10:00:00Z',
 }
-const detail = (html = '') => ({
+const detail = (html = '') => partial<MailThreadOut>({
   ...thread,
   messages: [
     { id: 1, direction: 'in', message_id: 'a', from_addr: 'amy@x.org', from_name: 'Amy', to: ['echo@mail.example.org'],
@@ -54,7 +57,7 @@ function renderMail() {
 
 describe('AgentMailSection', () => {
   it('lists threads and loads one on click, newest open and older ones a line that opens', async () => {
-    fetchInbox.mockResolvedValue({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 0, addresses: [] })
+    fetchInbox.mockResolvedValue(partial({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 0, addresses: [] }))
     fetchMailThread.mockResolvedValue(detail())
     renderMail()
     const row = await screen.findByText('Grant question')
@@ -72,7 +75,7 @@ describe('AgentMailSection', () => {
   })
 
   it('renders html only in a sandboxed iframe that can open links but never reach this origin', async () => {
-    fetchInbox.mockResolvedValue({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 0, addresses: [] })
+    fetchInbox.mockResolvedValue(partial({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 0, addresses: [] }))
     fetchMailThread.mockResolvedValue(detail('<p>Hi</p>'))
     const { container } = renderMail()
     fireEvent.click(await screen.findByText('Grant question'))
@@ -107,7 +110,7 @@ describe('AgentMailSection', () => {
   })
 
   it('shows attachments as download links', async () => {
-    fetchInbox.mockResolvedValue({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 0, addresses: [] })
+    fetchInbox.mockResolvedValue(partial({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 0, addresses: [] }))
     fetchMailThread.mockResolvedValue(detail())
     renderMail()
     fireEvent.click(await screen.findByText('Grant question'))
@@ -117,11 +120,11 @@ describe('AgentMailSection', () => {
   })
 
   it('lists every address the agent has', async () => {
-    getAgentMailbox.mockResolvedValue({ kind: 'google', addresses: [
+    getAgentMailbox.mockResolvedValue(partial({ kind: 'google', addresses: [
       { address: 'echo@dimagi-ai.com', backend: 'gmail', primary: true },
       { address: 'echo@dimagi.ai', backend: 'ses', primary: false },
-    ] })
-    fetchInbox.mockResolvedValue({ items: [], agent_address: 'echo@dimagi.ai', unread_total: 0, addresses: [] })
+    ] }))
+    fetchInbox.mockResolvedValue(partial({ items: [], agent_address: 'echo@dimagi.ai', unread_total: 0, addresses: [] }))
     renderMail()
     const list = await screen.findByTestId('agent-addresses')
     expect(list.textContent).toContain('echo@dimagi-ai.com (Gmail, primary)')
@@ -129,7 +132,7 @@ describe('AgentMailSection', () => {
   })
 
   it('explains an agent with no address and links to email settings', async () => {
-    fetchInbox.mockResolvedValue({ items: [], agent_address: '', unread_total: 0, addresses: [] })
+    fetchInbox.mockResolvedValue(partial({ items: [], agent_address: '', unread_total: 0, addresses: [] }))
     renderMail()
     expect(await screen.findByText(/This agent has no email address/)).toBeTruthy()
     const link = screen.getByRole('link', { name: /Settings → Email/ })
@@ -137,7 +140,7 @@ describe('AgentMailSection', () => {
   })
 
   it('says no mail yet when the agent has an address but no threads', async () => {
-    fetchInbox.mockResolvedValue({ items: [], agent_address: 'echo@mail.example.org', unread_total: 0, addresses: [] })
+    fetchInbox.mockResolvedValue(partial({ items: [], agent_address: 'echo@mail.example.org', unread_total: 0, addresses: [] }))
     renderMail()
     expect(await screen.findByText('No mail yet for echo@mail.example.org.')).toBeTruthy()
     expect(screen.queryByText(/no email address/)).toBeNull()
@@ -151,7 +154,7 @@ describe('AgentMailSection', () => {
   })
 
   it('shows an alert when the thread fails to load', async () => {
-    fetchInbox.mockResolvedValue({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 0, addresses: [] })
+    fetchInbox.mockResolvedValue(partial({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 0, addresses: [] }))
     fetchMailThread.mockRejectedValue(new Error('thread gone'))
     renderMail()
     fireEvent.click(await screen.findByText('Grant question'))
@@ -160,9 +163,9 @@ describe('AgentMailSection', () => {
 
   it('shows the LAST clicked thread when responses arrive out of order', async () => {
     const t2 = { ...thread, thread_id: 't2', subject: 'Second thread' }
-    fetchInbox.mockResolvedValue({ items: [thread, t2], agent_address: 'a@b.org', unread_total: 0, addresses: [] })
-    let res1: (v: unknown) => void = () => {}
-    let res2: (v: unknown) => void = () => {}
+    fetchInbox.mockResolvedValue(partial({ items: [thread, t2], agent_address: 'a@b.org', unread_total: 0, addresses: [] }))
+    let res1: (v: Awaited<ReturnType<typeof fetchMailThread>>) => void = () => {}
+    let res2: (v: Awaited<ReturnType<typeof fetchMailThread>>) => void = () => {}
     fetchMailThread.mockImplementation((_ws: string, id: string) =>
       new Promise((r) => { if (id === 't1') res1 = r; else res2 = r }))
     renderMail()
@@ -176,10 +179,10 @@ describe('AgentMailSection', () => {
   })
 
   it('renders cc, and non-https attachment urls as plain text', async () => {
-    fetchInbox.mockResolvedValue({ items: [thread], agent_address: 'a@b.org', unread_total: 0, addresses: [] })
+    fetchInbox.mockResolvedValue(partial({ items: [thread], agent_address: 'a@b.org', unread_total: 0, addresses: [] }))
     const d = detail()
-    fetchMailThread.mockResolvedValue({ ...d, messages: [{ ...d.messages[0], cc: ['bob@x.org'],
-      attachments: [{ filename: 'evil.txt', content_type: 'text/plain', size: 1, url: 'javascript:alert(1)' }] }] })
+    fetchMailThread.mockResolvedValue(partial({ ...d, messages: [{ ...d.messages[0], cc: ['bob@x.org'],
+      attachments: [{ filename: 'evil.txt', content_type: 'text/plain', size: 1, url: 'javascript:alert(1)' }] }] }))
     renderMail()
     fireEvent.click(await screen.findByText('Grant question'))
     expect(await screen.findByText('cc bob@x.org')).toBeTruthy()
@@ -188,7 +191,7 @@ describe('AgentMailSection', () => {
   })
 
   it('offers no Compose or Reply to someone who cannot act as the agent', async () => {
-    fetchInbox.mockResolvedValue({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 1, addresses: ['echo@mail.example.org'] })
+    fetchInbox.mockResolvedValue(partial({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 1, addresses: ['echo@mail.example.org'] }))
     fetchMailThread.mockResolvedValue(detail())
     renderMail()
     fireEvent.click(await screen.findByText('Grant question'))
@@ -199,8 +202,8 @@ describe('AgentMailSection', () => {
 
   it('composes as the agent, through the same client as a person\'s own mail', async () => {
     ctx.canEdit = true
-    fetchInbox.mockResolvedValue({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 1, addresses: ['echo@mail.example.org'] })
-    sendMail.mockResolvedValue({ thread_id: 't1' })
+    fetchInbox.mockResolvedValue(partial({ items: [thread], agent_address: 'echo@mail.example.org', unread_total: 1, addresses: ['echo@mail.example.org'] }))
+    sendMail.mockResolvedValue(partial({ thread_id: 't1' }))
     fetchMailThread.mockResolvedValue(detail())
     renderMail()
     await screen.findByText('Grant question')

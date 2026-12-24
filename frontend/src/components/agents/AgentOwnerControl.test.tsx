@@ -1,24 +1,28 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type * as AgentsApi from '@/api/agents'
+import type * as WorkspacesApi from '@/api/workspaces'
+import type { MemberOut } from '@/api/workspaces'
+import { partial } from '@/testing/partial'
 
-const transferAgentOwner = vi.fn()
-const listMembers = vi.fn()
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  transferAgentOwner: (...a: unknown[]) => transferAgentOwner(...a),
+const transferAgentOwner = vi.fn<typeof AgentsApi.transferAgentOwner>()
+const listMembers = vi.fn<typeof WorkspacesApi.listMembers>()
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  transferAgentOwner: (...a) => transferAgentOwner(...a),
 }))
-vi.mock('@/api/workspaces', async (orig) => ({
-  ...(await orig<typeof import('@/api/workspaces')>()),
-  listMembers: (...a: unknown[]) => listMembers(...a),
+vi.mock(import('@/api/workspaces'), async (orig) => ({
+  ...(await orig()),
+  listMembers: (...a) => listMembers(...a),
 }))
 
 const { AgentOwnerControl } = await import('./AgentOwnerControl')
 
-const members = [
+const members = partial<MemberOut[]>([
   { user_id: 1, email: 'jj@dimagi.com', role: 'owner', joined_at: '2026-01-01T00:00:00Z' },
   { user_id: 2, email: 'amie@dimagi.com', role: 'editor', joined_at: '2026-01-01T00:00:00Z' },
-]
+])
 
 afterEach(() => {
   cleanup()
@@ -35,7 +39,7 @@ describe('AgentOwnerControl', () => {
 
   it('assigns an owner from the workspace members', async () => {
     listMembers.mockResolvedValue(members)
-    transferAgentOwner.mockResolvedValue({ owner: { user_id: 2, name: 'amie@dimagi.com', email: 'amie@dimagi.com' } })
+    transferAgentOwner.mockResolvedValue(partial({ owner: { user_id: 2, name: 'amie@dimagi.com', email: 'amie@dimagi.com' } }))
     render(<AgentOwnerControl agentSlug="ace" workspace="connect" canTransfer initialOwner={null} />)
     expect(screen.getByTestId('agent-owner').textContent).toBe('No owner')
 

@@ -4,12 +4,16 @@
 // the panel unlocks a vault key with no request to canopy (it has no browser session).
 // The REAL crypto runs; only the REST calls and WebAuthn are mocked.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as ChatApi from '@/api/chat'
+import { sent } from '@/testing/vault'
+import type { VaultWrap } from '@/vault/zk'
+import { partial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  getSession: vi.fn(), participantRecipient: vi.fn(), addParticipant: vi.fn(),
-  listParticipants: vi.fn(), removeParticipant: vi.fn(), giveKeyCopy: vi.fn(),
+  getSession: vi.fn<typeof ChatApi.getSession>(), participantRecipient: vi.fn<typeof ChatApi.participantRecipient>(), addParticipant: vi.fn<typeof ChatApi.addParticipant>(),
+  listParticipants: vi.fn<typeof ChatApi.listParticipants>(), removeParticipant: vi.fn<typeof ChatApi.removeParticipant>(), giveKeyCopy: vi.fn<typeof ChatApi.giveKeyCopy>(),
 }))
-vi.mock('@/api/chat', () => api)
+vi.mock(import('@/api/chat'), () => api)
 vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: vi.fn(), element: null }) }))
 
 const { addPerson, giveKey, STALE_OWN_COPY } = await import('./ChatPeople')
@@ -38,11 +42,11 @@ async function world() {
   const me = await zk.generateKeyPair()
   const them = await zk.generateKeyPair()
   const conv = await zk.generateKeyPair()
-  api.getSession.mockResolvedValue({ sensitive: true, sealed_key: {
+  api.getSession.mockResolvedValue(partial({ sensitive: true, sealed_key: {
     conversation: 'conv-1', public_jwk: conv.publicJwk, current: true,
-    wrap: await zk.wrapEcdhEs(conv.scalar, me.publicJwk, wrapInfo('conv-1', '7')) } })
-  api.participantRecipient.mockResolvedValue({ user_id: 9, email: 'peer@dimagi.com', public_jwk: them.publicJwk,
-                                               jkt: await zk.jkt(them.publicJwk) })
+    wrap: await zk.wrapEcdhEs(conv.scalar, me.publicJwk, wrapInfo('conv-1', '7')) } }))
+  api.participantRecipient.mockResolvedValue(partial({ user_id: 9, email: 'peer@dimagi.com', public_jwk: them.publicJwk,
+                                               jkt: await zk.jkt(them.publicJwk) }))
   api.addParticipant.mockResolvedValue([])
   api.giveKeyCopy.mockResolvedValue([])
   const unlock = async () => ({ userId: '7', privateKey: me.privateKey, publicJwk: me.publicJwk })
@@ -54,11 +58,11 @@ describe('addPerson', () => {
     const me = await zk.generateKeyPair()
     const them = await zk.generateKeyPair()
     const conv = await zk.generateKeyPair()
-    api.getSession.mockResolvedValue({ sensitive: true, sealed_key: {
+    api.getSession.mockResolvedValue(partial({ sensitive: true, sealed_key: {
       conversation: 'conv-1', public_jwk: conv.publicJwk, current: true,
-      wrap: await zk.wrapEcdhEs(conv.scalar, me.publicJwk, wrapInfo('conv-1', '7')) } })
-    api.participantRecipient.mockResolvedValue({ user_id: 9, email: 'peer@dimagi.com', public_jwk: them.publicJwk,
-                                                 jkt: await zk.jkt(them.publicJwk) })
+      wrap: await zk.wrapEcdhEs(conv.scalar, me.publicJwk, wrapInfo('conv-1', '7')) } }))
+    api.participantRecipient.mockResolvedValue(partial({ user_id: 9, email: 'peer@dimagi.com', public_jwk: them.publicJwk,
+                                                 jkt: await zk.jkt(them.publicJwk) }))
     api.addParticipant.mockResolvedValue([])
     // Pinned before: no question asked.
     trust.pinPerson(9, await zk.jkt(them.publicJwk), 'peer@dimagi.com')
@@ -66,11 +70,11 @@ describe('addPerson', () => {
       async () => ({ userId: '7', privateKey: me.privateKey, publicJwk: me.publicJwk }))
     const [sid, email, role, wrap] = api.addParticipant.mock.calls[0]
     expect([sid, email, role]).toEqual(['s1', 'peer@dimagi.com', 'editor'])
-    expect(wrap.recipient_jkt).toBe(await zk.jkt(them.publicJwk))
+    expect(wrap?.recipient_jkt).toBe(await zk.jkt(them.publicJwk))
     // Only their vault key opens it, to the same conversation key.
-    const opened = await zk.unwrapEcdhEs(wrap, them.privateKey, them.publicJwk, wrapInfo('conv-1', 9))
+    const opened = await zk.unwrapEcdhEs(sent<VaultWrap>(wrap), them.privateKey, them.publicJwk, wrapInfo('conv-1', 9))
     expect(Array.from(opened)).toEqual(Array.from(conv.scalar))
-    await expect(zk.unwrapEcdhEs(wrap, me.privateKey, me.publicJwk, wrapInfo('conv-1', 9))).rejects.toThrow()
+    await expect(zk.unwrapEcdhEs(sent<VaultWrap>(wrap), me.privateKey, me.publicJwk, wrapInfo('conv-1', 9))).rejects.toThrow()
   })
 
   it('never wraps to a key it has not been told to trust: the fingerprint is the question', async () => {
@@ -100,8 +104,8 @@ describe('addPerson', () => {
     const confirm = vi.fn<(who: { email: string; verdict: unknown }) => Promise<boolean>>(async () => false)
     await expect(addPerson('s1', 'peer@dimagi.com', 'editor', unlock, undefined, confirm)).rejects.toThrow()
     expect(confirm.mock.calls[0]![0].verdict).toMatchObject({ status: 'changed', was: 'an-older-thumbprint' })
-    api.participantRecipient.mockResolvedValue({ user_id: 9, email: 'peer@dimagi.com', public_jwk: them.publicJwk,
-                                                 jkt: 'not-its-thumbprint' })
+    api.participantRecipient.mockResolvedValue(partial({ user_id: 9, email: 'peer@dimagi.com', public_jwk: them.publicJwk,
+                                                 jkt: 'not-its-thumbprint' }))
     await expect(addPerson('s1', 'peer@dimagi.com', 'editor', unlock, undefined, async () => true))
       .rejects.toThrow(/does not match its fingerprint/)
     expect(api.addParticipant).not.toHaveBeenCalled()
@@ -109,15 +113,15 @@ describe('addPerson', () => {
 
   it('says what to do when your own copy is stale, instead of a crypto error', async () => {
     const { unlock } = await world()
-    api.getSession.mockResolvedValue({ sensitive: true, sealed_key: {
-      conversation: 'conv-1', public_jwk: {}, current: false, wrap: { alg: 'ecdh-es', epk: '', n: '', ct: '' } } })
+    api.getSession.mockResolvedValue(partial({ sensitive: true, sealed_key: {
+      conversation: 'conv-1', public_jwk: {}, current: false, wrap: { alg: 'ecdh-es', epk: '', n: '', ct: '' } } }))
     await expect(addPerson('s1', 'peer@dimagi.com', 'editor', unlock)).rejects.toThrow(STALE_OWN_COPY)
     // A copy marked current that still does not open says the same.
     const { conv } = await world()
     const other = await zk.generateKeyPair()
-    api.getSession.mockResolvedValue({ sensitive: true, sealed_key: {
+    api.getSession.mockResolvedValue(partial({ sensitive: true, sealed_key: {
       conversation: 'conv-1', public_jwk: conv.publicJwk, current: true,
-      wrap: await zk.wrapEcdhEs(conv.scalar, other.publicJwk, wrapInfo('conv-1', '7')) } })
+      wrap: await zk.wrapEcdhEs(conv.scalar, other.publicJwk, wrapInfo('conv-1', '7')) } }))
     await expect(addPerson('s1', 'peer@dimagi.com', 'editor', unlock, undefined, async () => true))
       .rejects.toThrow(STALE_OWN_COPY)
   })
@@ -127,14 +131,14 @@ describe('addPerson', () => {
     await giveKey('s1', { user_id: 9, email: 'peer@dimagi.com' }, unlock, undefined, async () => true)
     const [sid, userId, wrap] = api.giveKeyCopy.mock.calls[0]
     expect([sid, userId]).toEqual(['s1', 9])
-    const opened = await zk.unwrapEcdhEs(wrap, them.privateKey, them.publicJwk, wrapInfo('conv-1', 9))
+    const opened = await zk.unwrapEcdhEs(sent<VaultWrap>(wrap), them.privateKey, them.publicJwk, wrapInfo('conv-1', 9))
     expect(Array.from(opened)).toEqual(Array.from(conv.scalar))
     await expect(giveKey('s1', { user_id: 10, email: 'peer@dimagi.com' }, unlock, undefined, async () => true))
       .rejects.toThrow(/not the person/)
   })
 
   it('adds to an ordinary conversation with no key and no unlock', async () => {
-    api.getSession.mockResolvedValue({ sensitive: false, sealed_key: null })
+    api.getSession.mockResolvedValue(partial({ sensitive: false, sealed_key: null }))
     api.addParticipant.mockResolvedValue([])
     const unlock = vi.fn()
     await addPerson('s1', 'peer@dimagi.com', 'viewer', unlock)
@@ -143,7 +147,7 @@ describe('addPerson', () => {
   })
 
   it('refuses when the adder holds no key to give', async () => {
-    api.getSession.mockResolvedValue({ sensitive: true, sealed_key: { conversation: 'c', public_jwk: {}, wrap: null } })
+    api.getSession.mockResolvedValue(partial({ sensitive: true, sealed_key: { conversation: 'c', public_jwk: {}, wrap: null } }))
     await expect(addPerson('s1', 'peer@dimagi.com', 'editor', vi.fn())).rejects.toThrow(/no key/)
     expect(api.addParticipant).not.toHaveBeenCalled()
   })

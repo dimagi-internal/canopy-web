@@ -2,10 +2,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 
-const getGoogleDelegation = vi.fn()
-vi.mock('@/api/agents', () => ({
-  startGoogleDelegation: vi.fn(async () => ({ id: 'm1' })),
-  getGoogleDelegation: (...a: unknown[]) => getGoogleDelegation(...a),
+const getGoogleDelegation = vi.fn<typeof AgentsApi.getGoogleDelegation>()
+vi.mock(import('@/api/agents'), () => ({
+  startGoogleDelegation: vi.fn<typeof AgentsApi.startGoogleDelegation>(async () => partial({ id: 'm1' })),
+  getGoogleDelegation: (...a) => getGoogleDelegation(...a),
 }))
 vi.mock('@/api/client.v2', () => ({
   apiV2: { GET: vi.fn(async () => ({ response: { ok: true }, data: [
@@ -19,6 +19,8 @@ vi.mock('@/pages/agents/googleMint', () => ({
 }))
 
 import { GoogleAccessDialog } from './googleAccess'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -27,10 +29,10 @@ describe('GoogleAccessDialog', () => {
     // Google's sign-in page severs the popup, so `closed` is true while the person signs in.
     vi.spyOn(window, 'open').mockReturnValue({ closed: true, close: vi.fn(), location: { href: 'about:blank' } } as unknown as Window)
     getGoogleDelegation
-      .mockResolvedValueOnce({ id: 'm1', status: 'awaiting', authorize_url: 'https://accounts.google.com/x' })
-      .mockResolvedValueOnce({ id: 'm1', status: 'awaiting', authorize_url: 'https://accounts.google.com/x' })
-      .mockResolvedValueOnce({ id: 'm1', status: 'completing' })
-      .mockResolvedValueOnce({ id: 'm1', status: 'done', outcome: 'ok', account: 'gina@gmail.com' })
+      .mockResolvedValueOnce(partial({ id: 'm1', status: 'awaiting', authorize_url: 'https://accounts.google.com/x' }))
+      .mockResolvedValueOnce(partial({ id: 'm1', status: 'awaiting', authorize_url: 'https://accounts.google.com/x' }))
+      .mockResolvedValueOnce(partial({ id: 'm1', status: 'completing' }))
+      .mockResolvedValueOnce(partial({ id: 'm1', status: 'done', outcome: 'ok', account: 'gina@gmail.com' }))
     const onDone = vi.fn()
     const ui = render(<GoogleAccessDialog onDone={onDone}
       ask={{ agent: 'bailey', account: 'gina@gmail.com', services: ['gmail'], minutes: 60, purpose: '' }} />)

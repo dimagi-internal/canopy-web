@@ -4,10 +4,11 @@ import { cleanup, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import StoryboardsPage from './StoryboardsPage'
 import * as api from '@/api/storyboards'
+import type * as StoryboardsApi from '@/api/storyboards'
 
-vi.mock('@/api/storyboards', async () => {
+vi.mock(import('@/api/storyboards'), async () => {
   const actual = await vi.importActual<typeof api>('@/api/storyboards')
-  return { ...actual, listStoryboards: vi.fn() }
+  return { ...actual, listStoryboards: vi.fn<typeof StoryboardsApi.listStoryboards>() }
 })
 
 const listStoryboards = api.listStoryboards as unknown as ReturnType<typeof vi.fn>

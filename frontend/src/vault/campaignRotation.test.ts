@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ZkStateOut } from '@/api/vault'
+import type * as VaultApi from '@/api/vault'
 
-const report = vi.fn(async () => undefined)
-vi.mock('@/api/vault', () => ({ reportRotationEntry: (...a: unknown[]) => report(...(a as [])) }))
+const report = vi.fn<typeof VaultApi.reportRotationEntry>(async () => undefined)
+vi.mock(import('@/api/vault'), () => ({ reportRotationEntry: (...a) => report(...a) }))
 
 const { campaignRotationDue, campaignRotationText, rotateForCampaign } = await import('./campaignRotation')
 

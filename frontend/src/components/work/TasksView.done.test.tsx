@@ -7,22 +7,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
+import type * as WorkApi from '@/api/work'
+import { partial, type DeepPartial } from '@/testing/partial'
+import type { Task } from '@/api/work'
 
 const api = vi.hoisted(() => ({
-  listTasks: vi.fn<(q?: unknown, ws?: string) => Promise<unknown[]>>(async () => []),
-  countTasks: vi.fn(async () => 0),
-  getTaskSettings: vi.fn(async () => ({ workspace: 'dim', prefix: 'DIM', status_names: {}, update_cadence_days: 7 })),
-  listViews: vi.fn<() => Promise<unknown[]>>(async () => []),
-  createView: vi.fn(async (body: Record<string, unknown>) => ({ id: 7, mine: true, rank: 0, ...body })),
-  updateView: vi.fn(),
-  deleteView: vi.fn(),
-  bulkTasks: vi.fn<(keys: string[], change: unknown) => Promise<unknown[]>>(async () => []),
-  updateTask: vi.fn(async (key: string, body: Record<string, unknown>) => ({ ...task({ key }), ...body })),
-  createTask: vi.fn(),
-  actOn: vi.fn(),
+  listTasks: vi.fn<typeof WorkApi.listTasks>(async () => []),
+  countTasks: vi.fn<typeof WorkApi.countTasks>(async () => 0),
+  getTaskSettings: vi.fn<typeof WorkApi.getTaskSettings>(async () => partial({ workspace: 'dim', prefix: 'DIM', status_names: {}, update_cadence_days: 7 })),
+  listViews: vi.fn<typeof WorkApi.listViews>(async () => []),
+  createView: vi.fn<typeof WorkApi.createView>(async (body) => ({ id: 7, mine: true, rank: 0, ...body })),
+  updateView: vi.fn<typeof WorkApi.updateView>(),
+  deleteView: vi.fn<typeof WorkApi.deleteView>(),
+  bulkTasks: vi.fn<typeof WorkApi.bulkTasks>(async () => []),
+  updateTask: vi.fn<typeof WorkApi.updateTask>(async (key: string, body) => Object.assign(task({ key }), body)),
+  createTask: vi.fn<typeof WorkApi.createTask>(),
+  actOn: vi.fn<typeof WorkApi.actOn>(),
 }))
 
-vi.mock('@/api/work', async (orig) => ({ ...(await orig<typeof import('@/api/work')>()), ...api }))
+vi.mock(import('@/api/work'), async (orig) => ({ ...(await orig()), ...api }))
 vi.mock('./useDirectory', () => ({
   useDirectory: () => ({ people: [], agents: [], labels: [{ id: 1, name: 'bug', color: 'destructive' }], projects: [] }),
   invalidateDirectory: () => {},
@@ -42,16 +45,16 @@ const { TasksView } = await import('./TasksView')
 const { resourceChanged } = await import('@/widget/pageInvalidation')
 const { TASK_RESOURCE } = await import('@/widget/useResource')
 
-function task(over: Record<string, unknown> = {}) {
-  return {
-    id: 1, key: 'DIM-1', url: '', workspace: 'dim', ext_id: 'T1', kind: 'work', title: 'Ship it',
+function task(over: DeepPartial<Task> = {}) {
+  return partial<Task>({
+    key: 'DIM-1', url: '', workspace: 'dim', ext_id: 'T1', kind: 'work', title: 'Ship it',
     next_action: '', status: 'todo', category: 'unstarted', priority: 0, labels: [], owner: '',
     assigned: '', agent_slug: null, assignee_email: null, ask_kind: '', ask_body: '', ask_open: false,
     batch_key: '', idempotency_key: '', origin: '', confidence: '', score: '', review: '', rationale: '',
     source_url: '', plan: '', due: null, notes: '', position: 0, rank: 0, drive_folder_id: '',
     drive_folder_url: '', created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z',
     ...over,
-  }
+  })
 }
 
 function show(search = '') {

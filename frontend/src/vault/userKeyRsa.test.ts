@@ -4,11 +4,18 @@
 // in force (never by asking for one).
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import zkRaw from '../../../docs/vault/zk-v3/zk_v3_vectors.json?raw'
+import type * as VaultApi from '@/api/vault'
+import type * as PasskeysApi from '@/api/passkeys'
+import type { VaultKeysetOut } from '@/api/vault'
+import { sent } from '@/testing/vault'
+import type { AnySeal, UserKeySeal } from './zk'
+import type { RsaStash } from './keysetV3'
+import { partial } from '@/testing/partial'
 
-const api = { getKeyset: vi.fn(), putKeyset: vi.fn(), addRsaKey: vi.fn(), reportVaultClient: vi.fn() }
-vi.mock('@/api/vault', async (orig) => ({ ...(await orig<typeof import('@/api/vault')>()), ...api }))
-const passkeys = { getStepUpStatus: vi.fn() }
-vi.mock('@/api/passkeys', async (orig) => ({ ...(await orig<typeof import('@/api/passkeys')>()), ...passkeys }))
+const api = { getKeyset: vi.fn<typeof VaultApi.getKeyset>(), putKeyset: vi.fn<typeof VaultApi.putKeyset>(), addRsaKey: vi.fn<typeof VaultApi.addRsaKey>(), reportVaultClient: vi.fn<typeof VaultApi.reportVaultClient>() }
+vi.mock(import('@/api/vault'), async (orig) => ({ ...(await orig()), ...api }))
+const passkeys = { getStepUpStatus: vi.fn<typeof PasskeysApi.getStepUpStatus>() }
+vi.mock(import('@/api/passkeys'), async (orig) => ({ ...(await orig()), ...passkeys }))
 const prf = { assertWithPrf: vi.fn() }
 vi.mock('@/vault/prf', async (orig) => ({ ...(await orig<typeof import('./prf')>()), ...prf }))
 vi.mock('./trust', async (orig) => ({ ...(await orig<typeof import('./trust')>()), rememberSelf: () => Promise.resolve(null) }))
@@ -33,7 +40,7 @@ async function keyset(over: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks()
   prf.assertWithPrf.mockResolvedValue({ cred: 'cred-1', prf: PRF })
-  passkeys.getStepUpStatus.mockResolvedValue({ active: false })
+  passkeys.getStepUpStatus.mockResolvedValue(partial({ active: false }))
 })
 
 describe('the RSA key at an unlock', () => {
@@ -51,15 +58,15 @@ describe('the RSA key at an unlock', () => {
     const { pair, ks } = await keyset({ rsa_kid: I.rsa_user_kid })
     const seal = await zk.sealUserKey(pair.scalar, USER, 'cred-1', PRF)
     const stash = await v3.makeRsaStash(pair.scalar, U_PKCS8, USER, I.rsa_user_kid)
-    const full = { ...ks, seals: [seal], rsa_stash: stash }
+    const full = partial<VaultKeysetOut>({ ...ks, seals: [seal], rsa_stash: stash })
     api.getKeyset.mockResolvedValue(full)
     const me = await stepUpAndUnlock(full as never)
     expect(me?.rsa?.kid).toBe(I.rsa_user_kid)
     await vi.waitFor(() => expect(api.putKeyset).toHaveBeenCalled())
     const body = api.putKeyset.mock.calls[0][0]
     expect(body.seals[0].v).toBe(3)
-    const { kek, info } = await v3.prfSealKek(body.seals[0], USER, PRF)
-    expect(zk.b64u((await v3.openWithKek(body.seals[0], kek, info)).pkcs8!)).toBe(I.rsa_user_pkcs8_b64u)
+    const { kek, info } = await v3.prfSealKek(sent<UserKeySeal>(body.seals[0]), USER, PRF)
+    expect(zk.b64u((await v3.openWithKek(sent<AnySeal>(body.seals[0]), kek, info)).pkcs8!)).toBe(I.rsa_user_pkcs8_b64u)
     expect(passkeys.getStepUpStatus).not.toHaveBeenCalled()  // the unlock's own touch stepped up
   })
 
@@ -79,15 +86,15 @@ describe('the RSA key at an unlock', () => {
   it('no RSA key yet: one is made, bound and registered in the background, with its stash', async () => {
     const { pair, ks } = await keyset()
     const seal = await zk.sealUserKey(pair.scalar, USER, 'cred-1', PRF)
-    api.addRsaKey.mockResolvedValue(ks)
-    api.getKeyset.mockResolvedValue({ ...ks, seals: [seal] })
+    api.addRsaKey.mockResolvedValue(partial(ks))
+    api.getKeyset.mockResolvedValue(partial({ ...ks, seals: [seal] }))
     const me = await stepUpAndUnlock({ ...ks, seals: [seal] } as never)
     expect(me?.rsa).toBeUndefined()  // this flow goes on with P-256; the next unlock has it
     await vi.waitFor(() => expect(api.addRsaKey).toHaveBeenCalled(), { timeout: 30_000 })
     const body = api.addRsaKey.mock.calls[0][0]
     const kid = await (await import('./registry')).kid(body.public_jwk)
     expect(await v3.verifyRsaBinding(USER, pair.publicJwk, body.public_jwk, body.binding)).toBe(true)
-    const pkcs8 = await v3.openRsaStash(body.stash, pair.scalar, USER, kid)
+    const pkcs8 = await v3.openRsaStash(sent<RsaStash>(body.stash), pair.scalar, USER, kid)
     expect((await v3.rsaKeyFromPkcs8(pkcs8)).kid).toBe(kid)
     await vi.waitFor(() => expect(api.putKeyset).toHaveBeenCalled())
     expect(api.putKeyset.mock.calls[0][0].seals[0].v).toBe(3)

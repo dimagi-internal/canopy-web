@@ -13,6 +13,7 @@ import { sealTo } from '@/vault/writers'
 import { charterRsaMsg } from '@/vault/charterRsa'
 import { charterMsg, endorse, generateKeyPair, jkt, openSealedValue as openZks1, sealValue, signCharter, signWithScalar, unb64u } from '@/vault/zk'
 import { approveSealedGrant, holderTarget, machinesToSealTo, makeSealedSession, vouchForMachineKeys, type ApproveDeps } from './sealedSession'
+import type * as VaultApi from '@/api/vault'
 
 // STS is not what this suite is about (sts.test.ts is): the session it answers is fixed.
 vi.mock('./sts', () => ({
@@ -20,8 +21,8 @@ vi.mock('./sts', () => ({
                                    Expiration: '2030-01-01T01:00:00Z' })),
 }))
 
-const addZkEndorsements = vi.fn()
-vi.mock('@/api/vault', async (real) => ({ ...(await real<object>()), addZkEndorsements: (...a: unknown[]) => addZkEndorsements(...a) }))
+const addZkEndorsements = vi.fn<typeof VaultApi.addZkEndorsements>()
+vi.mock(import('@/api/vault'), async (real) => ({ ...(await real()), addZkEndorsements: (...a) => addZkEndorsements(...a) }))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the vectors file, read as JSON
 const I = (JSON.parse(zkRaw) as { inputs: Record<string, any> }).inputs

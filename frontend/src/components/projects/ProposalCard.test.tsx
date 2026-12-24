@@ -12,16 +12,16 @@ import { renderWithRouter } from '@/testing/render'
 import type { ProposedProjectOut, ProposedTaskOut } from '@/api/agents'
 
 const { actOnProposal, backProject, unbackProject, actOnTaskProposal, backTask, unbackTask } = vi.hoisted(() => ({
-  actOnProposal: vi.fn(async () => ({})),
-  backProject: vi.fn(async () => ({})),
-  unbackProject: vi.fn(async () => undefined),
-  actOnTaskProposal: vi.fn(async () => ({})),
-  backTask: vi.fn(async () => ({})),
-  unbackTask: vi.fn(async () => undefined),
+  actOnProposal: vi.fn<typeof AgentsApi.actOnProposal>(async () => partial({})),
+  backProject: vi.fn<typeof AgentsApi.backProject>(async () => partial({})),
+  unbackProject: vi.fn<typeof AgentsApi.unbackProject>(async () => undefined),
+  actOnTaskProposal: vi.fn<typeof AgentsApi.actOnTaskProposal>(async () => partial({})),
+  backTask: vi.fn<typeof AgentsApi.backTask>(async () => partial({})),
+  unbackTask: vi.fn<typeof AgentsApi.unbackTask>(async () => undefined),
 }))
 
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
   actOnProposal,
   backProject,
   unbackProject,
@@ -31,6 +31,8 @@ vi.mock('@/api/agents', async (orig) => ({
 }))
 
 import { ProposalCard } from './ProposalCard'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
 function proposal(over: Partial<ProposedProjectOut> = {}): ProposedProjectOut {
   return {

@@ -3,12 +3,16 @@
 // copy for each holder still current and each one waiting, every value re-encrypted.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { PublicJwk } from './zk'
+import type { PublicJwk, VaultWrap } from './zk'
+import type * as VaultApi from '@/api/vault'
+import { sent } from '@/testing/vault'
+import type { ZkStateOut } from '@/api/vault'
+import { partial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  getKeyset: vi.fn(), getWorkspaceVaultZk: vi.fn(), rotateWorkspaceVaultZk: vi.fn(),
+  getKeyset: vi.fn<typeof VaultApi.getKeyset>(), getWorkspaceVaultZk: vi.fn<typeof VaultApi.getWorkspaceVaultZk>(), rotateWorkspaceVaultZk: vi.fn<typeof VaultApi.rotateWorkspaceVaultZk>(),
 }))
-vi.mock('@/api/vault', () => api)
+vi.mock(import('@/api/vault'), () => api)
 
 const zk = await import('./zk')
 const { rotateWorkspaceVaultKey } = await import('./operations')
@@ -26,7 +30,7 @@ async function vaultAt(kv: number) {
   const vk = zk.randomBytes(32)
   const boxJkt = await zk.jkt(box.publicJwk)
   const wrap = async (pub: PublicJwk, info: string) => zk.wrapEcdhEs(vk, pub, info)
-  const state = {
+  const state = partial<ZkStateOut>({
     agent: 'Acme shared', agent_id: BINDING, enabled: true, kv,
     wraps: [
       { kind: 'member', kv, target: ME, public_jwk: me.publicJwk, current: true,
@@ -38,14 +42,14 @@ async function vaultAt(kv: number) {
     pending: [{ kind: 'device', target: 'dev-1', public_jwk: box.publicJwk, ecdh_jkt: boxJkt }],
     values: { 'gog-token': await zk.encryptValue(vk, BINDING, 'gog-token', kv, 'tok-value') },
     rotation_recommended: true, sealed: [],
-  }
+  })
   return { state, me: { userId: ME, privateKey: me.privateKey, publicJwk: me.publicJwk }, box, boxJkt }
 }
 
 describe('rotateWorkspaceVaultKey', () => {
   it('re-keys the vault for everyone still in it, and leaves the removed member out', async () => {
     const { state, me, box, boxJkt } = await vaultAt(3)
-    api.getKeyset.mockResolvedValue({ exists: true, seals: [{ alg: 'recovery' }] })
+    api.getKeyset.mockResolvedValue(partial({ exists: true, seals: [{ alg: 'recovery' }] }))
     api.getWorkspaceVaultZk.mockResolvedValue(state)
     api.rotateWorkspaceVaultZk.mockImplementation(async (_id, body) => ({ ...state, kv: body.new_kv }))
 
@@ -55,11 +59,11 @@ describe('rotateWorkspaceVaultKey', () => {
     const [id, body] = api.rotateWorkspaceVaultZk.mock.calls[0]
     expect(id).toBe(VAULT)
     expect(body.new_kv).toBe(4)
-    expect(body.wraps.map((w: { target: string }) => w.target).sort()).toEqual(['7', 'dev-1'])
-    const mine = body.wraps.find((w: { target: string }) => w.target === ME)
-    const vk = await zk.unwrapEcdhEs(mine.wrap, me.privateKey, me.publicJwk, zk.memberInfo(BINDING, 4, ME))
-    const boxes = body.wraps.find((w: { target: string }) => w.target === 'dev-1')
-    const boxVk = await zk.unwrapEcdhEs(boxes.wrap, box.privateKey, box.publicJwk, zk.deviceInfo(BINDING, 4, boxJkt))
+    expect(body.wraps.map((w) => w.target).sort()).toEqual(['7', 'dev-1'])
+    const mine = body.wraps.find((w) => w.target === ME)
+    const vk = await zk.unwrapEcdhEs(sent<VaultWrap>(mine?.wrap), me.privateKey, me.publicJwk, zk.memberInfo(BINDING, 4, ME))
+    const boxes = body.wraps.find((w) => w.target === 'dev-1')
+    const boxVk = await zk.unwrapEcdhEs(sent<VaultWrap>(boxes?.wrap), box.privateKey, box.publicJwk, zk.deviceInfo(BINDING, 4, boxJkt))
     expect(Array.from(boxVk)).toEqual(Array.from(vk))
     const [value] = body.values
     expect(await zk.decryptValue(vk, BINDING, 'gog-token', 4, value.value_zk)).toBe('tok-value')
@@ -67,7 +71,7 @@ describe('rotateWorkspaceVaultKey', () => {
 
   it('asks for my own recovery code first, and sends nothing without one', async () => {
     const { state, me } = await vaultAt(1)
-    api.getKeyset.mockResolvedValue({ exists: true, seals: [{ alg: 'prf' }] })
+    api.getKeyset.mockResolvedValue(partial({ exists: true, seals: [{ alg: 'prf' }] }))
     api.getWorkspaceVaultZk.mockResolvedValue(state)
     await expect(rotateWorkspaceVaultKey(VAULT, me as never)).rejects.toThrow(/recovery code/)
     expect(api.rotateWorkspaceVaultZk).not.toHaveBeenCalled()

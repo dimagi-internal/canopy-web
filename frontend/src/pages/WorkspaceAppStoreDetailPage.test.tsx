@@ -3,11 +3,11 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const detail = vi.fn()
-const install = vi.fn()
-vi.mock('@/api/workspaceApps', () => ({
-  getAppStoreDetail: (w: string, t: string) => detail(w, t),
-  installApp: (w: string, k: string) => install(w, k),
+const detail = vi.fn<typeof WorkspaceAppsApi.getAppStoreDetail>()
+const install = vi.fn<typeof WorkspaceAppsApi.installApp>()
+vi.mock(import('@/api/workspaceApps'), () => ({
+  getAppStoreDetail: (...a) => detail(...a),
+  installApp: (...a) => install(...a),
   appStoreScreenshotUrl: (_w: string, _k: string, f: string) => `/shots/${f}`,
 }))
 const role = vi.fn(() => 'admin')
@@ -15,13 +15,16 @@ const role = vi.fn(() => 'admin')
 import WorkspaceAppStoreDetailPage from './WorkspaceAppStoreDetailPage'
 import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
+import type * as WorkspaceAppsApi from '@/api/workspaceApps'
+import type { StoreAppDetail } from '@/api/workspaceApps'
+import { partial } from '@/testing/partial'
 
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
 })
 
-const HIRING = {
+const HIRING = partial<StoreAppDetail>({
   key: 'hiring', name: 'Hiring', publisher: 'canopy', version: '2.2.0', description: 'An applicant tracker.', installed: false, settings: 12,
   listing: {
     tagline: 'From applied to hired.', overview: 'First paragraph.\n\nSecond paragraph.', audience: 'Hiring managers.', data: 'Applicants and offers.',
@@ -35,7 +38,7 @@ const HIRING = {
   public_pages: ['Careers'],
   emails: [{ name: 'Application received', to: 'to the applicant', optional: true, delayable: false }],
   versions: [{ version: '2.2.0', released_at: '2026-10-01T00:00:00Z', changelog: 'New reports.\n\nMore detail.' }],
-}
+})
 
 function open() {
   return renderApp(
@@ -73,7 +76,7 @@ describe("Hiring's store page, in the shared layout", () => {
 
   it('installs for an admin and opens the app', async () => {
     detail.mockResolvedValue(HIRING)
-    install.mockResolvedValue({ key: 'hiring' })
+    install.mockResolvedValue(partial({ key: 'hiring' }))
     open()
     fireEvent.click(await screen.findByRole('button', { name: 'Install' }))
     await waitFor(() => expect(install).toHaveBeenCalledWith('dimagi', 'hiring'))

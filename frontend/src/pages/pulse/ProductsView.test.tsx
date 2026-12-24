@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { PulseProductsOut } from '@/api/products'
 import { renderWithRouter } from '@/testing/render'
+import type * as ProductsApi from '@/api/products'
 
 const WEEKS = [
   { start: '2026-12-07', end: '2026-12-14', partial: false },
@@ -37,30 +38,30 @@ const DATA: PulseProductsOut = {
   }],
 }
 
-const getPulseProducts = vi.fn(async () => DATA)
-const editArea = vi.fn<(p: string, k: string, b: object) => Promise<void>>(async () => {})
+const getPulseProducts = vi.fn<typeof ProductsApi.getPulseProducts>(async () => DATA)
+const editArea = vi.fn<typeof ProductsApi.editArea>(async () => {})
 const CHANGE = { area_key: 'cea', action: 'edited', via: 'edit', by: 'Owner', agent: '', by_for: '', at: '2026-12-21T00:00:00Z',
   before: { name: 'Cost', kind: 'feature' }, after: { name: 'CEA', kind: 'feature' } }
 const CHANGES = [CHANGE, { ...CHANGE, action: 'created', via: 'import:new', by: '', before: null }]
-const listAreaChanges = vi.fn(async () => CHANGES)
-const createProduct = vi.fn<(b: object) => Promise<void>>(async () => {})
-const linkProductSite = vi.fn<(p: string, s: string) => Promise<void>>(async () => {})
-const mintProductKey = vi.fn<(p: string, l: string) => Promise<object>>(async (_, label) => ({ ...KEY, label, key: 'cprk_once' }))
-const revokeProductKey = vi.fn<(p: string, id: number) => Promise<void>>(async () => {})
+const listAreaChanges = vi.fn<typeof ProductsApi.listAreaChanges>(async () => CHANGES)
+const createProduct = vi.fn<typeof ProductsApi.createProduct>(async () => {})
+const linkProductSite = vi.fn<typeof ProductsApi.linkProductSite>(async () => {})
+const mintProductKey = vi.fn<typeof ProductsApi.mintProductKey>(async (_, label) => ({ ...KEY, label, key: 'cprk_once' }))
+const revokeProductKey = vi.fn<typeof ProductsApi.revokeProductKey>(async () => {})
 const KEY = { id: 7, product: 'connect-labs', label: 'prod', created_by: 'Owner', created_at: '2026-12-21T00:00:00Z',
   last_used_at: null, revoked_at: null }
-vi.mock('@/api/products', async (orig) => ({
-  ...(await orig<typeof import('@/api/products')>()),
-  getPulseProducts: () => getPulseProducts(),
-  createProduct: (b: object) => createProduct(b),
+vi.mock(import('@/api/products'), async (orig) => ({
+  ...(await orig()),
+  getPulseProducts: (...a) => getPulseProducts(...a),
+  createProduct: (...a) => createProduct(...a),
   getProductConnection: async () => ({ product: 'connect-labs', built_in: false, site: '', sites: ['labs-site'], keys: 1,
     last_report_at: null, last_report_via: '' }),
-  linkProductSite: (p: string, s: string) => linkProductSite(p, s),
+  linkProductSite: (...a) => linkProductSite(...a),
   listProductKeys: async () => [KEY],
-  mintProductKey: (p: string, l: string) => mintProductKey(p, l),
-  revokeProductKey: (p: string, id: number) => revokeProductKey(p, id),
-  editArea: (p: string, k: string, b: object) => editArea(p, k, b),
-  listAreaChanges: () => listAreaChanges(),
+  mintProductKey: (...a) => mintProductKey(...a),
+  revokeProductKey: (...a) => revokeProductKey(...a),
+  editArea: (...a) => editArea(...a),
+  listAreaChanges: (...a) => listAreaChanges(...a),
 }))
 
 const { ProductsView } = await import('./ProductsView')

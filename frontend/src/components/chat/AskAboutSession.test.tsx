@@ -7,11 +7,15 @@ import { renderWithRouter } from '@/testing/render'
 
 import { AskAboutSessionPanel } from './AskAboutSession'
 import { ParentSessionLink } from './ParentSessionLink'
+import type * as ChatApi from '@/api/chat'
+import type * as AgentsApi from '@/api/agents'
+import { makeSession } from '@/testing/factories'
+import { partial } from '@/testing/partial'
 
-const chat = vi.hoisted(() => ({ createSession: vi.fn(), getSession: vi.fn() }))
-const agents = vi.hoisted(() => ({ listMyAgents: vi.fn() }))
-vi.mock('@/api/chat', async (orig) => ({ ...(await orig<object>()), ...chat }))
-vi.mock('@/api/agents', async (orig) => ({ ...(await orig<object>()), ...agents }))
+const chat = vi.hoisted(() => ({ createSession: vi.fn<typeof ChatApi.createSession>(), getSession: vi.fn<typeof ChatApi.getSession>() }))
+const agents = vi.hoisted(() => ({ listMyAgents: vi.fn<typeof AgentsApi.listMyAgents>() }))
+vi.mock(import('@/api/chat'), async (orig) => ({ ...(await orig()), ...chat }))
+vi.mock(import('@/api/agents'), async (orig) => ({ ...(await orig()), ...agents }))
 
 function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>
@@ -26,9 +30,9 @@ beforeEach(() => {
     setItem: (k: string, v: string) => void store.set(k, v),
     removeItem: (k: string) => void store.delete(k),
   })
-  agents.listMyAgents.mockResolvedValue({
+  agents.listMyAgents.mockResolvedValue(partial({
     items: [{ slug: 'ada', name: 'Ada', workspace: 'dimagi', general_purpose: true }],
-  })
+  }))
 })
 afterEach(() => {
   cleanup()
@@ -48,7 +52,7 @@ describe('AskAboutSessionPanel', () => {
   }
 
   it('opens a new session with the agent, a link to this one waiting in its box', async () => {
-    chat.createSession.mockResolvedValue({ id: 'new' })
+    chat.createSession.mockResolvedValue(makeSession({ id: 'new' }))
     const onDone = show()
     fireEvent.click(await screen.findByTestId('ask-about-ada'))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/ide/new'))
@@ -71,7 +75,7 @@ describe('AskAboutSessionPanel', () => {
 
 describe('ParentSessionLink', () => {
   it('names and links the parent', async () => {
-    chat.getSession.mockResolvedValue({ id: 'p', title: 'CommCare server', sensitive: false })
+    chat.getSession.mockResolvedValue(partial({ id: 'p', title: 'CommCare server', sensitive: false }))
     renderWithRouter(<ParentSessionLink parentId="p" />, { at: '/ide/s1' })
     const link = await screen.findByTestId('session-parent')
     expect(link.getAttribute('href')).toBe('/ide/p')

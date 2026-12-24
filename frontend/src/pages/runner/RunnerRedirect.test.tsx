@@ -4,10 +4,12 @@ import { renderWithRouter } from '@/testing/render'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const getRunner = vi.fn()
-vi.mock('@/api/harness', () => ({ getRunner: (id: string) => getRunner(id) }))
+const getRunner = vi.fn<typeof HarnessApi.getRunner>()
+vi.mock(import('@/api/harness'), () => ({ getRunner: (...a) => getRunner(...a) }))
 
 import { RunnerRedirect } from './RunnerRedirect'
+import type * as HarnessApi from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 
 function at(path: string) {
   renderWithRouter(
@@ -28,7 +30,7 @@ describe('RunnerRedirect', () => {
   afterEach(cleanup)
 
   it("forwards the Runner app's Settings link to the tab under the runner's workspace", async () => {
-    getRunner.mockResolvedValue({ id: 'r1', workspace: 'dimagi' })
+    getRunner.mockResolvedValue(makeRunner({ id: 'r1', workspace: 'dimagi' }))
     at('/runners/r1/settings')
     expect(await screen.findByText('runner page')).toBeTruthy()
     expect(getRunner).toHaveBeenCalledWith('r1')

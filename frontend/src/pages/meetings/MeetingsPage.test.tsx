@@ -4,22 +4,26 @@ import { Route, Routes } from 'react-router-dom'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const list = vi.fn()
-const create = vi.fn()
-vi.mock('@/api/meetings', async (original) => ({
-  ...(await original<typeof import('@/api/meetings')>()),
-  listMeetings: (p: unknown) => list(p),
-  createMeeting: (b: unknown) => create(b),
+const list = vi.fn<typeof MeetingsApi.listMeetings>()
+const create = vi.fn<typeof MeetingsApi.createMeeting>()
+vi.mock(import('@/api/meetings'), async (original) => ({
+  ...(await original()),
+  listMeetings: (...a) => list(...a),
+  createMeeting: (...a) => create(...a),
 }))
-vi.mock('@/api/work', () => ({
-  listProjects: () => Promise.resolve([{ workspace: 'connect', handle: 'weekly', name: 'Weekly' }]),
+vi.mock(import('@/api/work'), () => ({
+  listProjects: () => Promise.resolve(partial<Project[]>([{ workspace: 'connect', handle: 'weekly', name: 'Weekly' }])),
 }))
-vi.mock('@/api/agents', () => ({
-  listMyAgents: () => Promise.resolve({ items: [{ slug: 'hal', name: 'Hal' }] }),
+vi.mock(import('@/api/agents'), () => ({
+  listMyAgents: () => Promise.resolve(partial<Awaited<ReturnType<typeof AgentsApi.listMyAgents>>>({ items: [{ slug: 'hal', name: 'Hal' }] })),
 }))
 
 import { linkOnly, linkSource } from '@/api/meetings'
 import MeetingsPage from './MeetingsPage'
+import type * as MeetingsApi from '@/api/meetings'
+import type { Project } from '@/api/work'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
 const ROW = {
   id: 'm1', workspace: 'connect', title: 'Weekly sync', started_at: null, created_at: '2026-11-04T10:00:00Z',
@@ -38,7 +42,7 @@ function page() {
 
 beforeEach(() => {
   list.mockResolvedValue({ meetings: [ROW], has_more: false })
-  create.mockResolvedValue({ id: 'm2' })
+  create.mockResolvedValue(partial({ id: 'm2' }))
 })
 afterEach(() => {
   cleanup()

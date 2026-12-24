@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const approveSealedGrant = vi.fn()
 const machinesToSealTo = vi.fn()
 const makeSealedSession = vi.fn()
-const putSealedSession = vi.fn()
+const putSealedSession = vi.fn<typeof AwsSealedApi.putSealedSession>()
 const vouchForMachineKeys = vi.fn()
 const unlock = vi.fn()
-const getAwsGrant = vi.fn()
+const getAwsGrant = vi.fn<typeof AwsSealedApi.getAwsGrant>()
 vi.mock('@/aws/sealedSession', () => ({
   approveSealedGrant: (...a: unknown[]) => approveSealedGrant(...a),
   machinesToSealTo: (...a: unknown[]) => machinesToSealTo(...a),
@@ -17,12 +17,12 @@ vi.mock('@/aws/sealedSession', () => ({
   selfOf: (ks: { user_id: string }) => ({ userId: ks.user_id, publicJwk: {} }),
   SealedSessionError: class extends Error {},
 }))
-vi.mock('@/api/awsSealed', () => ({
-  getAwsGrant: (...a: unknown[]) => getAwsGrant(...a),
-  getSealing: async () => ({ grant: 5, machines: {} }),
-  putSealedSession: (...a: unknown[]) => putSealedSession(...a),
+vi.mock(import('@/api/awsSealed'), () => ({
+  getAwsGrant: (...a) => getAwsGrant(...a),
+  getSealing: async () => partial({ grant: 5, machines: {} }),
+  putSealedSession: (...a) => putSealedSession(...a),
 }))
-vi.mock('@/api/vault', () => ({ getKeyset: async () => ({ user_id: '7' }) }))
+vi.mock(import('@/api/vault'), () => ({ getKeyset: async () => partial({ user_id: '7' }) }))
 vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: () => unlock(), element: null }) }))
 vi.mock('@/vault/UnlockPrompt', () => ({ useUnlockPrompt: () => ({ prompt: vi.fn(), element: null }) }))
 vi.mock('@/vault/trust', () => ({ savePins: vi.fn() }))
@@ -30,13 +30,16 @@ vi.mock('@/vault/trust', () => ({ savePins: vi.fn() }))
 import { MemoryRouter } from 'react-router-dom'
 import type { ApprovalCard } from '@/api/approvals'
 import { AwsSealedApprove } from './AwsSealedApprove'
+import type * as AwsSealedApi from '@/api/awsSealed'
+import type { AwsRoleRequest } from '@/api/awsSealed'
+import { partial } from '@/testing/partial'
 
 const CARD = { id: 9, can_decide: true, status: 'pending' } as unknown as ApprovalCard
 const STEP = { agent: 'ace', request: 5 }
 const SESSION = { valueZk: 'zks1:x', expiresAt: '2030-01-01T01:00:00Z' }
 
 const inMinutes = (m: number) => new Date(Date.now() + m * 60_000).toISOString()
-const grant = (ends: number, keysEnd: number) => ({
+const grant = (ends: number, keysEnd: number) => partial<AwsRoleRequest>({
   id: 5, status: 'approved', expires_at: inMinutes(ends), sealed_session_expires_at: inMinutes(keysEnd),
 })
 
@@ -104,7 +107,7 @@ describe('AwsSealedApprove', () => {
     unlock.mockResolvedValue({ userId: '7', publicJwk: {} })
     machinesToSealTo.mockResolvedValue({ to: [{ kind: 'device', target: 't', publicJwk: {} }], vouch: ['k1'] })
     makeSealedSession.mockResolvedValue(SESSION)
-    putSealedSession.mockResolvedValue({})
+    putSealedSession.mockResolvedValue(partial({}))
     render(<AwsSealedApprove card={{ ...CARD, status: 'done', can_decide: false }} step={STEP} comment="" renew
                              onCard={() => undefined} />)
     fireEvent.click(await screen.findByTestId('aws-sealed-run'))
@@ -122,7 +125,7 @@ describe('AwsSealedApprove', () => {
       .mockResolvedValueOnce({ keys: [{ kid: 'onqU6Y2Z79oG9qiX', machines: ['my-laptop'] }] })
       .mockResolvedValueOnce({ to: [], vouch: ['onqU6Y2Z79oG9qiX'] })
     makeSealedSession.mockResolvedValue(SESSION)
-    putSealedSession.mockResolvedValue({})
+    putSealedSession.mockResolvedValue(partial({}))
     render(<AwsSealedApprove card={{ ...CARD, status: 'done', can_decide: false }} step={STEP} comment="" renew
                              onCard={() => undefined} />)
     fireEvent.click(await screen.findByTestId('aws-sealed-run'))

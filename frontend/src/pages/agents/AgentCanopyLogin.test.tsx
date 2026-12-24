@@ -3,15 +3,19 @@
 // button replaces it now.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as DeviceKeysApi from '@/api/deviceKeys'
+import type * as AgentsApi from '@/api/agents'
+import type * as VaultApi from '@/api/vault'
+import { partial } from '@/testing/partial'
 
 const dk = vi.hoisted(() => ({
-  getPatRotation: vi.fn(), giveCanopyLogin: vi.fn(), setPatRotation: vi.fn(), rotatePatNow: vi.fn(),
+  getPatRotation: vi.fn<typeof DeviceKeysApi.getPatRotation>(), giveCanopyLogin: vi.fn<typeof DeviceKeysApi.giveCanopyLogin>(), setPatRotation: vi.fn<typeof DeviceKeysApi.setPatRotation>(), rotatePatNow: vi.fn<typeof DeviceKeysApi.rotatePatNow>(),
 }))
-vi.mock('@/api/deviceKeys', () => dk)
-const agents = vi.hoisted(() => ({ getAgentCredentialStatus: vi.fn() }))
-vi.mock('@/api/agents', () => agents)
-const vault = vi.hoisted(() => ({ getKeyset: vi.fn() }))
-vi.mock('@/api/vault', () => vault)
+vi.mock(import('@/api/deviceKeys'), () => dk)
+const agents = vi.hoisted(() => ({ getAgentCredentialStatus: vi.fn<typeof AgentsApi.getAgentCredentialStatus>() }))
+vi.mock(import('@/api/agents'), () => agents)
+const vault = vi.hoisted(() => ({ getKeyset: vi.fn<typeof VaultApi.getKeyset>() }))
+vi.mock(import('@/api/vault'), () => vault)
 const ops = vi.hoisted(() => ({ vaultKeyForFlow: vi.fn(), prepareRecoveryCode: vi.fn() }))
 vi.mock('@/vault/operations', () => ops)
 vi.mock('@/vault/prf', async (orig) => ({ ...(await orig<typeof import('@/vault/prf')>()), browserSupportsPrf: vi.fn(async () => true) }))
@@ -20,7 +24,7 @@ const { AgentCanopyLogin } = await import('./AgentCanopyLogin')
 
 const ROTATION = { enabled: true, period_days: 30, last_rotated_at: null, next_due_at: null, enabled_by_email: '', history: [] }
 const stored = (set: boolean) => agents.getAgentCredentialStatus.mockResolvedValue(
-  set ? [{ name: 'CANOPY_WEB_PAT', set: true }] : [])
+  set ? partial([{ name: 'CANOPY_WEB_PAT', set: true }]) : [])
 
 afterEach(() => {
   cleanup()
@@ -34,9 +38,9 @@ describe('AgentCanopyLogin', () => {
   it('files the login for approval, and sends whoever may approve it straight to its page', async () => {
     stored(false)
     dk.getPatRotation.mockResolvedValue({ ...ROTATION, enabled: false, waiting: null })
-    vault.getKeyset.mockResolvedValue({ exists: true })
-    dk.giveCanopyLogin.mockResolvedValue({ user_email: 'scout@marshellis.com', created_user: true, token_id: 1,
-                                           rotation_enabled: false, waiting: WAITING })
+    vault.getKeyset.mockResolvedValue(partial({ exists: true }))
+    dk.giveCanopyLogin.mockResolvedValue(partial({ user_email: 'scout@marshellis.com', created_user: true, token_id: 1,
+                                           rotation_enabled: false, waiting: WAITING }))
     const go = vi.fn()
     render(<AgentCanopyLogin slug="scout" canEdit go={go} />)
     fireEvent.click(await screen.findByTestId('canopy-login-give'))
@@ -73,8 +77,8 @@ describe('AgentCanopyLogin', () => {
   it('offers its login in one click when it has none', async () => {
     stored(false)
     dk.getPatRotation.mockResolvedValue({ ...ROTATION, enabled: false })
-    vault.getKeyset.mockResolvedValue({ exists: true })
-    dk.giveCanopyLogin.mockResolvedValue({ user_email: 'scout@marshellis.com', created_user: true, token_id: 1, rotation_enabled: true })
+    vault.getKeyset.mockResolvedValue(partial({ exists: true }))
+    dk.giveCanopyLogin.mockResolvedValue(partial({ user_email: 'scout@marshellis.com', created_user: true, token_id: 1, rotation_enabled: true }))
     const onChanged = vi.fn()
     render(<AgentCanopyLogin slug="scout" canEdit onChanged={onChanged} />)
     fireEvent.click(await screen.findByTestId('canopy-login-give'))
@@ -87,11 +91,11 @@ describe('AgentCanopyLogin', () => {
   it('someone with no key sets it up first — recovery code kept before the login is made', async () => {
     stored(false)
     dk.getPatRotation.mockResolvedValue({ ...ROTATION, enabled: false })
-    vault.getKeyset.mockResolvedValue({ exists: false })
+    vault.getKeyset.mockResolvedValue(partial({ exists: false }))
     ops.vaultKeyForFlow.mockResolvedValue({ me: { userId: '1', scalar: new Uint8Array(32) }, replaced: [] })
     const commit = vi.fn(async () => ({}))
     ops.prepareRecoveryCode.mockResolvedValue({ code: 'CODE-1234', commit })
-    dk.giveCanopyLogin.mockResolvedValue({ user_email: 'scout@marshellis.com', created_user: true, token_id: 1, rotation_enabled: true })
+    dk.giveCanopyLogin.mockResolvedValue(partial({ user_email: 'scout@marshellis.com', created_user: true, token_id: 1, rotation_enabled: true }))
     render(<AgentCanopyLogin slug="scout" canEdit />)
     fireEvent.click(await screen.findByTestId('canopy-login-give'))
     expect((await screen.findByTestId('canopy-login-code')).textContent).toContain('CODE-1234')
@@ -129,7 +133,7 @@ describe('AgentCanopyLogin', () => {
     cleanup()
 
     dk.getPatRotation.mockResolvedValue({ ...ROTATION, enabled: false })
-    vault.getKeyset.mockResolvedValue({ exists: true })
+    vault.getKeyset.mockResolvedValue(partial({ exists: true }))
     dk.giveCanopyLogin.mockResolvedValue({ user_email: 'scout@marshellis.com', created_user: false, token_id: 2, rotation_enabled: false, rotation_note: '' })
     render(<AgentCanopyLogin slug="scout" canEdit />)
     fireEvent.click(await screen.findByTestId('pat-rotate-now'))

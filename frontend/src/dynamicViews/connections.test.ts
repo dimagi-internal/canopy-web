@@ -1,25 +1,27 @@
 import { describe, expect, it, vi } from 'vitest'
 
-const disconnectMine = vi.fn()
-const listMyConnections = vi.fn()
-const endTemporaryAccess = vi.fn()
-vi.mock('@/api/connections', async (orig) => ({
-  ...(await orig<typeof import('@/api/connections')>()),
-  disconnectMine: (id: string) => disconnectMine(id),
-  listMyConnections: () => listMyConnections(),
-  endTemporaryAccess: (id: string) => endTemporaryAccess(id),
+const disconnectMine = vi.fn<typeof ConnectionsApi.disconnectMine>()
+const listMyConnections = vi.fn<typeof ConnectionsApi.listMyConnections>()
+const endTemporaryAccess = vi.fn<typeof ConnectionsApi.endTemporaryAccess>()
+vi.mock(import('@/api/connections'), async (orig) => ({
+  ...(await orig()),
+  disconnectMine: (...a) => disconnectMine(...a),
+  listMyConnections: (...a) => listMyConnections(...a),
+  endTemporaryAccess: (...a) => endTemporaryAccess(...a),
 }))
 
 import { checkConnect, connectOutcome, disconnectLent, lendStartPath } from './connections'
+import type * as ConnectionsApi from '@/api/connections'
+import { partial } from '@/testing/partial'
 
 describe('disconnectLent', () => {
   it('answers the outcome alone, which is what a view is promised', async () => {
-    listMyConnections.mockResolvedValue({ connections: [{ id: 'c1', state: 'active', statement: { agents: ['bailey'] } }] })
+    listMyConnections.mockResolvedValue(partial({ connections: [{ id: 'c1', state: 'active', statement: { agents: ['bailey'] } }] }))
     disconnectMine.mockResolvedValue({ outcome: 'revoked', machine_revokes: false })
     await expect(disconnectLent('c1', 'bailey', ['bailey'])).resolves.toBe('revoked')
   })
   it('ends short-lived access through its own route, only for the agent it was lent to', async () => {
-    listMyConnections.mockResolvedValue({ connections: [], temporary: [{ id: 't1', agent: 'bailey' }] })
+    listMyConnections.mockResolvedValue(partial({ connections: [], temporary: [{ id: 't1', agent: 'bailey' }] }))
     endTemporaryAccess.mockResolvedValue({ outcome: 'revoked' })
     await expect(disconnectLent('t1', 'bailey', ['bailey'])).resolves.toBe('revoked')
     await expect(disconnectLent('t1', 'eva', ['bailey', 'eva'])).rejects.toThrow(/not lent to eva/)

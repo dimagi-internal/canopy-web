@@ -7,15 +7,16 @@ import { passTime } from '@/testing/timers'
 // Mocked at the api module rather than at fetch: what is worth asserting here
 // is which STATE the panel renders for a given connection, and the transport is
 // covered by tests/test_github_connect.py on the server side.
-vi.mock('@/api/github', () => ({
-  getGitHubConnection: vi.fn(),
-  disconnectGitHub: vi.fn(),
-  listGitHubInstallations: vi.fn(),
+vi.mock(import('@/api/github'), () => ({
+  getGitHubConnection: vi.fn<typeof GithubApi.getGitHubConnection>(),
+  disconnectGitHub: vi.fn<typeof GithubApi.disconnectGitHub>(),
+  listGitHubInstallations: vi.fn<typeof GithubApi.listGitHubInstallations>(),
   gitHubConnectPath: () => '/auth/github/start/',
 }))
 
 import { getGitHubConnection, listGitHubInstallations } from '@/api/github'
 import { GitHubPanel } from './GitHubPanel'
+import type * as GithubApi from '@/api/github'
 
 const asMock = getGitHubConnection as unknown as ReturnType<typeof vi.fn>
 const instMock = listGitHubInstallations as unknown as ReturnType<typeof vi.fn>

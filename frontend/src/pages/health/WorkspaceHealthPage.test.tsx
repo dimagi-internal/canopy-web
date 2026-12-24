@@ -4,6 +4,7 @@ import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentHealthOut, WorkspaceHealthOut } from '@/api/workspaces'
+import type * as WorkspacesApi from '@/api/workspaces'
 
 const step = (key: string, status: 'done' | 'todo', href = '') => ({
   key, title: `Step ${key}`, status, detail: `detail ${key}`, where: 'web' as const, href, action: `Fix ${key}`, command: '',
@@ -53,14 +54,14 @@ const TABLE: WorkspaceHealthOut = {
   agents: HEALTH.agents.map((a) => ({ ...a, steps: null, vault: null, left: null })),
   totals: { ...HEALTH.totals, set_up: null, needs_setup: null, vault_complete: null, vault_missing: null },
 }
-const getWorkspaceHealth = vi.fn<(slug: string, opts?: { setup?: boolean }) => Promise<WorkspaceHealthOut>>(async () => TABLE)
-const getWorkspaceHealthSetup = vi.fn(async (_slug: string, names: readonly string[]) =>
+const getWorkspaceHealth = vi.fn<typeof WorkspacesApi.getWorkspaceHealth>(async () => TABLE)
+const getWorkspaceHealthSetup = vi.fn<typeof WorkspacesApi.getWorkspaceHealthSetup>(async (_slug: string, names: readonly string[]) =>
   HEALTH.agents.filter((a) => names.includes(a.slug))
     .map((a) => ({ slug: a.slug, steps: a.steps!, vault: a.vault!, left: a.left! })))
-vi.mock('@/api/workspaces', async (orig) => ({
-  ...(await orig<typeof import('@/api/workspaces')>()),
-  getWorkspaceHealth: (slug: string, opts?: { setup?: boolean }) => getWorkspaceHealth(slug, opts),
-  getWorkspaceHealthSetup: (slug: string, names: readonly string[]) => getWorkspaceHealthSetup(slug, names),
+vi.mock(import('@/api/workspaces'), async (orig) => ({
+  ...(await orig()),
+  getWorkspaceHealth: (...a) => getWorkspaceHealth(...a),
+  getWorkspaceHealthSetup: (...a) => getWorkspaceHealthSetup(...a),
 }))
 
 const { WorkspaceHealthPage, whoCanUse } = await import('./WorkspaceHealthPage')

@@ -3,13 +3,13 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const get = vi.fn()
-const decide = vi.fn()
-const withPasskey = vi.fn()
-vi.mock('@/api/approvals', () => ({
-  getApproval: (k: string) => get(k),
-  decideApproval: (id: number, d: string, c: string) => decide(id, d, c),
-  approveWithPasskey: (id: number, c: string, choice?: string) => withPasskey(id, c, choice),
+const get = vi.fn<typeof ApprovalsApi.getApproval>()
+const decide = vi.fn<typeof ApprovalsApi.decideApproval>()
+const withPasskey = vi.fn<typeof ApprovalsApi.approveWithPasskey>()
+vi.mock(import('@/api/approvals'), () => ({
+  getApproval: (...a) => get(...a),
+  decideApproval: (...a) => decide(...a),
+  approveWithPasskey: (...a) => withPasskey(...a),
 }))
 vi.mock('@/components/approvals/AwsSealedApprove', () => ({
   AwsSealedApprove: ({ step, renew }: { step: { agent: string; request: number }; renew?: boolean }) => (
@@ -36,6 +36,9 @@ vi.mock('@/auth/passkeyHere', () => ({
 }))
 
 import { ApprovalPage } from './ApprovalPage'
+import type * as ApprovalsApi from '@/api/approvals'
+import type { ApprovalCard } from '@/api/approvals'
+import { partial } from '@/testing/partial'
 
 afterEach(() => {
   cleanup()
@@ -43,7 +46,7 @@ afterEach(() => {
   here.passkeys = true
 })
 
-const CARD = {
+const CARD = partial<ApprovalCard>({
   id: 7, key: 'APR-7', kind: 'workspace.member.add', kind_label: 'Add someone to a workspace',
   needs: 'an admin or owner of the workspace', title: 'Add wouter@dimagi.com to Connect as editor',
   summary: 'wouter@dimagi.com would become editor of Connect (connect).', status: 'pending', workspace: 'connect',
@@ -54,7 +57,7 @@ const CARD = {
   if_declined: 'Nothing happens. The request is closed.', source_url: '', created_at: '2026-10-30T10:00:00Z',
   expires_at: null, sent_to: ['Jonathan Jackson (push, slack)'], decided: null, outcome: 'Waiting for a decision.',
   result: {}, error: '', can_decide: true, choices: [], history: [{ kind: 'created', by: '', at: '2026-10-30T10:00:00Z' }],
-}
+})
 
 function open(path = '/w/connect/approvals/7', route = '/w/:workspace/approvals/:approvalId') {
   return renderWithRouter(<ApprovalPage />, { at: path, path: route })
@@ -181,7 +184,7 @@ describe('ApprovalPage', () => {
   it('approves a passkey kind with a touch made for this request, and declines it without one', async () => {
     get.mockResolvedValue({ ...CARD, step_up: true })
     withPasskey.mockResolvedValue({ ...CARD, step_up: true, status: 'done', can_decide: false,
-      outcome: 'Approved by you.', history: [{ kind: 'executed', by: 'you', at: null }] })
+      outcome: 'Approved by you.', history: [{ kind: 'executed', by: 'you', at: '' }] })
     open()
     fireEvent.click(await screen.findByTestId('approval-approve'))
     await waitFor(() => expect(screen.getByTestId('approval-outcome').textContent).toContain('Approved and done'))

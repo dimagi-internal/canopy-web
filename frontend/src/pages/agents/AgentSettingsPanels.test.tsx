@@ -6,39 +6,43 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { ApiError } from '@/api/problem'
+import type * as AgentsApi from '@/api/agents'
+import type * as DeviceKeysApi from '@/api/deviceKeys'
+import type { VaultKeysetOut } from '@/api/vault'
+import { partial } from '@/testing/partial'
 
 const { getAgentCredentialStatus, setAgentCredentials,
         deleteAgentCredential, startGoogleMint, revealZkValue } = vi.hoisted(() => {
   return {
-    getAgentCredentialStatus: vi.fn(),
-    setAgentCredentials: vi.fn(),
-    deleteAgentCredential: vi.fn(),
-    startGoogleMint: vi.fn(),
+    getAgentCredentialStatus: vi.fn<typeof AgentsApi.getAgentCredentialStatus>(),
+    setAgentCredentials: vi.fn<typeof AgentsApi.setAgentCredentials>(),
+    deleteAgentCredential: vi.fn<typeof AgentsApi.deleteAgentCredential>(),
+    startGoogleMint: vi.fn<typeof AgentsApi.startGoogleMint>(),
     revealZkValue: vi.fn(),
   }
 })
 
-vi.mock('@/api/agents', () => ({
-  getAgentSharedVaults: vi.fn(async () => []),
+vi.mock(import('@/api/agents'), () => ({
+  getAgentSharedVaults: vi.fn<typeof AgentsApi.getAgentSharedVaults>(async () => []),
   getAgentCredentialStatus, setAgentCredentials,
-  deleteAgentCredential, startGoogleMint, getGoogleMint: vi.fn(),
+  deleteAgentCredential, startGoogleMint, getGoogleMint: vi.fn<typeof AgentsApi.getGoogleMint>(),
   // The GitHub section has its own tests; here it only has to not throw.
   getAgentGitHub: () => new Promise(() => {}),
 }))
 
 // Device keys + the read log have their own tests (DeviceKeysTable.test.tsx).
 const { getCredentialAlerts, getPatRotation, setPatRotation, rotatePatNow } = vi.hoisted(() => ({
-  getCredentialAlerts: vi.fn(),
-  getPatRotation: vi.fn(),
-  setPatRotation: vi.fn(),
-  rotatePatNow: vi.fn(),
+  getCredentialAlerts: vi.fn<typeof DeviceKeysApi.getCredentialAlerts>(),
+  getPatRotation: vi.fn<typeof DeviceKeysApi.getPatRotation>(),
+  setPatRotation: vi.fn<typeof DeviceKeysApi.setPatRotation>(),
+  rotatePatNow: vi.fn<typeof DeviceKeysApi.rotatePatNow>(),
 }))
-vi.mock('@/api/deviceKeys', () => ({
+vi.mock(import('@/api/deviceKeys'), () => ({
   getAgentDeviceKeys: () => Promise.resolve([]),
-  giveCanopyLogin: vi.fn(),
+  giveCanopyLogin: vi.fn<typeof DeviceKeysApi.giveCanopyLogin>(),
   getCredentialReads: () => Promise.resolve([]),
-  approveRunnerDeviceKey: vi.fn(),
-  revokeRunnerDeviceKey: vi.fn(),
+  approveRunnerDeviceKey: vi.fn<typeof DeviceKeysApi.approveRunnerDeviceKey>(),
+  revokeRunnerDeviceKey: vi.fn<typeof DeviceKeysApi.revokeRunnerDeviceKey>(),
   getCredentialAlerts, getPatRotation, setPatRotation, rotatePatNow,
 }))
 // Reveal opens the value in the browser with the person's vault key (`revealZkValue`,
@@ -48,12 +52,12 @@ vi.mock('@/vault/operations', async (orig) => ({
   revealZkValue,
 }))
 // No vault key on the agent yet: Save goes through the passkey-gated route.
-vi.mock('@/api/vault', async (orig) => ({
-  ...(await orig<typeof import('@/api/vault')>()),
+vi.mock(import('@/api/vault'), async (orig) => ({
+  ...(await orig()),
   getZkState: () => Promise.reject(new Error('off')),
-  getKeyset: () => Promise.resolve({ exists: true }),
+  getKeyset: () => Promise.resolve(partial<VaultKeysetOut>({ exists: true })),
 }))
-vi.mock('@/api/mail', () => ({ getAgentMailbox: () => Promise.reject(new Error('none')) }))
+vi.mock(import('@/api/mail'), () => ({ getAgentMailbox: () => Promise.reject(new Error('none')) }))
 
 const ROTATION = {
   enabled: false, period_days: 30, last_rotated_at: null, next_due_at: null,
@@ -81,12 +85,12 @@ afterEach(() => {
 
 describe('Security — its secrets', () => {
   it('changes a key in its row, through the passkey-gated route', async () => {
-    getAgentCredentialStatus.mockResolvedValue([
+    getAgentCredentialStatus.mockResolvedValue(partial([
       { name: 'NOVA_API_KEY', declared: true, set: true, source: 'canopy-web', updated_at: null },
-    ])
-    setAgentCredentials.mockResolvedValue([
+    ]))
+    setAgentCredentials.mockResolvedValue(partial([
       { name: 'NOVA_API_KEY', declared: true, set: true, source: 'canopy-web', updated_at: '2026-10-22T00:00:00Z' },
-    ])
+    ]))
     inRouter(<AgentSecretsPanel agent={AGENT} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Change NOVA_API_KEY' }))
     fireEvent.change(screen.getByLabelText('New value for NOVA_API_KEY'), { target: { value: 'new-key' } })
@@ -95,9 +99,9 @@ describe('Security — its secrets', () => {
   })
 
   it('stores a JSON key file from disk on one line on Save (a value with a line break is not an env var)', async () => {
-    getAgentCredentialStatus.mockResolvedValue([
+    getAgentCredentialStatus.mockResolvedValue(partial([
       { name: 'GOOGLE_PROVISIONER_KEY', declared: true, set: false, source: 'unset', updated_at: null },
-    ])
+    ]))
     setAgentCredentials.mockResolvedValue([])
     inRouter(<AgentSecretsPanel agent={AGENT} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Set GOOGLE_PROVISIONER_KEY' }))
@@ -111,11 +115,11 @@ describe('Security — its secrets', () => {
   })
 
   it('says what needs you: a declared key with no value, a stored one nothing declares', async () => {
-    getAgentCredentialStatus.mockResolvedValue([
+    getAgentCredentialStatus.mockResolvedValue(partial([
       { name: 'NOVA_API_KEY', declared: true, set: false, source: '', updated_at: null },
       { name: 'OLD_TOKEN', declared: false, set: true, source: 'canopy-web', updated_at: null },
       { name: 'OCS_API_TOKEN', declared: true, set: true, source: 'canopy-web', updated_at: null },
-    ])
+    ]))
     inRouter(<AgentSecretsPanel agent={AGENT} />)
     const summary = await screen.findByTestId('agent-credentials-summary')
     expect(summary.textContent).toContain('1 stored secret(s) nothing declares')
@@ -125,9 +129,9 @@ describe('Security — its secrets', () => {
   })
 
   it('reveals one stored value on demand, and hides it again', async () => {
-    getAgentCredentialStatus.mockResolvedValue([
+    getAgentCredentialStatus.mockResolvedValue(partial([
       { name: 'nova-api-key', declared: true, set: true, source: 'canopy', updated_at: null },
-    ])
+    ]))
     revealZkValue.mockResolvedValue('the-plaintext')
     inRouter(<AgentSecretsPanel agent={AGENT} />)
     fireEvent.click(await screen.findByTestId('reveal-nova-api-key'))
@@ -138,9 +142,9 @@ describe('Security — its secrets', () => {
   })
 
   it('shows the server’s reason when a reveal is refused', async () => {
-    getAgentCredentialStatus.mockResolvedValue([
+    getAgentCredentialStatus.mockResolvedValue(partial([
       { name: 'nova-api-key', declared: true, set: true, source: 'canopy', updated_at: null },
-    ])
+    ]))
     revealZkValue.mockRejectedValue(
       new ApiError(403, 'Confirm it’s you with your passkey, then try again.', {
         detail: 'Confirm it’s you with your passkey, then try again.',
@@ -154,9 +158,9 @@ describe('Security — its secrets', () => {
   })
 
   it('offers a viewer who cannot edit no Reveal, and says who can', async () => {
-    getAgentCredentialStatus.mockResolvedValue([
+    getAgentCredentialStatus.mockResolvedValue(partial([
       { name: 'nova-api-key', declared: true, set: true, source: 'canopy', updated_at: null },
-    ])
+    ]))
     inRouter(<AgentSecretsPanel agent={{ ...AGENT, name: 'Echo' }} canEdit={false} />)
     await screen.findByTestId('vault-row-nova-api-key')
     expect(screen.queryByTestId('reveal-nova-api-key')).toBeNull()
@@ -167,15 +171,15 @@ describe('Security — its secrets', () => {
   })
 
   it('shows read alerts naming a key in its read history', async () => {
-    getAgentCredentialStatus.mockResolvedValue([
+    getAgentCredentialStatus.mockResolvedValue(partial([
       { name: 'canopy-pat', declared: true, set: true, source: 'canopy-web', updated_at: null,
         last_read_at: '2026-10-16T00:00:00Z', read_count: 3 },
-    ])
-    getCredentialAlerts.mockResolvedValue([
+    ]))
+    getCredentialAlerts.mockResolvedValue(partial([
       { id: 1, kind: 'no-turn', detail: 'a box read outside a turn', refs: ['canopy-pat'], user_email: '',
         runner: '', runner_name: '', turn_id: '', occurrences: 4, notified: true,
         created_at: '2026-10-16T00:00:00Z', last_seen_at: '2026-10-16T00:10:00Z' },
-    ])
+    ]))
     inRouter(<AgentSecretsPanel agent={AGENT} />)
     // The row says only when it was last used; the log is behind its Activity button.
     const activity = await screen.findByTestId('vault-details-canopy-pat')
@@ -206,9 +210,9 @@ describe('External accounts', () => {
   })
 
   it('reads a stored gog-token as a connected mailbox', async () => {
-    getAgentCredentialStatus.mockResolvedValue([
+    getAgentCredentialStatus.mockResolvedValue(partial([
       { name: 'gog-token', declared: true, set: true, source: 'canopy', updated_at: null },
-    ])
+    ]))
     inRouter(<AgentAccountsPanel agent={AGENT} />)
     expect((await screen.findByTestId('credential-status-mailbox')).textContent).toContain('Connected')
   })
@@ -222,11 +226,11 @@ describe('Security — about the agent', () => {
   })
 
   it('lists read alerts', async () => {
-    getCredentialAlerts.mockResolvedValue([
+    getCredentialAlerts.mockResolvedValue(partial([
       { id: 1, kind: 'no-turn', detail: 'a box read outside a turn', refs: ['canopy-pat'], user_email: '',
         runner: '', runner_name: '', turn_id: '', occurrences: 4, notified: true,
         created_at: '2026-10-16T00:00:00Z', last_seen_at: '2026-10-16T00:10:00Z' },
-    ])
+    ]))
     getAgentCredentialStatus.mockResolvedValue([])
     inRouter(<AgentSecretsPanel agent={AGENT} />)
     const section = await screen.findByTestId('agent-credential-alerts')

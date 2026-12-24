@@ -5,18 +5,18 @@ import { enabled, shareChoice } from '@/testing/interact'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const getShareState = vi.fn()
-const putShare = vi.fn()
-const setTeamTools = vi.fn()
-const removeGrant = vi.fn()
-const removeTeam = vi.fn()
-vi.mock('@/api/connections', async (orig) => ({
-  ...(await orig<typeof import('@/api/connections')>()),
-  getShareState: (id: string) => getShareState(id),
-  putShare: (id: string, body: unknown) => putShare(id, body),
-  setTeamTools: (...a: unknown[]) => setTeamTools(...a),
-  removeGrant: (...a: unknown[]) => removeGrant(...a),
-  removeTeam: (...a: unknown[]) => removeTeam(...a),
+const getShareState = vi.fn<typeof ConnectionsApi.getShareState>()
+const putShare = vi.fn<typeof ConnectionsApi.putShare>()
+const setTeamTools = vi.fn<typeof ConnectionsApi.setTeamTools>()
+const removeGrant = vi.fn<typeof ConnectionsApi.removeGrant>()
+const removeTeam = vi.fn<typeof ConnectionsApi.removeTeam>()
+vi.mock(import('@/api/connections'), async (orig) => ({
+  ...(await orig()),
+  getShareState: (...a) => getShareState(...a),
+  putShare: (...a) => putShare(...a),
+  setTeamTools: (...a) => setTeamTools(...a),
+  removeGrant: (...a) => removeGrant(...a),
+  removeTeam: (...a) => removeTeam(...a),
 }))
 
 const unlock = vi.fn()
@@ -60,6 +60,9 @@ import { ConnectionPage, ShareConnectionRedirect } from './ConnectionPage'
 import { safeReturnTo } from './connectionWords'
 import { NOT_VOUCHED, ShareRefused } from '@/vault/connectionShare'
 import { ApiError } from '@/api/problem'
+import type * as ConnectionsApi from '@/api/connections'
+import type { ShareStateOut } from '@/api/connections'
+import { partial, type DeepPartial } from '@/testing/partial'
 
 const T1 = 'A'.repeat(43)
 const T2 = 'B'.repeat(43)
@@ -67,7 +70,7 @@ const ME = { userId: '7', scalar: new Uint8Array(32) }
 const TRUST = { owner: {}, keys: new Map(), assessments: new Map() }
 const EVA = { id: '12', slug: 'eva', name: 'Eva' }
 const HAL = { id: '40', slug: 'hal', name: 'Hal' }
-const STATE = {
+const STATE = partial<ShareStateOut>({
   id: 'c1', binding: 'connection:c1', provider: 'salesforce', account_id: '00D/005', account_label: 'Server Label',
   state: 'unshared', sealed_sig: { by: {} }, statement: null, statement_sig: '',
   owner_agent: null,
@@ -78,13 +81,13 @@ const STATE = {
     { kind: 'device', target: T2, agent_id: '12', runner_name: 'eva-cloud', mine: false, public_jwk: {} },
   ],
   granted: [], removed: [], teams_elsewhere: 0, teams: [],
-}
+})
 const lentTo = (...agents: { id: string; slug: string; name: string }[]) =>
   agents.map((a) => ({ ...a, via_team: '', tool_classes: ['read'], may_remove: true }))
 /** A row it is shared with, its statement signed by the owner and opened as such. */
-const SHARED = (agents: { id: string; slug: string; name: string }[], over: Record<string, unknown> = {}) => {
+const SHARED = (agents: { id: string; slug: string; name: string }[], over: DeepPartial<ShareStateOut> = {}) => {
   const statement = { agents: agents.map((a) => a.id), my_computers: [], endorsers: [], version: 2 }
-  return { state: { ...STATE, state: 'active', statement, granted: lentTo(...agents), ...over }, statement }
+  return { state: partial<ShareStateOut>({ ...STATE, state: 'active', statement, granted: lentTo(...agents), ...over }), statement }
 }
 const ACCOUNT = { account_id: '00Dxx/005yy', instance_url: 'https://acme.my.salesforce.com', provider: 'salesforce' }
 
@@ -122,9 +125,9 @@ beforeEach(() => {
   changedEndorser.mockReturnValue(undefined)
   shareFormat.mockReturnValue({ v: 3 })
   buildShare.mockResolvedValue({ share: { sig: 's' }, leftOut: [] })
-  putShare.mockResolvedValue({})
-  removeGrant.mockResolvedValue({})
-  removeTeam.mockResolvedValue({})
+  putShare.mockResolvedValue(partial({}))
+  removeGrant.mockResolvedValue(partial({}))
+  removeTeam.mockResolvedValue(partial({}))
 })
 afterEach(async () => {
   // Nothing of one test may land in the next: let the page finish first.
@@ -233,7 +236,7 @@ describe('ConnectionPage: who has it, with no passkey', () => {
     const BOARD = { slug: 'board-1a2b', name: 'Board', shared: true, tool_classes: ['read'], waiting: [], left: [], agents: [{ id: '50', slug: 'adv', name: 'Advisor' }] }
     const { state } = SHARED([EVA], { teams: [BOARD] })
     getShareState.mockResolvedValue(state)
-    setTeamTools.mockResolvedValue({})
+    setTeamTools.mockResolvedValue(partial({}))
     open()
     await ready()
     fireEvent.change(screen.getByRole('combobox', { name: 'What Board may do' }), { target: { value: '1' } })
@@ -345,7 +348,7 @@ describe('ConnectionPage: adding asks for the passkey once, and shares at once',
   })
 
   it.each(['statement_stale', 'zk_value_changed'])('on %s reads it again and tries once more, with the key in hand', async (code) => {
-    const fresh = { ...STATE, sealed_digest: 'new' }
+    const fresh = partial<ShareStateOut>({ ...STATE, sealed_digest: 'new' })
     getShareState.mockResolvedValueOnce(STATE).mockResolvedValue(fresh)
     putShare.mockRejectedValueOnce(new ApiError(409, 'x', { status: 409, code, error: code }))
     open()
@@ -775,9 +778,9 @@ describe("ConnectionPage: an agent it is shared with that can't use it yet", () 
     const team = { ...BOARD, shared: false }
     const { state, statement } = SHARED([], { owner_agent: EVA, teams: [team], agents: [EVA, ...BOARD.agents],
       vault_setup_on_add: ['adv-one', 'adv-two'] })
-    const before = { ...state, statement: { ...statement, agents: ['12'] } }
-    const lent = { ...before, teams: [BOARD], granted: viaBoard, statement: { ...statement, agents: ['12', '50', '51'] },
-      vault_setup: ['adv-one', 'adv-two'], vault_setup_on_add: [] }
+    const before = partial<ShareStateOut>({ ...state, statement: { ...statement, agents: ['12'] } })
+    const lent = partial<ShareStateOut>({ ...before, teams: [BOARD], granted: viaBoard, statement: { ...statement, agents: ['12', '50', '51'] },
+      vault_setup: ['adv-one', 'adv-two'], vault_setup_on_add: [] })
     getShareState.mockResolvedValueOnce(before).mockResolvedValueOnce(lent).mockResolvedValue({ ...lent, vault_setup: [] })
     openForOwner.mockResolvedValue({ account: ACCOUNT, statement: lent.statement })
     makeFirstKey.mockResolvedValue(true)
@@ -816,7 +819,7 @@ describe("ConnectionPage: an agent it is shared with that can't use it yet", () 
     const team = { ...BOARD, shared: false }
     const { state, statement } = SHARED([], { owner_agent: EVA, teams: [team], agents: [EVA, ...BOARD.agents],
       candidates: [...STATE.candidates, { kind: 'device', target: T2, agent_id: '50', runner_name: 'board-box', mine: false, public_jwk: {} }] })
-    const before = { ...state, statement: { ...statement, agents: ['12'] } }
+    const before = partial<ShareStateOut>({ ...state, statement: { ...statement, agents: ['12'] } })
     getShareState.mockResolvedValueOnce(before).mockResolvedValue({
       ...before, teams: [BOARD], granted: viaBoard, statement: { ...statement, agents: ['12', '50', '51'] },
       unreachable: [{ agent: 'adv-one', reason: 'unvouched' }],

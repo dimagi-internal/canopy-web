@@ -3,14 +3,18 @@
 // The fixtures are trimmed from what the local server's routes really returned for each case.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type * as ChatApi from '@/api/chat'
+import type { SessionInfo } from '@/api/chat'
+import type { SessionContextFacts, SessionContexts } from '@/api/chat'
+import { partial } from '@/testing/partial'
 
-const getSessionInfo = vi.fn()
-const getSessionContext = vi.fn()
-const getTurnContext = vi.fn()
-vi.mock('@/api/chat', () => ({
-  getSessionInfo: (...a: unknown[]) => getSessionInfo(...a),
-  getSessionContext: (...a: unknown[]) => getSessionContext(...a),
-  getTurnContext: (...a: unknown[]) => getTurnContext(...a),
+const getSessionInfo = vi.fn<typeof ChatApi.getSessionInfo>()
+const getSessionContext = vi.fn<typeof ChatApi.getSessionContext>()
+const getTurnContext = vi.fn<typeof ChatApi.getTurnContext>()
+vi.mock(import('@/api/chat'), () => ({
+  getSessionInfo: (...a) => getSessionInfo(...a),
+  getSessionContext: (...a) => getSessionContext(...a),
+  getTurnContext: (...a) => getTurnContext(...a),
 }))
 
 const { SessionInfoPanel } = await import('./SessionInfoPanel')
@@ -24,17 +28,17 @@ const TURN = {
   turn_mode: 'auto', turn_mode_basis: 'agent', provenance: {}, parent_turn_id: null, parent_session_id: null,
   parent_task: '', parent_claude_session: '',
 }
-const INFO = {
+const INFO = partial<SessionInfo>({
   session: {
     id: 's1', title: 'Owner: whole agent', agent_slug: 'agent', project: '', workspace: 'connect', status: 'active',
-    origin: 'web', created_at: '2026-11-05T10:00:00Z', last_activity_at: null, turn_mode: 'auto',
+    origin: 'web', created_at: '2026-11-05T10:00:00Z', last_activity_at: '', turn_mode: 'auto',
     turn_origin: 'canopy_web_chat', runner_status: null, created_by: 'owner@dimagi.com', provenance: {},
     parent_turn_id: null, parent_session_id: null, parent_task: '', parent_claude_session: '', activity: {}, slack: null,
   },
   metadata: {}, contact: null, updated_at: '2026-11-05T10:00:00Z', binding: null,
   turns: [TURN, { ...TURN, id: 't-2' }], turn_count: 2, turns_limit: 50, participant_count: 0,
   github_identity: { agent: 'agent', source: 'agent', repo: '' }, message_count: 0,
-}
+})
 
 const PENDING = (name: string) => ({ name, kind: 'x', gets: 'pending', why: '' })
 const REVIEW = { mode: 'pending', basis: '', manual_only: false, may_request_auto: true, may_pin_runner: true }
@@ -84,13 +88,13 @@ const REFUSED = {
     { rule: 'sensitive', outcome: 'not sensitive', detail: '' },
   ],
 }
-const FACTS = {
+const FACTS = partial<SessionContextFacts>({
   session_id: 's1', agent: 'agent', workspace: 'connect', channel: 'canopy_web_chat', runner_requested: null,
   runner_bound: null, site: '', page: '', sensitive: false, sensitive_requirement: '', is_review: false, review_of: null,
   audience: { creator: [1], participants: [], agent_admins: [2], coaches: {}, project_teams: {} },
   participants: [], session_grants: [],
   send_blocks: [{ code: 'cannot_write', why: 'you can read this session but not act in it', scope: 'some_people' }],
-}
+})
 const ranAs = (ctx: object, extra: object = {}) => ({
   ...ctx, version: 1, moment: 'claim', recorded_at: '2026-11-05T10:00:00Z',
   runner: { id: 'r', name: 'box-one', kind: 'cloud' }, requested: null, admission: null, ...extra,
@@ -104,7 +108,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-async function open(context: unknown) {
+async function open(context: SessionContexts | Error) {
   getSessionInfo.mockResolvedValue(INFO)
   if (context instanceof Error) getSessionContext.mockRejectedValue(context)
   else getSessionContext.mockResolvedValue(context)
@@ -196,7 +200,7 @@ describe('Session context', () => {
 
 describe('Turn context: one turn', () => {
   it('reads nothing of a turn until it is opened, and reads it once', async () => {
-    getTurnContext.mockResolvedValue({ turn_id: 't-1', status: 'recorded', ran_as: ranAs(OWNER_NOW), now: OWNER_NOW, differs: false, note: '' })
+    getTurnContext.mockResolvedValue(partial({ turn_id: 't-1', status: 'recorded', ran_as: ranAs(OWNER_NOW), now: OWNER_NOW, differs: false, note: '' }))
     await open({ session_context: FACTS, turn_context: OWNER_NOW, withheld: '' })
     expect(getSessionContext).toHaveBeenCalledTimes(1)
     expect(getTurnContext).not.toHaveBeenCalled()
@@ -242,7 +246,7 @@ describe('Turn context: one turn', () => {
   })
 
   it('differs: "this turn ran as X; today it would be Y"', async () => {
-    getTurnContext.mockResolvedValue({ turn_id: 't-1', status: 'recorded', ran_as: ranAs(READ_MODE), now: { ...OWNER_NOW, basis: 'grant:person:8' }, differs: true, note: '' })
+    getTurnContext.mockResolvedValue(partial({ turn_id: 't-1', status: 'recorded', ran_as: ranAs(READ_MODE), now: { ...OWNER_NOW, basis: 'grant:person:8' }, differs: true, note: '' }))
     await open({ session_context: FACTS, turn_context: OWNER_NOW, withheld: '' })
     const row = screen.getAllByTestId('session-info-turn')[0]
     fireEvent.click(within(row).getAllByRole('button')[0])
@@ -262,7 +266,7 @@ describe('Turn context: one turn', () => {
   })
 
   it('a turn refused on arrival: says so, with the reason', async () => {
-    getTurnContext.mockResolvedValue({ turn_id: 't-1', status: 'recorded', ran_as: ranAs(REFUSED, { moment: 'enqueue', runner: null, requested: 'connect' }), now: REFUSED, differs: false, note: '' })
+    getTurnContext.mockResolvedValue(partial({ turn_id: 't-1', status: 'recorded', ran_as: ranAs(REFUSED, { moment: 'enqueue', runner: null, requested: 'connect' }), now: REFUSED, differs: false, note: '' }))
     await open({ session_context: FACTS, turn_context: REFUSED, withheld: '' })
     const row = screen.getAllByTestId('session-info-turn')[0]
     fireEvent.click(within(row).getAllByRole('button')[0])

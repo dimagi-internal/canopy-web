@@ -3,9 +3,13 @@
 // each vault's result, and which are still blocked and why.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
+import type * as VaultApi from '@/api/vault'
+import type * as PasskeysApi from '@/api/passkeys'
+import { partial } from '@/testing/partial'
+import type { ZkTargetOut, MyVaultGrantOut } from '@/api/vault'
 
-const api = vi.hoisted(() => ({ getMyVaultGrants: vi.fn() }))
-vi.mock('@/api/vault', () => api)
+const api = vi.hoisted(() => ({ getMyVaultGrants: vi.fn<typeof VaultApi.getMyVaultGrants>() }))
+vi.mock(import('@/api/vault'), () => api)
 const ops = vi.hoisted(() => ({
   unlockVaultKey: vi.fn(async () => ({ userId: '1' })),
   grantPending: vi.fn(async (_slug: string, unlock: () => Promise<unknown>) => { await unlock(); return { pending: [] } }),
@@ -13,8 +17,8 @@ const ops = vi.hoisted(() => ({
   targetOf: (t: { blocked?: string }) => (t.blocked ? null : t),
 }))
 vi.mock('@/vault/operations', () => ops)
-vi.mock('@/api/passkeys', () => ({
-  getStepUpStatus: vi.fn(async () => ({ active: true, until: new Date(Date.now() + 290_000).toISOString(), has_passkey: true })),
+vi.mock(import('@/api/passkeys'), () => ({
+  getStepUpStatus: vi.fn<typeof PasskeysApi.getStepUpStatus>(async () => partial({ active: true, until: new Date(Date.now() + 290_000).toISOString(), has_passkey: true })),
 }))
 
 const { VaultGrantsPanel } = await import('./VaultGrantsPanel')
@@ -25,7 +29,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-const fleetBox = { kind: 'device', target: 'dk1', runner_name: 'cloud-ec2-1', fleet_name: 'dimagi', public_jwk: {} }
+const fleetBox = partial<ZkTargetOut>({ kind: 'device', target: 'dk1', runner_name: 'cloud-ec2-1', fleet_name: 'dimagi', public_jwk: {} })
 
 describe('VaultGrantsPanel', () => {
   it('shows what each vault will grant, grants with one unlock, and names what stays blocked', async () => {
@@ -51,7 +55,7 @@ describe('VaultGrantsPanel', () => {
   })
 
   it('shows the vault it is granting now, and retries just the ones that failed', async () => {
-    const row = (name: string) => ({ kind: 'agent', vault_id: `v-${name}`, workspace: 'connect', agent: name, name, kv: 1,
+    const row = (name: string) => partial<MyVaultGrantOut>({ kind: 'agent', vault_id: `v-${name}`, workspace: 'connect', agent: name, name, kv: 1,
       can_grant: true, reason: '', granters: [], pending: [{ ...fleetBox, target: `dk-${name}` }] })
     api.getMyVaultGrants.mockResolvedValue({ vaults: [row('budgy'), row('neo'), row('rivet')] })
     let answer: (v: unknown) => void = () => {}

@@ -3,12 +3,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunnerOut } from '@/api/harness'
 import { makeRunner } from '@/testing/factories'
+import type * as HarnessApi from '@/api/harness'
 
 // A runner admin renames a runner from its Settings tab.
 
-const setRunnerName = vi.fn()
-vi.mock('@/api/harness', () => ({
-  setRunnerName: (...a: unknown[]) => setRunnerName(...a),
+const setRunnerName = vi.fn<typeof HarnessApi.setRunnerName>()
+vi.mock(import('@/api/harness'), () => ({
+  setRunnerName: (...a) => setRunnerName(...a),
 }))
 
 const { RunnerName } = await import('./RunnerName')

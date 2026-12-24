@@ -7,14 +7,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { AgentHistorySection } from './AgentHistorySection'
 import { AgentSkillsPage } from './AgentSkillsPage'
+import type * as AgentsApi from '@/api/agents'
 
 // Deliberately NOT mocking useOutletContext (AgentHistorySection.test does):
 // the bug was that this page's <Outlet /> dropped the agent workspace's
 // context, so its children crashed destructuring `agent` from undefined. A
 // mocked context can never see that — only the real nesting can.
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  getSkillHistory: vi.fn(async () => ({
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  getSkillHistory: vi.fn<typeof AgentsApi.getSkillHistory>(async () => ({
     agent: 'ace', repo_url: 'https://github.com/o/ace', head_sha: 'b'.repeat(40),
     synced_at: '2026-04-20T00:00:00Z', synced_with: 'owner-gh', last_error: '', credential_state: 'ok',
     owner_name: 'Olive Owner', viewer_is_owner: false, viewer_can_sync: true,

@@ -10,13 +10,16 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { RunnerOut } from '@/api/harness'
 import { makeWorkspace } from '@/testing/factories'
 import type { FleetMap } from './topologyMap'
+import type * as HarnessApi from '@/api/harness'
+import type * as WorkspacesApi from '@/api/workspaces'
+import { partial } from '@/testing/partial'
 
-const enrollRunnerWorkspace = vi.fn<(id: string, ws: string) => Promise<unknown>>()
-const getRunnerOrder = vi.fn()
-const setRunnerOrder = vi.fn()
+const enrollRunnerWorkspace = vi.fn<typeof HarnessApi.enrollRunnerWorkspace>()
+const getRunnerOrder = vi.fn<typeof WorkspacesApi.getRunnerOrder>()
+const setRunnerOrder = vi.fn<typeof WorkspacesApi.setRunnerOrder>()
 
-vi.mock('@/api/harness', () => ({ enrollRunnerWorkspace }))
-vi.mock('@/api/workspaces', () => ({ getRunnerOrder, setRunnerOrder }))
+vi.mock(import('@/api/harness'), () => ({ enrollRunnerWorkspace }))
+vi.mock(import('@/api/workspaces'), () => ({ getRunnerOrder, setRunnerOrder }))
 vi.mock('@/components/agents/RepoSetupDialog', () => ({ RepoSetupDialog: () => null }))
 
 const { WorkspaceOrderPanel } = await import('./WorkspaceOrderPanel')
@@ -51,7 +54,7 @@ afterEach(() => {
 describe('adding a runner to a workspace order', () => {
   it('enrolls your own box in the workspace, then saves the order', async () => {
     getRunnerOrder.mockResolvedValue([])
-    enrollRunnerWorkspace.mockResolvedValue({})
+    enrollRunnerWorkspace.mockResolvedValue(partial({}))
     setRunnerOrder.mockResolvedValue([])
     renderPanel(fleetOf({ id: 'r1', name: 'cloud-ec2-2' }))
     await add('r1')

@@ -5,13 +5,15 @@ import { Route, Routes, useLocation } from 'react-router-dom'
 import { renderWithRouter } from '@/testing/render'
 
 import type { ResolvedNavEntry } from '@/components/AppLayout/nav'
+import type * as WorkApi from '@/api/work'
+import { partial } from '@/testing/partial'
 
-const listTasks = vi.fn()
-const createTask = vi.fn()
-vi.mock('@/api/work', async (orig) => ({
-  ...(await orig<typeof import('@/api/work')>()),
-  listTasks: (...a: unknown[]) => listTasks(...a),
-  createTask: (...a: unknown[]) => createTask(...a),
+const listTasks = vi.fn<typeof WorkApi.listTasks>()
+const createTask = vi.fn<typeof WorkApi.createTask>()
+vi.mock(import('@/api/work'), async (orig) => ({
+  ...(await orig()),
+  listTasks: (...a) => listTasks(...a),
+  createTask: (...a) => createTask(...a),
 }))
 vi.mock('./useDirectory', () => ({
   useDirectory: () => ({
@@ -115,7 +117,7 @@ describe('CommandPalette', () => {
   })
 
   it('searches the workspace’s tasks as you type', async () => {
-    listTasks.mockResolvedValue([{ key: 'CON-7', title: 'Fix the login page', status: 'todo', workspace: 'connect' }])
+    listTasks.mockResolvedValue(partial([{ key: 'CON-7', title: 'Fix the login page', status: 'todo', workspace: 'connect' }]))
     show()
     openPalette()
     fireEvent.change(search(), { target: { value: 'login' } })
@@ -127,7 +129,7 @@ describe('CommandPalette', () => {
 
   it('"New task" creates one titled by the rest of the query and opens it', async () => {
     listTasks.mockResolvedValue([])
-    createTask.mockResolvedValue({ key: 'CON-50', workspace: 'connect' })
+    createTask.mockResolvedValue(partial({ key: 'CON-50', workspace: 'connect' }))
     show()
     openPalette()
     fireEvent.change(search(), { target: { value: 'new task Write the brief' } })

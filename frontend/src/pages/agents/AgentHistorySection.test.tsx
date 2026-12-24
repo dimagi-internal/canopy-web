@@ -5,11 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getSkillHistory } from '@/api/agents'
 import { currentPageState } from '@/widget/pageState'
 import { currentSpecs, runPageAction } from '@/widget/pageActions'
+import { partial } from '@/testing/partial'
+import type { SkillHistoryOut } from '@/api/agents'
+import type * as AgentsApi from '@/api/agents'
 
 const SHA_A = 'a1'.repeat(20)
 const SHA_B = 'b2'.repeat(20)
 
-const H = {
+const H = partial<SkillHistoryOut>({
   agent: 'ace', repo_url: 'https://github.com/o/ace', head_sha: SHA_B, synced_at: '2026-04-20T00:00:00Z', synced_with: 'owner-gh',
   last_error: '', credential_state: 'ok',
   owner_name: 'Olive Owner', viewer_is_owner: false, viewer_can_sync: true, install_url: 'https://github.com/apps/canopy-agents/installations/new',
@@ -17,12 +20,12 @@ const H = {
   checks: {}, present: ['alpha'],
   commits: [{ sha: SHA_A, date: '2026-04-01', subject: 'feat: alpha' }, { sha: SHA_B, date: '2026-04-05', subject: 'fix: alpha grows' }],
   skills: [{ name: 'alpha', revisions: [[0, 10, 10, 0], [1, 12, 2, 0]] }],
-}
+})
 
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  getSkillHistory: vi.fn(async () => H),
-  syncSkillHistory: vi.fn(async () => H),
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  getSkillHistory: vi.fn<typeof AgentsApi.getSkillHistory>(async () => H),
+  syncSkillHistory: vi.fn<typeof AgentsApi.syncSkillHistory>(async () => H),
 }))
 vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),

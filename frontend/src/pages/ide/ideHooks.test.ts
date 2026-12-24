@@ -4,15 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PREFS_KEY, RAIL_DEFAULT, RAIL_MAX, loadPrefs, useIdePrefs } from './useIdePrefs'
 import { DOORBELL_MIN_MS, ERROR_AFTER_FAILURES, UNCONFIRMED_DELETE, frameChange, useIdeData, type FrameMemo } from './useIdeData'
+import type * as ChatApi from '@/api/chat'
+import type * as HarnessApi from '@/api/harness'
+import type * as AgentsApi from '@/api/agents'
+import { makeRunner } from '@/testing/factories'
+import { partial } from '@/testing/partial'
 
-const chat = vi.hoisted(() => ({ listSessions: vi.fn() }))
-const harness = vi.hoisted(() => ({ listRunners: vi.fn() }))
-const agents = vi.hoisted(() => ({ listMyAgents: vi.fn() }))
+const chat = vi.hoisted(() => ({ listSessions: vi.fn<typeof ChatApi.listSessions>() }))
+const harness = vi.hoisted(() => ({ listRunners: vi.fn<typeof HarnessApi.listRunners>() }))
+const agents = vi.hoisted(() => ({ listMyAgents: vi.fn<typeof AgentsApi.listMyAgents>() }))
 const socket = vi.hoisted(() => ({ ring: null as null | ((frame?: unknown) => void), connected: false }))
 
-vi.mock('@/api/chat', async (orig) => ({ ...(await orig<object>()), ...chat }))
-vi.mock('@/api/harness', async (orig) => ({ ...(await orig<object>()), ...harness }))
-vi.mock('@/api/agents', async (orig) => ({ ...(await orig<object>()), ...agents }))
+vi.mock(import('@/api/chat'), async (orig) => ({ ...(await orig()), ...chat }))
+vi.mock(import('@/api/harness'), async (orig) => ({ ...(await orig()), ...harness }))
+vi.mock(import('@/api/agents'), async (orig) => ({ ...(await orig()), ...agents }))
 vi.mock('@/hooks/useReconnectingSocket', () => ({
   useReconnectingSocket: (_url: string, onFrame: (frame?: unknown) => void) => {
     socket.ring = onFrame
@@ -87,9 +92,9 @@ describe('useIdeData', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     socket.ring = null
-    chat.listSessions.mockResolvedValue([session('s1')])
-    harness.listRunners.mockResolvedValue([{ id: 'r1' }])
-    agents.listMyAgents.mockResolvedValue({ items: [{ slug: 'ada' }] })
+    chat.listSessions.mockResolvedValue(partial([session('s1')]))
+    harness.listRunners.mockResolvedValue([makeRunner({ id: 'r1' })])
+    agents.listMyAgents.mockResolvedValue(partial({ items: [{ slug: 'ada' }] }))
   })
   afterEach(() => {
     cleanup()
@@ -219,11 +224,11 @@ describe('useIdeData', () => {
 
   it('says several deletes are done only when the last of them is', async () => {
     const row = (id: string) => ({ id, status: 'active' })
-    chat.listSessions.mockResolvedValue([row('s1'), row('s2')])
+    chat.listSessions.mockResolvedValue(partial([row('s1'), row('s2')]))
     const { result } = renderHook(() => useIdeData('active'))
     await waitFor(() => expect(result.current.loading).toBe(false))
     act(() => result.current.trackClose(['s1', 's2'], 'Deleting 2…', 'Deleted both'))
-    chat.listSessions.mockResolvedValue([row('s2')])
+    chat.listSessions.mockResolvedValue(partial([row('s2')]))
     await act(async () => { await result.current.refresh() })
     expect(result.current.note?.text).toBe('Deleting 2…')
     chat.listSessions.mockResolvedValue([])

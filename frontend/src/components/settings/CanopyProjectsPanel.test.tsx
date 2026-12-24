@@ -2,14 +2,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { openMenu } from '@/testing/interact'
+import type * as CanopyProjectsApi from '@/api/canopyProjects'
+import type { CanopyProjects } from '@/api/canopyProjects'
+import { partial, type DeepPartial } from '@/testing/partial'
 
-const getCanopyProjects = vi.fn()
-const setCanopyProjects = vi.fn()
-vi.mock('@/api/canopyProjects', () => ({ getCanopyProjects, setCanopyProjects }))
+const getCanopyProjects = vi.fn<typeof CanopyProjectsApi.getCanopyProjects>()
+const setCanopyProjects = vi.fn<typeof CanopyProjectsApi.setCanopyProjects>()
+vi.mock(import('@/api/canopyProjects'), () => ({ getCanopyProjects, setCanopyProjects }))
 
 const { CanopyProjectsPanel } = await import('./CanopyProjectsPanel')
 
-const projects = (over: object) => ({
+const projects = (over: DeepPartial<CanopyProjects>) => partial<CanopyProjects>({
   repo_workspaces: {}, default_workspaces: {},
   workspaces: [{ slug: 'dimagi', display_name: 'Dimagi' }, { slug: 'family', display_name: 'Family' }],
   ...over,

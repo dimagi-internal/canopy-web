@@ -5,39 +5,45 @@ import { renderWithRouter } from '@/testing/render'
 import type { Attention, AttentionRow } from '@/api/attention'
 import type { ChatSession } from '@/api/chat'
 import { makeSession } from '@/testing/factories'
+import type * as AttentionApi from '@/api/attention'
+import type * as ChatApi from '@/api/chat'
+import type * as AlertsApi from '@/api/alerts'
+import type * as WorkApi from '@/api/work'
+import type * as WorkspacesApi from '@/api/workspaces'
+import { partial } from '@/testing/partial'
 
-const loadAttention = vi.fn<() => Promise<Attention>>()
-const hide = vi.fn(async () => 1)
-const unhide = vi.fn(async () => {})
-vi.mock('@/api/attention', async (orig) => ({
-  ...(await orig<typeof import('@/api/attention')>()),
-  loadAttention: () => loadAttention(),
-  hide: (...a: unknown[]) => hide(...(a as [])),
-  unhide: (...a: unknown[]) => unhide(...(a as [])),
+const loadAttention = vi.fn<typeof AttentionApi.loadAttention>()
+const hide = vi.fn<typeof AttentionApi.hide>(async () => 1)
+const unhide = vi.fn<typeof AttentionApi.unhide>(async () => {})
+vi.mock(import('@/api/attention'), async (orig) => ({
+  ...(await orig()),
+  loadAttention: (...a) => loadAttention(...a),
+  hide: (...a) => hide(...a),
+  unhide: (...a) => unhide(...a),
 }))
-const listSessions = vi.fn<() => Promise<ChatSession[]>>(async () => [])
-vi.mock('@/api/chat', async (orig) => ({
-  ...(await orig<typeof import('@/api/chat')>()),
-  listSessions: () => listSessions(),
+const listSessions = vi.fn<typeof ChatApi.listSessions>(async () => [])
+vi.mock(import('@/api/chat'), async (orig) => ({
+  ...(await orig()),
+  listSessions: (...a) => listSessions(...a),
 }))
-const loadAlerts = vi.fn<(scope?: string, status?: string) => Promise<unknown[]>>(async () => [])
-vi.mock('@/api/alerts', async (orig) => ({
-  ...(await orig<typeof import('@/api/alerts')>()),
-  loadAlerts: (scope?: string, status?: string) => loadAlerts(scope, status),
+const loadAlerts = vi.fn<typeof AlertsApi.loadAlerts>(async () => [])
+vi.mock(import('@/api/alerts'), async (orig) => ({
+  ...(await orig()),
+  loadAlerts: (...a) => loadAlerts(...a),
 }))
-const actOn = vi.fn(async () => ({}))
-vi.mock('@/api/work', async (orig) => ({
-  ...(await orig<typeof import('@/api/work')>()),
-  actOn: (...a: unknown[]) => actOn(...(a as [])),
+const actOn = vi.fn<typeof WorkApi.actOn>(async () => partial({}))
+vi.mock(import('@/api/work'), async (orig) => ({
+  ...(await orig()),
+  actOn: (...a) => actOn(...a),
 }))
 vi.mock('@/api/client.v2', async (orig) => ({
-  ...(await orig<typeof import('@/api/client.v2')>()),
+  ...(await orig()),
   apiV2: { GET: async () => ({ data: [] }) },
 }))
-const listMyInvites = vi.fn<() => Promise<unknown[]>>(async () => [])
-vi.mock('@/api/workspaces', async (orig) => ({
-  ...(await orig<typeof import('@/api/workspaces')>()),
-  listMyInvites: () => listMyInvites(),
+const listMyInvites = vi.fn<typeof WorkspacesApi.listMyInvites>(async () => [])
+vi.mock(import('@/api/workspaces'), async (orig) => ({
+  ...(await orig()),
+  listMyInvites: (...a) => listMyInvites(...a),
 }))
 const wsRole = vi.hoisted(() => ({ current: 'editor' }))
 let memberships: { slug: string; display_name: string; parent: string | null; role?: string }[] = [
@@ -104,10 +110,10 @@ describe('HomePage', () => {
     // Signing in joins nothing; without this, someone who signed in instead of
     // opening their invite link had no way back to it.
     loadAttention.mockResolvedValue({ now: [], quiet: [], hidden: [] })
-    listMyInvites.mockResolvedValue([{
+    listMyInvites.mockResolvedValue(partial([{
       token: 'tok123', workspace_slug: 'marshellis', workspace_display_name: 'Marshellis',
       role: 'editor', invited_by_email: 'jj@dimagi.com', expires_at: new Date().toISOString(),
-    }])
+    }]))
     show()
     expect(await screen.findByText('Marshellis')).toBeTruthy()
     expect(screen.getByText('Accept →').getAttribute('href')).toBe('/invite/tok123')
@@ -340,13 +346,13 @@ describe('HomePage', () => {
   it('puts open alerts in their own section above the sessions, with no hide', async () => {
     loadAttention.mockResolvedValue(empty)
     listSessions.mockResolvedValue([session({})])
-    loadAlerts.mockImplementation(async (_scope, status) => status === 'open' ? [{
+    loadAlerts.mockImplementation(async (_scope, status) => status === 'open' ? partial([{
       id: 1, kind: 'runner_credential', severity: 'blocking', title: 'The "hal" token on cloud-ec2-2 is signed out',
       body: '', url: '', workspace: 'connect', organisation: 'connect', scopes: [], status: 'open',
       first_seen_at: new Date().toISOString(), last_seen_at: new Date().toISOString(), occurrences: 1,
       closed_by_email: '', closed_at: null, last_notify: '', handler_agent: '', handler_email: '', needs_you: 'now',
       actions: [{ id: 'dismiss', label: 'Dismiss', closes: true, href: '' }],
-    }] : [])
+    }]) : [])
     show()
     const alertRow = await screen.findByTestId('alert-row')
     expect(loadAlerts).toHaveBeenCalledWith(undefined, 'open')

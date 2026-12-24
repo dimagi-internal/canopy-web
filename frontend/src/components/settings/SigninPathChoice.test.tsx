@@ -8,11 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BrowserError } from '@/ext/extensionBridge'
 import { ExtensionClient, type Transport } from '@/ext/extensionClient'
 
-const api = vi.hoisted(() => ({ getConnectionChoices: vi.fn(), setConnectionChoices: vi.fn() }))
-vi.mock('@/api/connections', () => api)
+const api = vi.hoisted(() => ({ getConnectionChoices: vi.fn<typeof ConnectionsApi.getConnectionChoices>(), setConnectionChoices: vi.fn<typeof ConnectionsApi.setConnectionChoices>() }))
+vi.mock(import('@/api/connections'), () => api)
 
 import { myChoices } from '@/connections/choices'
 import { CHANGE_IN_EXTENSION, SigninPathChoice } from './SigninPathChoice'
+import type * as ConnectionsApi from '@/api/connections'
+import { partial } from '@/testing/partial'
 
 const ID = 'lkbpnpoflndilnhefmhjpmdibdcopcfo'
 const SIGNINS = [{ provider: 'google', title: 'Google' }, { provider: 'salesforce', title: 'Salesforce' }]
@@ -29,12 +31,12 @@ const present = client(() => ({ providers: { google: { signedIn: true, account: 
 const absent = client(() => new BrowserError('not_installed', 'none'))
 
 async function chosen(signin_path: 'canopy_web' | 'extension') {
-  api.getConnectionChoices.mockResolvedValue({ signin_path, gmail_mode: {}, extension_ids: [ID], browser_signins: SIGNINS })
+  api.getConnectionChoices.mockResolvedValue(partial({ signin_path, gmail_mode: {}, extension_ids: [ID], browser_signins: SIGNINS }))
   await act(async () => { await myChoices.refresh() })
 }
 
 beforeEach(() => {
-  api.setConnectionChoices.mockImplementation(async (patch) => ({
+  api.setConnectionChoices.mockImplementation(async (patch) => partial({
     signin_path: patch.signin_path ?? 'canopy_web', gmail_mode: {}, extension_ids: [ID], browser_signins: SIGNINS,
   }))
 })

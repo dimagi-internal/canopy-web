@@ -7,11 +7,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import type { OperatorOut } from '@/api/harness'
+import type * as HarnessApi from '@/api/harness'
 
-const listOperators = vi.fn<() => Promise<OperatorOut[]>>()
-const addOperator = vi.fn<(email: string) => Promise<OperatorOut>>()
-const removeOperator = vi.fn<(id: number) => Promise<void>>()
-vi.mock('@/api/harness', () => ({ listOperators, addOperator, removeOperator }))
+const listOperators = vi.fn<typeof HarnessApi.listOperators>()
+const addOperator = vi.fn<typeof HarnessApi.addOperator>()
+const removeOperator = vi.fn<typeof HarnessApi.removeOperator>()
+vi.mock(import('@/api/harness'), () => ({ listOperators, addOperator, removeOperator }))
 
 const { OperatorsCard } = await import('./OperatorsCard')
 

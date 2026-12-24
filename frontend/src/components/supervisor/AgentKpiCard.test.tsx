@@ -4,11 +4,12 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
 import { renderWithRouter } from '@/testing/render'
 
-import type { AgentOut, TurnMode } from '@/api/agents'
+import type { AgentOut } from '@/api/agents'
 import { makeAgent } from '@/testing/factories'
+import type * as AgentsApi from '@/api/agents'
 
-const setAgentTurnMode = vi.fn<(slug: string, mode: TurnMode) => Promise<TurnMode>>()
-vi.mock('@/api/agents', () => ({ setAgentTurnMode }))
+const setAgentTurnMode = vi.fn<typeof AgentsApi.setAgentTurnMode>()
+vi.mock(import('@/api/agents'), () => ({ setAgentTurnMode }))
 
 const { AgentKpiCard } = await import('./AgentKpiCard')
 

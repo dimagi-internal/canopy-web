@@ -4,14 +4,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { enabled, openMenu } from '@/testing/interact'
 
 import type { RunnerOut } from '@/api/harness'
-import type { ChatSession, TransferResult } from '@/api/chat'
+import type { ChatSession } from '@/api/chat'
 import { makeRunner, makeSession } from '@/testing/factories'
+import type * as ChatApi from '@/api/chat'
+import type * as HarnessApi from '@/api/harness'
 
-const transferSession = vi.fn<(id: string, runner: string | { fleet: string }, brief?: string) => Promise<TransferResult>>()
-const listRunners = vi.fn<() => Promise<RunnerOut[]>>()
+const transferSession = vi.fn<typeof ChatApi.transferSession>()
+const listRunners = vi.fn<typeof HarnessApi.listRunners>()
 
-vi.mock('@/api/chat', () => ({ transferSession }))
-vi.mock('@/api/harness', () => ({ listRunners }))
+vi.mock(import('@/api/chat'), () => ({ transferSession }))
+vi.mock(import('@/api/harness'), () => ({ listRunners }))
 
 const { TransferSessionMenu } = await import('./TransferSessionMenu')
 

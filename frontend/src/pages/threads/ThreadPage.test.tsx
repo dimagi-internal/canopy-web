@@ -3,9 +3,10 @@ import { cleanup, screen, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { agreed, outOfBudget } from '../huddles/__fixtures__/agreementThreads'
+import type * as ThreadsApi from '@/api/threads'
 
-const getThread = vi.fn(async (id: string) => (id === agreed.id ? agreed : outOfBudget))
-vi.mock('@/api/threads', () => ({ getThread: (id: string) => getThread(id) }))
+const getThread = vi.fn<typeof ThreadsApi.getThread>(async (id: string) => (id === agreed.id ? agreed : outOfBudget))
+vi.mock(import('@/api/threads'), () => ({ getThread: (...a) => getThread(...a) }))
 const { ThreadPage } = await import('./ThreadPage')
 afterEach(cleanup)
 

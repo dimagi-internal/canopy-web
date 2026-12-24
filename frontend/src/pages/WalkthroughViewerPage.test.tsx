@@ -6,10 +6,11 @@ import { makeMe } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
 import { WalkthroughViewerPage } from './WalkthroughViewerPage'
 import * as api from '@/api/walkthroughs'
+import type * as WalkthroughsApi from '@/api/walkthroughs'
 
-vi.mock('@/api/walkthroughs', async () => {
+vi.mock(import('@/api/walkthroughs'), async () => {
   const actual = await vi.importActual<typeof api>('@/api/walkthroughs')
-  return { ...actual, getWalkthrough: vi.fn() }
+  return { ...actual, getWalkthrough: vi.fn<typeof WalkthroughsApi.getWalkthrough>() }
 })
 
 const getWalkthrough = api.getWalkthrough as unknown as ReturnType<typeof vi.fn>

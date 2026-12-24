@@ -6,24 +6,27 @@ import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
 
 const m = vi.hoisted(() => ({
-  listConnectionApps: vi.fn(),
-  configureConnectionApp: vi.fn(),
-  removeConnectionApp: vi.fn(),
+  listConnectionApps: vi.fn<typeof ConnectionsApi.listConnectionApps>(),
+  configureConnectionApp: vi.fn<typeof ConnectionsApi.configureConnectionApp>(),
+  removeConnectionApp: vi.fn<typeof ConnectionsApi.removeConnectionApp>(),
   role: { current: 'admin' as string | undefined },
 }))
-vi.mock('@/api/connections', async (orig) => ({
-  ...(await orig<typeof import('@/api/connections')>()),
+vi.mock(import('@/api/connections'), async (orig) => ({
+  ...(await orig()),
   listConnectionApps: m.listConnectionApps,
   configureConnectionApp: m.configureConnectionApp,
   removeConnectionApp: m.removeConnectionApp,
 }))
 
 import { ConnectionAppsPanel } from './ConnectionAppsPanel'
+import type * as ConnectionsApi from '@/api/connections'
+import type { ConnectionAppOut } from '@/api/connections'
+import { partial } from '@/testing/partial'
 
 const GMAIL_READ = 'https://www.googleapis.com/auth/gmail.readonly'
 const CAL_READ = 'https://www.googleapis.com/auth/calendar.readonly'
 
-const SALESFORCE = {
+const SALESFORCE = partial<ConnectionAppOut>({
   provider: 'salesforce', title: 'Salesforce', configured: true, client_id: 'sf-client', has_secret: true,
   options: { login_url: 'https://dimagi.my.salesforce.com' }, scopes: [], scope_choices: [], locked_options: ['login_url'],
   option_fields: [
@@ -32,15 +35,15 @@ const SALESFORCE = {
   ],
   callback_url: 'https://canopy.example/auth/connections/salesforce/w/callback/',
   connection_count: 3, updated_at: '2026-10-29T00:00:00Z', configured_by_email: 'jj@dimagi.com',
-}
-const GOOGLE = {
+})
+const GOOGLE = partial<ConnectionAppOut>({
   provider: 'google', title: 'Google', configured: false, client_id: '', has_secret: false,
   options: {}, scopes: [GMAIL_READ], locked_options: [],
   scope_choices: [{ scope: GMAIL_READ, label: 'Read mail' }, { scope: CAL_READ, label: 'Read calendars' }],
   option_fields: [{ name: 'allowed_domains', label: 'Allowed domains', kind: 'text', required: false, default: null }],
   callback_url: 'https://canopy.example/auth/connections/google/w/callback/',
   connection_count: 0, updated_at: null, configured_by_email: '',
-}
+})
 
 const show = () =>
   renderApp(<ConnectionAppsPanel workspace="w" />, { workspaces: [makeWorkspace({ slug: 'w', display_name: 'W', role: m.role.current })] })
@@ -142,9 +145,9 @@ describe('ConnectionAppsPanel', () => {
   })
 
   it('a yes/no setting is a checkbox and is sent as true or false', async () => {
-    m.listConnectionApps.mockResolvedValue([{ ...GOOGLE, options: { a_flag: true }, option_fields: [
+    m.listConnectionApps.mockResolvedValue(partial([{ ...GOOGLE, options: { a_flag: true }, option_fields: [
       { name: 'a_flag', label: 'A yes/no setting', kind: 'bool', required: false, default: null },
-    ] }])
+    ] }]))
     show()
     const box = (await screen.findByLabelText('A yes/no setting')) as HTMLInputElement
     expect(box.type).toBe('checkbox')
@@ -209,7 +212,7 @@ describe('ConnectionAppsPanel', () => {
   })
 
   it('keeps "Saved." and the saved values when the save changes updated_at (no remount)', async () => {
-    const after = { ...SALESFORCE, client_id: 'new-client', updated_at: '2026-10-30T12:00:00Z' }
+    const after = partial<ConnectionAppOut>({ ...SALESFORCE, client_id: 'new-client', updated_at: '2026-10-30T12:00:00Z' })
     m.configureConnectionApp.mockResolvedValue(after)
     // Should anything re-read the list, it sees the changed row too.
     m.listConnectionApps.mockResolvedValueOnce([SALESFORCE, GOOGLE]).mockResolvedValue([after, GOOGLE])
@@ -262,7 +265,7 @@ describe('ConnectionAppsPanel', () => {
   it('option help describes the field without being part of its name', async () => {
     m.listConnectionApps.mockResolvedValue([{
       ...GOOGLE,
-      option_fields: [{ ...GOOGLE.option_fields[0], help: 'Comma-separated; empty allows any account.' }],
+      option_fields: [{ ...GOOGLE.option_fields![0], help: 'Comma-separated; empty allows any account.' }],
     }])
     show()
     const input = (await screen.findByLabelText(/Allowed domains/)) as HTMLInputElement

@@ -5,28 +5,30 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { AgentRunnerOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
 import { makeRunner } from '@/testing/factories'
+import type * as AgentsApi from '@/api/agents'
+import type * as HarnessApi from '@/api/harness'
 
 // vi.mock is hoisted above these declarations by vitest's transform, but the
 // factory below isn't *called* until '@/api/agents' / '@/api/harness' are
 // actually imported — which happens on the dynamic `import('./RunnerAssignments')`
 // at the bottom of this setup block, well after these consts are assigned.
-const getAgentRunners = vi.fn<() => Promise<AgentRunnerOut[]>>()
+const getAgentRunners = vi.fn<typeof AgentsApi.getAgentRunners>()
 const putAgentRunners =
-  vi.fn<(slug: string, rows: readonly { runnerId: string; enabled: boolean }[]) => Promise<AgentRunnerOut[]>>()
-const listRunners = vi.fn<() => Promise<RunnerOut[]>>()
+  vi.fn<typeof AgentsApi.putAgentRunners>()
+const listRunners = vi.fn<typeof HarnessApi.listRunners>()
 // RunnerAssignments now renders RunnerSourceRules (the per-source exception
 // list) beneath its chip row, and that child reads the same module. The mock
 // replaces '@/api/agents' wholesale, so it has to answer for the child too —
 // otherwise every render here dies on `getAgentRunnerRules is not a function`.
 // Empty rules: these tests are about the default order, and a rule-less agent
 // is the state they all describe.
-const getAgentRunnerRules = vi.fn(async () => [])
-const saveAgentRunnerRules = vi.fn(async () => [])
+const getAgentRunnerRules = vi.fn<typeof AgentsApi.getAgentRunnerRules>(async () => [])
+const saveAgentRunnerRules = vi.fn<typeof AgentsApi.saveAgentRunnerRules>(async () => [])
 
-vi.mock('@/api/agents', () => ({
+vi.mock(import('@/api/agents'), () => ({
   getAgentRunners, putAgentRunners, getAgentRunnerRules, saveAgentRunnerRules,
 }))
-vi.mock('@/api/harness', () => ({ listRunners }))
+vi.mock(import('@/api/harness'), () => ({ listRunners }))
 
 const { RunnerAssignments } = await import('./RunnerAssignments')
 

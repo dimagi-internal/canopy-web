@@ -1,16 +1,20 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as ChatApi from '@/api/chat'
+import { makeSession } from '@/testing/factories'
+import type { SessionInfo } from '@/api/chat'
+import { partial } from '@/testing/partial'
 
-const getSessionInfo = vi.fn()
-const getSessionContext = vi.fn()
-const getTurnContext = vi.fn()
-const setCloseWhenFinished = vi.fn()
-vi.mock('@/api/chat', () => ({
-  getSessionInfo: (...a: unknown[]) => getSessionInfo(...a),
-  getSessionContext: (...a: unknown[]) => getSessionContext(...a),
-  getTurnContext: (...a: unknown[]) => getTurnContext(...a),
-  setCloseWhenFinished: (...a: unknown[]) => setCloseWhenFinished(...a),
+const getSessionInfo = vi.fn<typeof ChatApi.getSessionInfo>()
+const getSessionContext = vi.fn<typeof ChatApi.getSessionContext>()
+const getTurnContext = vi.fn<typeof ChatApi.getTurnContext>()
+const setCloseWhenFinished = vi.fn<typeof ChatApi.setCloseWhenFinished>()
+vi.mock(import('@/api/chat'), () => ({
+  getSessionInfo: (...a) => getSessionInfo(...a),
+  getSessionContext: (...a) => getSessionContext(...a),
+  getTurnContext: (...a) => getTurnContext(...a),
+  setCloseWhenFinished: (...a) => setCloseWhenFinished(...a),
 }))
 
 const { SessionInfoPanel, credentialText, originText, githubIdentityText, loadedPluginsText, memoryUseText } = await import('./SessionInfoPanel')
@@ -38,7 +42,7 @@ const TURN = {
   parent_claude_session: '26a71d4e-9b49-4333-ba8c-ea8a1c697845',
 }
 
-const INFO = {
+const INFO = partial<SessionInfo>({
   session: {
     id: 's1',
     title: 'c-cc-ace-2026-10-21-task-mbw-flw-d4bf',
@@ -84,7 +88,7 @@ const INFO = {
   participant_count: 1,
   github_identity: { agent: 'hal', source: 'agent', repo: '' },
   message_count: 12,
-}
+})
 
 beforeEach(() => {
   getSessionContext.mockReturnValue(new Promise(() => {}))
@@ -120,14 +124,14 @@ describe('SessionInfoPanel', () => {
   })
 
   it('shows who owns it, its children and its ownership log', async () => {
-    getSessionInfo.mockResolvedValue({
+    getSessionInfo.mockResolvedValue(partial({
       ...INFO,
       session: { ...INFO.session, ownership: 'managed', owner_agent_slug: 'ada', relation: 'dispatch' },
       children: [{ id: 'c1', title: 'child work', status: 'active', relation: 'dispatch', ownership: 'managed',
                    created_at: '2026-11-29T10:00:00Z' }],
       ownership_log: [{ kind: 'take_over', at: '2026-11-29T10:00:00Z', actor: 'jj@dimagi.com',
                         handoff_to: 'jj@dimagi.com', reason: 'taken over' }],
-    })
+    }))
     render(<SessionInfoPanel sessionId="s1" />)
     expect((await screen.findByTestId('session-info-ownership')).textContent).toContain('managed by ada')
     expect(screen.getByTestId('session-info-children').textContent).toContain('child work')
@@ -231,7 +235,7 @@ describe('SessionInfoPanel — when it closes', () => {
     const closing = { enabled: true, set_at: null, work_kind: 'brain_finding', now: 'finding 7 is accepted, not done' }
     getSessionInfo.mockResolvedValue({ ...INFO, closing })
     getSessionContext.mockRejectedValue(new Error('x'))
-    setCloseWhenFinished.mockResolvedValue({})
+    setCloseWhenFinished.mockResolvedValue(makeSession({}))
     render(<SessionInfoPanel sessionId="s1" />)
     expect(await screen.findByText('finding 7 is accepted, not done')).toBeTruthy()
     getSessionInfo.mockResolvedValue({ ...INFO, closing: { ...closing, enabled: false, now: '' } })

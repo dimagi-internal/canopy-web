@@ -15,15 +15,18 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { RunnerOut } from '@/api/harness'
 import type { AgentOut } from '@/api/agents'
 import { makeAgent, makeRunner } from '@/testing/factories'
+import type * as HarnessApi from '@/api/harness'
+import type * as WorkspacesApi from '@/api/workspaces'
+import type * as DrillsApi from '@/api/drills'
 
-const pauseRunner = vi.fn<(id: string, note?: string) => Promise<RunnerOut>>()
-const unpauseRunner = vi.fn<(id: string) => Promise<RunnerOut>>()
-const setRunnerSessions = vi.fn<(r: RunnerOut, on: boolean) => Promise<RunnerOut>>()
-const retireRunner = vi.fn<(id: string) => Promise<void>>()
-const recheckRunnerCredentials = vi.fn<(id: string) => Promise<{ rechecking: string[]; unpaused: boolean; within_seconds: number }>>()
-const getRunner = vi.fn<(id: string) => Promise<RunnerOut>>()
+const pauseRunner = vi.fn<typeof HarnessApi.pauseRunner>()
+const unpauseRunner = vi.fn<typeof HarnessApi.unpauseRunner>()
+const setRunnerSessions = vi.fn<typeof HarnessApi.setRunnerSessions>()
+const retireRunner = vi.fn<typeof HarnessApi.retireRunner>()
+const recheckRunnerCredentials = vi.fn<typeof HarnessApi.recheckRunnerCredentials>()
+const getRunner = vi.fn<typeof HarnessApi.getRunner>()
 
-vi.mock('@/api/harness', () => ({
+vi.mock(import('@/api/harness'), () => ({
   pauseRunner,
   unpauseRunner,
   setRunnerSessions,
@@ -32,26 +35,26 @@ vi.mock('@/api/harness', () => ({
   getRunner,
   // The administrators panel reads on mount; who may administer a box is its own
   // component's subject (RunnerAdmins.test.tsx), so here it just has to resolve.
-  listRunnerAdmins: vi.fn().mockResolvedValue([]),
-  grantRunnerAdmin: vi.fn(),
-  revokeRunnerAdmin: vi.fn(),
-  listRunnerWorkspaces: vi.fn().mockResolvedValue([]),
-  setRunnerOnlyAgents: vi.fn(),
-  setRunnerDirected: vi.fn(),
-  setRunnerPrivate: vi.fn(),
-  enrollRunnerWorkspace: vi.fn(),
-  unenrollRunnerWorkspace: vi.fn(),
+  listRunnerAdmins: vi.fn<typeof HarnessApi.listRunnerAdmins>().mockResolvedValue([]),
+  grantRunnerAdmin: vi.fn<typeof HarnessApi.grantRunnerAdmin>(),
+  revokeRunnerAdmin: vi.fn<typeof HarnessApi.revokeRunnerAdmin>(),
+  listRunnerWorkspaces: vi.fn<typeof HarnessApi.listRunnerWorkspaces>().mockResolvedValue([]),
+  setRunnerOnlyAgents: vi.fn<typeof HarnessApi.setRunnerOnlyAgents>(),
+  setRunnerDirected: vi.fn<typeof HarnessApi.setRunnerDirected>(),
+  setRunnerPrivate: vi.fn<typeof HarnessApi.setRunnerPrivate>(),
+  enrollRunnerWorkspace: vi.fn<typeof HarnessApi.enrollRunnerWorkspace>(),
+  unenrollRunnerWorkspace: vi.fn<typeof HarnessApi.unenrollRunnerWorkspace>(),
   // The Repos section (RunnerProjects) reads on mount.
-  listRunnerProjects: vi.fn().mockResolvedValue({ projects: ['ada'], requests: [], can_add: true }),
-  addRunnerProject: vi.fn(),
-  deleteRunnerProjectRequest: vi.fn(),
+  listRunnerProjects: vi.fn<typeof HarnessApi.listRunnerProjects>().mockResolvedValue({ projects: ['ada'], requests: [], agents: [], can_add: true }),
+  addRunnerProject: vi.fn<typeof HarnessApi.addRunnerProject>(),
+  deleteRunnerProjectRequest: vi.fn<typeof HarnessApi.deleteRunnerProjectRequest>(),
 }))
-vi.mock('@/api/workspaces', () => ({
-  listMembers: vi.fn().mockResolvedValue([]),
+vi.mock(import('@/api/workspaces'), () => ({
+  listMembers: vi.fn<typeof WorkspacesApi.listMembers>().mockResolvedValue([]),
 }))
-vi.mock('@/api/drills', () => ({
-  startDrill: vi.fn(),
-  listDrills: vi.fn().mockResolvedValue([]),
+vi.mock(import('@/api/drills'), () => ({
+  startDrill: vi.fn<typeof DrillsApi.startDrill>(),
+  listDrills: vi.fn<typeof DrillsApi.listDrills>().mockResolvedValue([]),
 }))
 vi.mock('@/components/agents/RunnerAssignments', () => ({
   // Agent routing is gated on the AGENT's workspace, not on runner ownership,

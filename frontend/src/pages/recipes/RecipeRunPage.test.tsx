@@ -6,20 +6,21 @@ import { Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NEW_RUN, OLD_RUN, RECIPE, RUN } from './__fixtures__/recipes'
 
-const getRun = vi.fn()
-const copy = vi.fn()
-const share = vi.fn()
-const del = vi.fn()
-vi.mock('@/api/recipes', () => ({
-  getRecipeRun: (e: string) => getRun(e),
+const getRun = vi.fn<typeof RecipesApi.getRecipeRun>()
+const copy = vi.fn<typeof RecipesApi.copyRecipeRun>()
+const share = vi.fn<typeof RecipesApi.shareRecipeRun>()
+const del = vi.fn<typeof RecipesApi.deleteRecipeRun>()
+vi.mock(import('@/api/recipes'), () => ({
+  getRecipeRun: (...a) => getRun(...a),
   getRecipe: () => Promise.resolve(RECIPE),
   listRecipeRuns: () => Promise.resolve([NEW_RUN, OLD_RUN]),
-  copyRecipeRun: (e: string, b: unknown) => copy(e, b),
-  shareRecipeRun: (e: string, a: string) => share(e, a),
-  deleteRecipeRun: (e: string) => del(e),
+  copyRecipeRun: (...a) => copy(...a),
+  shareRecipeRun: (...a) => share(...a),
+  deleteRecipeRun: (...a) => del(...a),
 }))
 
 import RecipeRunPage from './RecipeRunPage'
+import type * as RecipesApi from '@/api/recipes'
 
 function page() {
   return renderWithRouter(

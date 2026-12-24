@@ -4,15 +4,16 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { enabled } from '@/testing/interact'
 import { renderWithRouter } from '@/testing/render'
 import type { AccountMenuEntry } from '@/api/accountMenu'
+import type * as AccountMenuApi from '@/api/accountMenu'
 
-const listMenuAvailable = vi.fn()
-const putInMenu = vi.fn()
-const takeOutOfMenu = vi.fn()
-const setAccountMenuOrder = vi.fn()
-const getAccountMenu = vi.fn()
-const getEntryChildren = vi.fn()
-const setEntryChildren = vi.fn()
-vi.mock('@/api/accountMenu', () => ({
+const listMenuAvailable = vi.fn<typeof AccountMenuApi.listMenuAvailable>()
+const putInMenu = vi.fn<typeof AccountMenuApi.putInMenu>()
+const takeOutOfMenu = vi.fn<typeof AccountMenuApi.takeOutOfMenu>()
+const setAccountMenuOrder = vi.fn<typeof AccountMenuApi.setAccountMenuOrder>()
+const getAccountMenu = vi.fn<typeof AccountMenuApi.getAccountMenu>()
+const getEntryChildren = vi.fn<typeof AccountMenuApi.getEntryChildren>()
+const setEntryChildren = vi.fn<typeof AccountMenuApi.setEntryChildren>()
+vi.mock(import('@/api/accountMenu'), () => ({
   listMenuAvailable, putInMenu, takeOutOfMenu, setAccountMenuOrder, getAccountMenu, getEntryChildren, setEntryChildren,
 }))
 
