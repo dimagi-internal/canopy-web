@@ -1190,17 +1190,19 @@ def _disk_check() -> None:
 
 # ── where the disk's space is, by agent and session ────────────────────────────
 # Root measures (`--measure-disk`, started by the update tick, update_runner.sh
-# record_disk_usage): a runner cannot read its agents' own homes. One `du`, at the lowest
-# priority, so a file linked from several places (uv's cache, a venv) counts once, for the
-# first folder that holds it. Each runner's answer goes to a file only it can read, and with
+# record_disk_usage): a runner cannot read its agents' own homes. One `du` per agent, at the
+# lowest priority, so a file linked from several of its folders (uv's cache, a venv) counts
+# once, for the first that holds it. A pass that runs out of time keeps what it measured, and
+# the next one starts with what was never measured, then the oldest. Each runner's answer goes to a file only it can read, and with
 # its next machine sample to canopy-web (`MachineSample.disk_use`).
 
 DISK_USAGE_DIR = pathlib.Path(os.environ.get("DISK_USAGE_DIR", str(RUNNER_HOME)))
 #: Older than this and it is neither quoted nor sent.
 DISK_USAGE_MAX_AGE_SECONDS = 3 * 3600
-#: Measured at most this often, and never for more than a twentieth of the time.
+#: Measured at most this often, and never for more than a sixth of the time.
 DISK_USAGE_EVERY_SECONDS = 25 * 60
-DISK_USAGE_LIMIT_SECONDS = 20 * 60
+#: One pass. A folder that alone takes longer is reported as far as it was read.
+DISK_USAGE_LIMIT_SECONDS = 10 * 60
 #: The sessions sent one by one: this many, and none smaller.
 DISK_SESSIONS_MAX = 100
 DISK_SESSION_MIN_MB = 20
@@ -1225,13 +1227,13 @@ def _disk_runners() -> list[dict]:
     return out
 
 
-def _du(paths: list[str], limit: float) -> tuple[dict[str, int], bool]:
-    """({folder: KiB} three levels down from each of `paths`, whether it was cut short). Read as
+def _du(paths: list[str], limit: float, depth: int = 3) -> tuple[dict[str, int], bool]:
+    """({folder: KiB} `depth` levels down from each of `paths`, whether it was cut short). Read as
     it is printed, so what was measured before the limit is kept."""
     sizes: dict[str, int] = {}
     if not paths:
         return sizes, False
-    proc = subprocess.Popen(["du", "-x", "-k", "--max-depth=3", "--", *paths], stdout=subprocess.PIPE,
+    proc = subprocess.Popen(["du", "-x", "-k", f"--max-depth={depth}", "--", *paths], stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, text=True, errors="replace")
     timer = threading.Timer(limit, proc.kill)
     timer.start()
@@ -1312,21 +1314,60 @@ def _disk_use(runner: dict, sizes: dict[str, int], folders: list[str]) -> dict:
     }
 
 
+def _disk_parts(runners: list[dict], folders: list[str]) -> dict[str, tuple[list[str], int]]:
+    """What is measured one at a time: {name: (its paths, how many levels down)}."""
+    parts: dict[str, tuple[list[str], int]] = {}
+    for r in runners:
+        root = pathlib.Path(TURN_USERS_ROOT) / r["id"]
+        slugs = {p.name for kind in ("agents", "home") for p in (root / kind).glob("*") if p.is_dir()}
+        for slug in sorted(slugs):
+            parts[f"{r['id']}/{slug}"] = ([str(root / "agents" / slug), str(root / "home" / slug)], 2)
+        parts[f"{r['id']}:share"] = ([str(root / "share")], 0)
+        parts[f"{r['id']}:home"] = ([r["home"].rstrip("/")], 3)
+    parts.update({f: ([f], 0) for f in folders})
+    return {name: (here, depth) for name, (paths, depth) in parts.items()
+            if (here := [p for p in paths if os.path.isdir(p)])}
+
+
+def _measure_parts(parts: dict[str, tuple[list[str], int]]) -> tuple[dict[str, int], bool]:
+    """(every part's newest sizes, whether one was never read to its end), spending at most
+    DISK_USAGE_LIMIT_SECONDS on the parts measured longest ago. What each measured is kept in
+    root's own file between passes."""
+    kept_file = DISK_USAGE_DIR / "disk-parts.json"
+    old = _read_json(kept_file)
+    kept = {name: old[name] for name in parts if isinstance(old.get(name), dict)}
+    started, first = time.monotonic(), True
+    for name in sorted(parts, key=lambda n: float((kept.get(n) or {}).get("at") or 0)):
+        left = DISK_USAGE_LIMIT_SECONDS - (time.monotonic() - started)
+        if left <= 0:
+            break
+        paths, depth = parts[name]
+        sizes, cut = _du(paths, left, depth)
+        before = kept.get(name) or {}
+        if cut and before and not before.get("cut"):
+            break       # a whole answer is better than part of a newer one; it is first next time
+        # Cut in what others left of the pass: first next time, with a whole pass to itself.
+        kept[name] = {"at": 0 if cut and not first else time.time(), "cut": cut, "kb": sizes}
+        first = False
+    tmp = kept_file.with_suffix(".new")
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        json.dump(kept, fh)
+    os.replace(tmp, kept_file)
+    sizes = {path: kb for part in kept.values() for path, kb in part["kb"].items()}
+    return sizes, any(name not in kept or kept[name]["cut"] for name in parts)
+
+
 def measure_disk_main() -> int:
     """`cloud_runner.py --measure-disk`, as root: write each runner's `disk_use`."""
     started, runners = time.time(), _disk_runners()
     last = _read_json(_disk_usage_file(runners[0]["id"])) if runners else {}
     age = started - float(last.get("at") or 0)
-    if not runners or age < max(DISK_USAGE_EVERY_SECONDS, 20 * float(last.get("took_s") or 0)):
+    if not runners or age < max(DISK_USAGE_EVERY_SECONDS, 5 * float(last.get("took_s") or 0)):
         return 0
     mine = {r["home"].rstrip("/") for r in runners}
     folders = [str(p) for p in (*sorted(pathlib.Path("/home").glob("*")), pathlib.Path("/tmp"), pathlib.Path("/opt"))
                if str(p) not in mine and p.is_dir()]
-    paths = []
-    for r in runners:
-        root = pathlib.Path(TURN_USERS_ROOT) / r["id"]
-        paths += [str(root / "agents"), str(root / "home"), str(root / "share"), r["home"].rstrip("/")]
-    sizes, partial = _du([p for p in paths if os.path.isdir(p)] + folders, DISK_USAGE_LIMIT_SECONDS)
+    sizes, partial = _measure_parts(_disk_parts(runners, folders))
     took = round(time.time() - started, 1)
     for r in runners:
         doc = {"at": int(started), "took_s": took, "partial": partial, **_disk_use(r, sizes, folders)}
