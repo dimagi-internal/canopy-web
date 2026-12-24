@@ -62,6 +62,10 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   investigation from failure to fix; who holds it follows the investigation
   (`apps/harness/alerts/turn_failure.py` docstring, `apps/harness/auto_debug.py`,
   [`api-turns-and-routing.md`](api-turns-and-routing.md)).
+- **An agent's refused Google login is one `turn_failure`, however each command words it**
+  (`apps/harness/login_refusal.py`). Besides the senders of the messages it stopped, it tells whoever set up
+  each scheduled run it stopped, once per outage (`stuck_message._missed_runs`); a refusal after a resolve is
+  never filed as an old fix waiting to deploy (`auto_debug._recurred_after_fix`).
 - **`turn_failure` is also a product's problem** ([`product-problems.md`](product-problems.md)): the same investigation and
   alert, in the product's workspace, held by the product's agent instead of the debugger.
 - **`team_turn_failed` is a team's own** ([`teams.md`](teams.md)): no investigation is kept for a team, so

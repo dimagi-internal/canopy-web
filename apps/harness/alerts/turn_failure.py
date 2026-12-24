@@ -64,7 +64,7 @@ from apps.agents.models import Agent
 from apps.attention.alerts import DISMISS, Action, Raise
 from apps.workspaces import services as wsvc
 
-from .. import auto_debug, investigation_subjects
+from .. import auto_debug, investigation_subjects, login_refusal
 from ..models import FailureInvestigation, Runner
 from . import stuck_message
 
@@ -117,6 +117,8 @@ def _what_failed(inv) -> str:
     if m is None:
         return _first_sentence(text)
     whose = "their" if len(inv.agents or []) > 1 else "its" if inv.agents else "the agent's"
+    if login_refusal.google_login_refused(text):
+        return f"{whose} Google login was refused"
     said = _first_sentence(m.group("error"))
     return f"{whose} {_service(m.group('tool'))} login was refused ({said})"
 
@@ -216,7 +218,7 @@ def raise_for(inv) -> Raise:
         handler_agent=agent_id,
         handler_user=user_id,
         ask=inv.ask if user_id else "",
-        # The people whose stuck messages it holds: told once each, in their words
+        # The people whose stuck messages, or scheduled runs, it holds: told once each, in their words
         # (`stuck_message.informs_for`), so the message gets this one alert, not a second.
         inform=stuck_message.informs_for(inv),
     )
