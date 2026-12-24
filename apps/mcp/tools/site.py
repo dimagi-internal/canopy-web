@@ -41,6 +41,18 @@ NOT_ON_A_PAGE = ("site tools exist only in a conversation held on a site's page,
                  "act as the person who sent")
 
 
+# The gateway codes that say something is broken, not that this person may not: the site did
+# not answer, canopy has no key to sign with, or the site's stored address is unusable.
+FAULTS = frozenset({"host_unreachable", "no_client_key", "bad_resource"})
+
+
+def _told(exc) -> ToolError:
+    """What a site tool raises for a `GatewayRefusal`. Its message always reaches the agent:
+    "I need you back on the page" is what the agent should say. Only a fault is logged as an
+    error, and so counted as one of canopy's own problems."""
+    return ToolError(exc.message) if exc.code in FAULTS else Refusal(exc.message)
+
+
 def _chat_turn_id() -> str:
     """The turn running in the chat this request's chat key names, or "".
 
@@ -89,9 +101,7 @@ async def _context(tool: str, reason: str = ""):
     except host_gateway.GatewayRefusal as exc:
         await write_audit(user_id=current_user_id(), tool=tool,
                           args_summary=f"turn={turn_id}", ok=False, error=exc.code)
-        # ToolError: its message always reaches the agent, which is the point —
-        # "I need you back on the page" is what the agent should say.
-        raise ToolError(exc.message) from None
+        raise _told(exc) from None
 
 
 def _page_action_named(tool: str) -> str:
@@ -136,7 +146,7 @@ async def site_tools() -> dict:
         await write_audit(user_id=current_user_id(), tool="site_tools",
                           args_summary=f"turn={ctx.turn_id} site={ctx.site}",
                           ok=False, error=exc.code)
-        raise ToolError(exc.message) from None
+        raise _told(exc) from None
     await write_audit(user_id=current_user_id(), tool="site_tools",
                       args_summary=f"turn={ctx.turn_id} site={ctx.site} -> {len(tools)} tools",
                       ok=True)
@@ -185,7 +195,7 @@ async def site_call(tool: str, arguments: dict | None = None, reason: str = "") 
     except host_gateway.GatewayRefusal as exc:
         await write_audit(user_id=current_user_id(), tool="site_call",
                           args_summary=summary, ok=False, error=exc.code)
-        raise ToolError(exc.message) from None
+        raise _told(exc) from None
     await write_audit(user_id=current_user_id(), tool="site_call",
                       args_summary=f"{summary} is_error={out['is_error']}", ok=True)
     return out
@@ -213,6 +223,6 @@ async def site_read(uri: str) -> dict:
     except host_gateway.GatewayRefusal as exc:
         await write_audit(user_id=current_user_id(), tool="site_read",
                           args_summary=summary, ok=False, error=exc.code)
-        raise ToolError(exc.message) from None
+        raise _told(exc) from None
     await write_audit(user_id=current_user_id(), tool="site_read", args_summary=summary, ok=True)
     return out

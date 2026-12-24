@@ -15,8 +15,10 @@ from fastmcp.server.auth import AccessToken
 from fastmcp.server.providers.openapi.components import OpenAPITool
 from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
+from apps.host_grants import host_gateway
 from apps.mcp.refusals import Refusal, as_tool_error
 from apps.mcp.server import mcp
+from tests.fixtures import site_gateway as sg
 
 
 @contextlib.contextmanager
@@ -69,6 +71,33 @@ def test_a_call_that_breaks_is_still_counted(person, counted, monkeypatch):
     with as_user(person), pytest.raises(ToolError, match="boom"):
         _call("list_schedules", {"slug": "eva"})
     assert counted() == ["fastmcp.exceptions.ToolError"]
+
+
+def test_a_site_tool_refused_for_want_of_a_permission_is_not_counted(db, counted):
+    w = sg.world()
+    with sg.visitor(w), pytest.raises(ToolError, match="back on the page"):
+        _call("site_tools", {})
+    assert counted() == []
+
+
+@pytest.mark.parametrize("step", ["resolve_waiting", "list_tools"])
+@pytest.mark.parametrize("code, problems", [
+    ("expired", []),
+    ("not_allowed", []),
+    ("host_unreachable", ["fastmcp.exceptions.ToolError"]),
+    ("no_client_key", ["fastmcp.exceptions.ToolError"]),
+    ("bad_resource", ["fastmcp.exceptions.ToolError"]),
+])
+def test_a_site_tool_counts_only_what_is_broken(db, counted, monkeypatch, step, code, problems):
+    async def refuses(*args, **kwargs):
+        raise host_gateway.GatewayRefusal(code, "the words for the agent")
+
+    w = sg.world()
+    sg.grant(w)
+    monkeypatch.setattr(host_gateway, step, refuses)
+    with sg.visitor(w), pytest.raises(ToolError, match="the words for the agent"):
+        _call("site_tools", {})
+    assert counted() == problems
 
 
 def _answer(status):
