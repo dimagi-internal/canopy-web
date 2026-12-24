@@ -652,6 +652,26 @@ def test_canopy_reports_its_own_errors_the_same_way(world, settings, monkeypatch
     assert (row.count, row.file, row.last_release) == (3, "apps/products/tests/test_problems.py", "abc123")
 
 
+def test_canopys_own_5xx_answers_are_counted_at_their_view_and_a_crash_only_as_itself(world, settings, monkeypatch):
+    from apps.push import api as push  # noqa: PLC0415 - only this test
+
+    monkeypatch.setattr(own_errors, "close_old_connections", lambda: None)
+    monkeypatch.setattr(sdk.Reporter, "start", lambda self: None)
+    settings.CANOPY_REPORT_ERRORS, settings.VAPID_PUBLIC_KEY = True, ""
+    assert own_errors.install()
+    try:
+        c = as_user(world["owner"])
+        assert c.get("/api/push/vapid-public-key").status_code == 503
+        monkeypatch.setattr(push, "_push_configured", lambda: 1 / 0)
+        assert c.get("/api/push/vapid-public-key").status_code == 500
+        found = {(g["type"], g["file"], g["function"], g["count"]) for g in sdk._installed._groups.values()}
+        assert all(g["request_id"] for g in sdk._installed._groups.values())
+    finally:
+        sdk.uninstall()
+    assert ("HTTP503", "apps/push/api.py", "vapid_public_key", 1) in found
+    assert {t for t, *_ in found} == {"HTTP503", "ZeroDivisionError"}
+
+
 def test_canopys_own_page_says_it_is_built_in_and_when_it_last_counted(world):
     now = timezone.now()
     Product.objects.filter(slug="canopy").delete()

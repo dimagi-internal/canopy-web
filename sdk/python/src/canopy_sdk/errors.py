@@ -19,7 +19,8 @@ above, with the exception it was logged for (``exc_info``, or the one being hand
 logged, so ``logger.error("...")`` inside an ``except`` counts), and an exception nothing handled.
 Being refused is not a problem: Django's 404, 403 and bad requests are left out, and any class in
 ``ignore=``, also when a library logs one as an error (the product's own ``logger.error`` about one still
-counts). One exception is counted once, however many times it is logged on its way up.
+counts). One exception is counted once, however many times it is logged on its way up. In Django, a 5xx your
+code returned without raising is counted under its status (``HTTP503``) at the view that answered.
 
 WHAT IS SENT, and nothing else (``check_report`` is the contract, on both sides): the exception's
 class, where in the code it happened, how often, when first and last, the code path of the latest
@@ -38,6 +39,7 @@ reports only when it has errors: a closed laptop is not a stopped product.
 from __future__ import annotations
 
 import atexit
+import collections
 import datetime as dt
 import importlib.util
 import logging
@@ -68,6 +70,8 @@ MAX_BACKOFF_SECONDS = 2 * INTERVAL_SECONDS
 MAX_PROBLEMS = 100
 MAX_FRAMES = 25
 MAX_COUNT = 10**9
+#: How many requests with an error counted are remembered, so the 5xx one ends in is not counted as well.
+MAX_REQUESTS = 1000
 #: The class of an ERROR line logged with no exception behind it.
 LOGGED_ERROR = "LoggedError"
 #: The class of a test error: canopy notes that it arrived and makes no problem of it.
@@ -285,6 +289,8 @@ class Reporter:
         self._places = _Places(root, packages)
         self._ignore = tuple(ignore)
         self._request_id, self._area = request_id, area
+        #: Loggers whose lines with no exception behind them are counted elsewhere (`canopy_sdk.django.errors`).
+        self.counted_elsewhere: frozenset[str] = frozenset()
         self.heartbeat = self.source != INSTALLED if heartbeat is None else heartbeat
         self.interval, self._clock = interval, clock
         self._here = threading.local()
@@ -299,6 +305,7 @@ class Reporter:
         self._thread: threading.Thread | None = None
         self._groups: dict[tuple, dict] = {}
         self._seen: set[tuple] = set()
+        self._failed: collections.OrderedDict[str, None] = collections.OrderedDict()
         self._unsent: dict | None = None
         self._failures = 0
         self._last_send: float | None = None
@@ -321,6 +328,20 @@ class Reporter:
             return
         self._guarded(lambda: self._record(record))
 
+    def server_error(self, status: int, view=None, request_id: str = "") -> None:
+        """Count a 5xx the product returned without raising, at ``view``, the function that answered. Not when an error
+        of the same request was counted: the 500 a caught exception became is that exception."""
+        self._guarded(lambda: self._returned(status, view, request_id))
+
+    def _returned(self, status: int, view, request_id: str) -> None:
+        with self._lock:
+            if request_id in self._failed:
+                del self._failed[request_id]   # a caller may use its id again
+                return
+        code = getattr(view, "__code__", None)
+        places = [self._places.of(code, code.co_firstlineno)] if code else self._stack()
+        self._add(f"HTTP{int(status)}", places, request_id)
+
     def _guarded(self, work: Callable[[], None]) -> None:
         if getattr(self._here, "busy", False):
             return
@@ -338,6 +359,8 @@ class Reporter:
         ambient = sys.exc_info()[1]
         if exc is not None:
             self._exception(exc)
+        elif ambient is None and record.name in self.counted_elsewhere:
+            return
         elif ambient is None:
             self._add(LOGGED_ERROR, self._stack())
         elif not self._expected(ambient):
@@ -374,7 +397,7 @@ class Reporter:
             frame = frame.f_back
         return out[::-1]
 
-    def _add(self, kind: str, places: list[tuple[dict, bool]]) -> None:
+    def _add(self, kind: str, places: list[tuple[dict, bool]], request_id: str = "") -> None:
         own = [i for i, (_, mine) in enumerate(places) if mine]
         at = own[-1] if own else len(places) - 1
         culprit = places[at][0] if places else {"file": OTHER, "function": OTHER, "line": 0}
@@ -382,9 +405,15 @@ class Reporter:
         if places and at < len(places) - MAX_FRAMES:
             frames.insert(0, culprit)
         now = dt.datetime.now(dt.timezone.utc).isoformat()
-        extra = {"request_id": self._ask(self._request_id, REQUEST_ID), "area": self._ask(self._area, AREA)}
+        given = request_id
+        request_id = self._ask((lambda: given) if given else self._request_id, REQUEST_ID)
+        extra = {"request_id": request_id, "area": self._ask(self._area, AREA)}
         key = (kind, culprit["file"], culprit["function"])
         with self._lock:
+            if request_id and not given:   # given: the request's own answer, after which nothing else comes
+                self._failed[request_id] = None
+                while len(self._failed) > MAX_REQUESTS:
+                    self._failed.popitem(last=False)
             group = self._groups.get(key)
             if group is None:
                 if len(self._groups) >= MAX_PROBLEMS:
