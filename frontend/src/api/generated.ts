@@ -35511,7 +35511,7 @@ export interface components {
         };
         /**
          * AppVaultOut
-         * @description The key of an app's encrypted collections (`sealed.py`): ciphertext and public keys only.
+         * @description The key of an app's encrypted collections (`encrypted_records.py`): ciphertext and public keys only.
          */
         readonly AppVaultOut: {
             readonly zk: components["schemas"]["ZkStateOut"];
