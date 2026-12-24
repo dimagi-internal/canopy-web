@@ -4903,7 +4903,10 @@ export interface paths {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** Records still to be sealed under the app's current key */
+        /**
+         * Records still to be sealed under the app's current key
+         * @description A page of them, by id, past `after`.
+         */
         readonly get: operations["list_workspace_app_reseal"];
         readonly put?: never;
         /** Replace records with the same ones sealed under the app's current key */
@@ -35909,6 +35912,8 @@ export interface components {
             readonly wrap: {
                 readonly [key: string]: unknown;
             };
+            /** Recipient Jkt */
+            readonly recipient_jkt?: string | null;
         };
         /** ZkEndorsementIn */
         readonly ZkEndorsementIn: {
@@ -80068,7 +80073,9 @@ export interface operations {
     };
     readonly list_workspace_app_reseal: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly after?: number;
+            };
             readonly header?: never;
             readonly path: {
                 readonly workspace: string;

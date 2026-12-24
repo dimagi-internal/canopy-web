@@ -26,7 +26,7 @@ from django.conf import settings
 from django.db import OperationalError, connection, transaction
 from django.utils import timezone
 
-from apps.common import crypto_policy, crypto_registry
+from apps.common import crypto_policy, crypto_registry, ecdh_es
 
 from . import rotation_campaigns
 
@@ -179,6 +179,10 @@ def parse_wraps(store: Store, kv: int, wraps: list, *, allow_recovery: bool) -> 
                 raise _zk.ZkError(422, "zk_invalid_target",
                               f"{what}: user {target} is not a member of {store.member_scope} "
                               "with a vault key (Settings → Security)")
+            made_for = getattr(item, "recipient_jkt", None)
+            if made_for and made_for != ecdh_es.jkt(ks.public_jwk):
+                raise _zk.ZkError(409, "zk_recipient_changed",
+                              f"{ks.user.email} replaced their vault key meanwhile: check the new one with them and try again")
             row = store.wrap_model(**store.owner_kw, kv=kv, kind=kind, user=ks.user,
                                    wrap=check_wrap_for(wrap, ks.public_jwk, crypto_policy.PERSON, what,
                                                        rsa_jwk=member_rsa(ks)))

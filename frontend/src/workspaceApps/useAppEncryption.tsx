@@ -97,7 +97,11 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
     const todo = s.clear + s.stale
     setLeft(todo)
     if (todo) {
-      resealAll(ref, key, setLeft).then(setLeft, (e: unknown) => setError(`Some records are not encrypted yet: ${message(e)}`))
+      resealAll(ref, key, setLeft).then((still) => {
+        setLeft(0)
+        if (still) setError(`${still} older record${still === 1 ? ' is' : 's are'} not encrypted with the current key yet, because `
+          + `${still === 1 ? 'it does' : 'they do'} not open or ${still === 1 ? 'is' : 'are'} too large. The rest are done.`)
+      }, (e: unknown) => setError(`Some records are not encrypted yet: ${message(e)}`))
     }
   }
   const enter = async (s: AppVault, who: Unlocked) => {

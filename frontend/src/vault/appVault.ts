@@ -98,13 +98,18 @@ async function trusted(t: { target: string; publicJwk: Target['publicJwk'] }, em
   return true
 }
 
+/** A person's copy, naming the vault key it is made for: refused when they replaced it while I was confirming it. */
+async function copyFor(vk: Uint8Array, id: string, kv: number, t: Target) {
+  return { ...await wrapTo(vk, id, kv, t), recipient_jkt: await jkt(t.publicJwk) }
+}
+
 /** Give one waiting person their copy of the app's key. Null when I did not confirm whose key it is. */
 export async function letIn(ref: AppRef, state: AppVault, who: Waiting, me: Unlocked, confirm: ConfirmPerson): Promise<AppVault | null> {
   const t = targetOf(who)
   if (!t || t.kind !== 'member') throw new Error('They have no vault key that can take a copy yet.')
   if (!(await trusted(t, who.email ?? '', me, confirm))) return null
   const vk = await openVk(state.zk, me)
-  return addAppVaultWraps(ref.workspace, ref.key, { kv: state.zk.kv, wraps: [await wrapTo(vk, state.zk.agent_id, state.zk.kv, t)], endorsements: [] })
+  return addAppVaultWraps(ref.workspace, ref.key, { kv: state.zk.kv, wraps: [await copyFor(vk, state.zk.agent_id, state.zk.kv, t)], endorsements: [] })
 }
 
 /** A new vault key and a new data key, for me and the holders who still qualify; someone who lost the role is left
@@ -121,7 +126,7 @@ export async function changeAppKey(ref: AppRef, state: AppVault, me: Unlocked, c
     const t = targetOf(w)
     if (!t || t.kind !== 'member') continue
     if (!(await trusted(t, w.label, me, confirm))) return null
-    wraps.push(await wrapTo(vk, id, kv, t))
+    wraps.push(await copyFor(vk, id, kv, t))
   }
   const values = []
   for (const [name, stored] of Object.entries(state.zk.values ?? {})) {
@@ -140,28 +145,43 @@ export async function approveVersion(ref: AppRef, state: AppVault, open: OpenApp
   }] })
 }
 
+/** The largest sealed record canopy-web takes (`encrypted_records.MAX_SEALED`). */
+const MAX_SEALED = 1_500_000
+
 /** Move every record saved before its collection was encrypted, or under an earlier data key, to the current one.
- *  Stops when nothing is left, or when a pass moves nothing (someone else is at it). Returns what is left. */
+ *  One that cannot be moved (it does not open, or is too large to seal) holds up no other. Stops when nothing is left,
+ *  or when a whole pass moves nothing (someone else is at it, or only those remain). Returns what is left. */
 export async function resealAll(ref: AppRef, open: AppKey, onLeft?: (left: number) => void): Promise<number> {
+  let left = 0
   for (;;) {
-    const todo = await getAppReseal(ref.workspace, ref.key)
-    if (!todo.length) return 0
-    const records = await Promise.all(todo.map(async (r) => {
-      const data = r.data as Record<string, unknown>
-      const was = isSealedRecord(data) ? data as unknown as SealedRecord : null
-      const plain = was ? await openRecord(open, r.collection, was) : data
-      return { id: r.id, input: { ...await sealRecord(open, r.collection, plain, was?._uid), _updated_at: r.updated_at } }
-    }))
-    let out = { done: 0, clear: 0, stale: 0 }
-    // A few at a time: a record may be large, and a request body has a limit.
-    for (const batch of batches(records)) {
-      const r = await postAppReseal(ref.workspace, ref.key, { records: batch })
-      out = { done: out.done + r.done, clear: r.clear, stale: r.stale }
+    let moved = 0
+    let stuck = 0
+    for (let after = 0; ;) {
+      const todo = await getAppReseal(ref.workspace, ref.key, after)
+      if (!todo.length) break
+      after = Math.max(...todo.map((r) => r.id))
+      const tried = await Promise.all(todo.map((r) => resealed(open, r).catch(() => null)))
+      const records = tried.filter((r) => r !== null)
+      stuck += tried.length - records.length
+      // A few at a time: a record may be large, and a request body has a limit.
+      for (const batch of batches(records)) {
+        const r = await postAppReseal(ref.workspace, ref.key, { records: batch })
+        moved += r.done
+        left = r.clear + r.stale
+        onLeft?.(left)
+      }
     }
-    const left = out.clear + out.stale
-    onLeft?.(left)
-    if (!left || !out.done) return left
+    if (!moved) return Math.max(left, stuck)
+    if (!left) return 0
   }
+}
+
+async function resealed(open: AppKey, r: Awaited<ReturnType<typeof getAppReseal>>[number]) {
+  const data = r.data as Record<string, unknown>
+  const was = isSealedRecord(data) ? data as unknown as SealedRecord : null
+  const plain = was ? await openRecord(open, r.collection, was) : data
+  const input = { ...await sealRecord(open, r.collection, plain, was?._uid), _updated_at: r.updated_at }
+  return input._sealed.length > MAX_SEALED ? null : { id: r.id, input }
 }
 
 const BATCH_CHARS = 1_500_000

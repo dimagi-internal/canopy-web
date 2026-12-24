@@ -16,7 +16,7 @@ import type { AnySeal, UserKeySeal, VaultWrap } from './zk'
 import { partial, type DeepPartial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  getKeyset: vi.fn<typeof VaultApi.getKeyset>(), putKeyset: vi.fn<typeof VaultApi.putKeyset>(), getZkState: vi.fn<typeof VaultApi.getZkState>(), enableZk: vi.fn<typeof VaultApi.enableZk>(), addZkWraps: vi.fn<typeof VaultApi.addZkWraps>(),
+  getKeyset: vi.fn<typeof VaultApi.getKeyset>(), myAppKeys: vi.fn<typeof VaultApi.myAppKeys>(async () => []), putKeyset: vi.fn<typeof VaultApi.putKeyset>(), getZkState: vi.fn<typeof VaultApi.getZkState>(), enableZk: vi.fn<typeof VaultApi.enableZk>(), addZkWraps: vi.fn<typeof VaultApi.addZkWraps>(),
   putZkValues: vi.fn<typeof VaultApi.putZkValues>(), rotateZk: vi.fn<typeof VaultApi.rotateZk>(), getVaultMembers: vi.fn<typeof VaultApi.getVaultMembers>(), listWorkspaceVaults: vi.fn<typeof VaultApi.listWorkspaceVaults>(),
   listMyAgentsWithVaults: vi.fn<typeof VaultApi.listMyAgentsWithVaults>(), listMyWorkspacesWithVaults: vi.fn<typeof VaultApi.listMyWorkspacesWithVaults>(), reportVaultClient: vi.fn<typeof VaultApi.reportVaultClient>(),
 }))

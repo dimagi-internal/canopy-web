@@ -53,7 +53,8 @@ memory: a reload, **Lock**, or 15 minutes with the tab hidden forgets it, and on
 canopy-web cannot do what needs a field's value. The manifest is refused (`manifest._validate_encrypted`) when an
 encrypted collection has a public projection, a `scope`, `personal`, a file field, a `ref` in or out, a per-field `read`,
 a private link, or an action with `then`, `set`, `when`, effects, a job or params; when its `read` is `member`; or when
-an action's role could write what it cannot read. A retention rule may only delete it, by age.
+an action's role could write what it cannot read. One key opens all of an app's encrypted collections, so the same
+roles must read each of them. A retention rule may only delete it, by age.
 
 The page does the rest itself, from the same declarations: types, required fields, defaults, `where`, `order`. One read
 takes at most 2,000 records, so matching or ordering on a field is refused above that. An update names the
@@ -67,8 +68,9 @@ encrypted collections offers canopy's agent panel nothing about its page.
 
 Publish a version that marks the collection. The first person to unlock the app seals every earlier record in the
 background, keeping its times. Once none is left unencrypted, the values the history kept from before are emptied (who
-did what, and when, stays). Database backups from before keep the old records until they expire. A later version cannot
-stop encrypting a collection that holds sealed records (`encrypted_records.refuse_unsealing`), and one that adds an unencrypted
+did what, and when, stays) and emails still held for those records are deleted. A record that cannot be sealed (over
+1.5 million characters) holds up no other, and the app's bar says how many are left. Database backups from before keep the old records until they expire. A later version cannot
+stop encrypting, or drop, a collection that holds sealed records, nor encrypt one whose records hold files (`encrypted_records.refuse_unsealing`), and one that adds an unencrypted
 collection beside an encrypted one needs an admin (`template_diff.changes`).
 
 ## Its limits
@@ -78,6 +80,8 @@ collection beside an encrypted one needs an admin (`template_diff.changes`).
 - **canopy-web serves the code that decrypts.** Someone controlling the running servers could serve a page that leaks the
   data of whoever unlocks it next; encryption in a web page cannot prevent that.
 - **An older copy of a record** put back by someone who can write to the database opens as if current.
+- **A page's parameters stay in the browser**, after the `#` of its address, but they are in its history and in any
+  link someone copies.
 - **What the app sends out is outside this.** A page that asks canopy's model a question sends what it puts in it.
 - **Nobody can recover it.** If every holder loses both passkey and recovery code, the data is gone. Making or changing
   the key needs a recovery code for that reason; a second holder is the better safeguard.

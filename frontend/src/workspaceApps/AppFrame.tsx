@@ -152,10 +152,11 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
   )
   const view = useMemo(() => {
     if (page.kind !== 'bundle' || !page.bundle_url) return { code: page.code, sources: [] }
-    const qs = new URLSearchParams({ ...params, ...frameQuery }).toString()
+    // An encrypted app's params are not sent: its code reads them from `canopy.app`.
+    const qs = new URLSearchParams({ ...(encrypted && !draft ? {} : params), ...frameQuery }).toString()
     return { code: '', sources: [], bundle: { src: `${page.bundle_url}${qs ? `?${qs}` : ''}`, pages: bundlePages } }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page.code, page.kind, page.bundle_url, paramsKey, bundleKey, frameQuery])
+  }, [page.code, page.kind, page.bundle_url, paramsKey, bundleKey, frameQuery, encrypted, draft])
 
   return (
     <>
