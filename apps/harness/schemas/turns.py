@@ -52,7 +52,15 @@ class OwnershipFields(Schema):
     handoff_reason: str | None = Field(default=None, max_length=300)
 
 
-class TurnIn(OwnershipFields):
+class ClosingFields(Schema):
+    """`close_when_finished` (apps/canopy_sessions/close_policy.py) on the session a create makes: true, it closes
+    itself once its agent says it finished (`set_handback`) and nothing waits on anyone; false, it stays open until a
+    person closes it; left out, canopy decides from its last words."""
+
+    close_when_finished: bool | None = None
+
+
+class TurnIn(OwnershipFields, ClosingFields):
     # Exactly one of agent_slug / project. Enforced in the view (422) rather than
     # by a validator so the error matches the rest of the harness's shape.
     agent_slug: str = ""

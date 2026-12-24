@@ -19,7 +19,7 @@ from apps.agents import turn_context
 from apps.agents.models import Agent
 from apps.agents.standings import Standings
 from apps.canopy_sessions import access as session_access
-from apps.canopy_sessions import send_paths
+from apps.canopy_sessions import close_policy, send_paths
 from apps.canopy_sessions import services as session_services
 from apps.canopy_sessions.models import Session
 from apps.harness.models import Turn
@@ -28,7 +28,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
 from . import actor as actor_mod
-from . import evidence, facts, findings, happened, needs, outcomes, registry
+from . import evidence, facts, findings, fix_done, happened, needs, outcomes, registry
 from .models import BrainOutput
 
 #: The session metadata key naming the finding a conversation is about.
@@ -147,7 +147,9 @@ def plan(out: BrainOutput, user, slug: str = "") -> dict:
         "agent": {"slug": agent.slug, "name": name},
         "label": f"Yes, ask {name} to do it" if asks else f"Ask {name} to fix this",
         "what_happens": (f"{start_}, with this finding as the brief. {name} makes the fix{there} on a branch, opens a "
-                         f"pull request and {shipped}. Until then it shows as Being fixed, linked to that conversation."),
+                         f"pull request and {shipped}. Until then it shows as Being fixed, linked to that "
+                         "conversation. The conversation closes itself when the fix is done, and stays open if it "
+                         "needs you or you write in it."),
         "brief": brief(out, user, agent, FIX, answered=bool(asks)),
         "continues": continues,
         "question": asks,
@@ -216,6 +218,10 @@ def brief(out: BrainOutput, user, agent: Agent, purpose: str, *, answered: bool 
             "- Make the fix where it belongs: a branch and a pull request in that repo, merged by that repo's rules. "
             "If it belongs to another agent's repo, dispatch it there and follow it until it merges.",
             end,
+            f"- This conversation closes itself once the finding is done and you say so. End your last turn with "
+            f"`set_handback`: `finished` when you need nothing from {person}, `asks` when you do, and then it goes to "
+            "them." + (f" Anything {person} should know and need not answer goes in `worth_knowing` when you set it "
+                       "done: one line, shown on the finding." if closes else ""),
             f"- If you conclude it should not be fixed, tell {person} why here and leave the finding as it is.",
         ]
     if asks and purpose == FIX:
@@ -252,10 +258,15 @@ def start(out: BrainOutput, *, user, initiator, slug: str = "", purpose: str = F
     if not slug and (agent.user is None or not perms.can(agent.user, out.workspace, perms.READ)):
         raise FixRefusedError(f"{agent.slug} is not in this finding's workspace")
     session = session_for(out, user, agent)
+    # A fix closes its own conversation once it shipped (`fix_done`); a check's answer is for the person to read.
+    closing = close_policy.Setting(True, fix_done.WORK, str(out.pk)) if purpose == FIX else None
+    if session is not None and (closing is not None or session.close_when_finished):
+        close_policy.set_for(session, closing or close_policy.Setting(None))
     if session is None:
         session = session_services.create_session(
             workspace=agent.workspace, created_by=user, agent=agent,
-            title=f"{'Fix' if purpose == FIX else 'Check'}: {out.title}"[:200], metadata={SESSION_KEY: str(out.pk)})
+            title=f"{'Fix' if purpose == FIX else 'Check'}: {out.title}"[:200], metadata={SESSION_KEY: str(out.pk)},
+            closing=closing)
     try:
         _message, turn = send_paths.send_from(
             "rest", session=session, text=brief(out, user, agent, purpose, answered=bool(answers.strip()), note=note), user=user, runner_requirements=(),

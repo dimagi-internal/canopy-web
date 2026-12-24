@@ -296,6 +296,7 @@ from .sessions import (  # noqa: F401
     adopt_legacy_session_key,
 )
 from .turns import (  # noqa: F401
+    ClosingFields,
     CallerContextOut,
     ClaimDefinitionOut,
     ClaimedTurnOut,

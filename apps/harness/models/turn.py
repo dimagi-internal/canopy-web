@@ -298,6 +298,11 @@ class Turn(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
     )
     handoff_reason = models.CharField(max_length=300, blank=True, default="", db_default="")
+    # Whether that session may close itself, and the work it is for
+    # (`canopy_sessions.close_policy`): taken by the session a runner makes for this turn.
+    close_when_finished = models.BooleanField(null=True, blank=True)
+    work_kind = models.CharField(max_length=32, blank=True, default="", db_default="")
+    work_ref = models.CharField(max_length=200, blank=True, default="", db_default="")
     # THE MODE THIS TURN RUNS IN (manual | auto), decided once at CLAIM by
     # `apps/harness/turn_mode.py` — a turn-mode rule's mode where one matches, else
     # the agent's own `turn_mode`. "" until claimed, and always "" for a project

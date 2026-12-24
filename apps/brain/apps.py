@@ -27,6 +27,12 @@ class BrainConfig(AppConfig):
         ticks.register("brain.knowledge", _knowledge, 15 * 60)
         # A learner runs where it is aimed, on each target's own canopy schedule: its fire starts a brain run.
         targets.register()
+        # A conversation asked to fix a finding closes itself once that fix is done.
+        from apps.canopy_sessions import close_policy  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        from . import fix_done  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        close_policy.register(fix_done.WORK, fix_done.outcome)
         # A person's record of what was read of their words, and of what they agreed to, outlives the event log's
         # pruning: the disclosure summary is recomputed from the reads, and the cascade asks who ever agreed.
         from apps.events import services as events  # noqa: PLC0415 — ready(): wiring after the app registry is loaded

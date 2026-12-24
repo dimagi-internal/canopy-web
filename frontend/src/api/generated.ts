@@ -21158,6 +21158,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/{session_id}/close-when-finished": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Say whether a session closes itself when its work is finished
+         * @description `enabled: true` — the session closes itself at the end of a turn in which its work succeeded: its agent said
+         *     `finished` (`set_handback`), the work it was started for is done where canopy knows of it, no session it started is
+         *     still open, and no person wrote in it since this was set. If its agent says `asks`, it goes to its person instead.
+         *     `false` — it stays open until a person closes it. `null` — canopy decides from its last words. Whoever starts a
+         *     session or a turn can set it there (`close_when_finished`). Closing keeps the history; writing in it reopens it.
+         */
+        readonly post: operations["set_close_when_finished"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/lineage-stats": {
         readonly parameters: {
             readonly query?: never;
@@ -60228,6 +60252,8 @@ export interface components {
         };
         /** TurnIn */
         readonly TurnIn: {
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /** Ownership */
             readonly ownership?: ("managed" | "handoff") | null;
             /** Handoff To */
@@ -63223,6 +63249,8 @@ export interface components {
              * @default
              */
             readonly handback: string;
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /**
              * Runner Requirements
              * @default []
@@ -63359,6 +63387,15 @@ export interface components {
             readonly handoff_to?: string | number | null;
             /** Reason */
             readonly reason?: string | null;
+        };
+        /**
+         * CloseWhenFinishedIn
+         * @description `true`: it closes itself once its work is finished; `false`: it stays open until a person closes it;
+         *     `null`: canopy decides from its last words.
+         */
+        readonly CloseWhenFinishedIn: {
+            /** Enabled */
+            readonly enabled: boolean | null;
         };
         /** LineageStatsOut */
         readonly LineageStatsOut: {
@@ -63615,6 +63652,8 @@ export interface components {
         };
         /** SessionCreateIn */
         readonly SessionCreateIn: {
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /** Ownership */
             readonly ownership?: ("managed" | "handoff") | null;
             /** Handoff To */
@@ -65121,6 +65160,8 @@ export interface components {
              * @default
              */
             readonly handback: string;
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /**
              * Runner Requirements
              * @default []
@@ -65441,6 +65482,26 @@ export interface components {
             readonly updated_at?: string | null;
         };
         /**
+         * SessionClosingOut
+         * @description Whether the session closes itself, and what it is waiting for.
+         */
+        readonly SessionClosingOut: {
+            /** Enabled */
+            readonly enabled?: boolean | null;
+            /** Set At */
+            readonly set_at?: string | null;
+            /**
+             * Work Kind
+             * @default
+             */
+            readonly work_kind: string;
+            /**
+             * Now
+             * @default
+             */
+            readonly now: string;
+        };
+        /**
          * SessionInfoOut
          * @description Everything canopy stores about a session, in one read — for the Session
          *     info panel. `session` is the same shape the list and detail reads serve.
@@ -65500,6 +65561,15 @@ export interface components {
              * @default []
              */
             readonly ownership_log: readonly components["schemas"]["OwnershipEventOut"][];
+            /**
+             * @default {
+             *       "enabled": null,
+             *       "set_at": null,
+             *       "work_kind": "",
+             *       "now": ""
+             *     }
+             */
+            readonly closing: components["schemas"]["SessionClosingOut"];
             /**
              * Children
              * @default []
@@ -68505,6 +68575,11 @@ export interface components {
              * @description With `done`: the number the fix should move, put on the finding's body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.
              */
             readonly outcome_signal?: string | null;
+            /**
+             * Worth Knowing
+             * @description With `done`: one line for the people who read the finding, about something they should know and need not answer. Shown on it.
+             */
+            readonly worth_knowing?: string | null;
         };
         /** BrainOutputRefsIn */
         readonly BrainOutputRefsIn: {
@@ -100152,6 +100227,32 @@ export interface operations {
                 };
                 content: {
                     readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_close_when_finished: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly session_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["CloseWhenFinishedIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SessionOut"];
                 };
             };
         };

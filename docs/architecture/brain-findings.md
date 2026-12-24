@@ -45,6 +45,12 @@ A finding whose next step is a person's to choose carries a question. Asking `fi
 is the person's yes, and the brief says it covers what the question asks and nothing wider; without it the brief calls
 the question still open. A question that changed since the person read it is refused (409). Their own `note` is added
 after. The question stays with what the run wrote, inside the fence; only the yes and the note stand as the person's.
+**The conversation closes itself once the fix is done** (`apps/brain/fix_done.py`; the rule is
+[session-ownership.md](session-ownership.md) → "set to close when finished"): the finding is `done`, names what fixed
+it, and no pull request named there is still open on GitHub, or closed with none merged. GitHub is asked without a
+credential, so a private repository's is taken on the agent's word. A `check` never closes itself: its answer is there to
+be read. What the fixer wants people to know but needs no answer to is `worth_knowing` on the status route, one line
+kept on the finding's body and shown on its page.
 
 **When it happened** (`apps/brain/happened.py`): `happened_at` is the time of the message its evidence quotes, read not
 stored; `last_seen_at` is when a run last read of it, often a day later. Compare a fix with the first, never the second.

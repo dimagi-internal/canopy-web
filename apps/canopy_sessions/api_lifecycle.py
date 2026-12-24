@@ -22,6 +22,7 @@ from apps.workspaces.models import Workspace
 from . import (
     access,
     child_signals,
+    close_policy,
     content_deletion,
     continue_as_yourself,
     control,
@@ -201,7 +202,7 @@ def create_session(request: HttpRequest, payload: SessionCreateIn):
         workspace=workspace, created_by=request.user, agent=agent,
         project=payload.project, title=payload.title, metadata=metadata,
         parent=payload.parent, conversation_key=offered, cli=payload.cli or "",
-        ownership=declared,
+        ownership=declared, closing=close_policy.Setting(payload.close_when_finished),
     )
     _ring_prepare(session)
     return session_out(session, viewer=request.user)
