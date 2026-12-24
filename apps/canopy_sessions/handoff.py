@@ -45,9 +45,8 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from apps.harness import clis
+from apps.harness import clis, machine_names, runner_sync, sensitivity, turn_close
 from apps.harness import initiator as who
-from apps.harness import machine_names, runner_sync, sensitivity, turn_close
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
@@ -61,6 +60,9 @@ CAPTURE_WAIT = dt.timedelta(minutes=3)
 #: How long canopy-web holds a snapshot nobody has restored. Longer than a quiet chat stays
 #: open (`SESSION_QUIET_CLOSE_AFTER`, 72 h), so one written in just after it closed has its files.
 ARCHIVE_KEEP = dt.timedelta(days=7)
+#: And one holding work that never reached its session (KEPT): until a person decides. Its
+#: machine does not wait for them (`held_here_q`), so this is then the only copy.
+KEPT_KEEP = dt.timedelta(days=30)
 #: And one whose work is verified on the target: only a requeued transfer turn reads it again.
 RESTORED_KEEP = dt.timedelta(days=1)
 #: How long a transferred-away task stays out of its old box's session list.
@@ -621,9 +623,12 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
 # ---- a quiet move: parked until someone writes ------------------------------
 
 def _agent_thread(session: Session) -> bool:
-    """An agent's own turns drive this session: the next one reaches it by thread, not as
-    a turn OF the session, so nothing would `wake` it."""
-    return Turn.objects.filter(canopy_session=session, chat_session__isnull=True).exists()
+    """An agent's own turns drive this session and a later one may continue it: that one
+    reaches it by its thread, not as a turn OF the session, so nothing would `wake` it. A
+    self-contained turn (a dispatch, a schedule's fire: `cloud_runner._agent_thread_key`) names
+    no thread, so nothing comes after it but someone writing here, which wakes it."""
+    refs = Turn.objects.filter(canopy_session=session, chat_session__isnull=True).values_list("origin_ref", flat=True)
+    return any((ref or {}).get("thread_key") or (ref or {}).get("thread_id") for ref in refs)
 
 
 def _park(h: SessionHandoff, session: Session, binding: RunnerBinding) -> SessionHandoff:
@@ -744,6 +749,7 @@ def drop_old_archives(now) -> None:
     restore that has just begun must not lose its snapshot."""
     (HandoffArchive.objects.filter(created_at__lt=now - ARCHIVE_KEEP)
      .exclude(handoff__quiet=False, handoff__settled_at__gte=now - ARCHIVE_KEEP)
+     .exclude(handoff__close_status=SessionHandoff.KEPT, created_at__gte=now - KEPT_KEEP)
      .delete())
     HandoffArchive.objects.filter(handoff__restore_status=SessionHandoff.RESTORED,
                                   handoff__restored_at__lt=now - RESTORED_KEEP).delete()
@@ -758,6 +764,15 @@ def repack_q(runner) -> Q:
     code_at = dt.datetime.fromtimestamp(runner.code_committed_at or 0, tz=dt.UTC)
     return (Q(close_status=SessionHandoff.KEPT, capture_status=SessionHandoff.FAILED)
             & (Q(pack_failed_at__lt=code_at) | Q(pack_failed_at__isnull=True, settled_at__lt=code_at)))
+
+
+def held_here_q() -> Q:
+    """KEPT tasks whose work canopy-web holds whole: packed too late to ride the move, still
+    stored, nothing named as left behind, and no restore of it has gone wrong. Their machine may go; the person who decides about the work restores it from
+    here (`restore_late`) as long as `KEPT_KEEP`."""
+    whole = Q(manifest__skipped__isnull=True) | Q(manifest__skipped=[])
+    return Q(close_status=SessionHandoff.KEPT, capture_status=SessionHandoff.CAPTURED,
+             restore_status="", archive__isnull=False) & whole
 
 
 def own_work(manifest: dict) -> bool:
