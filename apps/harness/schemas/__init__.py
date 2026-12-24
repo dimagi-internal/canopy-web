@@ -105,6 +105,7 @@ from .fleets import (  # noqa: F401
     RunnerFleetTreeIn,
     RunnerFleetTreeNameIn,
     RunnerFleetTreeOut,
+    RunnerFleetWorkLeftOut,
 )
 from .investigations import (  # noqa: F401
     FailedTurnOut,

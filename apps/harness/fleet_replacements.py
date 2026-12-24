@@ -827,9 +827,9 @@ def session_records(rows: list[Row], now: dt.datetime | None = None) -> dict:
     return out_
 
 
-def out(row: Row, sessions: list[dict] | None = None) -> dict:
-    """`RunnerFleetReplacementOut`; `sessions` from `session_records` when the caller
-    read many rows at once."""
+def out(row: Row, sessions: list[dict] | None = None, *, viewer) -> dict:
+    """`RunnerFleetReplacementOut` as `viewer` sees it; `sessions` from `session_records`
+    when the caller read many rows at once."""
     from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
 
     runners = []
@@ -837,10 +837,12 @@ def out(row: Row, sessions: list[dict] | None = None) -> dict:
         for leave in (RunnerLeave.objects.filter(runner__fleet_id=row.fleet_id, runner__instance_id=row.instance_id)
                       .select_related("runner", "to_runner", "started_by").order_by("runner__name")):
             rep = runner_leave.report(leave)
+            owners = leave.runner.owner_id == row.fleet.owner_id
             runners.append({
                 "runner_id": leave.runner_id, "name": leave.runner.name, "workspace": leave.runner.workspace_id,
                 "deadline": rep["deadline"], "done": rep["done"],
-                "mine": leave.runner.owner_id == row.fleet.owner_id,
+                "mine": leave.runner.owner_id == viewer.pk,
+                "work_left": rep["work_left"] if owners else [],
                 **{k: rep[k] for k in ("remaining", "moved", "closed", "refused", "executing")}})
     return {
         "id": row.pk, "instance_id": row.instance_id, "replacement_instance_id": row.replacement_instance_id,

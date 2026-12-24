@@ -26,7 +26,11 @@
   `POST …/trees/{tree_id}/rsa-key/approve` (a tree's), from a browser behind a passkey,
   by whoever approves those machines (`fleet_rsa.py`).
 
-Only a fleet's owner sees or changes it, as only an invitation's creator does.
+* `GET …/{id}/admins`, `POST …/{id}/admins`, `DELETE …/{id}/admins/{user_id}` — who else may
+  look after it (`fleet_admins.py`).
+
+Only a fleet's owner changes it. Its admins read it, its machines, report and replacements,
+and replace a machine or stop that; to anyone else it is not found.
 
 More workspace trees (`RunnerFleetTree`, a multi-tree fleet; `fleets.request_tree`):
 
@@ -51,6 +55,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 
+from django.contrib.auth.models import User
 from django.http import HttpRequest
 from django.utils import timezone
 from ninja import Query, Router, Status
@@ -68,6 +73,7 @@ from . import (
     box_features,
     device_key_notify,
     device_keys,
+    fleet_admins,
     fleet_agents,
     fleet_charters,
     fleet_minutes,
@@ -84,6 +90,8 @@ from .schemas import (
     FleetCharterRecordOut,
     FleetCharterVaultOut,
     FleetCharterWithdrawIn,
+    RunnerAdminIn,
+    RunnerAdminOut,
     RunnerBoxFeaturesIn,
     RunnerFleetAgentOut,
     RunnerFleetIn,
@@ -108,6 +116,15 @@ def _own_fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
     fleet = (RunnerFleet.objects.select_related("owner", "account_list")
              .filter(pk=fleet_id, owner=request.user).first())
     if fleet is None:  # someone else's is "not found", as an invitation is
+        raise HttpError(404, "fleet not found")
+    return fleet
+
+
+def _fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
+    """A fleet its caller owns or is an admin of, to read it or replace a machine. What only
+    its owner may do asks `_own_fleet_or_404`."""
+    fleet = RunnerFleet.objects.select_related("owner", "account_list").filter(pk=fleet_id).first()
+    if fleet is None or not fleet_admins.may_look_after(request.user, fleet):
         raise HttpError(404, "fleet not found")
     return fleet
 
@@ -164,11 +181,10 @@ def create_runner_fleet(request: HttpRequest, payload: RunnerFleetIn):
 
 
 @router.get("/", response=list[RunnerFleetOut], summary="Your runner fleets")
-@gate("self")  # the fleets the caller owns
+@gate("self", "fleet-admin")  # the fleets the caller owns or is an admin of
 def list_runner_fleets(request: HttpRequest):
-    """Every fleet you own, with its live members and where the scaler has each."""
-    return [fleet_out(f) for f in RunnerFleet.objects.select_related("owner", "account_list")
-            .filter(owner=request.user)]
+    """Every fleet you own or are an admin of, with its live members and where the scaler has each."""
+    return [fleet_out(f, viewer=request.user) for f in fleet_admins.looked_after_by(request.user)]
 
 
 # ---- more workspace trees -------------------------------------------------------------
@@ -330,10 +346,46 @@ def approve_runner_fleet_tree_rsa_key(request: HttpRequest, tree_id: uuid.UUID):
 
 
 @router.get("/{fleet_id}", response=RunnerFleetOut, summary="A runner fleet and its members")
-@gate("self")  # its owner only
+@gate("fleet-admin")
 def get_runner_fleet(request: HttpRequest, fleet_id: uuid.UUID):
-    """The fleet, its bounds, its account list and its live members."""
-    return fleet_out(_own_fleet_or_404(request, fleet_id))
+    """The fleet, its bounds, its live members and, for its owner, its account list."""
+    return fleet_out(_fleet_or_404(request, fleet_id), viewer=request.user)
+
+
+@router.get("/{fleet_id}/admins", response=list[RunnerAdminOut], summary="Who may look after a runner fleet")
+@gate("fleet-admin")
+def list_runner_fleet_admins(request: HttpRequest, fleet_id: uuid.UUID):
+    """The people and agents its owner made admins. The owner is not among them."""
+    return [_admin_out(a) for a in fleet_admins.admins_of(_fleet_or_404(request, fleet_id))]
+
+
+@router.post("/{fleet_id}/admins", response=RunnerAdminOut, summary="Make someone an admin of a runner fleet")
+@gate("self", setting=True)  # its owner only: an admin cannot make another
+def grant_runner_fleet_admin(request: HttpRequest, fleet_id: uuid.UUID, payload: RunnerAdminIn):
+    """They (a person, or an agent by its login's address) read the fleet, its machines, why
+    each was added or removed, and may replace one. They cannot change its size, its keys or
+    its admins, and read no session through it. They must be a member of the fleet's workspace."""
+    fleet = _own_fleet_or_404(request, fleet_id)
+    user = User.objects.filter(email__iexact=payload.email.strip()).first()
+    if user is None:
+        raise HttpError(404, f"no account with email {payload.email!r}")
+    try:
+        return _admin_out(fleet_admins.grant(fleet, user, by=request.user))
+    except fleet_admins.GrantRefused as exc:
+        raise HttpError(422, str(exc)) from exc
+
+
+@router.delete("/{fleet_id}/admins/{user_id}", response={204: None}, summary="Remove an admin of a runner fleet")
+@gate("self", setting=True)  # its owner only
+def revoke_runner_fleet_admin(request: HttpRequest, fleet_id: uuid.UUID, user_id: int):
+    if not fleet_admins.revoke(_own_fleet_or_404(request, fleet_id), user_id):
+        raise HttpError(404, "no such admin of this fleet")
+    return Status(204, None)
+
+
+def _admin_out(a) -> dict:
+    return {"user_id": a.user_id, "email": a.user.email, "created_at": a.created_at,
+            "granted_by_email": a.granted_by.email if a.granted_by_id else ""}
 
 
 @router.post("/{fleet_id}/trees", response={201: RunnerFleetTreeOut},
@@ -457,12 +509,12 @@ def set_runner_fleet_box_features(request: HttpRequest, fleet_id: uuid.UUID, pay
 
 
 @router.get("/{fleet_id}/machines", response=list[RunnerFleetMachineOut], summary="A runner fleet's machines")
-@gate("self")  # its owner only
+@gate("fleet-admin")
 def list_runner_fleet_machines(request: HttpRequest, fleet_id: uuid.UUID):
     """Each machine that has joined, longest in service first, then the spares: its age,
     its disk, and how many open sessions each tree's runner on it holds. One AWS is
     still starting is not here until it joins."""
-    return fleet_replacements.machines_out(_own_fleet_or_404(request, fleet_id))
+    return fleet_replacements.machines_out(_fleet_or_404(request, fleet_id))
 
 
 @router.get("/{fleet_id}/agents", response=list[RunnerFleetAgentOut],
@@ -598,28 +650,28 @@ def withdraw_runner_fleet_charter(request: HttpRequest, fleet_id: uuid.UUID, pay
 
 @router.get("/{fleet_id}/report", response=RunnerFleetReportOut,
             summary="Whether a runner fleet has the right number and size of machines")
-@gate("self")  # its owner only
+@gate("fleet-admin")
 def get_runner_fleet_report(request: HttpRequest, fleet_id: uuid.UUID, hours: float = Query(168, gt=0, le=4320)):
     """Over the last `hours` (up to 180 days): how often no machine had room, how often one could
     have been done without, how long turns waited, what a turn used, every change of size and
     why, and `shapes`: the same work replayed on machines of other sizes (from the machines'
     own minutes, kept 30 days)."""
-    fleet = _own_fleet_or_404(request, fleet_id)
+    fleet = _fleet_or_404(request, fleet_id)
     now = timezone.now()
     return fleet_minutes.report(fleet, now - dt.timedelta(hours=hours), now)
 
 
 @router.get("/{fleet_id}/replacements", response=list[RunnerFleetReplacementOut],
             summary="The machines a fleet replaced or removed")
-@gate("self")  # its owner only
+@gate("fleet-admin")
 def list_runner_fleet_replacements(request: HttpRequest, fleet_id: uuid.UUID, limit: int = 50):
     """Newest first, the open ones included: why each went, how long its replacement took
     to be ready, what became of its sessions, and every problem it had."""
-    fleet = _own_fleet_or_404(request, fleet_id)
+    fleet = _fleet_or_404(request, fleet_id)
     rows = list(fleet.replacements.select_related("fleet", "asked_by")[:max(1, min(limit, 200))])
     records = fleet_replacements.session_records(rows)
     _name_sessions(request, [s for recs in records.values() for s in recs])
-    return [fleet_replacements.out(r, sessions=records[r.pk]) for r in rows]
+    return [fleet_replacements.out(r, sessions=records[r.pk], viewer=request.user) for r in rows]
 
 
 def _name_sessions(request: HttpRequest, sessions: list[dict]) -> None:
@@ -641,35 +693,35 @@ def _name_sessions(request: HttpRequest, sessions: list[dict]) -> None:
 
 @router.post("/{fleet_id}/machines/{instance_id}/replace", response=RunnerFleetReplacementOut,
              summary="Replace a machine of a runner fleet now")
-# its owner only; queues a lifecycle act the scaler carries out (runner.fleet.replaced when done)
-@gate("self", kind="action")
+# queues a lifecycle act the scaler carries out (runner.fleet.replaced when done)
+@gate("fleet-admin", kind="action")
 def replace_runner_fleet_machine(request: HttpRequest, fleet_id: uuid.UUID, instance_id: str):
     """Start a clean machine, move this one's sessions to it, then delete this one with its
     disk. One machine is replaced at a time, so it may wait for another. Nothing is
     deleted while work is still on it; asking again for a machine being emptied tries
     again what could not move. 422 for a spare, which has never done work."""
-    fleet = _own_fleet_or_404(request, fleet_id)
+    fleet = _fleet_or_404(request, fleet_id)
     try:
-        return fleet_replacements.out(fleet_replacements.ask(fleet, instance_id, request.user))
+        return fleet_replacements.out(fleet_replacements.ask(fleet, instance_id, request.user), viewer=request.user)
     except fleet_replacements.ReplacementRefused as exc:
         raise HttpError(422, str(exc)) from exc
 
 
 @router.post("/{fleet_id}/replacements/{replacement_id}/cancel", response=RunnerFleetReplacementOut,
              summary="Stop replacing a machine")
-# its owner only; the machine takes work again
-@gate("self", kind="action")
+# the machine takes work again
+@gate("fleet-admin", kind="action")
 def cancel_runner_fleet_replacement(request: HttpRequest, fleet_id: uuid.UUID, replacement_id: uuid.UUID):
     """Keep this machine: it takes work again. Sessions that already moved stay where they
     are, and a run that was stopped to move its session carries on here. A machine kept
     this way is left alone for as long as the fleet's age. 409 once it is empty and being
     deleted; ending one that has ended changes nothing."""
-    fleet = _own_fleet_or_404(request, fleet_id)
+    fleet = _fleet_or_404(request, fleet_id)
     row = RunnerFleetReplacement.objects.select_related("fleet", "asked_by").filter(pk=replacement_id, fleet=fleet).first()
     if row is None:
         raise HttpError(404, "replacement not found")
     try:
-        return fleet_replacements.out(fleet_replacements.cancel(row))
+        return fleet_replacements.out(fleet_replacements.cancel(row), viewer=request.user)
     except fleet_replacements.ReplacementRefused as exc:
         raise HttpError(409, str(exc)) from exc
 

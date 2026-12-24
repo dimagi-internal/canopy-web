@@ -56,6 +56,7 @@ runner roles and turn mode. The rest is split by subject:
 | **agent admin** | Someone who holds an agent's keys: its owner, a workspace owner (implicitly), or a person granted by name (`AgentAdmin`), each still a member of the workspace. On the ladder, *admin* is this role and *owner* is the agent's owner above it. | `apps/agents/models/agent.py::Agent.is_admin` |
 | **workspace admin** | A person with the workspace role admin: runs the workspace, holds no agent keys. | "Workspace roles" |
 | **runner admin** | A runner's owner or a `RunnerAdmin` grant. | `apps/harness/runners.py::can_administer_runner` |
+| **fleet admin** | A runner fleet's owner, or a `RunnerFleetAdmin` grant while its holder is in the fleet's workspace. | `apps/harness/fleet_admins.py::may_look_after` |
 | **vault key holder** | A person who holds a copy of a vault's key. | `vault.md` |
 
 The words say which admin they mean, always: a message that says "admin" alone has not said who may.
@@ -322,6 +323,16 @@ either.
 * **Runner owner** (`Runner.owner`, whoever paired it) does everything above plus everything that speaks FOR the box
   with the owner's memberships: heartbeat, claim, executing turns, pause, retire, and granting and revoking runner
   admins. Granting stays with the owner so the grant is not self-propagating.
+
+* **Fleet admin** (a runner fleet's owner, or a `RunnerFleetAdmin` grant: `apps/harness/fleet_admins.py`). A fleet's
+  machines are replaced daily, so a runner admin's grant on one does not last; this one is on the fleet. The owner gives
+  it to a member of the fleet's workspace, a person or an agent's login, and takes it back; leaving the workspace ends
+  it. An admin **reads** the fleet, its machines, its report (every change of size and why), its replacements and its
+  admins, and **replaces a machine or stops that**. They see which organisations share the machines, who started each
+  session, and how much a session left behind (counts), never a title, prompt, message or file name; it opens no
+  session and is not a runner admin of the machines. Size, rotation, box features, keys, approvals, names, the agents
+  list, retirement and the admins themselves stay with the owner, and an admin is not told which account lists or
+  vaults hold the credentials.
 
 Anyone else, a workspace member of any role or a contact, gets the runner-admin routes' **404**, never a 403, so a
 runner's existence does not leak (`apps/harness/api.py::runner_admin_or_404`). A workspace admin of the runner's tenant may also READ its

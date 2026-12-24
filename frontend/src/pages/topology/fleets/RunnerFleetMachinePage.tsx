@@ -44,7 +44,7 @@ export function RunnerFleetMachinePage(): JSX.Element {
       <TopologyViews />
       {!data && error && (
         <p className="text-[13px] text-destructive">
-          {error instanceof ApiError && error.status === 404 ? 'Not found. Only its owner can open a fleet.' : error.message}
+          {error instanceof ApiError && error.status === 404 ? 'Not found. Only its owner and its admins can open a fleet.' : error.message}
         </p>
       )}
       {!data && !error && <Loading />}
@@ -202,6 +202,7 @@ function Remaining({ r, leaves, refresh }: {
   const packing = leaves.reduce((n, x) => n + (x.leave.handoffs_owed ?? 0), 0)
   const left = leaves.flatMap(({ workspace, leave }) => (leave.work_left ?? []).map((w) => ({ ...w, org: workspace })))
   const others = (r.runners ?? []).filter((x) => !x.mine && !x.done)
+  const sealed = others.flatMap((x) => (x.work_left ?? []).map((w) => ({ ...w, org: x.workspace })))
 
   async function close(id: string) {
     setError('')
@@ -217,6 +218,7 @@ function Remaining({ r, leaves, refresh }: {
   const lines: ReactNode[] = []
   if (packing) lines.push(`${count(packing, 'session')} moved, and the files are still being carried over.`)
   for (const w of left) lines.push(<>Work of <SessionLink id={w.session_id} org={w.org} title="a moved session" /> is only on this machine. {w.why}</>)
+  for (const w of sealed) lines.push(<>A moved session of {w.org} left work only on this machine ({leftWords(w)}). {w.why}</>)
   for (const x of others) lines.push(`${x.workspace}: ${count(x.remaining + x.refused, 'session')} still here. Its own people can see which.`)
 
   return (
@@ -266,6 +268,10 @@ function Remaining({ r, leaves, refresh }: {
     </section>
   )
 }
+
+/** How much a session you may not open left behind, never what. */
+const leftWords = (w: { commits?: number | null; files?: number | null }): string =>
+  w.commits == null || w.files == null ? 'never packed, so its size is not known' : `${count(w.commits, 'commit')}, ${count(w.files, 'changed file')}`
 
 function SessionLink({ id, org, title }: { id: string; org: string; title: string }): JSX.Element {
   return <Link to={scopedPath(org, `/sessions/${id}`)} className="text-primary hover:underline">{title}</Link>

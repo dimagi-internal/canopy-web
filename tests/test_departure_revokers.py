@@ -13,7 +13,7 @@ from apps.workspaces.testing import a_user, a_workspace
 pytestmark = pytest.mark.django_db
 
 EXPECTED = [
-    "agent_admins", "runner_admins", "session_participants", "delegations",
+    "agent_admins", "runner_admins", "runner_fleet_admins", "session_participants", "delegations",
     "runner_assignments", "workspace_orders", "runner_enrollments", "agents_unowned", "sockets",
 ]
 

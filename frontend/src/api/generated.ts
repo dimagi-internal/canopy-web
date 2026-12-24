@@ -15010,7 +15010,7 @@ export interface paths {
         };
         /**
          * Your runner fleets
-         * @description Every fleet you own, with its live members and where the scaler has each.
+         * @description Every fleet you own or are an admin of, with its live members and where the scaler has each.
          */
         readonly get: operations["list_runner_fleets"];
         readonly put?: never;
@@ -15200,12 +15200,55 @@ export interface paths {
         };
         /**
          * A runner fleet and its members
-         * @description The fleet, its bounds, its account list and its live members.
+         * @description The fleet, its bounds, its live members and, for its owner, its account list.
          */
         readonly get: operations["get_runner_fleet"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/{fleet_id}/admins": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Who may look after a runner fleet
+         * @description The people and agents its owner made admins. The owner is not among them.
+         */
+        readonly get: operations["list_runner_fleet_admins"];
+        readonly put?: never;
+        /**
+         * Make someone an admin of a runner fleet
+         * @description They (a person, or an agent by its login's address) read the fleet, its machines, why
+         *     each was added or removed, and may replace one. They cannot change its size, its keys or
+         *     its admins, and read no session through it. They must be a member of the fleet's workspace.
+         */
+        readonly post: operations["grant_runner_fleet_admin"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/{fleet_id}/admins/{user_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** Remove an admin of a runner fleet */
+        readonly delete: operations["revoke_runner_fleet_admin"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -53895,11 +53938,8 @@ export interface components {
              * @default
              */
             readonly group_problem: string;
-            /**
-             * Account List Id
-             * Format: uuid
-             */
-            readonly account_list_id: string;
+            /** Account List Id */
+            readonly account_list_id?: string | null;
             /** Credential Vault Id */
             readonly credential_vault_id?: string | null;
             /**
@@ -53929,6 +53969,11 @@ export interface components {
              * @default
              */
             readonly owner_email: string;
+            /**
+             * Can Manage
+             * @default false
+             */
+            readonly can_manage: boolean;
             /**
              * Members
              * @default []
@@ -54283,6 +54328,31 @@ export interface components {
              * @default []
              */
             readonly turn_users_agents: readonly string[];
+        };
+        /**
+         * RunnerAdminOut
+         * @description One explicit grant. No secret here — who, by whom, when.
+         */
+        readonly RunnerAdminOut: {
+            /** User Id */
+            readonly user_id: number;
+            /** Email */
+            readonly email: string;
+            /**
+             * Granted By Email
+             * @default
+             */
+            readonly granted_by_email: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+        };
+        /** RunnerAdminIn */
+        readonly RunnerAdminIn: {
+            /** Email */
+            readonly email: string;
         };
         /**
          * RunnerFleetTreeIn
@@ -54884,6 +54954,11 @@ export interface components {
             readonly refused: number;
             /** Executing */
             readonly executing: number;
+            /**
+             * Work Left
+             * @default []
+             */
+            readonly work_left: readonly components["schemas"]["RunnerFleetWorkLeftOut"][];
         };
         /**
          * RunnerFleetReplacementSessionOut
@@ -54919,6 +54994,25 @@ export interface components {
              * @default
              */
             readonly title: string;
+        };
+        /**
+         * RunnerFleetWorkLeftOut
+         * @description One moved session whose work is still only on the machine: how much, never what.
+         */
+        readonly RunnerFleetWorkLeftOut: {
+            /** Session Id */
+            readonly session_id: string;
+            /**
+             * Why
+             * @default
+             */
+            readonly why: string;
+            /** Commits */
+            readonly commits?: number | null;
+            /** Files */
+            readonly files?: number | null;
+            /** Snapshot Bytes */
+            readonly snapshot_bytes?: number | null;
         };
         /**
          * RunnerAccountListCandidateOut
@@ -58177,31 +58271,6 @@ export interface components {
              * Format: date-time
              */
             readonly expires_at: string;
-        };
-        /**
-         * RunnerAdminOut
-         * @description One explicit grant. No secret here — who, by whom, when.
-         */
-        readonly RunnerAdminOut: {
-            /** User Id */
-            readonly user_id: number;
-            /** Email */
-            readonly email: string;
-            /**
-             * Granted By Email
-             * @default
-             */
-            readonly granted_by_email: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            readonly created_at: string;
-        };
-        /** RunnerAdminIn */
-        readonly RunnerAdminIn: {
-            /** Email */
-            readonly email: string;
         };
         /**
          * RunnerOpenSessionOut
@@ -94683,6 +94752,75 @@ export interface operations {
                 content: {
                     readonly "application/json": components["schemas"]["RunnerFleetOut"];
                 };
+            };
+        };
+    };
+    readonly list_runner_fleet_admins: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["RunnerAdminOut"][];
+                };
+            };
+        };
+    };
+    readonly grant_runner_fleet_admin: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RunnerAdminIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerAdminOut"];
+                };
+            };
+        };
+    };
+    readonly revoke_runner_fleet_admin: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+                readonly user_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

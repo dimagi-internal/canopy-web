@@ -1,8 +1,9 @@
-// The cloud fleets the signed-in person owns: their machines, how they are replaced, and how
-// each replacement went (`apps/harness/fleet_replacements.py`). Owner-only on the server.
+// The cloud fleets the signed-in person owns or is an admin of: their machines, how they are
+// replaced, and how each replacement went (`apps/harness/fleet_replacements.py`). Changing a
+// fleet is its owner's (`can_manage`); an admin reads it and replaces machines.
 import { apiV2 } from './client.v2'
 import type { components } from './generated'
-import { unwrap } from './problem'
+import { ensureOk, unwrap } from './problem'
 
 export type RunnerFleetOut = components['schemas']['RunnerFleetOut']
 export type RunnerFleetMachineOut = components['schemas']['RunnerFleetMachineOut']
@@ -73,6 +74,25 @@ export async function cancelFleetReplacement(id: string, replacementId: string):
     params: { path: { fleet_id: id, replacement_id: replacementId } },
   })
   return unwrap(res, 'cancelFleetReplacement') as RunnerFleetReplacementOut
+}
+
+export type FleetAdmin = components['schemas']['RunnerAdminOut']
+
+export async function listFleetAdmins(id: string): Promise<FleetAdmin[]> {
+  const res = await apiV2.GET('/api/harness/runner-fleets/{fleet_id}/admins', fleetPath(id))
+  return Array.from(unwrap(res, 'listFleetAdmins'))
+}
+
+export async function grantFleetAdmin(id: string, email: string): Promise<FleetAdmin> {
+  const res = await apiV2.POST('/api/harness/runner-fleets/{fleet_id}/admins', { ...fleetPath(id), body: { email } })
+  return unwrap(res, 'grantFleetAdmin')
+}
+
+export async function revokeFleetAdmin(id: string, userId: number): Promise<void> {
+  const res = await apiV2.DELETE('/api/harness/runner-fleets/{fleet_id}/admins/{user_id}', {
+    params: { path: { fleet_id: id, user_id: userId } },
+  })
+  ensureOk(res, 'revokeFleetAdmin')
 }
 
 /** Where emptying one runner stands, session by session (its owner and administrators). */

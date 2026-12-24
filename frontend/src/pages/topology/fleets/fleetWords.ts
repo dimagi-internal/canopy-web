@@ -106,7 +106,7 @@ export function waitingOnYou(fleet: RunnerFleetOut, replacements: RunnerFleetRep
       to: `machines/${r.instance_id}`, action: 'Show it',
     })
   }
-  for (const t of (fleet.trees ?? []).filter((x) => x.status === 'pending')) {
+  for (const t of (fleet.trees ?? []).filter((x) => fleet.can_manage && x.status === 'pending')) {
     rows.push({
       key: t.id, title: `This fleet needs approval for ${t.workspace}`,
       body: `Until an admin of ${t.workspace} approves it, its machines run no work for ${t.workspace}. It takes one passkey touch.`,

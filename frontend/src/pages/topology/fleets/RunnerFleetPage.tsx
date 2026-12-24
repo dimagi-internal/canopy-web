@@ -15,6 +15,7 @@ import { usePolled } from '@/hooks/usePolled'
 import { relativeAge } from '@/lib/relativeAge'
 import { runnerHref, scopedPath } from '@/lib/scopedLinks'
 import { TopologyViews } from '../TopologyViews'
+import { FleetAdmins } from './FleetAdmins'
 import { FleetAgents } from './FleetAgents'
 import { FleetCharter } from './FleetCharter'
 import { FleetReport } from './FleetReport'
@@ -44,7 +45,7 @@ export function RunnerFleetPage(): JSX.Element {
       <TopologyViews />
       {!data && error && (
         <p className="text-[13px] text-destructive">
-          {error instanceof ApiError && error.status === 404 ? 'Not found. Only its owner can open a fleet.' : error.message}
+          {error instanceof ApiError && error.status === 404 ? 'Not found. Only its owner and its admins can open a fleet.' : error.message}
         </p>
       )}
       {!data && !error && <Loading />}
@@ -130,13 +131,14 @@ function Fleet({ fleet, machines, replacements, workspace, refresh, onSaved }: R
 
       {active && <FleetReport fleetId={fleet.id} />}
 
-      {fleet.status === 'active' && <FleetCharter fleetId={fleet.id} />}
+      {fleet.can_manage && active && <FleetCharter fleetId={fleet.id} />}
       {/* Right under the approval: the same job, the newer key. Apart, two different fingerprints
           for one organisation read as a mismatch. */}
-      <FleetRsaKeys fleet={fleet} onSaved={onSaved} />
-      {fleet.status === 'active' && <FleetAgents fleetId={fleet.id} />}
+      {fleet.can_manage && <FleetRsaKeys fleet={fleet} onSaved={onSaved} />}
+      {fleet.can_manage && active && <FleetAgents fleetId={fleet.id} />}
 
       <section><FleetSettings fleet={fleet} onSaved={onSaved} /></section>
+      <FleetAdmins fleet={fleet} />
 
       <Organisations fleet={fleet} refresh={refresh} />
       <History replacements={replacements.filter((r) => !isOpen(r))} />
@@ -286,7 +288,7 @@ function Organisations({ fleet, refresh }: { fleet: RunnerFleetOut; refresh: () 
               <Tr rule="bottom" key={r.key}>
                 <Td density="roomy-gap" tone="foreground">{r.workspace}</Td>
                 <Td density="roomy-gap">
-                  {r.treeId
+                  {r.treeId && fleet.can_manage
                     ? <TreeName treeId={r.treeId} name={r.name} refresh={refresh} />
                     : <span className="font-mono">{r.name}</span>}
                 </Td>
@@ -295,7 +297,7 @@ function Organisations({ fleet, refresh }: { fleet: RunnerFleetOut; refresh: () 
                   {r.note && <span className="ml-2 text-[12px] text-muted-foreground">{r.note}</span>}
                 </Td>
                 <Td density="roomy-gap">
-                  {r.member
+                  {!fleet.can_manage ? <span className="text-muted-foreground">Its owner sets them up</span> : r.member
                     ? <Link to={`${runnerHref({ id: r.member.id, workspace: r.workspace })}/credentials`} className="text-primary hover:underline">One list for every machine</Link>
                     : <span className="text-muted-foreground">Set up once a machine has joined</span>}
                 </Td>

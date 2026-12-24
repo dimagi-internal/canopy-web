@@ -95,6 +95,8 @@ Vocabulary (closed — add to it deliberately, never in passing):
 * ``runner`` — the runner protocol: the runner's owner, or the box
   that claimed the turn.
 * ``runner-admin`` — ``can_administer_runner``.
+* ``fleet-admin`` — ``harness.fleet_admins.may_look_after``: a runner fleet's owner, or a member of
+  its workspace the owner made an admin of the fleet.
 * ``runner-holds-agent`` — ``services.caller_runs_agent`` /
   ``runner_may_hold_agent``.
 * ``license`` — an ACTIVE ``AgentLicense`` (``apps/agents/licenses.py``) and the
@@ -169,7 +171,7 @@ VOCABULARY: frozenset[str] = frozenset({
     "members.manage", "integrations", "runners.route", "retention.manage",
     "admission.manage", "projects.decide", "brain.manage", "sessions.operate", "own", "control",
     "agent-edit", "agent-admin", "agent-owner", "vault-admin", "project-admin", "project-member", "app-guest", "agent-login", "session-acl", "turn-content",
-    "runner", "runner-admin", "runner-holds-agent", "license",
+    "runner", "runner-admin", "fleet-admin", "runner-holds-agent", "license",
     "contact", "signed-link", "host", "beta-reviewer", "superuser", "fleet-holder",
     "hcp-grant", "device-proof", "owner-token-and-key", "invited-role", "paired-key", "page-viewer",
     "secret-request", "caller-token", "host-grant", "sign-off-approver", "product-key",

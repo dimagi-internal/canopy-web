@@ -75,7 +75,7 @@ export function FleetSettings({ fleet, onSaved }: { fleet: RunnerFleetOut; onSav
       <div className="mb-1 flex items-center justify-between gap-3">
         <h3 className="text-[15px] font-semibold text-foreground">Size and replacement</h3>
         {!draft && fleet.status === 'active' && (
-          <Button type="button" size="sm" variant="outline" onClick={() => { setError(''); setDraft(draftOf(fleet)) }}>Edit</Button>
+          fleet.can_manage && <Button type="button" size="sm" variant="outline" onClick={() => { setError(''); setDraft(draftOf(fleet)) }}>Edit</Button>
         )}
       </div>
       <Row label="Machines running" hint="Canopy starts one when work waits, and removes one when it is not needed.">

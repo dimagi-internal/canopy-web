@@ -7,13 +7,17 @@ import type { RunnerFleetMachineOut, RunnerFleetOut, RunnerFleetReplacementOut, 
 import type * as RunnerFleetsApi from '@/api/runnerFleets'
 import type * as RunnerFleetTreesApi from '@/api/runnerFleetTrees'
 import type * as ChatApi from '@/api/chat'
+import type * as WorkspacesApi from '@/api/workspaces'
 import { partial } from '@/testing/partial'
 
 const api = {
   listRunnerFleets: vi.fn<typeof RunnerFleetsApi.listRunnerFleets>(), getRunnerFleet: vi.fn<typeof RunnerFleetsApi.getRunnerFleet>(), listFleetMachines: vi.fn<typeof RunnerFleetsApi.listFleetMachines>(), listFleetReplacements: vi.fn<typeof RunnerFleetsApi.listFleetReplacements>(), getFleetReport: vi.fn<typeof RunnerFleetsApi.getFleetReport>(), listFleetAgents: vi.fn<typeof RunnerFleetsApi.listFleetAgents>(),
   setFleetSize: vi.fn<typeof RunnerFleetsApi.setFleetSize>(), setFleetRotation: vi.fn<typeof RunnerFleetsApi.setFleetRotation>(), replaceFleetMachine: vi.fn<typeof RunnerFleetsApi.replaceFleetMachine>(), cancelFleetReplacement: vi.fn<typeof RunnerFleetsApi.cancelFleetReplacement>(), getRunnerLeave: vi.fn<typeof RunnerFleetsApi.getRunnerLeave>(),
   approveFleetRsaKey: vi.fn<typeof RunnerFleetsApi.approveFleetRsaKey>(),
+  listFleetAdmins: vi.fn<typeof RunnerFleetsApi.listFleetAdmins>(), grantFleetAdmin: vi.fn<typeof RunnerFleetsApi.grantFleetAdmin>(), revokeFleetAdmin: vi.fn<typeof RunnerFleetsApi.revokeFleetAdmin>(),
 }
+const listMembers = vi.fn<typeof WorkspacesApi.listMembers>()
+vi.mock(import('@/api/workspaces'), () => ({ listMembers }))
 const closeSession = vi.fn<typeof ChatApi.closeSession>()
 vi.mock(import('@/api/runnerFleets'), () => api)
 const { renameRunnerFleetTree } = vi.hoisted(() => ({ renameRunnerFleetTree: vi.fn<typeof RunnerFleetTreesApi.renameRunnerFleetTree>() }))
@@ -32,7 +36,7 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 
 const fleet = (over: Partial<RunnerFleetOut> = {}) => ({
   id: 'f1', name: 'dimagi', workspace: 'dimagi', status: 'active', role_arn: '', region: '', group_name: '', min_members: 1,
-  max_members: 4, member_turns: 8, rotate_after_hours: null, drain_minutes: 30, group_problem: '', account_list_id: 'c',
+  max_members: 4, member_turns: 8, rotate_after_hours: null, drain_minutes: 30, group_problem: '', account_list_id: 'c', owner_email: 'jj@dimagi.com', can_manage: true,
   members: [], trees: [], ...over,
 }) as RunnerFleetOut
 
@@ -75,6 +79,8 @@ beforeEach(() => {
     changes: [{ at: new Date().toISOString(), decision: 'grow', why: 'no machine had room for a heavy turn', did: ['x'], desired: 2 }],
   }))
   api.listFleetAgents.mockResolvedValue([])
+  api.listFleetAdmins.mockResolvedValue([])
+  listMembers.mockResolvedValue(partial([{ user_id: 9, email: 'ada@dimagi-ai.com', role: 'editor', joined_at: '' }]))
   api.replaceFleetMachine.mockResolvedValue(replacement({ status: 'waiting' }))
   api.setFleetRotation.mockImplementation((_id, body) => Promise.resolve(fleet(body)))
   api.setFleetSize.mockImplementation((_id, body) => Promise.resolve(fleet(body)))
@@ -230,6 +236,47 @@ describe("the fleet page's Agents", () => {
     expect(screen.queryByTestId('fleet-agent-give-neo')).toBeNull()
     expect(screen.getByTestId('fleet-agent-rivet').textContent).toContain('you can set it up')
     expect(screen.getByTestId('fleet-agent-give-rivet')).toBeTruthy()
+  })
+})
+
+describe('a fleet its owner shares', () => {
+  const ada = { user_id: 9, email: 'ada@dimagi-ai.com', granted_by_email: 'jj@dimagi.com', created_at: '' }
+
+  it('lets the owner make someone an admin', async () => {
+    api.grantFleetAdmin.mockResolvedValue(ada)
+    show()
+    const admins = await screen.findByTestId('fleet-admins')
+    await within(admins).findByText('Nobody but the owner.')
+    await within(admins).findByRole('option', { name: 'ada@dimagi-ai.com' })
+    fireEvent.change(within(admins).getByLabelText('Person to make an administrator'), { target: { value: 'ada@dimagi-ai.com' } })
+    fireEvent.click(within(admins).getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(api.grantFleetAdmin).toHaveBeenCalledWith('f1', 'ada@dimagi-ai.com'))
+  })
+
+  it('shows an admin the machines and why they changed, and nothing only the owner may do', async () => {
+    api.getRunnerFleet.mockResolvedValue(fleet({ can_manage: false, account_list_id: null }))
+    api.listFleetAdmins.mockResolvedValue([ada])
+    show()
+    const row = await screen.findByTestId(`machine-${OLD}`)
+    expect(within(row).getByRole('button', { name: 'Replace now' })).toBeTruthy()
+    expect(await screen.findByTestId('fleet-report')).toBeTruthy()
+    expect((await screen.findByTestId('fleet-admin-9')).textContent).toContain('ada@dimagi-ai.com')
+    for (const name of ['Edit', 'Rename', 'Add', 'Remove']) expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(screen.queryByText('One list for every machine')).toBeNull()
+    expect(api.listFleetAgents).not.toHaveBeenCalled()
+    expect(listMembers).not.toHaveBeenCalled()
+  })
+
+  it('tells an admin what keeps a machine without opening the session', async () => {
+    api.getRunnerFleet.mockResolvedValue(fleet({ can_manage: false, account_list_id: null }))
+    api.listFleetMachines.mockResolvedValue([machine({ state: 'draining' })])
+    const r = replacement()
+    api.listFleetReplacements.mockResolvedValue([{ ...r, runners: [{
+      ...r.runners![0], mine: false, work_left: [{ session_id: 's9', why: 'Its restore failed.', commits: 2, files: 1, snapshot_bytes: 512 }] }] }])
+    show(`/machines/${OLD}`)
+    const page = await screen.findByTestId('fleet-machine-page')
+    expect(page.textContent).toContain('A moved session of dimagi left work only on this machine (2 commits, 1 changed file). Its restore failed.')
+    expect(api.getRunnerLeave).not.toHaveBeenCalled()
   })
 })
 
