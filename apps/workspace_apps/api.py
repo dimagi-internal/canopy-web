@@ -53,10 +53,13 @@ from . import ai as app_ai
 from . import tasks as app_tasks
 from .models import LIVE, AppInstallation, AppRoleGrant, AppVersion
 from .schemas import (
-    AppAgentOut,
-    AppVaultOut,
     ActionIn,
     AiCompleteIn,
+    AppAgentOut,
+    AppResealIn,
+    AppResealOut,
+    AppToResealOut,
+    AppVaultOut,
     BulkActionIn,
     BundleBlobOut,
     BundleBlobsIn,
@@ -69,10 +72,10 @@ from .schemas import (
     GuideOut,
     HelperIn,
     HelperOut,
+    InstallIn,
     InstallationOut,
     InstallationPatch,
     InstallationSummaryOut,
-    InstallIn,
     LinkOut,
     LinkPageOut,
     MaintainerIn,
@@ -80,15 +83,12 @@ from .schemas import (
     PageOut,
     PublicAppOut,
     ReleaseIn,
-    ResealIn,
-    ResealOut,
     RollbackIn,
     SetupIn,
     SetupOut,
     StoreAppDetailOut,
     StoreAppOut,
     TaskActionIn,
-    ToResealOut,
     VersionOut,
 )
 
@@ -927,16 +927,14 @@ def download_workspace_app_file(request: HttpRequest, workspace: str, key: str, 
 # --- the key of an app's encrypted collections (sealed.py) ------------------------------------
 
 
-def _keyed_app(request: HttpRequest, workspace: str, key: str, *, write: bool = False) -> AppInstallation:
+def _keyed_app(request: HttpRequest, workspace: str, key: str) -> AppInstallation:
     """An app with encrypted collections, for someone who may hold its key: 404 when it has none, 403 without a
-    role that reads them. A write needs a passkey confirmation in the browser, never a token."""
+    role that reads them. A write to the key also needs a passkey confirmation in the browser, never a token."""
     inst = _installation(request, workspace, key, guest_ok=True)
     if inst.vault_id is None or not sealed.collections(inst.manifest):
         raise HttpError(404, "this app has no encrypted data")
     if not sealed.is_eligible(inst, request.user):
         raise HttpError(403, "you have no role here that opens this app's encrypted data")
-    if write:
-        stepup.require_recent_step_up(request)
     return inst
 
 
@@ -970,7 +968,8 @@ def get_workspace_app_vault(request: HttpRequest, workspace: str, key: str) -> A
 @gate("member", "app-guest", setting=True, step_up=True,
       viewer_write="the app role that reads the encrypted data decides who may hold its key, not the workspace role")
 def enable_workspace_app_vault(request: HttpRequest, workspace: str, key: str, payload: ZkEnableIn) -> AppVaultOut:
-    inst = _keyed_app(request, workspace, key, write=True)
+    inst = _keyed_app(request, workspace, key)
+    stepup.require_recent_step_up(request)
     _keyed(sealed.enable, inst, kv=payload.kv, wraps=payload.wraps, values=payload.values, user=request.user)
     return _vault_state(inst, request.user)
 
@@ -980,7 +979,8 @@ def enable_workspace_app_vault(request: HttpRequest, workspace: str, key: str, p
 @gate("member", "app-guest", setting=True, step_up=True,
       viewer_write="only someone who already holds the app's key can pass it on, to someone the app's roles admit")
 def add_workspace_app_vault_wraps(request: HttpRequest, workspace: str, key: str, payload: ZkWrapsIn) -> AppVaultOut:
-    inst = _keyed_app(request, workspace, key, write=True)
+    inst = _keyed_app(request, workspace, key)
+    stepup.require_recent_step_up(request)
     _keyed(sealed.let_in, inst, kv=payload.kv, wraps=payload.wraps, user=request.user)
     return _vault_state(inst, request.user)
 
@@ -990,7 +990,8 @@ def add_workspace_app_vault_wraps(request: HttpRequest, workspace: str, key: str
 @gate("member", "app-guest", setting=True, step_up=True,
       viewer_write="only someone who already holds the app's key can replace it")
 def rotate_workspace_app_vault(request: HttpRequest, workspace: str, key: str, payload: ZkRotateIn) -> AppVaultOut:
-    inst = _keyed_app(request, workspace, key, write=True)
+    inst = _keyed_app(request, workspace, key)
+    stepup.require_recent_step_up(request)
     _keyed(sealed.rotate, inst, new_kv=payload.new_kv, wraps=payload.wraps, values=payload.values, user=request.user)
     return _vault_state(inst, request.user)
 
@@ -1000,26 +1001,27 @@ def rotate_workspace_app_vault(request: HttpRequest, workspace: str, key: str, p
 @gate("member", "app-guest", setting=True, step_up=True,
       viewer_write="only someone who already holds the app's key can write this value")
 def approve_workspace_app_version(request: HttpRequest, workspace: str, key: str, payload: ZkValuesIn) -> AppVaultOut:
-    inst = _keyed_app(request, workspace, key, write=True)
+    inst = _keyed_app(request, workspace, key)
+    stepup.require_recent_step_up(request)
     _keyed(sealed.approve_version, inst, kv=payload.kv, values=payload.values, user=request.user)
     return _vault_state(inst, request.user)
 
 
-@router.get("/workspace-apps/{workspace}/{key}/vault/reseal", response=list[ToResealOut],
+@router.get("/workspace-apps/{workspace}/{key}/vault/reseal", response=list[AppToResealOut],
             summary="Records still to be sealed under the app's current key")
 @gate("member", "app-guest")
-def list_workspace_app_reseal(request: HttpRequest, workspace: str, key: str) -> list[ToResealOut]:
+def list_workspace_app_reseal(request: HttpRequest, workspace: str, key: str) -> list[AppToResealOut]:
     inst = _keyed_app(request, workspace, key)
-    return [ToResealOut(**r) for r in _keyed(sealed.to_reseal, inst, user=request.user)]
+    return [AppToResealOut(**r) for r in _keyed(sealed.to_reseal, inst, user=request.user)]
 
 
-@router.post("/workspace-apps/{workspace}/{key}/vault/reseal", response=ResealOut,
+@router.post("/workspace-apps/{workspace}/{key}/vault/reseal", response=AppResealOut,
              summary="Replace records with the same ones sealed under the app's current key")
 @gate("member", "app-guest", kind="content",
       viewer_write="needs a copy of the app's key; it replaces a record only with a sealed one, as it was read")
-def reseal_workspace_app_records(request: HttpRequest, workspace: str, key: str, payload: ResealIn) -> ResealOut:
+def reseal_workspace_app_records(request: HttpRequest, workspace: str, key: str, payload: AppResealIn) -> AppResealOut:
     inst = _keyed_app(request, workspace, key)
-    return ResealOut(**_keyed(sealed.reseal, inst, records=payload.records, user=request.user))
+    return AppResealOut(**_keyed(sealed.reseal, inst, records=payload.records, user=request.user))
 
 
 # --- role grants ------------------------------------------------------------------------------

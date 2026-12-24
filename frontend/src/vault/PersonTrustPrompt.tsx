@@ -3,9 +3,9 @@ import { Button } from 'canopy-ui/ui'
 import { fingerprint } from './zk'
 import type { PersonVerdict } from './trust'
 
-/** Asked before a private conversation's key is wrapped to someone this browser has not
+/** Asked before a private conversation's key (or `what` names) is wrapped to someone this browser has not
  *  trusted yet (`trust.trustPerson`): resolves true only when the person confirms. */
-export type ConfirmPerson = (who: { email: string; verdict: PersonVerdict }) => Promise<boolean>
+export type ConfirmPerson = (who: { email: string; verdict: PersonVerdict; /** What they would get. */ what?: string }) => Promise<boolean>
 
 /** The default: never wrap to an unconfirmed key; say why, with the fingerprint. */
 export const refuseUnconfirmed: ConfirmPerson = async ({ email, verdict }) => {
@@ -33,7 +33,7 @@ export function fingerprintMatches(typed: string, thumbprint: string): boolean {
 }
 
 export function usePersonTrust(): { confirm: ConfirmPerson; element: ReactNode } {
-  const [ask, setAsk] = useState<{ email: string; verdict: PersonVerdict } | null>(null)
+  const [ask, setAsk] = useState<{ email: string; verdict: PersonVerdict; what?: string } | null>(null)
   const [typed, setTyped] = useState('')
   const pending = useRef<((ok: boolean) => void) | null>(null)
 
@@ -86,7 +86,7 @@ export function usePersonTrust(): { confirm: ConfirmPerson; element: ReactNode }
         <>
           <p className="m-0 text-foreground">
             This browser has not trusted <b>{ask.email}</b>&apos;s vault key before. Check this fingerprint with them
-            (Settings → Security shows theirs) before you give them this private conversation:
+            (Settings → Security shows theirs) before you give them {ask.what ?? 'this private conversation'}:
           </p>
           <p className="m-0 font-mono text-foreground" data-testid="person-trust-fingerprint">{fingerprint(ask.verdict.jkt)}</p>
         </>

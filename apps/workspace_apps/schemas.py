@@ -213,7 +213,7 @@ class AppVaultOut(Schema):
     version: AppVaultVersionOut
 
 
-class ToResealOut(Schema):
+class AppToResealOut(Schema):
     id: int
     collection: str
     updated_at: str
@@ -221,17 +221,17 @@ class ToResealOut(Schema):
     data: dict[str, Any]
 
 
-class ResealRecordIn(Schema):
+class AppResealRecordIn(Schema):
     id: int
     #: The sealed record and the `_updated_at` it was read at.
     input: dict[str, Any]
 
 
-class ResealIn(Schema):
-    records: list[ResealRecordIn]
+class AppResealIn(Schema):
+    records: list[AppResealRecordIn]
 
 
-class ResealOut(Schema):
+class AppResealOut(Schema):
     done: int
     clear: int
     stale: int

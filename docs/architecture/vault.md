@@ -153,7 +153,7 @@ A keeper refuses a person whose vault key is not the one the keepers' record pin
 
 ## Workspace vaults
 
-A workspace may keep any number of vaults (`Vault`, `kind=workspace`), always zero-knowledge, in the agent vault's formats with the vault's **binding id** (`vault:<uuid>`) where an agent's id goes in every AAD and HKDF info (`credentials/workspace_vaults.py`). Its secrets are `VaultSecret`, its key copies `VaultKeyWrap`.
+A workspace may keep any number of vaults (`Vault`, `kind=workspace`), always zero-knowledge, in the agent vault's formats with the vault's **binding id** (`vault:<uuid>`) where an agent's id goes in every AAD and HKDF info (`credentials/workspace_vaults.py`). Its secrets are `VaultSecret`, its key copies `VaultKeyWrap`. A workspace app's encrypted data has one of its own (`kind=app`), held only by people and on none of these routes or lists: [app-encryption.md](app-encryption.md).
 
 **One set of rules.** Both kinds of vault are written through `credentials/vault_engine.py`: who may be handed a copy, what making or replacing the key must carry (a way back, a copy the writer can open, every value re-encrypted, every holder still eligible re-wrapped), the key-version checks, and the state a client grants and rotates from. `zk.py` and `workspace_vaults.py` only say where their rows live and who is eligible (`engine.Store`), so a rule added to one kind of vault reaches the other.
 
