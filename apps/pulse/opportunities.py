@@ -27,7 +27,7 @@ from .weeks import recent
 #: Opportunities a page shows, unless it asks for more.
 SHOWN = 5
 MOST = 20
-#: How much a finding rises for being about something the numbers show (`review.score` runs from about 1 to 6).
+#: How much a finding rises for being about something the numbers show (`review.score` runs from 0 to about 6.5).
 LIFT_AGENT = 1.0
 LIFT_STALE = 0.5
 
@@ -89,7 +89,7 @@ def view(user, root: Workspace, slugs: list[str], *, repo: str | None = None, li
     wanted = [o for o in rows if repo is None or place(o) == repo]
     reach = findings.breadth(wanted)
     why = {o.pk: _because(o, failing, now) for o in wanted}
-    wanted.sort(key=lambda o: (-(review.score(o, reach[o.pk], now) + why[o.pk][2]), o.pk))
+    wanted.sort(key=lambda o: (-(review.score(o, reach[o.pk]) + why[o.pk][2]), o.pk))
     best = wanted[:max(1, min(limit, MOST))]
     drawn = outputs_out(user, best, as_person=True)
     return {"workspace": root.slug, "open": len(rows),
