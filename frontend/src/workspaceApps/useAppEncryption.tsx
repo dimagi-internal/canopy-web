@@ -79,7 +79,7 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
   }
   const setUp = () => run('setup', async () => {
     const who = await unlock()
-    await enter(await setUpAppVault(ref, state!), who)
+    await enter(await setUpAppVault(ref, state!, who), who)
   })
   const unlockIt = () => run('unlock', async () => {
     const who = await unlock()

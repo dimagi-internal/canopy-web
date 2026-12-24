@@ -41,22 +41,26 @@ export const waitingFor = (s: AppVault, userId: string): Waiting[] =>
 
 const versionJson = (n: number) => JSON.stringify({ version: n })
 
-async function requireRecoveryCode(): Promise<Awaited<ReturnType<typeof getKeyset>>> {
+/** My own key as a place to keep a copy: the one I just opened, not whatever canopy-web names as mine. */
+async function myTarget(me: Unlocked): Promise<Target> {
   const ks = await getKeyset()
+  if (ks.user_id !== me.userId || !ks.public_jwk || await jkt(ks.public_jwk as Target['publicJwk']) !== await jkt(me.publicJwk)) {
+    throw new Error('Canopy named a vault key as yours that is not the one you just opened. Nothing was changed.')
+  }
   if (!hasRecoveryCode(ks)) {
     throw new Error('Add a recovery code to your vault key first (Settings → Security). It is how this app’s data comes '
       + 'back if you lose your passkey: canopy cannot open it for you.')
   }
-  return ks
+  return ownTarget(ks)
 }
 
 /** Make the app's first key: a copy for me alone. Everyone else waits until I let them in, one by one. */
-export async function setUpAppVault(ref: AppRef, state: AppVault): Promise<AppVault> {
-  const ks = await requireRecoveryCode()
+export async function setUpAppVault(ref: AppRef, state: AppVault, me: Unlocked): Promise<AppVault> {
+  const mine = await myTarget(me)
   const id = state.zk.agent_id
   const vk = randomBytes(32)
   return enableAppVault(ref.workspace, ref.key, {
-    kv: 1, wraps: [await wrapTo(vk, id, 1, ownTarget(ks))],
+    kv: 1, wraps: [await wrapTo(vk, id, 1, mine)],
     values: [
       { name: dataKeyName(1), value_zk: await encryptValue(vk, id, dataKeyName(1), 1, b64u(randomBytes(32))) },
       { name: APPROVED, value_zk: await encryptValue(vk, id, APPROVED, 1, versionJson(state.version.number)) },
@@ -106,12 +110,12 @@ export async function letIn(ref: AppRef, state: AppVault, who: Waiting, me: Unlo
 /** A new vault key and a new data key, for me and the holders who still qualify; someone who lost the role is left
  *  out. Records then move to the new data key (`resealAll`). Null when I did not confirm a holder's key. */
 export async function changeAppKey(ref: AppRef, state: AppVault, me: Unlocked, confirm: ConfirmPerson): Promise<AppVault | null> {
-  const ks = await requireRecoveryCode()
+  const mine = await myTarget(me)
   const { agent_id: id } = state.zk
   const was = await openVk(state.zk, me)
   const kv = state.zk.kv + 1
   const vk = randomBytes(32)
-  const wraps = [await wrapTo(vk, id, kv, ownTarget(ks))]
+  const wraps = [await wrapTo(vk, id, kv, mine)]
   for (const w of state.zk.wraps) {
     if (w.kv !== state.zk.kv || !w.current || w.target === me.userId) continue
     const t = targetOf(w)
