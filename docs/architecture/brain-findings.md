@@ -95,6 +95,12 @@ computed, nothing deleted). The window is by its body's `type`, else its `signal
 A faded finding is left out of runs' context, listed last on the page, fresh again when a
 repeat folds in or someone sets it open or accepted (`set_status` moves its `last_seen_at`).
 
+A month after it happened, or after somebody last checked it (`checked_at`), a live finding is **due a re-check**
+(`apps/brain/recheck.py`; `recheck_due` on it, `status=recheck` on the list). Fading asks whether learning read of it
+again; this asks whether it is still true. It closes nothing: who looks closes it with what overtook it, or says it still
+holds (its own status again, or a restatement), which starts the month again. The steps are canopy's
+`brain-recheck` skill; an agent that manages learning runs them.
+
 ## How sure, and what happens next (`apps/brain/judgment.py`)
 
 A `finding` carries a **judgment** (`BrainOutput.judgment`, required by `brain_emit`; its parts are the `judgment`
@@ -130,7 +136,7 @@ each row shows, so the order explains itself; what else a finding reached only s
 off the list, with an Undo (`components/UndoBar.tsx`). One handed over keeps its row, with the link to its conversation
 (`fix_session`, only when the viewer reads it).
 
-The outputs list takes `status=live` or `closed` as well as one
+The outputs list takes `status=live`, `closed` or `recheck` as well as one
 status, and `GET /api/w/<ws>/brain/outputs/{id}` reads one, so a link opens a finding however old it is.
 
 ## Whether it works for the people it is for (`apps/brain/opinions.py`)

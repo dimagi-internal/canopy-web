@@ -105,7 +105,8 @@ def restate(out: BrainOutput, data: dict, *, title: str = "", body: dict | None 
         new = over(stated(data), o.judgment)
         # No new claim: the one waiting stays as it was made, or its confidence would be scored as something it wasn't.
         o.judgment = {**new, "prediction": new["prediction"] or (o.judgment or {}).get("prediction")}
-        o.save(update_fields=["title", "body", "judgment", "updated_at"])
+        o.checked_at = timezone.now()
+        o.save(update_fields=["title", "body", "judgment", "checked_at", "updated_at"])
     knowledge.after_commit(output_ids=[o.pk])
     return o
 

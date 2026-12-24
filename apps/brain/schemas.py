@@ -247,6 +247,10 @@ class BrainOutputOut(StrictModel):
                                             "sessions). Null when it quotes none still stored.")
     faded: bool = Field(False, description="Open or accepted, but no run re-saw it within its target's fade window: "
                         "listed below the fresh ones and not shown to runs; setting it open or accepted keeps it.")
+    checked_at: dt.datetime | None = Field(None, description="When somebody last set its status or said it again.")
+    recheck_due: bool = Field(False, description="Open or accepted, and a month since it last happened or was last "
+                              "checked, whichever is later: it may be fixed or overtaken by now, so look before "
+                              "acting on it.")
     merged_into: int | None = Field(None, description="For a `duplicate`: the output it was merged into.")
     recurs_of: int | None = Field(None, description="The `done` finding this one repeats: it came back after it was "
                                   "acted on.")
