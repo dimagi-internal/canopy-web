@@ -142,6 +142,16 @@ def test_a_visit_starts_it_and_the_path_goes_over_when_it_is_healthy():
     assert status["usual_s"] == 300 and w.minutes(1)["usual_s"] == 300
 
 
+@pytest.mark.parametrize("ask, method", [("wake", "POST"), ("status", "GET")])
+def test_the_internet_is_told_only_what_the_page_reads(ask, method):
+    w = World()
+    w.waker.invoke({"action": "hold", "by": "ssh-build-host-42", "minutes": 60})
+    for _ in range(2):  # the second is answered from what was just looked up
+        assert set(json.loads(w.open_page(ask, method)["body"])) == {"state", "ready", "for_s", "usual_s"}
+    told = w.waker.invoke({"action": "status"})
+    assert told["held_by"] == ["ssh-build-host-42"] and told["problem"] == ""
+
+
 @pytest.mark.parametrize("visit", [
     {},  # the page itself: what a crawler, a link preview and a prefetch fetch
     {"method": "HEAD"},
