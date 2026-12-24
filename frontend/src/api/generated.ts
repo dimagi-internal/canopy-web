@@ -62128,6 +62128,12 @@ export interface components {
              * @default
              */
             readonly handler_email: string;
+            /**
+             * Needs You
+             * @default no
+             * @enum {string}
+             */
+            readonly needs_you: "now" | "later" | "no";
         };
         /** AlertActIn */
         readonly AlertActIn: {

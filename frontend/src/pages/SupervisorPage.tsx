@@ -32,6 +32,7 @@ import { RunnerStatus } from '@/components/supervisor/RunnerStatus'
 import { QueuedTurns } from '@/components/supervisor/QueuedTurns'
 import { AlertList } from '@/components/alerts/AlertList'
 import { AlertsPageState } from '@/components/supervisor/AlertsPageState'
+import { FeedAlertLine, alertsNeedingYou } from '@/components/supervisor/FeedAlertLine'
 import { loadAlerts } from '@/api/alerts'
 import { AgentKpiCard } from '@/components/supervisor/AgentKpiCard'
 import { WaitingOnYou, loadWaitingOnYou, waitingOnBoard } from '@/components/supervisor/WaitingOnYou'
@@ -141,8 +142,8 @@ export default function SupervisorPage(): JSX.Element {
   const { data: fleetHoldData, setData: setFleetHold } = usePolled(() => getFleetHold(), { ms: 30_000 })
   const fleetHold: FleetHoldOut | null = fleetHoldData ?? null
 
-  // Open alerts you can act on (apps/attention), for the badge and the feed's
-  // one line. The Runners screen lists them with <AlertList>, which polls itself.
+  // Open alerts (apps/attention): the feed's one line says how many need you now.
+  // Home and the Runners screen list them with <AlertList>, which polls itself.
   const { data: openAlerts } = usePolled(() => loadAlerts(undefined, 'open'), { ms: 30_000 })
 
   // Live overlay: snapshot + runner/waiting deltas over WS. Falls back silently
@@ -177,18 +178,20 @@ export default function SupervisorPage(): JSX.Element {
       const lr = liveById[r.id]
       return lr ? { ...r, status: lr.status, last_heartbeat_at: lr.last_heartbeat_at } : r
     }) ?? null
-  // Waiting on you, per agent and in total: the list the Waiting tab shows is
-  // the number (`GET /api/me/tasks/?waiting=me`), so the headline, the badge and
-  // the tab never disagree. The snapshot's own waiting-on-you counts stand in
-  // only until the list has loaded.
+  // Waiting on you, per agent: counted from the list the Waiting screen shows
+  // (`GET /api/me/tasks/?waiting=me`). The snapshot's own counts stand in only
+  // until the list has loaded.
   const waitingFor = (slug: string): number =>
     waiting ? waitingOnBoard(waiting, slug) : (live.waiting[slug] ?? 0)
-  const totalWaiting = waiting ? waiting.length : live.hasSnapshot ? live.totalWaiting : 0
+
+  // The alerts that are yours to act on now, by the server's one rule
+  // (`alerts.needs_you`); what an agent or someone else has is not counted.
+  const alertsNow = alertsNeedingYou(openAlerts)
 
   // The app-icon count. Android honours this; elsewhere it no-ops.
   useEffect(() => {
-    if (live.hasSnapshot || waiting) setBadge(totalWaiting)
-  }, [live.hasSnapshot, waiting, totalWaiting])
+    if (openAlerts) setBadge(alertsNow)
+  }, [openAlerts, alertsNow])
 
   const [searchParams, setSearchParams] = useSearchParams()
   const raw = searchParams.get('tab')
@@ -207,7 +210,6 @@ export default function SupervisorPage(): JSX.Element {
   // "stuck": they run the moment it is released.
   const stuckShown = stuck.filter((t) => t.kind !== 'hold')
   const fleetHeld = fleetHold?.held ?? false
-  const alertCount = (openAlerts?.length ?? 0) + (fleetHeld ? 1 : 0)
 
   // One runner, by link: `?tab=runners&runner=<id>` (held in mail and old alerts)
   // opens that runner's own page, where every control for it lives.
@@ -225,8 +227,8 @@ export default function SupervisorPage(): JSX.Element {
   const canEditTask = (t: TaskOut): boolean =>
     roleAllows(workspaces.find((w) => w.slug === t.workspace)?.role, 'agent.work')
 
-  // Folding applies to the feed, the screen you sit on: the subtitle, the filter
-  // row and the "tasks waiting" line go, leaving title, badge and menu on one row.
+  // Folding applies to the feed, the screen you sit on: the subtitle and the filter
+  // row go, leaving title and menu on one row.
   // Problems and sign-in asks still show — they must never be folded away.
   const [folded, setFolded] = useState(readFolded)
   const toggleFolded = () =>
@@ -239,8 +241,6 @@ export default function SupervisorPage(): JSX.Element {
   const feedFolded = tab === 'feed' && folded
 
   const screen = SCREENS.find((s) => s.id === tab)
-  const badgeFor = (id: Screen): number => (id === 'waiting' ? totalWaiting : id === 'runners' ? alertCount : 0)
-  const menuBadge = totalWaiting + alertCount
 
   return (
     // `max-w-2xl` (672px) is the right measure for the feed and Waiting on you, whose
@@ -294,9 +294,6 @@ export default function SupervisorPage(): JSX.Element {
             render={<Button variant="outline" size="sm" aria-label="Supervisor menu" data-testid="supervisor-menu" />}
           >
             <Menu className="h-4 w-4" />
-            {menuBadge > 0 && (
-              <span className="ml-1 rounded bg-primary/15 px-1.5 text-[11px] font-medium text-primary">{menuBadge}</span>
-            )}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-44">
             <DropdownMenuItem onClick={() => go('feed')} data-testid="menu-feed">
@@ -305,12 +302,7 @@ export default function SupervisorPage(): JSX.Element {
             <DropdownMenuSeparator />
             {SCREENS.filter((s) => s.id !== 'feed').map((s) => (
               <DropdownMenuItem key={s.id} onClick={() => go(s.id)} data-testid={`menu-${s.id}`}>
-                <span className="flex-1">{s.label}</span>
-                {badgeFor(s.id) > 0 && (
-                  <span className="ml-3 rounded bg-primary/15 px-1.5 text-[11px] font-medium text-primary">
-                    {badgeFor(s.id)}
-                  </span>
-                )}
+                {s.label}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -318,37 +310,16 @@ export default function SupervisorPage(): JSX.Element {
         </div>
       </header>
 
-      {/* Feed — finished sessions waiting for the next prompt. Open alerts
-          get ONE line here pointing at Runners, where they are listed: the feed
-          is for moving work forward, but a problem to fix must not go unseen. */}
+      {/* Feed — finished sessions waiting for the next prompt, and nothing that is
+          not yours: board tasks and alerts live on Home. Only a fleet hold, or an
+          alert that needs YOU now, gets a line. */}
       {tab === 'feed' && (
         <>
           {/* A box waiting on you to approve a sign-in — the push's twin. */}
           <SignInRequests />
           {/* An agent asking to act as you on canopy — the push's twin too. */}
           <ActAsRequests />
-          {alertCount > 0 && (
-            <button
-              type="button"
-              role="alert"
-              onClick={() => go('runners')}
-              data-testid="feed-fleet-alert"
-              className="flex min-h-11 items-center rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-left text-[13px] font-medium text-warning hover:bg-warning/15 sm:min-h-0"
-            >
-              {fleetHeld
-                ? '⏸ Fleet on hold — no runner starts anything. View runners →'
-                : `⚠ ${alertCount} fleet alert${alertCount === 1 ? '' : 's'} to fix. View runners →`}
-            </button>
-          )}
-          {totalWaiting > 0 && !feedFolded && (
-            <Button
-              onClick={() => go('waiting')}
-              data-testid="feed-waiting-link"
-              variant="outline" className="text-left"
-            >
-              {totalWaiting} task{totalWaiting === 1 ? '' : 's'} waiting on you — reviews and questions →
-            </Button>
-          )}
+          <FeedAlertLine held={fleetHeld} count={alertsNow} onRunners={() => go('runners')} onHome={() => navigate('/home')} />
           <SessionFeed agents={agents} runners={renderRunners} toolbar={!feedFolded} />
         </>
       )}

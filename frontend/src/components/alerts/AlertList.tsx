@@ -87,6 +87,7 @@ export function AlertList({
 }): JSX.Element | null {
   const [filter, setFilter] = useState<AlertSeverity | null>(null)
   const [foldOpen, setFoldOpen] = useState(false)
+  const [handledOpen, setHandledOpen] = useState(false)
   const [pending, setPending] = useState<Set<number>>(new Set())
   const [actError, setActError] = useState<string | null>(null)
   // An action's error survives the refresh that action itself triggers, and
@@ -112,7 +113,7 @@ export function AlertList({
   // A severity filter whose last alert went away falls back to All, rather than
   // leaving an empty list behind a chip that is no longer there.
   useEffect(() => {
-    if (filter && !(data?.open ?? []).some((a) => a.severity === filter)) setFilter(null)
+    if (filter && !(data?.open ?? []).some((a) => a.needs_you !== 'no' && a.severity === filter)) setFilter(null)
   }, [data, filter])
 
   const busy = (id: number, on: boolean) =>
@@ -157,9 +158,13 @@ export function AlertList({
     }
   }
 
-  const open = data?.open ?? []
+  // What an agent or another person has is not the viewer's to do (the server's
+  // `needs_you`): it is folded below, and never counted with what needs them.
+  const all = data?.open ?? []
+  const open = all.filter((a) => a.needs_you !== 'no')
+  const handled = all.filter((a) => a.needs_you === 'no')
   const dismissed = data?.dismissed ?? []
-  if (hideEmpty && open.length === 0 && dismissed.length === 0) return null
+  if (hideEmpty && all.length === 0 && dismissed.length === 0) return null
   if (data === undefined && !error) return null
 
   const shown = filter ? open.filter((a) => a.severity === filter) : open
@@ -190,12 +195,29 @@ export function AlertList({
       {actError && <p className="text-[12px] text-destructive" role="alert">{actError}</p>}
 
       {open.length === 0 ? (
-        !hideEmpty && <p className="text-[12px] text-muted-foreground">No alerts.</p>
+        !hideEmpty && <p className="text-[12px] text-muted-foreground">No alerts need you.</p>
       ) : (
         <div className="overflow-hidden rounded border border-border bg-background">
           {shown.map((a) => (
             <AlertRow key={a.id} alert={a} busy={pending.has(a.id)} onAct={(action) => void run(a, action)} />
           ))}
+        </div>
+      )}
+
+      {handled.length > 0 && (
+        <div data-testid="alerts-handled">
+          <Button onClick={() => setHandledOpen((v) => !v)} aria-expanded={handledOpen}
+            variant="link-muted" size="inline" className="text-[12px]">
+            <span aria-hidden className="mr-1 inline-block w-2">{handledOpen ? '▾' : '▸'}</span>
+            Being handled ({handled.length})
+          </Button>
+          {handledOpen && (
+            <div className="mt-1 overflow-hidden rounded border border-border bg-background">
+              {handled.map((a) => (
+                <AlertRow key={a.id} alert={a} busy={pending.has(a.id)} onAct={(action) => void run(a, action)} />
+              ))}
+            </div>
+          )}
         </div>
       )}
 

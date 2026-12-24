@@ -82,6 +82,7 @@ def _out(alert: Alert, user, organisation: str, actions: list[alerts.Action]) ->
         last_notify=_last_notify(alert),
         handler_agent=alert.handler_agent.slug if alert.handler_agent_id and alert.handler_agent else "",
         handler_email=alert.handler_user.email if alert.handler_user_id and alert.handler_user else "",
+        needs_you=alerts.needs_you(alert, user, actions) if actions else alerts.NO,
     )
 
 
