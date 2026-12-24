@@ -58282,6 +58282,11 @@ export interface components {
              * @default
              */
             readonly root_sha256: string;
+            /**
+             * Repo
+             * @default
+             */
+            readonly repo: string;
         };
         /**
          * ClaimPageSiteOut

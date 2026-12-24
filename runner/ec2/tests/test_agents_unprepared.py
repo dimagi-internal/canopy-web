@@ -3,6 +3,8 @@ stops handing it their turns (routing.cannot_serve), rather than a turn running 
 bare scratch dir with no plugin and no credentials."""
 from __future__ import annotations
 
+import pytest
+
 
 def _clone(root, slug):
     (root / slug / ".git").mkdir(parents=True)
@@ -45,6 +47,51 @@ def test_a_new_agent_is_cloned_with_its_turns_github_identity(cloud_runner, tmp_
     env = {"GH_TOKEN": "t", cloud_runner.AGENT_REPO_ENV: "dimagi-internal/fizzy"}
     cloud_runner._ensure_agent_clone("fizzy", env)
     assert seen == [("fizzy", env)]
+
+
+BUDGY = {"agent_slug": "budgy", "origin_ref": {},
+         "definition": {"source": "repo", "revision": None, "root_sha256": "", "repo": "dimagi-internal/budgy"}}
+
+
+def test_a_turn_whose_agent_cannot_be_cloned_says_so_and_does_not_run(cloud_runner, tmp_path, monkeypatch):
+    """With its GitHub key expired, budgy's turn on a new machine ran in an empty folder with none of
+    budgy in it, was refused its own user for that folder, and reported done."""
+    monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(tmp_path / "agents"))
+    monkeypatch.setattr(cloud_runner, "WORK_DIR", str(tmp_path / "work"))
+    monkeypatch.setattr(cloud_runner, "_turn_values", lambda *a, **k: None)
+    monkeypatch.setattr(cloud_runner, "_LAZY_CLONER", lambda s, env: cloud_runner._set_check(
+        f"clone.{s}", "fail", "remote: Invalid username or token."))
+    for turn in (BUDGY, {**BUDGY, "origin_ref": {"chat_session_id": "sess-1"}}):
+        with pytest.raises(cloud_runner.AgentNotHere, match="budgy could not start.*Invalid username or token"):
+            cloud_runner._turn_cwd(turn, "turn-id-1")
+    assert not (tmp_path / "work").exists()
+
+
+def test_a_replaced_key_works_on_the_next_turn(cloud_runner, tmp_path, monkeypatch):
+    monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(tmp_path))
+    prepared = []
+    monkeypatch.setattr(cloud_runner, "_LAZY_BOOTSTRAPPER", lambda s, env=None: prepared.append(s))
+    env = {"GH_TOKEN": "t"}
+    cloud_runner._ensure_agent_clone("budgy", env, repo="dimagi-internal/budgy")   # refused: no clone
+    cloud_runner._ensure_agent_clone("budgy", env, repo="dimagi-internal/budgy")
+    assert prepared == ["budgy"]                                    # the slow part waits its turn
+    monkeypatch.setattr(cloud_runner, "_LAZY_CLONER", lambda s, env: _clone(tmp_path, s))
+    cloud_runner._ensure_agent_clone("budgy", env, repo="dimagi-internal/budgy")
+    assert prepared == ["budgy", "budgy"]
+    cloud_runner._require_agent_clone("budgy", "dimagi-internal/budgy")
+
+
+def test_a_callers_first_turn_on_a_new_machine_clones_the_agent(cloud_runner, tmp_path, monkeypatch):
+    """A confined turn brings no GitHub identity: the runner's own refresh one clones the agent."""
+    monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(tmp_path))
+    monkeypatch.setattr(cloud_runner, "_turn_values", lambda *a, **k: {})
+    monkeypatch.setitem(cloud_runner._AGENT_DELEGATED, "budgy", {"github-token": "lent"})
+    seen = []
+    monkeypatch.setattr(cloud_runner, "_LAZY_CLONER", lambda s, env: seen.append(env))
+    turn_env = {"CANOPY_PROFILE": "caller"}
+    cloud_runner._ensure_agent_clone("budgy", turn_env, repo="dimagi-internal/budgy")
+    assert (seen[0]["GH_TOKEN"], seen[0][cloud_runner.AGENT_REPO_ENV]) == ("lent", "dimagi-internal/budgy")
+    assert turn_env == {"CANOPY_PROFILE": "caller"}                 # never in the turn's own environment
 
 
 def test_the_cloner_needs_the_turns_token_and_a_plain_repo(cloud_runner, tmp_path, monkeypatch):
