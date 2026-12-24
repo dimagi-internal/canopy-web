@@ -22,6 +22,7 @@ import { copyText } from "canopy-ui/lib";
 import { scopedPath } from "@/lib/scopedLinks";
 import { slackLabel } from "@/lib/slackLinks";
 import { SlackThreadMenuItems, type SlackThread } from "./SlackThreadMenuItems";
+import { AskAboutSessionPanel } from "./AskAboutSession";
 import { ChatPeoplePanel } from "./ChatPeople";
 import { ShareToSlackForm } from "./ShareToSlack";
 import { ShareSecretForm } from "./ShareSecret";
@@ -109,6 +110,7 @@ export function ChatSessionMenu({
   memory,
   toolRows,
   onToolRowsChange,
+  askAboutLabel,
 }: {
   sessionId: string;
   /** The agent this chat is with: Share secret offers its vault for a declared name. */
@@ -155,9 +157,12 @@ export function ChatSessionMenu({
   /** Every tool call open, closed, or each as you left it; both omitted hides the section. */
   toolRows?: ToolRowsView;
   onToolRowsChange?: (view: ToolRowsView) => void;
+  /** The title a link to this session carries into another agent's chat; omitted hides
+   *  "Ask an agent about this…" (a private conversation, or one still loading). */
+  askAboutLabel?: string;
 }) {
   const [panel, setPanel] = useState<
-    "people" | "info" | "slack" | "secret" | "move" | "memory" | "review" | "learning" | null
+    "people" | "info" | "slack" | "secret" | "move" | "memory" | "review" | "learning" | "ask" | null
   >(null);
   const [learning, setLearning] = useSessionLearning(sessionId);
   const [reviewOffer, setReviewOffer] = useSessionReviewOffer(sessionId, myRole === "owner");
@@ -238,6 +243,11 @@ export function ChatSessionMenu({
           <DropdownMenuItem inset data-testid="session-info-item" onClick={() => setPanel("info")}>
             Session info…
           </DropdownMenuItem>
+          {workspace && askAboutLabel && (
+            <DropdownMenuItem inset data-testid="ask-about-item" onClick={() => setPanel("ask")}>
+              Ask an agent about this…
+            </DropdownMenuItem>
+          )}
           {memory && (
             <DropdownMenuItem
               inset
@@ -357,6 +367,8 @@ export function ChatSessionMenu({
               ? "People"
               : panel === "info"
                 ? "Session info"
+              : panel === "ask"
+                ? "Ask an agent about this session"
               : panel === "memory"
                 ? "Your memory in this conversation"
               : panel === "learning"
@@ -384,6 +396,13 @@ export function ChatSessionMenu({
             <SessionLearningPanel sessionId={sessionId} workspace={workspace} state={learning} onChange={setLearning} />
           )}
           {panel === "people" && <ChatPeoplePanel sessionId={sessionId} myRole={myRole} canAddPeople={canAddPeople} />}
+          {panel === "ask" && workspace && askAboutLabel && (
+            <AskAboutSessionPanel
+              session={{ id: sessionId, workspace }}
+              label={askAboutLabel}
+              onDone={() => setPanel(null)}
+            />
+          )}
           {panel === "info" && <SessionInfoPanel sessionId={sessionId} />}
           {panel === "move" && canMove && (
             <MoveWorkspaceForm

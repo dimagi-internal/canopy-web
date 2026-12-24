@@ -344,6 +344,7 @@ export function IdeTree({
                           key={k.id}
                           to={`/ide/${k.id}`}
                           data-testid={`ide-link-${s.id}-${k.id}`}
+                          aria-current={k.id === id ? 'page' : undefined}
                           onDragStart={(e) => dragReference(e, k)}
                           // The reference is that session, so it gets that session's menu.
                           onContextMenu={(e) => {
@@ -353,7 +354,7 @@ export function IdeTree({
                           title={`${linkKind(k) === 'fork' ? 'Forked' : 'Started'} from this session · opens ${label(k)} where it lives`}
                           className={clsx(
                             'grid grid-cols-[minmax(0,1fr)_auto_minmax(2.25rem,auto)] items-center gap-2 py-0.5 pr-2 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground-secondary',
-                            k.id === id && 'bg-primary/5',
+                            k.id === id && 'bg-primary/10 text-foreground',
                           )}
                           style={{ paddingLeft: '2.75rem' }}
                         >

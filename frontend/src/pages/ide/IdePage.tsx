@@ -33,6 +33,7 @@ import { NewChatMenu, type NewChatTarget } from '@/components/chat/NewChatMenu'
 import { repoChoices } from '@/components/chat/runnerEligibility'
 import { copyText } from 'canopy-ui/lib'
 import { ChatPage } from '@/pages/ChatPage'
+import { AskAboutSessionPanel } from '@/components/chat/AskAboutSession'
 import { closeResultMessage } from '@/components/chat/closeAction'
 import { BundleContextMenu, SessionContextMenu, type IdeAction } from './SessionContextMenu'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -175,6 +176,8 @@ export function IdePage() {
   const [renamingId, setRenamingId] = useState<string | null>(null)
   // The session whose Session info dialog is open (the row menu's "Session info…").
   const [infoId, setInfoId] = useState<string | null>(null)
+  // The session being asked about (the row menu's "Ask an agent about this…").
+  const [askAbout, setAskAbout] = useState<ChatSession | null>(null)
   // "Add repo": ask one of your laptops to clone a repo and add it to emdash.
   const [addRepo, setAddRepo] = useState(false)
   useEffect(() => {
@@ -196,17 +199,30 @@ export function IdePage() {
     fetchedFor.current = id
     void refresh()
   }, [id, loading, sessions, refresh])
+  const collapsedKids = useMemo(() => collapsedIds(sessions, filters, me), [sessions, filters, me])
+  const toggleLinks = (sessionId: string) =>
+    setCollapsedLinks((prev) => {
+      const next = new Set(prev)
+      if (next.has(sessionId)) next.delete(sessionId)
+      else next.add(sessionId)
+      return next
+    })
   // Once per opened session (adjusted during render, not in an effect), so a
   // folder collapsed by hand afterwards stays collapsed.
-  const openFolderOf = tree.find((f) => f.sessions.some((s) => s.id === id))?.key
+  // A managed child has no row of its own, only a link under its parent's row: then
+  // it is the parent's folder that opens, and the parent's links with it.
+  const openHost = shown.some((s) => s.id === id)
+    ? id
+    : sessions.find((s) => s.id === id && collapsedKids.has(s.id))?.parent_session_id
+  const openFolderOf = tree.find((f) => f.sessions.some((s) => s.id === openHost))?.key
   const [revealed, setRevealed] = useState<string | null>(null)
   if (id && openFolderOf !== undefined && revealed !== id) {
     setRevealed(id)
     if (isFolded(collapsed, openFolderOf)) setCollapsed((c) => withFold(c, openFolderOf, false))
+    if (openHost && openHost !== id && collapsedLinks.has(openHost)) toggleLinks(openHost)
   }
   // Sessions the filters keep out of the tree. Said in the list itself, with a
   // way back: a runner switched off weeks ago otherwise reads as "no sessions".
-  const collapsedKids = useMemo(() => collapsedIds(sessions, filters, me), [sessions, filters, me])
   const filteredOut = sessions.filter(
     (s) => (filters.archived || s.status !== 'archived') && !collapsedKids.has(s.id),
   ).length - shown.length
@@ -223,13 +239,6 @@ export function IdePage() {
   }, [tree])
 
   const toggleState = (k: IdeState) => setFilters((f) => ({ ...f, states: { ...f.states, [k]: f.states[k] === false } }))
-  const toggleLinks = (sessionId: string) =>
-    setCollapsedLinks((prev) => {
-      const next = new Set(prev)
-      if (next.has(sessionId)) next.delete(sessionId)
-      else next.add(sessionId)
-      return next
-    })
   const toggleFolder = (key: string) =>
     setCollapsed((prev) => withFold(prev, key, !isFolded(prev, key)))
 
@@ -313,6 +322,9 @@ export function IdePage() {
           return
         case 'info':
           setInfoId(s.id)
+          return
+        case 'ask-about':
+          setAskAbout(s)
           return
         case 'open-desktop':
           window.location.href = a.href
@@ -710,6 +722,14 @@ export function IdePage() {
         <DialogContent className="w-[calc(100%-2rem)] max-w-2xl bg-card">
           <DialogTitle className="text-sm font-semibold text-foreground">Session info</DialogTitle>
           {infoId && <SessionInfoPanel sessionId={infoId} />}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={askAbout !== null} onOpenChange={(open: boolean) => !open && setAskAbout(null)}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md bg-card">
+          <DialogTitle className="text-sm font-semibold text-foreground">Ask an agent about this session</DialogTitle>
+          {askAbout && (
+            <AskAboutSessionPanel session={askAbout} label={label(askAbout)} onDone={() => setAskAbout(null)} />
+          )}
         </DialogContent>
       </Dialog>
     </WorkbenchShell>

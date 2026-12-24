@@ -248,6 +248,29 @@ describe('/ide a session started from another', () => {
   })
 })
 
+describe('/ide opening a managed child', () => {
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it("opens its parent's folder and links, where its only entry is", async () => {
+    const saved = JSON.stringify({ collapsed: ['repo'], collapsedLinks: ['a'] })
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => (k === 'canopy.ide.v1' ? saved : null), setItem: () => {}, removeItem: () => {},
+    })
+    chat.listSessions.mockResolvedValue([
+      session('a', 1),
+      { ...session('k', 2, 'other'), parent_session_id: 'a', ownership: 'managed' },
+    ])
+    harness.listRunners.mockResolvedValue([])
+    agents.listMyAgents.mockResolvedValue({ items: [] })
+    await open('/ide/k', () => screen.findByTestId('ide-link-a-k'))
+    expect(screen.getByTestId('ide-link-a-k').getAttribute('aria-current')).toBe('page')
+    expect(screen.queryByTestId('ide-row-k')).toBeNull()
+  })
+})
+
 describe('a team email on /ide', () => {
   const bundle = { key: 'k1', address: 'virtual-board@dimagi.ai', team: 'Virtual board' }
   const list = () => [

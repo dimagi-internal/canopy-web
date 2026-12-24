@@ -25,6 +25,7 @@ export type IdeAction =
   | { kind: 'copy-join-link' }
   | { kind: 'rename' }
   | { kind: 'info' }
+  | { kind: 'ask-about' }
   | { kind: 'open-desktop'; href: string }
   | { kind: 'stop' }
   | { kind: 'transfer'; runner: RunnerOut }
@@ -168,6 +169,15 @@ export function SessionContextMenu({
       >
         Session info…
       </ContextMenuItem>
+      {!session.sensitive && (
+        <ContextMenuItem
+          onClick={() => onAction({ kind: 'ask-about' })}
+          title="Start a session with an agent, with a link to this one already in the box"
+          data-testid="ide-menu-ask-about"
+        >
+          Ask an agent about this…
+        </ContextMenuItem>
+      )}
       {desktop && (
         <ContextMenuItem
           onClick={'href' in desktop ? () => onAction({ kind: 'open-desktop', href: desktop.href }) : undefined}
