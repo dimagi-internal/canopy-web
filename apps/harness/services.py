@@ -338,6 +338,11 @@ def enqueue_turn(
                     return answer, False
                 if carry:
                     origin_ref = {**(origin_ref or {}), **carry}
+            if session is not None:
+                # Its machine was emptied while it was idle: its saved work goes in first.
+                from apps.canopy_sessions import handoff  # noqa: PLC0415 — cycle: handoff imports this module
+
+                handoff.wake(session.pk)
             turn = Turn.objects.create(
                 **initiator.fields(),
                 **provenance.turn_fields(parent=parent, **(provenance_extra or {})),

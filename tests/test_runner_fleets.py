@@ -590,7 +590,7 @@ def test_an_idle_open_chat_on_a_machine_that_vanished_moves_to_a_live_one(world,
     assert chat.runner_binding.runner_id == two.pk
     assert closed.runner_binding.runner_id == world["one"].pk
     handoff = chat.handoffs.get()
-    assert handoff.capture_status == "unreachable" and handoff.turn.pinned_runner_id == two.pk
+    assert handoff.capture_status == "unreachable" and handoff.parked and handoff.turn is None
     fleets.tick()
     assert chat.handoffs.count() == 1  # moved once
 

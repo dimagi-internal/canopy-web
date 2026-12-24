@@ -541,7 +541,8 @@ def _moving_off(binding, runner: Runner) -> bool:
     """`runner` is the source of a transfer of this binding's session that has not
     started on its target yet (`routing.transfer_held_q`)."""
     return (SessionHandoff.objects.filter(session_id=binding.session_id, source_runner=runner)
-            .filter(Q(settled_at__isnull=True) | Q(turn__status=Turn.QUEUED)).exists())
+            .filter(Q(settled_at__isnull=True) | Q(turn__status=Turn.QUEUED)
+                    | SessionHandoff.parked_q()).exists())
 
 
 def _reported_cli(turn, session, runner: Runner) -> str:

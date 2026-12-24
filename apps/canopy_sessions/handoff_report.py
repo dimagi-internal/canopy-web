@@ -54,14 +54,14 @@ PROBLEM_KINDS = ("no_snapshot", "restore_mismatch", "restore_failed", "restore_s
 #: What the report reads of a row: never the manifest or the brief.
 FIELDS = ("id", "session", "session__workspace", "session__title", "session__metadata", "session__content_deleted_at",
           "source_runner", "source_runner__name", "target_runner", "target_runner__name",
-          "source_session_key", "capture_status", "capture_note", "created_at", "settled_at", "turn",
+          "source_session_key", "capture_status", "capture_note", "created_at", "settled_at", "turn", "parked_at",
           "restore_status", "restore_report", "restored_at",
           "close_status", "close_error", "closed_at")
 
 
 def is_superseded(h: SessionHandoff) -> bool:
     """Settled without a turn: the session moved again first (`handoff.settle`)."""
-    return h.settled_at is not None and h.turn_id is None
+    return h.settled_at is not None and h.turn_id is None and h.parked_at is None
 
 
 def no_snapshot_reason(h: SessionHandoff) -> str:

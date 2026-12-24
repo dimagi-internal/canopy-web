@@ -146,7 +146,8 @@ def test_an_idle_session_still_reports_and_waits(ctx):  # noqa: F811
     s = _session(ctx)
     out = _leave(ctx)
     assert (out["finished"], out["stopped"]) == (1, 0) and out["sessions"][0]["ended"] == "finished"
-    turn = handoff.settle(SessionHandoff.objects.get(session=s)).turn
+    assert handoff.settle(SessionHandoff.objects.get(session=s)).turn is None  # until someone writes
+    turn = handoff.wake(s.pk).turn
     assert "do not start" in turn.prompt and "and wait" in turn.prompt and "stopped part way" not in turn.prompt
     assert turn.initiator_user == ctx.user
 
