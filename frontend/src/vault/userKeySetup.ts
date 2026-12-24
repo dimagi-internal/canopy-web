@@ -34,6 +34,8 @@ import {
 
 import { type UnlockPrompt, openKeysetSeal, prfSeals, rememberSecretKey, rsaOf, stepUpAndUnlock, unlockVaultKey, unlockedFrom, upgradePasskey, vaultKeyRoute } from './userKey'
 import { type Unlocked } from './userKey'
+import type { Target } from './agentVault'
+import { wrapAppKeys, type OpenAppKey } from './appKeyCopies'
 
 type Jwk = { x?: string; y?: string }
 
@@ -163,11 +165,25 @@ async function successionFrom(old: Unlocked | null | undefined, newPub: { x?: st
   return old?.scalar ? { succession: await signSuccession({ ...old, scalar: old.scalar }, newPub) } : {}
 }
 
+/** The apps' keys to carry to the new vault key, opened; `leave`: replace it even where an app's data is then lost. */
+export interface KeepApps { open: OpenAppKey[]; leave: boolean }
+
+/** The keyset write's app copies: each wrapped to the key being made, and stored with it in one step, since for
+ *  the only holder of an app's key there must be no moment without a copy. */
+async function appsMember(apps: KeepApps | undefined, ks: VaultKeysetOut, pub: { x?: string; y?: string }, rsa: RsaKey | null,
+                          binding: Record<string, unknown> | undefined) {
+  if (!apps) return {}
+  const me: Target = { kind: 'member', target: ks.user_id, publicJwk: pub, ecdhJkt: '',
+                       ...(rsa ? { rsa: { publicJwk: rsa.publicJwk, kid: rsa.kid, binding } } : {}),
+                       ...(ks.kem_algs ? { kemAlgs: ks.kem_algs } : {}) }
+  return { app_copies: await wrapAppKeys(apps.open, me), leave_app_data: apps.leave }
+}
+
 /** Create the keyset with ONE passkey touch — which also steps up — and hand
  *  it back unlocked, so the flow that needed it goes on without a second
  *  prompt. Throws PrfUnsupportedError when the passkey gives no PRF. `old`: the
  *  key it replaces, unlocked, to vouch for the new one (`successionFrom`). */
-export async function createVaultKeyWithPasskey(replace = false, allow?: string[], old?: Unlocked | null):
+export async function createVaultKeyWithPasskey(replace = false, allow?: string[], old?: Unlocked | null, apps?: KeepApps):
     Promise<{ keyset: VaultKeysetOut; me: Unlocked }> {
   const ks = await getKeyset()
   // The RSA key (zk-v3 §4) is made while the person touches their passkey.
@@ -178,10 +194,11 @@ export async function createVaultKeyWithPasskey(replace = false, allow?: string[
   const pair = await generateKeyPair()
   const rsa = await rsaP
   const seal = await newPrfSeal(pair.scalar, ks.user_id, touch.cred, touch.prf, rsa?.pkcs8)
+  const bound = await rsaMember(rsa, pair.scalar, pair.publicJwk, ks.user_id)
   const keyset = await putKeyset({ public_jwk: pair.publicJwk as unknown as Record<string, unknown>,
                                    seals: [seal as unknown as Record<string, unknown>], replace,
-                                   ...(await successionFrom(old, pair.publicJwk)),
-                                   ...(await rsaMember(rsa, pair.scalar, pair.publicJwk, ks.user_id)) })
+                                   ...(await successionFrom(old, pair.publicJwk)), ...bound,
+                                   ...(await appsMember(apps, ks, pair.publicJwk, rsa, bound.rsa?.binding)) })
   return { keyset, me: await unlockedFrom(pair.scalar, ks.user_id, pair.publicJwk, rsa ?? undefined) }
 }
 
@@ -208,7 +225,7 @@ export async function setUpVaultKey(replace = false): Promise<VaultKeysetOut> {
 /** Create the keyset sealed by a passphrase + a new Secret Key, unlocked. The
  *  Secret Key's code is to show ONCE (the Emergency Kit); it is also
  *  remembered in this browser. */
-export async function createVaultKeyWithPassphrase(passphrase: string, replace = false, old?: Unlocked | null):
+export async function createVaultKeyWithPassphrase(passphrase: string, replace = false, old?: Unlocked | null, apps?: KeepApps):
     Promise<{ keyset: VaultKeysetOut; secretKey: string; me: Unlocked }> {
   const problem = passphraseProblem(passphrase)
   if (problem) throw new Error(problem)
@@ -218,10 +235,11 @@ export async function createVaultKeyWithPassphrase(passphrase: string, replace =
   const sk = randomBytes(16)
   const rsa = await rsaP
   const seal = await newPassphraseSeal(pair.scalar, ks.user_id, passphrase, sk, rsa?.pkcs8)
+  const bound = await rsaMember(rsa, pair.scalar, pair.publicJwk, ks.user_id)
   const keyset = await putKeyset({ public_jwk: pair.publicJwk as unknown as Record<string, unknown>,
                                    seals: [seal as unknown as Record<string, unknown>], replace,
-                                   ...(await successionFrom(old, pair.publicJwk)),
-                                   ...(await rsaMember(rsa, pair.scalar, pair.publicJwk, ks.user_id)) })
+                                   ...(await successionFrom(old, pair.publicJwk)), ...bound,
+                                   ...(await appsMember(apps, ks, pair.publicJwk, rsa, bound.rsa?.binding)) })
   const code = secretKeyCode(sk)
   rememberSecretKey(ks.user_id, code)
   return { keyset, secretKey: code, me: await unlockedFrom(pair.scalar, ks.user_id, pair.publicJwk, rsa ?? undefined) }

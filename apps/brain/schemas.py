@@ -166,6 +166,8 @@ class BrainOutputFixPlanOut(StrictModel):
                                            "learner's operator, if it has one.")
     check: BrainOutputCheckPlan | None = Field(None, description="Asking the same agent only whether it is already "
                                                "fixed: it changes nothing but the finding, when it is.")
+    talk: BrainOutputCheckPlan | None = Field(None, description="Talking it over with the same agent: it answers and "
+                                              "starts nothing until you ask it there.")
     label: str = Field("", description="The words on the button.")
     what_happens: str = Field(description="Exactly what asking does, in one or two sentences.")
     brief: str = Field("", description="The message the agent gets, word for word.")
@@ -178,7 +180,8 @@ class BrainOutputFixPlanOut(StrictModel):
 class BrainOutputFixIn(StrictModel):
     agent: str = Field("", description="The slug of the agent to ask, one of the plan's `agents`. Left out, the "
                        "learner's operator.")
-    purpose: Literal["fix", "check"] = Field("fix", description="`fix` it, or only `check` whether it is already fixed.")
+    purpose: Literal["fix", "check", "talk"] = Field("fix", description="`fix` it, only `check` whether it is already "
+                                                     "fixed, or `talk` it over, which starts no work.")
     answers: str = Field("", max_length=400, description="With `fix`: the question you are saying yes to, exactly as "
                          "the plan gave it. Refused (409) if the finding asks something else by now. Left out of one "
                          "that asks, the agent is told the question is still open.")
@@ -220,12 +223,6 @@ class BrainRecord(StrictModel):
     checked: int
 
 
-class BrainOpinionIn(StrictModel):
-    model_config = ConfigDict(extra="forbid")
-
-    useful: bool | None = Field(description="Whether it was useful to you; null takes back what you said.")
-
-
 class BrainOutputOut(StrictModel):
     id: int
     learner: str = Field(description="The slug of the learning feature that produced it.")
@@ -240,6 +237,7 @@ class BrainOutputOut(StrictModel):
                         "act on it.")
     status_at: dt.datetime | None = None
     status_by: str = Field("", description="Who set its status.")
+    status_why: str = Field("", description="Why, in their words, if they said. Its learner's next runs are told it.")
     key: str = Field("", description="What makes a repeat the same thing: a repeat folds into an open or accepted one.")
     seen: int = Field(1, description="How many emits folded into it, the first included.")
     last_seen_at: dt.datetime | None = Field(None, description="When a learning run last read of it, which may be long "
@@ -283,8 +281,6 @@ class BrainOutputOut(StrictModel):
     outcome: BrainOutcomeOut | None = Field(None, description="For a done finding with an outcome signal (its "
                                             "`body.outcome_signal`, else its `fix_belongs.agent`'s failed runs): "
                                             "whether that number moved after the fix.")
-    useful: bool | None = Field(None, description="What you said to \"was this useful to you?\", if anything.")
-    may_say_useful: bool = Field(False, description="Whether you may say so (`/useful`): a person, as themselves.")
     after: str = Field("", description="For a done finding, what happened since: came_back (a later finding repeats it), "
                        "watching (done less than two weeks ago) or quiet (not seen again).")
     record: BrainRecord | None = Field(None, description="Of the predictions its learner made as sure as this and "
@@ -753,6 +749,9 @@ class BrainOutputStatusIn(StrictModel):
                                 "body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.")
     worth_knowing: str | None = Field(None, max_length=300, description="With `done`: one line for the people who read the "
                                "finding, about something they should know and need not answer. Shown on it.")
+    why: str | None = Field(None, max_length=2000, description="The reason, in the person's own words: why it is not worth "
+                            "fixing, say. Shown on the finding and told to its learner's next runs, so it is "
+                            "applied to findings like it.")
 
 
 class BrainOutputRefsIn(StrictModel):
@@ -971,6 +970,7 @@ class BrainRunContextFinding(StrictModel):
     title: str = ""
     seen: int = 1
     last_seen_at: str = Field("", description="ISO time a run last saw it.")
+    why: str = Field("", description="What the people it is for said of it when they set where it stands, in their words.")
 
 
 class BrainRunContextDismissed(StrictModel):
@@ -979,6 +979,7 @@ class BrainRunContextDismissed(StrictModel):
     key: str
     title: str = ""
     dismissed_at: str = Field("", description="ISO time it was dismissed.")
+    why: str = Field("", description="What the people it is for said of it when they set where it stands, in their words.")
 
 
 class BrainRunContextPrediction(StrictModel):
@@ -1163,8 +1164,6 @@ class BrainTargetScore(StrictModel):
     precision: float | None = Field(None, description="(accepted + done) / (accepted + done + dismissed) over these "
                                     "weeks; null while none was decided.")
     by_people: int = Field(0, description="Of those decided, how many a person decided; an agent decided the rest.")
-    useful: int = Field(0, description="Of the findings made in these weeks, how many somebody found useful to them.")
-    not_useful: int = Field(0, description="How many somebody said were not useful to them.")
     quiet: str = Field("", description="Why it has never run, in words, for one that is on and has not; else empty.")
     open_now: int = Field(0, description="Open or accepted now and fresh.")
     faded_now: int = Field(0, description="Open or accepted now but faded: no run re-saw it within its type's window.")

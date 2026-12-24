@@ -250,7 +250,7 @@ def test_the_scorecard_counts_each_target_s_findings_by_week_and_status(w):
     assert (t["accepted"], t["done"], t["dismissed"], t["open"]) == (1, 1, 2, 2)
     assert t["precision"] == 0.5 and t["came_back"] == 1
     assert (t["open_now"], t["faded_now"]) == (2, 1)
-    assert (t["by_people"], t["useful"], t["not_useful"]) == (4, 0, 0)
+    assert t["by_people"] == 4
     assert sum(wk["dismissed"] for wk in t["weeks"]) == 2 and t["weeks"][-1]["open"] == 2
 
 
@@ -290,3 +290,25 @@ def test_a_finding_without_its_target_takes_the_workspace_s_window_never_an_agen
     whole = aim(w["sys"], w["ws"], by=w["owner"])
     BrainTarget.objects.filter(pk=whole.pk).update(fade_days=77)
     assert findings.fade_days_of(BrainOutput(capability=w["sys"], workspace=w["ws"], body={})) == 77
+
+
+def test_the_reason_a_person_gives_reaches_the_learners_next_run(w):
+    run, _ = _run(w)
+    out = BrainOutput.objects.create(capability=w["sys"], workspace=w["ws"], kind="finding", subject_type="system",
+                                     subject=run.subject, title="Slow page", key="page:slow")
+
+    def put(**body):
+        r = _c(w["owner"]).post(f"/api/w/acme/brain/outputs/{out.pk}/status", body, content_type=J)
+        assert r.status_code == 200, r.content
+        return r.json()
+
+    assert put(status="open", why="Real, but only on Mondays.")["status_why"] == "Real, but only on Mondays."   # nothing decided
+    assert context.document(run)["open_findings"][0]["why"] == "Real, but only on Mondays."
+    assert put(status="dismissed", why='Under a second is fine.\nDon\'t "raise" these.')["status"] == "dismissed"
+    [gone] = context.document(run)["dismissed_findings"]
+    assert gone["why"] == 'Under a second is fine. Don\'t "raise" these.'
+    assert 'People said: "Under a second is fine. Don\'t \\"raise\\" these."' in "\n".join(context._dismissed_lines(
+        context.document(run)))
+    assert put(status="open")["status_why"] == ""                             # undone: the reason goes with it
+    long = put(status="dismissed", why="x" * 900)["status_why"]
+    assert len(long) == 900 and "cut; `get_output`" in context._dismissed_lines(context.document(run))[1]

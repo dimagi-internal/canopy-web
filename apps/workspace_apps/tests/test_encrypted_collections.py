@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.db import connection
+from django.utils import timezone
 
 from apps.agents import app_entries
 from apps.agents.credentials import vault_members, workspace_vaults
@@ -20,7 +21,7 @@ from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.workspace_apps import manifest as mf
 from apps.workspace_apps import encrypted_records, services, template_diff
 from apps.workspace_apps.agent_host import Host
-from apps.workspace_apps.models import AppInstallation, AppRecord, AppRecordEvent, AppRoleGrant
+from apps.workspace_apps.models import AppInstallation, AppRecord, AppRecordEvent, AppRoleGrant, AppScheduledEmail
 from apps.workspaces.models import WorkspaceMembership
 from cryptography.hazmat.primitives.asymmetric import ec
 from tests.fixtures.vault_zk import ref
@@ -368,6 +369,94 @@ def test_resealing_never_changes_a_record_already_under_the_current_key(ledger):
     assert AppRecord.objects.get(pk=row["id"]).data["_sealed"] == row["_sealed"]
 
 
+# --- a holder replaces their own vault key ---------------------------------------------------
+
+
+def _replace_vault_key(who, priv, **body):
+    """`who`'s browser puts `priv` in place of their vault key, sealed by a passphrase."""
+    seal = ref.seal_user_key_2skd(os.urandom(32), str(who.user.pk), "a passphrase", os.urandom(16), os.urandom(16), os.urandom(12))
+    return who.client.put("/api/vault/keyset", {"public_jwk": ref.jwk(priv.public_key()), "replace": True,
+                                                "seals": [seal], **body}, content_type=J)
+
+
+def _carried(who, priv, to=None):
+    """`who`'s copy of the app's key, opened with their vault key and wrapped to the new one, `priv`."""
+    [held] = who.client.get("/api/vault/app-keys").json()
+    assert held["binding_id"] == who.bind
+    vk = ref.unwrap_ecdh_es(held["wrap"], who.priv, ref.member_info(who.bind, held["kv"], str(who.user.pk)))
+    return {"vault_id": held["vault_id"], "kv": held["kv"],
+            "wrap": who.wrap(vk, held["kv"], pub=(to or priv).public_key())["wrap"]}
+
+
+def _new_key():
+    return ec.generate_private_key(ec.SECP256R1())
+
+
+def test_the_only_holder_does_not_lose_the_data_unasked(ledger):
+    row = _add(ledger, {"title": MARK})
+    [held] = ledger.me.client.get("/api/vault/app-keys").json()
+    assert (held["name"], held["workspace"], held["others"]) == ("Ledger", "dimagi", [])
+    r = _replace_vault_key(ledger.me, _new_key())
+    assert (r.status_code, r.json()["error"]) == (409, "app_data_at_stake"), r.content
+    assert "Ledger" in r.json()["detail"]
+    _, dks = ledger.me.open()  # their key and their copy are as they were
+    assert ledger.me.read(dks, row) == {"title": MARK}
+    assert _replace_vault_key(ledger.me, _new_key(), leave_app_data=True).status_code == 200
+    assert not VaultKeyWrap.objects.filter(vault=ledger.inst.vault).exists()
+
+
+def test_a_copy_sent_with_the_new_vault_key_opens_the_same_data(ledger):
+    row = _add(ledger, {"title": MARK})
+    priv = _new_key()
+    r = _replace_vault_key(ledger.me, priv, app_copies=[_carried(ledger.me, priv)])
+    assert r.status_code == 200, r.content
+    ledger.me.priv = priv
+    _, dks = ledger.me.open()
+    assert ledger.me.read(dks, row) == {"title": MARK}
+
+
+def test_a_copy_that_would_not_fit_the_new_key_changes_nothing(ledger):
+    priv, other = _new_key(), _new_key()
+    good = _carried(ledger.me, priv)
+    for bad in ([_carried(ledger.me, priv, to=other) | {"kv": 7}], [good, good],
+                [good | {"vault_id": "00000000-0000-0000-0000-000000000000"}]):
+        assert _replace_vault_key(ledger.me, priv, app_copies=bad).status_code in (409, 422)
+        ledger.me.open()
+
+
+def test_with_another_holder_a_new_vault_key_waits_to_be_let_in(ledger):
+    _give(ledger.inst, ledger.admin, ledger.admin)
+    boss = Holder(ledger.inst, ledger.admin, _keyset(ledger.admin))
+    r = ledger.me.client.post(f"{V}/wraps", {"kv": 1, "wraps": [
+        ledger.me.wrap(ledger.vk, 1, ledger.admin, boss.priv.public_key())]}, content_type=J)
+    assert r.status_code == 200, r.content
+    assert ledger.me.client.get("/api/vault/app-keys").json()[0]["others"] == [ledger.admin.email]
+    assert boss.client.get("/api/vault/app-keys").json()[0]["others"] == [ledger.me.user.email]
+    assert _replace_vault_key(ledger.me, _new_key()).status_code == 200
+    pending = boss.client.get(V).json()["zk"]["pending"]
+    assert str(ledger.me.user.pk) in [p["target"] for p in pending]
+    # Now the last one: someone waiting is not someone who can let them back in.
+    assert _replace_vault_key(boss, _new_key()).status_code == 409
+    # A copy made for the key they had before is refused: it would open for nobody and stop a good one.
+    stale = boss.wrap(ledger.vk, 1, ledger.me.user, ledger.me.priv.public_key()) | {"recipient_jkt": ref.jkt(ledger.me.priv.public_key())}
+    r = boss.client.post(f"{V}/wraps", {"kv": 1, "wraps": [stale]}, content_type=J)
+    assert (r.status_code, r.json()["error"]) == (409, "zk_recipient_changed"), r.content
+
+
+def test_a_role_taken_away_for_a_while_does_not_cost_the_only_copy(ledger):
+    row = _add(ledger, {"title": MARK})
+    AppRoleGrant.objects.filter(installation=ledger.inst, user=ledger.me.user).delete()
+    assert ledger.me.client.get(V).status_code == 403
+    priv = _new_key()
+    assert _replace_vault_key(ledger.me, priv).status_code == 409
+    assert _replace_vault_key(ledger.me, priv, app_copies=[_carried(ledger.me, priv)]).status_code == 200
+    ledger.me.priv = priv
+    assert ledger.me.client.get(V).status_code == 403  # the copy opens nothing without the role
+    _give(ledger.inst, ledger.me.user, ledger.admin)
+    _, dks = ledger.me.open()
+    assert ledger.me.read(dks, row) == {"title": MARK}
+
+
 # --- turning it on and off -------------------------------------------------------------------
 
 
@@ -403,6 +492,69 @@ def test_a_version_cannot_stop_encrypting_what_is_stored(ledger):
         services.release(ledger.inst, manifest=clear, user=ledger.admin, may_widen=True)
     _act(ledger.me.client, "drop_entry", {}, record=row["id"], base=S)
     services.release(ledger.inst, manifest=clear, user=ledger.admin, may_widen=True)
+
+
+def test_a_version_cannot_drop_a_collection_that_holds_sealed_records(ledger):
+    """Its records would sit under a data key the next key change deletes."""
+    two = _with(lambda m: (m["collections"].update(plan={"read": "keeper", "encrypted": True, "fields": {"x": {"type": "text"}}}),
+                           m["actions"].update(add_plan={"role": "keeper", "op": "create", "collection": "plan", "input": ["x"]}),
+                           m.update(version="2")))
+    services.release(ledger.inst, manifest=two, user=ledger.admin, may_widen=True)
+    r = _act(ledger.me.client, "add_plan", ledger.me.seal(ledger.dk, 1, {"x": MARK}, collection="plan"), base=S)
+    assert r.status_code == 200, r.content
+    with pytest.raises(services.Refused, match="plan holds encrypted records"):
+        services.release(ledger.inst, manifest=_with(lambda m: m.update(version="3")), user=ledger.admin, may_widen=True)
+    with pytest.raises(services.Refused, match="plan holds encrypted records"):
+        services.rollback(ledger.inst, number=1, user=ledger.admin, may_widen=True)
+
+
+def test_turning_it_on_empties_held_emails_and_the_history_of_deleted_records(ledger):
+    """`note` is encrypted later, when its only remaining trace is history and an email not sent yet."""
+    c = _client(ledger.editor)
+    kept, gone = (_act(c, "add_note", {"body": f"{MARK}{i}"}, base=S).json()["id"] for i in range(2))
+    AppScheduledEmail.objects.create(installation=ledger.inst, record_id=kept, action="add_note", to="a@dimagi.com",
+                                     subject=MARK, body=MARK, send_at=timezone.now())
+    AppRecordEvent.objects.create(installation=ledger.inst, record_ref=gone, collection="note", action="x", op="delete",
+                                  changes={"body": MARK})
+    AppRecord.objects.filter(pk=gone).delete()
+
+    def encrypt(m):
+        m["collections"]["note"].update(read="keeper", encrypted=True)
+        m["actions"]["add_note"].update(role="keeper")
+        m.update(version="2")
+    services.release(ledger.inst, manifest=_with(encrypt), user=ledger.admin, may_widen=True)
+    ledger.inst.refresh_from_db()
+    _reseal_all(ledger.me, {1: ledger.dk}, 1)
+    assert MARK not in str(list(AppRecordEvent.objects.filter(installation=ledger.inst).values()))
+    assert not AppScheduledEmail.objects.exists()
+
+    # With no record left at all, going live is what empties it.
+    more = _with(encrypt)
+    more["collections"]["old"] = {"read": "keeper", "fields": {"x": {"type": "text"}}}
+    more["version"] = "3"
+    services.release(ledger.inst, manifest=more, user=ledger.admin, may_widen=True)
+    AppRecordEvent.objects.create(installation=ledger.inst, record_ref=1, collection="old", action="x", op="delete",
+                                  changes={"x": MARK})
+    more["collections"]["old"]["encrypted"] = True
+    more["version"] = "4"
+    services.release(ledger.inst, manifest=more, user=ledger.admin, may_widen=True)
+    assert MARK not in str(list(AppRecordEvent.objects.filter(installation=ledger.inst).values()))
+
+
+def test_a_collection_whose_records_hold_files_is_not_encrypted_around_them(world):
+    with_file = _with(lambda m: (m["collections"]["entry"].pop("encrypted"),
+                                 m["collections"]["entry"]["fields"].update(doc={"type": "file"})))
+    inst = _install(world, with_file)
+    AppRecord.objects.create(installation=inst, collection="entry", data={"title": "a", "doc": 7})
+    with pytest.raises(services.Refused, match="records with files"):
+        services.release(inst, manifest=_with(lambda m: m.update(version="2")), user=world["admin"], may_widen=True)
+
+
+def test_one_record_that_cannot_be_replaced_holds_up_no_other(ledger):
+    ids = sorted(_add(ledger, {"title": str(i)})["id"] for i in range(3))
+    assert _rotate(ledger)[3].status_code == 200
+    page = lambda after: [r["id"] for r in ledger.me.client.get(f"{V}/reseal?after={after}").json()]  # noqa: E731
+    assert (page(0), page(ids[0]), page(ids[2])) == (ids, ids[1:], [])
 
 
 def test_a_new_unencrypted_place_beside_encrypted_data_is_an_admins_to_publish():
@@ -451,6 +603,8 @@ def test_people_follows_the_roles_that_read(world):
     (lambda m: m["collections"]["entry"].update(read="member"), "role of its own"),
     (lambda m: m["collections"]["entry"].update(public={"fields": ["title"]}), "no public projection"),
     (lambda m: m["collections"]["entry"].update(personal=True), "not personal"),
+    (lambda m: (m["roles"].update(other={"description": "x"}), m["collections"].update(
+        more={"read": "other", "encrypted": True, "fields": {"x": {"type": "text"}}})), "same roles must read"),
     (lambda m: m["collections"]["entry"]["fields"].update(doc={"type": "file"}), "holds no files"),
     (lambda m: m["collections"]["entry"]["fields"].update(n={"type": "ref", "collection": "note"}), "number field"),
     (lambda m: m["collections"]["note"]["fields"].update(e={"type": "ref", "collection": "entry"}), "number field"),

@@ -284,6 +284,7 @@ def _make_live(inst: AppInstallation, v: AppVersion) -> None:
     inst.live, inst.manifest, inst.name = v, m, m["name"]
     encrypted_records.ensure_vault(inst, m)
     inst.save()
+    encrypted_records.went_live(inst)
 
 
 def manifest_for(inst: AppInstallation, space: str) -> dict:

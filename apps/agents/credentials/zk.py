@@ -933,7 +933,8 @@ def _setup(how: str, seals: list, browser: str) -> dict:
 
 
 def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False,
-               succession: dict | None = None, browser: str = "", rsa: dict | None = None):
+               succession: dict | None = None, browser: str = "", rsa: dict | None = None,
+               app_copies: list[dict] | None = None, leave_app_data: bool = False):
     """Create or extend the caller's keyset. Changing the PUBLIC key is a new
     identity: it needs `replace`, and drops every member wrap to the old one
     (those agents then list the person as pending). With `succession` ({issued_at,
@@ -947,10 +948,13 @@ def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False,
     `public_jwk`. Kept when omitted; dropped with the P-256 key it was bound to, unless a
     new one comes with the new key (`_settle_rsa` holds the seal invariant).
 
+    `app_copies` ([{vault_id, kv, wrap}]): with `replace`, the person's copies of apps' keys, wrapped to
+    the new key and stored with it (`app_keys`); `leave_app_data` accepts losing data only they can open.
+
     A login that is not a person writes one only as an agent's TEST vault key
     (`login_test_key.check_keyset_write`): passphrase seals only, and a second one only
     as a `replace`, which drops everything the old key held (`login_test_key.drop_held`)."""
-    from . import login_test_key  # cycle: login_test_key -> zk (disable)  # noqa: PLC0415
+    from . import app_keys, login_test_key  # cycle: login_test_key -> zk (disable)  # noqa: PLC0415
 
     def _test_key_check(exists: bool) -> None:
         try:
@@ -994,6 +998,7 @@ def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False,
                 raise ZkError(409, "zk_keyset_exists",
                               "you already have a vault key; send replace: true to start a new one "
                               "(every agent must then grant you again)")
+            app_keys.before_replace(user, app_copies or [], leave=leave_app_data)
             forget_member_wraps(user)
             if not login_test_key.is_person(user):
                 # A test key's new key starts with nothing the old one was given.
@@ -1022,4 +1027,6 @@ def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False,
             _settle_rsa(ks, rsa_fields)
             ks.save(update_fields=["public_jwk", "seals", "replaced_at", "successions", "key_setup",
                                    *_RSA_FIELDS, "updated_at"])
+            if changed:
+                app_keys.after_replace(user, app_copies or [])
     return ks

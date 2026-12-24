@@ -32,7 +32,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 
 from . import access, services
-from .models import LIVE, AppInstallation, AppRecord, AppRecordEvent
+from .models import LIVE, AppInstallation, AppRecord, AppRecordEvent, AppScheduledEmail
 
 SEALED_KEYS = frozenset({"_sealed", "_uid", "_dk"})
 APPROVED_VERSION = "~approved-version"
@@ -103,7 +103,10 @@ def current_data_key(vault: Vault) -> int:
 
 
 def _records(inst: AppInstallation):
-    return AppRecord.objects.filter(installation=inst, space=LIVE, collection__in=collections(inst.manifest))
+    """Every live record of an encrypted collection, and any sealed one besides: a data key is deleted only once
+    nothing is sealed under it, whatever the live version declares."""
+    return AppRecord.objects.filter(Q(collection__in=collections(inst.manifest)) | Q(data__has_key="_sealed"),
+                                    installation=inst, space=LIVE)
 
 
 def _clear(inst: AppInstallation):
@@ -214,7 +217,8 @@ def act(inst: AppInstallation, spec: dict, *, action: str, record_id: int | None
 
 def _scrub_history(inst: AppInstallation) -> None:
     """Empty what the history of these collections kept from before they were encrypted: the values an action wrote
-    and the emails it sent. That each thing happened, when, and by whom stays."""
+    and the emails it sent, or was still to send. That each thing happened, when, and by whom stays."""
+    AppScheduledEmail.objects.filter(installation=inst, record__collection__in=collections(inst.manifest)).delete()
     (AppRecordEvent.objects.filter(installation=inst, space=LIVE, collection__in=collections(inst.manifest))
      .filter(~Q(changes={}) | ~Q(effects=[])).update(changes={}, effects=[]))
 
@@ -256,12 +260,13 @@ def _settle(inst: AppInstallation, vault: Vault, dk: int) -> dict:
     return {"clear": clear, "stale": stale}
 
 
-def to_reseal(inst: AppInstallation, *, user, limit: int = 50) -> list[dict]:
-    """Some of the records `reseal` still has to replace, as stored, with the collection each is in."""
+def to_reseal(inst: AppInstallation, *, user, after: int = 0, limit: int = 50) -> list[dict]:
+    """Some of the records `reseal` still has to replace, as stored, with the collection each is in: those past id
+    `after`, so one that cannot be replaced holds up no other."""
     _require_holder(inst, user)
     dk = current_data_key(inst.vault)
-    ids = [*_clear(inst).order_by("pk").values_list("pk", flat=True)[:limit],
-           *_stale(inst, dk).order_by("pk").values_list("pk", flat=True)[:limit]][:limit]
+    ids = sorted([*_clear(inst).filter(pk__gt=after).order_by("pk").values_list("pk", flat=True)[:limit],
+                  *_stale(inst, dk).filter(pk__gt=after).order_by("pk").values_list("pk", flat=True)[:limit]])[:limit]
     return [{"id": r.pk, "collection": r.collection, "updated_at": r.updated_at.isoformat(), "data": r.data}
             for r in AppRecord.objects.filter(pk__in=ids).order_by("pk")]
 
@@ -334,12 +339,24 @@ def approve_version(inst: AppInstallation, *, kv: int, values: list, user) -> No
 
 
 def refuse_unsealing(inst: AppInstallation, m: dict) -> None:
-    """A version may not stop encrypting a collection that holds sealed records: they would be unreadable."""
-    if inst.vault_id is None:
-        return
-    kept = {c for c in m.get("collections") or {} if not m["collections"][c].get("encrypted")}
-    held = (AppRecord.objects.filter(installation=inst, space=LIVE, collection__in=kept, data__has_key="_sealed")
-            .values_list("collection", flat=True).distinct())
+    """A version may not leave stored records where they cannot be read, or unencrypted. It may not stop encrypting, or
+    drop, a collection that holds sealed records; nor encrypt one whose records hold files, which stay as they are."""
+    held = (AppRecord.objects.filter(installation=inst, space=LIVE, data__has_key="_sealed")
+            .exclude(collection__in=collections(m)).values_list("collection", flat=True).distinct())
     if held:
-        raise services.Refused(f"{', '.join(sorted(held))} holds encrypted records, so this version cannot make it "
-                               "unencrypted: delete them first, or keep it encrypted", status=409)
+        raise services.Refused(f"{', '.join(sorted(held))} holds encrypted records, so this version cannot remove it or "
+                               "make it unencrypted: delete them first, or keep it encrypted", status=409)
+    for c in sorted(collections(m) - collections(inst.manifest)):
+        was = ((inst.manifest.get("collections") or {}).get(c) or {}).get("fields") or {}
+        files = [f for f, spec in was.items() if spec.get("type") == "file"]
+        rows = AppRecord.objects.filter(installation=inst, space=LIVE, collection=c).values_list("data", flat=True)
+        if files and any(d.get(f) for d in rows.iterator() for f in files):
+            raise services.Refused(f"{c} holds records with files, and a file is stored unencrypted, so this version "
+                                   "cannot encrypt it: keep them in a collection of their own", status=409)
+
+
+def went_live(inst: AppInstallation) -> None:
+    """A version just went live. A collection it encrypts may hold no record any more, only a history that still says
+    what they said, and nothing else would come by to empty it."""
+    if inst.vault_id and collections(inst.manifest) and inst.vault.kv:
+        _settle(inst, inst.vault, current_data_key(inst.vault))

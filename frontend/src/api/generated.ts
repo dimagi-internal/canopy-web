@@ -4903,7 +4903,10 @@ export interface paths {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** Records still to be sealed under the app's current key */
+        /**
+         * Records still to be sealed under the app's current key
+         * @description A page of them, by id, past `after`.
+         */
         readonly get: operations["list_workspace_app_reseal"];
         readonly put?: never;
         /** Replace records with the same ones sealed under the app's current key */
@@ -11581,7 +11584,9 @@ export interface paths {
          * @description `{public_jwk, seals, replace}`. `seals` replaces the stored list; each
          *     must name one of the caller's passkeys. A different `public_jwk` from the
          *     stored one is 409 `zk_keyset_exists` unless `replace` is true, which also
-         *     drops every agent's member wrap to the old key.
+         *     drops every agent's member wrap to the old key. Copies of apps' keys sent with it
+         *     (`app_copies`) move to the new key; 409 `app_data_at_stake` when that would leave an
+         *     app's data nobody can open, unless `leave_app_data`.
          *
          *     An agent's own login, while its test vault key is on (`PUT /api/vault/test-key`),
          *     makes its key here with passphrase seals only, and with no passkey step-up (it
@@ -11591,6 +11596,27 @@ export interface paths {
          *     409 `test_key_exists`, 422 `test_key_passphrase_only`).
          */
         readonly put: operations["put_vault_keyset"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/vault/app-keys": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The apps whose encrypted data I hold a key to
+         * @description Before you replace your vault key: your copy of each app's key, for your browser to
+         *     re-wrap to the new one and send with it (`PUT /keyset`, `app_copies`).
+         */
+        readonly get: operations["my_app_keys"];
+        readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
@@ -24905,31 +24931,10 @@ export interface paths {
          *     about you; an admin agent in its own turn, a system or project finding where it and its person manage learning.
          *     A repeat later folds into it while it is open or accepted. Every change is in its workspace's log. With `done`, an
          *     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
-         *     back from `done` to open or accepted is reopened: its fix did not do it.
+         *     back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
+         *     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
          */
         readonly post: operations["set_output_status"];
-        readonly delete?: never;
-        readonly options?: never;
-        readonly head?: never;
-        readonly patch?: never;
-        readonly trace?: never;
-    };
-    readonly "/api/brain/outputs/{output_id}/useful": {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path?: never;
-            readonly cookie?: never;
-        };
-        readonly get?: never;
-        /**
-         * Say whether something learning produced was useful to you
-         * @description Your own yes or no on one learning output you may read; null takes it back. Only a person, as themselves: an
-         *     agent's opinion of its own work would tell nobody whether learning works. It changes nothing about the finding; the
-         *     scorecard counts it per learner.
-         */
-        readonly put: operations["say_output_useful"];
-        readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -24969,17 +24974,18 @@ export interface paths {
         /**
          * What asking an agent about a finding would do
          * @description Before the button is pressed: the agents you may ask, the one this is about (`agent`, else the operator whose
-         *     run found it, or the learner's operator placed nearest the finding's workspace), and for a fix and for a check
-         *     (`check`) the words on the button, exactly what happens, and the brief it sends word for word. Changes nothing.
+         *     run found it, or the learner's operator placed nearest the finding's workspace), for a fix, for a check
+         *     (`check`) and for talking it over (`talk`) the words on the button, exactly what happens, and the brief it sends word for word. Changes nothing.
          */
         readonly get: operations["get_output_fix_plan"];
         readonly put?: never;
         /**
-         * Ask an agent to fix a finding, or to check whether it is already fixed
+         * Ask an agent to fix a finding, check whether it is fixed, or talk it over
          * @description Starts your conversation about this finding with `agent` (one of the plan's `agents`; left out, its learner's
          *     operator), or continues the one you have with it, with the brief `GET …/fix` shows. To `fix`: the agent fixes it
          *     and opens a pull request, and the finding becomes `accepted` (Being fixed). To `check`: it looks whether it is already
-         *     fixed and changes nothing, and the finding stays as it is. For a finding that asks a question, `answers` is your
+         *     fixed and changes nothing, and the finding stays as it is. To `talk`: the agent answers you about it and starts
+         *     nothing you did not ask for there. For a finding that asks a question, `answers` is your
          *     yes to it; `note` is anything else you want to say to the agent. An agent that manages learning there sets the finding
          *     done itself; any other tells you, and you do. Only a person asks: an agent would be starting itself.
          */
@@ -35888,6 +35894,8 @@ export interface components {
             readonly wrap: {
                 readonly [key: string]: unknown;
             };
+            /** Recipient Jkt */
+            readonly recipient_jkt?: string | null;
         };
         /** ZkEndorsementIn */
         readonly ZkEndorsementIn: {
@@ -48054,6 +48062,20 @@ export interface components {
             /** Sealed */
             readonly sealed: boolean;
         };
+        /** AppKeyCopyIn */
+        readonly AppKeyCopyIn: {
+            /**
+             * Vault Id
+             * Format: uuid
+             */
+            readonly vault_id: string;
+            /** Kv */
+            readonly kv: number;
+            /** Wrap */
+            readonly wrap: {
+                readonly [key: string]: unknown;
+            };
+        };
         /** VaultKeysetIn */
         readonly VaultKeysetIn: {
             /** Public Jwk */
@@ -48077,6 +48099,38 @@ export interface components {
             readonly rsa?: {
                 readonly [key: string]: unknown;
             } | null;
+            /**
+             * App Copies
+             * @default []
+             */
+            readonly app_copies: readonly components["schemas"]["AppKeyCopyIn"][];
+            /**
+             * Leave App Data
+             * @default false
+             */
+            readonly leave_app_data: boolean;
+        };
+        /** AppKeyCopyOut */
+        readonly AppKeyCopyOut: {
+            /**
+             * Vault Id
+             * Format: uuid
+             */
+            readonly vault_id: string;
+            /** Binding Id */
+            readonly binding_id: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Kv */
+            readonly kv: number;
+            /** Wrap */
+            readonly wrap: {
+                readonly [key: string]: unknown;
+            };
+            /** Others */
+            readonly others: readonly string[];
         };
         /** VaultRsaKeyIn */
         readonly VaultRsaKeyIn: {
@@ -52749,6 +52803,12 @@ export interface components {
              */
             readonly status_by: string;
             /**
+             * Status Why
+             * @description Why, in their words, if they said. Its learner's next runs are told it.
+             * @default
+             */
+            readonly status_why: string;
+            /**
              * Key
              * @description What makes a repeat the same thing: a repeat folds into an open or accepted one.
              * @default
@@ -52874,17 +52934,6 @@ export interface components {
             readonly fix_refs?: readonly components["schemas"]["BrainFixRef"][];
             /** @description For a done finding with an outcome signal (its `body.outcome_signal`, else its `fix_belongs.agent`'s failed runs): whether that number moved after the fix. */
             readonly outcome?: components["schemas"]["BrainOutcomeOut"] | null;
-            /**
-             * Useful
-             * @description What you said to "was this useful to you?", if anything.
-             */
-            readonly useful?: boolean | null;
-            /**
-             * May Say Useful
-             * @description Whether you may say so (`/useful`): a person, as themselves.
-             * @default false
-             */
-            readonly may_say_useful: boolean;
             /**
              * After
              * @description For a done finding, what happened since: came_back (a later finding repeats it), watching (done less than two weeks ago) or quiet (not seen again).
@@ -69338,14 +69387,11 @@ export interface components {
              * @description With `done`: one line for the people who read the finding, about something they should know and need not answer. Shown on it.
              */
             readonly worth_knowing?: string | null;
-        };
-        /** BrainOpinionIn */
-        readonly BrainOpinionIn: {
             /**
-             * Useful
-             * @description Whether it was useful to you; null takes back what you said.
+             * Why
+             * @description The reason, in the person's own words: why it is not worth fixing, say. Shown on the finding and told to its learner's next runs, so it is applied to findings like it.
              */
-            readonly useful: boolean | null;
+            readonly why?: string | null;
         };
         /** BrainOutputRefsIn */
         readonly BrainOutputRefsIn: {
@@ -69398,6 +69444,8 @@ export interface components {
             readonly agent?: components["schemas"]["BrainOutputAgent"] | null;
             /** @description Asking the same agent only whether it is already fixed: it changes nothing but the finding, when it is. */
             readonly check?: components["schemas"]["BrainOutputCheckPlan"] | null;
+            /** @description Talking it over with the same agent: it answers and starts nothing until you ask it there. */
+            readonly talk?: components["schemas"]["BrainOutputCheckPlan"] | null;
             /**
              * Label
              * @description The words on the button.
@@ -69448,11 +69496,11 @@ export interface components {
             readonly agent: string;
             /**
              * Purpose
-             * @description `fix` it, or only `check` whether it is already fixed.
+             * @description `fix` it, only `check` whether it is already fixed, or `talk` it over, which starts no work.
              * @default fix
              * @enum {string}
              */
-            readonly purpose: "fix" | "check";
+            readonly purpose: "fix" | "check" | "talk";
             /**
              * Answers
              * @description With `fix`: the question you are saying yes to, exactly as the plan gave it. Refused (409) if the finding asks something else by now. Left out of one that asks, the agent is told the question is still open.
@@ -70535,6 +70583,12 @@ export interface components {
              * @default
              */
             readonly dismissed_at: string;
+            /**
+             * Why
+             * @description What the people it is for said of it when they set where it stands, in their words.
+             * @default
+             */
+            readonly why: string;
         };
         /** BrainRunContextFinding */
         readonly BrainRunContextFinding: {
@@ -70563,6 +70617,12 @@ export interface components {
              * @default
              */
             readonly last_seen_at: string;
+            /**
+             * Why
+             * @description What the people it is for said of it when they set where it stands, in their words.
+             * @default
+             */
+            readonly why: string;
         };
         /** BrainRunContextGroup */
         readonly BrainRunContextGroup: {
@@ -70902,18 +70962,6 @@ export interface components {
              * @default 0
              */
             readonly by_people: number;
-            /**
-             * Useful
-             * @description Of the findings made in these weeks, how many somebody found useful to them.
-             * @default 0
-             */
-            readonly useful: number;
-            /**
-             * Not Useful
-             * @description How many somebody said were not useful to them.
-             * @default 0
-             */
-            readonly not_useful: number;
             /**
              * Quiet
              * @description Why it has never run, in words, for one that is on and has not; else empty.
@@ -80006,7 +80054,9 @@ export interface operations {
     };
     readonly list_workspace_app_reseal: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly after?: number;
+            };
             readonly header?: never;
             readonly path: {
                 readonly workspace: string;
@@ -89770,6 +89820,26 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["VaultKeysetOut"];
+                };
+            };
+        };
+    };
+    readonly my_app_keys: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["AppKeyCopyOut"][];
                 };
             };
         };
@@ -106316,50 +106386,6 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             readonly 422: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readonly say_output_useful: {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path: {
-                readonly output_id: number;
-            };
-            readonly cookie?: never;
-        };
-        readonly requestBody: {
-            readonly content: {
-                readonly "application/json": components["schemas"]["BrainOpinionIn"];
-            };
-        };
-        readonly responses: {
-            /** @description OK */
-            readonly 200: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/json": components["schemas"]["BrainOutputOut"];
-                };
-            };
-            /** @description Forbidden */
-            readonly 403: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Not Found */
-            readonly 404: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

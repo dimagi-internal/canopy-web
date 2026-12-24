@@ -303,6 +303,30 @@ def test_a_task_packed_at_last_closes_only_when_it_held_no_work(ctx, over, close
         assert "restore it into the session" in alerts[0].details and "Save anything you need" in alerts[0].body
 
 
+@pytest.mark.parametrize("over, closes", [(CLEAN, True), ({**CLEAN, "untracked_files": ["notes.md"]}, False)])
+def test_a_pack_an_older_instance_recorded_is_finished_by_the_migration(ctx, over, closes):
+    """An instance older than 0092 recorded the pack and left the task kept as unpackable."""
+    import importlib
+
+    from django.apps import apps as registry
+
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    _could_not_pack(ctx, h)
+    SessionHandoff.objects.filter(pk=h.pk).update(
+        capture_status=SessionHandoff.CAPTURED, manifest=_manifest(**over))
+    _newer_code(ctx)
+    assert _due(ctx) == [], "packed, so never asked for again"
+    importlib.import_module("apps.canopy_sessions.migrations.0093_finish_late_packs").forwards(registry, None)
+    h.refresh_from_db()
+    if closes:
+        (due,) = _due(ctx)
+        assert due["close"] and not due["capture"]
+    else:
+        assert h.close_status == SessionHandoff.KEPT and "restore it into the session" in h.close_error
+
+
 def test_a_source_with_no_worktree_at_all_closes_and_holds_nothing(ctx):
     """No worktree means no work that could be lost: the task is not kept as "the only
     copy", so it never holds a machine that is being emptied."""
@@ -789,6 +813,22 @@ def test_a_cloud_box_closes_by_session_so_coming_back_under_a_new_key_is_live(ct
     assert h.close_status == SessionHandoff.SUPERSEDED
     assert runner_leave.owes(ctx.cloud) == (0, [])
     assert _due(ctx, ctx.cloud) == []
+
+
+@pytest.mark.parametrize(("manifest", "left"), [({"head": "a" * 40, "skipped": []}, SessionHandoff.PENDING),
+                                                ({"local_commits": 1, "skipped": []}, SessionHandoff.KEPT)])
+def test_a_kept_task_packed_since_with_nothing_of_its_own_is_closed(ctx, manifest, left):
+    """Ten tasks stayed "kept" with a pack that had nothing in it, and held their machine for a day."""
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.cloud.id), user=ctx.user)
+    h = s.handoffs.get()
+    SessionHandoff.objects.filter(pk=h.pk).update(
+        capture_status=SessionHandoff.CAPTURED, close_status=SessionHandoff.KEPT, close_error="too big",
+        restore_status="", manifest=manifest, settled_at=timezone.now())
+    HandoffArchive.objects.create(handoff=h, data=b"x")
+    assert [(d["capture"], d["close"]) for d in _due(ctx)] == ([(False, True)] if left == SessionHandoff.PENDING else [])
+    h.refresh_from_db()
+    assert h.close_status == left
 
 
 def test_a_plain_folder_snapshot_is_described_as_files_not_a_branch():

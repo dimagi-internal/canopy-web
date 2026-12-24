@@ -466,7 +466,7 @@ not break:
   behind it. While parked the snapshot is the only copy: every turn of the session is held
   (`routing.transfer_held_q`), a second move takes the same handoff along (`handoff._retarget`), and the
   archive goes after `ARCHIVE_KEEP` like any other (the agent is then told so). Cut-off runs, sessions with a message waiting, sessions
-  an agent's own turns drive, and moves a person asks for start at once.
+  an agent's own thread may continue (`handoff._agent_thread`; a one-off dispatch's may not), and moves a person asks for start at once.
 - **Moving is not reading** (`runner_leave._authority`): emptying a box you administer moves every session
   on it, the ones you cannot read included. You see none of it (the report counts it without a name, its
   `TransferRequest.mover_cannot_read` row keeps no brief), the target must serve the session's own

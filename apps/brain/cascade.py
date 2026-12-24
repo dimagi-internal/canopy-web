@@ -193,7 +193,7 @@ def withdraw(outputs) -> int:
     ids = list(outputs.values_list("pk", flat=True))
     now = timezone.now()
     RederiveRequest.objects.filter(output__in=ids, done_at__isnull=True).update(done_at=now)
-    return BrainOutput.objects.filter(pk__in=ids).update(state=BrainOutput.WITHDRAWN, body={}, title="", judgment={},
+    return BrainOutput.objects.filter(pk__in=ids).update(state=BrainOutput.WITHDRAWN, body={}, title="", status_why="", judgment={},
                                                          updated_at=now)
 
 

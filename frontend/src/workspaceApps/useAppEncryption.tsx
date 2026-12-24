@@ -10,11 +10,13 @@ import {
 import type { Unlocked } from '@/vault/operations'
 import { usePersonTrust } from '@/vault/PersonTrustPrompt'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
+import { IDLE_LOCK_MS, useIdleLock } from './useIdleLock'
 
 /**
  * The key of an app with encrypted collections, for its live member pages (docs/architecture/app-encryption.md):
  * set it up, wait to be let in, unlock it, look at a new version before it opens the data, let others in and
- * change the key. The opened key lives in this hook's state only: a reload, or Lock, forgets it.
+ * change the key. The opened key lives in this hook's state only: a reload, Lock, or a while
+ * without use (`useIdleLock`) forgets it.
  *
  * `gate` stands in for the page until the key is open and the live version is one a holder approved; `bar`
  * sits above the page after that. Both null for an app that needs no key.
@@ -30,8 +32,11 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [left, setLeft] = useState(0)
+  const [idled, setIdled] = useState(false)
   const { unlock, element: unlockPrompt } = useVaultUnlock()
   const { confirm, element: trustPrompt } = usePersonTrust()
+
+  useIdleLock(!!open && !busy, () => { setOpen(null); setIdled(true) })
 
   const load = useCallback(async () => {
     setError('')
@@ -46,6 +51,7 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
     setState(null)
     setOpen(null)
     setLeft(0)
+    setIdled(false)
     if (on) void load()
   }, [on, load])
 
@@ -68,13 +74,18 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
     const todo = s.clear + s.stale
     setLeft(todo)
     if (todo) {
-      resealAll(ref, key, setLeft).then(setLeft, (e: unknown) => setError(`Some records are not encrypted yet: ${message(e)}`))
+      resealAll(ref, key, setLeft).then((still) => {
+        setLeft(0)
+        if (still) setError(`${still} older record${still === 1 ? ' is' : 's are'} not encrypted with the current key yet, because `
+          + `${still === 1 ? 'it does' : 'they do'} not open or ${still === 1 ? 'is' : 'are'} too large. The rest are done.`)
+      }, (e: unknown) => setError(`Some records are not encrypted yet: ${message(e)}`))
     }
   }
   const enter = async (s: AppVault, who: Unlocked) => {
     const key = await openAppVault(s, who)
     setState(s)
     setOpen(key)
+    setIdled(false)
     catchUp(s, key)
   }
   const setUp = () => run('setup', async () => {
@@ -147,7 +158,10 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
 
   if (!open) {
     return { appKey: null, bar: null, gate: card(`Unlock ${app.name}`,
-      <p className="m-0">This app’s data is encrypted. Your passkey opens it in this browser; Canopy cannot.</p>,
+      <p className="m-0">
+        {idled && `Locked after ${IDLE_LOCK_MS / 60_000} minutes without use. `}This app’s data is encrypted. Your passkey
+        opens it in this browser; Canopy cannot.
+      </p>,
       <Button onClick={unlockIt} disabled={!!busy} data-testid="app-key-unlock">{busy ? 'Unlocking…' : 'Unlock'}</Button>) }
   }
 

@@ -35,9 +35,18 @@ export async function getKeyset(): Promise<VaultKeysetOut> {
   return need<VaultKeysetOut>(res, 'Could not load your vault key')
 }
 
+export type AppKeyCopy = components['schemas']['AppKeyCopyOut']
+export type AppKeyCopyIn = components['schemas']['AppKeyCopyIn']
+
+/** My copy of the key of each app whose encrypted data I can open. */
+export async function myAppKeys(): Promise<AppKeyCopy[]> {
+  return Array.from(need<AppKeyCopy[]>(await apiV2.GET('/api/vault/app-keys'), 'Could not list the apps whose encrypted data you hold a key to'))
+}
+
 export async function putKeyset(body: { public_jwk: Record<string, unknown>; seals: Record<string, unknown>[]; replace?: boolean;
                                         succession?: { issued_at: string; sig: string };
-                                        rsa?: Record<string, unknown> }): Promise<VaultKeysetOut> {
+                                        rsa?: Record<string, unknown>;
+                                        app_copies?: AppKeyCopyIn[]; leave_app_data?: boolean }): Promise<VaultKeysetOut> {
   return need<VaultKeysetOut>(await apiV2.PUT('/api/vault/keyset', { body: { replace: false, ...body } as never }), 'Could not save your vault key')
 }
 

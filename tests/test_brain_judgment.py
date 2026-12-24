@@ -11,7 +11,7 @@ from django.utils import timezone
 from pydantic import ValidationError
 
 from apps.brain import context, emit, findings, judgment, reading, scorecard, targets
-from apps.brain.models import BrainOutput, BrainRun
+from apps.brain.models import BrainOutput, BrainRun, BrainSource
 from apps.brain.schemas import BrainJudgmentIn, BrainRunContext
 from apps.events.models import Event
 from tests.fixtures.brain_findings import LINES, finding_world, start_run as _run, tied_chat as _chat
@@ -118,6 +118,44 @@ def test_a_short_repeat_that_adds_a_link_leaves_the_finding_s_words(w):
     # the link it already has is no news, so what differs is the words: they are taken, still as one sighting
     assert short("https://github.com/x/y/pull/2", "said better").body["what_happened"] == "said better"
     assert BrainOutput.objects.get(pk=first.pk).seen == 1
+
+
+def _shipped_in(src, *actions, number=7):
+    """The session behind `src` did this to pull request x/y#`number`."""
+    session = BrainSource.objects.get(pk=src).session
+    session.activity = {"prs": [{"repo": "x/y", "number": number, "url": "", "actions": list(actions)}]}
+    session.save(update_fields=["activity"])
+
+
+def test_what_the_session_it_was_read_in_already_fixed_is_no_new_finding(w):
+    run, [src] = _run(w)
+    _shipped_in(src, "created", "merge")
+    with pytest.raises(emit.EmitRefusedError, match="already fixed"):
+        _emit(run, src, link="https://github.com/X/y/pull/7/files")
+    assert not BrainOutput.objects.exists()
+    assert _emit(run, src).pk                                                     # what is left over, on its own
+
+
+@pytest.mark.parametrize(("actions", "number"), [(("created",), 7), (("merge",), 7), (("created", "merge"), 8)])
+def test_a_finding_is_kept_when_its_link_is_not_a_fix_that_session_shipped(w, actions, number):
+    """A pull request still open, one of someone else's, and another one than the finding's."""
+    run, [src] = _run(w)
+    _shipped_in(src, *actions, number=number)
+    assert _emit(run, src, link="https://github.com/x/y/pull/7").pk
+
+
+def test_a_fix_shipped_in_a_session_still_reaches_the_finding_it_repeats_or_that_came_back(w):
+    run, [src] = _run(w)
+    first = _emit(run, src)
+    nxt = _later(w, run)
+    src2 = reading.read_next(nxt, limit=5)["sources"][0]["source"]
+    _shipped_in(src2, "created", "merge")
+    link = "https://github.com/x/y/pull/7"
+    again = _emit(nxt, src2, link=link)
+    assert again.pk == first.pk and again.judgment["link"] == link
+    findings.set_status(BrainOutput.objects.get(pk=first.pk), "done", by=w["owner"])
+    back = _emit(nxt, src2, link=link, confidence=0.7)
+    assert back.pk != first.pk and back.recurs_of_id == first.pk
 
 
 def test_a_later_run_is_told_what_is_due_marks_it_once_and_the_scorecard_counts_it(w):
