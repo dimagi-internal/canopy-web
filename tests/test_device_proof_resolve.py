@@ -268,10 +268,34 @@ def test_a_stale_proof_is_refused_and_120s_skew_is_allowed(fleet):
                                            now=time.time() - 100)).status_code == 200
 
 
-def test_a_stale_proof_from_an_approved_key_says_how_old_and_whose(fleet):
+def test_a_late_proof_from_the_owners_serving_machine_is_an_event_not_an_alert(fleet):
+    """A laptop that slept between signing and sending: refused, and nobody is told to act."""
+    from apps.agents.credentials import vault_alerts
+    from apps.events.models import Event
+
+    _active_key(fleet)
+    res = _resolve(fleet, make_dpop_proof(fleet["key"], "GET", HTU, now=time.time() - 343))
+    assert res.status_code == 401 and res.json()["reason"] == "no_valid_proof"
+    assert vault_alerts.alerts_for(fleet["agent"]) == []
+    assert Event.objects.filter(kind="agent.credentials.refused", key__contains=":late:").count() == 1
+
+
+def test_a_proof_dated_ahead_still_alerts(fleet):
     from apps.agents.credentials import vault_alerts
 
     _active_key(fleet)
+    assert _resolve(fleet, make_dpop_proof(fleet["key"], "GET", HTU, now=time.time() + 343)).status_code == 401
+    assert len(vault_alerts.alerts_for(fleet["agent"])) == 1
+
+
+def test_a_stale_proof_on_another_login_says_how_old_and_whose(fleet):
+    from apps.agents.credentials import vault_alerts
+    from apps.harness.models import Runner
+
+    key = _active_key(fleet)
+    del key
+    someone = get_user_model().objects.create_user(username="o3", email="o3@dimagi.com")
+    Runner.objects.filter(device_keys__status="active").update(owner=someone)
     assert _resolve(fleet, make_dpop_proof(fleet["key"], "GET", HTU,
                                            now=time.time() - 343)).status_code == 401
     [alert] = vault_alerts.alerts_for(fleet["agent"])
