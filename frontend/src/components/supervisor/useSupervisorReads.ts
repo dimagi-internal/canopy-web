@@ -3,8 +3,8 @@ import { listMyTasks, type TaskOut } from '@/api/agents'
 import { usePageAction } from '@/widget/usePageAction'
 
 /**
- * The two numbers in /supervisor's header, readable by the agent in the panel:
- * "N fleet alerts to fix" and "N tasks waiting on you".
+ * The person's open alerts and the tasks waiting on them, readable by the agent in
+ * the panel from any screen of /supervisor.
  *
  * This tab answers, as YOU. A server tool cannot: on your own turn the agent runs
  * on its own login, where `list_alerts` and `list_my_tasks` are the AGENT's alerts
@@ -40,6 +40,8 @@ export function toAlertRow(a: Alert) {
     // Who has it: an agent working it, or the person it was handed to.
     handler_agent: a.handler_agent,
     handler_email: a.handler_email,
+    // now | later | no: whether it is this person's to act on (`alerts.needs_you`).
+    needs_you: a.needs_you,
     actions: a.actions.map((x) => ({ id: x.id, label: x.label })),
   }
 }
@@ -66,7 +68,7 @@ export function toTaskRow(t: TaskOut) {
 
 const NO_ARGS = { type: 'object', properties: {} }
 
-/** Mounted by the page itself, not a screen of it: the numbers show on the feed. */
+/** Mounted by the page itself, not a screen of it. */
 export function useSupervisorReads(): void {
   usePageAction(
     ALERTS_ACTION,
@@ -76,13 +78,14 @@ export function useSupervisorReads(): void {
         count: alerts.length,
         alerts,
         note:
-          'The open alerts this person can act on, in every organisation they are in. One with a ' +
-          'handler_agent is already with that agent. Deciding one is theirs, on its page.',
+          'The open alerts this person can act on, in every organisation they are in. Only those with ' +
+          'needs_you "now" are asking for them; "no" means an agent or someone else has it. Deciding one ' +
+          'is theirs, on its page.',
       }
     },
     {
       description:
-        'Read the fleet alerts counted at the top of /supervisor, as the person sees them, across every ' +
+        'Read the open alerts as the person sees them on Home and /supervisor, across every ' +
         'organisation they are in. list_alerts gives your own alerts instead, which are not the same.',
       parameters: NO_ARGS,
     },
@@ -99,7 +102,7 @@ export function useSupervisorReads(): void {
     },
     {
       description:
-        'Read the tasks counted as "waiting on you" on /supervisor, as the person sees them, across every ' +
+        'Read the tasks on /supervisor’s "Waiting on you" screen, as the person sees them, across every ' +
         'organisation they are in. list_my_tasks with waiting=me gives your own inbox instead.',
       parameters: NO_ARGS,
     },

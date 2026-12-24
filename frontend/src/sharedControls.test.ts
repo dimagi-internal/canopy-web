@@ -35,7 +35,7 @@ describe('shared controls', () => {
     expect(found(/<button\b(?=(?:=>|[^>])*?(?:\bbg-primary (?:[^"'`]*\s)?text-primary-foreground|["'`\s]rounded(?:-md|-lg|-full)? border (?:[^"'`]*\s)?px-))(?:=>|[^>])*>/g, {
       'components/chat/SealedAttachments.tsx': 'a file row in a message, in the bubble’s own colour',
       'components/settings/SecurityCard.tsx': 'a warning you press to go to what it warns about',
-      'pages/SupervisorPage.tsx': 'a warning you press to go to what it warns about',
+      'components/supervisor/FeedAlertLine.tsx': 'a warning you press to go to what it warns about',
       'components/supervisor/AgentKpiCard.tsx': 'the mode stamp on a phone card',
       'components/supervisor/RunnerStatus.tsx': 'a whole card that opens',
       'pages/topology/map/AgentCard.tsx': 'a box on the map',

@@ -44,6 +44,7 @@ vi.mock('@/widget/usePageState', () => ({ usePageState: () => {} }))
 vi.mock('@/workspace/WorkspaceProvider', () => ({
   useWorkspaceList: () => [{ slug: 'dimagi', role: 'owner' }],
   useActiveWorkspace: () => 'dimagi',
+  useWorkspaceRole: () => 'owner',
 }))
 vi.mock('@/components/projects/useEngagementView', () => ({ useEngagementView: () => {} }))
 vi.mock('@/components/projects/ProposalCard', () => ({
