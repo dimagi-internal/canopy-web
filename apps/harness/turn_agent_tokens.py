@@ -106,15 +106,32 @@ def live_session(turn: Turn, runner):
     runner is ever bound to, while the session the runner spawned is bound under the
     turn's session key — so an unbound named session falls through to the key. None
     otherwise."""
+    agent = turn_agent(turn)
+    return _bound_session(turn, runner, session__agent=agent) if agent is not None else None
+
+
+def live_conversation(turn: Turn):
+    """`live_session` on the runner that ran `turn`, for a repo's turn too: the session of the
+    turn's agent, or of its repo when it runs as no agent. What a caller token is held by
+    (`caller_tokens.resolve`)."""
+    runner = turn.claimed_by
+    if runner is None:
+        return None
+    if turn_agent(turn) is not None:
+        return live_session(turn, runner)
+    project = turn.project or (turn.chat_session.project if turn.chat_session_id else "")
+    if not project:
+        return None
+    return _bound_session(turn, runner, session__agent__isnull=True, session__project=project)
+
+
+def _bound_session(turn: Turn, runner, **whose):
     # emdash only: a `computer` runner runs a person's own direct sessions (they act as the
     # person), and a cloud turn ends with its process.
     if runner.kind != runner.EMDASH or turn.claimed_by_id != runner.pk:
         return None
-    agent = turn_agent(turn)
-    if agent is None:
-        return None
     qs = (RunnerBinding.objects.select_related("session")
-          .filter(runner=runner, session__status=Session.ACTIVE, session__agent=agent))
+          .filter(runner=runner, session__status=Session.ACTIVE, **whose))
     named = turn.chat_session_id or str((turn.origin_ref or {}).get("chat_session_id") or "")
     b = qs.filter(session_id=named).first() if named else None
     if b is None and turn.session_key:
