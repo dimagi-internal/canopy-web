@@ -211,3 +211,106 @@ def test_closing_sets_the_session_dir_aside_so_a_transfer_back_starts_clean(clou
     assert len(aside) == 1 and (aside[0] / "new.txt").exists()
     (_, _, result), = [c for c in box.calls if c[1].endswith("/close-result")]
     assert result == {"ok": True}
+
+
+def _capture_due(cloud_runner, box, name: str) -> dict:
+    _dirty(_worktree(box, cloud_runner._session_workdir(name)))
+    return {"id": f"id-{name}", "session_id": name, "session_key": "sid", "capture": True, "close": False}
+
+
+def _answers(cloud_runner, monkeypatch, box, suffix: str, *statuses: int) -> None:
+    """canopy-web answers the first calls to `suffix` with `statuses`, then 200."""
+    left = list(statuses)
+
+    def api(method, path, body=None, **kw):
+        box.calls.append((method, path, body))
+        return (left.pop(0) if left and path.endswith(suffix) else 200), {}
+
+    monkeypatch.setattr(cloud_runner, "_api", api)
+    monkeypatch.setattr(cloud_runner, "HANDOFF_RETRY_SECONDS", 0)
+
+
+@pytest.mark.parametrize("away", [0, 429, 503])
+def test_an_upload_starts_over_when_canopy_web_was_away(cloud_runner, box, monkeypatch, away):
+    item = _capture_due(cloud_runner, box, "chat-away")
+    monkeypatch.setattr(handoff, "chunks", lambda archive: [archive[:100], archive[100:]])
+    _answers(cloud_runner, monkeypatch, box, "/archive", 200, away)
+
+    cloud_runner._act_on_handoffs("r1", handoff, [item])
+
+    assert [b["part"] for _, p, b in box.calls if p.endswith("/archive")] == [0, 1, 0, 1]
+    assert [b["ok"] for _, p, b in box.calls if p.endswith("/captured")] == [True]
+
+
+def test_the_last_word_of_an_upload_is_said_again_when_it_was_lost(cloud_runner, box, monkeypatch):
+    item = _capture_due(cloud_runner, box, "chat-last")
+    _answers(cloud_runner, monkeypatch, box, "/captured", 502)
+    cloud_runner._act_on_handoffs("r1", handoff, [item])
+    assert len([1 for _, p, _ in box.calls if p.endswith("/archive")]) == 1
+    assert len([1 for _, p, _ in box.calls if p.endswith("/captured")]) == 2
+
+
+@pytest.mark.parametrize("status,kind,tries", [(503, "HandoffNotSent", 3), (422, "HandoffRefused", 1)])
+def test_a_failed_upload_is_looked_at_again_soon_and_says_its_status(cloud_runner, box, monkeypatch,
+                                                                     status, kind, tries):
+    from canopy_runner import error_report
+
+    item = _capture_due(cloud_runner, box, "chat-fail")
+    _answers(cloud_runner, monkeypatch, box, "/archive", *[status] * 9)
+    raised = []
+    monkeypatch.setattr(cloud_runner, "_count_error", lambda: raised.append(sys.exc_info()[1]))
+    now = cloud_runner.time.monotonic()
+    cloud_runner._SYNC.update(supported=True, version=7, at=now, want=False, full=False)
+
+    cloud_runner._act_on_handoffs("r1", handoff, [item])
+
+    assert len([1 for _, p, _ in box.calls if p.endswith("/archive")]) == tries
+    assert not [1 for _, p, _ in box.calls if p.endswith("/captured")]
+    exc, = raised
+    assert type(exc).__name__ == kind and exc.code == status
+    # Only a refusal is a defect of ours; canopy-web being away is not counted.
+    assert isinstance(exc, error_report.NOT_OURS) is (status == 503)
+    assert cloud_runner._sync_due(now) == (False, False)
+    assert cloud_runner._sync_due(cloud_runner.time.monotonic() + cloud_runner.HANDOFF_AGAIN_SECONDS) == (True, True)
+    assert not cloud_runner._HANDOFF_LOCK.locked()
+
+
+def test_two_threads_never_send_one_snapshot_at_once(cloud_runner, box, monkeypatch):
+    """The second waits, sends nothing, and has the list read again."""
+    import threading
+
+    began, go = threading.Event(), threading.Event()
+    seen = []
+
+    def capture(runner_id, hc, item):
+        seen.append(item["id"])
+        began.set()
+        assert go.wait(10)
+
+    monkeypatch.setattr(cloud_runner, "_capture_handoff", capture)
+    cloud_runner._SYNC.update(supported=True, version=7, at=cloud_runner.time.monotonic(), want=False, full=False)
+    items = [{"id": "h9", "capture": True}]
+    threads = [threading.Thread(target=cloud_runner._act_on_handoffs, args=("r1", handoff, items))
+               for _ in range(2)]
+    threads[0].start()
+    assert began.wait(10)
+    threads[1].start()
+    threads[1].join(0.2)
+    assert threads[1].is_alive() and not cloud_runner._SYNC["full"]
+    go.set()
+    for t in threads:
+        t.join(10)
+    assert seen == ["h9"] and cloud_runner._SYNC["full"] is True
+
+
+def test_a_turn_waiting_on_a_person_leaves_transfers_to_the_boxs_loop(cloud_runner, box, monkeypatch):
+    acted = []
+    monkeypatch.setattr(cloud_runner, "_act_on_handoffs", lambda *a: acted.append(a))
+    answer = {"version": 8, "handoffs": [{"id": "h10", "capture": True}]}
+    monkeypatch.setattr(cloud_runner, "_api", lambda *a, **kw: (200, answer))
+    cloud_runner._SYNC.update(supported=True, version=7, at=cloud_runner.time.monotonic(), want=False, full=False)
+
+    cloud_runner._check_sync_for_answers("r1")
+
+    assert acted == []
+    assert cloud_runner.maybe_sync("r1") is True and len(acted) == 1
