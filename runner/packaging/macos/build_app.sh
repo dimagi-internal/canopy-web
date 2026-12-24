@@ -187,7 +187,8 @@ ditto "$APP" "$STAGE/Canopy Runner.app"
 # on first launch either way.
 ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
-hdiutil create -quiet -volname "Canopy Runner" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+# No -quiet: it also hides why hdiutil failed.
+hdiutil create -volname "Canopy Runner" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
 if [ "$SIGNED" = true ]; then
   codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$MACOS_SIGNING_IDENTITY" "$DMG"
 fi
