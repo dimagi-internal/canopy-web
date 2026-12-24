@@ -516,6 +516,7 @@ def test_a_page_finds_each_turn_a_row_tells_of_once(world):
     of them, fifteen subqueries a row. It finds which turns, then reads those turns."""
     for i in range(3):
         _session(world, i, world["live"])
+    Turn.objects.update(turn_mode="manual")  # what the claim stamps
     c = Client()
     c.force_login(world["jj"])
     with CaptureQueriesContext(connection) as ctx:
