@@ -1,7 +1,7 @@
 // A project's settings: the words that define it, saved with a button; who is on it; who
 // publishes; and turning it into a specialty or back. Status, lead and dates are changed where
 // they are shown, on the overview. A reader gets the people only (the tab is then "People").
-import { useEffect, useState, type FormEvent, type JSX } from 'react'
+import { useState, type FormEvent, type JSX } from 'react'
 import {
   Button,
   Dialog,
@@ -80,11 +80,16 @@ function Definition(): JSX.Element {
   }
   const savedKey = JSON.stringify(saved)
   const [form, setForm] = useState(saved)
+  const [shownKey, setShownKey] = useState(savedKey)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
-  // Someone else (an agent, another tab) changed it: show what is there now.
-  useEffect(() => setForm(JSON.parse(savedKey) as typeof saved), [savedKey])
+  // Someone else (an agent, another tab) changed it: show what is there now. Set while rendering, not in an
+  // effect: an effect also runs after the first render, and wiped what was typed before it did.
+  if (shownKey !== savedKey) {
+    setShownKey(savedKey)
+    setForm(saved)
+  }
   const dirty = JSON.stringify(form) !== savedKey
   const set = (key: keyof typeof saved) => (e: { target: { value: string } }) => {
     setDone(false)
