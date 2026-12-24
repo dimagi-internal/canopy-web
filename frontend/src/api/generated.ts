@@ -20413,7 +20413,8 @@ export interface paths {
          * What is waiting on you
          * @description Everything waiting on the caller in scope — tasks asking you to decide or
          *     parked on you, requests to join a workspace you manage, sign-offs, sessions
-         *     handed to you to take over (`session_handoff`, until closed) — as `now`
+         *     handed to you to take over (`session_handoff`, until closed), a few yes-or-no
+         *     questions from learning that are yours to answer (`learning_question`) — as `now`
          *     (something happened in the last few days), `quiet` (nothing has for a while)
          *     and `hidden` (taken off your list by you; each returns when something new
          *     happens on it). Newest first. Branch on each row's `state` (asking,
@@ -68944,7 +68945,7 @@ export interface components {
             readonly route: "act" | "digest" | "hold" | "owner";
             /**
              * Question
-             * @description With `owner`: the one decision, as a question a yes or no answers, with what you recommend.
+             * @description With `owner`: the one decision, as a question a yes or no answers, with what you recommend, in everyday words: it is shown on their Home.
              * @default
              */
             readonly question: string;
@@ -69516,7 +69517,7 @@ export interface components {
             readonly route: "act" | "digest" | "hold" | "owner";
             /**
              * Question
-             * @description With `owner`: the one decision, as a question a yes or no answers, with what you recommend.
+             * @description With `owner`: the one decision, as a question a yes or no answers, with what you recommend, in everyday words: it is shown on their Home.
              * @default
              */
             readonly question: string;
