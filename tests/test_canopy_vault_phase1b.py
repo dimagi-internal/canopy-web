@@ -485,7 +485,7 @@ def test_a_persons_login_or_another_agents_turn_still_alerts(fleet, sts):
 @pytest.mark.parametrize("refusal,says", [
     ("", "did you, or someone you know, just run a script"),
     ("unknown-key", "did you just set up a new machine for Eva?"),
-    ("bad-proof", "usually nothing"),
+    ("bad-proof", "if you do not know the machine or the login"),
 ])
 def test_the_alert_opens_with_what_to_do(fleet, refusal, says):
     from django.test import RequestFactory
