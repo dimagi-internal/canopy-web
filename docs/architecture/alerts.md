@@ -23,6 +23,10 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
 - `handler_agent` / `handler_user` — who has it: an agent working it (shown,
   **silent**: nobody is notified), a person it was handed to (told once, on the
   hand-off), or neither (the people holding a closing action).
+- **`needs_you`** (`alerts.needs_you`, on every row) says whether the alert is THIS viewer's:
+  `now` (handed to them, or nobody has it and it is blocking or a decision), `later` (nobody
+  has it, nothing is stopped), `no` (an agent or someone else has it). Every count and list
+  reads it, so a screen never claims more of a person than the notifications do.
 - `AlertEvent` is the audit trail, one row per change, written in the same
   transaction; it is never purged by retention (`models.py`).
 - `alerts.py` is the framework half (the source registry `SOURCES`, dotted paths so
@@ -181,7 +185,10 @@ scope appears: Home (all), the Topology side panel (`workspace:<slug>`, which al
 matches every workspace below it — the one place a runner or agent problem shows,
 with no separate can't-run list), the agent page (`agent:<slug>`), the runner
 detail (`runner:<pk>`) and the Supervisor Runners tab (every open alert you can
-act on; its count is the menu badge). Home has no personal hide: dismiss is
+act on). What someone else has is folded as "Being handled" on all of them. **Supervisor's
+Feed is for sessions waiting on your next prompt**: it carries no task or alert count, only one
+line for a fleet hold or for alerts whose `needs_you` is `now`, which opens Home
+(`FeedAlertLine.tsx`); the app-icon count is the same number. Home has no personal hide: dismiss is
 shared ("Dismiss for everyone").
 
 A request for the viewer's own yes or no (`approval_request`) is not a problem to

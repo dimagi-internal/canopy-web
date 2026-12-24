@@ -16,6 +16,8 @@ framework app never imports a product app. A source module exposes:
   with no actions does not see the alert. A source opts into the shared dismiss
   by including `DISMISS`.
 - `perform(alert, user, action_id) -> None` — runs a handler action.
+- `DECISION: bool` — optional; True when the alert asks the viewer for their own yes or no
+  (`needs_you`).
 
 The framework owns the rest: the row's status, the `AlertEvent` audit trail
 (one row per change, written in the same transaction as the change, and
@@ -452,6 +454,28 @@ def visible_actions(alert: Alert, user) -> list[Action]:
     if alert.status != Alert.OPEN:
         return []
     return list(source_for(alert.kind).actions(alert, user))
+
+
+#: `needs_you`'s answers.
+NOW, LATER, NO = "now", "later", "no"
+
+
+def needs_you(alert: Alert, user, actions: list[Action]) -> str:
+    """Does this open alert need `user`? The one rule every screen reads, so a count can
+    never say more than the notifications do: what someone else has is not yours.
+
+    - `now`: it was handed to you; or nobody has it, you can close it, and it is blocking
+      or asks for your decision (a source with `DECISION = True`).
+    - `later`: nobody has it and you can close it, but nothing is stopped by it.
+    - `no`: an agent or another person has it, or you cannot close it.
+    """
+    if alert.handler_user_id is not None:
+        return NOW if alert.handler_user_id == user.pk else NO
+    if alert.handler_agent_id is not None or not any(a.closes for a in actions):
+        return NO
+    if alert.severity == Alert.BLOCKING or getattr(source_for(alert.kind), "DECISION", False):
+        return NOW
+    return LATER
 
 
 def offers_dismiss(alert: Alert, user) -> bool:

@@ -14,6 +14,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.utils import timezone
 
+from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert, AlertEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -278,3 +279,27 @@ def test_history_of_a_resolved_alert(world):
     assert resp.status_code == 200 and [e["kind"] for e in resp.json()] == ["resolved"]
     assert world.cb.get(f"/api/me/alerts/{al.pk}/history").status_code == 404  # offered nothing
     assert _client(_user("eve")).get(f"/api/me/alerts/{al.pk}/history").status_code == 404
+
+
+def test_needs_you_follows_who_has_it(world):
+    """One rule for every screen: what someone else has is not yours, and only what is
+    handed to you, blocking, or your decision needs you NOW."""
+    world.source.offered = {world.ann.pk: [FIX], world.bob.pk: [LINK]}
+    agent = Agent.objects.create(slug="fixer", name="Fixer", email="fixer@dimagi.com", workspace=world.a)
+    rows = {
+        "mine": _alert(world.a, "mine", handler_user=world.ann),
+        "theirs": _alert(world.a, "theirs", handler_user=world.bob, severity=Alert.BLOCKING),
+        "agents": _alert(world.a, "agents", handler_agent=agent, severity=Alert.BLOCKING),
+        "blocking": _alert(world.a, "blocking", severity=Alert.BLOCKING),
+        "plain": _alert(world.a, "plain"),
+    }
+
+    def seen(client):
+        by_id = {r["id"]: r["needs_you"] for r in client.get("/api/me/alerts/").json()}
+        return {k: by_id[a.pk] for k, a in rows.items()}
+
+    assert seen(world.ca) == {"mine": "now", "theirs": "no", "agents": "no", "blocking": "now", "plain": "later"}
+    # Bob is offered no closing action: only what was handed to him is his.
+    assert seen(world.cb) == {"mine": "no", "theirs": "now", "agents": "no", "blocking": "no", "plain": "no"}
+    world.source.DECISION = True  # asks the viewer for their own yes or no
+    assert seen(world.ca)["plain"] == "now"

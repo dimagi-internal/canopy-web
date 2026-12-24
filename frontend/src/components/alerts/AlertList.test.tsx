@@ -43,6 +43,7 @@ const alert = (over: Partial<Alert>): Alert => ({
   last_notify: '',
   handler_agent: '',
   handler_email: '',
+  needs_you: 'now',
   ...over,
 })
 
@@ -257,5 +258,20 @@ describe('AlertList row details', () => {
     expect(detail.textContent).toContain('Notified Jonathan Jackson at 09:33')
     await waitFor(() => expect(within(detail).getByTestId('alert-history').textContent).toMatch(/Raised.*Notified/))
     expect(loadAlertHistory).toHaveBeenCalledWith(1)
+  })
+})
+
+describe('AlertList: what someone else has', () => {
+  it('folds it under "Being handled" and leaves it out of the count', async () => {
+    loadAlerts.mockResolvedValue([
+      alert({ id: 1, title: 'Yours' }),
+      alert({ id: 2, title: 'With ada', handler_agent: 'ada', needs_you: 'no' }),
+    ])
+    show(<AlertList title="Alerts" />)
+    expect(await screen.findAllByTestId('alert-row')).toHaveLength(1)
+    expect(screen.getByRole('heading').textContent).toBe('Alerts 1')
+    expect(screen.queryByText('With ada')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Being handled \(1\)/ }))
+    expect(screen.getByText('With ada')).toBeTruthy()
   })
 })
