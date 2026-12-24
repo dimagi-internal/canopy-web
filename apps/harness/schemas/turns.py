@@ -415,6 +415,8 @@ class ClaimDefinitionOut(Schema):
     # is published.
     revision: int | None = None
     root_sha256: str = ""
+    # A repo agent's GitHub repository, `owner/name`; "" when it names none.
+    repo: str = ""
 
 
 class ClaimedTurnOut(TurnOut):

@@ -26,10 +26,10 @@ then ("late"), the snapshot is held, and its task is closed — the work is safe
 canopy-web and `restore_late` can put it into the session on demand.
 
 A QUIET move (a machine being emptied, `runner_leave`) of an idle session wakes no
-agent: it settles PARKED, with no turn (`park`). The snapshot is the held copy, so the
+agent: it settles PARKED, with no turn (`_park`). The snapshot is the held copy, so the
 source closes and its machine can go. The next message (`wake`, from `enqueue_turn`)
-enqueues the transfer turn ahead of itself, and steps 2-3 happen then. A parked session
-moved again takes the same snapshot along (`go_on`).
+enqueues the transfer turn ahead of itself, and the restore happens then. A parked session
+moved again takes the same handoff along (`_retarget`).
 
 A sensitive conversation's work is never packed: canopy-web would hold it in the
 clear, which is the one thing a sensitive conversation promises it does not.
@@ -58,10 +58,11 @@ logger = logging.getLogger(__name__)
 
 #: How long a transfer waits for the source to pack before going without.
 CAPTURE_WAIT = dt.timedelta(minutes=3)
-#: An archive is dropped this long after it was made.
-ARCHIVE_KEEP = dt.timedelta(days=14)
-#: Except a parked session's, which is the only copy of its work until someone writes.
-PARKED_KEEP = dt.timedelta(days=90)
+#: How long canopy-web holds a snapshot nobody has restored. Longer than a quiet chat stays
+#: open (`SESSION_QUIET_CLOSE_AFTER`, 72 h), so one written in just after it closed has its files.
+ARCHIVE_KEEP = dt.timedelta(days=7)
+#: And one whose work is verified on the target: only a requeued transfer turn reads it again.
+RESTORED_KEEP = dt.timedelta(days=1)
 #: How long a transferred-away task stays out of its old box's session list.
 SUPPRESS_FOR = dt.timedelta(days=14)
 #: The most canopy-web holds for one snapshot (the runner caps itself the same).
@@ -125,8 +126,8 @@ def begin(*, session: Session, binding: RunnerBinding, source, target, brief: st
     Asks the source to pack when it can; otherwise settles at once (NO SNAPSHOT),
     leaving a close pending so a source that comes back later packs and closes.
 
-    A session still parked on `source` (`_not_started`) has nothing there: its own
-    handoff is pointed at the new target and returned, for `go_on`."""
+    A session that never started on `source` (`_not_started`) has nothing there: the
+    handoff that brought it is pointed at the new target instead of making another."""
     held = _not_started(session, binding, source)
     if held is not None:
         return _retarget(held, target=target, brief=brief, user=user, initiator=initiator,
@@ -461,7 +462,7 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
             source=source_name, target=target_name)
     if not h.carry_on:
         head += "\n" + REPLY_RULE
-    if h.woken_at and not h.carry_on:
+    if h.parked_at and not h.carry_on:
         head += "\n" + WOKEN_NOTE
     head = f"{MOVE_MARK}\n{move_notice(h)}\n\n{head}"
     if h.to_cli:
@@ -522,23 +523,23 @@ def settle(h: SessionHandoff) -> SessionHandoff:
         session = Session.objects.get(pk=h.session_id)
         target = h.target_runner
         if binding is None or target is None or binding.runner_id != target.id:
-            h.settled_at = timezone.now()
+            h.settled_at, h.quiet = timezone.now(), False
             h.capture_note = (h.capture_note or "superseded: the session moved again before "
                               "this transfer settled")[:500]
-            h.save(update_fields=["settled_at", "capture_note"])
+            h.save(update_fields=["settled_at", "quiet", "capture_note"])
             return h
         if h.capture_status == SessionHandoff.PENDING:
             h.capture_status = SessionHandoff.TIMED_OUT
             h.capture_note = (f"{h.source_runner.name if h.source_runner else 'the source'} "
                               f"did not hand over its work within "
                               f"{int(CAPTURE_WAIT.total_seconds() // 60)} minutes")
-        if h.quiet and not _written(session):
-            return park(h, session, binding)
+        if h.quiet and not Turn.objects.filter(chat_session=session, status=Turn.QUEUED).exists():
+            return _park(h, session, binding)
         return _launch(h, session, binding)
 
 
 def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> SessionHandoff:
-    """Enqueue `h`'s transfer turn. The caller holds both locks."""
+    """Enqueue `h`'s transfer turn. The caller holds the locks (`lock_session`)."""
     target = h.target_runner
     with transaction.atomic():
         captured = h.capture_status == SessionHandoff.CAPTURED
@@ -570,7 +571,7 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
             origin_ref["handoff"] = {"id": str(h.id), "resume": resume}
 
         # A parked session moved on again before its transfer turn started needs another.
-        again = f":{int(h.woken_at.timestamp() * 1000)}" if h.woken_at else ""
+        again = f":{int(timezone.now().timestamp() * 1000)}" if h.parked_at else ""
 
         def enqueue(key: str, ref: dict, *, initiator, **asker) -> Turn:
             if resume:
@@ -603,10 +604,10 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
             turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", origin_ref,
                            enqueued_by=h.requested_by,
                            initiator=_initiator_from(h.initiator, h.requested_by))
-        h.turn, h.settled_at, h.resume_planned = turn, timezone.now(), resume
+        h.turn, h.settled_at, h.resume_planned, h.quiet = turn, timezone.now(), resume, False
         if captured:
             h.restore_status = SessionHandoff.PENDING
-        h.save(update_fields=["turn", "settled_at", "resume_planned", "restore_status",
+        h.save(update_fields=["turn", "settled_at", "resume_planned", "quiet", "restore_status",
                               "capture_status", "capture_note", "carry_on", "brief"])
         # A request approved before its turn existed records the turn now.
         TransferRequest.objects.filter(session=session, status=TransferRequest.APPROVED,
@@ -617,22 +618,16 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
 
 # ---- a quiet move: parked until someone writes ------------------------------
 
-def _written(session) -> bool:
-    return Turn.objects.filter(chat_session_id=getattr(session, "pk", session),
-                               status=Turn.QUEUED).exists()
-
-
 def _agent_thread(session: Session) -> bool:
     """An agent's own turns drive this session: the next one reaches it by thread, not as
     a turn OF the session, so nothing would `wake` it."""
     return Turn.objects.filter(canopy_session=session, chat_session__isnull=True).exists()
 
 
-def park(h: SessionHandoff, session: Session, binding: RunnerBinding) -> SessionHandoff:
-    """Settle `h` with no turn. The caller holds both locks."""
+def _park(h: SessionHandoff, session: Session, binding: RunnerBinding) -> SessionHandoff:
+    """Settle `h` with no turn. The caller holds the locks (`lock_session`)."""
     h.parked_at = h.settled_at = timezone.now()
-    h.woken_at = None
-    h.save(update_fields=["parked_at", "woken_at", "settled_at", "capture_status", "capture_note"])
+    h.save(update_fields=["parked_at", "settled_at", "capture_status", "capture_note"])
     # The move is over as far as anyone watching is concerned (`staleness.transferring_q`).
     binding.transferred_at = None
     binding.save(update_fields=["transferred_at", "updated_at"])
@@ -643,11 +638,11 @@ def park(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Session
 
 
 def wake(session_id) -> SessionHandoff | None:
-    """Someone writes in this session: start the transfer it was parked with, ahead of
-    their message (`routing.transfer_held_q` holds it until then). One whose source is
-    still packing is no longer quiet, so its settle enqueues the turn. Called inside the
-    transaction that writes the message, so the two agree whatever the order."""
-    quiet = SessionHandoff.objects.filter(session_id=session_id, quiet=True, woken_at__isnull=True)
+    """Someone writes in this session: its move is not quiet any more. A parked one's
+    transfer turn is enqueued now, ahead of their message (`routing.transfer_held_q` holds
+    it until that turn starts); one still packing gets its turn when it settles. Called in
+    the transaction that writes the message. None when no quiet move is open."""
+    quiet = SessionHandoff.objects.filter(session_id=session_id, quiet=True)
     if not quiet.exists():
         return None
     with transaction.atomic():
@@ -656,34 +651,28 @@ def wake(session_id) -> SessionHandoff | None:
         h = quiet.select_for_update().order_by("-created_at").first()
         if h is None:
             return None
-        if h.settled_at is None:
-            h.quiet = False
-            h.save(update_fields=["quiet"])
-            return h
-        if not h.parked:
-            return None  # superseded: the session moved elsewhere before it settled
-        h.woken_at = timezone.now()
+        was_parked, h.quiet = h.parked, False
+        h.save(update_fields=["quiet"])
         target = h.target_runner
-        gone = target is None or (target.status == Runner.RETIRED and not target.fleet_id)
-        if binding is None or gone or binding.runner_id != target.pk:
-            # Nowhere to put it: the message goes where the session's routing sends it. A
-            # fleet's retired machine is not this: the fleet moves the chat (`fleets.fail_over`).
-            h.save(update_fields=["woken_at"])
+        # Retired for good, or no longer where the session is: the message goes where its
+        # routing sends it. (A fleet moves the chat off its retired machine: `fleets.fail_over`.)
+        nowhere = (binding is None or target is None or binding.runner_id != target.pk
+                   or (target.status == Runner.RETIRED and not target.fleet_id))
+        if not was_parked or nowhere:
             return h
         if (h.capture_status == SessionHandoff.CAPTURED
                 and not HandoffArchive.objects.filter(handoff=h).exists()):
             h.capture_status = SessionHandoff.FAILED
-            h.capture_note = (f"its saved work was kept for {PARKED_KEEP.days} days and then "
-                              "deleted, because nobody wrote in this conversation")
-        h.save(update_fields=["woken_at"])
-        binding.transferred_at = h.woken_at
+            h.capture_note = (f"its saved work was deleted after {ARCHIVE_KEEP.days} days with "
+                              "nobody writing in this conversation")
+        binding.transferred_at = timezone.now()
         binding.save(update_fields=["transferred_at", "updated_at"])
         return _launch(h, Session.objects.get(pk=session_id), binding)
 
 
 def _not_started(session: Session, binding: RunnerBinding, source) -> SessionHandoff | None:
     """The handoff that brought `session` to `source` parked and never put its work in
-    there: still parked, or woken with a transfer turn no machine started. Canopy-web's
+    there: still parked, or woken with a transfer turn no machine claimed. canopy-web's
     snapshot is then the only copy, and `source` has nothing to pack."""
     if source is None or binding.session_key:
         return None
@@ -691,21 +680,18 @@ def _not_started(session: Session, binding: RunnerBinding, source) -> SessionHan
          .order_by("-created_at").first())
     if h is None or h.parked_at is None or h.target_runner_id != source.pk:
         return None
-    if h.parked:
-        return h
-    turn = h.turn
-    unstarted = turn is not None and turn.claimed_at is None and (
-        turn.status == Turn.QUEUED or turn.status in Turn.TERMINAL)
-    return h if unstarted else None
+    return h if h.parked or (h.turn is not None and h.turn.claimed_at is None) else None
 
 
 def _retarget(h: SessionHandoff, *, target, brief: str, user, initiator, to_cli: str,
               quiet: bool) -> SessionHandoff:
+    """Point a handoff that never started at `target`, unsettled, so `settle` parks or
+    starts it there as it would a new one."""
     if h.turn_id and h.turn.status == Turn.QUEUED:
         turn_close.close_turn(h.turn, Turn.CANCELLED,
                               "cancelled: the session moved on before this machine started it",
                               from_states=[Turn.QUEUED])
-    h.target_runner, h.turn, h.woken_at = target, None, None
+    h.target_runner, h.turn, h.settled_at = target, None, None
     h.restore_status, h.resume_planned = "", False
     h.to_cli = to_cli or h.to_cli
     h.want_transcript = h.want_transcript and target.kind == Runner.CLOUD and not h.to_cli
@@ -714,20 +700,9 @@ def _retarget(h: SessionHandoff, *, target, brief: str, user, initiator, to_cli:
         # Someone's own move: their words, as them.
         h.brief, h.initiator = brief, _initiator_fields(initiator)
         h.requested_by = user if getattr(user, "pk", None) else None
-    h.save(update_fields=["target_runner", "turn", "woken_at", "restore_status", "resume_planned",
+    h.save(update_fields=["target_runner", "turn", "settled_at", "restore_status", "resume_planned",
                           "to_cli", "want_transcript", "quiet", "brief", "initiator", "requested_by"])
     return h
-
-
-def go_on(h: SessionHandoff, binding: RunnerBinding) -> SessionHandoff:
-    """A parked session was moved again (`_retarget`): leave it parked on its new box, or
-    start it there when the move was asked for or a message waits."""
-    session = Session.objects.get(pk=h.session_id)
-    if h.quiet and not _written(session):
-        return park(h, session, binding)
-    h.woken_at = timezone.now()
-    h.save(update_fields=["woken_at"])
-    return _launch(h, session, binding)
 
 
 def wake_written() -> int:
@@ -758,12 +733,18 @@ def settle_overdue(now=None) -> int:
             logger.exception("could not settle handoff %s", h.pk)
     wake_written()
     settle_superseded()
-    # Counted from when a parked one was woken: its restore may still fail.
-    old = HandoffArchive.objects.filter(created_at__lt=now - ARCHIVE_KEEP)
-    parked = SessionHandoff.objects.filter(SessionHandoff.parked_q())
-    (old.exclude(handoff__in=parked).exclude(handoff__woken_at__gte=now - ARCHIVE_KEEP)).delete()
-    old.filter(handoff__in=parked, handoff__parked_at__lt=now - PARKED_KEEP).delete()
+    drop_old_archives(now)
     return n
+
+
+def drop_old_archives(now) -> None:
+    """Counted from the pack, or from the wake of a parked session (its `settled_at`): a
+    restore that has just begun must not lose its snapshot."""
+    (HandoffArchive.objects.filter(created_at__lt=now - ARCHIVE_KEEP)
+     .exclude(handoff__quiet=False, handoff__settled_at__gte=now - ARCHIVE_KEEP)
+     .delete())
+    HandoffArchive.objects.filter(handoff__restore_status=SessionHandoff.RESTORED,
+                                  handoff__restored_at__lt=now - RESTORED_KEEP).delete()
 
 
 # ---- the source's side ----------------------------------------------------

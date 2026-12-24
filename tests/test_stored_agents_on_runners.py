@@ -103,11 +103,15 @@ def test_the_claim_says_whether_the_agent_is_stored_or_a_repo_agent(fleet, store
     t = _turn(fleet.helper)
     # A repo agent's claim says so, so a box whose clone is still a stored agent's (an
     # agent exported to GitHub since) clones it again from GitHub.
-    assert claim_payload(t)["definition"] == {"source": "repo", "revision": None, "root_sha256": ""}
+    assert claim_payload(t)["definition"] == {"source": "repo", "revision": None, "root_sha256": "",
+                                               "repo": ""}
+    # Which repo, so a box with no clone of it and no way to make one fails the turn saying so.
+    type(fleet.helper).objects.filter(pk=fleet.helper.pk).update(repo_url="https://github.com/dimagi-internal/helper")
+    assert claim_payload(type(t).objects.get(pk=t.pk))["definition"]["repo"] == "dimagi-internal/helper"
     stored.add("connect-helper")
     out = claim_payload(Turn.objects.get(pk=t.pk))["definition"]
     assert out["source"] == "stored"
-    assert set(out) == {"source", "revision", "root_sha256"}
+    assert set(out) == {"source", "revision", "root_sha256", "repo"} and out["repo"] == ""
 
 
 def test_the_definition_names_the_live_revision():
@@ -118,7 +122,7 @@ def test_the_definition_names_the_live_revision():
     unpublished = types.SimpleNamespace(slug="x", source="stored", live_revision=None)
     assert stored_agents.definition_of(unpublished)["revision"] is None
     # An agents app without the field reads as a repo agent; a turn with no agent says nothing.
-    assert stored_agents.definition_of(types.SimpleNamespace(slug="x"))["source"] == "repo"
+    assert stored_agents.definition_of(types.SimpleNamespace(slug="x", repo_url=""))["source"] == "repo"
     assert stored_agents.definition_of(None) is None
 
 

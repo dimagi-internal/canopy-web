@@ -460,12 +460,12 @@ not break:
   clock's `canopy_sessions.runner_leave` job. Each move is an ordinary transfer under the leave's
   starter, so the handoff carries the work and a message sent meanwhile runs on the target after it.
   A session the box no longer reports is the leave's too when a message waits on it.
-- **An idle session moves without waking its agent** (`quiet` → `handoff.park`; a vanished box's too). No
+- **An idle session moves without waking its agent** (`quiet` → `handoff._park`; a vanished box's too). No
   transfer turn is made: canopy-web holds the snapshot, so the old box may close the task and go. The next
   turn enqueued in the session (`handoff.wake`, from `enqueue_turn`) makes the transfer turn first and waits
   behind it. While parked the snapshot is the only copy: every turn of the session is held
   (`routing.transfer_held_q`), a second move takes the same handoff along (`handoff._retarget`), and the
-  archive is kept `PARKED_KEEP`, not `ARCHIVE_KEEP`. Cut-off runs, sessions with a message waiting, sessions
+  archive goes after `ARCHIVE_KEEP` like any other (the agent is then told so). Cut-off runs, sessions with a message waiting, sessions
   an agent's own turns drive, and moves a person asks for start at once.
 - **Moving is not reading** (`runner_leave._authority`): emptying a box you administer moves every session
   on it, the ones you cannot read included. You see none of it (the report counts it without a name, its

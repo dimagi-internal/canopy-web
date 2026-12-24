@@ -374,7 +374,7 @@ def _report_errors(runner_id: str) -> None:
     if error_report.install(
             lambda report: _api("POST", f"/runners/{runner_id}/errors", report, quiet=True),
             release=build_info()["sha"], root=str(pathlib.Path(__file__).resolve().parent),
-            ignore=(JobRefused, StoredAgentError, MintTimeout, ForkError, ConfineError)):
+            ignore=(JobRefused, AgentNotHere, MintTimeout, ForkError, ConfineError)):
         _count_error, _REPORTS_ERRORS = errors.capture, True
 
 
@@ -10839,7 +10839,12 @@ UPDATE_CANOPY_HINT = ("update the canopy plugin and CLI on this box (a runner re
                       "it: the runner's page → Refresh)")
 
 
-class StoredAgentError(RuntimeError):
+class AgentNotHere(RuntimeError):
+    """This box has no copy of the turn's agent and cannot make one. The turn fails saying why:
+    run without it, it would have none of the agent's skills or rails and still report done."""
+
+
+class StoredAgentError(AgentNotHere):
     """A stored agent's turn that must not run: its clone could not be materialized, or
     this box's canopy CLI is too old to keep it at the live revision."""
 
@@ -11009,6 +11014,23 @@ AGENT_REPO_ENV = "CANOPY_AGENT_REPO"
 _GITHUB_REPO = re.compile(r"^[\w-][\w.-]*/[\w-][\w.-]*$")
 
 
+def _turn_agent_repo(turn: dict | None) -> str:
+    """The turn's agent's GitHub repo (`owner/name`), as its claim says; "" when it says none."""
+    d = (turn or {}).get("definition")
+    repo = str(d.get("repo") or "") if isinstance(d, dict) else ""
+    return repo if _GITHUB_REPO.match(repo) else ""
+
+
+def _require_agent_clone(slug: str, repo: str) -> None:
+    """A repo agent's turn runs with the agent's repo on this box or not at all, like a stored
+    agent's (`_require_stored_clone`)."""
+    if not repo or (pathlib.Path(AGENT_ROOT) / slug / ".git").exists():
+        return
+    why = (_HEALTH.get(f"clone.{slug}") or {}).get("detail") or "no reason on record"
+    raise AgentNotHere(f"{slug} could not start: this machine has no copy of its repo ({repo}) "
+                       f"and could not make one: {why[:400]}")
+
+
 def _clone_agent_repo(slug: str, env: dict | None) -> None:
     """Clone `slug`'s repo into AGENT_ROOT with the TURN's GitHub identity, when the turn
     has one. The agent's GitHub token reaches a box only for a turn
@@ -11064,7 +11086,8 @@ _PREPARED_WITH_GITHUB: dict[str, float] = {}
 _LAZY_CLONER = _clone_agent_repo
 
 
-def _ensure_agent_clone(slug: str, env: dict | None = None, *, stored: bool = False) -> None:
+def _ensure_agent_clone(slug: str, env: dict | None = None, *, stored: bool = False,
+                        repo: str = "") -> None:
     """Set an agent up NOW if this box has no clone of it — before its turn runs.
 
     `env` is the turn's own environment: its GitHub identity clones the agent's
@@ -11078,6 +11101,10 @@ def _ensure_agent_clone(slug: str, env: dict | None = None, *, stored: bool = Fa
     (apps/agents/setup.py::request_setup), but a turn can arrive first. Waiting a
     bootstrap here is slower; running as nobody is wrong. It also stamps
     `_BOOTSTRAPPED_AT`, which discharges that pending refresh.
+
+    `repo` is the agent's repo as the claim names it. A caller's confined turn brings no
+    GitHub identity, so its agent is cloned with the runner's own refresh one
+    (`_clone_refresh_env`), or the first question asked of a new machine finds no agent.
 
     A STORED agent (`stored`) has no GitHub repo to clone: `canopy agent prepare` clones
     it from canopy. A clone of it that is still a GitHub checkout (an agent converted to
@@ -11118,11 +11145,20 @@ def _ensure_agent_clone(slug: str, env: dict | None = None, *, stored: bool = Fa
             _log(f"agent {slug}: preparing it again with this turn's GitHub identity")
             _LAZY_BOOTSTRAPPER(slug, env)
             return
-        if time.time() - _LAZY_BOOTSTRAP_TRIED.get(slug, 0.0) < LAZY_BOOTSTRAP_RETRY:
+        tried = time.time() - _LAZY_BOOTSTRAP_TRIED.get(slug, 0.0) < LAZY_BOOTSTRAP_RETRY
+        if tried and not repo:
+            return
+        if repo:
+            env = _clone_refresh_env(slug, env)
+            env = {**(env or {}), AGENT_REPO_ENV: repo}
+            github = bool(env.get("GH_TOKEN"))
+        _log(f"agent {slug}: no clone on this box yet — cloning it before its turn runs")
+        _LAZY_CLONER(slug, env)
+        # A refused clone is quick to try again (its key may just have been replaced); the
+        # rest of the preparation is not, and is useless without one.
+        if tried and not (pathlib.Path(AGENT_ROOT) / slug / ".git").is_dir():
             return
         _LAZY_BOOTSTRAP_TRIED[slug] = time.time()
-        _log(f"agent {slug}: no clone on this box yet — bootstrapping before its turn runs")
-        _LAZY_CLONER(slug, env)
         if github:
             _PREPARED_WITH_GITHUB[slug] = time.time()
         _LAZY_BOOTSTRAPPER(slug, env)
@@ -11172,8 +11208,8 @@ def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path
     (each is its own unit of work), just not for a session's ongoing thread.
 
     An agent this box has no clone of yet is bootstrapped first
-    (`_ensure_agent_clone`). Everything else — project turns, or an agent whose
-    bootstrap failed — keeps the original scratch-dir behavior.
+    (`_ensure_agent_clone`); one that names a repo this box cannot clone raises
+    AgentNotHere. Project turns, and an agent that names no repo, get a scratch dir.
 
     A FORKED chat runs in its source's directory (`_worktree_of`, from
     resolve-session), so the two share one worktree and the fork's transcript
@@ -11189,9 +11225,12 @@ def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path
     slug = _turn_agent_slug(turn)
     stored = _is_stored_agent(slug, turn)
     if slug:
-        _ensure_agent_clone(slug, env, stored=stored)
-    if stored:
-        _require_stored_clone(slug)
+        repo = "" if stored else _turn_agent_repo(turn)
+        _ensure_agent_clone(slug, env, stored=stored, repo=repo)
+        if stored:
+            _require_stored_clone(slug)
+        else:
+            _require_agent_clone(slug, repo)
     # A PROJECT turn (a repo, no agent) works in its own worktree of that repo, at
     # (an empty scratch dir would send such turns looking for /opt/canopy-web).
     project = "" if slug else (turn.get("project") or "")
@@ -18975,7 +19014,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
             # The clone first: whether the agent has an env to resolve at all is read
             # from its template (an agent this box has never seen is bootstrapped now,
             # cloned with this turn's GitHub identity).
-            _ensure_agent_clone(slug, per_turn, stored=_is_stored_agent(slug, turn))
+            _ensure_agent_clone(slug, per_turn, stored=_is_stored_agent(slug, turn), repo=_turn_agent_repo(turn))
             if _turn_values(slug) is None:
                 note = (f"[runner] could not resolve {slug}'s credentials: "
                         f"{_TURN_ENV_ERRORS.get(slug) or 'no answer from the canopy CLI'}")
@@ -19003,8 +19042,8 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                 _note_loaded_plugins(turn_id, lean=bool(_TURN_ENV.lean))
             if _TURN_ENV.lean:
                 _lifecycle(turn_id, "prepared", lean=True, secs=round(time.time() - prep_started, 2))
-        except StoredAgentError as exc:
-            # Never run a stored agent from no clone, or from one this box cannot move.
+        except AgentNotHere as exc:
+            # Never run an agent from no clone, nor a stored one this box cannot move.
             _post_finish(turn_id, {"status": "failed", "result_note": f"[runner] {exc}"})
             _log(f"turn {turn_id[:8]} NOT run — {exc}")
             return

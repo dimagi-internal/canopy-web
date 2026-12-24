@@ -35,12 +35,15 @@ def is_stored(agent) -> bool:
 def definition_of(agent) -> dict | None:
     """What a claim tells the runner about the turn's agent definition: for a stored agent
     `{source, revision, root_sha256}` (its live revision; None/"" before one is published);
-    for a repo agent `{"source": "repo", "revision": None, "root_sha256": ""}`; None for a
-    turn with no agent."""
+    for a repo agent `{"source": "repo", "revision": None, "root_sha256": "", "repo"}`, where
+    `repo` is `owner/name`: a runner with no clone of it and no way to make one fails the turn
+    rather than run it without the agent; None for a turn with no agent."""
     if agent is None:
         return None
     if not is_stored(agent):
-        return {"source": REPO, "revision": None, "root_sha256": ""}
+        from apps.agents.credentials.delegations import agent_repo  # noqa: PLC0415 — the agents app loads after this one
+
+        return {"source": REPO, "revision": None, "root_sha256": "", "repo": agent_repo(agent)}
     rev = getattr(agent, "live_revision", None)
     return {
         "source": STORED,
