@@ -2,6 +2,8 @@
 Production Django settings for the AWS ECS Fargate deployment
 (https://canopy.dimagi.com/; provisioned by deploy/aws/canopy-web.cfn.yaml).
 """
+import logging
+
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F401, F403
@@ -67,6 +69,9 @@ CSRF_TRUSTED_ORIGINS = [f"https://{h}" for h in ALLOWED_HOSTS if h and h != "*"]
 # timestamp, logger name or request id. `request_id` comes from
 # apps/common/request_context.RequestIdFilter (the X-Request-Id of the request in
 # flight). `canopy.provenance` is the TURN_CREATED / SESSION_CREATED audit line.
+# What is logged, at which level, and how to read it: docs/architecture/logging.md.
+logging.captureWarnings(True)  # a Python warning is a log line (`py.warnings`), not bare text
+
 CANOPY_REPORT_ERRORS = env.bool("CANOPY_REPORT_ERRORS", default=True)
 
 LOGGING = {
@@ -77,6 +82,7 @@ LOGGING = {
         # No client address, concrete path or query string in any line
         # (apps/common/log_redact.py; see the note on LOGGING in base.py).
         "redact": {"()": "apps.common.log_redact.RedactRequestDetail"},
+        "no_connection_noise": {"()": "apps.common.log_redact.DropConnectionNoise"},
     },
     "formatters": {
         "json": {"()": "apps.common.log_format.JsonFormatter"},
@@ -90,7 +96,15 @@ LOGGING = {
     },
     "loggers": {
         "uvicorn.access": {"handlers": [], "level": "CRITICAL", "propagate": False},
-        "uvicorn.error": {"filters": ["redact"]},
+        "uvicorn.error": {"filters": ["redact", "no_connection_noise"]},
+        # uvicorn's own handler writes plain text, one log event per line of a traceback.
+        "uvicorn": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        # Libraries that write a line per call at INFO. httpx's carries the concrete URL.
+        "httpx": {"level": "WARNING"},
+        "httpx2": {"level": "WARNING"},
+        "httpcore": {"level": "WARNING"},
+        "dulwich": {"level": "WARNING"},
+        "mcp": {"level": "WARNING"},
         "canopy.provenance": {"handlers": ["console"], "level": "INFO", "propagate": False},
     },
     "root": {

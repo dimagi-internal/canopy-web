@@ -108,12 +108,15 @@ def test_a_matched_route_logs_its_template():
         "/w/<str:ws>/walkthrough/<str:wid>/content"
 
 
+def _production_env() -> dict:
+    return {**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings.production",
+            "ALLOWED_HOSTS": "example.com", "SECRET_KEY": "a-real-strong-secret-value-not-the-default"}
+
+
 def test_production_logging_wires_the_filter_and_silences_the_access_log():
-    env = {**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings.production",
-           "ALLOWED_HOSTS": "example.com", "SECRET_KEY": "a-real-strong-secret-value-not-the-default"}
     out = subprocess.run(
         [sys.executable, "-c", "import json; from django.conf import settings; print(json.dumps(settings.LOGGING))"],
-        env=env, capture_output=True, text=True, cwd=ROOT,
+        env=_production_env(), capture_output=True, text=True, cwd=ROOT,
     )
     assert out.returncode == 0, out.stderr
     config = json.loads(out.stdout.strip().splitlines()[-1])

@@ -13,7 +13,7 @@ import re
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.http import Http404, HttpResponse, StreamingHttpResponse
+from django.http import Http404, HttpResponse
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 from . import storage
@@ -146,8 +146,8 @@ def walkthrough_content(request, ws, wid):
             data, s, e, t = storage.download(
                 file_id=w.drive_file_id, start=start, end=end,
             )
-            resp = StreamingHttpResponse(
-                iter([data]),
+            resp = HttpResponse(
+                data,
                 status=206,
                 content_type=w.content_type,
             )
@@ -161,8 +161,8 @@ def walkthrough_content(request, ws, wid):
             return _harden(resp, w)
 
         data, s, e, t = storage.download(file_id=w.drive_file_id)
-        resp = StreamingHttpResponse(
-            iter([data]),
+        resp = HttpResponse(
+            data,
             status=200,
             content_type=w.content_type,
         )

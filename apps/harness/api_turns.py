@@ -19,6 +19,7 @@ from apps.agents.gates import agent_for_read
 from apps.agents.models import Agent
 from apps.api.errors import ProblemError, refusals
 from apps.api.route_gates import gate
+from apps.common import streaming
 from apps.embedding import delegation
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
@@ -492,7 +493,7 @@ def read_turn_transcript(request: HttpRequest, turn_id: uuid.UUID):
     """
     turn = turn_content_or_404(request, turn_id)
     return StreamingHttpResponse(
-        ledger.iter_transcript(turn), content_type="application/x-ndjson"
+        streaming.chunks(request, ledger.iter_transcript(turn)), content_type="application/x-ndjson"
     )
 
 

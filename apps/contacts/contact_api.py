@@ -38,6 +38,7 @@ from apps.canopy_sessions.schemas import (
     PageStateOut,
 )
 from apps.canopy_sessions.services import note_request_grant
+from apps.common import streaming
 from apps.harness.runner_requirements import SENSITIVE_DATA
 from apps.embedding import assertions
 from apps.embedding import defaults as agent_defaults
@@ -1030,7 +1031,7 @@ def my_turn_transcript(request: HttpRequest, turn_id: str):
 
     from apps.harness import ledger
 
-    return StreamingHttpResponse(ledger.iter_transcript(_turn_or_404(request, turn_id)),
+    return StreamingHttpResponse(streaming.chunks(request, ledger.iter_transcript(_turn_or_404(request, turn_id))),
                                  content_type="application/x-ndjson")
 
 

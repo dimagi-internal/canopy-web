@@ -9,7 +9,8 @@ was behind it. This module captures that, once, at the edge:
 * `RequestContextMiddleware` (after `BearerTokenAuthMiddleware`, so the
   credential is known) mints or accepts an `X-Request-Id`, echoes it on the
   response, and binds a contextvar for the life of the request.
-* `RequestIdFilter` stamps that id on every log record emitted meanwhile.
+* `RequestIdFilter` stamps that id on every log record emitted meanwhile, and says
+  on a warning or error who was calling.
 * `apps/harness/provenance.py` reads the contextvar when a Turn or Session is
   created, so no view has to thread a request through to the service layer.
 
@@ -172,10 +173,41 @@ class RequestContextMiddleware:
         return response
 
 
+def caller_fields(info: dict) -> dict:
+    """Who a request came from, as log fields: ids and what the caller calls itself,
+    never an address or a credential's own label (a person types it) — but for a
+    runner's key, whose label is the runner's name."""
+    cred = info.get("credential") or {}
+    named = cred.get("label") if cred.get("type") == "runner_key" else cred.get("id")
+    out = {
+        "user_id": info.get("user_id"),
+        "credential": ":".join(str(p) for p in (cred.get("type"), named) if p),
+        "client": info.get("client"),
+        "mcp_tool": info.get("mcp_tool"),
+        "parent_turn": (info.get("parent") or {}).get("turn"),
+    }
+    return {k: v for k, v in out.items() if v}
+
+
 class RequestIdFilter(logging.Filter):
-    """Stamp `record.request_id` ("" outside a request) on every record."""
+    """Stamp `record.request_id` ("" outside a request) on every record; on a warning
+    or worse, also who was calling (`caller_fields`) and why the API refused them
+    (`request.refusal`, set in apps/api/api.py).
+
+    Django logs a refused request, and `SLOW_REQUEST` a slow one, after the context is
+    unbound, so for a record that carries its request the context is read off that."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        request = getattr(record, "request", None)
+        info = current() or getattr(request, "provenance_context", None) or {}
         if not getattr(record, "request_id", ""):
-            record.request_id = request_id()
+            record.request_id = info.get("request_id", "")
+        if record.levelno >= logging.WARNING:
+            fields = caller_fields(info) if info else {}
+            refusal = getattr(request, "refusal", "")
+            if refusal:
+                fields["refusal"] = refusal
+            for key, value in fields.items():
+                if not hasattr(record, key):
+                    setattr(record, key, value)
         return True

@@ -20,6 +20,18 @@ _STANDARD = frozenset(vars(logging.LogRecord("x", 0, "x", 0, "x", None, None))) 
 }
 
 
+#: CloudWatch's agent cuts a line at 16 KB, and half a JSON object is one nothing can
+#: read. A long traceback keeps its start (where it entered) and its end (the error).
+TRACE_HEAD, TRACE_TAIL = 2_000, 8_000
+
+
+def _bounded(text: str) -> str:
+    if len(text) <= TRACE_HEAD + TRACE_TAIL:
+        return text
+    cut = len(text) - TRACE_HEAD - TRACE_TAIL
+    return f"{text[:TRACE_HEAD]}\n… {cut} characters left out …\n{text[-TRACE_TAIL:]}"
+
+
 class JsonFormatter(logging.Formatter):
     """One JSON object per line: timestamp, severity, logger, message,
     request_id, plus any `extra=` fields."""
@@ -38,7 +50,7 @@ class JsonFormatter(logging.Formatter):
             if key not in _STANDARD and not key.startswith("_") and key not in out:
                 out[key] = value
         if record.exc_info:
-            out["exc_info"] = self.formatException(record.exc_info)
+            out["exc_info"] = _bounded(self.formatException(record.exc_info))
         if record.stack_info:
-            out["stack_info"] = self.formatStack(record.stack_info)
+            out["stack_info"] = _bounded(self.formatStack(record.stack_info))
         return json.dumps(out, default=str, ensure_ascii=False)

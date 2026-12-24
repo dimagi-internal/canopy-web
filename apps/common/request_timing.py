@@ -7,7 +7,8 @@ never how long they took, so the request doing the stalling cannot be named.
 This names it: route template (never the concrete
 path — it can carry a share token; apps/common/log_redact.py), status, wall time, and how
 much of that was the database (count + time), at WARNING so it is greppable in
-CloudWatch (`SLOW_REQUEST`).
+CloudWatch (`SLOW_REQUEST`). The numbers are also fields of the JSON line (`ms`,
+`db_queries`, `db_ms`, `cpu_ms`, `status_code`), so a query can sort on them.
 
 `repeats=` names the queries the request ran most often (`12xSELECT harness_runner[id]`:
 verb, table, the columns it filtered on). A request that runs hundreds of queries is
@@ -170,6 +171,10 @@ class SlowRequestLogMiddleware:
                 _slowest(spent, shapes, sites),
                 # A profiled request ran slower (the sampler's own cost): a measurement leaves it out.
                 " profiled=1" if prof is not None else "",
+                # The request names the caller and its request id (request_context.RequestIdFilter).
+                extra={"request": request, "status_code": getattr(response, "status_code", None),
+                       "ms": round(ms), "db_queries": db["n"], "db_ms": round(db["s"] * 1000),
+                       "cpu_ms": round(cpu_ms)},
             )
             if prof is not None:
                 request_profile.log(prof, request.method, route, ms)

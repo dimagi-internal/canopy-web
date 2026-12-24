@@ -1,0 +1,56 @@
+# Logs: what is written, and how to read it
+
+canopy-web writes one JSON object per line to stdout; CloudWatch keeps it 30 days
+(`/ecs/labs-jj-canopy-web`). Configured in `config/settings/production.py`; locally the same
+lines are plain text (`base.py`).
+
+## Reading them
+
+`scripts/logs.py` has a command per question. It needs AWS credentials that may query the group.
+
+| Question | Command |
+|---|---|
+| What broke? | `scripts/logs.py errors` |
+| Who is being refused, on which route and field? | `scripts/logs.py refused [--where /heartbeat]` |
+| What is slow, and is it the database? | `scripts/logs.py slow` |
+| What happened in this one request? | `scripts/logs.py request <X-Request-Id>` |
+| Why does this runner misbehave? | `scripts/logs.py runner <name>` |
+| Which logger writes the most? | `scripts/logs.py volume` |
+
+Every response carries `X-Request-Id`; a caller may send its own. Add `--query` to print the
+Logs Insights query and change it by hand. What happened to a *turn* or a *session* is not in
+these logs: it is on the turn's page (its ledger) and in `/api/events/`.
+
+## What a line holds
+
+| Field | On | Meaning |
+|---|---|---|
+| `timestamp` `severity` `logger` `module` `message` | every line | |
+| `request_id` | every line written during, or about, a request | the join between lines |
+| `user_id` `credential` `client` `mcp_tool` `parent_turn` | WARNING and up, in a request | who called: `credential` is `runner_key:<runner>`, else kind and id; `client` is what the caller calls itself (a claim) |
+| `request` `status_code` | refused, failed and slow requests | method and route template |
+| `refusal` | refused API requests | the problem type, or the fields that failed and how (`health.checks:too_long`) |
+| `ms` `db_queries` `db_ms` `cpu_ms` | `canopy.slow_requests` | how long, and on what (`apps/common/request_timing.py`) |
+| `exc_info` | a caught or unhandled exception | the traceback; the middle of a very long one is left out, because CloudWatch cuts a line at 16 KB |
+
+## Which level
+
+- **ERROR**: canopy failed and somebody should look. `logger.exception` inside an `except`.
+- **WARNING**: something was refused, dropped, retried or slow; it needs looking at if it repeats.
+- **INFO**: a record worth keeping of something that went right (`canopy.provenance`: who created a
+  turn), or a measurement (`canopy.db_stats`).
+- **DEBUG**: off in production.
+
+Libraries that write a line per call (httpx, dulwich, the MCP server) are held at WARNING.
+
+## Rules for a new line
+
+1. **Never** a client address, a concrete path, a query string, a credential, or anything a person
+   wrote. A path is a route template (`log_redact.path_template`).
+   `tests/test_logs_carry_no_request_detail.py` pins the first three.
+2. Pass values as arguments (`logger.warning("… %s", x)`), never an f-string; put a number somebody
+   will sort on in `extra=`.
+3. On a path that runs every few seconds, say it once a period: `apps/common/log_every.due`.
+4. Do not log what a caller already sees and nobody else needs, or both the raise and the catch.
+5. `deploy/aws/post_deploy_watch.py` matches words in these lines to roll back a bad release: search
+   it before rewording one.

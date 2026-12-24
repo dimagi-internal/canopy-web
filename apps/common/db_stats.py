@@ -2,7 +2,7 @@
 
 canopy-web's database shares the labs RDS, which has no Performance Insights, and
 a shell on prod is not how anyone should be finding a missing index. So this job
-reads Postgres's own statistics views and logs what they say, at WARNING, one line
+reads Postgres's own statistics views and logs what they say, at INFO (a measurement, not a fault), one line
 per finding, for CloudWatch (`DB_TABLE`, `DB_INDEX_UNUSED`, `DB_STMT`):
 
 * `DB_TABLE` — the largest tables, and the ones read most by sequential scan
@@ -74,7 +74,7 @@ def _tables(cur) -> None:
         if r[0] in seen:
             continue
         seen.add(r[0])
-        logger.warning(
+        logger.info(
             "DB_TABLE %s bytes=%d heap=%d idx=%d live=%d dead=%d seq_scan=%d seq_tup_read=%d "
             "idx_scan=%d writes=%d vacuumed=%s",
             r[0], r[1], r[2], r[3], r[4], r[5], r[6] or 0, r[7] or 0, r[8], r[9] or 0,
@@ -85,7 +85,7 @@ def _tables(cur) -> None:
 def _unused(cur) -> None:
     cur.execute(_UNUSED_SQL, [UNUSED_INDEX_MIN_BYTES])
     for table, index, size in cur.fetchall():
-        logger.warning("DB_INDEX_UNUSED %s %s bytes=%d", table, index, size)
+        logger.info("DB_INDEX_UNUSED %s %s bytes=%d", table, index, size)
 
 
 def _statements(cur) -> None:
@@ -93,11 +93,11 @@ def _statements(cur) -> None:
     finding in itself (one line), not an error."""
     cur.execute("SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'")
     if cur.fetchone() is None:
-        logger.warning("DB_STMT unavailable: pg_stat_statements is not installed in this database")
+        logger.info("DB_STMT unavailable: pg_stat_statements is not installed in this database")
         return
     cur.execute(_STMT_SQL, [STATEMENTS])
     for calls, total, mean, rows, blks, query in cur.fetchall():
-        logger.warning(
+        logger.info(
             "DB_STMT calls=%d total_ms=%d mean_ms=%.1f rows=%d blks_read=%d sql=%s",
             calls, total, mean, rows, blks, _WS.sub(" ", query or "")[:STATEMENT_CHARS],
         )
@@ -109,9 +109,9 @@ def log_stats() -> None:
     with connection.cursor() as cur:
         cur.execute("SELECT stats_reset FROM pg_stat_database WHERE datname = current_database()")
         row = cur.fetchone()
-        logger.warning("DB_STATS since=%s", row[0].isoformat() if row and row[0] else "-")
+        logger.info("DB_STATS since=%s", row[0].isoformat() if row and row[0] else "-")
         for part in (_tables, _unused, _statements):
             try:
                 part(cur)
             except Exception as e:  # noqa: BLE001 — one view we cannot read must not hide the others
-                logger.warning("DB_STATS %s failed: %s", part.__name__.strip("_"), type(e).__name__)
+                logger.info("DB_STATS %s failed: %s", part.__name__.strip("_"), type(e).__name__)
