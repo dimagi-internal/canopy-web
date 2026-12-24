@@ -1,3 +1,11 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Message, SessionState } from "./protocol";
+import { makeMessage, makeState, makeTurnStatus, renderPanel } from "./testing";
+
+afterEach(cleanup);
+
 /**
  * Pressing send must change the TRANSCRIPT, not just the header.
  *
@@ -9,67 +17,11 @@
  * unchanged for seconds-to-minutes after a send, which reads as the app having
  * ignored you; the header chip alone does not address it.
  */
-// @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
-import { ChatPanel } from "./ChatPanel";
-import type { Message, SessionState, TurnStatus } from "./protocol";
-
-afterEach(cleanup);
-
-const ME = 1;
-
-function message(overrides: Partial<Message> = {}): Message {
-  return {
-    id: "m1",
-    turn_index: 1,
-    role: "user",
-    content: { text: "hi" },
-    plaintext: "hi",
-    status: "complete",
-    error_detail: null,
-    started_at: null,
-    completed_at: null,
-    created_at: "2026-07-30T00:00:00Z",
-    ...overrides,
-  };
-}
-
-function state(overrides: Partial<SessionState> = {}): SessionState {
-  return {
-    messages: [message()],
-    active_draft: {
-      id: "d1",
-      body: "",
-      version: 1,
-      last_editor: ME,
-      last_edit_at: "2026-07-30T00:00:00Z",
-      slot: "next",
-      status: "open",
-    },
-    participants: [],
-    presence_user_ids: [ME],
-    current_user_id: ME,
-    ...overrides,
-  };
-}
-
-function panel(props: Partial<Parameters<typeof ChatPanel>[0]> = {}) {
-  return render(
-    <ChatPanel
-      state={state()}
-      connected
-      currentUserId={ME}
-      onSend={vi.fn()}
-      onStop={vi.fn()}
-      onUpdateDraft={vi.fn()}
-      onTakeOver={vi.fn()}
-      onDiscard={vi.fn()}
-      {...props}
-    />,
-  );
-}
+const sentLine = (over: Partial<Message> = {}) =>
+  makeMessage({ id: "m1", turn_index: 1, role: "user", content: { text: "hi" }, plaintext: "hi", ...over });
+const state = (over: Partial<SessionState> = {}) => makeState({ messages: [sentLine()], ...over });
+const panel = (props: Parameters<typeof renderPanel>[0] = {}) => renderPanel({ state: state(), ...props });
 
 describe("the pending-reply row", () => {
   it("is absent while nothing is outstanding", () => {
@@ -106,8 +58,8 @@ describe("the pending-reply row", () => {
     // One user row left `pending` (never confirmed) under a turn
     // that ended 20 minutes earlier must not read as "Queued… 22m · Stop". A
     // send in its window is `awaitingReply`'s job; the row alone is not a turn.
-    const reply = message({ id: "m2", turn_index: 2, role: "assistant", plaintext: "done" });
-    const mine = message({ id: "local:x", turn_index: 3, plaintext: "again", status: "pending" });
+    const reply = sentLine({ id: "m2", turn_index: 2, role: "assistant", plaintext: "done" });
+    const mine = sentLine({ id: "local:x", turn_index: 3, plaintext: "again", status: "pending" });
     panel({ state: state({ messages: [reply, mine] }), awaitingReply: false });
     expect(screen.queryByTestId("pending-reply")).toBeNull();
   });
@@ -125,8 +77,8 @@ describe("the pending-reply row", () => {
     panel({
       state: state({
         messages: [
-          message(),
-          message({ id: "m2", turn_index: 2, role: "assistant", plaintext: "", content: {}, status: "streaming" }),
+          sentLine(),
+          sentLine({ id: "m2", turn_index: 2, role: "assistant", plaintext: "", content: {}, status: "streaming" }),
         ],
       }),
       awaitingReply: true,
@@ -145,23 +97,6 @@ describe("the pending-reply row", () => {
   });
 });
 
-function status(over: Partial<TurnStatus> = {}): TurnStatus {
-  return {
-    state: "working",
-    agent_slug: "hal",
-    runners: ["jj-mbp"],
-    claimed_by: "jj-mbp",
-    pinned: false,
-    cloud_runner: null,
-    cloud_runner_id: null,
-    last_seen_at: null,
-    menu_pending: false,
-    settled: false,
-    stuck: false,
-    ...over,
-  };
-}
-
 describe("the server's turn status", () => {
   it("replaces the spinner with a reason when nothing will pick the turn up", () => {
     // The regression the whole projection exists for. A client cannot know
@@ -169,7 +104,7 @@ describe("the server's turn status", () => {
     // are identical.
     panel({
       state: state({
-        turn_status: status({ state: "waiting_runner", stuck: true, claimed_by: null }),
+        turn_status: makeTurnStatus({ state: "waiting_runner", stuck: true, claimed_by: null }),
       }),
       awaitingReply: true,
     });
@@ -180,7 +115,7 @@ describe("the server's turn status", () => {
   it("reads differently when waiting cannot possibly help", () => {
     panel({
       state: state({
-        turn_status: status({ state: "unrouted", stuck: true, runners: [], claimed_by: null }),
+        turn_status: makeTurnStatus({ state: "unrouted", stuck: true, runners: [], claimed_by: null }),
       }),
       awaitingReply: true,
     });
@@ -188,7 +123,7 @@ describe("the server's turn status", () => {
   });
 
   it("names the box in the spinner once a runner really has it", () => {
-    panel({ state: state({ turn_status: status({ state: "working" }) }) });
+    panel({ state: state({ turn_status: makeTurnStatus({ state: "working" }) }) });
     const line = screen.getByTestId("pending-reply");
     expect(screen.getByTestId("activity-text").textContent).toBe("Thinking…");
     expect(line.textContent).toContain("on jj-mbp");
@@ -201,13 +136,13 @@ describe("the server's turn status", () => {
       onStop,
       state: state({
         messages: [
-          message({ created_at: sent }),
-          message({
+          sentLine({ created_at: sent }),
+          sentLine({
             id: "u1", turn_index: 2, role: "tool_use", plaintext: "",
             content: { id: "t1", name: "Bash", input: { command: "npm test\n--watch" }, status: "pending" },
           }),
         ],
-        turn_status: status({ state: "working", claimed_at: sent }),
+        turn_status: makeTurnStatus({ state: "working", claimed_at: sent }),
       }),
     });
     expect(screen.getByTestId("activity-text").textContent).toBe("Running npm test");
@@ -219,8 +154,8 @@ describe("the server's turn status", () => {
   it("times a queued message from when it was queued, not from the last one answered", () => {
     panel({
       state: state({
-        messages: [message({ created_at: new Date(Date.now() - 754_000).toISOString() })],
-        turn_status: status({
+        messages: [sentLine({ created_at: new Date(Date.now() - 754_000).toISOString() })],
+        turn_status: makeTurnStatus({
           state: "picking_up", claimed_by: null, full: "turns", full_cap: 10,
           queued_at: new Date(Date.now() - 72_000).toISOString(),
         }),
@@ -232,7 +167,7 @@ describe("the server's turn status", () => {
   });
 
   it("offers no Stop on the line to a viewer, who has no composer", () => {
-    panel({ state: state({ active_draft: null, turn_status: status({ state: "working" }) }) });
+    panel({ state: state({ active_draft: null, turn_status: makeTurnStatus({ state: "working" }) }) });
     expect(screen.getByTestId("pending-reply")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
@@ -241,7 +176,7 @@ describe("the server's turn status", () => {
     // `awaitingReply` only clears on a stream frame; a dropped socket used to
     // leave it spinning forever. The server's settled flag is the backstop.
     panel({
-      state: state({ turn_status: status({ state: "done", settled: true }) }),
+      state: state({ turn_status: makeTurnStatus({ state: "done", settled: true }) }),
       awaitingReply: true,
     });
     expect(screen.queryByTestId("pending-reply")).toBeNull();
@@ -253,7 +188,7 @@ describe("the server's turn status", () => {
     // dead end directly below the thing you can actually press.
     panel({
       state: state({
-        turn_status: status({ state: "waiting_runner", stuck: true, claimed_by: null }),
+        turn_status: makeTurnStatus({ state: "waiting_runner", stuck: true, claimed_by: null }),
       }),
       banner: <div>continue on another runner?</div>,
     });
@@ -262,7 +197,7 @@ describe("the server's turn status", () => {
   });
 
   it("leaves a blocked agent entirely to the menu", () => {
-    panel({ state: state({ turn_status: status({ state: "blocked", stuck: true }) }) });
+    panel({ state: state({ turn_status: makeTurnStatus({ state: "blocked", stuck: true }) }) });
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByTestId("pending-reply")).toBeNull();
   });
@@ -286,8 +221,8 @@ describe("Stop follows the same signal as the pending row", () => {
     panel({
       state: state({
         messages: [
-          message(),
-          message({ id: "m2", turn_index: 2, role: "assistant", plaintext: "hal", content: {}, status: "streaming" }),
+          sentLine(),
+          sentLine({ id: "m2", turn_index: 2, role: "assistant", plaintext: "hal", content: {}, status: "streaming" }),
         ],
       }),
       onStop,

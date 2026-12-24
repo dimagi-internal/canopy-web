@@ -1,35 +1,16 @@
-/**
- * Following a long turn: a finished turn's work folds to one line above its
- * reply, a running turn's to-do list is pinned at the top of its work, a
- * person scrolled up is told when something new lands, and the loaded
- * transcript can be searched.
- */
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-
-import { ChatPanel } from "./ChatPanel";
-import type { Message, SessionState, TurnStatus } from "./protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Message, SessionState } from "./protocol";
+import { Panel, makeCall, makeMessage, makeState, makeTurnStatus, renderPanel } from "./testing";
 
 afterEach(cleanup);
 
-const ME = 1;
-let n = 0;
-
-function msg(over: Partial<Message> = {}): Message {
-  n += 1;
-  return {
-    id: `m${n}`, turn_index: n, role: "assistant", content: {}, plaintext: "",
-    status: "complete", error_detail: null, started_at: null, completed_at: null,
-    created_at: "2026-10-24T10:00:00Z", ...over,
-  };
-}
-function call(name: string, input: Record<string, unknown>, done = true, at?: string): Message[] {
-  const id = `t${(n += 1)}`;
-  const use = msg({ role: "tool_use", content: { id, name, input, ...(done ? {} : { status: "pending" }) }, created_at: at ?? "2026-10-24T10:00:00Z" });
-  if (!done) return [use];
-  return [use, msg({ role: "tool_result", content: { tool_use_id: id }, plaintext: `${name} output`, created_at: at ?? use.created_at })];
-}
+/**
+ * A turn on screen: when it reads as live, what folds when it ends, that rows keep
+ * their identity while the transcript changes around them, and following or
+ * searching a long one.
+ */
 
 const TODOS = [
   { content: "Read the code", status: "completed", activeForm: "Reading the code" },
@@ -39,47 +20,109 @@ const TODOS = [
 
 function finishedTurn(): Message[] {
   return [
-    msg({ role: "user", plaintext: "fix the bug", created_at: "2026-10-24T10:00:00Z" }),
-    msg({ plaintext: "Looking into it." }),
-    ...call("TodoWrite", { todos: TODOS }),
-    ...call("Read", { file_path: "apps/x.py" }),
-    ...call("Edit", { file_path: "apps/x.py", old_string: "a\nb", new_string: "c" }, true, "2026-10-24T10:04:00Z"),
-    msg({ plaintext: "All fixed — the bug was in x.", created_at: "2026-10-24T10:04:12Z" }),
+    makeMessage({ role: "user", plaintext: "fix the bug", created_at: "2026-10-24T10:00:00Z" }),
+    makeMessage({ plaintext: "Looking into it." }),
+    ...makeCall("TodoWrite", { todos: TODOS }),
+    ...makeCall("Read", { file_path: "apps/x.py" }),
+    ...makeCall("Edit", { file_path: "apps/x.py", old_string: "a\nb", new_string: "c" }, true, "2026-10-24T10:04:00Z"),
+    makeMessage({ plaintext: "All fixed — the bug was in x.", created_at: "2026-10-24T10:04:12Z" }),
   ];
 }
 
-function status(over: Partial<TurnStatus> = {}): TurnStatus {
-  return {
-    state: "working", agent_slug: "hal", runners: ["jj-mbp"], claimed_by: "jj-mbp", pinned: false,
-    cloud_runner: null, cloud_runner_id: null, last_seen_at: null, menu_pending: false,
-    settled: false, stuck: false, ...over,
-  };
-}
+const state = (over: Partial<SessionState> = {}) => makeState({ messages: finishedTurn(), ...over });
+/** The same conversation, its turn over. */
+const finished = () => state({ turn_status: makeTurnStatus({ state: "done", settled: true }) });
 
-function state(over: Partial<SessionState> = {}): SessionState {
-  return {
-    messages: finishedTurn(),
-    active_draft: {
-      id: "d1", body: "", version: 1, last_editor: ME, last_edit_at: "2026-10-24T10:00:00Z",
-      slot: "next", status: "open",
-    },
-    participants: [], presence_user_ids: [ME], current_user_id: ME,
-    ...over,
-  };
-}
+describe("a reply whose stream_complete never arrived", () => {
+  it("does not hold up 'working' and Stop, and the turn folds, once the server settled it", () => {
+    const stuck = makeMessage({ plaintext: "partial reply", status: "streaming", created_at: "2026-10-24T10:00:30Z" });
+    render(<Panel state={makeState({
+      messages: [makeMessage({ role: "user", plaintext: "go" }), ...makeCall("Bash"), ...makeCall("Read"), stuck],
+      turn_status: makeTurnStatus({ state: "done", settled: true, finished_at: "2026-10-24T10:02:00Z" }),
+      activity: "idle",
+    })} />);
+    expect(screen.queryByTestId("pending-reply")).toBeNull();
+    expect(screen.getByTestId("turn").getAttribute("data-live")).toBe("false");
+    expect(screen.getByTestId("turn-fold")).toBeTruthy();
+  });
 
-function panel(s: SessionState) {
-  return render(
-    <ChatPanel
-      state={s} connected currentUserId={ME}
-      onSend={vi.fn()} onStop={vi.fn()} onUpdateDraft={vi.fn()} onDiscard={vi.fn()}
-    />,
-  );
-}
+  it("an older streaming row never counts — only the newest assistant row can be in flight", () => {
+    render(<Panel state={makeState({
+      messages: [
+        makeMessage({ role: "user", plaintext: "one" }),
+        makeMessage({ plaintext: "lost", status: "streaming" }),
+        makeMessage({ role: "user", plaintext: "two" }),
+        makeMessage({ plaintext: "done" }),
+      ],
+    })} />);
+    expect(screen.queryByTestId("pending-reply")).toBeNull();
+  });
+});
+
+describe("rows keep their identity", () => {
+  it("a send's receipt (local id → server id) does not remount its turn", () => {
+    const pending = makeMessage({ id: "local:c1", role: "user", plaintext: "hello", status: "pending", content: { client_id: "c1" } });
+    const tool = makeCall("Bash");
+    const { rerender } = render(<Panel state={makeState({ messages: [pending, ...tool] })} />);
+    const before = screen.getByTestId("turn");
+    const confirmed = { ...pending, id: "981", status: "complete" as const };
+    rerender(<Panel state={makeState({ messages: [confirmed, ...tool] })} />);
+    expect(screen.getByTestId("turn")).toBe(before);
+  });
+
+  it("a live tool row adopting its durable id stays the same row", () => {
+    const user = makeMessage({ role: "user", plaintext: "go" });
+    const live = makeMessage({ id: "seq:-1", role: "tool_use", content: { id: "tu1", name: "Bash", input: {} } });
+    const working = makeTurnStatus();
+    const { rerender } = render(<Panel state={makeState({ messages: [user, live], turn_status: working })} />);
+    const row = screen.getByTestId("tool-row");
+    rerender(<Panel state={makeState({ messages: [user, { ...live, id: "4417", turn_index: 99 }], turn_status: working })} />);
+    expect(screen.getByTestId("tool-row")).toBe(row);
+  });
+
+  it("a run growing from two calls to three keeps its rows mounted (an opened row stays open)", () => {
+    const user = makeMessage({ role: "user", plaintext: "go" });
+    const a = makeCall("Bash");
+    const b = makeCall("Read");
+    const working = makeTurnStatus();
+    const { rerender } = render(<Panel state={makeState({ messages: [user, ...a, ...b], turn_status: working })} />);
+    const first = screen.getAllByTestId("tool-row")[0] as HTMLDetailsElement;
+    first.open = true;
+    expect(screen.getByTestId("tool-run").getAttribute("data-grouped")).toBe("false");
+    rerender(<Panel state={makeState({ messages: [user, ...a, ...b, ...makeCall("Grep")], turn_status: working })} />);
+    expect(screen.getByTestId("tool-run").getAttribute("data-grouped")).toBe("true");
+    expect(screen.getAllByTestId("tool-row")[0]).toBe(first);
+    expect(first.open).toBe(true);
+  });
+});
+
+describe("tool rows say their status", () => {
+  it("data-tool-status follows the one failure rule", () => {
+    const id = "tx";
+    render(<Panel state={makeState({
+      messages: [
+        makeMessage({ role: "user", plaintext: "go" }),
+        makeMessage({ role: "tool_use", content: { id, name: "Bash", input: {} } }),
+        makeMessage({ role: "tool_result", content: { tool_use_id: id, is_error: true }, plaintext: "boom" }),
+      ],
+    })} />);
+    expect(screen.getByTestId("tool-row").getAttribute("data-tool-status")).toBe("error");
+  });
+});
+
+describe("message rows carry their place", () => {
+  it("each row says its role and ordinal", () => {
+    render(<Panel state={makeState({ messages: [makeMessage({ role: "user", plaintext: "hi", turn_index: 4 }), makeMessage({ plaintext: "hello", turn_index: 5 })] })} />);
+    const rows = screen.getAllByTestId("message-row");
+    expect(rows.map((r) => [r.getAttribute("data-role"), r.getAttribute("data-turn-index")])).toEqual([
+      ["user", "4"], ["assistant", "5"],
+    ]);
+  });
+});
 
 describe("a finished turn", () => {
   it("folds its tool calls into one line, with the agent's words and reply in full below", () => {
-    panel(state({ turn_status: status({ state: "done", settled: true }) }));
+    renderPanel({ state: finished() });
     const fold = screen.getByTestId("turn-fold");
     expect(screen.getByTestId("turn-fold-line").textContent).toBe(
       "Worked for 4m 12s · 3 tool calls · 1 file changed",
@@ -98,7 +141,7 @@ describe("a finished turn", () => {
   });
 
   it("shows its TodoWrite row as a checklist, not JSON", () => {
-    panel(state({ turn_status: status({ state: "done", settled: true }) }));
+    renderPanel({ state: finished() });
     const row = screen.getByTestId("todowrite-row");
     expect(row.textContent).toContain("1/3 done");
     expect(within(row).getByText("Fixing the bug")).not.toBeNull();
@@ -108,8 +151,8 @@ describe("a finished turn", () => {
 
 describe("a running turn", () => {
   it("stays expanded, with its latest to-do list pinned at the top of its work", () => {
-    const messages = [...finishedTurn().slice(0, -1), ...call("Bash", { command: "npm test" }, false)];
-    panel(state({ messages, turn_status: status() }));
+    const messages = [...finishedTurn().slice(0, -1), ...makeCall("Bash", { command: "npm test" }, false)];
+    renderPanel({ state: state({ messages, turn_status: makeTurnStatus() }) });
     expect(screen.queryByTestId("turn-fold")).toBeNull();
     const turn = screen.getAllByTestId("turn")[0];
     const pinned = within(turn).getAllByTestId("todo-checklist")[0];
@@ -122,13 +165,13 @@ describe("a running turn", () => {
   });
 
   it("is not folded while the agent is blocked on a question", () => {
-    panel(state({ activity: "blocked", turn_status: status({ state: "blocked", menu_pending: true, stuck: true }) }));
+    renderPanel({ state: state({ activity: "blocked", turn_status: makeTurnStatus({ state: "blocked", menu_pending: true, stuck: true }) }) });
     expect(screen.queryByTestId("turn-fold")).toBeNull();
   });
 
   it("is not folded while an agent it started is still running, though the main loop has stopped", () => {
     const messages = finishedTurn();
-    const agent = call("Agent", { description: "fix the tests" });
+    const agent = makeCall("Agent", { description: "fix the tests" });
     messages.splice(-1, 0, ...agent);
     const sub = {
       agent_id: "a1", tool_use_id: (agent[0].content as { id: string }).id, parent_agent_id: "",
@@ -136,17 +179,11 @@ describe("a running turn", () => {
       state: "running" as const, steps: 3, last: "Bash · make test",
       started_at: "2026-10-24T10:00:00Z", updated_at: "2026-10-24T10:01:00Z",
     };
-    const settled = status({ state: "done", settled: true });
-    const { rerender } = panel(state({ messages, subagents: [sub], turn_status: settled }));
+    const settled = makeTurnStatus({ state: "done", settled: true });
+    const { rerender } = renderPanel({ state: state({ messages, subagents: [sub], turn_status: settled }) });
     expect(screen.queryByTestId("turn-fold")).toBeNull();
     // Once it is done, the turn folds as any finished turn does.
-    rerender(
-      <ChatPanel
-        state={state({ messages, subagents: [{ ...sub, state: "done" }], turn_status: settled })}
-        connected currentUserId={ME}
-        onSend={vi.fn()} onStop={vi.fn()} onUpdateDraft={vi.fn()} onDiscard={vi.fn()}
-      />,
-    );
+    rerender(<Panel state={state({ messages, subagents: [{ ...sub, state: "done" }], turn_status: settled })} />);
     expect(screen.getByTestId("turn-fold")).not.toBeNull();
   });
 });
@@ -163,19 +200,13 @@ describe("jump to latest", () => {
   }
 
   it("appears when scrolled up, says so when new rows land, and goes back down", () => {
-    const s = state({ turn_status: status({ state: "done", settled: true }) });
-    const view = panel(s);
+    const s = finished();
+    const view = renderPanel({ state: s });
     expect(screen.queryByTestId("jump-to-latest")).toBeNull();
     const scroller = screen.getByTestId("chat-scroll");
     scrolledUp(scroller);
     expect(screen.getByTestId("jump-to-latest").textContent).toBe("Jump to latest");
-    view.rerender(
-      <ChatPanel
-        state={{ ...s, messages: [...s.messages, msg({ role: "user", plaintext: "and another" })] }}
-        connected currentUserId={ME}
-        onSend={vi.fn()} onStop={vi.fn()} onUpdateDraft={vi.fn()} onDiscard={vi.fn()}
-      />,
-    );
+    view.rerender(<Panel state={{ ...s, messages: [...s.messages, makeMessage({ role: "user", plaintext: "and another" })] }} />);
     expect(screen.getByTestId("jump-to-latest").textContent).toBe("New messages");
     fireEvent.click(screen.getByTestId("jump-to-latest"));
     expect(scroller.scrollTop).toBe(2000);
@@ -183,16 +214,10 @@ describe("jump to latest", () => {
   });
 
   it("says nothing is new when only the turn's state changed (a runner claimed the send)", () => {
-    const s = state({ turn_status: status({ state: "done", settled: true }) });
-    const view = panel(s);
+    const s = finished();
+    const view = renderPanel({ state: s });
     scrolledUp(screen.getByTestId("chat-scroll"));
-    view.rerender(
-      <ChatPanel
-        state={{ ...s, turn_status: status({ state: "picking_up" }) }}
-        connected currentUserId={ME}
-        onSend={vi.fn()} onStop={vi.fn()} onUpdateDraft={vi.fn()} onDiscard={vi.fn()}
-      />,
-    );
+    view.rerender(<Panel state={{ ...s, turn_status: makeTurnStatus({ state: "picking_up" }) }} />);
     expect(screen.getByTestId("jump-to-latest").textContent).toBe("Jump to latest");
   });
 
@@ -203,19 +228,13 @@ describe("jump to latest", () => {
     Object.defineProperty(el, "scrollHeight", { configurable: true, value: 2000 });
     Object.defineProperty(el, "clientHeight", { configurable: true, value: 500 });
   }
-  function grow(view: ReturnType<typeof panel>, s: ReturnType<typeof state>, text: string) {
-    view.rerender(
-      <ChatPanel
-        state={{ ...s, messages: [...s.messages, msg({ plaintext: text })] }}
-        connected currentUserId={ME}
-        onSend={vi.fn()} onStop={vi.fn()} onUpdateDraft={vi.fn()} onDiscard={vi.fn()}
-      />,
-    );
+  function grow(view: ReturnType<typeof renderPanel>, s: ReturnType<typeof state>, text: string) {
+    view.rerender(<Panel state={{ ...s, messages: [...s.messages, makeMessage({ plaintext: text })] }} />);
   }
 
   it("stops following on a small scroll up, even close to the bottom", () => {
-    const s = state({ turn_status: status({ state: "done", settled: true }) });
-    const view = panel(s);
+    const s = finished();
+    const view = renderPanel({ state: s });
     const scroller = screen.getByTestId("chat-scroll");
     tall(scroller);
     scroller.scrollTop = 1500;
@@ -228,8 +247,8 @@ describe("jump to latest", () => {
   });
 
   it("stops following when the wheel turns up, before the scroll lands", () => {
-    const s = state({ turn_status: status({ state: "done", settled: true }) });
-    const view = panel(s);
+    const s = finished();
+    const view = renderPanel({ state: s });
     const scroller = screen.getByTestId("chat-scroll");
     tall(scroller);
     scroller.scrollTop = 1500;
@@ -240,8 +259,8 @@ describe("jump to latest", () => {
   });
 
   it("follows again once scrolled back down near the bottom", () => {
-    const s = state({ turn_status: status({ state: "done", settled: true }) });
-    const view = panel(s);
+    const s = finished();
+    const view = renderPanel({ state: s });
     const scroller = screen.getByTestId("chat-scroll");
     tall(scroller);
     scroller.scrollTop = 1500;
@@ -259,21 +278,15 @@ describe("jump to latest", () => {
   // replaces it: both 60 rows, both ending on a textless tool row. Nothing the
   // old dep looked at changed, so the view stayed where the cached copy left it.
   it("snaps to the bottom when a same-length transcript replaces the one shown", () => {
-    const s = state({ turn_status: status({ state: "done", settled: true }) });
-    const view = panel(s);
+    const s = finished();
+    const view = renderPanel({ state: s });
     const scroller = screen.getByTestId("chat-scroll");
     tall(scroller);
     scroller.scrollTop = 1500;
     fireEvent.scroll(scroller);
     Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 3000 });
     const swapped = s.messages.map((m) => ({ ...m, id: `${m.id}-new` }));
-    view.rerender(
-      <ChatPanel
-        state={{ ...s, messages: swapped }}
-        connected currentUserId={ME}
-        onSend={vi.fn()} onStop={vi.fn()} onUpdateDraft={vi.fn()} onDiscard={vi.fn()}
-      />,
-    );
+    view.rerender(<Panel state={{ ...s, messages: swapped }} />);
     expect(scroller.scrollTop).toBe(3000);
   });
 
@@ -298,8 +311,8 @@ describe("jump to latest", () => {
 
     it("follows it while at the bottom", () => {
       fakeResizeObserver();
-      const scroller = (panel(state({ turn_status: status({ state: "done", settled: true }) })),
-        screen.getByTestId("chat-scroll"));
+      renderPanel({ state: finished() });
+      const scroller = screen.getByTestId("chat-scroll");
       tall(scroller);
       scroller.scrollTop = 1500;
       fireEvent.scroll(scroller);
@@ -310,8 +323,8 @@ describe("jump to latest", () => {
 
     it("leaves a reader who scrolled up where they are", () => {
       fakeResizeObserver();
-      const scroller = (panel(state({ turn_status: status({ state: "done", settled: true }) })),
-        screen.getByTestId("chat-scroll"));
+      renderPanel({ state: finished() });
+      const scroller = screen.getByTestId("chat-scroll");
       tall(scroller);
       scroller.scrollTop = 1500;
       fireEvent.scroll(scroller);
@@ -328,8 +341,8 @@ describe("jump to latest", () => {
     // but nobody moved up, so it must not stop following and strand the view.
     it("keeps following when content grows between a snap and its scroll event", () => {
       fakeResizeObserver();
-      const scroller = (panel(state({ turn_status: status({ state: "done", settled: true }) })),
-        screen.getByTestId("chat-scroll"));
+      renderPanel({ state: finished() });
+      const scroller = screen.getByTestId("chat-scroll");
       tall(scroller);
       scroller.scrollTop = 1500;
       fireEvent.scroll(scroller);
@@ -346,7 +359,7 @@ describe("jump to latest", () => {
 
 describe("find in transcript", () => {
   it("opens on Cmd/Ctrl+F, counts matches in loaded messages, and opens a folded match", () => {
-    panel(state({ turn_status: status({ state: "done", settled: true }) }));
+    renderPanel({ state: finished() });
     fireEvent.keyDown(screen.getByTestId("chat-scroll"), { key: "f", metaKey: true });
     const box = screen.getByRole("textbox", { name: "Find in loaded messages" });
     expect(screen.getByTestId("chat-find-count").textContent).toBe("loaded messages only");
@@ -366,7 +379,7 @@ describe("find in transcript", () => {
   });
 
   it("steps through several matches", () => {
-    panel(state({ turn_status: status({ state: "done", settled: true }) }));
+    renderPanel({ state: finished() });
     fireEvent.click(screen.getByRole("button", { name: "Find in loaded messages" }));
     const box = screen.getByRole("textbox", { name: "Find in loaded messages" });
     act(() => {
