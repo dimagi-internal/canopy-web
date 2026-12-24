@@ -604,6 +604,11 @@ def _store(vault: Vault, facts: _Facts | None = None) -> "engine.Store":
     )
 
 
+def store_of(vault: Vault) -> "engine.Store":
+    """`vault` as `vault_engine` reads it."""
+    return _store(vault)
+
+
 def enable(vault: Vault, *, kv: int, wraps: list, values: list, user) -> None:
     """Make the vault's first key (kv 1): its copies and any first values. Needs a copy
     the caller can open, and a way back (a recovery wrap, or a member whose own key has

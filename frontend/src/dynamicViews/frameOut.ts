@@ -44,6 +44,14 @@ export function withParams(href: string, params: Record<string, string>, keep: r
   return u.toString()
 }
 
+/** `href` with a page's params after the `#`, which a browser never sends: where an app with encrypted data keeps them,
+ *  since they may say what its records say (docs/architecture/app-encryption.md). */
+export function withHashParams(href: string, params: Record<string, string>): string {
+  const u = new URL(href)
+  u.hash = new URLSearchParams(params).toString()
+  return u.toString()
+}
+
 export const MAX_CLIPBOARD_CHARS = 1_000_000
 export const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
 /** Types a browser would run or draw as a document: saved as plain bytes, so a blob of canopy's origin never renders. */

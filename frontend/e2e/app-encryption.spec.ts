@@ -138,6 +138,21 @@ test('an encrypted app: set up, written, let in, updated and re-keyed, with noth
     await a.getByTestId('app-key-lock').click()
     await a.getByTestId('app-key-unlock').click()
     await expect(text(a)).toHaveText(`rows: ${SECRET}`, { timeout: 20_000 })
+
+    // Now the only holder, they replace their own vault key: the app's data comes with them.
+    await a.goto('/settings#vault-key')
+    await a.reload()
+    await a.getByTestId('new-key-open').click()
+    await expect(a.getByTestId('new-key-apps')).toContainText('only you can open it')
+    await a.getByTestId('new-key-without').check()
+    await expect(a.getByTestId('new-key-lose-apps')).toBeVisible()
+    await expect(a.getByTestId('new-key-create')).toBeDisabled()
+    await a.getByTestId('new-key-carry').check()
+    await a.getByTestId('new-key-create').click()
+    await expect(a.getByTestId('new-key')).toBeHidden({ timeout: 30_000 })
+    await a.goto(home)
+    await a.getByTestId('app-key-unlock').click()
+    await expect(text(a)).toHaveText(`rows: ${SECRET}`, { timeout: 20_000 })
   } finally {
     await api(a, 'DELETE', at)
   }

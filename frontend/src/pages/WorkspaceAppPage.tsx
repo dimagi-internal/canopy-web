@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Loading } from 'canopy-ui/ui'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getInstalledApp, type InstalledApp } from '@/api/workspaceApps'
 import { inMenu, putInMenu, takeOutOfMenu, workspaceAppEntryId } from '@/api/accountMenu'
 import { refreshAccountMenu, setAccountMenu, useAccountMenu } from '@/components/AppLayout/accountMenuStore'
 import { useAuth } from '@/auth/AuthProvider'
 import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
 import { useScopedPath } from '@/lib/scopedLinks'
-import { withParams } from '@/dynamicViews/frameOut'
+import { withHashParams, withParams } from '@/dynamicViews/frameOut'
 import { AppFrame } from '@/workspaceApps/AppFrame'
 import { AppHeader } from '@/workspaceApps/AppHeader'
 import { readFolded, setAppChrome, useScrollAway, writeFolded } from '@/workspaceApps/appChrome'
@@ -40,7 +40,8 @@ import { useInlineLauncher } from '@/widget/assistant'
  * remembered per app (`appChrome.ts`); the app header then sticks to the top as a thin bar.
  *
  * A live member page of an app with encrypted collections (`needs_key`) opens once the viewer unlocks the
- * app's key here (`useAppEncryption`), whose bar stays above the page, so it is never drawn full-bleed.
+ * app's key here (`useAppEncryption`), whose bar stays above the page, so it is never drawn full-bleed. Its pages'
+ * parameters go after the `#` instead: a browser does not send that part, nor does the agent panel.
  *
  * On a phone the floating Canopy AI bubble would sit on the app's own rows, so the
  * header offers the panel from a small button instead
@@ -49,6 +50,7 @@ import { useInlineLauncher } from '@/widget/assistant'
 export default function WorkspaceAppPage() {
   const { workspace = '', appKey = '', page: pageSlug = '' } = useParams()
   const [search] = useSearchParams()
+  const { hash } = useLocation()
   const navigate = useNavigate()
   const scoped = useScopedPath()
   const { user } = useAuth()
@@ -123,24 +125,24 @@ export default function WorkspaceAppPage() {
   if (error) return <div className="p-6 text-sm text-destructive">Couldn’t load the app: {error}</div>
   if (!app) return <Loading rows={5} className="p-6" />
 
-  const params = Object.fromEntries([...search.entries()].filter(([k]) => k !== 'draft'))
-  const go = (slug: string, p: Record<string, string>) => {
+  const unsent = app.needs_key && !draft
+  const params = Object.fromEntries([...search.entries(), ...(unsent ? new URLSearchParams(hash.slice(1)).entries() : [])]
+    .filter(([k]) => k !== 'draft'))
+  const pathTo = (slug: string, p: Record<string, string>) => {
     const qs = new URLSearchParams({ ...p, ...(draft ? { draft: String(draft) } : {}) }).toString()
-    navigate(scoped(`/apps/${app.key}/${slug}${qs ? `?${qs}` : ''}`))
+    return scoped(`/apps/${app.key}/${slug}${qs ? `${unsent ? '#' : '?'}${qs}` : ''}`)
   }
+  const go = (slug: string, p: Record<string, string>) => navigate(pathTo(slug, p))
   // A full URL for a page of this app (a bundle page opening one in a new tab).
-  const pageHref = (slug: string, p: Record<string, string>) => {
-    const qs = new URLSearchParams({ ...p, ...(draft ? { draft: String(draft) } : {}) }).toString()
-    return `${import.meta.env.BASE_URL.replace(/\/$/, '')}${scoped(`/apps/${app.key}/${slug}${qs ? `?${qs}` : ''}`)}`
-  }
+  const pageHref = (slug: string, p: Record<string, string>) => `${import.meta.env.BASE_URL.replace(/\/$/, '')}${pathTo(slug, p)}`
   // The page's own state in the address bar: in place, with history.state kept so the router stays as it was.
   const setParams = (p: Record<string, string>) =>
-    window.history.replaceState(window.history.state, '', withParams(window.location.href, p))
+    window.history.replaceState(window.history.state, '', (unsent ? withHashParams : withParams)(window.location.href, p))
   const tabHref = (slug: string) => scoped(`/apps/${app.key}/${slug}${draft ? `?draft=${draft}` : ''}`)
 
   const frameFor = (p: NonNullable<typeof page>, fill = false) => (
     <AppFrame
-      key={`${draft}:${p.slug}?${search.toString()}`}
+      key={`${draft}:${p.slug}?${search.toString()}${unsent ? hash : ''}`}
       workspace={{ slug: workspace, name: workspaceName }}
       app={{ key: app.key, name: app.name }}
       page={p}

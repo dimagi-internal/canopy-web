@@ -24,6 +24,7 @@ from apps.common import crypto_policy
 from apps.passkeys import stepup, vault_log
 from apps.passkeys.models import Passkey, UserVaultKeyset
 from apps.passkeys.schemas import (
+    AppKeyCopyOut,
     OwnTestKeyIn,
     OwnTestKeyOut,
     VaultClientReportIn,
@@ -112,6 +113,16 @@ def get_vault_keyset(request: HttpRequest) -> VaultKeysetOut:
     return out
 
 
+@router.get("/app-keys", response=list[AppKeyCopyOut], summary="The apps whose encrypted data I hold a key to")
+@gate("self", step_up="copies only the caller's own vault key opens, which canopy-web does not hold")
+def my_app_keys(request: HttpRequest) -> list[AppKeyCopyOut]:
+    """Before you replace your vault key: your copy of each app's key, for your browser to
+    re-wrap to the new one and send with it (`PUT /keyset`, `app_copies`)."""
+    from apps.agents.credentials import app_keys  # noqa: PLC0415 — agents imports passkeys
+
+    return [AppKeyCopyOut(**c) for c in app_keys.mine(request.user)]
+
+
 @router.put("/keyset", response=VaultKeysetOut, summary="Set up or extend my vault key (browser + passkey)")
 # browser session + passkey step-up only
 # the person's zero-knowledge vault key
@@ -120,7 +131,9 @@ def put_vault_keyset(request: HttpRequest, payload: VaultKeysetIn) -> VaultKeyse
     """`{public_jwk, seals, replace}`. `seals` replaces the stored list; each
     must name one of the caller's passkeys. A different `public_jwk` from the
     stored one is 409 `zk_keyset_exists` unless `replace` is true, which also
-    drops every agent's member wrap to the old key.
+    drops every agent's member wrap to the old key. Copies of apps' keys sent with it
+    (`app_copies`) move to the new key; 409 `app_data_at_stake` when that would leave an
+    app's data nobody can open, unless `leave_app_data`.
 
     An agent's own login, while its test vault key is on (`PUT /api/vault/test-key`),
     makes its key here with passphrase seals only, and with no passkey step-up (it
@@ -138,7 +151,9 @@ def put_vault_keyset(request: HttpRequest, payload: VaultKeysetIn) -> VaultKeyse
     try:
         zk.put_keyset(request.user, public_jwk=payload.public_jwk, seals=payload.seals,
                       replace=payload.replace, succession=payload.succession,
-                      browser=browser_of(request.META.get("HTTP_USER_AGENT", "")), rsa=payload.rsa)
+                      browser=browser_of(request.META.get("HTTP_USER_AGENT", "")), rsa=payload.rsa,
+                      app_copies=[c.model_dump(mode="json") for c in payload.app_copies],
+                      leave_app_data=payload.leave_app_data)
     except zk.ZkError as exc:
         vault_log.log("keyset_write_refused", request, level=logging.WARNING, code=exc.code, status=exc.status,
                       replace=payload.replace,

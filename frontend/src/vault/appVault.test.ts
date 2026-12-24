@@ -16,9 +16,10 @@ vi.mock(import('@/api/workspaceApps'), () => {
 import type * as VaultApi from '@/api/vault'
 import type * as AppsApi from '@/api/workspaceApps'
 import type { AppVault } from '@/api/workspaceApps'
-import { approveVersion, changeAppKey, letIn, openAppVault, setUpAppVault, waitingFor } from './appVault'
+import { getAppReseal, postAppReseal } from '@/api/workspaceApps'
+import { approveVersion, changeAppKey, letIn, openAppVault, resealAll, setUpAppVault, waitingFor } from './appVault'
 import type { Unlocked } from './userKey'
-import { generateKeyPair } from './zk'
+import { generateKeyPair, jkt } from './zk'
 
 const REF = { workspace: 'w', key: 'k' }
 const ID = 'vault:1'
@@ -126,5 +127,23 @@ describe('an app’s key', () => {
     expect(value.expect).toMatch(/^[0-9a-f]{64}$/)
     const next = { ...state, zk: { ...state.zk, values: { ...state.zk.values, [value.name]: value.value_zk } } } as unknown as AppVault
     expect((await openAppVault(next, a.me)).approvedVersion).toBe(4)
+  })
+
+  it('names the vault key each copy was made for, so one replaced meanwhile is refused', async () => {
+    await letIn(REF, state, waitingFor(state, '1')[0], a.me, yes)
+    expect((last().wraps[0] as { recipient_jkt?: string }).recipient_jkt).toBe(await jkt(b.jwk))
+  })
+
+  it('seals every earlier record it can, and says how many it cannot', async () => {
+    const open = await openAppVault(state, a.me)
+    const row = (id: number, data: Record<string, unknown>) => ({ id, collection: 'entry', updated_at: 't', data })
+    let rows = [row(1, { t: 'x'.repeat(1_600_000) }), row(2, { _sealed: 'zk1:AAAA', _uid: 'u', _dk: 9 }), row(3, { t: 'ok' })]
+    vi.mocked(getAppReseal).mockImplementation(async (_w, _k, after = 0) => rows.filter((r) => r.id > after).slice(0, 2))
+    vi.mocked(postAppReseal).mockImplementation(async (_w, _k, { records }) => {
+      rows = rows.filter((r) => !records.some((x) => x.id === r.id))
+      return { done: records.length, clear: rows.length, stale: 0 }
+    })
+    expect(await resealAll(REF, open)).toBe(2)
+    expect(rows.map((r) => r.id)).toEqual([1, 2])
   })
 })

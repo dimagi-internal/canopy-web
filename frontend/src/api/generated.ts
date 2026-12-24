@@ -4903,7 +4903,10 @@ export interface paths {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** Records still to be sealed under the app's current key */
+        /**
+         * Records still to be sealed under the app's current key
+         * @description A page of them, by id, past `after`.
+         */
         readonly get: operations["list_workspace_app_reseal"];
         readonly put?: never;
         /** Replace records with the same ones sealed under the app's current key */
@@ -11581,7 +11584,9 @@ export interface paths {
          * @description `{public_jwk, seals, replace}`. `seals` replaces the stored list; each
          *     must name one of the caller's passkeys. A different `public_jwk` from the
          *     stored one is 409 `zk_keyset_exists` unless `replace` is true, which also
-         *     drops every agent's member wrap to the old key.
+         *     drops every agent's member wrap to the old key. Copies of apps' keys sent with it
+         *     (`app_copies`) move to the new key; 409 `app_data_at_stake` when that would leave an
+         *     app's data nobody can open, unless `leave_app_data`.
          *
          *     An agent's own login, while its test vault key is on (`PUT /api/vault/test-key`),
          *     makes its key here with passphrase seals only, and with no passkey step-up (it
@@ -11591,6 +11596,27 @@ export interface paths {
          *     409 `test_key_exists`, 422 `test_key_passphrase_only`).
          */
         readonly put: operations["put_vault_keyset"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/vault/app-keys": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The apps whose encrypted data I hold a key to
+         * @description Before you replace your vault key: your copy of each app's key, for your browser to
+         *     re-wrap to the new one and send with it (`PUT /keyset`, `app_copies`).
+         */
+        readonly get: operations["my_app_keys"];
+        readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
@@ -35866,6 +35892,8 @@ export interface components {
             readonly wrap: {
                 readonly [key: string]: unknown;
             };
+            /** Recipient Jkt */
+            readonly recipient_jkt?: string | null;
         };
         /** ZkEndorsementIn */
         readonly ZkEndorsementIn: {
@@ -48032,6 +48060,20 @@ export interface components {
             /** Sealed */
             readonly sealed: boolean;
         };
+        /** AppKeyCopyIn */
+        readonly AppKeyCopyIn: {
+            /**
+             * Vault Id
+             * Format: uuid
+             */
+            readonly vault_id: string;
+            /** Kv */
+            readonly kv: number;
+            /** Wrap */
+            readonly wrap: {
+                readonly [key: string]: unknown;
+            };
+        };
         /** VaultKeysetIn */
         readonly VaultKeysetIn: {
             /** Public Jwk */
@@ -48055,6 +48097,38 @@ export interface components {
             readonly rsa?: {
                 readonly [key: string]: unknown;
             } | null;
+            /**
+             * App Copies
+             * @default []
+             */
+            readonly app_copies: readonly components["schemas"]["AppKeyCopyIn"][];
+            /**
+             * Leave App Data
+             * @default false
+             */
+            readonly leave_app_data: boolean;
+        };
+        /** AppKeyCopyOut */
+        readonly AppKeyCopyOut: {
+            /**
+             * Vault Id
+             * Format: uuid
+             */
+            readonly vault_id: string;
+            /** Binding Id */
+            readonly binding_id: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Kv */
+            readonly kv: number;
+            /** Wrap */
+            readonly wrap: {
+                readonly [key: string]: unknown;
+            };
+            /** Others */
+            readonly others: readonly string[];
         };
         /** VaultRsaKeyIn */
         readonly VaultRsaKeyIn: {
@@ -79973,7 +80047,9 @@ export interface operations {
     };
     readonly list_workspace_app_reseal: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly after?: number;
+            };
             readonly header?: never;
             readonly path: {
                 readonly workspace: string;
@@ -89737,6 +89813,26 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["VaultKeysetOut"];
+                };
+            };
+        };
+    };
+    readonly my_app_keys: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["AppKeyCopyOut"][];
                 };
             };
         };
