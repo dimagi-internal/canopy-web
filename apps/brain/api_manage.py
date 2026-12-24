@@ -313,6 +313,7 @@ def target_out(t: BrainTarget, *, can_manage: bool, last=None) -> dict:
     s = t.schedule
     return {"budget": budget.out(t), "id": t.pk, "learner": t.capability.slug, "workspace": t.workspace_id,
             "project": t.project.handle if t.project_id else "", "label": targets.label(t),
+            "people_only": bool(t.project_id and t.project.learning_people_only),
             "group": t.group.handle if t.group_id else "",
             # What it learns about, beyond its place: an agent by slug; a person only as "person", never named here.
             "about": ("agent" if t.agent_id else "person" if t.person_id else ""),
@@ -600,6 +601,8 @@ WHY = {
     "sealed:contact": "it is a conversation with someone outside canopy: no learning reads it",
     "sealed:words_deleted": "its words were deleted",
     "sealed:brain_run": "it is a learning run's own conversation: learning never learns from itself",
+    "about_another_organisation": "it worked on an app, project or task of another organisation, so this one's "
+                                  "learning does not read it",
     "learning_reads_off": "learning reads are off in its workspace (its owners and admins turn them on here)",
     "capability_not_enabled": "that learner is not enabled",
     "purpose_not_declared": "that learner does not read for this purpose",

@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('agents', '0175_specialty_grants'),
+        ('agents', '0176_learning_stays_home'),
         ('workspaces', '0023_team_purpose'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

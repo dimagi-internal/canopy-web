@@ -92,6 +92,9 @@ class AgentProject(models.Model):
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=ACTIVE)
     visibility = models.CharField(max_length=16, choices=VISIBILITY_CHOICES, default=WORKSPACE)
     kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=PROJECT, db_default=PROJECT)
+    #: Who reads what learning makes about it, and the sessions tied to it (`services.project_learning_q`): everyone who
+    #: reads the project, or only its people (`project_members`) and its agents' logins.
+    learning_people_only = models.BooleanField(default=False, db_default=False)
     #: When an agent should use it: the line its adopters read every turn. A specialty has one.
     use_when = models.CharField(max_length=300, blank=True, default="", db_default="")
     #: 0 none, 1 urgent, 2 high, 3 medium, 4 low — the same scale as a task's.

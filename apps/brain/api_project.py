@@ -9,6 +9,7 @@ from django.db.models import Q
 from django.http import HttpRequest
 from ninja import Router
 
+from apps.agents import project_members
 from apps.agents.models import AgentProject
 from apps.agents.services.projects import may_read_project
 from apps.api.auth import session_auth
@@ -21,7 +22,7 @@ from . import actor as actor_mod
 from . import associate, eligibility, groups, learning_reads, reading, registry, runs, targets
 from .api_manage import WHY, may_change_target, may_manage_target, target_out
 from .models import PROJECT, BrainCapability, BrainRun, BrainSource, BrainTarget, ProjectSignature, SourceLink
-from .schemas import ProjectLearningNamesIn, ProjectLearningOut
+from .schemas import ProjectLearningAudienceIn, ProjectLearningNamesIn, ProjectLearningOut
 
 router = Router(auth=session_auth, tags=["brain"])
 
@@ -109,7 +110,8 @@ def _out(request: HttpRequest, project: AgentProject) -> dict:
     in_groups = groups.readable(request.user).filter(members__project=project, members__left_at__isnull=True)
     rows = BrainTarget.objects.filter(Q(project=project) | Q(group__in=in_groups.values("pk")))
     sig = ProjectSignature.objects.filter(project=project).first()
-    return {"workspace": project.workspace_id, "project": project.handle, "learning_reads": reads.on,
+    return {"workspace": project.workspace_id, "project": project.handle,
+            "people_only": project.learning_people_only, "learning_reads": reads.on,
             "can_manage": can, "names": list(sig.name_terms) if sig is not None else [],
             "learners": learners, "targets": aimed(request, actor, rows),
             "sessions": readiness(project, reasons=can)}
@@ -140,4 +142,36 @@ def set_project_names(request: HttpRequest, slug: str, handle: str, payload: Pro
     actor_mod.note(request, actor)
     audit.note_change(scope=f"project:{project.pk}/learning_names", before={"names": before}, after={"names": names},
                       workspace=project.workspace, summary=f"{actor.label} named the sessions of {project.address}")
+    return _out(request, project)
+
+
+@router.put("/brain/workspaces/{slug}/projects/{handle}/learning/audience",
+            response={200: ProjectLearningOut, **refusals(403, 404, 422)},
+            summary="Who reads what is learned about a project: everyone who reads it, or only its people")
+@gate("brain.manage", setting=True)  # keeping it in: as naming its sessions; opening it: its lead, admins or an owner
+def set_project_learning_audience(request: HttpRequest, slug: str, handle: str,
+                                  payload: ProjectLearningAudienceIn) -> dict:
+    """`people_only` keeps what learning makes about this project, and the sessions tied to it, to its people: its
+    lead, those added to it by name and its agents' logins. Whoever may aim a learner at it may turn that on. Turning
+    it off lets everyone who reads the project read them, so only its lead, an admin on it or an owner of its workspace
+    may, never an agent."""
+    project = _project(request, slug, handle)
+    actor = actor_mod.of(request)
+    if not may_manage_target(actor, project.workspace_id, project):
+        raise ProblemError(403, f"Only the lead and admins of {project.handle}, or the owners and admins of "
+                           f"{project.workspace_id}, choose who reads its learning", type_=TYPE_FORBIDDEN)
+    if payload.people_only and project.owner_user_id is None:
+        raise ProblemError(422, "Give the project a lead first", type_=TYPE_VALIDATION,
+                           detail="with no lead, nobody could change who reads its learning from inside the project")
+    if (project.learning_people_only and not payload.people_only
+            and (actor.is_agent or not project_members.may_manage(project, actor.user))):
+        raise ProblemError(403, "Only the project's lead, an admin on it or an owner of its workspace lets everyone "
+                           "read its learning", type_=TYPE_FORBIDDEN)
+    before = project.learning_people_only
+    AgentProject.objects.filter(pk=project.pk).update(learning_people_only=payload.people_only)
+    project.learning_people_only = payload.people_only
+    actor_mod.note(request, actor)
+    audit.note_change(scope=f"project:{project.pk}/learning_audience", before={"people_only": before},
+                      after={"people_only": payload.people_only}, workspace=project.workspace,
+                      summary=f"{actor.label} set who reads what is learned about {project.address}")
     return _out(request, project)

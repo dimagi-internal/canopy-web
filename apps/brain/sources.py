@@ -11,7 +11,7 @@ from django.db import transaction
 
 from apps.agents.models import AgentProject
 
-from . import participants
+from . import elsewhere, participants
 from .models import BrainSource, SourceLink, SourceParticipant
 
 
@@ -67,6 +67,10 @@ def refresh(source: BrainSource, session=None) -> BrainSource:
     if source.sealed_reason != reason:
         source.sealed_reason = reason
         changed.append("sealed_reason")
+    away = elsewhere.is_elsewhere(session)
+    if source.elsewhere != away:
+        source.elsewhere = away
+        changed.append("elsewhere")
     if changed:
         source.save(update_fields=[*changed, "updated_at"])
     if "workspace" in changed:

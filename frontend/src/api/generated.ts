@@ -25049,6 +25049,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/workspaces/{slug}/projects/{handle}/learning/audience": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Who reads what is learned about a project: everyone who reads it, or only its people
+         * @description `people_only` keeps what learning makes about this project, and the sessions tied to it, to its people: its
+         *     lead, those added to it by name and its agents' logins. Whoever may aim a learner at it may turn that on. Turning
+         *     it off lets everyone who reads the project read them, so only its lead, an admin on it or an owner of its workspace
+         *     may, never an agent.
+         */
+        readonly put: operations["set_project_learning_audience"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/workspaces/{slug}/groups/": {
         readonly parameters: {
             readonly query?: never;
@@ -69482,6 +69505,12 @@ export interface components {
             /** Project */
             readonly project: string;
             /**
+             * People Only
+             * @description Whether only the project's people (its lead, those added to it by name and its agents) read what is learned about it and the sessions tied to it.
+             * @default false
+             */
+            readonly people_only: boolean;
+            /**
              * Names
              * @description The words that mark a session as maybe this project's.
              */
@@ -69547,6 +69576,12 @@ export interface components {
              * @default
              */
             readonly project: string;
+            /**
+             * People Only
+             * @description Whether only that project's people read what is learned about it.
+             * @default false
+             */
+            readonly people_only: boolean;
             /**
              * Group
              * @description A learning group's handle, or empty.
@@ -69625,6 +69660,14 @@ export interface components {
              * @description The words the project's work goes by, each 2 to 60 characters.
              */
             readonly names: readonly string[];
+        };
+        /** ProjectLearningAudienceIn */
+        readonly ProjectLearningAudienceIn: {
+            /**
+             * People Only
+             * @description True: only its people read what is learned. False: everyone who reads the project.
+             */
+            readonly people_only: boolean;
         };
         /** LearningGroupOut */
         readonly LearningGroupOut: {
@@ -70093,6 +70136,12 @@ export interface components {
              * @default
              */
             readonly project: string;
+            /**
+             * People Only
+             * @description Whether only that project's people read what is learned about it.
+             * @default false
+             */
+            readonly people_only: boolean;
             /**
              * Group
              * @description A learning group's handle, or empty.
@@ -72198,6 +72247,12 @@ export interface components {
             readonly session_id: string;
             /** Excluded */
             readonly excluded: boolean;
+            /**
+             * Elsewhere
+             * @description It worked on something of another organisation, so no learning here reads it.
+             * @default false
+             */
+            readonly elsewhere: boolean;
             /**
              * Projects
              * @description Projects of yours this session is tied to; only ones you may read.
@@ -106425,6 +106480,60 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["ProjectLearningNamesIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProjectLearningOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_project_learning_audience: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly handle: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProjectLearningAudienceIn"];
             };
         };
         readonly responses: {

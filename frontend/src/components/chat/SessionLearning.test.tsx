@@ -21,9 +21,10 @@ vi.mock('@/api/work', () => ({ listProjects }))
 
 const { SessionLearningPanel, useSessionLearning } = await import('./SessionLearning')
 
-const state = (excluded: boolean, projects: { project: string; name: string; tier: string; how: string }[] = []) => ({
+const state = (excluded: boolean, projects: { project: string; name: string; tier: string; how: string }[] = [], elsewhere = false) => ({
   session_id: 's1',
   excluded,
+  elsewhere,
   projects,
 })
 
@@ -66,6 +67,13 @@ describe('SessionLearningPanel', () => {
     restoreMySession.mockResolvedValue(state(false))
     fireEvent.click(await enabled(screen.getByText('Let learning use this again')))
     await waitFor(() => expect(restoreMySession).toHaveBeenCalledWith('s1'))
+  })
+
+  it('says when a session is not used because it was about another organisation', () => {
+    listProjects.mockResolvedValue([])
+    render(<Harness initial={state(false, [], true)} />)
+    expect(screen.getByTestId('session-learning-status').textContent).toBe('Not used for learning')
+    expect(screen.getByText(/worked on something of another organisation/)).toBeTruthy()
   })
 
   it('rejects a project canopy guessed, takes back a declared call, and ties it to another', async () => {

@@ -227,6 +227,8 @@ QUERY_ALLOWLIST = {
     ("apps/brain/learning_reads.py", "area"): "reads only the workspace of the project a run is about, to say where the run reads; nothing of the project is shown",
     ("apps/brain/api_manage.py", "add_learning_target"): "a workspace manager aims a learner at a workspace-visible project of their workspace, never a personal one",
     ("apps/brain/api_project.py", "_project"): "workspace-visible projects only, and asks may_read_project on the row; answers counts and settings",
+    ("apps/brain/api_project.py", "set_project_learning_audience"): "writes one setting of the project _project already gated",
+    ("apps/brain/elsewhere.py", "is_elsewhere"): "only which workspaces the tasks a session named are in, to stop learning from it; nothing of a task is shown",
     ("apps/brain/reading.py", "projects_read"): "the project a run is about; a learning group's come from groups.projects_of, workspace-visible ones only",
     ("apps/brain/api_groups.py", "_projects"): "workspace-visible projects only, named by someone who may aim a learner at each",
     ("apps/brain/groups.py", "current"): "a group is shown only to people who read every project in it (groups.readable) or manage its workspace; a run reads only its workspace-visible ones (projects_of)",
@@ -286,7 +288,8 @@ QUERY_ALLOWLIST = {
     ("apps/dynamic_views/api.py", "connection_share_target"): "filtered to workspace projects",
 }
 
-_READ_RULE = {"project_read_q", "task_read_q", "shared_with_q"}
+#: `project_learning_q` is `project_read_q` and more: never wider than reading the project.
+_READ_RULE = {"project_read_q", "project_learning_q", "task_read_q", "shared_with_q"}
 
 
 def _board_model_names(tree: ast.Module, rel: str) -> set[str]:
