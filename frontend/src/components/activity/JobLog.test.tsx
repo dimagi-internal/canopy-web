@@ -1,17 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import type * as TurnsApi from '@/api/turns'
+import type * as HarnessApi from '@/api/harness'
+import { partial } from '@/testing/partial'
 
 type Ev = { seq: number; ts: string; kind: string; payload: Record<string, unknown> }
-const listTurnEvents = vi.fn<(id: string, after?: number) => Promise<Ev[]>>(async () => [])
-vi.mock('@/api/turns', () => ({
-  listTurnEvents: (id: string, after?: number) => listTurnEvents(id, after),
-  listTurnMessages: vi.fn(async () => {
+const listTurnEvents = vi.fn<typeof TurnsApi.listTurnEvents>(async () => [])
+vi.mock(import('@/api/turns'), () => ({
+  listTurnEvents: (...a) => listTurnEvents(...a),
+  listTurnMessages: vi.fn<typeof TurnsApi.listTurnMessages>(async () => {
     throw new Error('transcript missing')
   }),
 }))
-const getTurn = vi.fn<(id: string) => Promise<{ status: string; result_note: string }>>()
-vi.mock('@/api/harness', () => ({ getTurn: (id: string) => getTurn(id) }))
+const getTurn = vi.fn<typeof HarnessApi.getTurn>()
+vi.mock(import('@/api/harness'), () => ({ getTurn: (...a) => getTurn(...a) }))
 
 const { JobLog, JOB_LOG_VIEW_CHARS } = await import('./JobLog')
 
@@ -91,7 +94,7 @@ describe('JobLog', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const events = [out(1, 'one\n')]
     serve(events)
-    getTurn.mockResolvedValue({ status: 'running', result_note: '' })
+    getTurn.mockResolvedValue(partial({ status: 'running', result_note: '' }))
     render(<JobLog turnId="t1" resultNote="" status="running" />)
     await waitFor(() => expect(screen.getByTestId('job-log').textContent).toBe('one\n'))
 
@@ -103,7 +106,7 @@ describe('JobLog', () => {
     expect(listTurnEvents.mock.calls.filter((c) => c[1] === 0)).toHaveLength(1)
 
     events.push(out(3, 'three\n'))
-    getTurn.mockResolvedValue({ status: 'failed', result_note: 'exit code 3' })
+    getTurn.mockResolvedValue(partial({ status: 'failed', result_note: 'exit code 3' }))
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
     // What it printed last and how it ended both arrive; then nothing more is asked.
     await waitFor(() => expect(screen.getByTestId('job-log').textContent).toBe('one\ntwo\nthree\n'))
@@ -115,7 +118,7 @@ describe('JobLog', () => {
 
   it('does not say a running job printed nothing', async () => {
     serve([ev(1, 'claimed', {})])
-    getTurn.mockResolvedValue({ status: 'running', result_note: '' })
+    getTurn.mockResolvedValue(partial({ status: 'running', result_note: '' }))
     render(<JobLog turnId="t1" resultNote="" status="running" />)
     expect(await screen.findByText('Nothing printed yet.')).toBeTruthy()
     expect(screen.queryByText('The job printed nothing.')).toBeNull()
@@ -124,7 +127,7 @@ describe('JobLog', () => {
   it('keeps what it has when a refresh fails', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     serve([out(1, 'one\n')])
-    getTurn.mockResolvedValue({ status: 'running', result_note: '' })
+    getTurn.mockResolvedValue(partial({ status: 'running', result_note: '' }))
     render(<JobLog turnId="t1" resultNote="" status="running" />)
     await waitFor(() => expect(screen.getByTestId('job-log').textContent).toBe('one\n'))
     getTurn.mockRejectedValueOnce(new Error('offline'))

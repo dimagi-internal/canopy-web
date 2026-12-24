@@ -6,30 +6,38 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
+import type * as WorkApi from '@/api/work'
+import type * as DynamicViewsApi from '@/api/dynamicViews'
+import type * as MeetingsApi from '@/api/meetings'
+import type * as CheckinsApi from '@/api/checkins'
+import type * as AgentsApi from '@/api/agents'
+import type * as WorkspacesApi from '@/api/workspaces'
+import type { ProjectDetail, Task } from '@/api/work'
+import { partial, type DeepPartial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  getProjectByAddress: vi.fn(),
-  listTasks: vi.fn<(q?: Record<string, unknown>, ws?: string) => Promise<unknown[]>>(async () => []),
-  countTasks: vi.fn(async () => 0),
-  getTaskSettings: vi.fn(async () => ({ workspace: 'dimagi', prefix: 'DIM', status_names: {}, update_cadence_days: 7 })),
-  listViews: vi.fn(async () => [] as unknown[]),
-  updateProject: vi.fn(async () => ({})),
-  postUpdate: vi.fn(async () => ({})),
-  publishUpdate: vi.fn(async () => ({})),
-  setUpdateSettings: vi.fn(async () => ({})),
-  createMilestone: vi.fn(async () => ({})),
-  updateMilestone: vi.fn(async () => ({})),
-  deleteMilestone: vi.fn(async () => undefined),
-  getProjectFiles: vi.fn(),
-  getProjectFile: vi.fn(),
-  publishProjectFiles: vi.fn(async () => ({})),
-  discardProjectFiles: vi.fn(async () => ({})),
-  setProjectFilesPersonPublishes: vi.fn(async () => ({})),
-  listProjectMembers: vi.fn(async () => ({ members: [], may_manage: true })),
-  listProjectShares: vi.fn(async () => []),
-  createTask: vi.fn(async (body: Record<string, unknown>) => ({ key: 'DIM-9', ...body })),
+  getProjectByAddress: vi.fn<typeof WorkApi.getProjectByAddress>(),
+  listTasks: vi.fn<typeof WorkApi.listTasks>(async () => []),
+  countTasks: vi.fn<typeof WorkApi.countTasks>(async () => 0),
+  getTaskSettings: vi.fn<typeof WorkApi.getTaskSettings>(async () => partial({ workspace: 'dimagi', prefix: 'DIM', status_names: {}, update_cadence_days: 7 })),
+  listViews: vi.fn<typeof WorkApi.listViews>(async () => []),
+  updateProject: vi.fn<typeof WorkApi.updateProject>(async () => partial({})),
+  postUpdate: vi.fn<typeof WorkApi.postUpdate>(async () => partial({})),
+  publishUpdate: vi.fn<typeof WorkApi.publishUpdate>(async () => partial({})),
+  setUpdateSettings: vi.fn<typeof WorkApi.setUpdateSettings>(async () => partial({})),
+  createMilestone: vi.fn<typeof WorkApi.createMilestone>(async () => partial({})),
+  updateMilestone: vi.fn<typeof WorkApi.updateMilestone>(async () => partial({})),
+  deleteMilestone: vi.fn<typeof WorkApi.deleteMilestone>(async () => undefined),
+  getProjectFiles: vi.fn<typeof WorkApi.getProjectFiles>(),
+  getProjectFile: vi.fn<typeof WorkApi.getProjectFile>(),
+  publishProjectFiles: vi.fn<typeof WorkApi.publishProjectFiles>(async () => partial({})),
+  discardProjectFiles: vi.fn<typeof WorkApi.discardProjectFiles>(async () => partial({})),
+  setProjectFilesPersonPublishes: vi.fn<typeof WorkApi.setProjectFilesPersonPublishes>(async () => partial({})),
+  listProjectMembers: vi.fn<typeof WorkApi.listProjectMembers>(async () => partial({ members: [], may_manage: true })),
+  listProjectShares: vi.fn<typeof WorkApi.listProjectShares>(async () => []),
+  createTask: vi.fn<typeof WorkApi.createTask>(async (body) => Object.assign(partial<Task>({ key: 'DIM-9' }), body)),
 }))
-vi.mock('@/api/work', async (orig) => ({ ...(await orig<typeof import('@/api/work')>()), ...api }))
+vi.mock(import('@/api/work'), async (orig) => ({ ...(await orig()), ...api }))
 vi.mock('@/components/work/useDirectory', () => ({
   useDirectory: () => ({
     people: [],
@@ -61,17 +69,17 @@ vi.mock('@/pages/agents/ProjectCheckins', () => ({
 }))
 
 const held = vi.hoisted(() => ({
-  listDynamicViews: vi.fn(async () => [] as unknown[]),
-  listMeetings: vi.fn(async () => ({ meetings: [] as unknown[], has_more: false })),
-  listProjectCheckins: vi.fn(async () => [] as unknown[]),
-  getProjectTeam: vi.fn(async () => ({ ideas: [] as unknown[], waiting: [], links: [] })),
+  listDynamicViews: vi.fn<typeof DynamicViewsApi.listDynamicViews>(async () => []),
+  listMeetings: vi.fn<typeof MeetingsApi.listMeetings>(async () => ({ meetings: [], has_more: false })),
+  listProjectCheckins: vi.fn<typeof CheckinsApi.listProjectCheckins>(async () => []),
+  getProjectTeam: vi.fn<typeof AgentsApi.getProjectTeam>(async () => partial({ ideas: [], waiting: [], links: [] })),
   startSessionWith: vi.fn<(a: { agent: { slug: string }; text: string }) => Promise<unknown>>(async () => ({ id: 's1', workspace: 'dimagi' })),
 }))
-vi.mock('@/api/dynamicViews', async (orig) => ({ ...(await orig<object>()), listDynamicViews: held.listDynamicViews }))
-vi.mock('@/api/meetings', async (orig) => ({ ...(await orig<object>()), listMeetings: held.listMeetings }))
-vi.mock('@/api/checkins', async (orig) => ({ ...(await orig<object>()), listProjectCheckins: held.listProjectCheckins }))
-vi.mock('@/api/agents', async (orig) => ({ ...(await orig<object>()), getProjectTeam: held.getProjectTeam }))
-vi.mock('@/api/workspaces', async (orig) => ({ ...(await orig<object>()), listWorkspaces: vi.fn(async () => []) }))
+vi.mock(import('@/api/dynamicViews'), async (orig) => ({ ...(await orig()), listDynamicViews: held.listDynamicViews }))
+vi.mock(import('@/api/meetings'), async (orig) => ({ ...(await orig()), listMeetings: held.listMeetings }))
+vi.mock(import('@/api/checkins'), async (orig) => ({ ...(await orig()), listProjectCheckins: held.listProjectCheckins }))
+vi.mock(import('@/api/agents'), async (orig) => ({ ...(await orig()), getProjectTeam: held.getProjectTeam }))
+vi.mock(import('@/api/workspaces'), async (orig) => ({ ...(await orig()), listWorkspaces: vi.fn<typeof WorkspacesApi.listWorkspaces>(async () => []) }))
 vi.mock('@/lib/startSession', async (orig) => ({ ...(await orig<object>()), startSessionWith: held.startSessionWith }))
 
 const { routeTable } = await import('@/router')
@@ -82,18 +90,18 @@ afterEach(() => {
 
 })
 
-function task(over: Record<string, unknown> = {}) {
-  return {
+function task(over: DeepPartial<Task> = {}) {
+  return partial<Task>({
     key: 'DIM-1', url: '/w/dimagi/tasks/DIM-1', agent_slug: 'eva', assignee_email: null, workspace: 'dimagi',
     ext_id: 'T1', project_address: 'dimagi/idm-talk', project_handle: 'idm-talk', project_name: 'IDM talk',
     parent_key: null, kind: 'work', title: 'Draft the slides', status: 'in_progress', category: 'started',
     priority: 0, labels: [], milestone: null, ask_open: false, ask_kind: '', assigned: '', updated_at: new Date().toISOString(),
     ...over,
-  }
+  })
 }
 
-function detail(over: Record<string, unknown> = {}) {
-  return {
+function detail(over: DeepPartial<ProjectDetail> = {}) {
+  return partial<ProjectDetail>({
     id: 7, agent_slug: 'eva', steward_slug: 'eva', member_agents: ['eva', 'hal'], workspace: 'dimagi', handle: 'idm-talk',
     address: 'dimagi/idm-talk', url: '/w/dimagi/projects/idm-talk', mcp_kind: '', mcp_path: '',
     ext_id: 'P3', name: 'IDM talk', outcome: 'A talk people remember', status: 'active', priority: 2,
@@ -121,7 +129,7 @@ function detail(over: Record<string, unknown> = {}) {
     ],
     board_readable: true,
     ...over,
-  }
+  })
 }
 
 const REV = {
@@ -180,12 +188,12 @@ describe('a project page: its tabs', () => {
   })
 
   it('counts what the others hold', async () => {
-    held.listDynamicViews.mockResolvedValueOnce([
+    held.listDynamicViews.mockResolvedValueOnce(partial([
       { id: 1, workspace: 'dimagi', project: 'idm-talk' },
       { id: 2, workspace: 'dimagi', project: 'another' },
-    ])
-    held.listMeetings.mockResolvedValueOnce({ meetings: [{ id: 'm1' }, { id: 'm2' }], has_more: false })
-    held.getProjectTeam.mockResolvedValueOnce({ ideas: [{}, {}, {}], waiting: [], links: [] })
+    ]))
+    held.listMeetings.mockResolvedValueOnce(partial({ meetings: [{ id: 'm1' }, { id: 'm2' }], has_more: false }))
+    held.getProjectTeam.mockResolvedValueOnce(partial({ ideas: [{}, {}, {}], waiting: [], links: [] }))
     api.getProjectByAddress.mockResolvedValue(detail({ services: [{ id: 1, kind: 'skill', name: 'cite', url: '', description: '', instructions: 'x' }] }))
     show()
     await waitFor(() => expect(tabs()).toEqual(['Overview', 'Tasks2', 'Views1', 'Ideas3', 'Meetings2', 'Files and tools', 'Settings']))

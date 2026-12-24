@@ -5,15 +5,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { listHostSites, updateHostSite } from '@/api/hostSites'
 import { HostSitesPage } from './HostSitesPage'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
+import type * as HostSitesApi from '@/api/hostSites'
 
-vi.mock('@/api/hostSites', async (real) => ({
-  ...(await real<typeof import('@/api/hostSites')>()),
-  listHostSites: vi.fn(),
-  updateHostSite: vi.fn(),
+vi.mock(import('@/api/hostSites'), async (real) => ({
+  ...(await real()),
+  listHostSites: vi.fn<typeof HostSitesApi.listHostSites>(),
+  updateHostSite: vi.fn<typeof HostSitesApi.updateHostSite>(),
 }))
-vi.mock('@/api/agents', async (real) => ({
-  ...(await real<typeof import('@/api/agents')>()),
-  listAgents: vi.fn().mockResolvedValue({ items: [] }),
+vi.mock(import('@/api/agents'), async (real) => ({
+  ...(await real()),
+  listAgents: vi.fn<typeof AgentsApi.listAgents>(async () => partial({ items: [] })),
 }))
 vi.mock('@/workspace/WorkspaceProvider', () => ({
   useWorkspace: () => ({ workspaces: [{ slug: 'acme', role: 'owner' }] }),

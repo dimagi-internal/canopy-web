@@ -4,11 +4,12 @@
 // values written under the vault key in this browser (`vault/credentialChange.ts`).
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as VaultApi from '@/api/vault'
 
 const approve = vi.hoisted(() => vi.fn())
 vi.mock('@/vault/credentialChange', () => ({ approveCredentialChange: approve }))
-const api = vi.hoisted(() => ({ getCredentialChangeSealed: vi.fn(), getKeyset: vi.fn(), getZkState: vi.fn() }))
-vi.mock('@/api/vault', () => api)
+const api = vi.hoisted(() => ({ getCredentialChangeSealed: vi.fn<typeof VaultApi.getCredentialChangeSealed>(), getKeyset: vi.fn<typeof VaultApi.getKeyset>(), getZkState: vi.fn<typeof VaultApi.getZkState>() }))
+vi.mock(import('@/api/vault'), () => api)
 
 const { CredentialChangeApprove } = await import('./CredentialChangeApprove')
 

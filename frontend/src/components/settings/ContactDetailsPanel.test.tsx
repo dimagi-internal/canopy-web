@@ -2,15 +2,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 
-import type { MyAddress, PersonAddress } from '@/api/people'
+import type { PersonAddress } from '@/api/people'
 import { makeMe } from '@/testing/factories'
+import type * as PeopleApi from '@/api/people'
 
-const listMyAddresses = vi.fn<() => Promise<PersonAddress[]>>()
-const addMyAddress = vi.fn<(body: object) => Promise<MyAddress>>()
-const removeMyAddress = vi.fn<(addressId: number) => Promise<void>>()
-const sendMyAddressLink = vi.fn<(addressId: number) => Promise<MyAddress>>()
-const confirmMyAddress = vi.fn<(token: string) => Promise<PersonAddress>>()
-vi.mock('@/api/people', () => ({
+const listMyAddresses = vi.fn<typeof PeopleApi.listMyAddresses>()
+const addMyAddress = vi.fn<typeof PeopleApi.addMyAddress>()
+const removeMyAddress = vi.fn<typeof PeopleApi.removeMyAddress>()
+const sendMyAddressLink = vi.fn<typeof PeopleApi.sendMyAddressLink>()
+const confirmMyAddress = vi.fn<typeof PeopleApi.confirmMyAddress>()
+vi.mock(import('@/api/people'), () => ({
   listMyAddresses,
   addMyAddress,
   removeMyAddress,

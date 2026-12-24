@@ -8,14 +8,14 @@ import { Route, Routes, useLocation } from 'react-router-dom'
 // server's (tests/test_agent_creation.py, tests/test_agent_delegations.py).
 // What is pinned here is the page's order — check, push, register, THEN lend
 // the same token — and that a person without a repo or token is told how.
-vi.mock('@/api/agentCreation', async (orig) => ({
-  ...(await orig<typeof import('@/api/agentCreation')>()),
-  checkScaffoldRepo: vi.fn(),
-  scaffoldAgent: vi.fn(),
-  registerAgent: vi.fn(),
+vi.mock(import('@/api/agentCreation'), async (orig) => ({
+  ...(await orig()),
+  checkScaffoldRepo: vi.fn<typeof AgentCreationApi.checkScaffoldRepo>(),
+  scaffoldAgent: vi.fn<typeof AgentCreationApi.scaffoldAgent>(),
+  registerAgent: vi.fn<typeof AgentCreationApi.registerAgent>(),
 }))
-vi.mock('@/api/agents', () => ({ setAgentGitHub: vi.fn() }))
-vi.mock('@/api/agentDefinitions', () => ({ createStoredAgent: vi.fn() }))
+vi.mock(import('@/api/agents'), () => ({ setAgentGitHub: vi.fn<typeof AgentsApi.setAgentGitHub>() }))
+vi.mock(import('@/api/agentDefinitions'), () => ({ createStoredAgent: vi.fn<typeof AgentDefinitionsApi.createStoredAgent>() }))
 let role: string | null = 'editor'
 vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceRole: () => role }))
 
@@ -23,6 +23,9 @@ import { checkScaffoldRepo, registerAgent, scaffoldAgent } from '@/api/agentCrea
 import { setAgentGitHub } from '@/api/agents'
 import { createStoredAgent } from '@/api/agentDefinitions'
 import { NewAgentPage, suggestSlug } from './NewAgentPage'
+import type * as AgentCreationApi from '@/api/agentCreation'
+import type * as AgentsApi from '@/api/agents'
+import type * as AgentDefinitionsApi from '@/api/agentDefinitions'
 
 const check = checkScaffoldRepo as unknown as ReturnType<typeof vi.fn>
 const scaffold = scaffoldAgent as unknown as ReturnType<typeof vi.fn>

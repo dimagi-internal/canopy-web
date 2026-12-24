@@ -4,6 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { PulseLensOut, WorkspacePulseOut } from '@/api/pulse'
 import { renderWithRouter } from '@/testing/render'
+import type * as PulseApi from '@/api/pulse'
+import type * as BrainApi from '@/api/brain'
+import type { BrainOutput } from '@/api/brain'
+import type { PulseOpportunitiesOut } from '@/api/pulse'
+import { partial } from '@/testing/partial'
 
 const WEEKS = [
   { start: '2026-11-30', end: '2026-12-07', partial: false },
@@ -32,30 +37,30 @@ const MEMBER: WorkspacePulseOut = {
   scope: { workspaces: 1, admin_workspaces: 0 },
 }
 
-const getWorkspacePulse = vi.fn<(slug: string, weeks: number) => Promise<WorkspacePulseOut>>(async () => MEMBER)
-vi.mock('@/api/pulse', async (orig) => ({
-  ...(await orig<typeof import('@/api/pulse')>()),
-  getWorkspacePulse: (slug: string, weeks: number) => getWorkspacePulse(slug, weeks),
-  getPulseOpportunities: (slug: string, q: object) => getPulseOpportunities(slug, q),
+const getWorkspacePulse = vi.fn<typeof PulseApi.getWorkspacePulse>(async () => MEMBER)
+vi.mock(import('@/api/pulse'), async (orig) => ({
+  ...(await orig()),
+  getWorkspacePulse: (...a) => getWorkspacePulse(...a),
+  getPulseOpportunities: (...a) => getPulseOpportunities(...a),
 }))
 
 vi.mock('./ProductsView', () => ({ ProductsView: () => <p>Products here</p> }))
 
-const finding = (over = {}) => ({
+const finding = (over: Partial<BrainOutput> = {}) => partial<BrainOutput>({
   id: 7, title: 'Hal loses its login', status: 'open', may_set_status: true, may_request_fix: true,
   fixer: { slug: 'ada', name: 'Ada' }, fix_session: null,
   body: { what_happened: 'The token expired.', suggested_fix: 'Renew it.', fix_belongs: { repo: 'shop' } }, ...over,
 })
-const NEXT = {
+const NEXT: PulseOpportunitiesOut = {
   workspace: 'dimagi', open: 9, places: [{ repo: 'shop', open: 8 }, { repo: '', open: 1 }],
   opportunities: [{ finding: finding(), measure: 'runs_failed', because: 'About Hal, which had 6 of the 9 failed runs.' }],
 }
-const getPulseOpportunities = vi.fn<(slug: string, q: object) => Promise<unknown>>(async () => NEXT)
-const askFix = vi.fn(async () => ({ output: finding({ status: 'accepted', fix_agent: { slug: 'ada', name: 'Ada' }, fix_session: '/w/dimagi/sessions/s1' }) }))
-const setOutputStatus = vi.fn(async (_ws: string, _id: number, status: string) => finding({ status }))
-vi.mock('@/api/brain', async (orig) => ({
-  ...(await orig<typeof import('@/api/brain')>()),
-  askFix: (...a: []) => askFix(...a), setOutputStatus: (...a: [string, number, string]) => setOutputStatus(...a),
+const getPulseOpportunities = vi.fn<typeof PulseApi.getPulseOpportunities>(async () => NEXT)
+const askFix = vi.fn<typeof BrainApi.askFix>(async () => partial({ output: finding({ status: 'accepted', fix_agent: { slug: 'ada', name: 'Ada' }, fix_session: '/w/dimagi/sessions/s1' }) }))
+const setOutputStatus = vi.fn<typeof BrainApi.setOutputStatus>(async (_ws, _id, status) => finding({ status }))
+vi.mock(import('@/api/brain'), async (orig) => ({
+  ...(await orig()),
+  askFix: (...a) => askFix(...a), setOutputStatus: (...a) => setOutputStatus(...a),
 }))
 
 const { PulsePage } = await import('./PulsePage')

@@ -2,11 +2,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type * as BrainApi from '@/api/brain'
+import type { BrainLevels } from '@/api/brain'
+import { partial } from '@/testing/partial'
 
-const getBrainLevels = vi.fn()
-const getBrainReview = vi.fn()
-const getBrainAudits = vi.fn()
-vi.mock('@/api/brain', () => ({ getBrainLevels, getBrainReview, getBrainAudits }))
+const getBrainLevels = vi.fn<typeof BrainApi.getBrainLevels>()
+const getBrainReview = vi.fn<typeof BrainApi.getBrainReview>()
+const getBrainAudits = vi.fn<typeof BrainApi.getBrainAudits>()
+vi.mock(import('@/api/brain'), () => ({ getBrainLevels, getBrainReview, getBrainAudits }))
 
 const { BrainPage } = await import('./BrainPage')
 
@@ -14,7 +17,7 @@ const learner = (slug: string, enabled: boolean, targets = 0) => ({
   slug, name: slug, purpose_class: 'system', enabled, targets, operators: ['ada'], target_operators: targets ? ['ada'] : [],
 })
 
-const LEVELS = {
+const LEVELS = partial<BrainLevels>({
   workspace: 'dimagi', workspaces: ['connect', 'dimagi'], days: 28, since: new Date().toISOString(), small: 3,
   stale_days: 21,
   levels: [
@@ -44,7 +47,7 @@ const LEVELS = {
         coverage: null, output: null, loop: null, quality: null }],
     },
   ],
-}
+})
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 

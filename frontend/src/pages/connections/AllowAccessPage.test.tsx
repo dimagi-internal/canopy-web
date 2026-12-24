@@ -3,17 +3,20 @@ import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { listMyConnections, getInstalledApp } = vi.hoisted(() => ({ listMyConnections: vi.fn(), getInstalledApp: vi.fn() }))
-vi.mock('@/api/connections', async (orig) => ({
-  ...(await orig<typeof import('@/api/connections')>()),
+const { listMyConnections, getInstalledApp } = vi.hoisted(() => ({ listMyConnections: vi.fn<typeof ConnectionsApi.listMyConnections>(), getInstalledApp: vi.fn<typeof WorkspaceAppsApi.getInstalledApp>() }))
+vi.mock(import('@/api/connections'), async (orig) => ({
+  ...(await orig()),
   listMyConnections,
 }))
-vi.mock('@/api/workspaceApps', async (orig) => ({
-  ...(await orig<typeof import('@/api/workspaceApps')>()),
+vi.mock(import('@/api/workspaceApps'), async (orig) => ({
+  ...(await orig()),
   getInstalledApp,
 }))
 
 import { AllowAccessPage, appOf, appUses, DEFAULT_GRANT_MINUTES, GRANT_CHOICES, LONGEST_GRANT_MINUTES } from './AllowAccessPage'
+import type * as ConnectionsApi from '@/api/connections'
+import type * as WorkspaceAppsApi from '@/api/workspaceApps'
+import { partial } from '@/testing/partial'
 
 const at = (url: string) => renderWithRouter(<AllowAccessPage />, { at: url, path: '/w/:workspace/connections/:provider/allow' })
 
@@ -34,9 +37,9 @@ afterEach(cleanup)
 
 describe('AllowAccessPage', () => {
   it('speaks for the app that asked, for that app alone, with what it does with Salesforce', async () => {
-    getInstalledApp.mockResolvedValue({ name: 'Sales', connections: [{ provider: 'salesforce',
+    getInstalledApp.mockResolvedValue(partial({ name: 'Sales', connections: [{ provider: 'salesforce',
       reads: [{ method: 'GET', path: 'query' }],
-      writes: [{ method: 'POST', path: 'sobjects/Lead' }, { method: 'POST', path: 'sobjects/Task' }, { method: 'POST', path: 'sobjects/EmailMessageRelation' }] }] })
+      writes: [{ method: 'POST', path: 'sobjects/Lead' }, { method: 'POST', path: 'sobjects/Task' }, { method: 'POST', path: 'sobjects/EmailMessageRelation' }] }] }))
     at('/w/w/connections/salesforce/allow?for_app=w%2Fsales&return_to=%2Fw%2Fw%2Fapps%2Fsales%2Ftoday')
     expect(await screen.findByRole('heading', { name: 'Sales wants to use your Salesforce' })).toBeTruthy()
     expect(getInstalledApp).toHaveBeenCalledWith('w', 'sales')

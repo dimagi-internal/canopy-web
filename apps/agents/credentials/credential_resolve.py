@@ -161,6 +161,9 @@ def parse_refs(refs: str | None) -> set[str] | None:
 
 #: Set on the request by `device_key_from_proof` when the proof is a PENDING key's.
 PENDING_ATTR = "canopy_pending_device_key"
+#: Set the same way when a machine that serves the agent, on its owner's login, sent a proof
+#: only too LATE: it slept between signing and sending. The runner.
+LATE_ATTR = "canopy_late_device_proof"
 
 
 def device_key_from_proof(request: HttpRequest, agent):
@@ -204,6 +207,9 @@ def device_key_from_proof(request: HttpRequest, agent):
         if signer is not None:
             reason += (f". {signer.runner.name}\u2019s approved key signed it, which usually means "
                        "that machine slept or stalled mid-request")
+            if (exc.late and signer.runner.owner_id == request.user.pk
+                    and device_keys.runner_serves_agent(signer.runner, agent)):
+                setattr(request, LATE_ATTR, signer.runner)
         return None, reason, None
     key = device_keys.active_key_for_agent(agent, jkt)
     if key is not None:
@@ -283,6 +289,10 @@ def resolve(request: HttpRequest, agent, refs: str | None) -> Resolved | Refusal
             # "revoke the token?" alert sent them to a page where they cannot act.
             vault_alerts.pending_key_refused(agent, request, key=pending)
             return Refusal(DEVICE_PROOF_REQUIRED, refused, reason="key_pending")
+        late = getattr(request, LATE_ATTR, None)
+        if late is not None and (rtok is None or rtok.runner_id == late.pk):
+            vault_alerts.late_proof_refused(agent, request, runner=late)
+            return Refusal(DEVICE_PROOF_REQUIRED, refused, reason="no_valid_proof")
         # Name the box when the request does (its runner token, or an owned
         # X-Canopy-Runner), so the owner is not left asking which machine.
         box = rtok.runner if rtok is not None else caller_runner(request)

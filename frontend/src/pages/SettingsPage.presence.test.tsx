@@ -5,7 +5,10 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 // OAuth callback returns the browser to /settings?github=… — so it needs a
 // Router here, which is what every other page test in this repo already does.
 import { Route, Routes, useLocation } from 'react-router-dom'
-import type { PresencePreferenceOut } from '@/api/presence'
+import type * as PresenceApi from '@/api/presence'
+import type * as HarnessApi from '@/api/harness'
+import type * as DeviceKeysApi from '@/api/deviceKeys'
+import type * as TokensApi from '@/api/tokens'
 
 // NOTE ON CONVENTION: canopy-web has no @testing-library/jest-dom and no
 // user-event package. Assertions use toBeTruthy()/toBe(), interactions use
@@ -18,26 +21,26 @@ import type { PresencePreferenceOut } from '@/api/presence'
 // consts are assigned. Same pattern as RunnerAssignments.test.tsx.
 
 
-const getPresencePreference = vi.fn<() => Promise<PresencePreferenceOut>>()
-const setPresencePreference = vi.fn<(next: boolean) => Promise<PresencePreferenceOut>>()
-vi.mock('@/api/presence', () => ({ getPresencePreference, setPresencePreference }))
+const getPresencePreference = vi.fn<typeof PresenceApi.getPresencePreference>()
+const setPresencePreference = vi.fn<typeof PresenceApi.setPresencePreference>()
+vi.mock(import('@/api/presence'), () => ({ getPresencePreference, setPresencePreference }))
 
 // TokensPanel (mounted after Presence) fetches on
 // mount. Mocked here purely so rendering the full SettingsPage in these
 // presence-focused tests doesn't also hit the (unmocked, jsdom-unreachable)
 // tokens endpoint.
-vi.mock('@/api/tokens', () => ({
-  listTokens: vi.fn().mockResolvedValue([]),
-  mintToken: vi.fn(),
-  revokeToken: vi.fn(),
-  listAuthorizedApps: vi.fn().mockResolvedValue({ mcp_url: '', apps: [] }),
-  disconnectAuthorizedApp: vi.fn(),
+vi.mock(import('@/api/tokens'), () => ({
+  listTokens: vi.fn<typeof TokensApi.listTokens>().mockResolvedValue([]),
+  mintToken: vi.fn<typeof TokensApi.mintToken>(),
+  revokeToken: vi.fn<typeof TokensApi.revokeToken>(),
+  listAuthorizedApps: vi.fn<typeof TokensApi.listAuthorizedApps>().mockResolvedValue({ mcp_url: '', apps: [] }),
+  disconnectAuthorizedApp: vi.fn<typeof TokensApi.disconnectAuthorizedApp>(),
 }))
 
 // RunnersPanel lists the boxes you administer; not what these tests are about.
-vi.mock('@/api/harness', () => ({ listRunners: vi.fn().mockResolvedValue([]) }))
+vi.mock(import('@/api/harness'), () => ({ listRunners: vi.fn<typeof HarnessApi.listRunners>().mockResolvedValue([]) }))
 // DeviceKeysPanel likewise (DeviceKeysTable.test.tsx covers it).
-vi.mock('@/api/deviceKeys', () => ({ listRunnerDeviceKeys: vi.fn().mockResolvedValue([]) }))
+vi.mock(import('@/api/deviceKeys'), () => ({ listRunnerDeviceKeys: vi.fn<typeof DeviceKeysApi.listRunnerDeviceKeys>().mockResolvedValue([]) }))
 // ActAsYouPanel likewise (ActAsYouPanel.test.tsx covers it).
 vi.mock('@/components/settings/ActAsYouPanel', () => ({ ActAsYouPanel: () => null }))
 // And DelegatedCredentialsPanel (DelegatedCredentialsPanel.test.tsx covers it).

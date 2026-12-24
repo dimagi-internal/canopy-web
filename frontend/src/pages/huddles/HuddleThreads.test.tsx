@@ -4,11 +4,15 @@ import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import live from './__fixtures__/work-fleet-20261006.json'
 import { threads } from './__fixtures__/agreementThreads'
+import type * as HuddlesApi from '@/api/huddles'
+import type { Huddle } from '@/api/huddles'
+import { partial, type DeepPartial } from '@/testing/partial'
+import type * as ThreadsApi from '@/api/threads'
 
 // The real work-fleet-20261006 huddle, with two agreement threads hanging off it:
 // Eva and Echo agreed Echo's changes directly; Echo and Ace ran out of messages.
-vi.mock('@/api/huddles', () => ({ getHuddle: vi.fn(async () => live), listHuddles: vi.fn(async () => []) }))
-vi.mock('@/api/threads', () => ({ getHuddleThreads: vi.fn(async () => threads) }))
+vi.mock(import('@/api/huddles'), () => ({ getHuddle: vi.fn<typeof HuddlesApi.getHuddle>(async () => partial<Huddle>(live as DeepPartial<Huddle>)), listHuddles: vi.fn<typeof HuddlesApi.listHuddles>(async () => []) }))
+vi.mock(import('@/api/threads'), () => ({ getHuddleThreads: vi.fn<typeof ThreadsApi.getHuddleThreads>(async () => threads) }))
 vi.mock('@/components/activity/TurnTranscript', () => ({ TurnTranscript: () => <div>transcript</div> }))
 const { HuddlePage } = await import('./HuddlePage')
 afterEach(cleanup)

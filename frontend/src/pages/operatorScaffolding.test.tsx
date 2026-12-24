@@ -5,15 +5,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
 const m = { role: { current: 'editor' as string } }
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  listAgentRoster: vi.fn(async () => [{
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  listAgentRoster: vi.fn<typeof AgentsApi.listAgentRoster>(async () => partial([{
     slug: 'hal', name: 'Hal', url: '/w/dimagi/agents/hal', description: 'Tech advisor', avatar_url: '',
     last_turn_at: null, last_turn_status: '', turns_7d: 4, failed_7d: 1, open_tasks: 2,
     waiting_on_you: 0, active_projects: 1, turn_mode: 'manual', owner_email: null,
-  }]),
+  }])),
 }))
 
 const { AgentsPage } = await import('./AgentsPage')

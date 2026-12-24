@@ -3,14 +3,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import type { AgentTurnOut } from '@/api/agents'
+import type * as TurnsApi from '@/api/turns'
+import { partial } from '@/testing/partial'
 
-const listTurnMessages = vi.fn(async () => ({
+const listTurnMessages = vi.fn<typeof TurnsApi.listTurnMessages>(async () => partial({
   messages: [{ turn_index: 0, role: 'assistant', content: {}, plaintext: 'Nothing to do today.' }],
   truncated: false,
 }))
 
-vi.mock('@/api/turns', () => ({
-  listTurnEvents: vi.fn(async () => [{ seq: 1, ts: '2026-10-01T18:06:15Z', kind: 'claimed' }]),
+vi.mock(import('@/api/turns'), () => ({
+  listTurnEvents: vi.fn<typeof TurnsApi.listTurnEvents>(async () => partial([{ seq: 1, ts: '2026-10-01T18:06:15Z', kind: 'claimed' }])),
   listTurnMessages,
 }))
 

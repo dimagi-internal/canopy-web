@@ -8,7 +8,7 @@ import type { SessionMenu, TurnStatus } from 'canopy-ui/chat'
 import { type ChatSessionDetail } from '@/api/chat'
 import { ApiError } from '@/api/problem'
 import type { RunnerOut } from '@/api/harness'
-import { makeRunner } from '@/testing/factories'
+import { makeRunner, makeSession } from '@/testing/factories'
 import { useAttachments } from './useAttachments'
 import { useMenuAnswer } from './useMenuAnswer'
 import { useMessageFork } from './useMessageFork'
@@ -16,34 +16,39 @@ import { useRunnerPlacement } from './useRunnerPlacement'
 import { useSessionActions } from './useSessionActions'
 import { useSessionMeta } from './useSessionMeta'
 import { useTranscriptPaging } from './useTranscriptPaging'
+import type * as ChatApi from '@/api/chat'
+import type * as HarnessApi from '@/api/harness'
+import type * as AgentsApi from '@/api/agents'
+import type * as SessionWorkspaceApi from '@/api/sessionWorkspace'
+import { partial } from '@/testing/partial'
 
 const chat = vi.hoisted(() => ({
-  answerMenu: vi.fn(),
-  closeSession: vi.fn(),
-  deleteAttachment: vi.fn(),
-  detachSessionFromSlack: vi.fn(),
-  forkSession: vi.fn(),
-  getSession: vi.fn(),
-  listMessages: vi.fn(),
-  moveSession: vi.fn(),
-  placeTurn: vi.fn(),
-  transferSession: vi.fn(),
-  requestBackfill: vi.fn(),
-  resetSession: vi.fn(),
-  deleteSessionContent: vi.fn(),
-  setSessionNotify: vi.fn(),
-  setSessionTitle: vi.fn(),
-  uploadAttachment: vi.fn(),
+  answerMenu: vi.fn<typeof ChatApi.answerMenu>(),
+  closeSession: vi.fn<typeof ChatApi.closeSession>(),
+  deleteAttachment: vi.fn<typeof ChatApi.deleteAttachment>(),
+  detachSessionFromSlack: vi.fn<typeof ChatApi.detachSessionFromSlack>(),
+  forkSession: vi.fn<typeof ChatApi.forkSession>(),
+  getSession: vi.fn<typeof ChatApi.getSession>(),
+  listMessages: vi.fn<typeof ChatApi.listMessages>(),
+  moveSession: vi.fn<typeof ChatApi.moveSession>(),
+  placeTurn: vi.fn<typeof ChatApi.placeTurn>(),
+  transferSession: vi.fn<typeof ChatApi.transferSession>(),
+  requestBackfill: vi.fn<typeof ChatApi.requestBackfill>(),
+  resetSession: vi.fn<typeof ChatApi.resetSession>(),
+  deleteSessionContent: vi.fn<typeof ChatApi.deleteSessionContent>(),
+  setSessionNotify: vi.fn<typeof ChatApi.setSessionNotify>(),
+  setSessionTitle: vi.fn<typeof ChatApi.setSessionTitle>(),
+  uploadAttachment: vi.fn<typeof ChatApi.uploadAttachment>(),
 }))
-const harness = vi.hoisted(() => ({ listRunners: vi.fn(), unpauseRunner: vi.fn() }))
-const agents = vi.hoisted(() => ({ getAgent: vi.fn() }))
-const sessionWorkspace = vi.hoisted(() => ({ getSessionWorkspacePreference: vi.fn() }))
+const harness = vi.hoisted(() => ({ listRunners: vi.fn<typeof HarnessApi.listRunners>(), unpauseRunner: vi.fn<typeof HarnessApi.unpauseRunner>() }))
+const agents = vi.hoisted(() => ({ getAgent: vi.fn<typeof AgentsApi.getAgent>() }))
+const sessionWorkspace = vi.hoisted(() => ({ getSessionWorkspacePreference: vi.fn<typeof SessionWorkspaceApi.getSessionWorkspacePreference>() }))
 const nav = vi.hoisted(() => ({ navigate: vi.fn() }))
 
-vi.mock('@/api/chat', async (orig) => ({ ...(await orig<object>()), ...chat }))
-vi.mock('@/api/harness', async (orig) => ({ ...(await orig<object>()), ...harness }))
-vi.mock('@/api/agents', async (orig) => ({ ...(await orig<object>()), ...agents }))
-vi.mock('@/api/sessionWorkspace', () => sessionWorkspace)
+vi.mock(import('@/api/chat'), async (orig) => ({ ...(await orig()), ...chat }))
+vi.mock(import('@/api/harness'), async (orig) => ({ ...(await orig()), ...harness }))
+vi.mock(import('@/api/agents'), async (orig) => ({ ...(await orig()), ...agents }))
+vi.mock(import('@/api/sessionWorkspace'), () => sessionWorkspace)
 vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<object>()),
   useNavigate: () => nav.navigate,
@@ -81,7 +86,7 @@ afterEach(cleanup)
 
 describe('useAttachments', () => {
   it('shows an uploading chip, swaps in the server id, and clears', async () => {
-    chat.uploadAttachment.mockResolvedValue({ id: 'a1', filename: 'x.png' })
+    chat.uploadAttachment.mockResolvedValue(partial({ id: 'a1', filename: 'x.png' }))
     const { result } = renderHook(() => useAttachments('s1'))
     act(() => result.current.attach([new File(['x'], 'x.png')]))
     expect(result.current.attachments[0]).toMatchObject({ filename: 'x.png', uploading: true })
@@ -110,7 +115,7 @@ describe('useAttachments', () => {
 
 describe('useMenuAnswer', () => {
   it('hides the answered menu at tap time', async () => {
-    chat.answerMenu.mockResolvedValue({ ok: true })
+    chat.answerMenu.mockResolvedValue(partial({ ok: true }))
     const { result } = renderHook(() => useMenuAnswer('s1', menu, 'blocked'))
     expect(result.current.visibleMenu).toBe(menu)
     await act(async () => { await result.current.answer(1) })
@@ -128,7 +133,7 @@ describe('useMenuAnswer', () => {
   })
 
   it('lets go of the answer once the agent is working again', async () => {
-    chat.answerMenu.mockResolvedValue({ ok: true })
+    chat.answerMenu.mockResolvedValue(partial({ ok: true }))
     const { result, rerender } = renderHook(({ m, a }) => useMenuAnswer('s1', m, a), {
       initialProps: { m: menu as SessionMenu | undefined, a: 'blocked' as 'blocked' | 'working' },
     })
@@ -142,7 +147,7 @@ describe('useMenuAnswer', () => {
 describe('useSessionMeta', () => {
   it('loads the detail, hands it to onLoaded, and resolves the agent name', async () => {
     chat.getSession.mockResolvedValue(meta({ agent_slug: 'ada' } as Partial<ChatSessionDetail>))
-    agents.getAgent.mockResolvedValue({ name: 'Ada' })
+    agents.getAgent.mockResolvedValue(partial({ name: 'Ada' }))
     const onLoaded = vi.fn()
     const { result } = renderHook(() => useSessionMeta('s1', onLoaded))
     await waitFor(() => expect(result.current.agentName).toBe('Ada'))
@@ -293,7 +298,7 @@ describe('useRunnerPlacement', () => {
   })
 
   it('places the turn on another runner and says so', async () => {
-    chat.placeTurn.mockResolvedValue({})
+    chat.placeTurn.mockResolvedValue(partial({}))
     const { result } = renderHook(() => useRunnerPlacement('s1', meta(), vi.fn()))
     await act(async () => {
       result.current.continueOn('r2')
@@ -306,7 +311,7 @@ describe('useRunnerPlacement', () => {
 
   it('moves the whole session when there is no queued message to place', async () => {
     chat.placeTurn.mockRejectedValue(new ApiError(404, 'no queued turn to place'))
-    chat.transferSession.mockResolvedValue({ status: 'moved', runner: 'other' })
+    chat.transferSession.mockResolvedValue(partial({ status: 'moved', runner: 'other' }))
     chat.getSession.mockResolvedValue(meta({ runner_name: 'other', runner_online: true }))
     const setMeta = vi.fn()
     const { result } = renderHook(() => useRunnerPlacement('s1', meta(), setMeta))
@@ -342,7 +347,7 @@ describe('useRunnerPlacement', () => {
       runner({ ...box } as Partial<RunnerOut>),
       runner({ ...box, id: 'r2', name: 'other' } as Partial<RunnerOut>),
     ])
-    chat.transferSession.mockResolvedValueOnce({ status: 'moved', runner: 'other' })
+    chat.transferSession.mockResolvedValueOnce(partial({ status: 'moved', runner: 'other' }))
     chat.getSession.mockResolvedValue(meta({ runner_name: 'other' }))
     const { result } = renderHook(() =>
       useRunnerPlacement('s1', meta(), vi.fn(), turnStatus({ state: 'picking_up', stuck: false, full: 'turns' })))
@@ -354,7 +359,7 @@ describe('useRunnerPlacement', () => {
     expect(chat.placeTurn).not.toHaveBeenCalled()
 
     chat.transferSession.mockRejectedValueOnce(new ApiError(404, 'session has no runner binding to transfer'))
-    chat.placeTurn.mockResolvedValue({})
+    chat.placeTurn.mockResolvedValue(partial({}))
     act(() => result.current.transferQueued('fleet:f1'))
     await waitFor(() => expect(result.current.placeInfo).toMatch(/Placed/))
     expect(chat.placeTurn).toHaveBeenCalledWith('s1', 'fleet:f1')
@@ -362,7 +367,7 @@ describe('useRunnerPlacement', () => {
 
   it('says who must approve a move onto someone else\'s runner', async () => {
     chat.placeTurn.mockRejectedValue(new ApiError(404, 'no queued turn to place'))
-    chat.transferSession.mockResolvedValue({ status: 'pending', approvers: ['a@x.org'] })
+    chat.transferSession.mockResolvedValue(partial({ status: 'pending', approvers: ['a@x.org'] }))
     const { result } = renderHook(() => useRunnerPlacement('s1', meta(), vi.fn()))
     act(() => result.current.continueOn('r2'))
     await waitFor(() => expect(result.current.placeInfo).toMatch(/a@x\.org to approve/))
@@ -398,7 +403,7 @@ describe('useRunnerPlacement', () => {
 
 describe('useSessionActions', () => {
   it('renames and reports the new title', async () => {
-    chat.setSessionTitle.mockResolvedValue({ title: 'New' })
+    chat.setSessionTitle.mockResolvedValue(makeSession({ title: 'New' }))
     const setMeta = vi.fn()
     const onTitleChange = vi.fn()
     const { result } = renderHook(
@@ -413,7 +418,7 @@ describe('useSessionActions', () => {
   })
 
   it('closes and leaves when the server closed it outright', async () => {
-    chat.closeSession.mockResolvedValue({ ok: true, closing: false })
+    chat.closeSession.mockResolvedValue(partial({ ok: true, closing: false }))
     const onLeave = vi.fn()
     const { result } = renderHook(
       () => useSessionActions({ sessionId: 's1', meta: meta(), setMeta: vi.fn(), onLeave }),
@@ -425,7 +430,7 @@ describe('useSessionActions', () => {
   })
 
   it('tells onLeave of a relayed close at once, without polling the session', async () => {
-    chat.closeSession.mockResolvedValue({ ok: true, closing: true })
+    chat.closeSession.mockResolvedValue(partial({ ok: true, closing: true }))
     chat.getSession.mockClear()
     const onLeave = vi.fn()
     const { result } = renderHook(
@@ -487,7 +492,7 @@ describe('useSessionActions', () => {
   })
 
   it('describes a reset the runner could not do', async () => {
-    chat.resetSession.mockResolvedValue({ ok: false, reason: 'runner_unreachable' })
+    chat.resetSession.mockResolvedValue(partial({ ok: false, reason: 'runner_unreachable' }))
     const { result } = renderHook(
       () => useSessionActions({ sessionId: 's1', meta: meta(), setMeta: vi.fn() }),
       { wrapper },
@@ -513,7 +518,7 @@ describe('useSessionActions', () => {
   })
 
   it('only a manager may manage; move targets load only when movable', async () => {
-    sessionWorkspace.getSessionWorkspacePreference.mockResolvedValue({ choices: [{ slug: 'b' }] })
+    sessionWorkspace.getSessionWorkspacePreference.mockResolvedValue(partial({ choices: [{ slug: 'b' }] }))
     const { result } = renderHook(
       () => useSessionActions({ sessionId: 's1', meta: meta({ my_role: 'viewer', can_move: true } as Partial<ChatSessionDetail>), setMeta: vi.fn() }),
       { wrapper },
@@ -525,7 +530,7 @@ describe('useSessionActions', () => {
 
 describe('useMessageFork', () => {
   it('opens on a forkable row and navigates to the fork', async () => {
-    chat.forkSession.mockResolvedValue({ id: 'f1', workspace: 'ws' })
+    chat.forkSession.mockResolvedValue(makeSession({ id: 'f1', workspace: 'ws' }))
     const fleet = [runner({ kind: 'cloud' } as Partial<RunnerOut>)]
     const messages = [{ turn_index: 3, status: 'done' }] as never
     const { result } = renderHook(() => useMessageFork('s1', 'box', fleet, messages))

@@ -2,8 +2,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
+import type * as TurnsApi from '@/api/turns'
+import { partial, type DeepPartial } from '@/testing/partial'
+import type { Turn } from '@/components/activity/turnLog'
+import type * as LogsApi from '@/api/logs'
 
-const turn = (over: Record<string, unknown> = {}) => ({
+const turn = (over: DeepPartial<Turn> = {}) => partial<Turn>({
   id: 't1', agent_slug: 'hal', project: '', target: 'hal', workspace_slug: 'connect',
   origin: 'api', status: 'done', routing: 'any', prompt: '', origin_ref: {},
   claimed_by_name: 'cloud', claimed_by_location: 'cloud', claimed_by_owner_name: '', enqueued_by_email: null, initiator: {}, session_id: '',
@@ -18,17 +22,17 @@ const asked: (string | null | undefined)[] = []
 vi.mock('@/workspace/useOperatorCheck', () => ({
   useOperatorCheck: () => (slug?: string | null) => { asked.push(slug); return operator.current },
 }))
-vi.mock('@/api/turns', () => ({
-  listTurns: vi.fn(async () => turns.current),
-  listTurnEvents: vi.fn(async () => []),
+vi.mock(import('@/api/turns'), () => ({
+  listTurns: vi.fn<typeof TurnsApi.listTurns>(async () => turns.current),
+  listTurnEvents: vi.fn<typeof TurnsApi.listTurnEvents>(async () => []),
 }))
-vi.mock('@/api/logs', () => ({
-  listEvents: vi.fn(async () => [{
+vi.mock(import('@/api/logs'), () => ({
+  listEvents: vi.fn<typeof LogsApi.listEvents>(async () => [{
     id: 1, workspace: 'connect', source: 'runner', kind: 'offline', level: 'error', key: 'k',
     summary: 'cloud-ec2-1 went offline', payload: {}, count: 3,
     first_seen_at: new Date().toISOString(), last_seen_at: new Date().toISOString(),
   }]),
-  listMcpCalls: vi.fn(async () => []),
+  listMcpCalls: vi.fn<typeof LogsApi.listMcpCalls>(async () => []),
 }))
 
 const { default: ActivityPage } = await import('./ActivityPage')

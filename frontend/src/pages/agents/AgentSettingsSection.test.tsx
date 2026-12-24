@@ -5,13 +5,16 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as AgentsApi from '@/api/agents'
+import type * as AgentCreationApi from '@/api/agentCreation'
+import { partial } from '@/testing/partial'
 
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  getAgentSharedVaults: vi.fn(async () => []),
-  getAgentCredentialStatus: vi.fn(async () => [
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  getAgentSharedVaults: vi.fn<typeof AgentsApi.getAgentSharedVaults>(async () => []),
+  getAgentCredentialStatus: vi.fn<typeof AgentsApi.getAgentCredentialStatus>(async () => partial([
     { name: 'CANOPY_PAT', set: true, declared: true, source: 'canopy', updated_at: null, updated_by_email: '' },
-  ]),
+  ])),
 }))
 // The settings controls each fetch their own state; what is under test here is
 // where they sit on the page, not their behaviour (they have their own tests).
@@ -22,8 +25,8 @@ vi.mock('@/components/agents/AgentInterfaceView', () => ({ AgentInterfaceView: (
 vi.mock('@/components/agents/AgentMailboxControl', () => ({ AgentMailboxControl: () => <div>mailbox-control</div> }))
 vi.mock('@/pages/agents/AgentDeviceKeysSection', () => ({ AgentDeviceKeysSection: () => null }))
 vi.mock('@/components/agents/AgentSetupChecklist', () => ({ AgentSetupChecklist: () => null }))
-const { getAgentSetup } = vi.hoisted(() => ({ getAgentSetup: vi.fn() }))
-vi.mock('@/api/agentCreation', () => ({ getAgentSetup }))
+const { getAgentSetup } = vi.hoisted(() => ({ getAgentSetup: vi.fn<typeof AgentCreationApi.getAgentSetup>() }))
+vi.mock(import('@/api/agentCreation'), () => ({ getAgentSetup }))
 vi.mock('@/pages/agents/AgentSecurityPanel', () => ({ AgentSecurityPanel: () => <div>security-panel</div> }))
 // The accounts list shows its Connections rows to an admin only; it is told which this is.
 vi.mock('@/pages/agents/AgentAccountsPanel', () => ({
@@ -146,11 +149,11 @@ describe('AgentSettingsSection', () => {
   })
 
   it('marks the tab a setup step still needs', async () => {
-    getAgentSetup.mockResolvedValue([
+    getAgentSetup.mockResolvedValue(partial([
       { key: 'github', status: 'todo', href: `${BASE}#cred-github`, only_to_run_on_its_own: false },
       { key: 'repo', status: 'done', href: `${BASE}#repository`, only_to_run_on_its_own: false },
       { key: 'vault-key', status: 'todo', href: '/settings#vault-key', only_to_run_on_its_own: false },
-    ])
+    ]))
     at(`${BASE}/overview`)
     const nav = screen.getByRole('navigation', { name: 'Agent settings' })
     await waitFor(() =>

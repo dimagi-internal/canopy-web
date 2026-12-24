@@ -1,21 +1,22 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen } from '@testing-library/react'
-import type { WorkspaceOut } from '@/api/workspaces'
 import { makeMe } from '@/testing/factories'
+import type * as GuestsApi from '@/api/guests'
+import type * as WorkspacesApi from '@/api/workspaces'
 
 // vi.mock is hoisted above these declarations by vitest's transform, but the
 // factory isn't *called* until the mocked modules are actually imported —
 // which happens on the dynamic imports below. Same pattern as
 // SettingsPage.presence.test.tsx / AppLayout.test.tsx.
-const listWorkspaces = vi.fn<() => Promise<WorkspaceOut[]>>()
+const listWorkspaces = vi.fn<typeof WorkspacesApi.listWorkspaces>()
 // FirstRunPage (rendered by both RootRedirect and TenantRedirect in the
 // zero-workspace case this file pins) fetches the self-join capability list
 // on mount — an unmocked call throws inside the effect and fails the test
 // with an unhandled rejection even though the assertions themselves pass.
-const listRequestableWorkspaces = vi.fn().mockResolvedValue([])
-vi.mock('@/api/workspaces', () => ({ listWorkspaces, listRequestableWorkspaces }))
-vi.mock('@/api/guests', () => ({ listGuestWorkspaces: vi.fn().mockResolvedValue([]) }))
+const listRequestableWorkspaces = vi.fn<typeof WorkspacesApi.listRequestableWorkspaces>().mockResolvedValue([])
+vi.mock(import('@/api/workspaces'), () => ({ listWorkspaces, listRequestableWorkspaces }))
+vi.mock(import('@/api/guests'), () => ({ listGuestWorkspaces: vi.fn<typeof GuestsApi.listGuestWorkspaces>().mockResolvedValue([]) }))
 vi.mock('./pages/home/HomePage', () => ({ HomePage: () => <p>Home page</p> }))
 
 const { RootRedirect, TenantRedirect, HomeRoute, SessionsRedirect } = await import('./router')

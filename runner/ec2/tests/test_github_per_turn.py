@@ -56,6 +56,19 @@ def _env_for(cr, turn):
         cr._TURN_ENV.extra = {}
 
 
+def test_why_there_is_no_token_reaches_the_failure_a_person_reads(cr, monkeypatch, tmp_path):
+    said = "no machine now running can open the GitHub token olive@dimagi.com gave echo"
+    monkeypatch.setattr(cr, "_api", lambda *a, **k: (200, {"token": "", "delegated": "github-token", "agent": "echo",
+                                                           "repo": "o/echo", "problem": said}))
+    monkeypatch.setattr(cr, "_delegated_value", lambda *a: "")
+    monkeypatch.setattr(cr, "AGENT_ROOT", str(tmp_path))
+    env = cr._github_turn_env("r1", {"id": "echo-turn", "agent_slug": "echo"})
+    assert "GH_TOKEN" not in env
+    cr._clone_agent_repo("echo", env)
+    with pytest.raises(cr.AgentNotHere, match=said):
+        cr._require_agent_clone("echo", "o/echo")
+
+
 def test_a_turn_gets_its_owners_token_and_git_identity(cr):
     env = _env_for(cr, {"id": "echo-turn", "agent_slug": "echo"})
     assert env["GH_TOKEN"] == env["GITHUB_TOKEN"] == "tok-olive"

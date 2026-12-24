@@ -5,13 +5,15 @@ import { Route, Routes, useLocation } from 'react-router-dom'
 
 import type { TriageEntry } from '@/api/work'
 import { openMenu } from '@/testing/interact'
+import type * as WorkApi from '@/api/work'
+import { partial } from '@/testing/partial'
 
-const listTriage = vi.fn<(q: { project?: string }, ws?: string) => Promise<TriageEntry[]>>()
-const actOn = vi.fn<(key: string, action: string, comment?: string) => Promise<unknown>>()
-vi.mock('@/api/work', async (orig) => ({
-  ...(await orig<typeof import('@/api/work')>()),
-  listTriage: (q: { project?: string }, ws?: string) => listTriage(q, ws),
-  actOn: (key: string, action: string, comment?: string) => actOn(key, action, comment),
+const listTriage = vi.fn<typeof WorkApi.listTriage>()
+const actOn = vi.fn<typeof WorkApi.actOn>()
+vi.mock(import('@/api/work'), async (orig) => ({
+  ...(await orig()),
+  listTriage: (...a) => listTriage(...a),
+  actOn: (...a) => actOn(...a),
 }))
 vi.mock('@/components/work/useDirectory', () => ({
   useDirectory: () => ({
@@ -85,7 +87,7 @@ describe('TriagePage', () => {
     ['d', 'decline'],
     ['h', 'snooze'],
   ])('%s acts on the focused row and takes it off the list', async (key, action) => {
-    actOn.mockResolvedValue({})
+    actOn.mockResolvedValue(partial({}))
     await show()
     press('j')
     expect(focusedRef()).toBe('CON-2')
@@ -109,7 +111,7 @@ describe('TriagePage', () => {
   })
 
   it('M asks for the key it duplicates', async () => {
-    actOn.mockResolvedValue({})
+    actOn.mockResolvedValue(partial({}))
     vi.spyOn(window, 'prompt').mockReturnValue('con-9')
     await show()
     press('m')
@@ -117,7 +119,7 @@ describe('TriagePage', () => {
   })
 
   it('the buttons decide too', async () => {
-    actOn.mockResolvedValue({})
+    actOn.mockResolvedValue(partial({}))
     await show()
     fireEvent.click(screen.getByRole('button', { name: 'Backlog CON-2' }))
     await waitFor(() => expect(actOn).toHaveBeenCalledWith('CON-2', 'backlog', ''))
@@ -153,7 +155,7 @@ describe('TriagePage', () => {
   })
 
   it('keeps the rarer decisions in a menu', async () => {
-    actOn.mockResolvedValue({})
+    actOn.mockResolvedValue(partial({}))
     await show()
     await openMenu(screen.getByRole('button', { name: 'More for CON-2' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Snooze' }))

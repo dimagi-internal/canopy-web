@@ -6,13 +6,14 @@ import type { BetaRequestOut } from '@/api/betaRequests'
 import { ApiError } from '@/api/problem'
 import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
+import type * as BetaRequestsApi from '@/api/betaRequests'
 
-const getBetaRequest = vi.fn<(id: number) => Promise<BetaRequestOut>>()
-const inviteBetaRequest = vi.fn<(id: number, ws: string, role: string) => Promise<BetaRequestOut>>()
-const declineBetaRequest = vi.fn<(id: number) => Promise<BetaRequestOut>>()
+const getBetaRequest = vi.fn<typeof BetaRequestsApi.getBetaRequest>()
+const inviteBetaRequest = vi.fn<typeof BetaRequestsApi.inviteBetaRequest>()
+const declineBetaRequest = vi.fn<typeof BetaRequestsApi.declineBetaRequest>()
 
-vi.mock('@/api/betaRequests', () => ({
-  getBetaRequest, inviteBetaRequest, declineBetaRequest, listBetaRequests: vi.fn(),
+vi.mock(import('@/api/betaRequests'), () => ({
+  getBetaRequest, inviteBetaRequest, declineBetaRequest, listBetaRequests: vi.fn<typeof BetaRequestsApi.listBetaRequests>(),
 }))
 
 const { BetaRequestPage } = await import('./BetaRequestsPage')

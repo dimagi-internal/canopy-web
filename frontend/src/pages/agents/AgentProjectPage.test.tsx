@@ -5,11 +5,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
-const getProject = vi.fn()
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  getProject: (...a: unknown[]) => getProject(...a),
+const getProject = vi.fn<typeof AgentsApi.getProject>()
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  getProject: (...a) => getProject(...a),
 }))
 
 const { AgentProjectPage } = await import('./AgentProjectPage')
@@ -37,7 +39,7 @@ function at(path: string) {
 
 describe('the agent link to a project', () => {
   it("goes to the project's one page", async () => {
-    getProject.mockResolvedValue({ url: '/w/dimagi/projects/idm-talk' })
+    getProject.mockResolvedValue(partial({ url: '/w/dimagi/projects/idm-talk' }))
     at('/w/dimagi/agents/eva/projects/P3')
     expect(await screen.findByText('project page')).toBeTruthy()
     expect(getProject).toHaveBeenCalledWith('eva', 'P3')
@@ -50,7 +52,7 @@ describe('the agent link to a project', () => {
   })
 
   it('takes the older workspace address there too, and a contributor to their page', async () => {
-    getProject.mockResolvedValue({ url: '/w/dimagi/projects/idm-talk' })
+    getProject.mockResolvedValue(partial({ url: '/w/dimagi/projects/idm-talk' }))
     at('/w/dimagi/projects/eva/P3')
     expect(await screen.findByText('project page')).toBeTruthy()
     cleanup()

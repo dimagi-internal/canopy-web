@@ -1,17 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type * as WorkApi from '@/api/work'
+import type { SpecialtyGrant, SharedSpecialty } from '@/api/work'
+import { partial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  listSharedSpecialties: vi.fn(),
-  acceptSharedSpecialty: vi.fn(),
-  endSharedSpecialty: vi.fn(),
-  setSpecialtyAgent: vi.fn(),
-  listSpecialtyGrants: vi.fn(),
-  offerSpecialty: vi.fn(),
-  withdrawSpecialty: vi.fn(),
+  listSharedSpecialties: vi.fn<typeof WorkApi.listSharedSpecialties>(),
+  acceptSharedSpecialty: vi.fn<typeof WorkApi.acceptSharedSpecialty>(),
+  endSharedSpecialty: vi.fn<typeof WorkApi.endSharedSpecialty>(),
+  setSpecialtyAgent: vi.fn<typeof WorkApi.setSpecialtyAgent>(),
+  listSpecialtyGrants: vi.fn<typeof WorkApi.listSpecialtyGrants>(),
+  offerSpecialty: vi.fn<typeof WorkApi.offerSpecialty>(),
+  withdrawSpecialty: vi.fn<typeof WorkApi.withdrawSpecialty>(),
 }))
-vi.mock('@/api/work', async (orig) => ({ ...(await orig<typeof import('@/api/work')>()), ...api }))
+vi.mock(import('@/api/work'), async (orig) => ({ ...(await orig()), ...api }))
 const role = vi.hoisted(() => ({ value: 'admin' }))
 vi.mock('@/workspace/WorkspaceProvider', async (orig) => ({
   ...(await orig<typeof import('@/workspace/WorkspaceProvider')>()),
@@ -27,12 +30,12 @@ afterEach(() => {
   for (const m of Object.values(api)) m.mockReset()
 })
 
-const offer = {
+const offer = partial<SharedSpecialty>({
   id: 4, address: 'home/programmer', name: 'Programmer', use_when: 'writing code', outcome: '', from_name: 'Home org',
   kind: 'workspace', subject: 'away', status: 'waiting', offered_by: null, created_at: '2026-01-01T00:00:00Z',
   accepted_at: null, guide: 'Start with the failing test.', skills: [{ name: 'review', description: 'Review a change' }],
   agents: [], available_agents: ['guest'], may_decide: true,
-}
+})
 
 describe('SharedSpecialties', () => {
   it('shows nothing when nothing is shared', async () => {
@@ -68,7 +71,7 @@ describe('SharedSpecialties', () => {
 })
 
 describe('SpecialtyUse', () => {
-  const grant = { id: 9, kind: 'workspace', subject: 'away', status: 'waiting', offered_by: null, created_at: '', accepted_at: null }
+  const grant = partial<SpecialtyGrant>({ id: 9, kind: 'workspace', subject: 'away', status: 'waiting', offered_by: null, created_at: '', accepted_at: null })
 
   it('an admin offers it, and the line says it waits', async () => {
     api.listSpecialtyGrants.mockResolvedValueOnce([]).mockResolvedValue([grant])

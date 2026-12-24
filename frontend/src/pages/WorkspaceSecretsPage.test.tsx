@@ -5,10 +5,12 @@
 // agent's own vault, a runner's own login.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen, waitFor } from '@testing-library/react'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
-const { listAgents } = vi.hoisted(() => ({ listAgents: vi.fn() }))
+const { listAgents } = vi.hoisted(() => ({ listAgents: vi.fn<typeof AgentsApi.listAgents>() }))
 
-vi.mock('@/api/agents', () => ({ listAgents }))
+vi.mock(import('@/api/agents'), () => ({ listAgents }))
 vi.mock('./WorkspaceVaultsSection', () => ({ WorkspaceVaultsSection: () => <div data-testid="workspace-vaults" /> }))
 
 const { WorkspaceSecretsPage } = await import('./WorkspaceSecretsPage')
@@ -39,13 +41,13 @@ describe('WorkspaceSecretsPage', () => {
   })
 
   it('links to each agent in this workspace for its own vault', async () => {
-    listAgents.mockResolvedValue({
+    listAgents.mockResolvedValue(partial({
       items: [
         { slug: 'hal', name: 'Hal', workspace: 'connect' },
         { slug: 'eva', name: 'Eva', workspace: 'dimagi' },   // another tenant
       ],
       total: 2, offset: 0, limit: 20,
-    })
+    }))
     show()
     await waitFor(() => expect(screen.getByTestId('agent-vault-link-hal')).toBeTruthy())
     expect(screen.getByTestId('agent-vault-link-hal').getAttribute('href'))

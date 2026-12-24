@@ -8,9 +8,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 
 import type { RunnerOut } from '@/api/harness'
 import { makeRunner } from '@/testing/factories'
+import type * as HarnessApi from '@/api/harness'
 
-const refreshRunner = vi.fn<(id: string) => Promise<RunnerOut>>()
-vi.mock('@/api/harness', () => ({ refreshRunner }))
+const refreshRunner = vi.fn<typeof HarnessApi.refreshRunner>()
+vi.mock(import('@/api/harness'), () => ({ refreshRunner }))
 
 const { RunnerRefreshButton, RunnerRefreshStatus } = await import('./RunnerRefresh')
 

@@ -470,6 +470,9 @@ class TurnGitHubTokenOut(Schema):
     #: `Name <email>` of whoever caused the turn, for a `Requested-by:` trailer;
     #: "" when nobody in particular did (a schedule, a drill).
     requested_by: str = ""
+    #: Why the token is of no use to this machine (expired, or sealed only to machines that are
+    #: gone) and who fixes it, in words for a person; "" when it works.
+    problem: str = ""
 
 
 class RunnerGitHubReadinessOut(Schema):

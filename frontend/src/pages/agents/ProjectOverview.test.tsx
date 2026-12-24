@@ -5,15 +5,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
+import type * as AgentsApi from '@/api/agents'
+import type { ProjectTeamOut } from '@/api/agents'
+import { partial, type DeepPartial } from '@/testing/partial'
 
 const { getProjectTeam, addIdea, actOnTask } = vi.hoisted(() => ({
-  getProjectTeam: vi.fn<(slug: string, ref: string) => Promise<unknown>>(),
-  addIdea: vi.fn<(slug: string, ref: string, body: { quote: string }) => Promise<unknown>>(),
-  actOnTask: vi.fn(async () => ({})),
+  getProjectTeam: vi.fn<typeof AgentsApi.getProjectTeam>(),
+  addIdea: vi.fn<typeof AgentsApi.addIdea>(),
+  actOnTask: vi.fn<typeof AgentsApi.actOnTask>(async () => partial({})),
 }))
 
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
   getProjectTeam,
   addIdea,
   actOnTask,
@@ -21,8 +24,8 @@ vi.mock('@/api/agents', async (orig) => ({
 
 const { ProjectOverview } = await import('./ProjectOverview')
 
-function idea(over: Record<string, unknown>) {
-  return {
+function idea(over: DeepPartial<ProjectTeamOut['ideas'][number]>) {
+  return partial<ProjectTeamOut['ideas'][number]>({
     ext_id: 'I1',
     title: 'Sophie can run her real RUTF procurement',
     quote: 'the goal here IS something sophie can start using',
@@ -36,10 +39,10 @@ function idea(over: Record<string, unknown>) {
     created_at: '2026-10-12T00:00:00Z',
     updated_at: '2026-10-12T00:00:00Z',
     ...over,
-  }
+  })
 }
 
-function team(over: Record<string, unknown> = {}) {
+function team(over: DeepPartial<ProjectTeamOut> = {}) {
   const ideas = [
     idea({ ext_id: 'T71' }),
     idea({
@@ -50,7 +53,7 @@ function team(over: Record<string, unknown> = {}) {
       subtasks: [],
     }),
   ]
-  return {
+  return partial<ProjectTeamOut>({
     agent: 'hal',
     agent_name: 'Hal',
     project: 'P5',
@@ -94,7 +97,7 @@ function team(over: Record<string, unknown> = {}) {
       },
     ],
     ...over,
-  }
+  })
 }
 
 function show(showRefs = false) {

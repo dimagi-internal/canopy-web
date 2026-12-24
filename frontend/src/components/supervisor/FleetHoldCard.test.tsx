@@ -7,12 +7,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
-import type { FleetHoldOut, FleetStopOut } from '@/api/harness'
+import type { FleetHoldOut } from '@/api/harness'
+import type * as HarnessApi from '@/api/harness'
 
-const holdFleet = vi.fn<(note?: string) => Promise<FleetHoldOut>>()
-const releaseFleetHold = vi.fn<() => Promise<FleetHoldOut>>()
-const stopFleet = vi.fn<() => Promise<FleetStopOut>>()
-vi.mock('@/api/harness', () => ({ holdFleet, releaseFleetHold, stopFleet }))
+const holdFleet = vi.fn<typeof HarnessApi.holdFleet>()
+const releaseFleetHold = vi.fn<typeof HarnessApi.releaseFleetHold>()
+const stopFleet = vi.fn<typeof HarnessApi.stopFleet>()
+vi.mock(import('@/api/harness'), () => ({ holdFleet, releaseFleetHold, stopFleet }))
 
 const { FleetHoldCard } = await import('./FleetHoldCard')
 

@@ -6,21 +6,25 @@
 // payloads are the protocol, not just that a call was made.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type * as VaultApi from '@/api/vault'
+import type * as PasskeysApi from '@/api/passkeys'
+import type * as ChatApi from '@/api/chat'
+import type { VaultKeysetOut, ZkStateOut } from '@/api/vault'
+import { ApiError } from '@/api/problem'
+import { sent } from '@/testing/vault'
+import type { AnySeal, UserKeySeal, VaultWrap } from './zk'
+import { partial, type DeepPartial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  getKeyset: vi.fn(), putKeyset: vi.fn(), getZkState: vi.fn(), enableZk: vi.fn(), addZkWraps: vi.fn(),
-  putZkValues: vi.fn(), rotateZk: vi.fn(), getVaultMembers: vi.fn(), listWorkspaceVaults: vi.fn(),
-  listMyAgentsWithVaults: vi.fn(), listMyWorkspacesWithVaults: vi.fn(), reportVaultClient: vi.fn(),
-  VaultApiError: class extends Error {
-    status: number
-    constructor(status: number, message: string) { super(message); this.status = status }
-  },
+  getKeyset: vi.fn<typeof VaultApi.getKeyset>(), putKeyset: vi.fn<typeof VaultApi.putKeyset>(), getZkState: vi.fn<typeof VaultApi.getZkState>(), enableZk: vi.fn<typeof VaultApi.enableZk>(), addZkWraps: vi.fn<typeof VaultApi.addZkWraps>(),
+  putZkValues: vi.fn<typeof VaultApi.putZkValues>(), rotateZk: vi.fn<typeof VaultApi.rotateZk>(), getVaultMembers: vi.fn<typeof VaultApi.getVaultMembers>(), listWorkspaceVaults: vi.fn<typeof VaultApi.listWorkspaceVaults>(),
+  listMyAgentsWithVaults: vi.fn<typeof VaultApi.listMyAgentsWithVaults>(), listMyWorkspacesWithVaults: vi.fn<typeof VaultApi.listMyWorkspacesWithVaults>(), reportVaultClient: vi.fn<typeof VaultApi.reportVaultClient>(),
 }))
-vi.mock('@/api/vault', () => api)
-const passkeysApi = vi.hoisted(() => ({ registerThisDevice: vi.fn(), listPasskeys: vi.fn(), deletePasskey: vi.fn() }))
-vi.mock('@/api/passkeys', () => passkeysApi)
-const chat = vi.hoisted(() => ({ myKeyCopies: vi.fn(), putMyKeyCopies: vi.fn() }))
-vi.mock('@/api/chat', async (orig) => ({ ...(await orig<typeof import('@/api/chat')>()), ...chat }))
+vi.mock(import('@/api/vault'), async (orig) => ({ VaultApiError: (await orig()).VaultApiError, ...api }))
+const passkeysApi = vi.hoisted(() => ({ registerThisDevice: vi.fn<typeof PasskeysApi.registerThisDevice>(), listPasskeys: vi.fn<typeof PasskeysApi.listPasskeys>(), deletePasskey: vi.fn<typeof PasskeysApi.deletePasskey>() }))
+vi.mock(import('@/api/passkeys'), () => passkeysApi)
+const chat = vi.hoisted(() => ({ myKeyCopies: vi.fn<typeof ChatApi.myKeyCopies>(), putMyKeyCopies: vi.fn<typeof ChatApi.putMyKeyCopies>() }))
+vi.mock(import('@/api/chat'), async (orig) => ({ ...(await orig()), ...chat }))
 const prf = vi.hoisted(() => ({ assertWithPrf: vi.fn(), browserSupportsPrf: vi.fn() }))
 vi.mock('@/vault/prf', async (orig) => ({ ...(await orig<typeof import('./prf')>()), ...prf }))
 // A real RSA-4096 key takes seconds to make (more on a CI box): one is made for the whole file
@@ -56,9 +60,9 @@ const USER = '7'
 const AGENT_ID = '42'
 const PRF_OUT = new Uint8Array(32).fill(9)
 
-function keysetOut(over: Record<string, unknown> = {}) {
-  return { user_id: USER, prf_input: 'cHJm', exists: false, public_jwk: null, seals: [],
-           passkeys: [{ credential_id: 'cred-1', label: 'mac', prf_enabled: true, sealed: false }], ...over }
+function keysetOut(over: DeepPartial<VaultKeysetOut> = {}) {
+  return partial<VaultKeysetOut>({ user_id: USER, prf_input: 'cHJm', exists: false, public_jwk: null, seals: [],
+           passkeys: [{ credential_id: 'cred-1', label: 'mac', prf_enabled: true, sealed: false }], ...over })
 }
 
 function memoryStorage(): Storage {
@@ -94,13 +98,13 @@ describe('Set up vault key', () => {
     expect(body.seals[0].alg).toBe('prf')
     // Made with its RSA key beside it (zk-v3 §4): a v3 seal carrying both, the RSA key bound by the P-256 key.
     expect(body.seals[0].v).toBe(3)
-    const { kek, info } = await v3.prfSealKek(body.seals[0], USER, PRF_OUT)
-    const opened = await v3.openWithKek(body.seals[0], kek, info)
+    const { kek, info } = await v3.prfSealKek(sent<UserKeySeal>(body.seals[0]), USER, PRF_OUT)
+    const opened = await v3.openWithKek(sent<AnySeal>(body.seals[0]), kek, info)
     const rsa = await v3.rsaKeyFromPkcs8(opened.pkcs8!)
-    expect(rsa.publicJwk).toEqual(body.rsa.public_jwk)
-    expect(await v3.verifyRsaBinding(USER, body.public_jwk, body.rsa.public_jwk, body.rsa.binding)).toBe(true)
+    expect(rsa.publicJwk).toEqual(body.rsa!.public_jwk)
+    expect(await v3.verifyRsaBinding(USER, body.public_jwk, body.rsa!.public_jwk, body.rsa!.binding)).toBe(true)
     // The seal opens with the PRF output to a scalar that IS the public key's.
-    const scalar = await openPrfAny(body.seals[0], USER, PRF_OUT)
+    const scalar = await openPrfAny(sent(body.seals[0]), USER, PRF_OUT)
     const priv = await zk.importPrivateScalar(scalar, body.public_jwk)
     const wrap = await zk.wrapEcdhEs(new Uint8Array(32).fill(1), body.public_jwk, 'i')
     expect(Array.from(await zk.unwrapEcdhEs(wrap, priv, body.public_jwk, 'i'))).toEqual(Array(32).fill(1))
@@ -142,7 +146,7 @@ describe('Set up vault key', () => {
     const body = api.putKeyset.mock.calls[0][0]
     expect(body.seals[0]).toMatchObject({ alg: '2skd', kdf: 'pbkdf2-sha256', i: 650000 })
     expect(JSON.stringify(body)).not.toContain('orchid')
-    const scalar = await openPassAny(body.seals[0], USER, 'orchid lantern 42 vapor', zk.parseSecretKeyCode(code))
+    const scalar = await openPassAny(sent(body.seals[0]), USER, 'orchid lantern 42 vapor', zk.parseSecretKeyCode(code))
     expect(scalar.length).toBe(32)
     expect(screen.getByTestId('vault-emergency-kit')).toBeTruthy()
   })
@@ -166,7 +170,7 @@ describe("An agent login's test key", () => {
     const body = api.putKeyset.mock.calls[0][0]
     expect(body.replace).toBe(true)
     expect(body.public_jwk).not.toEqual(jwk)
-    expect(body.seals.map((s: { alg: string }) => s.alg)).toEqual(['2skd'])
+    expect(body.seals.map((s) => s.alg)).toEqual(['2skd'])
   })
 })
 
@@ -193,7 +197,7 @@ describe('Add a passkey to the vault key', () => {
     expect(body.public_jwk).toEqual(me.publicJwk)
     expect(body.replace ?? false).toBe(false)
     expect(body.seals.map((x: { cred?: string }) => x.cred)).toEqual(['cred-1', 'cred-2'])
-    expect(Array.from(await zk.openUserKey(body.seals[1], USER, new Uint8Array(32).fill(3)))).toEqual(Array.from(me.scalar))
+    expect(Array.from(await zk.openUserKey(sent<UserKeySeal>(body.seals[1]), USER, new Uint8Array(32).fill(3)))).toEqual(Array.from(me.scalar))
   })
 })
 
@@ -251,7 +255,7 @@ describe('Create a new vault key', () => {
   })
 
   it('asks about private conversations with nothing preselected, and waits for an answer', async () => {
-    chat.myKeyCopies.mockResolvedValue([copy])
+    chat.myKeyCopies.mockResolvedValue(partial([copy]))
     await open()
     expect((await screen.findByTestId('new-key-conversations')).textContent).toContain('1 private conversation')
     expect((screen.getByTestId('new-key-carry') as HTMLInputElement).checked).toBe(false)
@@ -263,7 +267,7 @@ describe('Create a new vault key', () => {
   })
 
   it('without carrying: never asks to unlock the old key, and names what was left behind', async () => {
-    chat.myKeyCopies.mockResolvedValue([copy])
+    chat.myKeyCopies.mockResolvedValue(partial([copy]))
     await open()
     fireEvent.click(await screen.findByTestId('new-key-without'))
     await whenReady()
@@ -282,7 +286,7 @@ describe('Create a new vault key', () => {
     const scalar = new Uint8Array(32).fill(5)
     const seal = await zk.sealUserKey(me.scalar, USER, 'cred-1', PRF_OUT)
     const wrap = await zk.wrapEcdhEs(scalar, me.publicJwk, wrapInfo('c-1', USER))
-    chat.myKeyCopies.mockResolvedValue([{ ...copy, wrap }])
+    chat.myKeyCopies.mockResolvedValue(partial([{ ...copy, wrap }]))
     chat.putMyKeyCopies.mockResolvedValue({ stored: 1 })
     await open(keysetOut({ exists: true, public_jwk: me.publicJwk, seals: [seal],
                            passkeys: [{ credential_id: 'cred-1', label: 'mac', prf_enabled: true, sealed: true }] }))
@@ -292,15 +296,15 @@ describe('Create a new vault key', () => {
     await waitFor(() => expect(chat.putMyKeyCopies).toHaveBeenCalled())
     const body = api.putKeyset.mock.calls[0][0]
     expect(body.replace).toBe(true)
-    const newScalar = await openPrfAny(body.seals[0], USER, PRF_OUT)
+    const newScalar = await openPrfAny(sent(body.seals[0]), USER, PRF_OUT)
     const newPrivate = await zk.importPrivateScalar(newScalar, body.public_jwk)
     const stored = chat.putMyKeyCopies.mock.calls[0][0][0]
-    expect(Array.from(await zk.unwrapEcdhEs(stored.wrap, newPrivate, body.public_jwk, wrapInfo('c-1', USER))))
+    expect(Array.from(await zk.unwrapEcdhEs(sent<VaultWrap>(stored.wrap), newPrivate, body.public_jwk, wrapInfo('c-1', USER))))
       .toEqual(Array.from(new Uint8Array(32).fill(5)))
     expect((await screen.findByTestId('vault-key-notice')).textContent).toContain('carried over to the new key')
     // The old key signed for the new one: keepers follow it, no admin is asked.
-    const msg = zk.successionMsg(USER, await zk.jkt(me.publicJwk), await zk.jkt(body.public_jwk), body.succession.issued_at)
-    expect(await zk.verifySignature(me.publicJwk, body.succession.sig, msg)).toBe(true)
+    const msg = zk.successionMsg(USER, await zk.jkt(me.publicJwk), await zk.jkt(body.public_jwk), body.succession!.issued_at)
+    expect(await zk.verifySignature(me.publicJwk, body.succession!.sig, msg)).toBe(true)
   })
 
   it('a key that can still be unlocked vouches for the new one even with no conversations to carry', async () => {
@@ -315,8 +319,8 @@ describe('Create a new vault key', () => {
     await waitFor(() => expect(api.putKeyset).toHaveBeenCalled())
     const body = api.putKeyset.mock.calls[0][0]
     expect(prf.assertWithPrf).toHaveBeenCalledTimes(2)          // once to open the old key, once for the new
-    const msg = zk.successionMsg(USER, await zk.jkt(me.publicJwk), await zk.jkt(body.public_jwk), body.succession.issued_at)
-    expect(await zk.verifySignature(me.publicJwk, body.succession.sig, msg)).toBe(true)
+    const msg = zk.successionMsg(USER, await zk.jkt(me.publicJwk), await zk.jkt(body.public_jwk), body.succession!.issued_at)
+    expect(await zk.verifySignature(me.publicJwk, body.succession!.sig, msg)).toBe(true)
   })
 
   it('a fresh start sends no succession', async () => {
@@ -345,7 +349,7 @@ describe('Create a new vault key', () => {
     const body = api.putKeyset.mock.calls[0][0]
     expect(body.replace).toBe(true)
     expect(body.seals[0].alg).toBe('2skd')
-    expect((await openPassAny(body.seals[0], USER, PASS, zk.parseSecretKeyCode(code))).length).toBe(32)
+    expect((await openPassAny(sent(body.seals[0]), USER, PASS, zk.parseSecretKeyCode(code))).length).toBe(32)
     expect(screen.getByTestId('vault-emergency-kit')).toBeTruthy()
   })
 
@@ -362,7 +366,7 @@ describe('Create a new vault key', () => {
   })
 
   it('carrying with a passkey that cannot open the old key: points at the other answer, not a new passphrase', async () => {
-    chat.myKeyCopies.mockResolvedValue([copy])
+    chat.myKeyCopies.mockResolvedValue(partial([copy]))
     prf.assertWithPrf.mockResolvedValue({ cred: 'cred-1', prf: null })
     const me = await person()
     const seal = await zk.sealUserKey(me.scalar, USER, 'cred-1', PRF_OUT)
@@ -382,7 +386,7 @@ describe('Create a new vault key', () => {
     window.localStorage.setItem(`canopy-vault-secret-key:${USER}`, zk.secretKeyCode(sk))
     const seal = await zk.sealUserKey2skd(me.scalar, USER, 'the old passphrase here', sk)
     const wrap = await zk.wrapEcdhEs(new Uint8Array(32).fill(5), me.publicJwk, wrapInfo('c-1', USER))
-    chat.myKeyCopies.mockResolvedValue([{ ...copy, wrap }])
+    chat.myKeyCopies.mockResolvedValue(partial([{ ...copy, wrap }]))
     chat.putMyKeyCopies.mockRejectedValue(new Error('boom'))
     await open(keysetOut({ exists: true, public_jwk: me.publicJwk, seals: [seal],
                            passkeys: [{ credential_id: 'cred-1', label: 'app', prf_enabled: false, sealed: false }] }))
@@ -402,20 +406,20 @@ describe('Create a new vault key', () => {
       { slug: 'eva', name: 'Eva' }, { slug: 'solo', name: 'Solo' }, { slug: 'other', name: 'Other' },
       { slug: 'homeless', name: 'Homeless' }, { slug: 'broken', name: 'Broken' }], total: 5 })
     api.getVaultMembers.mockImplementation(async (slug: string) => {
-      if (slug === 'homeless') throw new api.VaultApiError(404, 'no vault')
-      if (slug === 'broken') throw new api.VaultApiError(500, 'boom')
+      if (slug === 'homeless') throw new ApiError(404, 'no vault')
+      if (slug === 'broken') throw new ApiError(500, 'boom')
       const members = {
         eva: [member(7, 'me@x', 'member', true), member(8, 'owner@x', 'owner', true), member(9, 'waiting@x', 'admin', false)],
         // A plain member holding a copy cannot grant (granting is admin-gated), so this is still flagged.
         solo: [member(7, 'me@x', 'owner', true), member(8, 'plain@x', 'member', true)],
         other: [member(7, 'me@x', 'admin', false), member(8, 'owner@x', 'owner', true)],
       }[slug]
-      return { vault_id: `v-${slug}`, members, holders: { keepers: [] } }
+      return partial({ vault_id: `v-${slug}`, members, holders: { keepers: [] } })
     })
     api.listMyWorkspacesWithVaults.mockResolvedValue([{ slug: 'connect', name: 'Connect' }, { slug: 'gone', name: 'Gone' }])
     api.listWorkspaceVaults.mockImplementation(async (slug: string) => {
       if (slug === 'gone') throw new Error('nope')
-      return [{ vault_id: 'v-ws', name: 'Shared', members: [member(7, 'me@x', 'member', true)], holders: { keepers: ['box'] } }]
+      return partial([{ vault_id: 'v-ws', name: 'Shared', members: [member(7, 'me@x', 'member', true)], holders: { keepers: ['box'] } }])
     })
     await open()
     const eva = await screen.findByTestId('new-key-vault-v-eva')
@@ -509,9 +513,9 @@ describe('Any unlock tells this browser which key is yours', () => {
 describe('An agent page: nothing to set up by hand', () => {
   it('a born agent with readers waiting offers Give access, which makes the key and lets them in', async () => {
     api.getKeyset.mockResolvedValue(keysetOut())
-    api.getZkState.mockResolvedValue({ agent: 'eva', agent_id: AGENT_ID, enabled: true, kv: 0, wraps: [],
+    api.getZkState.mockResolvedValue(partial({ agent: 'eva', agent_id: AGENT_ID, enabled: true, kv: 0, wraps: [],
       pending: [{ kind: 'device', target: 'dk1', runner_name: 'box' }, { kind: 'member', target: '7', email: 'a@b.c' }],
-      rotation_recommended: false, values: null, sealed: ['kindora'] })
+      rotation_recommended: false, values: null, sealed: ['kindora'] }))
     render(<AgentZkSection slug="eva" canEdit />)
     expect((await screen.findByTestId('zk-pending-names')).textContent).toBe('Waiting for access: box, a@b.c')
     expect((await screen.findByTestId('zk-grant')).textContent).toBe('Give all 2 access')
@@ -519,8 +523,8 @@ describe('An agent page: nothing to set up by hand', () => {
 
   it('shows a born agent (no key of its own yet) as private, with no setup button when nobody waits', async () => {
     api.getKeyset.mockResolvedValue(keysetOut())
-    api.getZkState.mockResolvedValue({ agent: 'eva', agent_id: AGENT_ID, enabled: true, kv: 0, wraps: [],
-      pending: [], rotation_recommended: false, values: null, sealed: ['kindora'] })
+    api.getZkState.mockResolvedValue(partial({ agent: 'eva', agent_id: AGENT_ID, enabled: true, kv: 0, wraps: [],
+      pending: [], rotation_recommended: false, values: null, sealed: ['kindora'] }))
     render(<AgentZkSection slug="eva" canEdit />)
     expect((await screen.findByTestId('zk-private')).textContent).toMatch(/Only you \(your passkey\) and the machines you approve can open these/)
     expect((await screen.findByTestId('zk-trust-caveat')).textContent).toBe(ZK_TRUST_CAVEAT)
@@ -529,8 +533,8 @@ describe('An agent page: nothing to set up by hand', () => {
   })
 
   it('an agent with its key: who can read it, and a button only when someone is waiting', async () => {
-    api.getZkState.mockResolvedValue({ agent: 'eva', agent_id: AGENT_ID, enabled: true, kv: 1, wraps: [],
-      pending: [], rotation_recommended: false, values: null, sealed: ['gog-token'] })
+    api.getZkState.mockResolvedValue(partial({ agent: 'eva', agent_id: AGENT_ID, enabled: true, kv: 1, wraps: [],
+      pending: [], rotation_recommended: false, values: null, sealed: ['gog-token'] }))
     render(<AgentZkSection slug="eva" canEdit />)
     expect((await screen.findByTestId('zk-on')).textContent).toMatch(/canopy-web can/)
     expect(screen.queryByTestId('zk-grant')).toBeNull()
@@ -561,9 +565,9 @@ describe('Grant pending, unlocking with a passphrase', () => {
     const seal = await zk.sealUserKey2skd(me.scalar, USER, 'a long enough passphrase', sk)
     api.getKeyset.mockResolvedValue(keysetOut({ exists: true, public_jwk: me.publicJwk, seals: [seal], passkeys: [] }))
     const myWrap = await zk.wrapEcdhEs(vk, me.publicJwk, zk.memberInfo(AGENT_ID, 1, USER))
-    const state = { agent: 'eva', agent_id: AGENT_ID, enabled: true, kv: 1, rotation_recommended: false, values: null,
+    const state = partial<ZkStateOut>({ agent: 'eva', agent_id: AGENT_ID, enabled: true, kv: 1, rotation_recommended: false, values: null,
       wraps: [{ kind: 'member', kv: 1, target: USER, label: 'me', current: true, wrap: myWrap, created_at: '' }],
-      pending: [{ kind: 'device', target: 'dk1', public_jwk: device.publicJwk, ecdh_jkt: deviceJkt, runner_name: 'box' }] }
+      pending: [{ kind: 'device', target: 'dk1', public_jwk: device.publicJwk, ecdh_jkt: deviceJkt, runner_name: 'box' }] })
     api.getZkState.mockResolvedValue(state)
     api.addZkWraps.mockResolvedValue({ ...state, pending: [] })
     render(<AgentZkSection slug="eva" canEdit />)
@@ -577,7 +581,7 @@ describe('Grant pending, unlocking with a passphrase', () => {
     const { kv, wraps } = api.addZkWraps.mock.calls[0][1]
     expect(kv).toBe(1)
     expect(wraps[0]).toMatchObject({ kind: 'device', target: 'dk1' })
-    expect(Array.from(await zk.unwrapEcdhEs(wraps[0].wrap, device.privateKey, device.publicJwk,
+    expect(Array.from(await zk.unwrapEcdhEs(sent<VaultWrap>(wraps[0].wrap), device.privateKey, device.publicJwk,
       zk.deviceInfo(AGENT_ID, 1, deviceJkt)))).toEqual(Array.from(vk))
   })
 })

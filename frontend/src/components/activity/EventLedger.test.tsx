@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import type * as TurnsApi from '@/api/turns'
 
-const listTurnEvents = vi.fn()
-vi.mock('@/api/turns', () => ({ listTurnEvents }))
+const listTurnEvents = vi.fn<typeof TurnsApi.listTurnEvents>()
+vi.mock(import('@/api/turns'), () => ({ listTurnEvents }))
 
 const { EventLedger } = await import('./EventLedger')
 

@@ -4,13 +4,14 @@ import { enabled } from '@/testing/interact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentAccessOut } from '@/api/agents'
+import type * as AgentsApi from '@/api/agents'
 
-const grantAgentAdmin = vi.fn()
-const revokeAgentAdmin = vi.fn()
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  grantAgentAdmin: (...a: unknown[]) => grantAgentAdmin(...a),
-  revokeAgentAdmin: (...a: unknown[]) => revokeAgentAdmin(...a),
+const grantAgentAdmin = vi.fn<typeof AgentsApi.grantAgentAdmin>()
+const revokeAgentAdmin = vi.fn<typeof AgentsApi.revokeAgentAdmin>()
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  grantAgentAdmin: (...a) => grantAgentAdmin(...a),
+  revokeAgentAdmin: (...a) => revokeAgentAdmin(...a),
 }))
 
 const { AgentAdmins } = await import('./AgentAdmins')

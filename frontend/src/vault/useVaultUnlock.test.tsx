@@ -2,8 +2,8 @@
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const getKeyset = vi.fn()
-vi.mock('@/api/vault', () => ({ getKeyset: () => getKeyset() }))
+const getKeyset = vi.fn<typeof VaultApi.getKeyset>()
+vi.mock(import('@/api/vault'), () => ({ getKeyset: (...a) => getKeyset(...a) }))
 const stepUpAndUnlock = vi.fn()
 const unlockVaultKey = vi.fn()
 vi.mock('./operations', () => ({
@@ -14,9 +14,12 @@ vi.mock('./trust', () => ({ rememberSelf: () => Promise.resolve() }))
 vi.mock('./UnlockPrompt', () => ({ useUnlockPrompt: () => ({ prompt: vi.fn(), element: null }) }))
 
 import { useVaultUnlock } from './useVaultUnlock'
+import type * as VaultApi from '@/api/vault'
+import type { VaultKeysetOut } from '@/api/vault'
+import { partial } from '@/testing/partial'
 
 const ME = { userId: '7', scalar: new Uint8Array(1), publicJwk: {}, privateKey: {} }
-const BOTH = { seals: [{ alg: 'prf' }, { alg: '2skd' }] }
+const BOTH = partial<VaultKeysetOut>({ seals: [{ alg: 'prf' }, { alg: '2skd' }] })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -40,7 +43,7 @@ describe('useVaultUnlock', () => {
   })
 
   it('passkeyOnly: a key with no passkey seal waits for a click rather than prompting', async () => {
-    getKeyset.mockResolvedValue({ seals: [{ alg: '2skd' }] })
+    getKeyset.mockResolvedValue(partial({ seals: [{ alg: '2skd' }] }))
     const { result } = renderHook(() => useVaultUnlock())
     await expect(result.current.unlock({ passkeyOnly: true })).rejects.toMatchObject({ name: 'NotAllowedError' })
     expect(unlockVaultKey).not.toHaveBeenCalled()

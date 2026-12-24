@@ -5,13 +5,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { openMenu } from '@/testing/interact'
+import type * as VaultApi from '@/api/vault'
+import type { WorkspaceVaultOut } from '@/api/vault'
+import type { ZkTargetOut } from '@/api/vault'
+import type * as WorkspacesApi from '@/api/workspaces'
+import { makeWorkspace } from '@/testing/factories'
+import { partial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  attachWorkspaceVault: vi.fn(), detachWorkspaceVault: vi.fn(), addWorkspaceVaultMember: vi.fn(),
-  removeWorkspaceVaultMember: vi.fn(), deleteWorkspaceVaultSecret: vi.fn(), getWorkspaceVaultZk: vi.fn(),
-  getMyWorkspaceVaultZk: vi.fn(),
+  attachWorkspaceVault: vi.fn<typeof VaultApi.attachWorkspaceVault>(), detachWorkspaceVault: vi.fn<typeof VaultApi.detachWorkspaceVault>(), addWorkspaceVaultMember: vi.fn<typeof VaultApi.addWorkspaceVaultMember>(),
+  removeWorkspaceVaultMember: vi.fn<typeof VaultApi.removeWorkspaceVaultMember>(), deleteWorkspaceVaultSecret: vi.fn<typeof VaultApi.deleteWorkspaceVaultSecret>(), getWorkspaceVaultZk: vi.fn<typeof VaultApi.getWorkspaceVaultZk>(),
+  getMyWorkspaceVaultZk: vi.fn<typeof VaultApi.getMyWorkspaceVaultZk>(),
 }))
-vi.mock('@/api/vault', () => api)
+vi.mock(import('@/api/vault'), () => api)
 const ops = vi.hoisted(() => ({
   makeWorkspaceVaultKey: vi.fn(), grantWorkspaceVaultPending: vi.fn(), sealWorkspaceVaultValue: vi.fn(),
   grantMyMachinesWorkspaceVault: vi.fn(), revealWorkspaceVaultValue: vi.fn(),
@@ -27,18 +33,18 @@ const dir = vi.hoisted(() => ({
   people: [], labels: [],
 }))
 vi.mock('@/components/work/useDirectory', () => ({ useDirectory: () => dir }))
-vi.mock('@/api/workspaces', () => ({
-  listWorkspaces: vi.fn().mockResolvedValue([
-    { slug: 'dimagi', display_name: 'Dimagi', parent: null },
-    { slug: 'connect', display_name: 'Connect', parent: 'dimagi' },
-    { slug: 'elsewhere', display_name: 'Elsewhere', parent: null },
+vi.mock(import('@/api/workspaces'), () => ({
+  listWorkspaces: vi.fn<typeof WorkspacesApi.listWorkspaces>().mockResolvedValue([
+    makeWorkspace({ slug: 'dimagi', display_name: 'Dimagi', parent: null }),
+    makeWorkspace({ slug: 'connect', display_name: 'Connect', parent: 'dimagi' }),
+    makeWorkspace({ slug: 'elsewhere', display_name: 'Elsewhere', parent: null }),
   ]),
 }))
 
 const { VaultMachinesTab, VaultMakeKey, VaultPeopleTab, VaultSecretsTab, VaultServedTab } = await import('./VaultTabs')
 const { renderWithRouter, withRouter } = await import('@/testing/render')
 
-const SHARED = {
+const SHARED = partial<WorkspaceVaultOut>({
   vault_id: 'v1', workspace: 'dimagi', name: 'Shared', kv: 1, secrets: ['gog-oauth-client'],
   attachments: [{ id: 3, agent: null, workspace: 'dimagi' }], you: 'owner',
   holders: { has_key: true, people: ['jj@dimagi.com'], keepers: [] },
@@ -46,7 +52,7 @@ const SHARED = {
     { user_id: 1, email: 'jj@dimagi.com', role: 'owner', sources: ['workspace_owners:dimagi'], has_vault_key: true },
     { user_id: 2, email: 'st@dimagi.com', role: 'member', sources: ['attached:ace'], has_vault_key: false },
   ],
-}
+})
 const ME = { userId: '1' }
 
 function ctx(over: Record<string, unknown> = {}) {
@@ -76,7 +82,7 @@ describe('vault page', () => {
   })
 
   it('says which of a project\u2019s member agents it serves and which it cannot, and attaches "project:ws/handle"', async () => {
-    api.getWorkspaceVaultZk.mockResolvedValue({ pending: [] })
+    api.getWorkspaceVaultZk.mockResolvedValue(partial({ pending: [] }))
     api.attachWorkspaceVault.mockResolvedValue(SHARED)
     renderWithRouter(<VaultServedTab kind="projects" {...ctx({ attachments: [
       { id: 5, agent: null, workspace: null, project: 'dimagi/canopy-support', served: ['ada', 'hal'], not_served: ['lab'],
@@ -89,12 +95,12 @@ describe('vault page', () => {
   })
 
   it('lists its runners under Machines: where each key lives, its access, and Give access for that runner only', async () => {
-    const waiting = [
+    const waiting = partial<ZkTargetOut[]>([
       { kind: 'device', target: 'k2', public_jwk: {}, runner: 'r2', runner_name: 'demo-a' },
       { kind: 'device', target: 'k3', public_jwk: {}, runner: 'r3', runner_name: 'demo-b' },
-    ]
+    ])
     ops.grantWorkspaceVaultPending.mockResolvedValue({})
-    api.getWorkspaceVaultZk.mockResolvedValue({ pending: waiting })
+    api.getWorkspaceVaultZk.mockResolvedValue(partial({ pending: waiting }))
     const c = ctx({
       attachments: [
         { id: 3, agent: null, workspace: 'dimagi' },
@@ -116,15 +122,15 @@ describe('vault page', () => {
   })
 
   it('lists machines that reach it through what it serves, each with its own Give access', async () => {
-    const pending = [
+    const pending = partial<ZkTargetOut[]>([
       { kind: 'member', target: 'u7', public_jwk: {}, email: 'st@dimagi.com' },
       { kind: 'device', target: 'k1', public_jwk: {}, runner: 'r1', runner_name: 'cloud-ec2-2' },
       { kind: 'device', target: 'k8', public_jwk: {}, runner: 'r8', runner_name: 'DIM-W153', label: 'DIM-W153' },
       { kind: 'device', target: 'k9', public_jwk: {}, runner: 'r9', runner_name: 'cloud-zdr-1' },
-    ]
+    ])
     ops.grantWorkspaceVaultPending.mockClear()
     ops.grantWorkspaceVaultPending.mockResolvedValue({})
-    api.getWorkspaceVaultZk.mockResolvedValue({ pending })
+    api.getWorkspaceVaultZk.mockResolvedValue(partial({ pending }))
     const c = ctx({ attachments: [{ id: 4, runner: 'r1', runner_name: 'cloud-ec2-2', access: 'waiting', key_place: 'aws-kms' }] })
     renderWithRouter(<VaultMachinesTab {...c} />)
     const list = await screen.findByTestId('ws-vault-waiting-machines')
@@ -145,8 +151,8 @@ describe('vault page', () => {
     // Attaching a workspace is what makes the machines running its agents eligible: a list
     // read before the attach must not stay empty.
     api.getWorkspaceVaultZk.mockReset()
-    api.getWorkspaceVaultZk.mockResolvedValueOnce({ pending: [] }).mockResolvedValueOnce({
-      pending: [{ kind: 'device', target: 'k1', public_jwk: {}, runner: 'r1', runner_name: 'cloud-ec2-2-marshellis' }] })
+    api.getWorkspaceVaultZk.mockResolvedValueOnce(partial({ pending: [] })).mockResolvedValueOnce(partial({
+      pending: [{ kind: 'device', target: 'k1', public_jwk: {}, runner: 'r1', runner_name: 'cloud-ec2-2-marshellis' }] }))
     const c = ctx({ attachments: [] })
     const { rerender } = renderWithRouter(<VaultMachinesTab {...c} />)
     await waitFor(() => expect(api.getWorkspaceVaultZk).toHaveBeenCalledTimes(1))
@@ -158,9 +164,9 @@ describe('vault page', () => {
   })
 
   it('a member who holds a copy gives their OWN waiting machine access from it, never the managers\u2019 grant', async () => {
-    const pending = [{ kind: 'device', target: 'k5', public_jwk: {}, runner: 'r5', runner_name: 'lilianna-desktop-chj4eun' }]
+    const pending = partial<ZkTargetOut[]>([{ kind: 'device', target: 'k5', public_jwk: {}, runner: 'r5', runner_name: 'lilianna-desktop-chj4eun' }])
     ops.grantMyMachinesWorkspaceVault.mockResolvedValue(1)
-    api.getMyWorkspaceVaultZk.mockResolvedValue({ kv: 1, pending, wraps: [{ kind: 'member', target: '2', kv: 1 }] })
+    api.getMyWorkspaceVaultZk.mockResolvedValue(partial({ kv: 1, pending, wraps: [{ kind: 'member', target: '2', kv: 1 }] }))
     const c = ctx({ you: 'member', attachments: [] })
     renderWithRouter(<VaultMachinesTab {...c} />)
     const list = await screen.findByTestId('ws-vault-waiting-machines')
@@ -177,8 +183,8 @@ describe('vault page', () => {
   })
 
   it('a member with no copy sees their machine waiting, and who gives it one, with no button', async () => {
-    const pending = [{ kind: 'device', target: 'k5', public_jwk: {}, runner: 'r5', runner_name: 'lilianna-desktop-chj4eun' }]
-    api.getMyWorkspaceVaultZk.mockResolvedValue({ kv: 1, pending, wraps: [] })
+    const pending = partial<ZkTargetOut[]>([{ kind: 'device', target: 'k5', public_jwk: {}, runner: 'r5', runner_name: 'lilianna-desktop-chj4eun' }])
+    api.getMyWorkspaceVaultZk.mockResolvedValue(partial({ kv: 1, pending, wraps: [] }))
     renderWithRouter(<VaultMachinesTab {...ctx({ you: 'member', attachments: [] })} />)
     const list = await screen.findByTestId('ws-vault-waiting-machines')
     expect(list.textContent).toContain('an admin of the vault, or a keeper')
@@ -186,15 +192,15 @@ describe('vault page', () => {
   })
 
   it('gives every waiting machine access at once, never a person', async () => {
-    const pending = [
+    const pending = partial<ZkTargetOut[]>([
       { kind: 'device', target: 'k8', public_jwk: {}, runner: 'r8', runner_name: 'DIM-W153' },
       { kind: 'device', target: 'k9', public_jwk: {}, runner: 'r9', runner_name: 'cloud-zdr-1' },
       { kind: 'member', target: 'u7', public_jwk: {}, email: 'st@dimagi.com' },
-    ]
+    ])
     ops.grantWorkspaceVaultPending.mockClear()
     ops.grantWorkspaceVaultPending.mockResolvedValue({})
     api.getWorkspaceVaultZk.mockClear()
-    api.getWorkspaceVaultZk.mockResolvedValue({ pending })
+    api.getWorkspaceVaultZk.mockResolvedValue(partial({ pending }))
     renderWithRouter(<VaultMachinesTab {...ctx({ attachments: [] })} />)
     fireEvent.click(await screen.findByTestId('ws-vault-give-all-machines'))
     await waitFor(() => expect(ops.grantWorkspaceVaultPending).toHaveBeenCalled())
@@ -221,7 +227,7 @@ describe('vault page', () => {
 
   it('gives an agent, project or workspace picked from real lists in the vault\u2019s tree, saying first what it gives', async () => {
     api.attachWorkspaceVault.mockResolvedValue({ ...SHARED, adds: ['ann@dimagi.com', 'bo@dimagi.com'] })
-    api.getWorkspaceVaultZk.mockResolvedValue({ pending: [] })
+    api.getWorkspaceVaultZk.mockResolvedValue(partial({ pending: [] }))
     renderWithRouter(<VaultServedTab kind="agents" {...ctx({ attachments: [] })} />)
     expect(screen.queryByRole('textbox')).toBeNull()
     await openMenu(screen.getByLabelText('Give an agent Shared'))
@@ -247,11 +253,11 @@ describe('vault page', () => {
 
   it('offers the key to the machines an attach leaves waiting', async () => {
     api.attachWorkspaceVault.mockResolvedValue({ ...SHARED, adds: [] })
-    api.getWorkspaceVaultZk.mockResolvedValue({ pending: [
+    api.getWorkspaceVaultZk.mockResolvedValue(partial({ pending: [
       { kind: 'device', target: 'd1', runner: 'r1', runner_name: 'cloud-ec2-live', label: '' },
       { kind: 'device', target: 'd2', runner: 'r2', runner_name: 'hal-mbp', label: '' },
       { kind: 'member', target: '9', label: 'ann@dimagi.com' },
-    ] })
+    ] }))
     const c = ctx({ attachments: [] })
     renderWithRouter(<VaultServedTab kind="agents" {...c} />)
     await openMenu(screen.getByLabelText('Give an agent Shared'))

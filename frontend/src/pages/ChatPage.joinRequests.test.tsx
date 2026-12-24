@@ -2,6 +2,9 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as ChatApi from '@/api/chat'
+import type { ChatSessionDetail } from '@/api/chat'
+import { partial } from '@/testing/partial'
 
 /**
  * A request to join a private conversation, IN canopy's chat page (and so /ide's
@@ -29,30 +32,30 @@ vi.mock('canopy-ui/chat', async (orig) => {
   }
 })
 
-const SESSION = {
+const SESSION = partial<ChatSessionDetail>({
   id: 's1', sensitive: true, you_are_in_it: true, my_role: 'owner', sealed_key: null,
   agent_slug: 'labsdata', title: '', workspace: 'w1', created_by: 'jj@dimagi.com',
   started_by_name: 'Jonathan Jackson', your_join_request: '',
-}
+})
 const ADA = {
   id: 'r1', session_id: 's1', requested_by: 'ada@dimagi.com', requested_by_name: 'Ada Lovelace',
   status: 'pending', decided_by: '', decided_at: null, created_at: '2026-10-23T12:00:00Z',
 }
 
-const getSession = vi.fn()
-const listJoinRequests = vi.fn()
-const declineJoinRequest = vi.fn()
-const addParticipant = vi.fn()
-vi.mock('@/api/chat', async (orig) => {
-  const real = await orig<typeof import('@/api/chat')>()
+const getSession = vi.fn<typeof ChatApi.getSession>()
+const listJoinRequests = vi.fn<typeof ChatApi.listJoinRequests>()
+const declineJoinRequest = vi.fn<typeof ChatApi.declineJoinRequest>()
+const addParticipant = vi.fn<typeof ChatApi.addParticipant>()
+vi.mock(import('@/api/chat'), async (orig) => {
+  const real = await orig()
   return {
     ...real,
-    getSession: (...a: unknown[]) => getSession(...a),
-    listJoinRequests: (...a: unknown[]) => listJoinRequests(...a),
-    declineJoinRequest: (...a: unknown[]) => declineJoinRequest(...a),
-    addParticipant: (...a: unknown[]) => addParticipant(...a),
-    attachSession: async () => undefined,
-    detachSession: async () => undefined,
+    getSession: (...a) => getSession(...a),
+    listJoinRequests: (...a) => listJoinRequests(...a),
+    declineJoinRequest: (...a) => declineJoinRequest(...a),
+    addParticipant: (...a) => addParticipant(...a),
+    attachSession: async () => ({ streaming: true }),
+    detachSession: async () => ({ streaming: false }),
   }
 })
 

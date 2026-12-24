@@ -151,6 +151,16 @@ def reap_orphan_sessions() -> None:
         logger.info("orphan reaper: %s", reaper.counts(rows))
 
 
+def tell_quiet_children() -> None:
+    """A managed child whose turn ended before its reply arrived: its parent hears now
+    (`child_signals.idle_tick`, the backstop for the turn-end check). Apart from the reaper,
+    whose slower clock would leave the parent waiting; off with the same kill switch."""
+    from apps.canopy_sessions import child_signals, housekeeping  # noqa: PLC0415 — canopy_sessions imports harness
+
+    if housekeeping.is_on(housekeeping.REAPER):
+        child_signals.idle_tick()
+
+
 def settle_every_s() -> float:
     return float(getattr(settings, "SESSION_SETTLE_TICK_S", 900) or 0)
 
@@ -193,6 +203,7 @@ def register() -> None:
     ticks.register("harness.sensitive_turn_deadline", expire_unrun_sensitive_turns, 60)
     ticks.register("harness.retire_mail_anchors", retire_mail_anchors, mail_anchor_sweep_every_s)
     ticks.register("harness.release_held_mail", release_held_mail, 60)
+    ticks.register("harness.tell_quiet_children", tell_quiet_children, 60)
     ticks.register("harness.reap_orphan_sessions", reap_orphan_sessions, orphan_reap_every_s)
     ticks.register("harness.settle_unattended_sessions", settle_unattended_sessions, settle_every_s)
     ticks.register("harness.nudge_stale_handoffs", nudge_stale_handoffs, handoff_nudge_every_s)

@@ -5,10 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import type { RsaJwk } from '@/vault/registry'
+import type * as RunnerFleetsApi from '@/api/runnerFleets'
+import { partial } from '@/testing/partial'
 
-const api = { getFleetCharter: vi.fn(), getFleetCharterVaults: vi.fn(), signFleetCharter: vi.fn(),
-              signFleetCharterRsa: vi.fn(), withdrawFleetCharter: vi.fn() }
-vi.mock('@/api/runnerFleets', () => api)
+const api = { getFleetCharter: vi.fn<typeof RunnerFleetsApi.getFleetCharter>(), getFleetCharterVaults: vi.fn<typeof RunnerFleetsApi.getFleetCharterVaults>(), signFleetCharter: vi.fn<typeof RunnerFleetsApi.signFleetCharter>(),
+              signFleetCharterRsa: vi.fn<typeof RunnerFleetsApi.signFleetCharterRsa>(), withdrawFleetCharter: vi.fn<typeof RunnerFleetsApi.withdrawFleetCharter>() }
+vi.mock(import('@/api/runnerFleets'), () => api)
 vi.mock('@/vault/operations', () => ({ unlockVaultKey: vi.fn() }))
 const unlock = vi.fn()
 const vouchedFor = vi.fn()  // its own rules: vault/charterVouch.test.ts
@@ -32,7 +34,7 @@ const offer = {
 }
 
 function show(query = '') {
-  api.getFleetCharter.mockResolvedValue([offer])
+  api.getFleetCharter.mockResolvedValue(partial([offer]))
   return renderWithRouter(<FleetCharter fleetId="f1" />, { at: `/x${query}` })
 }
 
@@ -65,7 +67,7 @@ describe('FleetCharter', () => {
   })
 
   it('offers to write my approval again once it is mine', async () => {
-    api.getFleetCharter.mockResolvedValue([{ ...offer, mine: { id: 'c' }, charters: [{ by_email: 'me@x' }] }])
+    api.getFleetCharter.mockResolvedValue(partial([{ ...offer, mine: { id: 'c' }, charters: [{ by_email: 'me@x' }] }]))
     renderWithRouter(<FleetCharter fleetId="f1" />, { at: '/x' })
     expect(await screen.findByTestId('fleet-charter-finish')).toBeTruthy()
     expect(screen.queryByTestId('fleet-charter-approve')).toBeNull()
@@ -83,10 +85,11 @@ describe('FleetCharter and the fleet’s RSA key', () => {
     const rsa_kid = await kid(RSA as RsaJwk)
     const o = { ...offer, ecdh_jkt: await jkt(box.publicJwk), ecdh_public_jwk: box.publicJwk, rsa_kid,
                 rsa_public_jwk: RSA, rsa_fingerprint: 'RSAF', mine: mine as { sig: string; rsa_kid: string; rsa_sig: string } | null }
-    api.getFleetCharter.mockImplementation(async () => [{ ...o, charters: o.mine ? [{ by_email: 'me@x' }] : [] }])
-    api.signFleetCharter.mockReset().mockImplementation(async (_: string, b: { sig: string }) => { o.mine = record({ sig: b.sig }) })
-    api.signFleetCharterRsa.mockReset().mockImplementation(async (_: string, b: { rsa_kid: string; sig: string }) => {
+    api.getFleetCharter.mockImplementation(async () => partial([{ ...o, charters: o.mine ? [{ by_email: 'me@x' }] : [] }]))
+    api.signFleetCharter.mockReset().mockImplementation(async (_, b) => { o.mine = record({ sig: b.sig }); return [] })
+    api.signFleetCharterRsa.mockReset().mockImplementation(async (_, b) => {
       o.mine = record({ ...o.mine, rsa_kid: b.rsa_kid, rsa_sig: b.sig })
+      return []
     })
     api.getFleetCharterVaults.mockResolvedValue([
       { kind: 'agent', slug: 'hal', vault_id: '', name: 'hal', role: 'owner', held: true, workspace: '' }])
@@ -237,8 +240,8 @@ describe('writeIntoVaults', () => {
 describe('FleetCharter writing into every vault', () => {
   it('shows a vault the approval could not be written into as a failure, not a silent skip', async () => {
     unlock.mockResolvedValue({ scalar: new Uint8Array(1), userId: '1', publicJwk: {} })
-    api.getFleetCharter.mockResolvedValue([{ ...offer, tree: 't2', tree_root: 'marshellis', mine: { id: 'c' },
-                                             charters: [{ by_email: 'me@x' }] }])
+    api.getFleetCharter.mockResolvedValue(partial([{ ...offer, tree: 't2', tree_root: 'marshellis', mine: { id: 'c' },
+                                             charters: [{ by_email: 'me@x' }] }]))
     api.getFleetCharterVaults.mockResolvedValue([
       { kind: 'agent', slug: 'bailey', vault_id: '', name: 'bailey', role: 'owner', held: true, workspace: 'marshellis' },
       { kind: 'agent', slug: 'other', vault_id: '', name: 'other', role: 'member', held: true, workspace: 'marshellis' },
@@ -255,7 +258,7 @@ describe('FleetCharter writing into every vault', () => {
 
   it('says so when the vaults could not be listed, instead of approving none', async () => {
     unlock.mockResolvedValue({ scalar: new Uint8Array(1), userId: '1', publicJwk: {} })
-    api.getFleetCharter.mockResolvedValue([{ ...offer, mine: { id: 'c' }, charters: [{ by_email: 'me@x' }] }])
+    api.getFleetCharter.mockResolvedValue(partial([{ ...offer, mine: { id: 'c' }, charters: [{ by_email: 'me@x' }] }]))
     api.getFleetCharterVaults.mockRejectedValue(new Error('fleet not found'))
     renderWithRouter(<FleetCharter fleetId="f1" />, { at: '/x' })
     ;(await screen.findByTestId('fleet-charter-finish')).click()

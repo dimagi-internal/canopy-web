@@ -3,24 +3,24 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { matchRoutes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const getStore = vi.fn()
-const listMine = vi.fn()
-const stop = vi.fn()
-vi.mock('@/api/localApps', () => ({
-  getLocalAppStore: () => getStore(),
-  listMyLocalApps: () => listMine(),
-  stopLocalAppRun: (id: string) => stop(id),
+const getStore = vi.fn<typeof LocalAppsApi.getLocalAppStore>()
+const listMine = vi.fn<typeof LocalAppsApi.listMyLocalApps>()
+const stop = vi.fn<typeof LocalAppsApi.stopLocalAppRun>()
+vi.mock(import('@/api/localApps'), () => ({
+  getLocalAppStore: (...a) => getStore(...a),
+  listMyLocalApps: (...a) => listMine(...a),
+  stopLocalAppRun: (...a) => stop(...a),
 }))
 
-const listInstalled = vi.fn()
-const listStore = vi.fn()
-vi.mock('@/api/workspaceApps', () => ({
-  listInstalledApps: (w: string) => listInstalled(w),
-  listAppStore: (w: string) => listStore(w),
+const listInstalled = vi.fn<typeof WorkspaceAppsApi.listInstalledApps>()
+const listStore = vi.fn<typeof WorkspaceAppsApi.listAppStore>()
+vi.mock(import('@/api/workspaceApps'), () => ({
+  listInstalledApps: (...a) => listInstalled(...a),
+  listAppStore: (...a) => listStore(...a),
   appStoreScreenshotUrl: () => '/shot.png',
-  installApp: vi.fn(),
-  uninstallApp: vi.fn(),
-  updateInstalledApp: vi.fn(),
+  installApp: vi.fn<typeof WorkspaceAppsApi.installApp>(),
+  uninstallApp: vi.fn<typeof WorkspaceAppsApi.uninstallApp>(),
+  updateInstalledApp: vi.fn<typeof WorkspaceAppsApi.updateInstalledApp>(),
 }))
 
 import { NOT_PAGES } from '@/guide/coverage'
@@ -29,6 +29,9 @@ import { routeTable } from '@/router'
 import WorkspaceAppsPage from './WorkspaceAppsPage'
 import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
+import type * as LocalAppsApi from '@/api/localApps'
+import type * as WorkspaceAppsApi from '@/api/workspaceApps'
+import { partial } from '@/testing/partial'
 
 const HIRING_STORE = { key: 'hiring', name: 'Hiring', description: 'An applicant tracker.', tagline: '', publisher: 'canopy', version: '2.2.0', cover: 'c.png' }
 const HIRING = { key: 'hiring', name: 'Hiring', description: 'An applicant tracker.', template: 'hiring', template_version: '2.2.0', live_version: 3, enabled: true, public: false, has_public_pages: true, has_draft: false, upgrade_available: null }
@@ -52,8 +55,8 @@ function open(path = '/w/dimagi/apps') {
 }
 
 beforeEach(() => {
-  listInstalled.mockResolvedValue([HIRING])
-  listStore.mockResolvedValue([HIRING_STORE, { ...HIRING_STORE, key: 'other', name: 'Other' }])
+  listInstalled.mockResolvedValue(partial([HIRING]))
+  listStore.mockResolvedValue(partial([HIRING_STORE, { ...HIRING_STORE, key: 'other', name: 'Other' }]))
   getStore.mockResolvedValue({ apps: [APP] })
   listMine.mockResolvedValue([INSTALL])
 })

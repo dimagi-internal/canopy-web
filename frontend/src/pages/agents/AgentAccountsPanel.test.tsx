@@ -7,39 +7,45 @@ import { leavePage } from '@/lib/leavePage'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { makeMe, makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
+import type * as AgentsApi from '@/api/agents'
+import type * as MailApi from '@/api/mail'
+import type * as ConnectionsApi from '@/api/connections'
+import { partial, type DeepPartial } from '@/testing/partial'
+import type { AgentGitHub } from '@/api/agents'
+import type { ConnectionOut } from '@/api/connections'
 
 vi.mock('@/lib/leavePage')
 
 const m = vi.hoisted(() => ({
   getAgentSharedVaults: vi.fn(async () => []),
-  getAgentCredentialStatus: vi.fn(),
-  getAgentGitHub: vi.fn(),
-  startGoogleMint: vi.fn(),
-  getGoogleMint: vi.fn(),
-  getAgentMailbox: vi.fn(),
-  listAgentConnections: vi.fn(),
+  getAgentCredentialStatus: vi.fn<typeof AgentsApi.getAgentCredentialStatus>(),
+  getAgentGitHub: vi.fn<typeof AgentsApi.getAgentGitHub>(),
+  startGoogleMint: vi.fn<typeof AgentsApi.startGoogleMint>(),
+  getGoogleMint: vi.fn<typeof AgentsApi.getGoogleMint>(),
+  getAgentMailbox: vi.fn<typeof MailApi.getAgentMailbox>(),
+  listAgentConnections: vi.fn<typeof ConnectionsApi.listAgentConnections>(),
   role: { current: null as string | null },
 }))
-vi.mock('@/api/agents', () => ({
+vi.mock(import('@/api/agents'), () => ({
   getAgentCredentialStatus: m.getAgentCredentialStatus,
   getAgentGitHub: m.getAgentGitHub,
-  setAgentGitHub: vi.fn(),
-  checkAgentGitHub: vi.fn(),
-  deleteAgentGitHub: vi.fn(),
+  setAgentGitHub: vi.fn<typeof AgentsApi.setAgentGitHub>(),
+  checkAgentGitHub: vi.fn<typeof AgentsApi.checkAgentGitHub>(),
+  deleteAgentGitHub: vi.fn<typeof AgentsApi.deleteAgentGitHub>(),
   startGoogleMint: m.startGoogleMint,
   getGoogleMint: m.getGoogleMint,
-  listAgents: vi.fn().mockResolvedValue({ items: [] }),
-  listProjects: vi.fn().mockResolvedValue([]),
+  listAgents: vi.fn<typeof AgentsApi.listAgents>().mockResolvedValue(partial({ items: [] })),
+  listProjects: vi.fn<typeof AgentsApi.listProjects>().mockResolvedValue([]),
 }))
-vi.mock('@/api/mail', () => ({ getAgentMailbox: m.getAgentMailbox }))
-vi.mock('@/api/connections', async (orig) => ({
-  ...(await orig<typeof import('@/api/connections')>()),
+vi.mock(import('@/api/mail'), () => ({ getAgentMailbox: m.getAgentMailbox }))
+vi.mock(import('@/api/connections'), async (orig) => ({
+  ...(await orig()),
   listAgentConnections: m.listAgentConnections,
 }))
 
 const { AgentAccountsPanel } = await import('./AgentAccountsPanel')
 
-const GITHUB = {
+const GITHUB = partial<AgentGitHub>({
   repo: 'dimagi-internal/eva', owner_email: 'jj@dimagi.com', lent_by_email: 'jj@dimagi.com', can_lend: true,
   create_url: 'https://github.com/settings/personal-access-tokens/new?name=canopy+eva',
   token_steps: [
@@ -48,11 +54,11 @@ const GITHUB = {
   ],
   set: true, login: 'jjackson', expired: false, expiring_soon: false, checks: [], error: '',
   expires_at: '2027-02-01T10:00:00Z', in_vault: true, machines: ['m1'], eligible_machines: ['m1'],
-}
+})
 const provider = (name: string, title: string, over: Record<string, unknown> = {}) =>
   ({ name, title, workspace: 'w', workspace_name: 'W', configured: true, ...over })
-const conn = (over: Record<string, unknown> = {}) => ({
-  id: 3, provider: 'salesforce', title: 'Salesforce', account_label: 'eva@dimagi-ai.com', workspace: 'w',
+const conn = (over: DeepPartial<ConnectionOut> = {}) => partial<ConnectionOut>({
+  id: '3', provider: 'salesforce', title: 'Salesforce', account_label: 'eva@dimagi-ai.com', workspace: 'w',
   workspace_name: 'W', instance_url: '', needs_reconnect: false, usable: true, missing_scopes: [],
   connected_at: '2026-10-01T00:00:00Z', last_used_at: null, connected_by_email: 'jj@dimagi.com',
   granted_from: null, shared_with: [], state: 'active', ...over,
@@ -76,13 +82,13 @@ const names = () => screen.getAllByRole('listitem').map((r) => r.firstElementChi
 beforeEach(() => {
   vi.clearAllMocks()
   m.role.current = null
-  m.getAgentCredentialStatus.mockResolvedValue([GOG])
+  m.getAgentCredentialStatus.mockResolvedValue(partial([GOG]))
   m.getAgentGitHub.mockResolvedValue(GITHUB)
   m.getAgentMailbox.mockRejectedValue(new Error('none'))
-  m.listAgentConnections.mockResolvedValue({
+  m.listAgentConnections.mockResolvedValue(partial({
     providers: [provider('google', 'Google'), provider('salesforce', 'Salesforce')],
     connections: [],
-  })
+  }))
 })
 afterEach(cleanup)
 
@@ -113,10 +119,10 @@ describe('External accounts list', () => {
   })
 
   it('a Connections Google connection already made is still listed', async () => {
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [provider('google', 'Google'), provider('salesforce', 'Salesforce')],
-      connections: [conn({ id: 9, provider: 'google', title: 'Google', account_label: 'other@dimagi.com' })],
-    })
+      connections: [conn({ id: '9', provider: 'google', title: 'Google', account_label: 'other@dimagi.com' })],
+    }))
     show()
     await screen.findByText('other@dimagi.com', { exact: false })
     expect(names()).toEqual(['GitHub', 'Google (gog)', 'Google', 'Salesforce'])
@@ -134,7 +140,7 @@ describe('External accounts list', () => {
 
   it('a canopy-hosted mailbox offers no Google sign-in when there is no Google account', async () => {
     m.getAgentCredentialStatus.mockResolvedValue([])
-    m.getAgentMailbox.mockResolvedValue({ kind: 'hosted', live: true })
+    m.getAgentMailbox.mockResolvedValue(partial({ kind: 'hosted', live: true }))
     show()
     await screen.findByTestId('credential-status-email')
     expect(screen.queryByTestId('credential-status-mailbox')).toBeNull()
@@ -149,7 +155,7 @@ describe('External accounts list', () => {
     // and Drive. Its sign-in (the gog-token a turn's `canopy cred google-token` reads) must
     // be reachable here, not only through an API call.
     m.getAgentCredentialStatus.mockResolvedValue([])
-    m.getAgentMailbox.mockResolvedValue({ kind: 'hosted', live: true })
+    m.getAgentMailbox.mockResolvedValue(partial({ kind: 'hosted', live: true }))
     show({ googleAccount: 'eva@family.example' })
     await screen.findByTestId('credential-status-email')
     const row = await screen.findByTestId('credential-status-mailbox')
@@ -164,8 +170,8 @@ describe('External accounts list', () => {
     // Signing in as the agent's own Google account usually happens in another browser;
     // Google's mid-sign-in address cannot move between browsers, the starting link can.
     const url = 'https://accounts.google.com/o/oauth2/v2/auth?state=s'
-    m.startGoogleMint.mockResolvedValue({ id: 'm1', runner: 'cloud-1', status: 'requested', authorize_url: '' })
-    m.getGoogleMint.mockResolvedValue({ id: 'm1', status: 'awaiting', authorize_url: url })
+    m.startGoogleMint.mockResolvedValue(partial({ id: 'm1', runner: 'cloud-1', status: 'requested', authorize_url: '' }))
+    m.getGoogleMint.mockResolvedValue(partial({ id: 'm1', status: 'awaiting', authorize_url: url }))
     const assign = vi.mocked(leavePage)
     assign.mockClear()
     m.getAgentCredentialStatus.mockResolvedValue([])
@@ -229,10 +235,10 @@ describe('External accounts list', () => {
 
   it('not set up shows a link, not a disabled button', async () => {
     m.role.current = 'admin'
-    m.listAgentConnections.mockResolvedValue({
+    m.listAgentConnections.mockResolvedValue(partial({
       providers: [provider('google', 'Google'), provider('salesforce', 'Salesforce', { configured: false })],
       connections: [],
-    })
+    }))
     show()
     const row = await screen.findByTestId('agent-connection-provider-salesforce')
     expect(row.textContent).toContain('Not set up')

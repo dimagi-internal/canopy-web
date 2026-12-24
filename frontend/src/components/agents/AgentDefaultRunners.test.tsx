@@ -7,14 +7,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 
-import type { AgentDefaultOrderOut } from '@/api/agents'
+import type * as AgentsApi from '@/api/agents'
+import type * as HarnessApi from '@/api/harness'
+import type { RunnerProjectRequest } from '@/api/harness'
+import { partial } from '@/testing/partial'
 
-const getAgentDefaultOrder = vi.fn<(slug: string, ws?: string) => Promise<AgentDefaultOrderOut>>()
-const putAgentRunners = vi.fn()
-vi.mock('@/api/agents', () => ({ getAgentDefaultOrder, putAgentRunners }))
-const listRunnerProjects = vi.fn(() => Promise.resolve({ projects: [] as string[], requests: [] as unknown[], can_add: false }))
-const addRunnerProject = vi.fn()
-vi.mock('@/api/harness', () => ({ listRunnerProjects, addRunnerProject, deleteRunnerProjectRequest: vi.fn() }))
+const getAgentDefaultOrder = vi.fn<typeof AgentsApi.getAgentDefaultOrder>()
+const putAgentRunners = vi.fn<typeof AgentsApi.putAgentRunners>()
+vi.mock(import('@/api/agents'), () => ({ getAgentDefaultOrder, putAgentRunners }))
+const listRunnerProjects = vi.fn<typeof HarnessApi.listRunnerProjects>(() => Promise.resolve(partial({ projects: [], requests: [], can_add: false })))
+const addRunnerProject = vi.fn<typeof HarnessApi.addRunnerProject>()
+vi.mock(import('@/api/harness'), () => ({ listRunnerProjects, addRunnerProject, deleteRunnerProjectRequest: vi.fn<typeof HarnessApi.deleteRunnerProjectRequest>() }))
 vi.mock('@/components/agents/RunnerAssignments', () => ({ RunnerAssignments: () => <div>own-runners</div> }))
 
 const { AgentDefaultRunners } = await import('./AgentDefaultRunners')
@@ -55,11 +58,11 @@ describe('AgentDefaultRunners', () => {
       own: false, workspace: 'dimagi', runners: [], missing_repo: ['jj-mbp-cdp'], missing_repo_ids: ['r-jj'],
       cannot_hold: [], directed: [], repo_url: 'https://github.com/dimagi-internal/jarvis',
     })
-    const pending = { id: 'q1', runner_id: 'r-jj', name: 'jarvis', repo_url: 'https://github.com/dimagi-internal/jarvis',
-      agent: 'jarvis', status: 'pending', detail: '', requested_at: '2026-10-24T00:00:00Z' }
+    const pending = partial<RunnerProjectRequest>({ id: 'q1', runner_id: 'r-jj', name: 'jarvis', repo_url: 'https://github.com/dimagi-internal/jarvis',
+      agent: 'jarvis', status: 'pending', detail: '', requested_at: '2026-10-24T00:00:00Z' })
     listRunnerProjects
-      .mockResolvedValueOnce({ projects: ['hal'], requests: [], can_add: true })
-      .mockResolvedValue({ projects: ['hal'], requests: [pending], can_add: true })
+      .mockResolvedValueOnce(partial({ projects: ['hal'], requests: [], can_add: true }))
+      .mockResolvedValue(partial({ projects: ['hal'], requests: [pending], can_add: true }))
     addRunnerProject.mockResolvedValue(pending)
     renderIt()
     fireEvent.click(await screen.findByTestId('default-runners-get-repo'))

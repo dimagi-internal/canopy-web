@@ -4,17 +4,20 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { openMenu } from '@/testing/interact'
 
 import type { AgentOut } from '@/api/agents'
-import type { ChatSession } from '@/api/chat'
 import type { RunnerOut } from '@/api/harness'
 import { makeAgent, makeRunner, makeSession } from '@/testing/factories'
+import type * as ChatApi from '@/api/chat'
+import type * as AgentsApi from '@/api/agents'
+import type * as HarnessApi from '@/api/harness'
+import { partial } from '@/testing/partial'
 
-const createSession = vi.fn<(args: unknown) => Promise<ChatSession>>()
-const getAgentPinnableRunners = vi.fn(() => Promise.resolve([]))
-const getAgentRoutePreview = vi.fn(() => Promise.resolve({ summary: 'Goes to cloud-2, from ACE\'s runner order' }))
+const createSession = vi.fn<typeof ChatApi.createSession>()
+const getAgentPinnableRunners = vi.fn<typeof AgentsApi.getAgentPinnableRunners>(() => Promise.resolve([]))
+const getAgentRoutePreview = vi.fn<typeof AgentsApi.getAgentRoutePreview>(() => Promise.resolve(partial({ summary: 'Goes to cloud-2, from ACE\'s runner order' })))
 
-vi.mock('@/api/chat', () => ({ createSession }))
-vi.mock('@/api/agents', () => ({ getAgentPinnableRunners, getAgentRoutePreview }))
-vi.mock('@/api/harness', () => ({ listRunners: vi.fn(() => Promise.resolve([])) }))
+vi.mock(import('@/api/chat'), () => ({ createSession }))
+vi.mock(import('@/api/agents'), () => ({ getAgentPinnableRunners, getAgentRoutePreview }))
+vi.mock(import('@/api/harness'), () => ({ listRunners: vi.fn<typeof HarnessApi.listRunners>(() => Promise.resolve([])) }))
 // Which runner an agent runs on is an operator control.
 const operator = { current: true }
 vi.mock('@/workspace/useOperatorCheck', () => ({ useOperatorCheck: () => () => operator.current }))

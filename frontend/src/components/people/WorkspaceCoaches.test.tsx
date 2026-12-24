@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as CoachingApi from '@/api/coaching'
 
-const listCoaches = vi.fn()
-const addCoach = vi.fn()
-const removeCoach = vi.fn()
-const listCoachCandidates = vi.fn()
-vi.mock('@/api/coaching', () => ({ listCoaches, addCoach, removeCoach, listCoachCandidates }))
+const listCoaches = vi.fn<typeof CoachingApi.listCoaches>()
+const addCoach = vi.fn<typeof CoachingApi.addCoach>()
+const removeCoach = vi.fn<typeof CoachingApi.removeCoach>()
+const listCoachCandidates = vi.fn<typeof CoachingApi.listCoachCandidates>()
+vi.mock(import('@/api/coaching'), () => ({ listCoaches, addCoach, removeCoach, listCoachCandidates }))
 
 const { WorkspaceCoachesSection } = await import('./WorkspaceCoaches')
 

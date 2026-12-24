@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
-const setAgentRepository = vi.fn(async () => ({ definition: { repo_url: 'https://github.com/dimagi/muse', repo_ref: 'main' } }))
-vi.mock('@/api/agents', () => ({ setAgentRepository: (...a: unknown[]) => setAgentRepository(...(a as [])) }))
+const setAgentRepository = vi.fn<typeof AgentsApi.setAgentRepository>(async () => partial({ definition: { repo_url: 'https://github.com/dimagi/muse', repo_ref: 'main' } }))
+vi.mock(import('@/api/agents'), () => ({ setAgentRepository: (...a) => setAgentRepository(...a) }))
 
 const { AgentRepositoryControl } = await import('./AgentRepositoryControl')
 

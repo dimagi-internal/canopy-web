@@ -4,10 +4,11 @@ import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RECIPE } from './__fixtures__/recipes'
 
-const list = vi.fn()
-vi.mock('@/api/recipes', () => ({ listRecipes: () => list() }))
+const list = vi.fn<typeof RecipesApi.listRecipes>()
+vi.mock(import('@/api/recipes'), () => ({ listRecipes: (...a) => list(...a) }))
 
 import RecipesPage from './RecipesPage'
+import type * as RecipesApi from '@/api/recipes'
 
 function page() {
   return renderWithRouter(<RecipesPage />, { at: '/w/connect/recipes', path: '/w/:workspace/recipes' })

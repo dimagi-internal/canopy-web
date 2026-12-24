@@ -4,11 +4,12 @@ import { renderApp } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SHARED } from './__fixtures__/recipes'
 
-const shared = vi.fn()
-vi.mock('@/api/recipes', () => ({ getSharedRecipeRun: (t: string, ws: string) => shared(t, ws) }))
+const shared = vi.fn<typeof RecipesApi.getSharedRecipeRun>()
+vi.mock(import('@/api/recipes'), () => ({ getSharedRecipeRun: (...a) => shared(...a) }))
 
 import { ThemeProvider } from '@/theme/ThemeProvider'
 import RecipeSharePage from './RecipeSharePage'
+import type * as RecipesApi from '@/api/recipes'
 
 function page() {
   return renderApp(

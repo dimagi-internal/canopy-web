@@ -6,13 +6,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
-import type { FleetStopOut, WorkspaceHoldOut } from '@/api/harness'
+import type { WorkspaceHoldOut } from '@/api/harness'
+import type * as HarnessApi from '@/api/harness'
 
-const getWorkspaceHold = vi.fn<(slug: string) => Promise<WorkspaceHoldOut>>()
-const holdWorkspace = vi.fn<(slug: string, note?: string) => Promise<WorkspaceHoldOut>>()
-const releaseWorkspaceHold = vi.fn<(slug: string) => Promise<WorkspaceHoldOut>>()
-const stopWorkspace = vi.fn<(slug: string) => Promise<FleetStopOut>>()
-vi.mock('@/api/harness', () => ({ getWorkspaceHold, holdWorkspace, releaseWorkspaceHold, stopWorkspace }))
+const getWorkspaceHold = vi.fn<typeof HarnessApi.getWorkspaceHold>()
+const holdWorkspace = vi.fn<typeof HarnessApi.holdWorkspace>()
+const releaseWorkspaceHold = vi.fn<typeof HarnessApi.releaseWorkspaceHold>()
+const stopWorkspace = vi.fn<typeof HarnessApi.stopWorkspace>()
+vi.mock(import('@/api/harness'), () => ({ getWorkspaceHold, holdWorkspace, releaseWorkspaceHold, stopWorkspace }))
 
 const { WorkspaceControlsCard } = await import('./WorkspaceControlsCard')
 

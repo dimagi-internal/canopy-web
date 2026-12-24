@@ -3,14 +3,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen } from '@testing-library/react'
 import { makeMe } from '@/testing/factories'
 import type { WorkspaceOut } from '@/api/workspaces'
+import type * as WorkspacesApi from '@/api/workspaces'
 
 // vi.mock is hoisted above these declarations by vitest's transform, but the
 // factory isn't *called* until the mocked modules are actually imported —
 // which happens on the dynamic imports below. Same pattern as
 // SettingsPage.presence.test.tsx / RunnerAssignments.test.tsx.
 
-const listWorkspaces = vi.fn<() => Promise<WorkspaceOut[]>>()
-vi.mock('@/api/workspaces', () => ({ listWorkspaces }))
+const listWorkspaces = vi.fn<typeof WorkspacesApi.listWorkspaces>()
+vi.mock(import('@/api/workspaces'), () => ({ listWorkspaces }))
 
 
 const { AppLayout } = await import('./AppLayout')

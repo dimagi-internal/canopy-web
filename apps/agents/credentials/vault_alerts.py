@@ -229,6 +229,27 @@ def unrouted_box_refused(agent, request, *, runner) -> None:
         logger.exception("unrouted-box event failed for %s", agent.slug)
 
 
+def late_proof_refused(agent, request, *, runner) -> None:
+    """A resolve refused only because a machine that serves this agent, on its own owner's
+    login, sent its proof too late: a laptop that slept between signing and sending, whose next
+    request works. An event, never an alert: nothing was handed out and there is nothing to do.
+    A late proof from any other key or on any other login still alerts, and so does one that is
+    replayed, dated ahead or wrongly signed."""
+    try:
+        events.record([{
+            "source": "agents.credentials",
+            "kind": "agent.credentials.refused",
+            "level": "info",
+            "key": f"{agent.slug}:late:{runner.pk}",
+            "summary": (f"{runner.name} asked for {agent.slug}'s secrets with a proof signed too long before "
+                        "it arrived (it slept or stalled); refused, nothing handed out")[:300],
+            "payload": {"agent": agent.slug, "runner": str(runner.pk), "runner_name": runner.name,
+                        "user": _who(request.user), "reason": "late_proof"},
+        }], workspace=agent.workspace)
+    except Exception:  # noqa: BLE001 - must not turn a 401 into a 500
+        logger.exception("late-proof event failed for %s", agent.slug)
+
+
 def pending_key_refused(agent, request, *, key) -> None:
     """A resolve refused because the proof is the CALLER'S OWN machine's key, registered
     but not yet approved — a person's first session on a new laptop, typically seconds
@@ -568,9 +589,8 @@ _DO = {
     "device-proof:unknown-key": ("What to do: did you just set up a new machine for {agent}? If yes, open this "
                                  "and approve the machine. If no, do not approve it, and replace the login "
                                  "named below, because someone else may have it."),
-    "device-proof:bad-proof": ("What to do: usually nothing. A machine that slept or stalled mid-request is "
-                               "refused like this, and its next request works. If you do not know the machine "
-                               "or the login named below, replace that login."),
+    "device-proof:bad-proof": ("What to do: if you do not know the machine or the login named below, replace "
+                               "that login. If you do, open this and close it with the ×."),
     # The machine's software asked, on the login it borrows from its owner.
     "device-proof:runner": ("What to do: nothing, if you know the machine named below. You did not do "
                             "anything: a machine's requests carry its owner's name. If you do not "

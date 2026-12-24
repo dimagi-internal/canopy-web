@@ -2,22 +2,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
-const listProjectShares = vi.fn()
-const addProjectShare = vi.fn()
-const removeProjectShare = vi.fn()
-const listWorkspaces = vi.fn()
-vi.mock('@/api/work', async (orig) => ({
-  ...(await orig<typeof import('@/api/work')>()),
-  listProjectShares: (...a: unknown[]) => listProjectShares(...a),
-  addProjectShare: (...a: unknown[]) => addProjectShare(...a),
-  removeProjectShare: (...a: unknown[]) => removeProjectShare(...a),
+const listProjectShares = vi.fn<typeof WorkApi.listProjectShares>()
+const addProjectShare = vi.fn<typeof WorkApi.addProjectShare>()
+const removeProjectShare = vi.fn<typeof WorkApi.removeProjectShare>()
+const listWorkspaces = vi.fn<typeof WorkspacesApi.listWorkspaces>()
+vi.mock(import('@/api/work'), async (orig) => ({
+  ...(await orig()),
+  listProjectShares: (...a) => listProjectShares(...a),
+  addProjectShare: (...a) => addProjectShare(...a),
+  removeProjectShare: (...a) => removeProjectShare(...a),
 }))
-vi.mock('@/api/workspaces', async (orig) => ({
-  ...(await orig<typeof import('@/api/workspaces')>()),
-  listWorkspaces: (...a: unknown[]) => listWorkspaces(...a),
+vi.mock(import('@/api/workspaces'), async (orig) => ({
+  ...(await orig()),
+  listWorkspaces: (...a) => listWorkspaces(...a),
 }))
 
 import { enabled, queryShareChoice, shareChoice } from '@/testing/interact'
+import type * as WorkApi from '@/api/work'
+import type * as WorkspacesApi from '@/api/workspaces'
+import type { WorkspaceOut } from '@/api/workspaces'
+import { partial } from '@/testing/partial'
+import type { ProjectShare } from '@/api/work'
+import { makeWorkspace } from '@/testing/factories'
 
 const { ProjectShares } = await import('./ProjectShares')
 
@@ -26,21 +32,21 @@ afterEach(() => {
   for (const m of [listProjectShares, addProjectShare, removeProjectShare, listWorkspaces]) m.mockReset()
 })
 
-const ws = (slug: string, parent: string | null, root: string, kind = 'workspace') => ({
+const ws = (slug: string, parent: string | null, root: string, kind: 'workspace' | 'team' = 'workspace') => makeWorkspace({
   slug,
   display_name: slug.toUpperCase(),
   parent,
   root,
   kind,
 })
-const TREE = [
+const TREE = partial<WorkspaceOut[]>([
   ws('dimagi', null, 'dimagi'),
   ws('connect', 'dimagi', 'dimagi'),
   ws('labs', 'dimagi', 'dimagi'),
   ws('dimagi-board-1a2b', 'dimagi', 'dimagi', 'team'),
   ws('outsider', null, 'outsider'),
-]
-const share = {
+])
+const share = partial<ProjectShare>({
   id: 1,
   workspace: 'connect',
   kind: 'workspace',
@@ -48,8 +54,8 @@ const share = {
   added_by: 'jj@dimagi.com',
   created_at: '2026-10-30T00:00:00Z',
   member_agents: ['hal'],
-}
-const elsewhere = {
+})
+const elsewhere = partial<ProjectShare>({
   id: 2,
   workspace: 'elsewhere',
   kind: 'team',
@@ -57,7 +63,7 @@ const elsewhere = {
   added_by: null,
   created_at: '2026-10-30T00:00:00Z',
   member_agents: [],
-}
+})
 
 describe('ProjectShares', () => {
   it('lists who it is shared with and the agents that joined through each', async () => {

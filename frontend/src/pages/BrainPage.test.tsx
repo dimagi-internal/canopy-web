@@ -3,42 +3,45 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { enabled } from '@/testing/interact'
 import { renderWithRouter } from '@/testing/render'
+import type * as BrainApi from '@/api/brain'
+import type { BrainState, BrainOutput } from '@/api/brain'
+import { partial, type DeepPartial } from '@/testing/partial'
 
-const getBrainState = vi.fn()
-const getBrainLinks = vi.fn()
-const getBrainRuns = vi.fn()
-const listBrainOutputs = vi.fn()
-const getBrainOutput = vi.fn()
-const getBrainReview = vi.fn()
-const getBrainAudits = vi.fn()
-const labelBrainAudit = vi.fn()
-const runTargetNow = vi.fn()
-const addTarget = vi.fn()
-const removeTarget = vi.fn()
-const setLearningReads = vi.fn()
-const configureLearner = vi.fn()
-const acknowledgeFlag = vi.fn()
-const setOutputStatus = vi.fn()
-const sayOutputUseful = vi.fn()
-const setTargetBudget = vi.fn()
-const whyNotRead = vi.fn()
-const getBrainScorecard = vi.fn()
-const getFixPlan = vi.fn()
-const askFix = vi.fn()
-const listLearningGroups = vi.fn()
-const createLearningGroup = vi.fn()
-const deleteLearningGroup = vi.fn()
-vi.mock('@/api/brain', () => ({
+const getBrainState = vi.fn<typeof BrainApi.getBrainState>()
+const getBrainLinks = vi.fn<typeof BrainApi.getBrainLinks>()
+const getBrainRuns = vi.fn<typeof BrainApi.getBrainRuns>()
+const listBrainOutputs = vi.fn<typeof BrainApi.listBrainOutputs>()
+const getBrainOutput = vi.fn<typeof BrainApi.getBrainOutput>()
+const getBrainReview = vi.fn<typeof BrainApi.getBrainReview>()
+const getBrainAudits = vi.fn<typeof BrainApi.getBrainAudits>()
+const labelBrainAudit = vi.fn<typeof BrainApi.labelBrainAudit>()
+const runTargetNow = vi.fn<typeof BrainApi.runTargetNow>()
+const addTarget = vi.fn<typeof BrainApi.addTarget>()
+const removeTarget = vi.fn<typeof BrainApi.removeTarget>()
+const setLearningReads = vi.fn<typeof BrainApi.setLearningReads>()
+const configureLearner = vi.fn<typeof BrainApi.configureLearner>()
+const acknowledgeFlag = vi.fn<typeof BrainApi.acknowledgeFlag>()
+const setOutputStatus = vi.fn<typeof BrainApi.setOutputStatus>()
+const sayOutputUseful = vi.fn<typeof BrainApi.sayOutputUseful>()
+const setTargetBudget = vi.fn<typeof BrainApi.setTargetBudget>()
+const whyNotRead = vi.fn<typeof BrainApi.whyNotRead>()
+const getBrainScorecard = vi.fn<typeof BrainApi.getBrainScorecard>()
+const getFixPlan = vi.fn<typeof BrainApi.getFixPlan>()
+const askFix = vi.fn<typeof BrainApi.askFix>()
+const listLearningGroups = vi.fn<typeof BrainApi.listLearningGroups>()
+const createLearningGroup = vi.fn<typeof BrainApi.createLearningGroup>()
+const deleteLearningGroup = vi.fn<typeof BrainApi.deleteLearningGroup>()
+vi.mock(import('@/api/brain'), () => ({
   getBrainScorecard, getFixPlan, askFix, getBrainReview, getBrainAudits, labelBrainAudit,
   getBrainState, getBrainLinks, getBrainRuns, listBrainOutputs, getBrainOutput, runTargetNow, addTarget, removeTarget, setLearningReads,
   listLearningGroups, createLearningGroup, deleteLearningGroup,
-  configureLearner, acknowledgeFlag, setOutputStatus, sayOutputUseful, setTargetBudget, whyNotRead, OUTPUTS_READ: 500,
+  configureLearner, acknowledgeFlag, setOutputStatus, sayOutputUseful, setTargetBudget, whyNotRead, OUTPUTS_READ: 500 as const,
 }))
 
 const { BrainPage } = await import('./BrainPage')
 
 /** The outputs the server holds, answered as its list does: the open ones or the closed ones. */
-const serve = (rows: Record<string, unknown>[]) => listBrainOutputs.mockImplementation(async (_ws: string, which: string) =>
+const serve = (rows: BrainOutput[]) => listBrainOutputs.mockImplementation(async (_ws, which) =>
   rows.filter((o) => (o.status === 'done' || o.status === 'dismissed') === (which === 'closed')))
 
 const learner = (slug: string, purpose_class: string, more: Record<string, unknown> = {}) => ({
@@ -47,7 +50,7 @@ const learner = (slug: string, purpose_class: string, more: Record<string, unkno
   configurable: false, ...more,
 })
 
-const STATE = (owner: boolean) => ({
+const STATE = (owner: boolean) => partial<BrainState>({
   learning_reads: {
     workspace: 'dimagi', on: true, own: true, source: 'dimagi', can_edit: owner,
     changes: owner ? [{ at: new Date().toISOString(), by: 'jj@dimagi.com', before: null, after: true, was_on: false,
@@ -99,7 +102,7 @@ const RUN = {
 }
 
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
-const finding = (id: number, more: Record<string, unknown> = {}) => ({
+const finding = (id: number, more: DeepPartial<BrainOutput> = {}) => partial<BrainOutput>({
   id, learner: 'system-learning', kind: 'finding', workspace: 'dimagi', subject_type: 'system', subject: '', key: `k${id}`,
   title: `finding ${id}`, body: {}, state: 'active', status: 'open', seen: 1, may_set_status: true,
   created_at: ago(5), last_seen_at: ago(5), sessions: [], hidden_sessions: 0, source_sessions: [], needs: 'start', rank: 1, about: '', ...more,
@@ -110,7 +113,8 @@ const SCORECARD = {
   targets: [{ target: 7, learner: 'system-learning', label: 'dimagi', workspace: 'dimagi', project: '',
     weeks: WEEKS.map((week, i) => ({ week, open: i === 7 ? 2 : 0, accepted: i === 6 ? 1 : 0, done: i === 5 ? 1 : 0,
       dismissed: i === 4 ? 2 : 0 })),
-    open: 2, accepted: 1, done: 1, dismissed: 2, precision: 0.5, open_now: 2, faded_now: 1, came_back: 1 }],
+    open: 2, accepted: 1, done: 1, dismissed: 2, precision: 0.5, open_now: 2, faded_now: 1, came_back: 1,
+    by_people: 0, useful: 0, not_useful: 0, quiet: '' }],
 }
 const OUTPUTS = [
   finding(1, {
@@ -149,17 +153,17 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
   getBrainLinks.mockResolvedValue({ links: [{ id: 9, project: 'supply', name: 'Supply', workspace: 'dimagi', tier: 'core',
     how: 'declared', confidence: null, evidence: [], session_id: 's1', title: 'tender work', started_at: '' }],
   next_before: 9, done: true })
-  getBrainRuns.mockResolvedValue({ runs: [RUN], next_before: 3, done: true })
+  getBrainRuns.mockResolvedValue(partial({ runs: [RUN], next_before: 3, done: true }))
   if (!listBrainOutputs.getMockImplementation()) serve(OUTPUTS)
   if (!getBrainOutput.getMockImplementation()) getBrainOutput.mockRejectedValue(new Error('No such output'))
   getBrainScorecard.mockResolvedValue(SCORECARD)
   getBrainReview.mockResolvedValue({ open: 3, cap: 10, findings: [OUTPUTS[0]], shadow: [] })
   getBrainAudits.mockResolvedValue({ pending: [], types: ['friction', 'wrong_fact'] })
-  labelBrainAudit.mockImplementation(async (_ws: string, id: number) => ({ id }))
+  labelBrainAudit.mockImplementation(async (_ws: string, id: number) => partial({ id }))
   listLearningGroups.mockResolvedValue([{ workspace: 'dimagi', handle: 'kc-and-mbw', name: 'KC and MBW', about: 'Photos',
     projects: [{ handle: 'kc', name: 'KC', read: true }, { handle: 'mbw', name: 'MBW', read: true }],
     can_manage: owner, targets: [] }])
-  runTargetNow.mockResolvedValue({ ...RUN, id: 4, state: 'open' })
+  runTargetNow.mockResolvedValue(partial({ ...RUN, id: 4, state: 'open' }))
   return renderWithRouter(<BrainPage />, { at: url, path: '/w/:workspace/brain' })
 }
 
@@ -180,7 +184,7 @@ describe('BrainPage', () => {
 
   it('changes a target\'s budget', async () => {
     setup(true)
-    setTargetBudget.mockResolvedValue({})
+    setTargetBudget.mockResolvedValue(partial({}))
     fireEvent.click((await screen.findAllByRole('button', { name: 'Budget…' }))[0])
     const form = screen.getByRole('form', { name: 'Budget of dimagi' })
     fireEvent.change(within(form).getByLabelText('sessions a run'), { target: { value: '10' } })
@@ -191,7 +195,7 @@ describe('BrainPage', () => {
 
   it('sends a target\'s fade windows by type and its dismissal cooldown, and refuses a malformed map', async () => {
     setup(true)
-    setTargetBudget.mockResolvedValue({})
+    setTargetBudget.mockResolvedValue(partial({}))
     fireEvent.click((await screen.findAllByRole('button', { name: 'Budget…' }))[0])
     const form = screen.getByRole('form', { name: 'Budget of dimagi' })
     fireEvent.change(within(form).getByLabelText('fade days by finding type'), { target: { value: 'design' } })
@@ -230,11 +234,11 @@ describe('BrainPage', () => {
   it('asks an agent to fix a finding, saying first exactly what that starts and the message it sends', async () => {
     serve([{ ...OUTPUTS[0], fixer: { slug: 'ada', name: 'Ada' }, may_request_fix: true },
       ...OUTPUTS.slice(1)])
-    getFixPlan.mockResolvedValue({ agent: { slug: 'ada', name: 'Ada' }, label: 'Ask Ada to fix this', continues: false,
+    getFixPlan.mockResolvedValue(partial({ agent: { slug: 'ada', name: 'Ada' }, label: 'Ask Ada to fix this', continues: false,
       agents: [{ slug: 'ada', name: 'Ada', workspace: 'dimagi' }, { slug: 'otto', name: 'Otto', workspace: 'connect' }],
       check: { label: 'Check if this was fixed', what_happens: 'Ada changes neither.', brief: 'Only check.' },
       what_happens: 'Starts a conversation between you and Ada, with this finding as the brief.',
-      brief: 'Jonathan asked you to fix finding 1.' })
+      brief: 'Jonathan asked you to fix finding 1.' }))
     setup(true, '/w/dimagi/brain?tab=findings&group=start')
     const card = await openFinding('The runner idles without a delegation')
     expect(within(card).queryByRole('button', { name: 'Accept' })).toBeNull()
@@ -257,11 +261,11 @@ describe('BrainPage', () => {
   it('asks another agent, and asks only for a check, which leaves the finding open with the conversation linked', async () => {
     serve([{ ...OUTPUTS[0], may_request_fix: true }, ...OUTPUTS.slice(1)])
     const agents = [{ slug: 'ada', name: 'Ada', workspace: 'dimagi' }, { slug: 'otto', name: 'Otto', workspace: 'connect' }]
-    getFixPlan.mockImplementation(async (_ws: string, _id: number, slug: string) => {
+    getFixPlan.mockImplementation(async (_ws, _id, slug) => {
       const name = slug === 'otto' ? 'Otto' : 'Ada'
-      return { agents, agent: { slug: name.toLowerCase(), name }, label: `Ask ${name} to fix this`, continues: false,
+      return partial({ agents, agent: { slug: name.toLowerCase(), name }, label: `Ask ${name} to fix this`, continues: false,
         what_happens: `Starts with ${name}.`, brief: 'Fix it.',
-        check: { label: 'Check if this was fixed', what_happens: `${name} looks and changes nothing.`, brief: 'Only check.' } }
+        check: { label: 'Check if this was fixed', what_happens: `${name} looks and changes nothing.`, brief: 'Only check.' } })
     })
     setup(true, '/w/dimagi/brain?tab=findings&group=start')
     const card = await openFinding('The runner idles without a delegation')
@@ -566,7 +570,7 @@ describe('BrainPage', () => {
     confirm.mockReturnValue(true)
     askFix.mockImplementation(async (_ws: string, id: number) => {
       if (id === 2) throw new Error('its machine is off')
-      return { output: { ...OUTPUTS[2], status: 'accepted', needs: 'working' } }
+      return partial({ output: { ...OUTPUTS[2], status: 'accepted', needs: 'working' } })
     })
     fireEvent.change(screen.getByLabelText('Agent to hand them to'), { target: { value: 'otto' } })
     fireEvent.click(screen.getByRole('button', { name: 'Hand over 2' }))
@@ -599,7 +603,7 @@ describe('BrainPage', () => {
 
   it('lets its owners and admins run a target now, add one and take one away', async () => {
     setup(true)
-    addTarget.mockResolvedValue({})
+    addTarget.mockResolvedValue(partial({}))
     removeTarget.mockResolvedValue(undefined)
     const aimed = await screen.findByRole('region', { name: 'Targets' })
     const buttons = within(aimed).getAllByRole('button', { name: 'Run now' })
@@ -622,7 +626,7 @@ describe('BrainPage', () => {
 
   it('makes and deletes a learning group', async () => {
     setup(true)
-    createLearningGroup.mockResolvedValue({})
+    createLearningGroup.mockResolvedValue(partial({}))
     deleteLearningGroup.mockResolvedValue(undefined)
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const box = await screen.findByRole('region', { name: 'Learning groups' })
@@ -673,7 +677,7 @@ describe('BrainPage', () => {
 
   it('lets its owners and admins change learning reads, and lists every change', async () => {
     setup(true)
-    setLearningReads.mockResolvedValue({})
+    setLearningReads.mockResolvedValue(partial({}))
     const reads = await screen.findByRole('region', { name: 'Learning reads' })
     expect(within(reads).getByText('jj@dimagi.com')).toBeTruthy()
     expect(within(reads).getByText('inherit → on')).toBeTruthy()
@@ -687,7 +691,7 @@ describe('BrainPage', () => {
 
   it('configures a learner its owners and admins may configure, and only that one', async () => {
     setup(true)
-    configureLearner.mockResolvedValue({})
+    configureLearner.mockResolvedValue(partial({}))
     const learners = await screen.findByRole('region', { name: 'Learners' })
     const configure = within(learners).getAllByRole('button', { name: 'Configure' })
     expect(configure).toHaveLength(1)                                     // only system-learning is configurable here
@@ -707,9 +711,9 @@ describe('BrainPage', () => {
     try {
       let state = 'open'
       setup(true)
-      getBrainRuns.mockImplementation(async (_ws: string, before: number) => before
-        ? { runs: [{ ...RUN, id: 1, learner: 'older-run' }], next_before: 1, done: true }
-        : { runs: [{ ...RUN, id: 3, state }], next_before: 3, done: false })
+      getBrainRuns.mockImplementation(async (_ws, before) => before
+        ? partial({ runs: [{ ...RUN, id: 1, learner: 'older-run' }], next_before: 1, done: true })
+        : partial({ runs: [{ ...RUN, id: 3, state }], next_before: 3, done: false }))
       fireEvent.click(await screen.findByRole('button', { name: /Load more runs/ }))
       expect(await screen.findByText(/older-run/)).toBeTruthy()
       const [states, cards] = [getBrainState.mock.calls.length, getBrainScorecard.mock.calls.length]

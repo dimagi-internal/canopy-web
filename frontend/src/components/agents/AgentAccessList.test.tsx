@@ -6,23 +6,24 @@ import { renderApp } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AccessLineOut, AccessListOut, AgentAccessOut } from '@/api/agents'
+import type * as AgentsApi from '@/api/agents'
 
-const getAccessList = vi.fn()
-const getAgentAccess = vi.fn()
-const addAccessLine = vi.fn()
-const changeAccessLine = vi.fn()
-const removeAccessLine = vi.fn()
-const setInheritWorkspaceDefaults = vi.fn()
-const setAcceptTreeMembers = vi.fn()
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  getAccessList: (...a: unknown[]) => getAccessList(...a),
-  getAgentAccess: (...a: unknown[]) => getAgentAccess(...a),
-  addAccessLine: (...a: unknown[]) => addAccessLine(...a),
-  changeAccessLine: (...a: unknown[]) => changeAccessLine(...a),
-  removeAccessLine: (...a: unknown[]) => removeAccessLine(...a),
-  setInheritWorkspaceDefaults: (...a: unknown[]) => setInheritWorkspaceDefaults(...a),
-  setAcceptTreeMembers: (...a: unknown[]) => setAcceptTreeMembers(...a),
+const getAccessList = vi.fn<typeof AgentsApi.getAccessList>()
+const getAgentAccess = vi.fn<typeof AgentsApi.getAgentAccess>()
+const addAccessLine = vi.fn<typeof AgentsApi.addAccessLine>()
+const changeAccessLine = vi.fn<typeof AgentsApi.changeAccessLine>()
+const removeAccessLine = vi.fn<typeof AgentsApi.removeAccessLine>()
+const setInheritWorkspaceDefaults = vi.fn<typeof AgentsApi.setInheritWorkspaceDefaults>()
+const setAcceptTreeMembers = vi.fn<typeof AgentsApi.setAcceptTreeMembers>()
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  getAccessList: (...a) => getAccessList(...a),
+  getAgentAccess: (...a) => getAgentAccess(...a),
+  addAccessLine: (...a) => addAccessLine(...a),
+  changeAccessLine: (...a) => changeAccessLine(...a),
+  removeAccessLine: (...a) => removeAccessLine(...a),
+  setInheritWorkspaceDefaults: (...a) => setInheritWorkspaceDefaults(...a),
+  setAcceptTreeMembers: (...a) => setAcceptTreeMembers(...a),
 }))
 
 const { AgentAccessList } = await import('./AgentAccessList')

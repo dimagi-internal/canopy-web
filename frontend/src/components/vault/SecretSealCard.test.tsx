@@ -3,13 +3,16 @@
 // Answering an agent's request: paste or load the value, then Seal and store.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as VaultApi from '@/api/vault'
+import type { ZkRecipientsOut } from '@/api/vault'
+import { partial } from '@/testing/partial'
 
 const vault = vi.hoisted(() => ({
-  getKeyset: vi.fn(),
-  getSecretRequest: vi.fn(),
-  getZkRecipients: vi.fn(),
+  getKeyset: vi.fn<typeof VaultApi.getKeyset>(),
+  getSecretRequest: vi.fn<typeof VaultApi.getSecretRequest>(),
+  getZkRecipients: vi.fn<typeof VaultApi.getZkRecipients>(),
 }))
-vi.mock('@/api/vault', () => vault)
+vi.mock(import('@/api/vault'), () => vault)
 const ops = vi.hoisted(() => ({
   endorseReaders: vi.fn(),
   sealAndStore: vi.fn(),
@@ -44,9 +47,9 @@ describe('SecretSealCard', () => {
 
   it('writes under the vault key when the person holds a copy of it, deciding about nobody', async () => {
     const me = { userId: '7' }
-    vault.getKeyset.mockResolvedValue({ exists: true })
+    vault.getKeyset.mockResolvedValue(partial({ exists: true }))
     ops.stepUpAndUnlock.mockResolvedValue(me)
-    const d = { agent_id: '42', kv: 3, my_wrap: { v: 1 }, recipients: [], endorsements: [] }
+    const d = partial<ZkRecipientsOut>({ agent_id: '42', kv: 3, my_wrap: { v: 1 }, recipients: [], endorsements: [] })
     vault.getZkRecipients.mockResolvedValue(d)
     ops.storeUnderVaultKey.mockResolvedValue(true)
     const stored = vi.fn()
@@ -61,9 +64,9 @@ describe('SecretSealCard', () => {
 
   it('seals to the readers, and says so, when the person holds no copy of the vault key', async () => {
     const me = { userId: '7', publicJwk: {} }
-    vault.getKeyset.mockResolvedValue({ exists: true })
+    vault.getKeyset.mockResolvedValue(partial({ exists: true }))
     ops.stepUpAndUnlock.mockResolvedValue(me)
-    vault.getZkRecipients.mockResolvedValue({ agent_id: '42', kv: 3, my_wrap: null, recipients: [], endorsements: [] })
+    vault.getZkRecipients.mockResolvedValue(partial({ agent_id: '42', kv: 3, my_wrap: null, recipients: [], endorsements: [] }))
     trust.assess.mockResolvedValue({ sealTo: [{}, {}], reachesAMachine: true, unconfirmed: [] })
     render(<SecretSealCard slug="bailey" name="BAILEY_GH_APP_ID" />)
     fireEvent.change(screen.getByLabelText('Value for BAILEY_GH_APP_ID'), { target: { value: '12345' } })
@@ -75,7 +78,7 @@ describe('SecretSealCard', () => {
 
   it('says plainly when the passkey check did not finish', async () => {
     const refused = Object.assign(new Error('The operation either timed out or was not allowed.'), { name: 'NotAllowedError' })
-    vault.getKeyset.mockResolvedValue({ exists: false })
+    vault.getKeyset.mockResolvedValue(partial({ exists: false }))
     vault.getZkRecipients.mockRejectedValue(refused)
     render(<SecretSealCard slug="bailey" name="BAILEY_GH_APP_ID" />)
     fireEvent.change(screen.getByLabelText('Value for BAILEY_GH_APP_ID'), { target: { value: '12345' } })

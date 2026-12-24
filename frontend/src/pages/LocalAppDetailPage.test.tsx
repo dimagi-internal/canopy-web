@@ -3,25 +3,28 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const getApp = vi.fn()
-const listMine = vi.fn()
-const install = vi.fn()
-const configure = vi.fn()
-const accept = vi.fn()
-const remove = vi.fn()
-vi.mock('@/api/localApps', () => ({
-  getLocalApp: (k: string) => getApp(k),
-  listMyLocalApps: () => listMine(),
-  installLocalApp: (k: string, body: unknown) => install(k, body),
-  configureLocalApp: (id: number, s: unknown) => configure(id, s),
-  acceptLocalAppChanges: (id: number, d: string) => accept(id, d),
-  removeLocalApp: (id: number) => remove(id),
-  stopLocalAppRun: vi.fn(),
-  settingsSpecOf: (raw: unknown) => raw,
+const getApp = vi.fn<typeof LocalAppsApi.getLocalApp>()
+const listMine = vi.fn<typeof LocalAppsApi.listMyLocalApps>()
+const install = vi.fn<typeof LocalAppsApi.installLocalApp>()
+const configure = vi.fn<typeof LocalAppsApi.configureLocalApp>()
+const accept = vi.fn<typeof LocalAppsApi.acceptLocalAppChanges>()
+const remove = vi.fn<typeof LocalAppsApi.removeLocalApp>()
+vi.mock(import('@/api/localApps'), async (orig) => ({
+  settingsSpecOf: (await orig()).settingsSpecOf,
+  getLocalApp: (...a) => getApp(...a),
+  listMyLocalApps: (...a) => listMine(...a),
+  installLocalApp: (...a) => install(...a),
+  configureLocalApp: (...a) => configure(...a),
+  acceptLocalAppChanges: (...a) => accept(...a),
+  removeLocalApp: (...a) => remove(...a),
+  stopLocalAppRun: vi.fn<typeof LocalAppsApi.stopLocalAppRun>(),
 }))
 
 import { ApiError } from '@/api/problem'
 import LocalAppDetailPage from './LocalAppDetailPage'
+import type * as LocalAppsApi from '@/api/localApps'
+import type { LocalAppDetail } from '@/api/localApps'
+import { partial } from '@/testing/partial'
 
 afterEach(() => {
   cleanup()
@@ -35,14 +38,14 @@ const SETTINGS = {
   title: { type: 'text', label: 'Session title', help: '', required: false, default: 'Meeting' },
   quiet: { type: 'bool', label: 'Stay quiet', help: '', required: false },
 }
-const APP = {
+const APP = partial<LocalAppDetail>({
   key: 'meeting-assistant', name: 'Meeting assistant', description: 'Live feedback from an agent.', version: '0.2.0', publisher: 'canopy',
   notice: "What's said in this meeting leaves your Mac.", disclosure: { reads: ['the transcript'], sends: ['transcript text to a session'] },
   settings: SETTINGS, reviewed: true, digest: 'digest-1',
   agents: [{ slug: 'hal', name: 'Hal' }, { slug: 'ada', name: 'Ada' }],
   computers: [{ id: 'r1', name: 'Jon laptop' }],
-  versions: [{ version: '0.2.0', released_at: '2026-11-03T10:00:00Z', changelog: 'Better batches.', revoked: false }], enabled: true,
-}
+  versions: [{ version: '0.2.0', released_at: '2026-11-03T10:00:00Z', changelog: 'Better batches.', revoked: false }],
+})
 const INSTALL = {
   id: 3, key: 'meeting-assistant', name: 'Meeting assistant', workspace: 'dimagi', computer: { id: 'r1', name: 'Jon laptop' },
   settings: { agent: 'hal', brief: 'be brief' }, settings_spec: SETTINGS, agents: APP.agents, version: '0.2.0',

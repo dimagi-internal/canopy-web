@@ -632,7 +632,32 @@ def test_canopy_sets_no_expiry_of_its_own(agent, owner, github, runner, machine)
     turn = _turn(agent, runner=runner)
     r = _as_runner(runner).post(_token_url(runner, turn))
     assert r.status_code == 200 and r.json()["delegated"] == "github-token"
+    assert "olive@dimagi.com gave echo expired" in r.json()["problem"]
+    assert "/agents/echo/settings" in r.json()["problem"]
     assert "GitHub says the token expired" in delegations.readiness(agent)[1]
+
+
+def test_a_token_only_a_gone_machine_could_open_says_so_and_who_fixes_it(agent, owner, github, runner,
+                                                                         machine, operator):
+    """Four agents' tokens were sealed to one machine that was then destroyed: their settings said
+    "Working", and a turn that failed for it told the owner to delegate a token they had delegated."""
+    _lend(agent, owner, github)
+    turn = _turn(agent, runner=runner)
+    assert _as_runner(runner).post(_token_url(runner, turn)).json()["problem"] == ""
+    new = Runner.objects.create(name="new-box", kind=Runner.CLOUD, owner=operator, workspace=agent.workspace,
+                                last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
+    RunnerAssignment.objects.create(agent=agent, runner=new, rank=1)
+    a_machine(new, operator)
+    turn = _turn(agent, runner=new)
+    # While the first one is up it passes the token on, and nobody has anything to do.
+    assert "Try again shortly" in _as_runner(new).post(_token_url(new, turn)).json()["problem"]
+    assert delegations.status(agent, machines=True)["error"] == ""
+
+    Runner.objects.filter(pk=runner.pk).update(status=Runner.RETIRED)
+    said = _as_runner(new).post(_token_url(new, turn)).json()["problem"]
+    assert "no machine now running can open the GitHub token olive@dimagi.com gave echo" in said
+    assert "Add one again at /agents/echo/settings" in said
+    assert delegations.status(agent, machines=True)["error"] == said
 
 
 def test_a_callers_confined_turn_is_never_given_the_owners_identity(agent, owner, github, runner, machine):

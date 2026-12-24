@@ -24,7 +24,8 @@ How a session is recorded and kept (including coaching uploads and a person dele
   the client. `seq` alone remains only on events with no row.
 - **What a person typed is decided once**, as a row is stored: `Message.typed`
   (`transcript_read.mark_typed`). The tail, a conversation's opening and its autotitle
-  read the column. "Newest" is by `turn_index` everywhere.
+  read the column. A line canopy sent (`authorship.is_canopys`) has no author and is never
+  typed, whoever it is accountable to. "Newest" is by `turn_index` everywhere.
 - **REST and the socket give a row one shape** (`message_dto`), and all three readers
   (`GET /{id}`, `GET /{id}/messages`, the snapshot) run `transcript_read.readable_window`.
 - **Ledger-sourced** (no transcript: the dev stub): rows are projected from the turn's

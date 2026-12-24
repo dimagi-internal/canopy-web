@@ -1,18 +1,23 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import type * as MeApi from '@/api/me'
+import type * as CsrfApi from '@/api/csrf'
+import type * as ClientV2Api from '@/api/client.v2'
+import type * as VaultApi from '@/api/vault'
+import { makeMe } from '@/testing/factories'
 
 // Same hoist-then-dynamic-import pattern as InviteAcceptPage.test.tsx.
-const getMe = vi.fn()
-const bootstrapCsrf = vi.fn(async () => undefined)
-const isLoginBounceInFlight = vi.fn(() => false)
-const noteAuthSucceeded = vi.fn()
+const getMe = vi.fn<typeof MeApi.getMe>()
+const bootstrapCsrf = vi.fn<typeof CsrfApi.bootstrapCsrf>(async () => undefined)
+const isLoginBounceInFlight = vi.fn<typeof ClientV2Api.isLoginBounceInFlight>(() => false)
+const noteAuthSucceeded = vi.fn<typeof ClientV2Api.noteAuthSucceeded>()
 
-vi.mock('@/api/me', () => ({ getMe }))
-vi.mock('@/api/csrf', () => ({ bootstrapCsrf }))
+vi.mock(import('@/api/me'), () => ({ getMe }))
+vi.mock(import('@/api/csrf'), () => ({ bootstrapCsrf }))
 vi.mock('@/api/client.v2', () => ({ isLoginBounceInFlight, noteAuthSucceeded }))
-const getVaultSetup = vi.fn(async () => ({ required: false, has_passkey: true, has_vault_key: true }))
-vi.mock('@/api/vault', () => ({ getVaultSetup, getKeyset: vi.fn() }))
+const getVaultSetup = vi.fn<typeof VaultApi.getVaultSetup>(async () => ({ required: false, has_passkey: true, has_vault_key: true }))
+vi.mock(import('@/api/vault'), () => ({ getVaultSetup, getKeyset: vi.fn<typeof VaultApi.getKeyset>() }))
 
 afterEach(() => {
   cleanup()
@@ -79,7 +84,7 @@ describe('AuthProvider anonymous rendering', () => {
   })
 
   it('renders children and clears the loop guard once authenticated', async () => {
-    getMe.mockResolvedValue({ email: 'a@dimagi.com', name: 'A', avatar_url: null })
+    getMe.mockResolvedValue(makeMe({ email: 'a@dimagi.com', name: 'A', avatar_url: '' }))
 
     await renderProvider()
 
@@ -88,7 +93,7 @@ describe('AuthProvider anonymous rendering', () => {
   })
 
   it('asks a person with no vault key to set one up before anything else', async () => {
-    getMe.mockResolvedValue({ email: 'a@dimagi.com', name: 'A', avatar_url: null })
+    getMe.mockResolvedValue(makeMe({ email: 'a@dimagi.com', name: 'A', avatar_url: '' }))
     getVaultSetup.mockResolvedValueOnce({ required: true, has_passkey: false, has_vault_key: false })
 
     await renderProvider()
@@ -98,7 +103,7 @@ describe('AuthProvider anonymous rendering', () => {
   })
 
   it('never locks anyone out when the check itself fails', async () => {
-    getMe.mockResolvedValue({ email: 'a@dimagi.com', name: 'A', avatar_url: null })
+    getMe.mockResolvedValue(makeMe({ email: 'a@dimagi.com', name: 'A', avatar_url: '' }))
     getVaultSetup.mockRejectedValueOnce(new Error('boom'))
 
     await renderProvider()

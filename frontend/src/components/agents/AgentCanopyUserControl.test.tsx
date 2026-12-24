@@ -4,9 +4,11 @@
 // that account or unlinks it, and shows the server's reason when it can't.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
-const { linkAgentCanopyUser } = vi.hoisted(() => ({ linkAgentCanopyUser: vi.fn() }))
-vi.mock('@/api/agents', () => ({ linkAgentCanopyUser }))
+const { linkAgentCanopyUser } = vi.hoisted(() => ({ linkAgentCanopyUser: vi.fn<typeof AgentsApi.linkAgentCanopyUser>() }))
+vi.mock(import('@/api/agents'), () => ({ linkAgentCanopyUser }))
 
 const { AgentCanopyUserControl } = await import('./AgentCanopyUserControl')
 
@@ -23,7 +25,7 @@ describe('AgentCanopyUserControl', () => {
   })
 
   it('links the account at its email', async () => {
-    linkAgentCanopyUser.mockResolvedValue({ canopy_user: { user_id: 9, name: 'Echo', email: 'echo@dimagi-ai.com' } })
+    linkAgentCanopyUser.mockResolvedValue(partial({ canopy_user: { user_id: 9, name: 'Echo', email: 'echo@dimagi-ai.com' } }))
     render(<AgentCanopyUserControl agentSlug="echo" agentEmail="echo@dimagi-ai.com" initialUser={null} canEdit />)
     fireEvent.click(screen.getByRole('button', { name: 'Link echo@dimagi-ai.com' }))
     await waitFor(() => expect(screen.getByTestId('agent-canopy-user').textContent).toBe('echo@dimagi-ai.com'))
@@ -31,10 +33,10 @@ describe('AgentCanopyUserControl', () => {
   })
 
   it('shows a request waiting on the account’s person', async () => {
-    linkAgentCanopyUser.mockResolvedValue({
+    linkAgentCanopyUser.mockResolvedValue(partial({
       canopy_user: null,
       canopy_user_request: { user_email: 'echo@dimagi-ai.com' },
-    })
+    }))
     render(<AgentCanopyUserControl agentSlug="echo" agentEmail="echo@dimagi-ai.com" initialUser={null} canEdit />)
     fireEvent.click(screen.getByRole('button', { name: 'Link echo@dimagi-ai.com' }))
     await waitFor(() => expect(screen.getByTestId('agent-canopy-user-pending')).toBeTruthy())

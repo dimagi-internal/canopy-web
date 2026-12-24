@@ -5,9 +5,13 @@
 // and the heal: an empty-PRF seal opens once and is re-sealed at once under the real output.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AnySeal, UserKeySeal } from './zk'
+import type * as VaultApi from '@/api/vault'
+import type { VaultKeysetOut } from '@/api/vault'
+import { sent } from '@/testing/vault'
+import { partial } from '@/testing/partial'
 
-const api = vi.hoisted(() => ({ getKeyset: vi.fn(), putKeyset: vi.fn(), reportVaultClient: vi.fn() }))
-vi.mock('@/api/vault', async (orig) => ({ ...(await orig<typeof import('@/api/vault')>()), ...api }))
+const api = vi.hoisted(() => ({ getKeyset: vi.fn<typeof VaultApi.getKeyset>(), putKeyset: vi.fn<typeof VaultApi.putKeyset>(), reportVaultClient: vi.fn<typeof VaultApi.reportVaultClient>() }))
+vi.mock(import('@/api/vault'), async (orig) => ({ ...(await orig()), ...api }))
 const prfMock = vi.hoisted(() => ({ assertWithPrf: vi.fn() }))
 vi.mock('@/vault/prf', async (orig) => ({ ...(await orig<typeof import('./prf')>()), ...prfMock }))
 
@@ -38,9 +42,9 @@ async function emptyPrfSeal(scalar: Uint8Array): Promise<UserKeySeal> {
 async function keysetWithEmptySeal() {
   const pair = await zk.generateKeyPair()
   const r = zk.randomBytes(32)
-  const ks = { user_id: USER, prf_input: 'cHJm', exists: true, public_jwk: pair.publicJwk,
+  const ks = partial<VaultKeysetOut>({ user_id: USER, prf_input: 'cHJm', exists: true, public_jwk: pair.publicJwk,
                seals: [await emptyPrfSeal(pair.scalar), await zk.sealUserKeyRecovery(pair.scalar, USER, r)],
-               passkeys: [{ credential_id: CRED, label: '1Password', prf_enabled: true, sealed: true }] }
+               passkeys: [{ credential_id: CRED, label: '1Password', prf_enabled: true, sealed: true }] })
   api.getKeyset.mockResolvedValue(ks)
   api.putKeyset.mockImplementation(async (b) => ({ ...ks, ...b }))
   return { ks, pair, code: zk.recoveryCode(r) }
@@ -82,7 +86,7 @@ describe('an empty-PRF seal heals on unlock', () => {
     const { ks, pair } = await keysetWithEmptySeal()
     const me = await unlockWithTouch(ks as never, { cred: CRED, prf: REAL })
     expect(Array.from(me!.scalar!)).toEqual(Array.from(pair.scalar))
-    const seals = api.putKeyset.mock.calls[0][0].seals as AnySeal[]
+    const seals = sent<AnySeal[]>(api.putKeyset.mock.calls[0][0].seals)
     const healed = seals.find((s) => s.alg === 'prf') as UserKeySeal
     expect(Array.from(await zk.openUserKey(healed, USER, REAL))).toEqual(Array.from(pair.scalar))
     await expect(zk.openEmptyPrfSeal(healed, USER)).rejects.toBeTruthy()
@@ -112,7 +116,7 @@ describe('recovery with a passkey', () => {
     const { code, pair } = await keysetWithEmptySeal()
     prfMock.assertWithPrf.mockResolvedValue({ cred: CRED, prf: REAL })
     await recoverVaultKey(code, { passkey: true })
-    const healed = (api.putKeyset.mock.calls[0][0].seals as AnySeal[]).find((s) => s.alg === 'prf') as UserKeySeal
+    const healed = sent<AnySeal[]>(api.putKeyset.mock.calls[0][0].seals).find((s) => s.alg === 'prf') as UserKeySeal
     expect(Array.from(await zk.openUserKey(healed, USER, REAL))).toEqual(Array.from(pair.scalar))
   })
 })

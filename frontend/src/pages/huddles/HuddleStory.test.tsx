@@ -3,9 +3,12 @@ import { cleanup, screen, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import live from './__fixtures__/work-fleet-20261006.json'
+import type { Huddle } from '@/api/huddles'
+import { partial, type DeepPartial } from '@/testing/partial'
+import type * as HuddlesApi from '@/api/huddles'
 
 // The default view, on the real work-fleet-20261006 huddle.
-vi.mock('@/api/huddles', () => ({ getHuddle: vi.fn(async () => live), listHuddles: vi.fn(async () => []) }))
+vi.mock(import('@/api/huddles'), () => ({ getHuddle: vi.fn<typeof HuddlesApi.getHuddle>(async () => partial<Huddle>(live as DeepPartial<Huddle>)), listHuddles: vi.fn<typeof HuddlesApi.listHuddles>(async () => []) }))
 vi.mock('@/components/activity/TurnTranscript', () => ({ TurnTranscript: () => <div>transcript</div> }))
 const { HuddlePage } = await import('./HuddlePage')
 afterEach(cleanup)

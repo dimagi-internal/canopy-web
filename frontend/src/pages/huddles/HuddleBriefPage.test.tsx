@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { Huddle } from '@/api/huddles'
+import { partial } from '@/testing/partial'
+import type * as HuddlesApi from '@/api/huddles'
 
 // A huddle run on a priorities brief (canopy `huddle plan --priorities-file`):
 // round 1 reports levers, an idea names its priority by number,
@@ -16,7 +19,7 @@ const cell = (member: string, round: number, block: Record<string, unknown>) => 
   content_hidden: false, prompt: 'p', reply_source: 'closeout', reply_error: '', has_transcript: false,
   block: { huddle: H, round, member, ...block },
 })
-const huddle = {
+const huddle = partial<Huddle>({
   id: H, type: 'work', team: 'fleet', leader: 'ada', members: ['ace', 'echo'], anchor_turn_id: 'a',
   created_at: new Date().toISOString(), finished: false, summary: '', priorities_brief: brief,
   deadline_at: null, outcome_count: 0, rounds_dispatched: 3,
@@ -33,8 +36,8 @@ const huddle = {
     cell('echo', 3, { answers: [{ title: 'Pre-flight the IDM live demo', lead: 'ace', answer: 'co-sign', note: '' }] }),
   ],
   outputs: [],
-}
-vi.mock('@/api/huddles', () => ({ getHuddle: vi.fn(async () => huddle), listHuddles: vi.fn(async () => []) }))
+})
+vi.mock(import('@/api/huddles'), () => ({ getHuddle: vi.fn<typeof HuddlesApi.getHuddle>(async () => huddle), listHuddles: vi.fn<typeof HuddlesApi.listHuddles>(async () => []) }))
 vi.mock('@/components/activity/TurnTranscript', () => ({ TurnTranscript: () => <div>transcript</div> }))
 const { HuddlePage } = await import('./HuddlePage')
 const { renderWithRouter } = await import('@/testing/render')

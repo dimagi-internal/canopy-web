@@ -6,10 +6,11 @@ import { renderWithRouter } from '@/testing/render'
 // The checklist decides nothing — the server computes every step — so what is
 // worth pinning is that it renders what it is given: links for web steps, the
 // command for the Claude Code step, and nothing once it is all done.
-vi.mock('@/api/agentCreation', () => ({ getAgentSetup: vi.fn() }))
+vi.mock(import('@/api/agentCreation'), () => ({ getAgentSetup: vi.fn<typeof AgentCreationApi.getAgentSetup>() }))
 
 import { getAgentSetup } from '@/api/agentCreation'
 import { AgentSetupChecklist } from './AgentSetupChecklist'
+import type * as AgentCreationApi from '@/api/agentCreation'
 
 const setupMock = getAgentSetup as unknown as ReturnType<typeof vi.fn>
 

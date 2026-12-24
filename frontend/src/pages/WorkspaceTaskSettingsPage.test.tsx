@@ -5,27 +5,30 @@ import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
 
 import { ApiError } from '@/api/problem'
+import type * as WorkApi from '@/api/work'
+import type { TaskSettings } from '@/api/work'
+import { partial } from '@/testing/partial'
 
-const getTaskSettings = vi.fn()
-const setTaskSettings = vi.fn()
-const listLabels = vi.fn()
-const createLabel = vi.fn()
-const updateLabel = vi.fn()
-const deleteLabel = vi.fn()
-vi.mock('@/api/work', async (orig) => ({
-  ...(await orig<typeof import('@/api/work')>()),
-  getTaskSettings: (...a: unknown[]) => getTaskSettings(...a),
-  setTaskSettings: (...a: unknown[]) => setTaskSettings(...a),
-  listLabels: (...a: unknown[]) => listLabels(...a),
-  createLabel: (...a: unknown[]) => createLabel(...a),
-  updateLabel: (...a: unknown[]) => updateLabel(...a),
-  deleteLabel: (...a: unknown[]) => deleteLabel(...a),
+const getTaskSettings = vi.fn<typeof WorkApi.getTaskSettings>()
+const setTaskSettings = vi.fn<typeof WorkApi.setTaskSettings>()
+const listLabels = vi.fn<typeof WorkApi.listLabels>()
+const createLabel = vi.fn<typeof WorkApi.createLabel>()
+const updateLabel = vi.fn<typeof WorkApi.updateLabel>()
+const deleteLabel = vi.fn<typeof WorkApi.deleteLabel>()
+vi.mock(import('@/api/work'), async (orig) => ({
+  ...(await orig()),
+  getTaskSettings: (...a) => getTaskSettings(...a),
+  setTaskSettings: (...a) => setTaskSettings(...a),
+  listLabels: (...a) => listLabels(...a),
+  createLabel: (...a) => createLabel(...a),
+  updateLabel: (...a) => updateLabel(...a),
+  deleteLabel: (...a) => deleteLabel(...a),
 }))
 let role = 'editor'
 
 const { WorkspaceTaskSettingsPage } = await import('./WorkspaceTaskSettingsPage')
 
-const SETTINGS = { workspace: 'connect', prefix: 'CON', status_names: { started: 'Doing' }, update_cadence_days: 7 }
+const SETTINGS = partial<TaskSettings>({ workspace: 'connect', prefix: 'CON', status_names: { started: 'Doing' }, update_cadence_days: 7 })
 
 function show() {
   getTaskSettings.mockResolvedValue(SETTINGS)
@@ -45,7 +48,7 @@ afterEach(() => {
 
 describe('WorkspaceTaskSettingsPage', () => {
   it('saves the status names (blank meaning the default) and the cadence, without resending the prefix', async () => {
-    setTaskSettings.mockImplementation(async (_ws, body) => ({ ...SETTINGS, ...body }))
+    setTaskSettings.mockImplementation(async (_ws, body) => Object.assign({ ...SETTINGS }, body))
     show()
     const started = await screen.findByLabelText('Name for In progress')
     expect((started as HTMLInputElement).value).toBe('Doing')
@@ -72,8 +75,8 @@ describe('WorkspaceTaskSettingsPage', () => {
   })
 
   it('adds, recolours and renames labels', async () => {
-    createLabel.mockResolvedValue({})
-    updateLabel.mockResolvedValue({})
+    createLabel.mockResolvedValue(partial({}))
+    updateLabel.mockResolvedValue(partial({}))
     show()
     fireEvent.change(await screen.findByLabelText('New label name'), { target: { value: 'Design' } })
     const newColour = screen.getByRole('radiogroup', { name: 'New label colour' })

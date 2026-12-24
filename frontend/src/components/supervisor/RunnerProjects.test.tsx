@@ -5,18 +5,21 @@
 // owner or an administrator uses to ask.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as HarnessApi from '@/api/harness'
+import type { RunnerProjectRequest } from '@/api/harness'
+import { partial } from '@/testing/partial'
 
-const listRunnerProjects = vi.fn()
-const addRunnerProject = vi.fn()
-const deleteRunnerProjectRequest = vi.fn()
-vi.mock('@/api/harness', () => ({ listRunnerProjects, addRunnerProject, deleteRunnerProjectRequest }))
+const listRunnerProjects = vi.fn<typeof HarnessApi.listRunnerProjects>()
+const addRunnerProject = vi.fn<typeof HarnessApi.addRunnerProject>()
+const deleteRunnerProjectRequest = vi.fn<typeof HarnessApi.deleteRunnerProjectRequest>()
+vi.mock(import('@/api/harness'), () => ({ listRunnerProjects, addRunnerProject, deleteRunnerProjectRequest }))
 
 const { RunnerAgentCodeList, RunnerProjects } = await import('./RunnerProjects')
 
-const failed = {
+const failed = partial<RunnerProjectRequest>({
   id: 'q1', runner_id: 'r1', name: 'bailey', repo_url: 'https://github.com/marshellis/bailey', agent: 'bailey',
   status: 'failed', detail: 'git clone failed: Repository not found', requested_at: '2026-10-24T00:00:00Z',
-}
+})
 const agents = [
   { slug: 'ada', name: 'Ada' },
   { slug: 'bailey', name: 'Bailey' },
@@ -29,7 +32,7 @@ afterEach(() => {
 
 describe('RunnerProjects', () => {
   it('shows a failed ask with the box’s reason and retries it as the agent’s repo', async () => {
-    listRunnerProjects.mockResolvedValue({ projects: ['ada'], requests: [failed], can_add: true })
+    listRunnerProjects.mockResolvedValue(partial({ projects: ['ada'], requests: [failed], can_add: true }))
     addRunnerProject.mockResolvedValue({ ...failed, status: 'pending', detail: '' })
     render(<RunnerProjects runnerId="r1" agents={agents} />)
     expect((await screen.findByTestId('runner-project-bailey')).textContent).toContain('Repository not found')
@@ -39,7 +42,7 @@ describe('RunnerProjects', () => {
   })
 
   it('offers only agents it lacks, and any repo by URL', async () => {
-    listRunnerProjects.mockResolvedValue({ projects: ['ada'], requests: [], can_add: true })
+    listRunnerProjects.mockResolvedValue(partial({ projects: ['ada'], requests: [], can_add: true }))
     addRunnerProject.mockResolvedValue(failed)
     render(<RunnerProjects runnerId="r1" agents={agents} />)
     const select = (await screen.findByTestId('runner-projects-agent')) as HTMLSelectElement
@@ -51,7 +54,7 @@ describe('RunnerProjects', () => {
   })
 
   it('shows no form to someone who may not ask', async () => {
-    listRunnerProjects.mockResolvedValue({ projects: ['ada'], requests: [], can_add: false })
+    listRunnerProjects.mockResolvedValue(partial({ projects: ['ada'], requests: [], can_add: false }))
     render(<RunnerProjects runnerId="r1" agents={agents} />)
     await screen.findByTestId('runner-projects')
     expect(screen.queryByTestId('runner-projects-url')).toBeNull()
@@ -71,7 +74,7 @@ const ada = { slug: 'ada', name: 'Ada', repo_url: 'https://github.com/x/ada', re
 describe('RunnerAgentCodeList', () => {
   it('says which agents are ready and sets one up from a suggested folder', async () => {
     listRunnerProjects.mockResolvedValue({ projects: ['ada'], requests: [], can_add: true, agents: [ada, muse] })
-    addRunnerProject.mockResolvedValue({})
+    addRunnerProject.mockResolvedValue(partial({}))
     render(<RunnerAgentCodeList runnerId="r1" />)
     expect((await screen.findByTestId('runner-agent-code-ready-ada')).textContent).toBe('Ready')
     expect(screen.getByTestId('runner-agent-code-missing-muse').textContent).toBe('Not set up')
@@ -86,7 +89,7 @@ describe('RunnerAgentCodeList', () => {
   it('downloads a fresh copy only when asked, and shows why the last try failed', async () => {
     const lastTry = { ...failed, name: 'muse', agent: 'muse', detail: '/x is a checkout of a/b, not dimagi/muse' }
     listRunnerProjects.mockResolvedValue({ projects: [], requests: [lastTry], can_add: true, agents: [muse] })
-    addRunnerProject.mockResolvedValue({})
+    addRunnerProject.mockResolvedValue(partial({}))
     render(<RunnerAgentCodeList runnerId="r1" />)
     expect((await screen.findByTestId('runner-agent-code-failed-muse')).textContent).toContain('not dimagi/muse')
     expect(addRunnerProject).not.toHaveBeenCalled()

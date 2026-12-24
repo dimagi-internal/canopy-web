@@ -4,9 +4,11 @@
 // fresh click.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type * as PasskeysApi from '@/api/passkeys'
+import { partial } from '@/testing/partial'
 
-const passkeys = vi.hoisted(() => ({ performStepUp: vi.fn(), registerThisDevice: vi.fn() }))
-vi.mock('@/api/passkeys', () => passkeys)
+const passkeys = vi.hoisted(() => ({ performStepUp: vi.fn<typeof PasskeysApi.performStepUp>(), registerThisDevice: vi.fn<typeof PasskeysApi.registerThisDevice>() }))
+vi.mock(import('@/api/passkeys'), () => passkeys)
 
 const { StepUpDialog } = await import('./StepUpDialog')
 const { requestStepUp } = await import('./stepUp')
@@ -58,7 +60,7 @@ describe('StepUpDialog', () => {
   })
 
   it('asks for the passkey directly, with no dialog', async () => {
-    passkeys.performStepUp.mockResolvedValue({})
+    passkeys.performStepUp.mockResolvedValue(partial({}))
     render(<StepUpDialog />)
     await requestStepUp({ hasPasskey: true })
     expect(passkeys.performStepUp).toHaveBeenCalledTimes(1)

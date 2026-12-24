@@ -2,9 +2,14 @@
 // The review a failed plain job raises has no Start now; it offers Run now.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen } from '@testing-library/react'
+import type * as WorkApi from '@/api/work'
+import type * as TriggersApi from '@/api/triggers'
+import type * as AgentsApi from '@/api/agents'
+import type { TaskDetail } from '@/api/work'
+import { partial, type DeepPartial } from '@/testing/partial'
 
-const detail = (over: Record<string, unknown>) => ({
-  id: 1, key: 'HAL-9', url: '', workspace: 'connect', ext_id: '', kind: 'work',
+const detail = (over: DeepPartial<TaskDetail>) => partial<TaskDetail>({
+  key: 'HAL-9', url: '', workspace: 'connect', ext_id: '', kind: 'work',
   title: 'Scheduled job failed: nightly', next_action: '', status: 'suggested', category: 'triage',
   priority: 0, labels: [], owner: '', assigned: '', agent_slug: 'hal', ask_kind: 'review', ask_open: true,
   ask_body: 'The job failed.', job_schedule_id: null, human_why: [], actions: [], events: [], relations: [],
@@ -12,16 +17,16 @@ const detail = (over: Record<string, unknown>) => ({
   rationale: '', links: [], created_at: '2026-11-04T09:00:00Z', updated_at: '2026-11-04T09:00:00Z', ...over,
 })
 
-const getTask = vi.fn<(key: string) => Promise<unknown>>()
-vi.mock('@/api/work', async (orig) => ({
-  ...(await orig<typeof import('@/api/work')>()),
-  getTask: (k: string) => getTask(k),
-  listMilestones: vi.fn(async () => []),
+const getTask = vi.fn<typeof WorkApi.getTask>()
+vi.mock(import('@/api/work'), async (orig) => ({
+  ...(await orig()),
+  getTask: (...a) => getTask(...a),
+  listMilestones: vi.fn<typeof WorkApi.listMilestones>(async () => []),
 }))
-vi.mock('@/api/triggers', () => ({ runTriggerNow: vi.fn() }))
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  getAgent: vi.fn(async () => ({ is_admin: true })),
+vi.mock(import('@/api/triggers'), () => ({ runTriggerNow: vi.fn<typeof TriggersApi.runTriggerNow>() }))
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  getAgent: vi.fn<typeof AgentsApi.getAgent>(async () => partial({ is_admin: true })),
 }))
 vi.mock('./useDirectory', () => ({
   useDirectory: () => ({ people: [], agents: [], labels: [], projects: [] }),

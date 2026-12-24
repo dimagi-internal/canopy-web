@@ -2,13 +2,18 @@
 // unlock for every vault; only that person is granted, and only to the key confirmed;
 // a vault naming another key for them is refused; re-running grants nothing new.
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type * as VaultApi from '@/api/vault'
+import { sent } from '@/testing/vault'
+import type { VaultWrap } from './zk'
+import type { ZkStateOut } from '@/api/vault'
+import { partial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
-  getZkState: vi.fn(), getWorkspaceVaultZk: vi.fn(), addZkWraps: vi.fn(), addWorkspaceVaultWraps: vi.fn(),
-  putAgentZkPins: vi.fn(), putWorkspaceVaultPins: vi.fn(), addZkEndorsements: vi.fn(),
-  getKeyset: vi.fn(), putZkValues: vi.fn(), enableZk: vi.fn(),
+  getZkState: vi.fn<typeof VaultApi.getZkState>(), getWorkspaceVaultZk: vi.fn<typeof VaultApi.getWorkspaceVaultZk>(), addZkWraps: vi.fn<typeof VaultApi.addZkWraps>(), addWorkspaceVaultWraps: vi.fn<typeof VaultApi.addWorkspaceVaultWraps>(),
+  putAgentZkPins: vi.fn<typeof VaultApi.putAgentZkPins>(), putWorkspaceVaultPins: vi.fn<typeof VaultApi.putWorkspaceVaultPins>(), addZkEndorsements: vi.fn<typeof VaultApi.addZkEndorsements>(),
+  getKeyset: vi.fn<typeof VaultApi.getKeyset>(), putZkValues: vi.fn<typeof VaultApi.putZkValues>(), enableZk: vi.fn<typeof VaultApi.enableZk>(),
 }))
-vi.mock('@/api/vault', () => api)
+vi.mock(import('@/api/vault'), () => api)
 
 const zk = await import('./zk')
 const { confirmNewKeyAndGrant } = await import('./confirmNewKey')
@@ -25,7 +30,7 @@ async function world() {
   const other = await zk.generateKeyPair()
   const box = await zk.generateKeyPair()
   const vk = zk.randomBytes(32)
-  const state = async (agentId: string, edPub = ed.publicJwk) => ({
+  const state = async (agentId: string, edPub = ed.publicJwk) => partial<ZkStateOut>({
     agent: 'x', agent_id: agentId, enabled: true, kv: 2, sealed: [], values: {}, rotation_recommended: false,
     wraps: [{ kind: 'member', kv: 2, target: ME, public_jwk: me.publicJwk, current: true,
               wrap: await zk.wrapEcdhEs(vk, me.publicJwk, zk.memberInfo(agentId, 2, ME)) }],
@@ -43,8 +48,8 @@ describe('confirmNewKeyAndGrant', () => {
     const w = await world()
     api.getZkState.mockImplementation(async () => w.state('agent-uuid'))
     api.getWorkspaceVaultZk.mockImplementation(async () => w.state(`vault:${VAULT}`))
-    api.addZkWraps.mockResolvedValue({})
-    api.addWorkspaceVaultWraps.mockResolvedValue({})
+    api.addZkWraps.mockResolvedValue(partial({}))
+    api.addWorkspaceVaultWraps.mockResolvedValue(partial({}))
     const unlock = vi.fn(async () => w.unlocked as never)
 
     const out = await confirmNewKeyAndGrant({ userId: 38, email: 'ed@dimagi.com', jkt: w.edJkt }, [
@@ -55,13 +60,13 @@ describe('confirmNewKeyAndGrant', () => {
     expect(out.map((r) => r.outcome)).toEqual(['granted', 'granted'])
     expect(unlock).toHaveBeenCalledTimes(1)
     const [, agentBody] = api.addZkWraps.mock.calls[0]
-    expect(agentBody.wraps.map((x: { kind: string; target: string }) => `${x.kind}:${x.target}`)).toEqual([`member:${ED}`])
-    const opened = await zk.unwrapEcdhEs(agentBody.wraps[0].wrap, w.ed.privateKey, w.ed.publicJwk,
+    expect(agentBody.wraps.map((x) => `${x.kind}:${x.target}`)).toEqual([`member:${ED}`])
+    const opened = await zk.unwrapEcdhEs(sent<VaultWrap>(agentBody.wraps[0].wrap), w.ed.privateKey, w.ed.publicJwk,
       zk.memberInfo('agent-uuid', 2, ED))
     expect(Array.from(opened)).toEqual(Array.from(w.vk))
     const [id, wsBody] = api.addWorkspaceVaultWraps.mock.calls[0]
     expect(id).toBe(VAULT)
-    expect(wsBody.wraps.map((x: { target: string }) => x.target)).toEqual([ED])
+    expect(wsBody.wraps.map((x) => x.target)).toEqual([ED])
   })
 
   it('refuses a vault that names a different key for them, and grants nothing there', async () => {

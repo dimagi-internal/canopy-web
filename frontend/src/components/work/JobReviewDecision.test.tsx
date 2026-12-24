@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type * as TriggersApi from '@/api/triggers'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
-const runTriggerNow = vi.fn<(slug: string, id: number) => Promise<unknown>>(async () => ({}))
-vi.mock('@/api/triggers', () => ({ runTriggerNow: (s: string, i: number) => runTriggerNow(s, i) }))
+const runTriggerNow = vi.fn<typeof TriggersApi.runTriggerNow>(async () => partial({}))
+vi.mock(import('@/api/triggers'), () => ({ runTriggerNow: (...a) => runTriggerNow(...a) }))
 
 let isAdmin = true
-vi.mock('@/api/agents', () => ({ getAgent: vi.fn(async () => ({ is_admin: isAdmin })) }))
+vi.mock(import('@/api/agents'), () => ({ getAgent: vi.fn<typeof AgentsApi.getAgent>(async () => partial({ is_admin: isAdmin })) }))
 
 const { JobReviewDecision } = await import('./JobReviewDecision')
 

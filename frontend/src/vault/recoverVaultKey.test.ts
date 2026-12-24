@@ -2,9 +2,11 @@
 // Recovering with a passkey must not overwrite the seal another device opens with that same passkey:
 // a synced passkey (1Password) can give a different PRF output on a phone than on the computer.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as VaultApi from '@/api/vault'
+import { partial } from '@/testing/partial'
 
-const api = vi.hoisted(() => ({ getKeyset: vi.fn(), putKeyset: vi.fn(), reportVaultClient: vi.fn() }))
-vi.mock('@/api/vault', async (orig) => ({ ...(await orig<typeof import('@/api/vault')>()), ...api }))
+const api = vi.hoisted(() => ({ getKeyset: vi.fn<typeof VaultApi.getKeyset>(), putKeyset: vi.fn<typeof VaultApi.putKeyset>(), reportVaultClient: vi.fn<typeof VaultApi.reportVaultClient>() }))
+vi.mock(import('@/api/vault'), async (orig) => ({ ...(await orig()), ...api }))
 const prf = vi.hoisted(() => ({ assertWithPrf: vi.fn() }))
 vi.mock('@/vault/prf', async (orig) => ({ ...(await orig<typeof import('./prf')>()), ...prf }))
 
@@ -27,9 +29,9 @@ async function keysetWithMacSeal() {
   const r = zk.randomBytes(32)
   const seals = [await zk.sealUserKey(pair.scalar, USER, 'cred-1', MAC_PRF),
                  await zk.sealUserKeyRecovery(pair.scalar, USER, r)]
-  api.getKeyset.mockResolvedValue({ user_id: USER, prf_input: 'cHJm', exists: true, public_jwk: pair.publicJwk, seals,
-                                    passkeys: [{ credential_id: 'cred-1', label: '1Password', prf_enabled: true, sealed: true }] })
-  api.putKeyset.mockImplementation(async (b) => ({ user_id: USER, exists: true, ...b }))
+  api.getKeyset.mockResolvedValue(partial({ user_id: USER, prf_input: 'cHJm', exists: true, public_jwk: pair.publicJwk, seals,
+                                    passkeys: [{ credential_id: 'cred-1', label: '1Password', prf_enabled: true, sealed: true }] }))
+  api.putKeyset.mockImplementation(async (b) => partial({ user_id: USER, exists: true, ...b }))
   return { code: zk.recoveryCode(r), macSeal: seals[0] }
 }
 
@@ -51,7 +53,7 @@ describe('recoverVaultKey with a passkey', () => {
     prf.assertWithPrf.mockResolvedValue({ cred: 'cred-1', prf: MAC_PRF })
     await recoverVaultKey(code, { passkey: true })
     const seals = api.putKeyset.mock.calls[0][0].seals
-    expect(seals.filter((s: { alg: string }) => s.alg === 'prf')).toHaveLength(1)
+    expect(seals.filter((s) => s.alg === 'prf')).toHaveLength(1)
   })
 
   it('adds a seal for a new passkey and keeps the other device\'s seal', async () => {

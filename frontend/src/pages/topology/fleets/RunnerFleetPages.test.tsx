@@ -4,17 +4,21 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { Route, Routes } from 'react-router-dom'
 
 import type { RunnerFleetMachineOut, RunnerFleetOut, RunnerFleetReplacementOut, RunnerLeaveOut } from '@/api/runnerFleets'
+import type * as RunnerFleetsApi from '@/api/runnerFleets'
+import type * as RunnerFleetTreesApi from '@/api/runnerFleetTrees'
+import type * as ChatApi from '@/api/chat'
+import { partial } from '@/testing/partial'
 
 const api = {
-  listRunnerFleets: vi.fn(), getRunnerFleet: vi.fn(), listFleetMachines: vi.fn(), listFleetReplacements: vi.fn(), getFleetReport: vi.fn(), listFleetAgents: vi.fn(),
-  setFleetSize: vi.fn(), setFleetRotation: vi.fn(), replaceFleetMachine: vi.fn(), cancelFleetReplacement: vi.fn(), getRunnerLeave: vi.fn(),
-  approveFleetRsaKey: vi.fn(),
+  listRunnerFleets: vi.fn<typeof RunnerFleetsApi.listRunnerFleets>(), getRunnerFleet: vi.fn<typeof RunnerFleetsApi.getRunnerFleet>(), listFleetMachines: vi.fn<typeof RunnerFleetsApi.listFleetMachines>(), listFleetReplacements: vi.fn<typeof RunnerFleetsApi.listFleetReplacements>(), getFleetReport: vi.fn<typeof RunnerFleetsApi.getFleetReport>(), listFleetAgents: vi.fn<typeof RunnerFleetsApi.listFleetAgents>(),
+  setFleetSize: vi.fn<typeof RunnerFleetsApi.setFleetSize>(), setFleetRotation: vi.fn<typeof RunnerFleetsApi.setFleetRotation>(), replaceFleetMachine: vi.fn<typeof RunnerFleetsApi.replaceFleetMachine>(), cancelFleetReplacement: vi.fn<typeof RunnerFleetsApi.cancelFleetReplacement>(), getRunnerLeave: vi.fn<typeof RunnerFleetsApi.getRunnerLeave>(),
+  approveFleetRsaKey: vi.fn<typeof RunnerFleetsApi.approveFleetRsaKey>(),
 }
-const closeSession = vi.fn()
-vi.mock('@/api/runnerFleets', () => api)
-const { renameRunnerFleetTree } = vi.hoisted(() => ({ renameRunnerFleetTree: vi.fn() }))
-vi.mock('@/api/runnerFleetTrees', () => ({ renameRunnerFleetTree, approveRunnerFleetTreeRsaKey: vi.fn() }))
-vi.mock('@/api/chat', () => ({ closeSession }))
+const closeSession = vi.fn<typeof ChatApi.closeSession>()
+vi.mock(import('@/api/runnerFleets'), () => api)
+const { renameRunnerFleetTree } = vi.hoisted(() => ({ renameRunnerFleetTree: vi.fn<typeof RunnerFleetTreesApi.renameRunnerFleetTree>() }))
+vi.mock(import('@/api/runnerFleetTrees'), () => ({ renameRunnerFleetTree, approveRunnerFleetTreeRsaKey: vi.fn<typeof RunnerFleetTreesApi.approveRunnerFleetTreeRsaKey>() }))
+vi.mock(import('@/api/chat'), () => ({ closeSession }))
 const { giveAccess } = vi.hoisted(() => ({ giveAccess: vi.fn() }))
 vi.mock('@/vault/operations', () => ({ giveAccess, unlockVaultKey: vi.fn() }))
 
@@ -64,12 +68,12 @@ beforeEach(() => {
   api.listFleetMachines.mockResolvedValue([machine(), machine({ instance_id: NEW, state: 'spare', in_service_since: null, disk_pct: null, runners: [] })])
   api.listFleetReplacements.mockResolvedValue([])
   const spread = { median: 1, p90: 2, p99: 90, most: 3 }
-  api.getFleetReport.mockResolvedValue({
+  api.getFleetReport.mockResolvedValue(partial({
     minutes: 100, no_room: 0.12, at_most_and_no_room: 0, spare: 0.4, stuck: 0, turns: 5, oom_kills: 2,
     wait_seconds: spread, machines: { ...spread, fewest_allowed: 1, most_allowed: 3 },
     shapes: [{ shape: '4 processors, 16 GB', processors: 4, memory_mb: 15700, machines: spread, average: 1.4, processor_hours: 920 }],
     changes: [{ at: new Date().toISOString(), decision: 'grow', why: 'no machine had room for a heavy turn', did: ['x'], desired: 2 }],
-  })
+  }))
   api.listFleetAgents.mockResolvedValue([])
   api.replaceFleetMachine.mockResolvedValue(replacement({ status: 'waiting' }))
   api.setFleetRotation.mockImplementation((_id, body) => Promise.resolve(fleet(body)))
@@ -172,7 +176,7 @@ describe("the fleet page's organisations", () => {
   it('shows what each organisation calls the fleet, and renames it for another', async () => {
     const tree = { id: 't1', workspace: 'marshellis', name: 'marshellis-fleet-1', status: 'active', members: [] }
     api.getRunnerFleet.mockResolvedValue(fleet({ trees: [tree] as unknown as RunnerFleetOut['trees'] }))
-    renameRunnerFleetTree.mockResolvedValue({ ...tree, name: 'marshellis-cloud' })
+    renameRunnerFleetTree.mockResolvedValue(partial({ ...tree, name: 'marshellis-cloud' }))
     show()
     const orgs = await screen.findByTestId('fleet-organisations')
     expect(orgs.textContent).toContain('dimagi')

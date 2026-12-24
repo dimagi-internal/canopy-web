@@ -2,32 +2,36 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RunnerAdmins } from './RunnerAdmins'
+import type * as WorkspacesApi from '@/api/workspaces'
+import type * as HarnessApi from '@/api/harness'
+import type { MemberOut } from '@/api/workspaces'
+import { partial } from '@/testing/partial'
 
 // The grant existed with no page, so adding an administrator meant a curl with
 // the owner's token. What this panel has to get right is the two tiers: an
 // administrator may READ the list, only the owner may change it — and a refused
 // read must not render as "nobody administers this box".
 
-const list = vi.fn()
-const grant = vi.fn()
-const revoke = vi.fn()
+const list = vi.fn<typeof HarnessApi.listRunnerAdmins>()
+const grant = vi.fn<typeof HarnessApi.grantRunnerAdmin>()
+const revoke = vi.fn<typeof HarnessApi.revokeRunnerAdmin>()
 
-const members = vi.fn()
-vi.mock('@/api/workspaces', () => ({
-  listMembers: (...a: unknown[]) => members(...a),
+const members = vi.fn<typeof WorkspacesApi.listMembers>()
+vi.mock(import('@/api/workspaces'), () => ({
+  listMembers: (...a) => members(...a),
 }))
 
-const MEMBERS = [
+const MEMBERS = partial<MemberOut[]>([
   { user_id: 1, email: 'jjackson@dimagi.com', role: 'owner', joined_at: '' },
   { user_id: 4, email: 'smazumdar@dimagi.com', role: 'editor', joined_at: '' },
   { user_id: 5, email: 'stewari@dimagi.com', role: 'editor', joined_at: '' },
   { user_id: 6, email: 'aking@dimagi.com', role: 'viewer', joined_at: '' },
-]
+])
 
-vi.mock('@/api/harness', () => ({
-  listRunnerAdmins: (...a: unknown[]) => list(...a),
-  grantRunnerAdmin: (...a: unknown[]) => grant(...a),
-  revokeRunnerAdmin: (...a: unknown[]) => revoke(...a),
+vi.mock(import('@/api/harness'), () => ({
+  listRunnerAdmins: (...a) => list(...a),
+  grantRunnerAdmin: (...a) => grant(...a),
+  revokeRunnerAdmin: (...a) => revoke(...a),
 }))
 
 const ROW = { user_id: 4, email: 'smazumdar@dimagi.com', granted_by_email: 'jjackson@dimagi.com', created_at: '' }

@@ -5,13 +5,14 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 
 import type { SignOffOut } from '@/api/signOffs'
+import type * as SignOffsApi from '@/api/signOffs'
 
 vi.mock('@/lib/leavePage')
 
-const getSignOff = vi.fn<(id: string) => Promise<SignOffOut>>()
-const decideSignOff = vi.fn()
+const getSignOff = vi.fn<typeof SignOffsApi.getSignOff>()
+const decideSignOff = vi.fn<typeof SignOffsApi.decideSignOff>()
 
-vi.mock('@/api/signOffs', () => ({ getSignOff, decideSignOff }))
+vi.mock(import('@/api/signOffs'), () => ({ getSignOff, decideSignOff }))
 
 const { SignOffPage } = await import('./SignOffPage')
 

@@ -11,11 +11,13 @@ vi.mock('@/auth/stepUp', async (orig) => ({
   holdStepUpPrompts: () => { stepUp.held++; return () => { stepUp.held-- } },
   requestStepUp: (...a: unknown[]) => stepUp.requestStepUp(...a),
 }))
-const passkeys = vi.hoisted(() => ({ getStepUpStatus: vi.fn() }))
-vi.mock('@/api/passkeys', () => passkeys)
+const passkeys = vi.hoisted(() => ({ getStepUpStatus: vi.fn<typeof PasskeysApi.getStepUpStatus>() }))
+vi.mock(import('@/api/passkeys'), () => passkeys)
 
 import { ApiError } from '@/api/problem'
 import { freshStepUp, grantEveryPending, planOf } from './grantEveryPending'
+import type * as PasskeysApi from '@/api/passkeys'
+import { partial } from '@/testing/partial'
 
 const machine = (id: string, extra: Partial<ZkTargetOut> = {}): ZkTargetOut => ({
   kind: 'device', target: id, public_jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' }, ecdh_jkt: `jkt-${id}`,
@@ -140,12 +142,12 @@ describe('freshStepUp', () => {
   beforeEach(() => stepUp.requestStepUp.mockReset())
 
   it('asks only when no step-up with enough time left is in force', async () => {
-    passkeys.getStepUpStatus.mockResolvedValueOnce({ active: true, until: new Date(Date.now() + 290_000).toISOString(),
-                                                     has_passkey: true })
+    passkeys.getStepUpStatus.mockResolvedValueOnce(partial({ active: true, until: new Date(Date.now() + 290_000).toISOString(),
+                                                     has_passkey: true }))
     await freshStepUp()
     expect(stepUp.requestStepUp).not.toHaveBeenCalled()
-    passkeys.getStepUpStatus.mockResolvedValueOnce({ active: true, until: new Date(Date.now() + 30_000).toISOString(),
-                                                     has_passkey: true })
+    passkeys.getStepUpStatus.mockResolvedValueOnce(partial({ active: true, until: new Date(Date.now() + 30_000).toISOString(),
+                                                     has_passkey: true }))
     await freshStepUp()
     expect(stepUp.requestStepUp).toHaveBeenCalledTimes(1)
   })

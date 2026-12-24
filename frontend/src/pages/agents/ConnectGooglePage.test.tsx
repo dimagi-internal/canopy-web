@@ -3,14 +3,16 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const start = vi.fn()
-const get = vi.fn()
-vi.mock('@/api/agents', () => ({
-  startGoogleDelegation: (...a: unknown[]) => start(...a),
-  getGoogleDelegation: (...a: unknown[]) => get(...a),
+const start = vi.fn<typeof AgentsApi.startGoogleDelegation>()
+const get = vi.fn<typeof AgentsApi.getGoogleDelegation>()
+vi.mock(import('@/api/agents'), () => ({
+  startGoogleDelegation: (...a) => start(...a),
+  getGoogleDelegation: (...a) => get(...a),
 }))
 
 import { ConnectGooglePage, delegationOutcome, safeReturn, servicesFrom } from './ConnectGooglePage'
+import type * as AgentsApi from '@/api/agents'
+import { partial } from '@/testing/partial'
 
 afterEach(() => {
   cleanup()
@@ -28,8 +30,8 @@ describe('ConnectGooglePage', () => {
   })
 
   it('starts a delegation for the account the person names', async () => {
-    start.mockResolvedValue({ id: 'm1', status: 'requested', runner: 'cloud-ec2-2' })
-    get.mockResolvedValue({ id: 'm1', status: 'failed', authorize_url: '', detail: 'no runner' })
+    start.mockResolvedValue(partial({ id: 'm1', status: 'requested', runner: 'cloud-ec2-2' }))
+    get.mockResolvedValue(partial({ id: 'm1', status: 'failed', authorize_url: '', detail: 'no runner' }))
     at('/w/marshellis/agents/bailey/connect/google?services=gmail')
     fireEvent.change(screen.getByPlaceholderText('you@gmail.com'), { target: { value: 'gina@gmail.com' } })
     fireEvent.click(screen.getByRole('button', { name: 'Connect with Google' }))
@@ -38,7 +40,7 @@ describe('ConnectGooglePage', () => {
   })
 
   it('follows the sign-in to its end after Google sends the person back', async () => {
-    get.mockResolvedValue({ id: 'm1', status: 'done', outcome: 'ok', account: 'gina@gmail.com', expected_account: 'gina@gmail.com' })
+    get.mockResolvedValue(partial({ id: 'm1', status: 'done', outcome: 'ok', account: 'gina@gmail.com', expected_account: 'gina@gmail.com' }))
     at('/w/marshellis/agents/bailey/connect/google?google=pending&mint=m1')
     expect(await screen.findByText(/Bailey can now use gina@gmail.com/)).toBeTruthy()
   })
@@ -54,7 +56,7 @@ describe('ConnectGooglePage', () => {
     sessionStorage.clear()
     at('/w/marshellis/agents/bailey/connect/google?services=gmail&return=/w/marshellis/views/2')
     cleanup()
-    get.mockResolvedValue({ id: 'm1', status: 'done', outcome: 'ok', account: 'gina@gmail.com', expected_account: 'gina@gmail.com' })
+    get.mockResolvedValue(partial({ id: 'm1', status: 'done', outcome: 'ok', account: 'gina@gmail.com', expected_account: 'gina@gmail.com' }))
     at('/w/marshellis/agents/bailey/connect/google?google=pending&mint=m1')
     const back = await screen.findByTestId('connect-google-back')
     expect(back.getAttribute('href')).toBe('/w/marshellis/views/2')

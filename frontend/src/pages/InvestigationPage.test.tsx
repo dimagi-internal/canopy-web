@@ -6,12 +6,15 @@ import { Route, Routes } from 'react-router-dom'
 import type { InvestigationView } from '@/api/investigations'
 import { ApiError } from '@/api/problem'
 import { makeWorkspace } from '@/testing/factories'
+import type * as InvestigationsApi from '@/api/investigations'
+import type * as AlertsApi from '@/api/alerts'
+import { partial } from '@/testing/partial'
 
-const getInvestigationView = vi.fn<(id: number) => Promise<InvestigationView>>()
-const handOffInvestigation = vi.fn<(id: number, ask: string, to: string) => Promise<void>>()
-vi.mock('@/api/investigations', () => ({ getInvestigationView, handOffInvestigation }))
-const actOnAlert = vi.fn<(id: number, action: string) => Promise<unknown>>()
-vi.mock('@/api/alerts', () => ({ actOnAlert }))
+const getInvestigationView = vi.fn<typeof InvestigationsApi.getInvestigationView>()
+const handOffInvestigation = vi.fn<typeof InvestigationsApi.handOffInvestigation>()
+vi.mock(import('@/api/investigations'), () => ({ getInvestigationView, handOffInvestigation }))
+const actOnAlert = vi.fn<typeof AlertsApi.actOnAlert>()
+vi.mock(import('@/api/alerts'), () => ({ actOnAlert }))
 
 const { InvestigationPage, NOT_YOURS } = await import('./InvestigationPage')
 const { DelayedMark } = await import('@/components/sessions/DelayedMark')
@@ -89,7 +92,7 @@ describe('InvestigationPage', () => {
 
   it("shows its alert: status, who has it, the trail, and runs an action through the alert framework", async () => {
     getInvestigationView.mockResolvedValue(view({ alert } as Partial<InvestigationView>))
-    actOnAlert.mockResolvedValue({})
+    actOnAlert.mockResolvedValue(partial({}))
     renderPage()
     expect((await screen.findByTestId('investigation-alert-status')).textContent).toContain('Open')
     expect(screen.getByTestId('investigation-alert-handler').textContent).toContain('Ada')

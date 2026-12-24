@@ -6,15 +6,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AccessLineOut, AgentDefaultsOut } from '@/api/agents'
 import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
+import type * as AgentsApi from '@/api/agents'
 
-const listAgentDefaults = vi.fn()
-const addAgentDefault = vi.fn()
-const removeAgentDefault = vi.fn()
-vi.mock('@/api/agents', async (orig) => ({
-  ...(await orig<typeof import('@/api/agents')>()),
-  listAgentDefaults: (...a: unknown[]) => listAgentDefaults(...a),
-  addAgentDefault: (...a: unknown[]) => addAgentDefault(...a),
-  removeAgentDefault: (...a: unknown[]) => removeAgentDefault(...a),
+const listAgentDefaults = vi.fn<typeof AgentsApi.listAgentDefaults>()
+const addAgentDefault = vi.fn<typeof AgentsApi.addAgentDefault>()
+const removeAgentDefault = vi.fn<typeof AgentsApi.removeAgentDefault>()
+vi.mock(import('@/api/agents'), async (orig) => ({
+  ...(await orig()),
+  listAgentDefaults: (...a) => listAgentDefaults(...a),
+  addAgentDefault: (...a) => addAgentDefault(...a),
+  removeAgentDefault: (...a) => removeAgentDefault(...a),
 }))
 
 const { WorkspaceAgentDefaults } = await import('./WorkspaceAgentDefaults')
