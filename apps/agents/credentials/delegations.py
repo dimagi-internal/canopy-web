@@ -29,6 +29,7 @@ import requests
 from django.db import transaction
 from django.utils import timezone
 
+from apps.harness.models import RunnerDeviceKey
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import TestPerson
 
@@ -351,6 +352,37 @@ def clear_github(agent: Agent, user) -> bool:
 _UNREAD = object()
 
 
+def _unopenable(entry: AgentCredential, agent: Agent) -> str:
+    """Why no machine now running can open the token, and what its person does; "" when one can."""
+    if accounts.held_by_a_running_machine(entry):
+        return ""
+    return (f"no machine now running can open the GitHub token {_lender(entry)} gave {agent.slug}: "
+            f"it was saved for machines that are gone. {_ADD_AGAIN.format(slug=agent.slug)}")
+
+
+#: What fixes a token that is expired or lost, whoever reads it.
+_ADD_AGAIN = "Add one again at /agents/{slug}/settings → External accounts → GitHub"
+
+
+def _lender(entry: AgentCredential) -> str:
+    return entry.delegated_by.email if entry.delegated_by_id else "its person"
+
+
+def turn_problem(entry: AgentCredential, agent: Agent, runner) -> str:
+    """Why the machine running a turn will get no use of the token, or "". The turn still runs:
+    most need no GitHub, and the machine says this where one does."""
+    expires = entry.provider_expires_at
+    if expires and expires <= timezone.now():
+        return (f"the GitHub token {_lender(entry)} gave {agent.slug} expired {expires:%-d %b %Y}. "
+                f"{_ADD_AGAIN.format(slug=agent.slug)}")
+    if runner is None or any(accounts.holds(entry.value_zk, k) for k in RunnerDeviceKey.objects.filter(
+            runner=runner, status=RunnerDeviceKey.ACTIVE)):
+        return ""
+    return _unopenable(entry, agent) or (
+        f"this machine has not been given {agent.slug}'s GitHub token yet; one that has it passes it "
+        "on, usually within minutes. Try again shortly")
+
+
 def status(agent: Agent, *, machines: bool = False, viewer=None, repos=None, entry=_UNREAD,
            may_delegate: bool | None = None) -> dict:
     """Everything the settings screen shows. Never the token. `machines`: also which
@@ -394,7 +426,7 @@ def status(agent: Agent, *, machines: bool = False, viewer=None, repos=None, ent
             "expired": bool(expires and expires <= now),
             "expiring_soon": bool(expires and now < expires <= now + EXPIRY_WARNING),
             "checks": about["checks"],
-            "error": ("" if about["in_force"] else
+            "error": ((_unopenable(entry, agent) if machines and about["waiting"] else "") if about["in_force"] else
                       f"{about['delegated_by_email']} is no longer an admin of {agent.slug}, so their "
                       "token is not used — they or another admin delegate one again"),
             "checked_at": entry.checked_at.isoformat() if entry.checked_at else None,
@@ -569,14 +601,15 @@ def github_token_for_turn(turn) -> dict:
     ident = entry.identity or {}
     return _issued(turn, agent, token="", login=ident.get("login", ""), user_id=ident.get("user_id", 0),
                    name=ident.get("name", ""), expires_at=entry.provider_expires_at,
-                   delegated=entry.name)
+                   delegated=entry.name, problem=turn_problem(entry, agent, turn.claimed_by))
 
 
 def _issued(turn, agent: Agent, *, token: str, login: str, user_id, name: str, expires_at,
-            delegated: str) -> dict:
+            delegated: str, problem: str = "") -> dict:
     return {
         "token": token,
         "delegated": delegated,
+        "problem": problem,
         "agent": agent.slug,
         "expires_at": expires_at,
         "github_login": login,

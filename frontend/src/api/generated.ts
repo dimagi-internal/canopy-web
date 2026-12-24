@@ -57535,6 +57535,11 @@ export interface components {
              * @default
              */
             readonly requested_by: string;
+            /**
+             * Problem
+             * @default
+             */
+            readonly problem: string;
         };
         /**
          * RunnerGitHubReadinessOut

@@ -239,6 +239,15 @@ def machines_that_can_open(entry) -> list[str]:
                       .values_list("runner__name", flat=True)))
 
 
+def held_by_a_running_machine(entry) -> bool:
+    """Can a machine that is up, or that its fleet can start, open `entry`? When none can, no
+    machine is left to seal it to the ones waiting, and its person gives it again."""
+    names = {t for kind, t in zk_seal.sealed_targets(entry.value_zk) if kind == "device"}
+    keys = RunnerDeviceKey.objects.filter(Q(ecdh_jkt__in=names) | Q(rsa_kid__in=names),
+                                          status=RunnerDeviceKey.ACTIVE).select_related("runner")
+    return any(k.runner.is_reachable or (k.runner.fleet_id and k.runner.wakeable) for k in keys)
+
+
 def waiting_machines(entry, agent, facts=None) -> list:
     """Machines that run `agent` and could open `entry`, but it was not sealed to them
     yet: a machine that holds it re-seals it to them (`reseal`). `facts`:
