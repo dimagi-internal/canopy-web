@@ -188,6 +188,19 @@ describe('HomePage', () => {
     expect(waiting.textContent).not.toContain('asks to join')
   })
 
+  it('shows a question from learning under Requests, linked to where it is answered', async () => {
+    loadAttention.mockResolvedValue({
+      ...empty,
+      now: [item({ key: 'learning_question:9', kind: 'learning_question', state: 'asking', reason: 'Yes or no',
+                   title: 'Should Eva stop the daily check? I recommend yes.', url: '/w/connect/brain?tab=findings&finding=9',
+                   actions: ['open'], target: { finding: '9' } })],
+    })
+    show()
+    expect(await screen.findByText(/Nothing is waiting on you, Jonathan\. Also 1 question\./)).toBeTruthy()
+    const link = screen.getByText('Should Eva stop the daily check? I recommend yes.').closest('a')
+    expect(link?.getAttribute('href')).toBe('/w/connect/brain?tab=findings&finding=9')
+  })
+
   it('says nothing waits on you when only a request does, and names the request', async () => {
     loadAttention.mockResolvedValue({
       ...empty,

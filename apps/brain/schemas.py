@@ -403,7 +403,7 @@ class BrainJudgmentIn(StrictModel):
         description="The next step. act: an agent ships the fix itself (never with high stakes). digest: tell people in "
         "the next summary. hold: wait to see it again. owner: only a person can decide, asked as `question`.")
     question: str = Field("", max_length=400, description="With `owner`: the one decision, as a question a yes or no "
-                          "answers, with what you recommend.")
+                          "answers, with what you recommend, in everyday words: it is shown on their Home.")
     prediction: BrainPredictionIn
     link: str = Field("", max_length=500, description="The PR or task acting on it, if there is one: its full "
                       "https:// address. Sent by the run that just emitted the finding, a new link is added and its words stay.")

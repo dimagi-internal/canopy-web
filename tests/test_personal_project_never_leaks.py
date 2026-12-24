@@ -218,6 +218,7 @@ QUERY_ALLOWLIST = {
     ("apps/brain/knowledge/project.py", "check_stated"): "a learner may state only a workspace project of its run's workspaces, never a personal one",
     ("apps/agents/project_files.py", "_locked"): "re-reads, locked, the project the route already resolved through project_ws_or_404 (may_read_project)",
     # The brain: a link is metadata that confers no read; what a person or agent is shown is decided by the row.
+    ("apps/brain/attention.py", "asked"): "reads only who leads the project a question is about, to compare with the reader; the question itself is shown only from outputs.visible_to and findings.acts_for",
     ("apps/brain/api.py", "_project_of"): "a project of the session's own workspace the person is in; may_read_project on the row decides",
     ("apps/brain/api.py", "_source_out"): "lists only the projects may_read_project says this person may read",
     ("apps/brain/api.py", "declare_session_project"): "an agent's own login in its running turn; a personal project needs may_read_project",

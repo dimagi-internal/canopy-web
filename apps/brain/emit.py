@@ -28,6 +28,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.agents.models import AgentProject
+from apps.attention import plain
 from apps.common import redact
 from apps.workspaces import services as wsvc
 
@@ -134,8 +135,12 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
                                             default=str).encode()).hexdigest()
     try:
         judged = judgment.stated(judged) if judged else None
+        if judged and judged.get("route") == judgment.OWNER:
+            plain.refuse_jargon(judged.get("question") or "")   # it is put to a person, on their Home (`attention`)
     except judgment.JudgmentError as e:
         raise EmitRefusedError(str(e)) from e
+    except ValueError as e:
+        raise EmitRefusedError(f"judgment.question: {e}. Nothing was written") from e
     with transaction.atomic():
         existing = BrainOutput.objects.filter(run=run, fingerprint=fingerprint).first()
         if existing is not None:
