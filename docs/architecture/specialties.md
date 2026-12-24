@@ -26,12 +26,7 @@ The count to watch is a guide opened while no skill is loaded. The guide only po
 
 ## Where a skill belongs
 
-| Who needs it | Where it lives |
-|---|---|
-| Every agent | the canopy plugin |
-| Several agents | a specialty |
-| One agent | that agent's own definition |
-| Steps a script can get right | a `canopy` CLI command, called by the skill |
+canopy holds tools and procedures, a specialty holds judgment about a craft, an agent holds what only it does. The rule, how to split a skill that is both, and what to check before moving one: canopy [where a skill belongs](https://github.com/dimagi-internal/canopy/blob/main/plugins/canopy/agent-core/where-skills-belong.md). It is written there only.
 
 ## Not yet
 
