@@ -1243,11 +1243,10 @@ class SessionHandoff(models.Model):
                              related_name="+")
     settled_at = models.DateTimeField(null=True, blank=True)
     # Nobody asked for this move (its machine is being emptied), so it wakes no agent:
-    # it settles PARKED, the snapshot held here, and the transfer turn is enqueued when
-    # someone writes in the session (`handoff.park`, `handoff.wake`).
+    # it settles PARKED (`parked_at`), the snapshot held here, and the transfer turn is
+    # enqueued when someone writes in the session (`handoff.wake`, which ends `quiet`).
     quiet = models.BooleanField(default=False, db_default=False)
     parked_at = models.DateTimeField(null=True, blank=True)
-    woken_at = models.DateTimeField(null=True, blank=True)
     # The target was told it has the conversation (a resumed transcript), not a summary.
     resume_planned = models.BooleanField(default=False)
 
@@ -1270,11 +1269,11 @@ class SessionHandoff(models.Model):
     @staticmethod
     def parked_q() -> models.Q:
         """Moved without waking its agent, and nobody has written in it since."""
-        return models.Q(parked_at__isnull=False, woken_at__isnull=True)
+        return models.Q(quiet=True, parked_at__isnull=False)
 
     @property
     def parked(self) -> bool:
-        return self.parked_at is not None and self.woken_at is None
+        return self.quiet and self.parked_at is not None
 
     def __str__(self) -> str:  # pragma: no cover
         return f"handoff:{str(self.session_id)[:8]}:{self.capture_status}/{self.restore_status}"
@@ -1283,7 +1282,7 @@ class SessionHandoff(models.Model):
 class HandoffArchive(models.Model):
     """The packed work itself (a tar.gz, `runner/canopy_runner/canopy_runner/handoff.py`),
     apart from its `SessionHandoff` so listing handoffs never loads megabytes.
-    Uploaded in chunks; dropped `handoff.ARCHIVE_KEEP` after it was made."""
+    Uploaded in chunks; dropped by `handoff.drop_old_archives`."""
 
     handoff = models.OneToOneField(SessionHandoff, on_delete=models.CASCADE, primary_key=True,
                                    related_name="archive")

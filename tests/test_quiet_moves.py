@@ -151,32 +151,36 @@ def test_a_move_a_person_asks_for_starts_a_parked_chat(ctx):
     assert "look at the deck" in first.prompt and first.origin_ref["handoff"]["id"] == str(h.pk)
 
 
-def test_the_saved_work_outlives_the_usual_clean_up_while_parked(ctx):
-    s, h = _parked(ctx)
-    now = timezone.now()
-
-    def age(days):
-        HandoffArchive.objects.update(created_at=now - dt.timedelta(days=days))
-        SessionHandoff.objects.update(parked_at=now - dt.timedelta(days=days))
-        handoff.settle_overdue()
-        return HandoffArchive.objects.filter(handoff=h).exists()
-
-    assert age(30)
-    _write(s, ctx.user)
-    assert age(30), "just woken: its restore may still fail"
-
-
-def test_work_kept_too_long_is_dropped_and_the_agent_is_told(ctx):
-    s, h = _parked(ctx)
-    old = timezone.now() - handoff.PARKED_KEEP - dt.timedelta(days=1)
-    HandoffArchive.objects.update(created_at=old)
-    SessionHandoff.objects.update(parked_at=old)
+def _age(days, **handoff_fields):
+    """As if the work was packed (and `handoff_fields` stamped) `days` ago; then the clock runs."""
+    then = timezone.now() - dt.timedelta(days=days)
+    HandoffArchive.objects.update(created_at=then)
+    SessionHandoff.objects.update(**{k: then for k in handoff_fields})
     handoff.settle_overdue()
-    assert not HandoffArchive.objects.exists()
+    return HandoffArchive.objects.exists()
+
+
+def test_saved_work_outlasts_the_72_hours_a_quiet_chat_stays_open(ctx):
+    _parked(ctx)
+    assert _age(6, parked_at=1, settled_at=1)
+
+
+def test_saved_work_is_deleted_after_a_week_and_the_agent_is_told(ctx):
+    s, h = _parked(ctx)
+    assert not _age(8, parked_at=1, settled_at=1)
     _write(s, ctx.user)
     h.refresh_from_db()
-    assert "NO SNAPSHOT" in h.turn.prompt and "90 days" in h.turn.prompt
+    assert "NO SNAPSHOT" in h.turn.prompt and "7 days" in h.turn.prompt
     assert "handoff" not in h.turn.origin_ref
+
+
+def test_a_restore_that_has_just_begun_keeps_its_work_and_a_verified_one_lets_it_go(ctx):
+    s, h = _parked(ctx)
+    _write(s, ctx.user)
+    assert _age(8), "woken today: its restore may still fail"
+    h.refresh_from_db()
+    handoff.record_restore(h, {"ok": True, "restored": True})
+    assert _age(0) and not _age(2, restored_at=1)
 
 
 def test_a_pack_that_failed_still_wakes_nobody_and_keeps_the_old_task(ctx):
