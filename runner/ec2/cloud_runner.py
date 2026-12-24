@@ -3524,7 +3524,8 @@ def _connection_mcp(runner_id: str, turn_id: str, slug: str, staged) -> tuple[st
         return None
     disallowed = [t for t in body.get("disallowed") or [] if isinstance(t, str) and _MCP_TOOL_NAME.fullmatch(t)]
     servers = [n for n in body.get("servers") or [] if isinstance(n, str) and _MCP_SERVER_NAME.fullmatch(n)]
-    _log(f"connections.mcp agent={slug} turn={turn_id} servers={','.join(servers)} refused={len(disallowed)}")
+    _log(f"connections.mcp agent={slug} turn={turn_id} servers={','.join(servers)} refused={len(disallowed)}",
+         level="info")     # "refused" counts tools the agent may not use, as set up
     return config, disallowed
 
 
