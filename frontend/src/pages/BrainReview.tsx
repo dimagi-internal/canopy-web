@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react'
+import { Loading } from 'canopy-ui/ui'
 
 import { getBrainReview, type BrainOutput, type BrainReview as Review } from '@/api/brain'
 import { Td, Th } from '@/components/DataTable'
@@ -18,7 +19,7 @@ export function BrainReview({ ws }: { ws: string }): JSX.Element {
   const [openId, setOpenId] = useState(0)
   const [rowError, setRowError] = useState('')
   if (error) return <p className="text-[13px] text-destructive">{error.message}</p>
-  if (!data) return <p className="text-[13px] text-muted-foreground">Loading…</p>
+  if (!data) return <Loading />
   const replace = (o: BrainOutput) =>
     setData((d) => (d ? { ...d, findings: d.findings.map((x) => (x.id === o.id ? o : x)) } : d))
   const decided = data.findings.filter((o) => o.status !== 'open').length
@@ -61,24 +62,26 @@ function Shadow({ rows }: { rows: Review['shadow'] }): JSX.Element {
         </p>
       </header>
       {rows.length === 0 ? <p className="text-[12px] text-muted-foreground">No decided finding had a proposal yet.</p> : (
-        <table className="w-full text-[12px] [&_td]:pr-3 [&_th]:pr-3" data-testid="brain-shadow">
-          <thead className="text-left text-muted-foreground">
-            <tr><Th>Proposal</Th><Th>Type</Th><Th align="right">Decided</Th><Th align="right">Agreed</Th>
-              <Th align="right">Disagree at most</Th><Th>Gate</Th></tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {rows.map((r) => (
-              <tr key={`${r.would}:${r.type}`}>
-                <Td density="cozy" tone="foreground">{r.would}</Td>
-                <Td density="cozy" tone="secondary">{r.type || '—'}</Td>
-                <Td density="none" numeric align="right">{r.decided}</Td>
-                <Td density="none" numeric align="right">{r.agreed}</Td>
-                <Td density="none" numeric align="right">{Math.round(r.disagreement_upper * 1000) / 10}%</Td>
-                <Td density="none" tone="secondary">{r.gate_open ? 'could act' : 'shadow only'}</Td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12px] [&_td]:pr-3 [&_th]:pr-3" data-testid="brain-shadow">
+            <thead className="text-left text-muted-foreground">
+              <tr><Th>Proposal</Th><Th>Type</Th><Th align="right">Decided</Th><Th align="right">Agreed</Th>
+                <Th align="right">Disagree at most</Th><Th>Gate</Th></tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {rows.map((r) => (
+                <tr key={`${r.would}:${r.type}`}>
+                  <Td density="cozy" tone="foreground">{r.would}</Td>
+                  <Td density="cozy" tone="secondary">{r.type || '—'}</Td>
+                  <Td density="none" numeric align="right">{r.decided}</Td>
+                  <Td density="none" numeric align="right">{r.agreed}</Td>
+                  <Td density="none" numeric align="right">{Math.round(r.disagreement_upper * 1000) / 10}%</Td>
+                  <Td density="none" tone="secondary">{r.gate_open ? 'could act' : 'shadow only'}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   )

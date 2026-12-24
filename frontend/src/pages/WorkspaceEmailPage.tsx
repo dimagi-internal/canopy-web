@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Button, confirmAction, CopyButton, Switch } from 'canopy-ui/ui'
+import { Button, confirmAction, CopyButton, Switch, Loading } from 'canopy-ui/ui'
 
 import { listAgents, type AgentOut } from '@/api/agents'
 import {
@@ -540,7 +540,7 @@ export function WorkspaceEmailPage(): JSX.Element {
   if (!list) {
     return error
       ? <p className="text-[13px] text-destructive" data-testid="mail-error">{error}</p>
-      : <p className="text-[13px] text-muted-foreground">Loading…</p>
+      : <Loading />
   }
 
   return (

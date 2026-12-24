@@ -33,33 +33,35 @@ export function SiteFactsTable({ discovery }: { discovery: SiteDiscovery }): JSX
   const changed = new Set(discovery.changes ?? [])
   const current = discovery.current
   return (
-    <table className="w-full border-collapse text-xs">
-      <thead>
-        <Tr rule="bottom" head="plain">
-          <Th density="compact-gutter" weight="normal">Setting</Th>
-          {current && <Th density="compact-gutter" weight="normal">In canopy now</Th>}
-          <Th density="compact-gutter" weight="normal">The site says</Th>
-        </Tr>
-      </thead>
-      <tbody>
-        {FACT_ROWS.map(({ key, label }) => (
-          <Tr rule="bottom-last" top key={key}>
-            <Td density="compact-gutter" tone="foreground">
-              {label}
-              {changed.has(key) && <span className="ml-1 text-warning">changes</span>}
-            </Td>
-            {current && (
-              <Td density="compact-gutter" tone="muted" mono className="break-all text-[11px]">
-                {factText(current, key)}
-              </Td>
-            )}
-            <Td density="compact-gutter" tone="foreground" mono className="break-all text-[11px]">
-              {factText(discovery.site, key)}
-            </Td>
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-xs">
+        <thead>
+          <Tr rule="bottom" head="plain">
+            <Th density="compact-gutter" weight="normal">Setting</Th>
+            {current && <Th density="compact-gutter" weight="normal">In canopy now</Th>}
+            <Th density="compact-gutter" weight="normal">The site says</Th>
           </Tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {FACT_ROWS.map(({ key, label }) => (
+            <Tr rule="bottom-last" top key={key}>
+              <Td density="compact-gutter" tone="foreground">
+                {label}
+                {changed.has(key) && <span className="ml-1 text-warning">changes</span>}
+              </Td>
+              {current && (
+                <Td density="compact-gutter" tone="muted" mono className="break-all text-[11px]">
+                  {factText(current, key)}
+                </Td>
+              )}
+              <Td density="compact-gutter" tone="foreground" mono className="break-all text-[11px]">
+                {factText(discovery.site, key)}
+              </Td>
+            </Tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

@@ -3,7 +3,7 @@ import { Lock } from 'lucide-react'
 
 import { getAgent } from '@/api/agents'
 import { askToJoin, getSession, type ChatSessionDetail, type JoinRequest } from '@/api/chat'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { knownNotPrivate } from '@/pages/chat/sessionCache'
 
 /**
@@ -79,7 +79,7 @@ export function PrivateConversationGate({ sessionId, children }: { sessionId: st
     }
   }, [sessionId, skip])
 
-  if (decision.kind === 'loading') return <p className="p-4 text-[13px] text-muted-foreground">Loading…</p>
+  if (decision.kind === 'loading') return <Loading className="p-4" />
   if (decision.kind === 'open') return <>{children}</>
   return (
     <PrivateInterstitial

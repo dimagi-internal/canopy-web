@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
+import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Loading } from 'canopy-ui/ui'
 
 import { addCoach, listCoachCandidates, listCoaches, removeCoach, type Coach, type CoachCandidate } from '@/api/coaching'
 import { AgentPicker } from '@/components/agents/AgentPicker'
@@ -56,7 +56,7 @@ export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; can
       </p>
       {error && <p role="alert" className="mb-2 text-[12px] text-destructive">{error}</p>}
       {coaches === null ? (
-        <div className="h-12 animate-pulse rounded-lg bg-muted" />
+        <Loading rows={2} />
       ) : coaches.length === 0 ? (
         <p className="mb-3 text-[13px] text-muted-foreground">Nobody coaches this workspace yet.</p>
       ) : (

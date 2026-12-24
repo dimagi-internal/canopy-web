@@ -14,30 +14,32 @@ export const STATUS_STYLE: Record<ConnectionCheck['status'], string> = {
  *  live probe, which report in the same shape. */
 function CheckRows({ checks }: { checks: readonly ConnectionCheck[] }): JSX.Element {
   return (
-    <table className="w-full border-collapse text-xs">
-      <thead>
-        <Tr rule="bottom" head="plain">
-          <Th density="compact-gutter" weight="normal" className="w-14">Result</Th>
-          <Th density="compact-gutter" weight="normal">Check</Th>
-          <Th weight="normal">Detail</Th>
-        </Tr>
-      </thead>
-      <tbody>
-        {checks.map((c, i) => (
-          <Tr rule="bottom-last" top key={`${c.name}-${i}`}>
-            <Td density="compact-gutter">
-              <span className={`inline-block rounded border px-1.5 text-[10px] uppercase ${STATUS_STYLE[c.status]}`}>
-                {c.status}
-              </span>
-            </Td>
-            <Td density="compact-gutter" tone="foreground" title={c.name}>
-              {c.label}
-            </Td>
-            <Td tone="secondary" mono className="break-all text-[11px]">{c.detail}</Td>
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-xs">
+        <thead>
+          <Tr rule="bottom" head="plain">
+            <Th density="compact-gutter" weight="normal" className="w-14">Result</Th>
+            <Th density="compact-gutter" weight="normal">Check</Th>
+            <Th weight="normal">Detail</Th>
           </Tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {checks.map((c, i) => (
+            <Tr rule="bottom-last" top key={`${c.name}-${i}`}>
+              <Td density="compact-gutter">
+                <span className={`inline-block rounded border px-1.5 text-[10px] uppercase ${STATUS_STYLE[c.status]}`}>
+                  {c.status}
+                </span>
+              </Td>
+              <Td density="compact-gutter" tone="foreground" title={c.name}>
+                {c.label}
+              </Td>
+              <Td tone="secondary" mono className="break-all text-[11px]">{c.detail}</Td>
+            </Tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

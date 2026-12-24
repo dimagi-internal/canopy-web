@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import { Button, Segmented } from 'canopy-ui/ui'
+import { Button, Segmented, Loading } from 'canopy-ui/ui'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation,
@@ -64,7 +64,7 @@ function ThreadsNetwork({ slug, lead }: { slug: string; lead: ReactNode }): JSX.
       </div>}
       {forbidden ? <AdminOnly what="the threads view" />
         : error ? <p className="text-[13px] text-destructive">{error}</p>
-          : !data ? <p className="text-[13px] text-muted-foreground">Loading…</p>
+          : !data ? <Loading />
             : <Network data={data} />}
     </div>
   )

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useCopy } from "canopy-ui/lib";
 
-import { Button, confirmAction } from 'canopy-ui/ui';
+import { Button, confirmAction, Loading } from 'canopy-ui/ui';
 import { PageHeader } from '@/components/PageHeader';
 import {
   deleteSession,
@@ -46,7 +46,7 @@ export function SessionsPage() {
   };
 
   if (error) return <div className="p-6 text-destructive">{error}</div>;
-  if (sessions === null) return <div className="p-6 text-muted-foreground">Loading…</div>;
+  if (sessions === null) return <Loading rows={5} className="p-6" />;
 
   return (
     <div className="max-w-4xl">

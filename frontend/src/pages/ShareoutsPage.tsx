@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -379,21 +380,7 @@ export function ShareoutsPage() {
         <div className="flex items-center justify-center h-48 text-destructive text-sm">{error}</div>
       )}
 
-      {loading && (
-        <div className="space-y-3 max-w-3xl">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div
-              key={i}
-              className="bg-card border border-border rounded-xl p-5 animate-pulse"
-              style={{ animationDelay: `${i * 80}ms` }}
-            >
-              <div className="h-3 bg-muted rounded w-24 mb-3" />
-              <div className="h-4 bg-muted rounded w-2/3 mb-2" />
-              <div className="h-3 bg-muted/70 rounded w-full" />
-            </div>
-          ))}
-        </div>
-      )}
+      {loading && <Loading rows={5} className="max-w-3xl" />}
 
       {!loading && !error && periods.length > 0 && active && (
         <div className="flex flex-col md:flex-row gap-6 md:gap-10">

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { CopyButton } from 'canopy-ui/ui'
+import { CopyButton, Loading } from 'canopy-ui/ui'
 import { getRelease, type DddRunRelease, type DddLink } from '@/api/ddd'
 import { withBase } from '@/lib/basePath'
 import { PublicHeader } from '@/components/PublicHeader'
@@ -49,7 +49,7 @@ export default function DddReleasePage() {
     }
   }, [runId, token, workspace])
 
-  if (state.kind === 'loading') return <Centered>Loading…</Centered>
+  if (state.kind === 'loading') return <Centered><Loading inline /></Centered>
   if (state.kind === 'not_found')
     return (
       <Centered>

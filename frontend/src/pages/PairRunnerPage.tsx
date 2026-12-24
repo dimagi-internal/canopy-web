@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import {
   approveRunnerPairing,
   declineRunnerPairing,
@@ -86,7 +86,7 @@ export function PairRunnerPage(): JSX.Element | null {
       </div>
     )
   }
-  if (!pairing) return <div className="mx-auto mt-8 h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (!pairing) return <Loading className="mx-auto mt-8 max-w-2xl" />
 
   const open = pairing.status === 'pending' || pairing.status === 'approved'
   const noWorkspace = pairing.workspaces.length === 0

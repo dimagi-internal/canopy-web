@@ -51,7 +51,7 @@ describe('RecipeRunPage', () => {
     expect(h1.textContent).toBe(NEW_RUN.title)
     expect(screen.getByTestId('run-ext-id').textContent).toBe(RUN.ext_id)
     expect(screen.getByTestId('run-summary').textContent).toBe(RUN.summary_line)
-    const metrics = document.querySelector('header dl[aria-label="Metrics"]')!
+    const metrics = document.querySelector('dl[aria-label="Metrics"]')!
     // The recipe's metrics in its order, then what the run reports beyond them.
     expect([...metrics.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Recall vs reference', 'Grounded', 'Rows', 'New rows'])
     expect(metrics.querySelector('[data-metric="grounded"] dd')?.textContent).toBe('92%')

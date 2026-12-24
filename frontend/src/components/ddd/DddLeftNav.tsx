@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
 import {
@@ -154,7 +155,7 @@ function NarrativeRuns({
   }, [slug])
 
   if (!detail) {
-    return <div className="px-3 py-1 text-[11px] text-muted-foreground">Loading runs…</div>
+    return <Loading label="Loading runs…" rows={2} className="px-3 py-1" />
   }
 
   // Highlight a findings-review entry when its /review/:id page is open.
@@ -312,7 +313,7 @@ export function DddLeftNav({
       <nav className="px-2 py-2">
         {error && <div className="px-3 py-2 text-xs text-destructive">{error}</div>}
         {!narratives && !error && (
-          <div className="px-3 py-2 text-xs text-muted-foreground">Loading…</div>
+          <Loading rows={2} className="px-3 py-2" />
         )}
         {narratives && narratives.length === 0 && (
           <div className="px-3 py-2 text-xs text-muted-foreground">No narratives yet</div>

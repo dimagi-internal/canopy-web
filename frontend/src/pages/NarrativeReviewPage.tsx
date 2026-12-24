@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { Chip } from 'canopy-ui/ui'
+import { Chip, Loading } from 'canopy-ui/ui'
 import { BackLink } from '@/components/BackLink'
 import { ApiError } from '@/api/problem'
 import { useScopedPath } from '@/lib/scopedLinks'
@@ -62,7 +62,7 @@ export default function NarrativeReviewPage() {
     }
   }, [slug, board, token, workspace])
 
-  if (state.kind === 'loading') return <Centered>Loading…</Centered>
+  if (state.kind === 'loading') return <Centered><Loading inline /></Centered>
   if (state.kind === 'not_found')
     return (
       <Centered>

@@ -12,7 +12,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { relativeAge } from "@/lib/relativeAge";
 import { triggerLabel } from "@/lib/vocabulary";
 import { StatusChip } from "@/components/StatusChip";
-import { Button, CopyButton } from "canopy-ui/ui";
+import { Button, CopyButton, Loading } from "canopy-ui/ui";
 import { cliLabel } from "@/lib/clis";
 import { slackLabel, slackLinkTarget } from "@/lib/slackLinks";
 import { Row, Section } from "./SessionInfoRows";
@@ -92,7 +92,7 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
   );
 
   if (error) return <p className="text-[12px] text-destructive">{error}</p>;
-  if (!info) return <p className="text-[12px] text-muted-foreground">Loading…</p>;
+  if (!info) return <Loading rows={2} />;
 
   const s = info.session;
   const b = info.binding;

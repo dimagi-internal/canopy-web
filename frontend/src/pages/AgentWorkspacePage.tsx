@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom'
 import { BackLink } from '@/components/BackLink'
 import { getAgent, getAgentHold, type AgentDetailOut, type AgentHold } from '@/api/agents'
@@ -93,21 +94,10 @@ export function AgentWorkspacePage() {
     return (
       <WorkbenchShell>
         <aside className="w-64 shrink-0 border-r border-border bg-background/40 p-4">
-          <div className="animate-pulse space-y-3">
-            <div className="h-10 w-10 rounded-full bg-muted" />
-            <div className="h-4 bg-muted rounded w-2/3" />
-            <div className="h-3 bg-muted/70 rounded w-1/2" />
-          </div>
+          <Loading label="Loading the agent…" />
         </aside>
         <WorkbenchMain className="px-6 py-8">
-          <div className="max-w-4xl animate-pulse space-y-3">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className="bg-card border border-border rounded-xl p-5">
-                <div className="h-4 bg-muted rounded w-2/3 mb-2" />
-                <div className="h-3 bg-muted/70 rounded w-full" />
-              </div>
-            ))}
-          </div>
+          <Loading rows={5} className="max-w-4xl" />
         </WorkbenchMain>
       </WorkbenchShell>
     )

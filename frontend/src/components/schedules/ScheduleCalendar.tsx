@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button } from 'canopy-ui/ui';
+import { Button, Loading } from 'canopy-ui/ui';
 import { PageHeader } from '@/components/PageHeader';
 import type { Schedule, ScheduleWeekItem } from "@/api/schedules";
 import { getScheduleWeek } from "@/api/schedules";
@@ -100,7 +100,7 @@ export function ScheduleCalendar({ showWorkspaceFilter }: { showWorkspaceFilter:
 
       {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
       {items === null ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Loading />
       ) : (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-7">
           {columns.map((col) => (

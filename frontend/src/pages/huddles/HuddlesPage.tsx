@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useParams } from 'react-router-dom'
-import { WorkbenchSkeleton } from 'canopy-ui'
 import { PageHeader } from '@/components/PageHeader'
 import { listHuddles, type HuddleSummary } from '@/api/huddles'
 import { HuddleList } from './HuddleList'
@@ -35,7 +35,7 @@ export function HuddlesPage() {
       <CheckinsNav workspace={workspace} />
       <h2 className="mb-3 text-lg font-semibold">Recent huddles</h2>
       {error && <p className="text-sm text-destructive">Couldn’t load huddles: {error}</p>}
-      {!error && rows === null && <WorkbenchSkeleton />}
+      {!error && rows === null && <Loading rows={5} />}
       {rows !== null && rows.length === 0 && (
         <p className="text-sm text-muted-foreground">
           No huddles yet. A team leader starts one with <code>canopy huddle plan</code>; its rounds and the

@@ -1,6 +1,6 @@
 import type { JSX, ReactNode } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { Segmented } from 'canopy-ui/ui'
+import { Segmented, Loading } from 'canopy-ui/ui'
 
 import { getWorkspacePulse, type WorkspacePulseOut } from '@/api/pulse'
 import { Td, Th } from '@/components/DataTable'
@@ -69,7 +69,7 @@ function Counted({ slug, weeks, view, search, put }: {
 }): JSX.Element {
   const { data, error } = useLoad(() => getWorkspacePulse(slug, weeks), [slug, weeks])
   if (error) return <p className="text-[13px] text-destructive">{error.message}</p>
-  if (!data) return <p className="text-[13px] text-muted-foreground">Loading…</p>
+  if (!data) return <Loading />
   if (view === 'all') return <Pulse p={data} />
   return (
     <PulseOverview p={data} picked={Object.fromEntries(data.lenses.map((l) => [l.key, search.get(l.key) ?? '']))}

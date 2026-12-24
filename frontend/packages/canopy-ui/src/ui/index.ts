@@ -11,6 +11,7 @@ export { Segmented, type SegmentedOption } from './segmented'
 export { CopyButton } from './copy-button'
 export { IconButton } from './icon-button'
 export { Input } from './input'
+export { Loading } from './loading'
 export { Skeleton } from './skeleton'
 export { Textarea } from './textarea'
 export {

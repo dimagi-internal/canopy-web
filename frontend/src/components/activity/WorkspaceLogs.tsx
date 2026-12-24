@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Loading } from 'canopy-ui/ui';
 import { listEvents, listMcpCalls, type LogEvent, type McpCall } from "@/api/logs";
 import { relativeAge } from "@/lib/relativeAge";
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -33,7 +34,7 @@ export function EventLogTable() {
   const { rows, error } = useLoad<LogEvent>(() => listEvents(100), []);
   const now = new Date();
   if (error) return <p className="text-sm text-destructive">{error}</p>;
-  if (rows === null) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (rows === null) return <Loading />;
   if (rows.length === 0) {
     return (
       <p className="text-sm text-muted-foreground" data-testid="event-log-empty">
@@ -88,7 +89,7 @@ export function McpCallsTable() {
       {error ? (
         <p className="text-sm text-destructive">{error}</p>
       ) : rows === null ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Loading />
       ) : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground" data-testid="mcp-calls-empty">
           No calls. Admins and owners see every MCP call made in their workspace; everyone sees their own.

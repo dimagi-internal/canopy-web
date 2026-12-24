@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { StatusBadge } from 'canopy-ui/ui'
+import { StatusBadge, Loading } from 'canopy-ui/ui'
 
 import { listRunnerFleets, type RunnerFleetOut } from '@/api/runnerFleets'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -27,7 +27,7 @@ export function RunnerFleetsPage(): JSX.Element {
       <TopologyViews />
       <PageHeader title="Fleets" subtitle="Groups of cloud machines that canopy grows, shrinks and replaces for you. You see the ones you own." />
       {!fleets && error && <p className="text-[13px] text-destructive">{error.message}</p>}
-      {!fleets && !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
+      {!fleets && !error && <Loading />}
       {fleets?.length === 0 && (
         <EmptyState title="You own no fleet.">
           One is made from a terminal with <code>runner/ec2/fleet.sh up</code>, and approved with your passkey.

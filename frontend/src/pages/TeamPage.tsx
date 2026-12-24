@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Link, useParams } from 'react-router-dom'
 
 import { getTeam, type TeamPageOut } from '@/api/workspaces'
@@ -29,7 +30,7 @@ export function TeamPage(): JSX.Element | null {
       </p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {team === null ? (
-        !error && <div className="h-16 animate-pulse rounded-lg bg-muted" />
+        !error && <Loading rows={2} />
       ) : (
         <>
           <TeamPurpose team={team} onSaved={setTeam} />

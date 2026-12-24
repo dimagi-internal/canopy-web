@@ -1,6 +1,6 @@
 import { useMemo, useState, type JSX } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Segmented, StatusBadge } from 'canopy-ui/ui'
+import { Button, Segmented, StatusBadge, Loading } from 'canopy-ui/ui'
 
 import { listMachines, type MachineFleetOut, type MachineOut } from '@/api/machines'
 import { listInstalledApps } from '@/api/workspaceApps'
@@ -30,7 +30,7 @@ export function MachinesPage(): JSX.Element {
       <CostLink workspace={workspace} />
       {data ? <Fleet fleet={data} workspace={workspace} search={search} onZoom={zoom} />
         : error ? <p className="text-[13px] text-destructive">{error.message}</p>
-          : <p className="text-[13px] text-muted-foreground">Loading…</p>}
+          : <Loading />}
     </div>
   )
 }
@@ -177,25 +177,27 @@ function Agents({ fleet }: { fleet: MachineFleetOut }): JSX.Element {
         Each run’s highest moment, counting everything it started. “Measured” is how many of the runs reported it.
       </p>
       {fleet.agents.length === 0 ? <p className="text-[12px] text-muted-foreground">Nothing ran in this range.</p> : (
-        <table className="w-full max-w-3xl text-[12px]" data-testid="machine-agents">
-          <thead><Tr head="plain">
-            <Th density="compact-gap">Agent</Th><Th density="compact-gap" align="right">Runs</Th>
-            <Th density="compact-gap" align="right">Measured</Th><Th density="compact-gap" align="right">Half stay under</Th>
-            <Th density="compact-gap" align="right">9 in 10 stay under</Th><Th density="compact" align="right">Largest</Th>
-          </Tr></thead>
-          <tbody>
-            {fleet.agents.map((a) => (
-              <Tr key={a.agent} rule="bottom-last">
-                <Td density="compact-gap">{a.agent || 'No agent'}</Td>
-                <Td density="compact-gap" align="right" numeric>{a.turns}</Td>
-                <Td density="compact-gap" align="right" numeric>{a.measured}</Td>
-                <Td density="compact-gap" align="right" numeric>{size(a.median_peak_mb)}</Td>
-                <Td density="compact-gap" align="right" numeric>{size(a.p90_peak_mb)}</Td>
-                <Td density="compact" align="right" numeric>{size(a.max_peak_mb)}</Td>
-              </Tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full max-w-3xl text-[12px]" data-testid="machine-agents">
+            <thead><Tr head="plain">
+              <Th density="compact-gap">Agent</Th><Th density="compact-gap" align="right">Runs</Th>
+              <Th density="compact-gap" align="right">Measured</Th><Th density="compact-gap" align="right">Half stay under</Th>
+              <Th density="compact-gap" align="right">9 in 10 stay under</Th><Th density="compact" align="right">Largest</Th>
+            </Tr></thead>
+            <tbody>
+              {fleet.agents.map((a) => (
+                <Tr key={a.agent} rule="bottom-last">
+                  <Td density="compact-gap">{a.agent || 'No agent'}</Td>
+                  <Td density="compact-gap" align="right" numeric>{a.turns}</Td>
+                  <Td density="compact-gap" align="right" numeric>{a.measured}</Td>
+                  <Td density="compact-gap" align="right" numeric>{size(a.median_peak_mb)}</Td>
+                  <Td density="compact-gap" align="right" numeric>{size(a.p90_peak_mb)}</Td>
+                  <Td density="compact" align="right" numeric>{size(a.max_peak_mb)}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   )
@@ -211,24 +213,26 @@ function PluginServers({ servers: s }: { servers: MachineFleetOut['servers'] }):
         Over {s.turns} runs that recorded it. A typical run holds {size(s.median_unused_mb)} for servers it never calls.
       </p>
       {s.servers.length > 0 && (
-        <table className="w-full max-w-3xl text-[12px]" data-testid="plugin-servers">
-          <thead><Tr head="plain">
-            <Th density="compact-gap">Plugin</Th><Th density="compact-gap">Server</Th>
-            <Th density="compact-gap" align="right">Runs that started it</Th>
-            <Th density="compact-gap" align="right">Runs that used it</Th>
-            <Th density="compact" align="right">Typical memory</Th>
-          </Tr></thead>
-          <tbody>
-            {s.servers.map((v) => (
-              <Tr key={`${v.plugin}/${v.name}`} rule="bottom-last">
-                <Td density="compact-gap">{v.plugin}</Td><Td density="compact-gap">{v.name}</Td>
-                <Td density="compact-gap" align="right" numeric>{v.started}</Td>
-                <Td density="compact-gap" align="right" numeric>{v.used}</Td>
-                <Td density="compact" align="right" numeric>{size(v.median_mb)}</Td>
-              </Tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full max-w-3xl text-[12px]" data-testid="plugin-servers">
+            <thead><Tr head="plain">
+              <Th density="compact-gap">Plugin</Th><Th density="compact-gap">Server</Th>
+              <Th density="compact-gap" align="right">Runs that started it</Th>
+              <Th density="compact-gap" align="right">Runs that used it</Th>
+              <Th density="compact" align="right">Typical memory</Th>
+            </Tr></thead>
+            <tbody>
+              {s.servers.map((v) => (
+                <Tr key={`${v.plugin}/${v.name}`} rule="bottom-last">
+                  <Td density="compact-gap">{v.plugin}</Td><Td density="compact-gap">{v.name}</Td>
+                  <Td density="compact-gap" align="right" numeric>{v.started}</Td>
+                  <Td density="compact-gap" align="right" numeric>{v.used}</Td>
+                  <Td density="compact" align="right" numeric>{size(v.median_mb)}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   )

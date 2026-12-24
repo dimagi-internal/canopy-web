@@ -10,7 +10,7 @@
  * and signs in, in the extension (`SigninPathChoice`). Design: docs/architecture/browser-extension.md.
  */
 import { ArrowLeft, ChevronRight, ExternalLink, LayoutGrid } from 'lucide-react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import type { BrowserHomeApp } from '@/api/workspaceApps'
 import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -73,7 +73,7 @@ export function AppPicker({ apps, error, noMatch, tabHost, back, onOpen, onOpenC
         {error ? (
           <p className="text-sm text-destructive">{error}</p>
         ) : apps === null ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <Loading />
         ) : apps.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground" data-testid="no-apps">
             None of your apps has a page for this panel yet. Apps are installed and set up on Canopy.

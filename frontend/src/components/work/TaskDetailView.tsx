@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Bot, ExternalLink, Link2, X } from 'lucide-react'
-import { Button, StatusBadge } from 'canopy-ui/ui'
+import { Button, StatusBadge, Loading } from 'canopy-ui/ui'
 
 import {
   actOn,
@@ -124,7 +124,7 @@ export function TaskDetailView({
   )
 
   if (error) return <p className="p-6 text-sm text-destructive">{error}</p>
-  if (!task) return <p className="p-6 text-sm text-muted-foreground">Loading {taskKey}…</p>
+  if (!task) return <Loading label={`Loading ${taskKey}…`} rows={5} className="p-6" />
 
   const editable = task.may_edit
   const names = task.status_names

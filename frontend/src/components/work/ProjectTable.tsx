@@ -167,98 +167,100 @@ export function ProjectTable({
     <div className="overflow-x-auto rounded-lg border border-border bg-card" data-testid="project-table">
       {/* Fixed on a phone, so the one visible column is the table's width and its long
           names truncate inside it instead of widening it. */}
-      <table className="w-full table-fixed border-collapse text-[13px] sm:table-auto">
-        <thead className="border-b border-border">
-          <tr>
-            <Th density="tight" align="left" label className="pl-3">Project</Th>
-            <Th density="tight" align="left" label hideBelow="sm">Status</Th>
-            <Th density="tight" align="left" label hideBelow="sm">Health</Th>
-            <Th density="tight" align="left" label hideBelow="md">Lead</Th>
-            {showLeadAgent && <Th density="tight" align="left" label hideBelow="md">Lead agent</Th>}
-            <Th density="tight" align="left" label hideBelow="lg">Agents</Th>
-            <Th density="tight" align="left" label hideBelow="sm">Progress</Th>
-            <Th density="tight" align="right" label hideBelow="sm" title="Open tasks: Tasks, filtered to the project">Open</Th>
-            <Th density="tight" align="right" label hideBelow="sm" title="Its tasks waiting on you: Tasks, Waiting on you, filtered to the project">
-              Waiting on you
-            </Th>
-            <Th density="tight" align="left" label hideBelow="sm">Target</Th>
-            <Th density="tight" align="right" label hideBelow="md" className="pr-3">Updated</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {projects.map((p) => {
-            const others = (p.member_agents ?? []).filter((s) => s !== p.agent_slug)
-            return (
-              <Tr rule="bottom-last" key={p.id} data-project={p.address || p.id} className="hover:bg-muted/50">
-                <Td density="cozy-gutter" className="max-w-[22rem] pl-3">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <Link to={p.url} className="block truncate font-medium text-foreground hover:text-primary">
-                      {p.name}
-                    </Link>
-                    <PersonalBadge project={p} />
-                    <SpecialtyBadge project={p} />
-                    <WorkspaceBadge workspace={p.workspace} />
-                  </div>
-                  {(p.use_when || p.outcome) && (
-                    <div className="truncate text-[12px] text-muted-foreground">
-                      {p.use_when ? `Use when ${p.use_when}` : p.outcome}
+      <div className="overflow-x-auto">
+        <table className="w-full table-fixed border-collapse text-[13px] sm:table-auto">
+          <thead className="border-b border-border">
+            <tr>
+              <Th density="tight" align="left" label className="pl-3">Project</Th>
+              <Th density="tight" align="left" label hideBelow="sm">Status</Th>
+              <Th density="tight" align="left" label hideBelow="sm">Health</Th>
+              <Th density="tight" align="left" label hideBelow="md">Lead</Th>
+              {showLeadAgent && <Th density="tight" align="left" label hideBelow="md">Lead agent</Th>}
+              <Th density="tight" align="left" label hideBelow="lg">Agents</Th>
+              <Th density="tight" align="left" label hideBelow="sm">Progress</Th>
+              <Th density="tight" align="right" label hideBelow="sm" title="Open tasks: Tasks, filtered to the project">Open</Th>
+              <Th density="tight" align="right" label hideBelow="sm" title="Its tasks waiting on you: Tasks, Waiting on you, filtered to the project">
+                Waiting on you
+              </Th>
+              <Th density="tight" align="left" label hideBelow="sm">Target</Th>
+              <Th density="tight" align="right" label hideBelow="md" className="pr-3">Updated</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {projects.map((p) => {
+              const others = (p.member_agents ?? []).filter((s) => s !== p.agent_slug)
+              return (
+                <Tr rule="bottom-last" key={p.id} data-project={p.address || p.id} className="hover:bg-muted/50">
+                  <Td density="cozy-gutter" className="max-w-[22rem] pl-3">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <Link to={p.url} className="block truncate font-medium text-foreground hover:text-primary">
+                        {p.name}
+                      </Link>
+                      <PersonalBadge project={p} />
+                      <SpecialtyBadge project={p} />
+                      <WorkspaceBadge workspace={p.workspace} />
                     </div>
-                  )}
-                  {/* A phone's card: status, health, progress and what waits, the columns
-                      hidden below sm. */}
-                  <PhoneLine data-testid={`phone-line-${p.address || p.id}`}>
-                    <ProjectStatusBadge status={p.status} />
-                    {p.health && <HealthBadge project={p} missing={false} />}
-                    {p.task_count > 0 && <ProgressBar done={p.done_task_count} total={p.task_count} />}
-                    {p.waiting_on_you > 0 && <span className="font-medium text-warning">{p.waiting_on_you} waiting on you</span>}
-                  </PhoneLine>
-                </Td>
-                <Td density="tight" hideBelow="sm">
-                  <ProjectStatusBadge status={p.status} />
-                </Td>
-                <Td density="tight" hideBelow="sm">
-                  {p.health ? <HealthBadge project={p} missing={false} /> : <EmptyValue />}
-                </Td>
-                <Td density="tight" hideBelow="md" className="max-w-[9rem]">
-                  {p.owner_email ? <PersonName email={p.owner_email} /> : <EmptyValue />}
-                </Td>
-                {showLeadAgent && (
-                  <Td density="tight" hideBelow="md" className="max-w-[9rem]">
-                    {p.agent_slug ? <AgentName slug={p.agent_slug} /> : <EmptyValue />}
+                    {(p.use_when || p.outcome) && (
+                      <div className="truncate text-[12px] text-muted-foreground">
+                        {p.use_when ? `Use when ${p.use_when}` : p.outcome}
+                      </div>
+                    )}
+                    {/* A phone's card: status, health, progress and what waits, the columns
+                        hidden below sm. */}
+                    <PhoneLine data-testid={`phone-line-${p.address || p.id}`}>
+                      <ProjectStatusBadge status={p.status} />
+                      {p.health && <HealthBadge project={p} missing={false} />}
+                      {p.task_count > 0 && <ProgressBar done={p.done_task_count} total={p.task_count} />}
+                      {p.waiting_on_you > 0 && <span className="font-medium text-warning">{p.waiting_on_you} waiting on you</span>}
+                    </PhoneLine>
                   </Td>
-                )}
-                <Td density="tight" hideBelow="lg" className="max-w-[10rem]">
-                  {others.length ? <AgentList slugs={others} max={2} /> : <EmptyValue />}
-                </Td>
-                <Td density="tight" hideBelow="sm">
-                  {p.task_count > 0 ? <ProgressBar done={p.done_task_count} total={p.task_count} /> : <EmptyValue title="No tasks yet" />}
-                </Td>
-                <Td density="tight" numeric align="right" hideBelow="sm">
-                  <TaskCount n={p.open_task_count} to={projectTasksPath(p, 'all')} label="open tasks" />
-                </Td>
-                <Td
-                  density="tight"
-                  align="right"
-                  numeric
-                  hideBelow="sm"
-                  className={p.waiting_on_you ? 'font-medium text-warning' : 'text-muted-foreground'}
-                >
-                  <TaskCount n={p.waiting_on_you} to={projectTasksPath(p, 'waiting')} label="tasks waiting on you" />
-                </Td>
-                <Td density="tight" tone="secondary" nowrap hideBelow="sm" className="text-[12px]">
-                  {shortDate(p.target_date) || <EmptyValue />}
-                </Td>
-                <Td density="cozy" tone="muted" nowrap align="right" hideBelow="md"
-                  className="pl-2 pr-3 text-[11.5px]"
-                  title={p.updated_at}
-                >
-                  {relativeAge(p.updated_at, new Date(), { seconds: false })}
-                </Td>
-              </Tr>
-            )
-          })}
-        </tbody>
-      </table>
+                  <Td density="tight" hideBelow="sm">
+                    <ProjectStatusBadge status={p.status} />
+                  </Td>
+                  <Td density="tight" hideBelow="sm">
+                    {p.health ? <HealthBadge project={p} missing={false} /> : <EmptyValue />}
+                  </Td>
+                  <Td density="tight" hideBelow="md" className="max-w-[9rem]">
+                    {p.owner_email ? <PersonName email={p.owner_email} /> : <EmptyValue />}
+                  </Td>
+                  {showLeadAgent && (
+                    <Td density="tight" hideBelow="md" className="max-w-[9rem]">
+                      {p.agent_slug ? <AgentName slug={p.agent_slug} /> : <EmptyValue />}
+                    </Td>
+                  )}
+                  <Td density="tight" hideBelow="lg" className="max-w-[10rem]">
+                    {others.length ? <AgentList slugs={others} max={2} /> : <EmptyValue />}
+                  </Td>
+                  <Td density="tight" hideBelow="sm">
+                    {p.task_count > 0 ? <ProgressBar done={p.done_task_count} total={p.task_count} /> : <EmptyValue title="No tasks yet" />}
+                  </Td>
+                  <Td density="tight" numeric align="right" hideBelow="sm">
+                    <TaskCount n={p.open_task_count} to={projectTasksPath(p, 'all')} label="open tasks" />
+                  </Td>
+                  <Td
+                    density="tight"
+                    align="right"
+                    numeric
+                    hideBelow="sm"
+                    className={p.waiting_on_you ? 'font-medium text-warning' : 'text-muted-foreground'}
+                  >
+                    <TaskCount n={p.waiting_on_you} to={projectTasksPath(p, 'waiting')} label="tasks waiting on you" />
+                  </Td>
+                  <Td density="tight" tone="secondary" nowrap hideBelow="sm" className="text-[12px]">
+                    {shortDate(p.target_date) || <EmptyValue />}
+                  </Td>
+                  <Td density="cozy" tone="muted" nowrap align="right" hideBelow="md"
+                    className="pl-2 pr-3 text-[11.5px]"
+                    title={p.updated_at}
+                  >
+                    {relativeAge(p.updated_at, new Date(), { seconds: false })}
+                  </Td>
+                </Tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

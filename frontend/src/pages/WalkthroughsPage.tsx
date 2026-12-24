@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Link, useSearchParams } from 'react-router-dom'
 import { PageHeader } from '@/components/PageHeader'
 import {
@@ -112,7 +113,7 @@ export function WalkthroughsPage() {
         <div className="text-destructive text-sm mb-3">Failed: {error}</div>
       )}
       {items === null && !error && (
-        <div className="text-muted-foreground text-sm">Loading…</div>
+        <Loading />
       )}
       {items && items.length === 0 && (
         <div className="text-muted-foreground text-sm">No walkthroughs match.</div>

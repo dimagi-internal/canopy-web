@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { getCsrfToken } from '@/api/base'
 import { connectionStartAction, listMyConnections, type OwnAgentOut } from '@/api/connections'
 import { getInstalledApp } from '@/api/workspaceApps'
@@ -118,7 +118,7 @@ export function AllowAccessPage(): JSX.Element {
     return () => { cancelled = true }
   }, [askerWorkspace, askerKey, provider, title])
 
-  if (ownAgentSlug && ownAgent === undefined) return <p className="text-sm text-muted-foreground">Loading…</p>
+  if (ownAgentSlug && ownAgent === undefined) return <Loading />
   if (ownAgentSlug && ownAgent?.slug === ownAgentSlug) {
     return <UseTheAgentsConnection agent={ownAgent} title={title} returnTo={returnTo} />
   }

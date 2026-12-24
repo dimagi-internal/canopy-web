@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getPublicApp, getPublicFeed, type PublicApp } from '@/api/workspaceApps'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -56,7 +57,7 @@ export default function PublicAppPage() {
   }, [app, workspace, appKey, pageSlugNow, shownId])
 
   if (missing) return <div className="mx-auto max-w-xl p-10 text-center text-muted-foreground">This page is not available.</div>
-  if (!app) return <div className="p-10 text-center text-sm text-muted-foreground">Loading…</div>
+  if (!app) return <Loading rows={5} className="p-10" />
 
   const page = app.pages.find((p) => p.slug === pageSlug) ?? app.pages.find((p) => p.nav) ?? app.pages[0]
   const go = (slug: string, p: Record<string, string>) => {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Button, Segmented } from 'canopy-ui/ui'
+import { Button, Segmented, Loading } from 'canopy-ui/ui'
 import { PageHeader } from '@/components/PageHeader'
 import {
   getCatalog,
@@ -183,7 +183,7 @@ export function SystemPage() {
     return <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">Failed to load the catalog: {error}</div>
   }
   if (!catalog) {
-    return <div className="text-sm text-muted-foreground">Loading the catalog…</div>
+    return <Loading label="Loading the catalog…" />
   }
 
   const counts = catalog.counts

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Loading } from 'canopy-ui/ui';
 import { listTurnEvents, type TurnEvent } from "@/api/turns";
 
 /** Lazily loads the turn's event ledger on first expand; component unmounts on
@@ -16,7 +17,7 @@ export function EventLedger({ turnId }: { turnId: string }) {
   }, [turnId]);
 
   if (error) return <p className="text-xs text-destructive">{error}</p>;
-  if (events === null) return <p className="text-xs text-muted-foreground">Loading events…</p>;
+  if (events === null) return <Loading label="Loading events…" rows={2} />;
   if (events.length === 0) return <p className="text-xs text-muted-foreground">No events recorded.</p>;
 
   return (

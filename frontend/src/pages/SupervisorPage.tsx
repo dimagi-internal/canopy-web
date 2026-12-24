@@ -38,7 +38,7 @@ import { ChatSessionsPanel } from '@/components/chat/ChatSessionsPanel'
 import { InstallPrompt } from '@/pwa/InstallPrompt'
 import { PushToggle } from '@/pwa/PushToggle'
 import { setBadge } from '@/pwa/usePush'
-import { Skeleton } from 'canopy-ui'
+import { Loading } from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { runnerHref } from '../lib/scopedLinks'
@@ -356,7 +356,7 @@ export default function SupervisorPage(): JSX.Element {
         (errs.waiting ? (
           <BandError message={errs.waiting} />
         ) : waiting === null ? (
-          <Skeleton className="h-24 w-full" />
+          <Loading />
         ) : (
           <WaitingOnYou
             tasks={waiting}
@@ -376,10 +376,7 @@ export default function SupervisorPage(): JSX.Element {
           {errs.agents ? (
             <BandError message={errs.agents} />
           ) : agents === null ? (
-            <div className="flex flex-col gap-2">
-              <Skeleton className="h-16 w-full" />
-              <Skeleton className="h-16 w-full" />
-            </div>
+            <Loading />
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {agents.map((a) => (
@@ -413,7 +410,7 @@ export default function SupervisorPage(): JSX.Element {
           {errs.runners ? (
             <BandError message={errs.runners} />
           ) : renderRunners === null ? (
-            <Skeleton className="h-12 w-full" />
+            <Loading rows={2} />
           ) : (
             <RunnerStatus runners={renderRunners} onSelect={(r) => navigate(runnerHref(r))} />
           )}

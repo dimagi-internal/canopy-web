@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
 
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import {
   changeAgentRole,
   createAgentRole,
@@ -110,7 +110,7 @@ export function WorkspaceAgentRolesPage(): JSX.Element {
     return error ? (
       <p role="alert" className="m-0 text-[12px] text-destructive">{error}</p>
     ) : (
-      <div className="h-24 animate-pulse rounded-lg bg-muted" />
+      <Loading />
     )
   }
 
@@ -129,82 +129,84 @@ export function WorkspaceAgentRolesPage(): JSX.Element {
         you give out: they come from who the agent belongs to.
       </p>
 
-      <table className="w-full text-[12px]" data-testid="agent-roles-table">
-        <thead className="text-left text-muted-foreground">
-          <Tr rule="bottom">
-            <Th density="compact-gap">Role</Th>
-            <Th density="compact-gap">What it can do</Th>
-            <Th density="compact-gap">Defined on</Th>
-            <Th density="compact-gap">In use</Th>
-            <Th weight="inherit" />
-          </Tr>
-        </thead>
-        <tbody>
-          {data.roles.map((r) => (
-            <Tr rule="bottom-soft" top key={r.key} data-testid={`agent-role-${r.key}`}>
-              <Td density="cozy-gap" tone="foreground">
-                {r.label}
-                <span className="ml-1 text-[11px] text-muted-foreground">{r.key}</span>
-                {r.builtin && (
-                  <span className="ml-1 rounded border border-border px-1 text-[11px] text-muted-foreground">built in</span>
-                )}
-              </Td>
-              <Td density="cozy-gap" tone="secondary">
-                {r.can.length ? `Can ${r.can.join(', ')}` : ''}
-                {r.description ? <span className="block text-muted-foreground">{r.description}</span> : null}
-              </Td>
-              <Td density="cozy-gap" tone="muted">{r.defined_on}</Td>
-              <Td density="cozy-gap" tone="muted" nowrap>
-                {r.in_use.lines === 0
-                  ? 'not used'
-                  : `${r.in_use.lines} line${r.in_use.lines === 1 ? '' : 's'} · ${r.in_use.agents} agent${r.in_use.agents === 1 ? '' : 's'}${r.in_use.defaults ? ` · ${r.in_use.defaults} default${r.in_use.defaults === 1 ? '' : 's'}` : ''}`}
-              </Td>
-              <Td density="cozy" nowrap align="right">
-                {data.can_edit && (
-                  <>
-                    {r.can_edit && own(r) && (
-                      <Button variant="link" size="inline" className="px-2" disabled={busy}
-                        aria-label={`Edit ${r.label}`}
-                        onClick={() => { setDraft(draftFrom(r, false)); setKeyTouched(true) }}>
-                        Edit
-                      </Button>
-                    )}
-                    <Button variant="link" size="inline" className="px-2" disabled={busy}
-                      aria-label={`Copy ${r.label}`}
-                      onClick={() => { setDraft(draftFrom(r, true)); setKeyTouched(false) }}>
-                      Copy
-                    </Button>
-                    {r.builtin && own(r) && (
-                      <Button variant="link" size="inline" className="px-2" disabled={busy}
-                        aria-label={`Reset ${r.label} to its defaults`}
-                        onClick={() => void act(() => resetAgentRole(workspace, r.key))}>
-                        Reset
-                      </Button>
-                    )}
-                    {!r.builtin && own(r) && (
-                      <Button variant="link-danger" size="inline" className="px-2"
-                        disabled={busy} aria-label={`Delete ${r.label}`}
-                        onClick={() => { setDeleting(r.key); setReassign('') }}>
-                        Delete
-                      </Button>
-                    )}
-                  </>
-                )}
-              </Td>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12px]" data-testid="agent-roles-table">
+          <thead className="text-left text-muted-foreground">
+            <Tr rule="bottom">
+              <Th density="compact-gap">Role</Th>
+              <Th density="compact-gap">What it can do</Th>
+              <Th density="compact-gap">Defined on</Th>
+              <Th density="compact-gap">In use</Th>
+              <Th weight="inherit" />
             </Tr>
-          ))}
-          {data.fixed.map((f) => (
-            <Tr rule="bottom-soft" top key={f.key} data-testid={`agent-role-fixed-${f.key}`}>
-              <Td density="cozy-gap" tone="foreground">
-                {f.label}
-                <span className="ml-1 rounded border border-border px-1 text-[11px] text-muted-foreground">fixed</span>
-              </Td>
-              <Td density="cozy-gap" tone="secondary">{f.can.length ? `Can ${f.can.join(', ')}` : ''}</Td>
-              <Td density="cozy-gap" tone="muted" colSpan={3}>Comes from who the agent belongs to: {f.why}. Not a line.</Td>
-            </Tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {data.roles.map((r) => (
+              <Tr rule="bottom-soft" top key={r.key} data-testid={`agent-role-${r.key}`}>
+                <Td density="cozy-gap" tone="foreground">
+                  {r.label}
+                  <span className="ml-1 text-[11px] text-muted-foreground">{r.key}</span>
+                  {r.builtin && (
+                    <span className="ml-1 rounded border border-border px-1 text-[11px] text-muted-foreground">built in</span>
+                  )}
+                </Td>
+                <Td density="cozy-gap" tone="secondary">
+                  {r.can.length ? `Can ${r.can.join(', ')}` : ''}
+                  {r.description ? <span className="block text-muted-foreground">{r.description}</span> : null}
+                </Td>
+                <Td density="cozy-gap" tone="muted">{r.defined_on}</Td>
+                <Td density="cozy-gap" tone="muted" nowrap>
+                  {r.in_use.lines === 0
+                    ? 'not used'
+                    : `${r.in_use.lines} line${r.in_use.lines === 1 ? '' : 's'} · ${r.in_use.agents} agent${r.in_use.agents === 1 ? '' : 's'}${r.in_use.defaults ? ` · ${r.in_use.defaults} default${r.in_use.defaults === 1 ? '' : 's'}` : ''}`}
+                </Td>
+                <Td density="cozy" nowrap align="right">
+                  {data.can_edit && (
+                    <>
+                      {r.can_edit && own(r) && (
+                        <Button variant="link" size="inline" className="px-2" disabled={busy}
+                          aria-label={`Edit ${r.label}`}
+                          onClick={() => { setDraft(draftFrom(r, false)); setKeyTouched(true) }}>
+                          Edit
+                        </Button>
+                      )}
+                      <Button variant="link" size="inline" className="px-2" disabled={busy}
+                        aria-label={`Copy ${r.label}`}
+                        onClick={() => { setDraft(draftFrom(r, true)); setKeyTouched(false) }}>
+                        Copy
+                      </Button>
+                      {r.builtin && own(r) && (
+                        <Button variant="link" size="inline" className="px-2" disabled={busy}
+                          aria-label={`Reset ${r.label} to its defaults`}
+                          onClick={() => void act(() => resetAgentRole(workspace, r.key))}>
+                          Reset
+                        </Button>
+                      )}
+                      {!r.builtin && own(r) && (
+                        <Button variant="link-danger" size="inline" className="px-2"
+                          disabled={busy} aria-label={`Delete ${r.label}`}
+                          onClick={() => { setDeleting(r.key); setReassign('') }}>
+                          Delete
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </Td>
+              </Tr>
+            ))}
+            {data.fixed.map((f) => (
+              <Tr rule="bottom-soft" top key={f.key} data-testid={`agent-role-fixed-${f.key}`}>
+                <Td density="cozy-gap" tone="foreground">
+                  {f.label}
+                  <span className="ml-1 rounded border border-border px-1 text-[11px] text-muted-foreground">fixed</span>
+                </Td>
+                <Td density="cozy-gap" tone="secondary">{f.can.length ? `Can ${f.can.join(', ')}` : ''}</Td>
+                <Td density="cozy-gap" tone="muted" colSpan={3}>Comes from who the agent belongs to: {f.why}. Not a line.</Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       {deleting && (
         <div className="rounded-md border border-border p-3 text-[12px]" data-testid="agent-role-delete">

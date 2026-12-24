@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { runnerFlagLabel } from '@/components/chat/runnerEligibility'
 import {
   getHostSiteNeeds,
@@ -76,38 +77,40 @@ export function SiteNeedsTable({ needs }: { needs: SiteNeeds }): JSX.Element {
           Showing the last copy canopy could verify; refreshing failed — {needs.reason}
         </p>
       )}
-      <table className="w-full border-collapse text-xs">
-        <thead>
-          <Tr rule="bottom" head="plain">
-            <Th density="compact-gutter" weight="normal">Agent</Th>
-            <Th density="compact-gutter" weight="normal">Offered on the site</Th>
-            <Th density="compact-gutter" weight="normal">Sensitive data</Th>
-            <Th density="compact-gutter" weight="normal">Ready</Th>
-            <Th density="compact-gutter" weight="normal">Can handle sensitive data</Th>
-          </Tr>
-        </thead>
-        <tbody>
-          {needs.agents.map((a) => (
-            <Tr
-              rule="bottom-last"
-              top
-              key={a.slug}
-              data-attention={needsAttention(a) || undefined}
-              className={needsAttention(a) ? 'bg-destructive/5' : undefined}
-            >
-              <Td density="compact-gutter" tone="foreground">
-                <a href={a.url} className="hover:underline">
-                  {a.name}
-                </a>
-              </Td>
-              <Td density="compact-gutter"><Tick on={a.offered} /></Td>
-              <Td density="compact-gutter"><Tick on={a.sensitive_data} /></Td>
-              <Td density="compact-gutter"><Tick on={a.ready} /></Td>
-              <Td density="compact-gutter"><CanHandle agent={a} /></Td>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <Tr rule="bottom" head="plain">
+              <Th density="compact-gutter" weight="normal">Agent</Th>
+              <Th density="compact-gutter" weight="normal">Offered on the site</Th>
+              <Th density="compact-gutter" weight="normal">Sensitive data</Th>
+              <Th density="compact-gutter" weight="normal">Ready</Th>
+              <Th density="compact-gutter" weight="normal">Can handle sensitive data</Th>
             </Tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {needs.agents.map((a) => (
+              <Tr
+                rule="bottom-last"
+                top
+                key={a.slug}
+                data-attention={needsAttention(a) || undefined}
+                className={needsAttention(a) ? 'bg-destructive/5' : undefined}
+              >
+                <Td density="compact-gutter" tone="foreground">
+                  <a href={a.url} className="hover:underline">
+                    {a.name}
+                  </a>
+                </Td>
+                <Td density="compact-gutter"><Tick on={a.offered} /></Td>
+                <Td density="compact-gutter"><Tick on={a.sensitive_data} /></Td>
+                <Td density="compact-gutter"><Tick on={a.ready} /></Td>
+                <Td density="compact-gutter"><CanHandle agent={a} /></Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <p className="text-xs text-muted-foreground">
         {asks
           ? `For sensitive data, this site requires ${asks}.`
@@ -133,24 +136,26 @@ export function SiteNeedsTable({ needs }: { needs: SiteNeeds }): JSX.Element {
             Pages this site draws agents on ({needs.pages.length}) — the site&apos;s own description; canopy
             shows it for reference
           </summary>
-          <table className="mt-1 w-full border-collapse">
-            <thead>
-              <Tr rule="bottom" head="plain">
-                <Th density="compact-gutter" weight="normal">Page</Th>
-                <Th density="compact-gutter" weight="normal">Key</Th>
-                <Th density="compact-gutter" weight="normal">Scopes</Th>
-              </Tr>
-            </thead>
-            <tbody>
-              {needs.pages.map((p) => (
-                <Tr rule="bottom-last" top key={p.key}>
-                  <Td density="compact-gutter" tone="foreground">{p.title || p.key}</Td>
-                  <Td density="compact-gutter" tone="muted" mono>{p.key}</Td>
-                  <Td density="compact-gutter" tone="muted" mono>{p.scopes.join(' ')}</Td>
+          <div className="overflow-x-auto">
+            <table className="mt-1 w-full border-collapse">
+              <thead>
+                <Tr rule="bottom" head="plain">
+                  <Th density="compact-gutter" weight="normal">Page</Th>
+                  <Th density="compact-gutter" weight="normal">Key</Th>
+                  <Th density="compact-gutter" weight="normal">Scopes</Th>
                 </Tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {needs.pages.map((p) => (
+                  <Tr rule="bottom-last" top key={p.key}>
+                    <Td density="compact-gutter" tone="foreground">{p.title || p.key}</Td>
+                    <Td density="compact-gutter" tone="muted" mono>{p.key}</Td>
+                    <Td density="compact-gutter" tone="muted" mono>{p.scopes.join(' ')}</Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           <p className="mt-1 text-muted-foreground">
             The site enforces these scopes itself. Agents never need to know a site&apos;s pages: they declare
             only <code>sites:</code> and <code>data: sensitive</code>.
@@ -171,34 +176,36 @@ export function SurfacesTable({ surfaces }: { surfaces: readonly SiteSurface[] }
   return (
     <div className="space-y-1">
       <h4 className="text-xs text-foreground">Surfaces</h4>
-      <table className="w-full border-collapse text-xs">
-        <thead>
-          <Tr rule="bottom" head="plain">
-            <Th density="compact-gutter" weight="normal">Surface</Th>
-            <Th density="compact-gutter" weight="normal">Sensitive data</Th>
-            <Th density="compact-gutter" weight="normal">MCP server</Th>
-            <Th density="compact-gutter" weight="normal">People&apos;s records</Th>
-            <Th density="compact-gutter" weight="normal">Agents serving it</Th>
-          </Tr>
-        </thead>
-        <tbody>
-          {surfaces.map((s) => (
-            <Tr rule="bottom-last" top key={s.name}>
-              <Td density="compact-gutter" tone="foreground">
-                {s.title || s.name} <span className="text-muted-foreground">({s.name})</span>
-              </Td>
-              <Td density="compact-gutter"><Tick on={s.sensitive} /></Td>
-              <Td density="compact-gutter" tone="muted" mono>{s.mcp_resource || '—'}</Td>
-              <Td density="compact-gutter" tone="muted" mono>
-                {s.person_scheme ? `${s.person_scheme}://` : '—'}
-              </Td>
-              <Td density="compact-gutter" tone="muted">
-                {s.agents.length > 0 ? s.agents.join(', ') : 'none yet'}
-              </Td>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <Tr rule="bottom" head="plain">
+              <Th density="compact-gutter" weight="normal">Surface</Th>
+              <Th density="compact-gutter" weight="normal">Sensitive data</Th>
+              <Th density="compact-gutter" weight="normal">MCP server</Th>
+              <Th density="compact-gutter" weight="normal">People&apos;s records</Th>
+              <Th density="compact-gutter" weight="normal">Agents serving it</Th>
             </Tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {surfaces.map((s) => (
+              <Tr rule="bottom-last" top key={s.name}>
+                <Td density="compact-gutter" tone="foreground">
+                  {s.title || s.name} <span className="text-muted-foreground">({s.name})</span>
+                </Td>
+                <Td density="compact-gutter"><Tick on={s.sensitive} /></Td>
+                <Td density="compact-gutter" tone="muted" mono>{s.mcp_resource || '—'}</Td>
+                <Td density="compact-gutter" tone="muted" mono>
+                  {s.person_scheme ? `${s.person_scheme}://` : '—'}
+                </Td>
+                <Td density="compact-gutter" tone="muted">
+                  {s.agents.length > 0 ? s.agents.join(', ') : 'none yet'}
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <p className="text-muted-foreground text-xs">
         An agent serves a surface when its host site entry for this site names it. The site&apos;s
         own contacts reach it only on a surface without sensitive data.
@@ -255,7 +262,7 @@ export function SiteNeedsSection({ slug, app }: { slug: string; app: HostSite })
     <div className="space-y-2 border-t border-border pt-2">
       <h3 className="text-xs font-medium text-foreground">What this site asks of agents</h3>
       {error && <p className="text-xs text-destructive">{error}</p>}
-      {!needs && !error && <p className="text-xs text-muted-foreground">Loading…</p>}
+      {!needs && !error && <Loading rows={2} />}
       {needs && <SiteNeedsTable needs={needs} />}
     </div>
   )

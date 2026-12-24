@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Loading } from 'canopy-ui/ui';
 import { listTurnMessages, type TurnMessages } from "@/api/turns";
 
 /** What a turn did, read from its retained transcript. Used for turns with no
@@ -18,7 +19,7 @@ export function TurnTranscript({ turnId }: { turnId: string }) {
   }, [turnId]);
 
   if (error) return <p className="text-xs text-destructive">{error}</p>;
-  if (data === null) return <p className="text-xs text-muted-foreground">Loading transcript…</p>;
+  if (data === null) return <Loading label="Loading transcript…" rows={2} />;
   if (data.messages.length === 0) return <p className="text-xs text-muted-foreground">The transcript is empty.</p>;
 
   return (

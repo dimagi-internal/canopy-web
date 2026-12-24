@@ -153,18 +153,20 @@ export function RunnerRefreshStatus({ runner, now: fixedNow }: { runner: RunnerO
         </p>
       ))}
       {changes.length > 0 ? (
-        <table className="mt-2 text-[12px]" data-testid="runner-refresh-changes">
-          <tbody>
-            {changes.map((c) => (
-              <tr key={c.name} data-testid={`runner-refresh-change-${c.name}`}>
-                <Td density="none" tone="muted" className="pr-3">{c.name}</Td>
-                <Td density="none" tone="muted" mono className="pr-2 text-[11px]">{c.before || '?'}</Td>
-                <Td density="none" tone="muted" className="pr-2">→</Td>
-                <Td density="none" tone="foreground" mono className="text-[11px]">{c.after || '?'}</Td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="mt-2 text-[12px]" data-testid="runner-refresh-changes">
+            <tbody>
+              {changes.map((c) => (
+                <tr key={c.name} data-testid={`runner-refresh-change-${c.name}`}>
+                  <Td density="none" tone="muted" className="pr-3">{c.name}</Td>
+                  <Td density="none" tone="muted" mono className="pr-2 text-[11px]">{c.before || '?'}</Td>
+                  <Td density="none" tone="muted" className="pr-2">→</Td>
+                  <Td density="none" tone="foreground" mono className="text-[11px]">{c.after || '?'}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : (
         <p className="mt-1 text-[12px] text-foreground-secondary">It was already current: nothing it reports changed version.</p>
       )}

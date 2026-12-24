@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { ApiError } from '@/api/problem'
 import {
   approveRunnerFleetTree,
@@ -60,7 +60,7 @@ export function RunnerFleetTreeApprovePage(): JSX.Element | null {
       </div>
     )
   }
-  if (!tree) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (!tree) return <Loading className="max-w-2xl" />
 
   async function approve(rsaKey = false) {
     if (!treeId) return

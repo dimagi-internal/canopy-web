@@ -87,18 +87,20 @@ export function CredentialReadHistory({
         <p className="text-muted-foreground">{error ?? 'No reads recorded.'}</p>
       ) : (
         <>
-          <table className="w-full">
-            <tbody className="divide-y divide-border">
-              {groups.map((g) => (
-                <tr key={`${g.who}|${g.where}`}>
-                  <Td tone="foreground">{g.who}</Td>
-                  <Td tone="foreground">{g.where}</Td>
-                  <Td tone="muted">{g.count}×</Td>
-                  <Td tone="muted" align="right">last {relativeAge(g.lastAt)}</Td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <tbody className="divide-y divide-border">
+                {groups.map((g) => (
+                  <tr key={`${g.who}|${g.where}`}>
+                    <Td tone="foreground">{g.who}</Td>
+                    <Td tone="foreground">{g.where}</Td>
+                    <Td tone="muted">{g.count}×</Td>
+                    <Td tone="muted" align="right">last {relativeAge(g.lastAt)}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           <Button
             onClick={() => setRaw(!raw)}
             variant="link-muted" size="inline"
@@ -107,18 +109,20 @@ export function CredentialReadHistory({
             {raw ? 'Hide the individual reads' : `Show the ${reads.length} most recent reads`}
           </Button>
           {raw && (
-            <table className="w-full" data-testid={`cred-reads-raw-${row.name}`}>
-              <tbody className="divide-y divide-border">
-                {reads.map((r, i) => (
-                  <tr key={`${r.created_at}-${i}`} title={r.turn_id || undefined}>
-                    <Td tone="muted">{relativeAge(r.created_at)}</Td>
-                    <Td tone="foreground">{r.user_email || '—'}</Td>
-                    <Td tone="foreground">{r.runner_name || '—'}</Td>
-                    <Td tone="muted">{r.via}</Td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="w-full" data-testid={`cred-reads-raw-${row.name}`}>
+                <tbody className="divide-y divide-border">
+                  {reads.map((r, i) => (
+                    <tr key={`${r.created_at}-${i}`} title={r.turn_id || undefined}>
+                      <Td tone="muted">{relativeAge(r.created_at)}</Td>
+                      <Td tone="foreground">{r.user_email || '—'}</Td>
+                      <Td tone="foreground">{r.runner_name || '—'}</Td>
+                      <Td tone="muted">{r.via}</Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </>
       )}

@@ -2,7 +2,7 @@
 // with how often each is loaded, and who used it lately. What agents read (the guide) is one
 // click away in full.
 import { useState, type JSX } from 'react'
-import { Clamp } from 'canopy-ui/ui'
+import { Clamp, Loading } from 'canopy-ui/ui'
 
 import { getProjectFile, type ProjectFiles } from '@/api/work'
 import { errorText } from '@/api/problem'
@@ -157,7 +157,7 @@ function FileProse({ path, revision }: { path: string; revision: number }): JSX.
   const { workspace, handle } = useProject()
   const { data, error } = useLoad(() => getProjectFile(workspace, handle, path, revision), [workspace, handle, path, revision])
   if (error) return <p role="alert" className="text-[13px] text-destructive">{errorText(error, 'Could not read it')}</p>
-  if (data === null) return <div role="status" aria-label="Loading" className="h-24 animate-pulse rounded bg-muted" />
+  if (data === null) return <Loading />
   return <Markdown wrapped className="text-[13px] leading-relaxed text-foreground-secondary">{readable(data)}</Markdown>
 }
 

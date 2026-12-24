@@ -5,6 +5,7 @@
  * in step.
  */
 import { Component, createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Loading as SharedLoading } from 'canopy-ui/ui'
 import { Td, Th, Tr } from '@/components/DataTable'
 import type { AppTaskFilters } from '../protocol'
 
@@ -169,7 +170,7 @@ export function Empty({ children }: { children?: ReactNode }) {
 }
 
 export function Loading() {
-  return <div className="py-3 text-sm text-muted-foreground">Loading…</div>
+  return <SharedLoading className="py-3" />
 }
 
 const GRID_COLS: Record<number, string> = {

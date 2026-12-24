@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { StatusBadge } from 'canopy-ui/ui'
+import { StatusBadge, Loading } from 'canopy-ui/ui'
 import { PageHeader } from '@/components/PageHeader'
 import { listRecipes, type Recipe } from '@/api/recipes'
 import { errorText } from '@/api/problem'
@@ -41,50 +41,52 @@ export default function RecipesPage() {
       />
 
       {error && <div className="text-sm text-destructive">Couldn’t load recipes: {error}</div>}
-      {!error && rows === null && <div className="text-sm text-muted-foreground">Loading…</div>}
+      {!error && rows === null && <Loading />}
       {rows && rows.length === 0 && (
         <div className="text-sm text-muted-foreground">
           No recipes yet. An agent captures one from a piece of work with the <code>recipe-capture</code> skill.
         </div>
       )}
       {rows && rows.length > 0 && (
-        <table className="w-full border-collapse text-sm">
-          <thead>
-            <Tr rule="bottom" head="xs">
-              <Th density="tight">Recipe</Th>
-              <Th density="tight">For</Th>
-              <Th density="tight" align="right">Version</Th>
-              <Th density="tight" align="right">Runs</Th>
-              <Th density="tight">Last run</Th>
-            </Tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <Tr rule="bottom-last" top key={r.slug}>
-                <Td density="tight">
-                  <Link className="font-medium hover:underline" to={scoped(`/recipes/${r.slug}`)}>{r.title}</Link>
-                  {r.purpose && <div className="text-xs text-muted-foreground">{r.purpose}</div>}
-                </Td>
-                <Td density="tight"><ScopeBadge recipe={r} /></Td>
-                <Td density="tight" numeric align="right">{r.latest_version == null ? '—' : `v${r.latest_version}`}</Td>
-                <Td density="tight" numeric align="right">{r.run_count ?? 0}</Td>
-                <Td density="tight">
-                  {r.last_run ? (
-                    <>
-                      <Link className="text-[12px] font-medium hover:underline" to={scoped(`/recipes/${r.slug}/runs/${r.last_run.ext_id}`)}>
-                        {r.last_run.title?.trim() || `Run ${r.run_count ?? 1} · v${r.last_run.version}`}
-                      </Link>
-                      <span className="ml-1 text-[11px] text-muted-foreground">{shortDate(r.last_run.created_at)}</span>
-                      <MetricValues headline={r.last_run.headline} specs={specsFor(r.metrics, [r.last_run.headline])} limit={3} />
-                    </>
-                  ) : (
-                    <span className="text-muted-foreground">not run yet</span>
-                  )}
-                </Td>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <Tr rule="bottom" head="xs">
+                <Th density="tight">Recipe</Th>
+                <Th density="tight">For</Th>
+                <Th density="tight" align="right">Version</Th>
+                <Th density="tight" align="right">Runs</Th>
+                <Th density="tight">Last run</Th>
               </Tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <Tr rule="bottom-last" top key={r.slug}>
+                  <Td density="tight">
+                    <Link className="font-medium hover:underline" to={scoped(`/recipes/${r.slug}`)}>{r.title}</Link>
+                    {r.purpose && <div className="text-xs text-muted-foreground">{r.purpose}</div>}
+                  </Td>
+                  <Td density="tight"><ScopeBadge recipe={r} /></Td>
+                  <Td density="tight" numeric align="right">{r.latest_version == null ? '—' : `v${r.latest_version}`}</Td>
+                  <Td density="tight" numeric align="right">{r.run_count ?? 0}</Td>
+                  <Td density="tight">
+                    {r.last_run ? (
+                      <>
+                        <Link className="text-[12px] font-medium hover:underline" to={scoped(`/recipes/${r.slug}/runs/${r.last_run.ext_id}`)}>
+                          {r.last_run.title?.trim() || `Run ${r.run_count ?? 1} · v${r.last_run.version}`}
+                        </Link>
+                        <span className="ml-1 text-[11px] text-muted-foreground">{shortDate(r.last_run.created_at)}</span>
+                        <MetricValues headline={r.last_run.headline} specs={specsFor(r.metrics, [r.last_run.headline])} limit={3} />
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">not run yet</span>
+                    )}
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

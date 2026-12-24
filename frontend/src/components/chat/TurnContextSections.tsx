@@ -1,4 +1,5 @@
 import type { SessionContextFacts, SessionContexts, SessionInfo, TurnContextView, TurnRanAs } from "@/api/chat";
+import { Loading } from 'canopy-ui/ui';
 import { sentence } from "./RefusalNotice";
 import { Row, Section } from "./SessionInfoRows";
 import {
@@ -101,7 +102,7 @@ export function TurnContextNowSection({ loaded }: { loaded: Loaded<SessionContex
       testId="turn-context-now"
     >
       {loaded.state === "loading" ? (
-        <p className="text-muted-foreground">Loading…</p>
+        <Loading />
       ) : loaded.state === "error" ? (
         <p className="text-destructive" data-testid="turn-context-error">{loaded.message}</p>
       ) : loaded.data.turn_context ? (
@@ -221,7 +222,7 @@ function Trace({ ctx }: { ctx: TurnContextView }) {
 /** What one turn ran as, opened with the turn. "this turn ran as X; today it would be Y" when they differ. */
 export function TurnRanAsView({ loaded }: { loaded: Loaded<TurnRanAs> | undefined }) {
   if (!loaded || loaded.state === "loading") {
-    return <p className="text-muted-foreground" data-testid="turn-ran-as-loading">Loading what it ran as…</p>;
+    return <Loading label="Loading what it ran as…" data-testid="turn-ran-as-loading" />;
   }
   if (loaded.state === "error") {
     return <p className="text-destructive" data-testid="turn-ran-as-error">{loaded.message}</p>;

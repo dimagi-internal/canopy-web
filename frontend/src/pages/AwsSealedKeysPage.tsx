@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { PageHeader } from '@/components/PageHeader'
+import { Button, Loading } from 'canopy-ui/ui'
 import {
   deleteSealedKey, getAgentMachines, listSealedKeyHolders, listSealedRoles, putSealedKey,
   type AwsSealedHolder, type AwsSealedRole,
@@ -46,7 +47,7 @@ export function AwsSealedKeysPage(): JSX.Element {
   useEffect(() => { void load() }, [])
 
   if (error && !roles) return <p className="max-w-2xl text-sm text-destructive">{error}</p>
-  if (!roles) return <div className="h-32 max-w-3xl animate-pulse rounded-lg bg-muted" />
+  if (!roles) return <Loading className="max-w-3xl" />
   const current = roles.find((r) => r.role === role)
 
   const seal = async (accept = new Set<string>(), confirmed = new Set<string>()) => {
@@ -99,41 +100,42 @@ export function AwsSealedKeysPage(): JSX.Element {
 
   return (
     <div className="max-w-4xl space-y-4">
+      <PageHeader title="Sealed AWS keys" subtitle={<span className="block max-w-prose">
+        Each labs role’s own AWS key, sealed in your browser. canopy-web stores only ciphertext it cannot open:
+        approvers’ browsers make an agent’s keys from it on a passkey touch, and a standing agent’s machines
+        make their own. Deactivate a key in IAM when you replace or delete it here.
+      </span>} />
       <section className="rounded-lg border border-border bg-card p-4">
-        <h1 className="text-sm font-semibold text-foreground">Sealed AWS keys</h1>
-        <p className="mt-1 text-[12px] text-muted-foreground">
-          Each labs role&rsquo;s own AWS key, sealed in your browser. canopy-web stores only ciphertext it cannot open:
-          approvers&rsquo; browsers make an agent&rsquo;s keys from it on a passkey touch, and a standing agent&rsquo;s machines
-          make their own. Deactivate a key in IAM when you replace or delete it here.
-        </p>
-        <table className="mt-3 w-full text-[13px]" data-testid="aws-sealed-roles">
-          <thead><Tr><Th>Role</Th><Th>Approvers&rsquo; key</Th><Th>Standing agents</Th><Th /></Tr></thead>
-          <tbody>
-            {roles.map((r) => {
-              const approvers = r.keys?.find((k) => !k.agent)
-              return (
-                <Tr rule="top" key={r.role}>
-                  <Td density="cozy" tone="secondary"><span className="font-mono">{r.role}</span></Td>
-                  <Td density="cozy" tone="muted">
-                    {approvers ? <><span className="font-mono">{approvers.access_key_id}</span> · {approvers.holders?.join(', ')}</> : 'not sealed'}
-                  </Td>
-                  <Td density="cozy" tone="muted">
-                    {(r.standing ?? []).map((a) => {
-                      const k = r.keys?.find((x) => x.agent === a)
-                      return <div key={a}>{a}: {k ? `${k.access_key_id} · ${k.machines} machine${k.machines === 1 ? '' : 's'}` : 'not sealed'}</div>
-                    })}
-                  </Td>
-                  <Td density="cozy" tone="muted">
-                    {approvers && (
-                      <Button variant="link-danger" size="inline"
-                              onClick={() => void deleteSealedKey(r.role).then(load)}>Forget</Button>
-                    )}
-                  </Td>
-                </Tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-[13px]" data-testid="aws-sealed-roles">
+            <thead><Tr><Th>Role</Th><Th>Approvers&rsquo; key</Th><Th>Standing agents</Th><Th /></Tr></thead>
+            <tbody>
+              {roles.map((r) => {
+                const approvers = r.keys?.find((k) => !k.agent)
+                return (
+                  <Tr rule="top" key={r.role}>
+                    <Td density="cozy" tone="secondary"><span className="font-mono">{r.role}</span></Td>
+                    <Td density="cozy" tone="muted">
+                      {approvers ? <><span className="font-mono">{approvers.access_key_id}</span> · {approvers.holders?.join(', ')}</> : 'not sealed'}
+                    </Td>
+                    <Td density="cozy" tone="muted">
+                      {(r.standing ?? []).map((a) => {
+                        const k = r.keys?.find((x) => x.agent === a)
+                        return <div key={a}>{a}: {k ? `${k.access_key_id} · ${k.machines} machine${k.machines === 1 ? '' : 's'}` : 'not sealed'}</div>
+                      })}
+                    </Td>
+                    <Td density="cozy" tone="muted">
+                      {approvers && (
+                        <Button variant="link-danger" size="inline"
+                                onClick={() => void deleteSealedKey(r.role).then(load)}>Forget</Button>
+                      )}
+                    </Td>
+                  </Tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section className="rounded-lg border border-border bg-card p-4 text-[13px]" aria-label="Seal a key">

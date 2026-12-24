@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type JSX } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Button, Input } from 'canopy-ui/ui'
+import { Button, Input, Loading } from 'canopy-ui/ui'
 
 import { createTeam, listTeams, type TeamOut } from '@/api/workspaces'
 import { PageHeader } from '@/components/PageHeader'
@@ -59,7 +59,7 @@ export function WorkspaceTeamsPage(): JSX.Element | null {
       </p>
       {error && <p role="alert" className="mb-4 text-sm text-destructive">{error}</p>}
       {teams === null ? (
-        !error && <div className="h-16 animate-pulse rounded-lg bg-muted" />
+        !error && <Loading rows={2} />
       ) : teams.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">You are not in a team here.</p>
       ) : (

@@ -1,5 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import {
   deleteTurnModeRule,
   getTurnModeRules,
@@ -92,7 +92,7 @@ export function AgentTurnModeRules({
     })
 
   if (rules === null) {
-    return <div className="h-16 w-full animate-pulse rounded-md bg-muted" data-testid="turn-mode-rules-loading" />
+    return <Loading rows={2} data-testid="turn-mode-rules-loading" />
   }
   const sorted = sortTurnModeRules(rules)
   const namedAuto = rules.some((r) => r.actor && r.turn_mode === 'auto')

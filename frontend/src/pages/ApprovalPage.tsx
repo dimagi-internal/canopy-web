@@ -1,7 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { scopedPath } from '@/lib/scopedLinks'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { approveWithPasskey, decideApproval, getApproval, type ApprovalCard } from '@/api/approvals'
 import { openInBrowser, PASSKEY_IN_BROWSER, passkeysWorkHere, useWhileAway } from '@/auth/passkeyHere'
 import { AwsSealedApprove } from '@/components/approvals/AwsSealedApprove'
@@ -87,7 +87,7 @@ export function ApprovalPage(): JSX.Element | null {
 
   if (!approvalId) return null
   if (error && !card) return <p className="max-w-2xl text-sm text-destructive">{error}</p>
-  if (!card) return <div className="h-40 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (!card) return <Loading rows={5} className="max-w-2xl" />
 
   // A kind whose approval needs work only this browser can do (a sealed AWS session).
   const sealedStep = card.client_step?.name === 'aws.sealed_session'

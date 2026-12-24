@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import { BackLink } from '@/components/BackLink'
+import { PageHeader } from '@/components/PageHeader'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { MoreHorizontal } from 'lucide-react'
 import {
@@ -12,6 +14,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   Segmented,
+  Loading,
 } from 'canopy-ui/ui'
 import {
   copyRecipeRun,
@@ -79,7 +82,7 @@ export default function RecipeRunPage() {
   }, [slug, extId, workspace])
 
   if (error) return <div className="mx-auto max-w-5xl p-6 text-sm text-destructive">Couldn’t load this run: {error}</div>
-  if (!run || !recipe) return <div className="mx-auto max-w-5xl p-6 text-sm text-muted-foreground">Loading…</div>
+  if (!run || !recipe) return <Loading rows={5} className="mx-auto max-w-5xl p-6" />
   return <RunView run={run} recipe={recipe} runs={runs} onShared={(shared, token) => setRun({ ...run, shared, share_token: token })} />
 }
 
@@ -101,19 +104,14 @@ export function RunView({
   const title = runTitle(run, runs)
   return (
     <div className="mx-auto max-w-5xl p-4 sm:p-6">
-      <nav className="mb-2 text-[12px] text-muted-foreground">
-        <Link className="hover:underline" to={scoped('/recipes')}>Recipes</Link>
-        {' / '}
-        <Link className="hover:underline" to={scoped(`/recipes/${recipe.slug}`)}>{recipe.title}</Link>
-      </nav>
-      <header className="mb-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="break-words text-xl font-semibold">{title}</h1>
-            <p className="m-0 mt-0.5 break-all font-mono text-[11px] text-muted-foreground" data-testid="run-ext-id">{run.ext_id}</p>
-          </div>
-          <RunActions run={run} runs={runs} onShared={onShared} />
-        </div>
+      <BackLink to={scoped(`/recipes/${recipe.slug}`)}>{recipe.title}</BackLink>
+      <div className="mb-6">
+        <PageHeader
+          className="mb-0 mt-1"
+          title={title}
+          subtitle={<span className="break-all font-mono text-[11px]" data-testid="run-ext-id">{run.ext_id}</span>}
+          actions={<RunActions run={run} runs={runs} onShared={onShared} />}
+        />
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
           <span>v{run.version}</span>
           <StartBadge start={run.start} buildsOn={run.builds_on} />
@@ -126,7 +124,7 @@ export function RunView({
         <div className="mt-3">
           <MetricValues headline={run.headline} specs={specs} extras />
         </div>
-      </header>
+      </div>
 
       <Block title="The request" id="run-request">
         <RequestBubble text={run.request_as_sent} by={run.request_as_sent_by} source={run.request_source} />

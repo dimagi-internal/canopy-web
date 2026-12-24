@@ -1,5 +1,5 @@
 import { useState, type JSX } from 'react'
-import { Segmented } from 'canopy-ui/ui'
+import { Segmented, Loading } from 'canopy-ui/ui'
 
 import { PageHeader } from '@/components/PageHeader'
 import { getSystemPulse, type SystemPulseOut } from '@/api/pulse'
@@ -30,7 +30,7 @@ export function SystemPulsePage(): JSX.Element {
       />
       {forbidden ? <p className="text-[13px] text-muted-foreground" data-testid="pulse-forbidden">Only a Canopy superuser can see every organisation.</p>
         : error ? <p className="text-[13px] text-destructive">{error.message}</p>
-          : !data ? <p className="text-[13px] text-muted-foreground">Loading…</p>
+          : !data ? <Loading />
             : <Organisations s={data} />}
     </div>
   )

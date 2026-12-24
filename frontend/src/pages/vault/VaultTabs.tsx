@@ -257,54 +257,56 @@ export function VaultMachinesTab({ vault: v, onChange, reload, unlock }: VaultOu
           Runners whose own Claude credentials live here. Each reads them with its own copy of the key, locked to a
           key that never leaves its hardware.
         </p>
-        <table className="w-full text-[12px]" data-testid="ws-vault-runners">
-          <thead>
-            <Tr head="label">
-              <Th weight="normal">Runner</Th><Th weight="normal">Its key</Th>
-              <Th weight="normal">Access</Th><Th density="none" weight="inherit"><span className="sr-only">Actions</span></Th>
-            </Tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {runners.map((a) => (
-              <tr key={a.id} data-testid={`ws-vault-runner-${a.id}`}>
-                <Td density="cozy">
-                  <Link to={runnerHref({ id: a.runner!, workspace: v.workspace })} className="text-primary hover:underline">
-                    {a.runner_name ?? a.runner}
-                  </Link>
-                </Td>
-                <Td density="cozy" tone="muted">{a.key_place ? storePlace(a.key_place) : 'no key yet'}</Td>
-                <Td density="cozy" data-testid={`ws-vault-access-${a.id}`}>
-                  {a.access === 'has' && <span className="text-success">has access</span>}
-                  {a.access === 'waiting' && (
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="text-warning">waiting for access</span>
-                      {manages && (
-                        <Button disabled={busy} data-testid={`ws-vault-grant-${a.id}`} variant="outline" size="sm"
-                          title="Your passkey gives this runner access to what is stored in this vault"
-                          onClick={() => void run(async () => {
-                            await grantWorkspaceVaultPending(v.vault_id, await unlock(),
-                              (p) => p.kind === 'device' && p.runner === a.runner)
-                            reload()
-                          })}>
-                          Give access
-                        </Button>
-                      )}
-                    </span>
-                  )}
-                  {a.access === 'none' && <span className="text-muted-foreground">no access yet (no approved key on it)</span>}
-                </Td>
-                <Td density="cozy" align="right">
-                  {manages && (
-                    <Button disabled={busy} data-testid={`ws-vault-detach-${a.id}`} variant="link-muted" size="inline" className="text-[12px] px-2"
-                      onClick={() => void run(() => detachWorkspaceVault(v.vault_id, a.id))}>
-                      Remove
-                    </Button>
-                  )}
-                </Td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12px]" data-testid="ws-vault-runners">
+            <thead>
+              <Tr head="label">
+                <Th weight="normal">Runner</Th><Th weight="normal">Its key</Th>
+                <Th weight="normal">Access</Th><Th density="none" weight="inherit"><span className="sr-only">Actions</span></Th>
+              </Tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {runners.map((a) => (
+                <tr key={a.id} data-testid={`ws-vault-runner-${a.id}`}>
+                  <Td density="cozy">
+                    <Link to={runnerHref({ id: a.runner!, workspace: v.workspace })} className="text-primary hover:underline">
+                      {a.runner_name ?? a.runner}
+                    </Link>
+                  </Td>
+                  <Td density="cozy" tone="muted">{a.key_place ? storePlace(a.key_place) : 'no key yet'}</Td>
+                  <Td density="cozy" data-testid={`ws-vault-access-${a.id}`}>
+                    {a.access === 'has' && <span className="text-success">has access</span>}
+                    {a.access === 'waiting' && (
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="text-warning">waiting for access</span>
+                        {manages && (
+                          <Button disabled={busy} data-testid={`ws-vault-grant-${a.id}`} variant="outline" size="sm"
+                            title="Your passkey gives this runner access to what is stored in this vault"
+                            onClick={() => void run(async () => {
+                              await grantWorkspaceVaultPending(v.vault_id, await unlock(),
+                                (p) => p.kind === 'device' && p.runner === a.runner)
+                              reload()
+                            })}>
+                            Give access
+                          </Button>
+                        )}
+                      </span>
+                    )}
+                    {a.access === 'none' && <span className="text-muted-foreground">no access yet (no approved key on it)</span>}
+                  </Td>
+                  <Td density="cozy" align="right">
+                    {manages && (
+                      <Button disabled={busy} data-testid={`ws-vault-detach-${a.id}`} variant="link-muted" size="inline" className="text-[12px] px-2"
+                        onClick={() => void run(() => detachWorkspaceVault(v.vault_id, a.id))}>
+                        Remove
+                      </Button>
+                    )}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         </>
       )}
       {waiting.length > 0 && (
@@ -485,24 +487,26 @@ export function VaultServedTab({ vault: v, onChange, reload, unlock, kind }: Vau
     <Sub id={`serves-${kind}`}>
       <div data-testid={`ws-vault-serves-${kind}`}>
         {rows.length === 0 ? <p className="text-[12px] text-muted-foreground">{text.empty}</p> : (
-          <table className="w-full text-[12px]">
-            <tbody className="divide-y divide-border">
-              {rows.map((a) => (
-                <tr key={a.id}>
-                  <Td density="cozy" tone="foreground">{name(a)}</Td>
-                  <Td density="cozy" tone="muted" data-testid={a.project ? `ws-vault-project-${a.id}` : undefined}>{detail(a)}</Td>
-                  <Td density="cozy" align="right">
-                    {manages && (
-                      <Button disabled={busy} data-testid={`ws-vault-detach-${a.id}`} variant="link-muted" size="inline" className="text-[12px] px-2"
-                        onClick={() => void run(() => detachWorkspaceVault(v.vault_id, a.id))}>
-                        Remove
-                      </Button>
-                    )}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[12px]">
+              <tbody className="divide-y divide-border">
+                {rows.map((a) => (
+                  <tr key={a.id}>
+                    <Td density="cozy" tone="foreground">{name(a)}</Td>
+                    <Td density="cozy" tone="muted" data-testid={a.project ? `ws-vault-project-${a.id}` : undefined}>{detail(a)}</Td>
+                    <Td density="cozy" align="right">
+                      {manages && (
+                        <Button disabled={busy} data-testid={`ws-vault-detach-${a.id}`} variant="link-muted" size="inline" className="text-[12px] px-2"
+                          onClick={() => void run(() => detachWorkspaceVault(v.vault_id, a.id))}>
+                          Remove
+                        </Button>
+                      )}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
       {manages && (

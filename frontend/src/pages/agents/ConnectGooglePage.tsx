@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PageHeader } from '@/components/PageHeader'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 
 import { buttonVariants, Button } from 'canopy-ui/ui'
@@ -179,7 +180,7 @@ export function ConnectGooglePage() {
   return (
     <div className="max-w-xl space-y-4 p-4" data-testid="connect-google">
       <div>
-        <h1 className="text-base font-semibold text-foreground">Connect a Google account to {name}</h1>
+        <PageHeader className="mb-0" title={`Connect a Google account to ${name}`} />
         <p className="mt-1 text-sm text-muted-foreground">
           {name} uses it only for work you ask it to do. Nobody can read your sign-in, you included, and you can
           disconnect any time in <Link to="/settings" className="text-primary hover:underline">your settings</Link>.

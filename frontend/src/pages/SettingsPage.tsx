@@ -1,6 +1,6 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Switch } from 'canopy-ui/ui'
+import { Switch, Loading } from 'canopy-ui/ui'
 import { listRunnerDeviceKeys, type RunnerDeviceKeyOut } from '@/api/deviceKeys'
 import { DeviceKeysTable, runnersWaiting } from '@/components/settings/DeviceKeysTable'
 import { RunnersPanel } from '@/components/settings/RunnersPanel'
@@ -283,7 +283,7 @@ function DeviceKeysPanel({ keys, setKeys }: {
   return (
     <div id="device-keys" className="space-y-2" data-testid="settings-device-keys">
       {keys === null ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Loading />
       ) : keys.length === 0 ? (
         <p className="text-sm text-muted-foreground">No runners yet. One shows up here when a runner asks to read secrets.</p>
       ) : (

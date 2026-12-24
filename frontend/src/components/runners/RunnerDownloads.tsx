@@ -1,5 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
-import { buttonVariants } from 'canopy-ui/ui'
+import { buttonVariants, Loading } from 'canopy-ui/ui'
 import { getRunnerDownloads, RunnerPairingError, type RunnerDownloadOut } from '@/api/runnerPairings'
 import { currentNext, loginHref } from '@/auth/loginHref'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -63,7 +63,7 @@ export function RunnerDownloads({ authed, developerCommand }: { authed: boolean;
         <li>It opens this site in your browser: check the code matches, pick a workspace, and approve.</li>
       </ol>
 
-      {state.kind === 'loading' && <div className="h-16 animate-pulse rounded-md bg-muted" />}
+      {state.kind === 'loading' && <Loading rows={2} />}
       {state.kind === 'signed-out' && (
         <p className="m-0">
           <a href={loginHref(currentNext())} className="font-medium text-primary hover:underline">
@@ -79,35 +79,37 @@ export function RunnerDownloads({ authed, developerCommand }: { authed: boolean;
         </p>
       )}
       {state.kind === 'ready' && state.downloads.length > 0 && (
-        <table className="w-full text-left text-[13px]" aria-label="Canopy Runner downloads">
-          <thead className="text-[12px] text-muted-foreground">
-            <tr>
-              <Th density="compact-gap">Computer</Th>
-              <Th density="compact-gap">Size</Th>
-              <Th density="compact-gap">Build</Th>
-              <Th>
-                <span className="sr-only">Download</span>
-              </Th>
-            </tr>
-          </thead>
-          <tbody>
-            {state.downloads.map((d) => (
-              <Tr rule="top" key={d.platform} data-testid="runner-download">
-                <Td density="compact-gap" tone="foreground">{d.label}</Td>
-                <Td density="compact-gap" tone="muted" nowrap>{megabytes(d.size)}</Td>
-                <Td density="compact-gap" className={d.signed ? 'text-muted-foreground' : 'text-warning'}>{buildNote(d)}</Td>
-                <Td align="right">
-                  <a
-                    href={`${base}${d.href}`}
-                    className={buttonVariants({ size: 'sm' })}
-                  >
-                    Download
-                  </a>
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[13px]" aria-label="Canopy Runner downloads">
+            <thead className="text-[12px] text-muted-foreground">
+              <tr>
+                <Th density="compact-gap">Computer</Th>
+                <Th density="compact-gap">Size</Th>
+                <Th density="compact-gap">Build</Th>
+                <Th>
+                  <span className="sr-only">Download</span>
+                </Th>
+              </tr>
+            </thead>
+            <tbody>
+              {state.downloads.map((d) => (
+                <Tr rule="top" key={d.platform} data-testid="runner-download">
+                  <Td density="compact-gap" tone="foreground">{d.label}</Td>
+                  <Td density="compact-gap" tone="muted" nowrap>{megabytes(d.size)}</Td>
+                  <Td density="compact-gap" className={d.signed ? 'text-muted-foreground' : 'text-warning'}>{buildNote(d)}</Td>
+                  <Td align="right">
+                    <a
+                      href={`${base}${d.href}`}
+                      className={buttonVariants({ size: 'sm' })}
+                    >
+                      Download
+                    </a>
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       <details className="text-[12px] text-muted-foreground">

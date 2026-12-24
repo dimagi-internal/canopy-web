@@ -57,32 +57,34 @@ export function RunnerTransfers({ runnerId }: { runnerId: string }): JSX.Element
         {transfersLine(report)}
       </p>
       {report.problems.length > 0 && (
-        <table className="w-full text-[12px]">
-          <thead>
-            <Tr rule="bottom" head="plain" className="bg-muted text-[10px] uppercase tracking-wide">
-              <Th density="tight">Session</Th>
-              <Th density="tight">To</Th>
-              <Th density="tight">Problem</Th>
-              <Th density="tight">Why</Th>
-            </Tr>
-          </thead>
-          <tbody>
-            {report.problems.map((p) => (
-              <Tr rule="bottom-last" key={p.handoff_id}>
-                <Td density="tight" tone="foreground" className="max-w-48 truncate">
-                  <Link className="underline" to={scopedPath(p.workspace, `/sessions/${p.session_id}`)}>
-                    {p.session_title || p.session_id.slice(0, 8)}
-                  </Link>
-                </Td>
-                <Td density="tight" tone="muted">{p.target_runner || '—'}</Td>
-                <Td density="tight">{p.problems.map((k) => PROBLEM_LABEL[k] ?? k).join(', ')}</Td>
-                <Td density="tight" tone="muted" className="max-w-96 truncate" title={p.reason}>
-                  {p.reason || '—'}
-                </Td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12px]">
+            <thead>
+              <Tr rule="bottom" head="plain" className="bg-muted text-[10px] uppercase tracking-wide">
+                <Th density="tight">Session</Th>
+                <Th density="tight">To</Th>
+                <Th density="tight">Problem</Th>
+                <Th density="tight">Why</Th>
               </Tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {report.problems.map((p) => (
+                <Tr rule="bottom-last" key={p.handoff_id}>
+                  <Td density="tight" tone="foreground" className="max-w-48 truncate">
+                    <Link className="underline" to={scopedPath(p.workspace, `/sessions/${p.session_id}`)}>
+                      {p.session_title || p.session_id.slice(0, 8)}
+                    </Link>
+                  </Td>
+                  <Td density="tight" tone="muted">{p.target_runner || '—'}</Td>
+                  <Td density="tight">{p.problems.map((k) => PROBLEM_LABEL[k] ?? k).join(', ')}</Td>
+                  <Td density="tight" tone="muted" className="max-w-96 truncate" title={p.reason}>
+                    {p.reason || '—'}
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {report.problems_truncated && (
         <p className="mt-1 text-[11px] text-muted-foreground">

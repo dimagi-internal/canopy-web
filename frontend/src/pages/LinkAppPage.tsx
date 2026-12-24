@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useParams } from 'react-router-dom'
 import { getLinkPage, type LinkPage } from '@/api/workspaceApps'
 import { AppFrame } from '@/workspaceApps/AppFrame'
@@ -36,7 +37,7 @@ export default function LinkAppPage() {
       </div>
     )
   }
-  if (!link) return <div className="p-10 text-center text-sm text-muted-foreground">Loading…</div>
+  if (!link) return <Loading rows={5} className="p-10" />
 
   return (
     <div className="min-h-screen bg-background">

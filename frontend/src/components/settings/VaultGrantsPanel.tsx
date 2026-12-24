@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { getMyVaultGrants, type MyVaultGrantOut } from '@/api/vault'
 import { scopedPath, vaultHref, VAULT_GRANTS_PATH } from '@/lib/scopedLinks'
 import { unlockVaultKey } from '@/vault/operations'
@@ -45,7 +45,7 @@ export function VaultGrantsPanel() {
   }, [fetchPlans])
   useEffect(load, [load])
 
-  if (plans === null) return <p className="text-sm text-muted-foreground">Loading…</p>
+  if (plans === null) return <Loading />
   const grantable = plans.filter((p) => p.grantable.length)
   const done = Object.keys(results).length > 0
   const go = async (todo: VaultPlan[], keep: Record<string, VaultGrantResult>) => {

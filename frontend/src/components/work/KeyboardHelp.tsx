@@ -35,25 +35,27 @@ export function KeyboardHelp(): JSX.Element | null {
           {SHORTCUTS.map((g) => (
             <section key={g.title}>
               <h3 className="mb-1 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">{g.title}</h3>
-              <table className="w-full text-[12.5px]">
-                <tbody>
-                  {g.shortcuts.map((s) => (
-                    <Tr top key={s.keys.join('+') + s.what}>
-                      <Td density="flush" nowrap>
-                        {s.keys.map((k) => (
-                          <kbd
-                            key={k}
-                            className="mr-0.5 rounded border border-border bg-muted px-1 font-mono text-[11px] text-foreground-secondary"
-                          >
-                            {k}
-                          </kbd>
-                        ))}
-                      </Td>
-                      <Td density="hair" tone="secondary">{s.what}</Td>
-                    </Tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="overflow-x-auto">
+                <table className="w-full text-[12.5px]">
+                  <tbody>
+                    {g.shortcuts.map((s) => (
+                      <Tr top key={s.keys.join('+') + s.what}>
+                        <Td density="flush" nowrap>
+                          {s.keys.map((k) => (
+                            <kbd
+                              key={k}
+                              className="mr-0.5 rounded border border-border bg-muted px-1 font-mono text-[11px] text-foreground-secondary"
+                            >
+                              {k}
+                            </kbd>
+                          ))}
+                        </Td>
+                        <Td density="hair" tone="secondary">{s.what}</Td>
+                      </Tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </section>
           ))}
         </div>

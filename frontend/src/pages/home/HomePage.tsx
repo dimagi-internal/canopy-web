@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { Button, buttonVariants } from 'canopy-ui/ui'
+import { Button, buttonVariants, Loading } from 'canopy-ui/ui'
 import { type ProjectOut } from '@/api/agents'
 import { hide, loadAttention, unhide, type Attention, type AttentionRow } from '@/api/attention'
 import { listSessions, type ChatSession } from '@/api/chat'
@@ -255,7 +255,7 @@ export function HomePage(): JSX.Element {
         {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
         {newChatError && <p className="mb-3 text-sm text-destructive">{newChatError}</p>}
         {wsLoading || ((data == null || sessionList == null) && !error && workspaces.length > 0) ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <Loading />
         ) : null}
 
         <Section

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
+import { Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Loading } from 'canopy-ui/ui'
 
 import { listMembersLearningMode, setMemberLearningMode, type MemberLearningMode } from '@/api/learningMode'
 
@@ -39,7 +39,7 @@ export function MemberLearningModeSection({ slug }: { slug: string }) {
       </p>
       {error && <p className="mb-2 text-[12px] text-destructive">{error}</p>}
       {rows === null ? (
-        <div className="h-16 animate-pulse rounded-lg bg-muted" />
+        <Loading rows={2} />
       ) : (
         <Table>
           <TableHeader>

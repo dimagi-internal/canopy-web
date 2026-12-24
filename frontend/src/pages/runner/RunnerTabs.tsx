@@ -1,5 +1,5 @@
 import { useState, type JSX } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { retireRunner } from '@/api/harness'
 import { AgentRouting } from '@/components/agents/AgentRouting'
 import { Section } from '@/components/objectPage/settingsLayout'
@@ -75,7 +75,7 @@ export function RunnerRoutingTab({ runner, agents, onChanged }: RunnerOutletCont
           just this box" now that assignments are per-runner, so every agent the
           viewer can see is listed and its own routing edited in place. */}
       <Section id="agent-routing" title="Agent routing">
-        {agents === null && <div className="h-6 w-48 animate-pulse rounded-md bg-muted" />}
+        {agents === null && <Loading rows={1} className="w-48" />}
         {agents?.length === 0 && <p className="text-[12px] text-muted-foreground">No agents.</p>}
         <div className="flex flex-col gap-1.5" data-testid="runner-priority">
           {agents?.map((a) => (

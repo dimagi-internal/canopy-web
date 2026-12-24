@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import { PageHeader } from '@/components/PageHeader'
+import { Loading } from 'canopy-ui/ui'
 import { useOutletContext, useParams } from 'react-router-dom'
 
 import { BackLink } from '@/components/BackLink'
@@ -8,7 +10,6 @@ import { IdeaRow } from '@/pages/agents/ideaParts'
 import { saidOn, tally, unwritten, type Stage } from '@/pages/agents/ideaStage'
 import { Section } from '@/components/objectPage/settingsLayout'
 import { TASK_RESOURCE, useResource } from '@/widget/useResource'
-import { WorkbenchSkeleton } from 'canopy-ui'
 import { scopedPath } from '../../lib/scopedLinks'
 import { ApiError } from '@/api/problem'
 
@@ -84,7 +85,7 @@ function ContributorPageView({
     return (
       <div className="max-w-4xl px-6 py-8">
         {back}
-        <WorkbenchSkeleton />
+        <Loading rows={5} />
       </div>
     )
   }
@@ -108,18 +109,17 @@ function ContributorPageView({
       <BackLink to={base}>{showRefs ? `${page.project} ` : ''}
         {page.project_name}</BackLink>
 
-      <header className="mt-3 mb-8 border-b border-border pb-4">
-        <div className="flex flex-wrap items-baseline gap-2">
-          <h1 className="text-base font-semibold text-foreground">{page.person.display_name}</h1>
+      <div className="mt-1 mb-8 border-b border-border pb-4">
+        <PageHeader className="mb-0" title={page.person.display_name} status={<>
           {page.role && <span className="text-[12px] text-muted-foreground">{page.role}</span>}
           <span className="text-[12px] text-muted-foreground">on {page.project_name}</span>
-        </div>
+        </>} />
         {total > 0 && (
           <p className="mt-2 text-[13px] text-foreground-secondary" data-testid="contributor-tally">
             {tally(page.stages)}
           </p>
         )}
-      </header>
+      </div>
 
       <Section id="contributor-goal" title="What they're trying to achieve">
         {summary ? (

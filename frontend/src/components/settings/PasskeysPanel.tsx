@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, confirmAction, Input } from 'canopy-ui/ui'
+import { Button, confirmAction, Input, Loading } from 'canopy-ui/ui'
 import { deletePasskey, listPasskeys, registerThisDevice, type PasskeyOut } from '@/api/passkeys'
 import { getKeyset } from '@/api/vault'
 import { defaultLabel, webauthnSupported } from '@/auth/webauthn'
@@ -92,7 +92,7 @@ export function PasskeysPanel() {
       {!supported && <p className="text-sm text-destructive">This browser does not support passkeys.</p>}
 
       {keys === null ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Loading />
       ) : keys.length === 0 ? (
         <p className="text-sm text-muted-foreground">No passkeys yet.</p>
       ) : (

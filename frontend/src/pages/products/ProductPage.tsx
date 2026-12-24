@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { Button, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from 'canopy-ui/ui'
+import { Button, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Loading } from 'canopy-ui/ui'
 
 import { BackLink } from '@/components/BackLink'
 import { listAgents } from '@/api/agents'
@@ -102,7 +102,7 @@ function Product({ slug, workspace }: { slug: string; workspace: string }): JSX.
 }
 
 function NotLoaded({ error, onRetry }: { error: Error | null; onRetry: () => Promise<void> }): JSX.Element {
-  if (!error) return <p className="text-[13px] text-muted-foreground">Loading…</p>
+  if (!error) return <Loading />
   return (
     <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-destructive">
       {error.message}
@@ -219,7 +219,7 @@ function ChooseAgent({ page, onCancel, onSaved }: {
                      value={agent} onChange={setAgent} disabled={saving}
                      placeholder="Canopy’s default" empty="No agent here can take a product’s problems yet." />
       )}
-      {!data && !error && <span className="text-muted-foreground">Loading…</span>}
+      {!data && !error && <Loading inline />}
       <Button size="xs" disabled={!data || saving || agent === chosen} onClick={() => void save()}>Save</Button>
       <Button size="xs" variant="ghost" disabled={saving} onClick={onCancel}>Cancel</Button>
       {(err || error) && <span role="alert" className="text-destructive">{err || error?.message}</span>}

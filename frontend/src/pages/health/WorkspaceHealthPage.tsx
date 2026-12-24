@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
-import { Button, Chip, Segmented } from 'canopy-ui/ui'
+import { Button, Chip, Segmented, Loading } from 'canopy-ui/ui'
 import {
   getWorkspaceHealth, type AgentHealthOut, type AgentSetupHealthOut, type TopologyRunnerOut, type WorkspaceHealthOut,
 } from '@/api/workspaces'
@@ -49,7 +49,7 @@ export function WorkspaceHealthPage(): JSX.Element {
       <HealthViews title="Health" />
       {forbidden ? <AdminOnly what="workspace health" />
         : error ? <p className="text-[13px] text-destructive">{error}</p>
-          : !health ? <p className="text-[13px] text-muted-foreground">Loading…</p>
+          : !health ? <Loading />
             : <Health health={health} failed={failed} />}
     </div>
   )
@@ -109,22 +109,24 @@ function Health({ health, failed }: { health: WorkspaceHealthOut; failed: Readon
 
       <section aria-label="Workspaces">
         <h2 className="mb-2 text-[13px] font-semibold text-foreground">Workspaces</h2>
-        <table className="w-full text-[12px] [&_td]:pr-3 [&_th]:pr-3" data-testid="health-workspaces">
-          <thead className="text-left text-muted-foreground">
-            <tr><Th>Workspace</Th><Th density="none">Agents</Th></tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {health.workspaces.map((w) => (
-              <tr key={w.slug}>
-                <Td density="cozy" style={{ paddingLeft: `${w.depth * 16}px` }}>
-                  <Link to={scopedPath(w.slug, '/health')} className="text-foreground hover:underline">{w.name}</Link>
-                  <span className="ml-1 font-mono text-muted-foreground">{w.slug}</span>
-                </Td>
-                <Td density="none" numeric><CountLink n={w.agents} to={scopedPath(w.slug, '/agents')} label="agents" /></Td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12px] [&_td]:pr-3 [&_th]:pr-3" data-testid="health-workspaces">
+            <thead className="text-left text-muted-foreground">
+              <tr><Th>Workspace</Th><Th density="none">Agents</Th></tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {health.workspaces.map((w) => (
+                <tr key={w.slug}>
+                  <Td density="cozy" style={{ paddingLeft: `${w.depth * 16}px` }}>
+                    <Link to={scopedPath(w.slug, '/health')} className="text-foreground hover:underline">{w.name}</Link>
+                    <span className="ml-1 font-mono text-muted-foreground">{w.slug}</span>
+                  </Td>
+                  <Td density="none" numeric><CountLink n={w.agents} to={scopedPath(w.slug, '/agents')} label="agents" /></Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section aria-label="Agents" id="health-agents" className="scroll-mt-4">
@@ -375,18 +377,20 @@ function AgentDetail({ agent, failed }: { agent: AgentHealthOut; failed: boolean
       <div className="rounded-lg border border-border bg-card p-3 text-[12px]">
         <p className="mb-2 font-semibold text-foreground">Secrets · in the canopy-web vault</p>
         {v.refs.length === 0 ? <p className="text-muted-foreground">Declares no secrets.</p> : (
-          <table className="w-full">
-            <tbody className="divide-y divide-border">
-              {v.refs.map((r) => (
-                <tr key={r.name}>
-                  <Td mono>{r.name}</Td>
-                  <Td density="none" align="right" className={r.status === 'missing' ? 'text-destructive' : 'text-foreground-secondary'}>
-                    {REF_LABEL[r.status]}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <tbody className="divide-y divide-border">
+                {v.refs.map((r) => (
+                  <tr key={r.name}>
+                    <Td mono>{r.name}</Td>
+                    <Td density="none" align="right" className={r.status === 'missing' ? 'text-destructive' : 'text-foreground-secondary'}>
+                      {REF_LABEL[r.status]}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {v.machines_waiting.length > 0 && (
           <p className="mt-2 text-muted-foreground">Waiting to be let in: {v.machines_waiting.join(', ')}</p>

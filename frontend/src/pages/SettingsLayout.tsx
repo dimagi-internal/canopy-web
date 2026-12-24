@@ -104,34 +104,36 @@ export function ProfileSection(): JSX.Element | null {
         {workspaces.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">You are not in a workspace yet.</p>
         ) : (
-          <table className="w-full text-[13px]">
-            <thead>
-              <Tr rule="bottom" head="small" className="uppercase tracking-wider">
-                <Th density="roomy-gutter">Workspace</Th>
-                <Th density="roomy-gutter">Your role</Th>
-                <Th density="none" weight="inherit" className="py-2" />
-              </Tr>
-            </thead>
-            <tbody>
-              {workspaces.map((w) => (
-                <Tr rule="bottom-last" key={w.slug}>
-                  <Td density="roomy-gutter">
-                    <Link to={scopedPath(w.slug, '')} className="font-medium text-foreground hover:text-primary">
-                      {w.display_name || w.slug}
-                    </Link>
-                  </Td>
-                  <Td density="roomy-gutter" tone="muted" className="capitalize">{w.role}</Td>
-                  <Td density="none" align="right" className="py-2">
-                    {me.user_id != null && (
-                      <Link to={scopedPath(w.slug, `/members/${me.user_id}`)} className="text-primary hover:underline">
-                        How members see you →
-                      </Link>
-                    )}
-                  </Td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]">
+              <thead>
+                <Tr rule="bottom" head="small" className="uppercase tracking-wider">
+                  <Th density="roomy-gutter">Workspace</Th>
+                  <Th density="roomy-gutter">Your role</Th>
+                  <Th density="none" weight="inherit" className="py-2" />
                 </Tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {workspaces.map((w) => (
+                  <Tr rule="bottom-last" key={w.slug}>
+                    <Td density="roomy-gutter">
+                      <Link to={scopedPath(w.slug, '')} className="font-medium text-foreground hover:text-primary">
+                        {w.display_name || w.slug}
+                      </Link>
+                    </Td>
+                    <Td density="roomy-gutter" tone="muted" className="capitalize">{w.role}</Td>
+                    <Td density="none" align="right" className="py-2">
+                      {me.user_id != null && (
+                        <Link to={scopedPath(w.slug, `/members/${me.user_id}`)} className="text-primary hover:underline">
+                          How members see you →
+                        </Link>
+                      )}
+                    </Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
   )

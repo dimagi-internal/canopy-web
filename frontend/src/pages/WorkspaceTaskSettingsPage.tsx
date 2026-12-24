@@ -5,7 +5,7 @@
 // already carries is refused (422), and that refusal is shown as it is said.
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
-import { Button, confirmAction } from 'canopy-ui/ui'
+import { Button, confirmAction, Loading } from 'canopy-ui/ui'
 import { cn } from 'canopy-ui/lib'
 
 import {
@@ -101,7 +101,7 @@ export function WorkspaceTaskSettingsPage(): JSX.Element {
           {error}
         </p>
       )}
-      {!saved && !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
+      {!saved && !error && <Loading />}
 
       {saved && (
         <form
@@ -129,28 +129,30 @@ export function WorkspaceTaskSettingsPage(): JSX.Element {
             <div className="flex flex-col gap-1">
               <span className="text-[13px] font-medium text-foreground">Status names</span>
               <span className="text-[12px] text-muted-foreground">What each kind of status is called here. Blank uses the default.</span>
-              <table className="mt-1 w-full max-w-lg text-[13px]">
-                <tbody>
-                  {CATEGORIES.map((c) => (
-                    <Tr rule="bottom-last" key={c}>
-                      <Td density="compact-gap" tone="secondary" className="w-40">
-                        {DEFAULT_CATEGORY_NAMES[c]}
-                        <div className="text-[11px] text-muted-foreground">{CATEGORY_HINT[c]}</div>
-                      </Td>
-                      <Td>
-                        <input
-                          value={names[c] ?? ''}
-                          onChange={(e) => setNames((n) => ({ ...n, [c]: e.target.value }))}
-                          placeholder={DEFAULT_CATEGORY_NAMES[c]}
-                          aria-label={`Name for ${DEFAULT_CATEGORY_NAMES[c]}`}
-                          maxLength={40}
-                          className="w-full"
-                        />
-                      </Td>
-                    </Tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="overflow-x-auto">
+                <table className="mt-1 w-full max-w-lg text-[13px]">
+                  <tbody>
+                    {CATEGORIES.map((c) => (
+                      <Tr rule="bottom-last" key={c}>
+                        <Td density="compact-gap" tone="secondary" className="w-40">
+                          {DEFAULT_CATEGORY_NAMES[c]}
+                          <div className="text-[11px] text-muted-foreground">{CATEGORY_HINT[c]}</div>
+                        </Td>
+                        <Td>
+                          <input
+                            value={names[c] ?? ''}
+                            onChange={(e) => setNames((n) => ({ ...n, [c]: e.target.value }))}
+                            placeholder={DEFAULT_CATEGORY_NAMES[c]}
+                            aria-label={`Name for ${DEFAULT_CATEGORY_NAMES[c]}`}
+                            maxLength={40}
+                            className="w-full"
+                          />
+                        </Td>
+                      </Tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             <label className="flex flex-col gap-1 text-[13px] text-foreground">
@@ -239,7 +241,7 @@ function Labels({ slug, canEdit }: { slug: string; canEdit: boolean }): JSX.Elem
             {labels === null && (
               <tr>
                 <Td density="none" tone="muted" colSpan={4} className="px-3 py-3">
-                  Loading…
+                  <Loading rows={2} />
                 </Td>
               </tr>
             )}

@@ -1,7 +1,8 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
+import { PageHeader } from '@/components/PageHeader'
 import { Link, useParams } from 'react-router-dom'
 
-import { buttonVariants, Button } from 'canopy-ui/ui'
+import { buttonVariants, Button, Loading } from 'canopy-ui/ui'
 import { actOnAlert } from '@/api/alerts'
 import { ApiError } from '@/api/problem'
 import {
@@ -207,14 +208,14 @@ export function InvestigationPage(): JSX.Element | null {
   if (error) {
     return (
       <div className="max-w-2xl space-y-3" data-testid="investigation-page">
-        <h1 className="text-lg font-semibold">Failure investigation</h1>
+        <PageHeader title="Failure investigation" />
         <p className="text-[13px] text-muted-foreground" data-testid="investigation-error">
           {error}
         </p>
       </div>
     )
   }
-  if (!inv) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (!inv) return <Loading className="max-w-2xl" />
 
   const fixed = inv.status === 'resolved' || inv.status === 'pending_deploy'
   const sessions = Array.from(inv.sessions ?? [])
@@ -222,10 +223,8 @@ export function InvestigationPage(): JSX.Element | null {
   return (
     <div className="max-w-2xl space-y-5" data-testid="investigation-page">
       <div className="space-y-1">
-        <h1 className="text-lg font-semibold">
-          {KIND_LABEL[inv.kind] ?? KIND_LABEL.other}
-          <span className="ml-2 text-[13px] font-normal text-muted-foreground">investigation #{inv.id}</span>
-        </h1>
+        <PageHeader className="mb-0" title={KIND_LABEL[inv.kind] ?? KIND_LABEL.other}
+          status={<span className="text-[13px] text-muted-foreground">investigation #{inv.id}</span>} />
         <p className="text-[13px]" data-testid="investigation-status">
           {inv.status_words}
         </p>

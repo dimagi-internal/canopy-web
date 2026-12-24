@@ -22,7 +22,7 @@
  * asks the extension to open the sign-in in a tab and checks again when the panel gets
  * focus, the tab changes, or the person presses the button.
  */
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { bootstrapCsrf } from '@/api/csrf'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getMe, type MeOut } from '@/api/me'
@@ -167,7 +167,7 @@ export function ExtPanelPage() {
       </Shell>
     )
   }
-  if (session.kind === 'checking') return <Shell><p className="text-sm text-muted-foreground">Loading…</p></Shell>
+  if (session.kind === 'checking') return <Shell><Loading /></Shell>
   if (session.kind === 'out') {
     return (
       <Shell>
@@ -265,7 +265,7 @@ export function SignedInPanel({ link, context, listeners, me }: SignedInProps) {
 
   if (error) return <Shell><p className="text-sm text-destructive">{error}</p></Shell>
   if (!context) return <Shell><p className="text-sm text-muted-foreground">Waiting for the extension…</p></Shell>
-  if (apps === null && view.kind === 'tab') return <Shell><p className="text-sm text-muted-foreground">Loading…</p></Shell>
+  if (apps === null && view.kind === 'tab') return <Shell><Loading /></Shell>
 
   const openHome = (a: BrowserHomeApp, pageSlug: string) => {
     const page = a.pages.find((p) => p.slug === pageSlug)
@@ -411,7 +411,7 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me, on
   }, [context, decl?.page_slug])
 
   if (error) return <p className="p-4 text-sm text-destructive">{error}</p>
-  if (!app) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>
+  if (!app) return <Loading className="p-4" />
   const page = app.pages.find((p) => p.slug === pageSlug && p.audience === 'member')
   if (!page) return <p className="p-4 text-sm text-muted-foreground">This page is not available to you.</p>
   const full = page.layout === 'full'

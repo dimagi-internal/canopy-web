@@ -1,8 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { useParams } from 'react-router-dom'
-import { WorkbenchSkeleton } from 'canopy-ui'
 import type { StatusTone } from 'canopy-ui/lib'
-import { StatusBadge } from 'canopy-ui/ui'
+import { StatusBadge, Loading } from 'canopy-ui/ui'
 import { BackLink } from '@/components/BackLink'
 import { getThread, type AgentThread, type ThreadMessage } from '@/api/threads'
 import { usePolled } from '@/hooks/usePolled'
@@ -237,7 +236,7 @@ export function ThreadPage() {
     return (
       <div className="mx-auto max-w-7xl p-6">
         <BackLink to={scopedPath(workspace, '/agents')}>Agents</BackLink>
-        {error ? <p className="mt-4 text-sm text-destructive">Couldn’t load this conversation: {error}</p> : <div className="mt-4"><WorkbenchSkeleton /></div>}
+        {error ? <p className="mt-4 text-sm text-destructive">Couldn’t load this conversation: {error}</p> : <div className="mt-4"><Loading rows={5} /></div>}
       </div>
     )
   }

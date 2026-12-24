@@ -1,10 +1,11 @@
 import type { JSX } from 'react'
+import { Loading } from 'canopy-ui/ui'
 
 import { getBrainScorecard, type BrainScorecard } from '@/api/brain'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
 import { RunDots, ScoreLegend, WeekBars } from '../BrainFindingViz'
-import { Empty, messageOf, Section, Table } from './parts'
+import { messageOf, Section, Table } from './parts'
 
 const pct = (p: number | null | undefined) => (p == null ? '—' : `${Math.round(p * 100)}%`)
 
@@ -23,7 +24,7 @@ export function Scorecard({ ws, version }: { ws: string; version: number }): JSX
         reported).</>}
     >
       {error && <p className="text-xs text-destructive">{messageOf(error, 'Could not load')}</p>}
-      {!card ? !error && <Empty>Loading…</Empty> : (
+      {!card ? !error && <Loading /> : (
         <>
           <Table>
             <thead>

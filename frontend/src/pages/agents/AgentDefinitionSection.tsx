@@ -104,66 +104,68 @@ export function AgentDefinitionSection(): JSX.Element {
       )}
 
       {def && (
-        <table className="mb-6 w-full text-[13px]" data-testid="definition-summary">
-          <tbody>
-            <Tr rule="bottom">
-              <Th>Live</Th>
-              <Td>
-                {def.live ? <RevisionLine rev={def.live} /> : 'none'}
-              </Td>
-            </Tr>
-            {drafts.length === 0 && (
+        <div className="overflow-x-auto">
+          <table className="mb-6 w-full text-[13px]" data-testid="definition-summary">
+            <tbody>
               <Tr rule="bottom">
-                <Th>Draft</Th>
+                <Th>Live</Th>
                 <Td>
-                  <span className="text-muted-foreground">
-                    No draft. Propose one with <code>canopy agent definition edit</code>, or push a branch.
-                  </span>
+                  {def.live ? <RevisionLine rev={def.live} /> : 'none'}
                 </Td>
               </Tr>
-            )}
-            {drafts.map((draft) => (
-              <Tr key={draft.number} rule="bottom">
-                <Th>Draft</Th>
-                <Td>
-                  <div className="flex flex-wrap items-center gap-2" data-testid={`definition-draft-${draft.branch}`}>
-                    <RevisionLine rev={draft} />
-                    <code className="text-[11px]">{draft.branch}</code>
-                    {draft.approval_id && (
-                      <Link className="text-primary hover:underline"
-                        to={scopedPath(agent.workspace ?? '', `/approvals/${draft.approval_id}`)}>
-                        Approval request
-                      </Link>
-                    )}
-                    {def.can_publish && (
-                      <Button size="sm" disabled={Boolean(busy)}
-                        onClick={() => void act(`publish-${draft.number}`, () => publishRevision(agent.slug, draft.number))}>
-                        {busy === `publish-${draft.number}` ? 'Publishing…' : 'Publish'}
-                      </Button>
-                    )}
-                    {def.can_publish && (draft.check || untestable === `publish-${draft.number}`) && (
-                      <Button size="sm" variant="outline" disabled={Boolean(busy)}
-                        onClick={async () => {
-                          if (await confirmAction({ title: `Publish draft ${draft.number} without running its tests?`, action: 'Publish' })) {
-                            void act(`publish-${draft.number}`, () => publishRevision(agent.slug, draft.number, true))
-                          }
-                        }}>
-                        Publish without tests
-                      </Button>
-                    )}
-                    {def.can_draft && (
-                      <Button size="sm" variant="outline" disabled={Boolean(busy)}
-                        onClick={() => void act(`discard-${draft.number}`, () => discardRevision(agent.slug, draft.number))}>
-                        {busy === `discard-${draft.number}` ? 'Discarding…' : 'Discard'}
-                      </Button>
-                    )}
-                  </div>
-                  {draft.check && <CheckLine check={draft.check} />}
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </table>
+              {drafts.length === 0 && (
+                <Tr rule="bottom">
+                  <Th>Draft</Th>
+                  <Td>
+                    <span className="text-muted-foreground">
+                      No draft. Propose one with <code>canopy agent definition edit</code>, or push a branch.
+                    </span>
+                  </Td>
+                </Tr>
+              )}
+              {drafts.map((draft) => (
+                <Tr key={draft.number} rule="bottom">
+                  <Th>Draft</Th>
+                  <Td>
+                    <div className="flex flex-wrap items-center gap-2" data-testid={`definition-draft-${draft.branch}`}>
+                      <RevisionLine rev={draft} />
+                      <code className="text-[11px]">{draft.branch}</code>
+                      {draft.approval_id && (
+                        <Link className="text-primary hover:underline"
+                          to={scopedPath(agent.workspace ?? '', `/approvals/${draft.approval_id}`)}>
+                          Approval request
+                        </Link>
+                      )}
+                      {def.can_publish && (
+                        <Button size="sm" disabled={Boolean(busy)}
+                          onClick={() => void act(`publish-${draft.number}`, () => publishRevision(agent.slug, draft.number))}>
+                          {busy === `publish-${draft.number}` ? 'Publishing…' : 'Publish'}
+                        </Button>
+                      )}
+                      {def.can_publish && (draft.check || untestable === `publish-${draft.number}`) && (
+                        <Button size="sm" variant="outline" disabled={Boolean(busy)}
+                          onClick={async () => {
+                            if (await confirmAction({ title: `Publish draft ${draft.number} without running its tests?`, action: 'Publish' })) {
+                              void act(`publish-${draft.number}`, () => publishRevision(agent.slug, draft.number, true))
+                            }
+                          }}>
+                          Publish without tests
+                        </Button>
+                      )}
+                      {def.can_draft && (
+                        <Button size="sm" variant="outline" disabled={Boolean(busy)}
+                          onClick={() => void act(`discard-${draft.number}`, () => discardRevision(agent.slug, draft.number))}>
+                          {busy === `discard-${draft.number}` ? 'Discarding…' : 'Discard'}
+                        </Button>
+                      )}
+                    </div>
+                    {draft.check && <CheckLine check={draft.check} />}
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {shown && <DraftDiff slug={agent.slug} draft={shown.number} branch={shown.branch} />}
@@ -178,61 +180,63 @@ export function AgentDefinitionSection(): JSX.Element {
       )}
 
       <h3 className="mb-2 mt-8 text-sm font-semibold text-foreground">Revisions</h3>
-      <table className="w-full text-[13px]" data-testid="definition-revisions">
-        <thead>
-          <Tr rule="bottom" head="plain">
-            <Th>#</Th>
-            <Th>Status</Th>
-            <Th>Message</Th>
-            <Th>By</Th>
-            <Th>When</Th>
-            <Th>{''}</Th>
-          </Tr>
-        </thead>
-        <tbody>
-          {revisions.map((r) => (
-            <Tr key={r.number} rule="bottom" aria-current={r.number === selected ? 'true' : undefined}>
-              <Td>
-                <Button variant="link" size="inline"
-                  onClick={() => select({ revision: r.number, file: '' })}>
-                  {r.number}
-                </Button>
-              </Td>
-              <Td>{r.status}</Td>
-              <Td title={r.message}>{r.message}</Td>
-              <Td>
-                {r.acted_by ? (
-                  <span data-testid="definition-acted-by"
-                    title={`${r.acted_by.agent} did this as ${r.acted_by.person}, under an act-as-you permission they approved with their passkey`}>
-                    {r.acted_by.agent} as {r.acted_by.person}
-                  </span>
-                ) : r.author.by_agent ? `${r.author.email} (agent)` : r.author.email}
-                {r.published_by_agent && (
-                  <span data-testid="definition-published-by-agent" className="block text-muted-foreground"
-                    title={`Published by ${r.published_by_agent}, an agent that administers this one, signed in as itself`}>
-                    published by {r.published_by}
-                  </span>
-                )}
-              </Td>
-              <Td tone="muted" nowrap>
-                {new Date(r.published_at ?? r.created_at).toLocaleString()}
-              </Td>
-              <Td align="right">
-                {def?.can_publish && r.status === 'superseded' && (
-                  <Button size="sm" variant="outline" disabled={Boolean(busy)}
-                    onClick={async () => {
-                      if (await confirmAction({ title: `Publish revision ${r.number}'s files again as a new revision?`, action: 'Publish' })) {
-                        void act('rollback', () => rollbackTo(agent.slug, r.number))
-                      }
-                    }}>
-                    Roll back to this
-                  </Button>
-                )}
-              </Td>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[13px]" data-testid="definition-revisions">
+          <thead>
+            <Tr rule="bottom" head="plain">
+              <Th>#</Th>
+              <Th>Status</Th>
+              <Th>Message</Th>
+              <Th>By</Th>
+              <Th>When</Th>
+              <Th>{''}</Th>
             </Tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {revisions.map((r) => (
+              <Tr key={r.number} rule="bottom" aria-current={r.number === selected ? 'true' : undefined}>
+                <Td>
+                  <Button variant="link" size="inline"
+                    onClick={() => select({ revision: r.number, file: '' })}>
+                    {r.number}
+                  </Button>
+                </Td>
+                <Td>{r.status}</Td>
+                <Td title={r.message}>{r.message}</Td>
+                <Td>
+                  {r.acted_by ? (
+                    <span data-testid="definition-acted-by"
+                      title={`${r.acted_by.agent} did this as ${r.acted_by.person}, under an act-as-you permission they approved with their passkey`}>
+                      {r.acted_by.agent} as {r.acted_by.person}
+                    </span>
+                  ) : r.author.by_agent ? `${r.author.email} (agent)` : r.author.email}
+                  {r.published_by_agent && (
+                    <span data-testid="definition-published-by-agent" className="block text-muted-foreground"
+                      title={`Published by ${r.published_by_agent}, an agent that administers this one, signed in as itself`}>
+                      published by {r.published_by}
+                    </span>
+                  )}
+                </Td>
+                <Td tone="muted" nowrap>
+                  {new Date(r.published_at ?? r.created_at).toLocaleString()}
+                </Td>
+                <Td align="right">
+                  {def?.can_publish && r.status === 'superseded' && (
+                    <Button size="sm" variant="outline" disabled={Boolean(busy)}
+                      onClick={async () => {
+                        if (await confirmAction({ title: `Publish revision ${r.number}'s files again as a new revision?`, action: 'Publish' })) {
+                          void act('rollback', () => rollbackTo(agent.slug, r.number))
+                        }
+                      }}>
+                      Roll back to this
+                    </Button>
+                  )}
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { WorkbenchSkeleton } from 'canopy-ui'
 
-import { Button, confirmAction, Segmented } from 'canopy-ui/ui'
+import { Button, confirmAction, Segmented, Loading } from 'canopy-ui/ui'
 import {
   deleteMailDraft,
   deleteMailThread,
@@ -567,7 +566,7 @@ export function MailClient({ workspace, source, canSend, empty, sendNote, title 
         ))}
       </ul>
     )
-  ) : threads === null ? <WorkbenchSkeleton /> : threads.length === 0 ? (
+  ) : threads === null ? <Loading rows={5} /> : threads.length === 0 ? (
     <p className="text-[13px] text-muted-foreground">
       {query ? 'No mail matches that search.' : folder === 'inbox' ? 'Inbox zero.' : `Nothing in ${FOLDERS.find(([f]) => f === folder)?.[1]}.`}
     </p>
@@ -677,7 +676,7 @@ export function MailClient({ workspace, source, canSend, empty, sendNote, title 
             ) : threadError ? (
               <p role="alert" className="text-[13px] text-destructive">{threadError}</p>
             ) : thread === null ? (
-              <WorkbenchSkeleton />
+              <Loading rows={5} />
             ) : (
               <>
                 <div data-reader-head className="sticky top-0 z-10 flex flex-wrap items-center gap-2 bg-background pb-2">

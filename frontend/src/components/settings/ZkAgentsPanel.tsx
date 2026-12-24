@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { listAgents } from '@/api/agents'
 import { listRunnerDeviceKeys, type RunnerDeviceKeyOut } from '@/api/deviceKeys'
 import { getZkState, type ZkStateOut } from '@/api/vault'
@@ -105,7 +106,7 @@ export function ZkAgentsPanel() {
     listRunnerDeviceKeys().then(setKeys).catch(() => setKeys([]))
   }, [])
 
-  if (rows === null) return <p className="text-sm text-muted-foreground">Loading…</p>
+  if (rows === null) return <Loading />
   if (rows.length === 0) {
     return <p className="text-sm text-muted-foreground" data-testid="zk-agents-none">No agents keep secrets here yet.</p>
   }

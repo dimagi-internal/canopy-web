@@ -1,4 +1,5 @@
 import type { JSX, ReactNode } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { Link } from 'react-router-dom'
 
 /**
@@ -11,7 +12,7 @@ export function AppListHeading({ children }: { children: ReactNode }): JSX.Eleme
 }
 
 export function InstalledAppList({ loading, empty, children }: { loading: boolean; empty: ReactNode; children: ReactNode[] }): JSX.Element {
-  if (loading) return <div className="text-sm text-muted-foreground">Loading…</div>
+  if (loading) return <Loading />
   if (children.length === 0) return <div className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">{empty}</div>
   return <div className="divide-y divide-border rounded-lg border border-border bg-card" data-testid="app-installed-list">{children}</div>
 }

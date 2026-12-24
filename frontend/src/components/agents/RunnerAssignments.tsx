@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { getAgentRunners, putAgentRunners, type AgentRunnerOut } from '@/api/agents'
 import { listRunners, type RunnerOut } from '@/api/harness'
 import { SensitiveDataBadge, hasSensitiveData } from '@/components/agents/SensitiveDataBadge'
@@ -149,7 +149,7 @@ export function RunnerAssignments({
   }
 
   if (rows === null) {
-    return <div className="h-8 w-full animate-pulse rounded-md bg-muted" data-testid="runner-assignments-loading" />
+    return <Loading rows={1} data-testid="runner-assignments-loading" />
   }
 
   return (

@@ -32,31 +32,33 @@ export function AgentStoredLoginUses({ slug }: { slug: string }) {
         Stored login used {total} {total === 1 ? 'time' : 'times'} in the last 30 days.
       </p>
       {rows.length > 0 && (
-        <table className="mt-2 w-full text-[11px]">
-          <thead>
-            <Tr head="small">
-              <Th>Route</Th>
-              <Th>Client</Th>
-              <Th>Reason</Th>
-              <Th align="right">Uses</Th>
-              <Th>Last seen</Th>
-            </Tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {rows.map((r) => (
-              <tr key={`${r.day}|${r.method}|${r.route}|${r.via}|${r.client}|${r.ip}|${r.reason}|${r.turn_id}`}>
-                <Td density="compact-gutter" tone="foreground">
-                  <span className="font-mono">{r.method} /{r.route}</span>
-                  {r.via === 'mcp' && <span className="text-muted-foreground"> (MCP)</span>}
-                </Td>
-                <Td density="compact-gutter" tone="muted">{r.client || '—'}</Td>
-                <Td density="compact-gutter" tone="muted">{r.reason || 'not given'}</Td>
-                <Td density="compact-gutter" tone="muted" align="right">{r.count}</Td>
-                <Td density="compact-gutter" tone="muted" nowrap>{relativeAge(r.last_seen)}</Td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="mt-2 w-full text-[11px]">
+            <thead>
+              <Tr head="small">
+                <Th>Route</Th>
+                <Th>Client</Th>
+                <Th>Reason</Th>
+                <Th align="right">Uses</Th>
+                <Th>Last seen</Th>
+              </Tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {rows.map((r) => (
+                <tr key={`${r.day}|${r.method}|${r.route}|${r.via}|${r.client}|${r.ip}|${r.reason}|${r.turn_id}`}>
+                  <Td density="compact-gutter" tone="foreground">
+                    <span className="font-mono">{r.method} /{r.route}</span>
+                    {r.via === 'mcp' && <span className="text-muted-foreground"> (MCP)</span>}
+                  </Td>
+                  <Td density="compact-gutter" tone="muted">{r.client || '—'}</Td>
+                  <Td density="compact-gutter" tone="muted">{r.reason || 'not given'}</Td>
+                  <Td density="compact-gutter" tone="muted" align="right">{r.count}</Td>
+                  <Td density="compact-gutter" tone="muted" nowrap>{relativeAge(r.last_seen)}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

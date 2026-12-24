@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { getShareState, type ShareStateOut } from '@/api/connections'
 import { ApiError } from '@/api/problem'
 import { scopedPath } from '@/lib/scopedLinks'
-import { Button, buttonVariants } from 'canopy-ui/ui'
+import { Button, buttonVariants, Loading } from 'canopy-ui/ui'
 import { ownerAgentMachines } from '@/vault/ownerShare'
 import { fingerprint } from '@/vault/zk'
 import { safeReturnTo } from './connectionWords'
@@ -132,7 +132,7 @@ export function ConnectedPage(): JSX.Element | null {
     )
   }
   if (loadError) return <p className="max-w-2xl text-sm text-destructive">{loadError}</p>
-  if (!state && !unreadable) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
+  if (!state && !unreadable) return <Loading className="max-w-2xl" />
 
   const copy = state ? copyFor(state) : null
   const done = <Link to={returnTo} className={buttonVariants({ size: 'sm' })}>Done</Link>

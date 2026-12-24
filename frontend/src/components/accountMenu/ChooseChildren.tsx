@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { errorText } from '@/api/problem'
 import { getEntryChildren, setEntryChildren, type AccountMenuEntry, type MenuEntryChildren } from '@/api/accountMenu'
 import { setAccountMenu } from '@/components/AppLayout/accountMenuStore'
@@ -49,7 +49,7 @@ export function ChooseChildren({ entry, onDone }: { entry: AccountMenuEntry; onD
       <div className="py-1 text-xs text-muted-foreground">
         {picked.length ? `Showing ${picked.length}` : `Showing everything ${entry.label} offers`}
       </div>
-      {all === null && !error && <div className="py-1 text-xs text-muted-foreground">Loading…</div>}
+      {all === null && !error && <Loading rows={2} className="py-1" />}
       <div className="max-h-64 overflow-y-auto">
         {shown.map((c) => (
           <label key={c.id} className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-foreground-secondary">

@@ -1,8 +1,9 @@
 // /w/:workspace/meetings/:id — one meeting: everything saved on it, whichever tool made it, the
 // project it's in, and the conversation with the agent helping with it.
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import { PageHeader } from '@/components/PageHeader'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Button, confirmAction } from 'canopy-ui/ui'
+import { Button, confirmAction, Loading } from 'canopy-ui/ui'
 import { BackLink } from '@/components/BackLink'
 import { deleteMeeting, getMeeting, KIND_LABELS, startMeetingFollowUp, updateMeeting, type Meeting } from '@/api/meetings'
 import { errorText } from '@/api/problem'
@@ -40,7 +41,7 @@ export default function MeetingDetailPage(): JSX.Element {
   }, [workspace])
 
   if (error) return <p role="alert" className="text-[13px] text-destructive">{error}</p>
-  if (!meeting) return <p className="text-[13px] text-muted-foreground">Loading…</p>
+  if (!meeting) return <Loading />
 
   const move = (project: string) => {
     updateMeeting(meeting.id, { project })
@@ -66,14 +67,14 @@ export default function MeetingDetailPage(): JSX.Element {
   return (
     <div className="max-w-4xl space-y-4 pb-28" data-testid="meeting-detail">
       <BackLink to={scoped('/meetings')}>Meetings</BackLink>
-      <div>
-        <h1 className="text-xl font-semibold">{meeting.title || 'Untitled meeting'}</h1>
-        <p className="text-[13px] text-muted-foreground">
+      <PageHeader
+        title={meeting.title || 'Untitled meeting'}
+        subtitle={<>
           {new Date(meeting.started_at ?? meeting.created_at).toLocaleString()}
           {meeting.attendees.length > 0 && ` · ${meeting.attendees.map((a) => a.name || a.email).join(', ')}`}
           {!meeting.is_mine && ` · saved by ${meeting.owner}`}
-        </p>
-      </div>
+        </>}
+      />
 
       <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-card p-4 text-[13px]">
         {meeting.may_change ? (
@@ -142,7 +143,7 @@ export default function MeetingDetailPage(): JSX.Element {
             {artifact.source && <span className="font-normal text-muted-foreground"> · {artifact.source}</span>}
           </h2>
           {artifact.source_url && (
-            <a href={artifact.source_url} target="_blank" rel="noreferrer" className="text-[12px] hover:underline">
+            <a href={artifact.source_url} target="_blank" rel="noreferrer" className="break-all text-[12px] hover:underline">
               {artifact.source_url}
             </a>
           )}

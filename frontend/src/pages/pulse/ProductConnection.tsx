@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type JSX } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, confirmAction, CopyButton, Input } from 'canopy-ui/ui'
+import { Button, confirmAction, CopyButton, Input, Loading } from 'canopy-ui/ui'
 
 import {
   createProduct, getProductConnection, linkProductSite, listProductKeys, mintProductKey, revokeProductKey,
@@ -65,7 +65,7 @@ function Connection({ product, workspace, mayMake, onMade }: {
     try { await run(); reload() } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
   const failed = error && <p role="alert" className="text-[12px] text-destructive">{error.message}</p>
-  if (!data) return failed || <p className="text-[12px] text-muted-foreground">Loading…</p>
+  if (!data) return failed || <Loading rows={2} />
   const [c, keys] = data
   if (c.built_in) {
     return (

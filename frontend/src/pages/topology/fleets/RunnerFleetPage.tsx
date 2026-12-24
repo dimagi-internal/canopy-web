@@ -1,6 +1,6 @@
 import { useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Button, Input, StatusBadge } from 'canopy-ui/ui'
+import { Button, Input, StatusBadge, Loading } from 'canopy-ui/ui'
 
 import { ApiError } from '@/api/problem'
 import {
@@ -46,7 +46,7 @@ export function RunnerFleetPage(): JSX.Element {
           {error instanceof ApiError && error.status === 404 ? 'Not found. Only its owner can open a fleet.' : error.message}
         </p>
       )}
-      {!data && !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
+      {!data && !error && <Loading />}
       {data && (
         <Fleet
           {...data} workspace={workspace} refresh={refresh}
@@ -271,34 +271,36 @@ function Organisations({ fleet, refresh }: { fleet: RunnerFleetOut; refresh: () 
         the fleet: its people never see another organisation's. Another is added
         with <code>fleet.sh up --runners</code>, and an admin there approves it.
       </p>
-      <table className="w-full text-[13px]" data-testid="fleet-organisations">
-        <thead className="text-left text-[12px] text-muted-foreground">
-          <Tr rule="bottom">
-            <Th density="roomy-gap">Workspace</Th><Th density="roomy-gap">Fleet name there</Th><Th density="roomy-gap">Access</Th><Th density="roomy-gap">Claude credentials</Th>
-          </Tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <Tr rule="bottom" key={r.key}>
-              <Td density="roomy-gap" tone="foreground">{r.workspace}</Td>
-              <Td density="roomy-gap">
-                {r.treeId
-                  ? <TreeName treeId={r.treeId} name={r.name} refresh={refresh} />
-                  : <span className="font-mono">{r.name}</span>}
-              </Td>
-              <Td density="roomy-gap">
-                <StatusBadge tone={r.tone}>{r.label}</StatusBadge>
-                {r.note && <span className="ml-2 text-[12px] text-muted-foreground">{r.note}</span>}
-              </Td>
-              <Td density="roomy-gap">
-                {r.member
-                  ? <Link to={`${runnerHref({ id: r.member.id, workspace: r.workspace })}/credentials`} className="text-primary hover:underline">One list for every machine</Link>
-                  : <span className="text-muted-foreground">Set up once a machine has joined</span>}
-              </Td>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[13px]" data-testid="fleet-organisations">
+          <thead className="text-left text-[12px] text-muted-foreground">
+            <Tr rule="bottom">
+              <Th density="roomy-gap">Workspace</Th><Th density="roomy-gap">Fleet name there</Th><Th density="roomy-gap">Access</Th><Th density="roomy-gap">Claude credentials</Th>
             </Tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <Tr rule="bottom" key={r.key}>
+                <Td density="roomy-gap" tone="foreground">{r.workspace}</Td>
+                <Td density="roomy-gap">
+                  {r.treeId
+                    ? <TreeName treeId={r.treeId} name={r.name} refresh={refresh} />
+                    : <span className="font-mono">{r.name}</span>}
+                </Td>
+                <Td density="roomy-gap">
+                  <StatusBadge tone={r.tone}>{r.label}</StatusBadge>
+                  {r.note && <span className="ml-2 text-[12px] text-muted-foreground">{r.note}</span>}
+                </Td>
+                <Td density="roomy-gap">
+                  {r.member
+                    ? <Link to={`${runnerHref({ id: r.member.id, workspace: r.workspace })}/credentials`} className="text-primary hover:underline">One list for every machine</Link>
+                    : <span className="text-muted-foreground">Set up once a machine has joined</span>}
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   )
 }

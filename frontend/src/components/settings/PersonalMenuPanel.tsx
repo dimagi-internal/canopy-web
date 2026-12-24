@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 
 import {
   listMenuAvailable, putInMenu, setAccountMenuOrder, takeOutOfMenu,
@@ -67,7 +67,7 @@ export function PersonalMenuPanel() {
         <p className={`${NOTE} mb-3`}>
           What opens when you click your picture, in this order, one tap from any page. Only you see it.
         </p>
-        {menu === null && <div className="h-10 animate-pulse rounded-lg bg-muted" />}
+        {menu === null && <Loading rows={1} />}
         {menu !== null && items.length === 0 && <p className={NOTE}>Nothing yet. Add something below.</p>}
         <ol className="divide-y divide-border rounded-lg border border-border" aria-label="Your menu, in order">
           {items.map((e, i) => (
@@ -112,7 +112,7 @@ export function PersonalMenuPanel() {
           Anything canopy&apos;s apps offer, and every app in every workspace you are in. Whatever shows under an
           entry (an app&apos;s pages, an assistant&apos;s agents) is yours to choose once it is in your menu.
         </p>
-        {available === null && !error && <div className="h-10 animate-pulse rounded-lg bg-muted" />}
+        {available === null && !error && <Loading rows={1} />}
         {available !== null && addable.length === 0 && (
           <p className={NOTE}>Everything you can add is already in your menu.</p>
         )}

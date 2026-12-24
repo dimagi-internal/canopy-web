@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CopyButton } from 'canopy-ui/ui'
+import { CopyButton, Loading } from 'canopy-ui/ui'
 import { PageHeader } from '@/components/PageHeader'
 import { useScopedPath } from '@/lib/scopedLinks'
 import { listStoryboards, type StoryboardListItem } from '@/api/storyboards'
@@ -58,7 +58,7 @@ export default function StoryboardsPage() {
       {state.kind === 'error' && (
         <div className="text-sm text-destructive">Couldn’t load storyboards: {state.message}</div>
       )}
-      {state.kind === 'loading' && <div className="text-sm text-muted-foreground">Loading…</div>}
+      {state.kind === 'loading' && <Loading />}
       {state.kind === 'ready' && state.items.length === 0 && (
         <div className="text-sm text-muted-foreground">
           No storyboards yet. Author one beside its narratives and import it with{' '}

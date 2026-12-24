@@ -38,19 +38,21 @@ export function AgentSharedVaults({ slug, onLoaded }: {
       <p className="mb-2 text-[12px] text-muted-foreground">
         Its runs also read these. A name here is overridden by the same name above.
       </p>
-      <table className="w-full text-[12px]">
-        <tbody className="divide-y divide-border">
-          {vaults.map((v) => (
-            <tr key={v.vault_id} data-testid={`agent-shared-vault-${v.vault_id}`}>
-              <Td density="cozy">
-                <Link to={vaultHref(v.workspace, v.vault_id)} className="text-primary hover:underline">{v.name}</Link>
-              </Td>
-              <Td density="cozy" tone="foreground" mono>{(v.secrets ?? []).join(', ') || 'nothing yet'}</Td>
-              <Td density="cozy" tone="muted">{(WHY[v.via] ?? WHY.agent)(v.via_name)}</Td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12px]">
+          <tbody className="divide-y divide-border">
+            {vaults.map((v) => (
+              <tr key={v.vault_id} data-testid={`agent-shared-vault-${v.vault_id}`}>
+                <Td density="cozy">
+                  <Link to={vaultHref(v.workspace, v.vault_id)} className="text-primary hover:underline">{v.name}</Link>
+                </Td>
+                <Td density="cozy" tone="foreground" mono>{(v.secrets ?? []).join(', ') || 'nothing yet'}</Td>
+                <Td density="cozy" tone="muted">{(WHY[v.via] ?? WHY.agent)(v.via_name)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

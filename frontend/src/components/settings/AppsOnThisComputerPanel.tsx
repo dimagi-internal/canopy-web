@@ -59,19 +59,21 @@ export function AppsOnThisComputerPanel({ extensionStatus }: { extensionStatus?:
         {apps === null ? null : gmailApps.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">None of your apps has a page beside Gmail.</p>
         ) : (
-          <table className="w-full text-[13px]">
-            <tbody>
-              {gmailApps.map((a) => (
-                <Tr key={a.ref} rule="top">
-                  <Td density="cozy-gutter" tone="foreground">{a.name}</Td>
-                  <Td density="cozy" align="right">
-                    <ModePicker app={a.name} mode={choices.gmail_mode[a.ref] ?? 'server'}
-                      onPick={(m) => save(myChoices.setGmailMode(a.ref, m))} />
-                  </Td>
-                </Tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]">
+              <tbody>
+                {gmailApps.map((a) => (
+                  <Tr key={a.ref} rule="top">
+                    <Td density="cozy-gutter" tone="foreground">{a.name}</Td>
+                    <Td density="cozy" align="right">
+                      <ModePicker app={a.name} mode={choices.gmail_mode[a.ref] ?? 'server'}
+                        onPick={(m) => save(myChoices.setGmailMode(a.ref, m))} />
+                    </Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </div>

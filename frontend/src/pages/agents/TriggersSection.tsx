@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { useOutletContext } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import type { Trigger } from '@/api/triggers'
 import { listTriggers, runTriggerNow, updateTrigger } from '@/api/triggers'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { describeCron } from '@/components/agents/cronDescribe'
 import { relativeAge } from '@/lib/relativeAge'
 import { TriggerEditor } from '@/components/agents/TriggerEditor'
-import { WorkbenchSkeleton } from 'canopy-ui'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { PageHeader } from '@/components/PageHeader'
 
@@ -111,7 +110,7 @@ export function TriggersSection(): JSX.Element {
       {error && <p className="mb-2 text-[11px] text-destructive">{error}</p>}
 
       {rows === null ? (
-        <WorkbenchSkeleton />
+        <Loading rows={5} />
       ) : rows.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">
           Nothing starts {agent.name} on its own yet. Add a trigger to start it on a cadence, or when

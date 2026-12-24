@@ -1,6 +1,7 @@
 import type { JSX } from 'react'
-import { NavLink, useParams } from 'react-router-dom'
-import { clsx } from 'clsx'
+import { PageHeader } from '@/components/PageHeader'
+import { useParams } from 'react-router-dom'
+import { ObjectTabs } from '@/components/objectPage/ObjectTabs'
 import { scopedPath } from '../../lib/scopedLinks'
 
 /** One dashboard: is everything set up right, how is it used, and who works with whom. */
@@ -16,29 +17,11 @@ const VIEWS = [
 export function HealthViews({ title }: { title: string }): JSX.Element {
   const { workspace = '' } = useParams()
   return (
-    <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-lg font-semibold text-foreground">
-        {title}
-        <span className="text-muted-foreground"> · {workspace} and every workspace below it</span>
-      </h1>
-      <nav aria-label="Dashboard views" className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-border bg-card p-0.5">
-        {VIEWS.map((v) => (
-          <NavLink
-            key={v.to}
-            to={scopedPath(workspace, `/${v.to}`)}
-            end={v.to !== 'machines'}
-            className={({ isActive }) =>
-              clsx(
-                'inline-flex min-h-9 items-center rounded-md px-3 text-[13px]',
-                isActive ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground-secondary',
-              )
-            }
-          >
-            {v.label}
-          </NavLink>
-        ))}
-      </nav>
-    </header>
+    <>
+      <PageHeader title={title} subtitle={`${workspace} and every workspace below it`} />
+      <ObjectTabs label="Dashboard views" className="mb-4"
+        tabs={VIEWS.map((v) => ({ to: scopedPath(workspace, `/${v.to}`), label: v.label, end: v.to !== 'machines' }))} />
+    </>
   )
 }
 

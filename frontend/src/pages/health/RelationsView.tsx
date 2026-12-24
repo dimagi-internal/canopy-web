@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState, type JSX, type ReactNode } from 'react'
-import { Button, Segmented } from 'canopy-ui/ui'
+import { Button, Segmented, Loading } from 'canopy-ui/ui'
 import { Link } from 'react-router-dom'
 
 import { getWorkspaceGraph, type GraphEdgeOut, type GraphNodeOut, type WorkspaceGraphOut } from '@/api/workspaces'
@@ -50,7 +50,7 @@ export function RelationsView({ slug, lead }: { slug: string; lead?: ReactNode }
       </div>
       {error && <p className="text-[13px] text-destructive">{error.message}</p>}
       {data ? <Relations data={data} here={slug} filters={filters} setFilters={setFilters} />
-        : !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
+        : !error && <Loading />}
     </div>
   )
 }
@@ -85,7 +85,7 @@ function Relations({ data, here, filters, setFilters }: {
           ) : webgl ? (
             <>
             <RelationsReplay key={`${data.since}`} view={view} time={time} at={at} onAt={setAt} />
-            <Suspense fallback={<p className="text-[13px] text-muted-foreground" style={{ height: HEIGHT }}>Loading the 3-D view…</p>}>
+            <Suspense fallback={<Loading label="Loading the 3-D view…" style={{ height: HEIGHT }} />}>
               <RelationsCanvas3D view={view} selected={shown} lit={lit} onSelect={setSelected} height={HEIGHT}
                                  time={time} at={at} />
             </Suspense>
@@ -260,24 +260,26 @@ function Detail({ node, edges, byId, here, depth, setDepth, onSelect }: {
         <Segmented size="xs" label="Focus" value={String(depth)} onChange={(d) => setDepth(Number(d))}
           options={[{ value: '1', label: 'neighbours' }, { value: '2', label: 'two steps' }]} />
       </div>
-      <table className="w-full table-fixed text-[12px]">
-        <thead><Tr rule="bottom" head="plain"><Th weight="normal">Connected to ({rows.length})</Th></Tr></thead>
-        <tbody>
-          {rows.map(({ e, other }) => (
-            <Tr key={`${e.source}>${e.target}>${e.kind}>${e.proposed}`} rule="bottom-last">
-              <Td>
-                <button type="button" onClick={() => onSelect(other.id)} className="flex w-full min-w-0 items-center gap-1.5 text-left text-foreground hover:underline" title={other.label}>
-                  <span className="inline-block size-2 shrink-0 rounded-full" style={{ background: `var(${NODE_STYLE[other.type].token})` }} />
-                  <span className="truncate">{other.label}</span>
-                </button>
-                <div className="truncate pl-3.5 text-[11px] text-muted-foreground" title={(e.evidence ?? []).join('\n') || undefined}>
-                  {describeEdge(e)}{e.weight > 1 && <> · {e.weight}</>}
-                </div>
-              </Td>
-            </Tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="w-full table-fixed text-[12px]">
+          <thead><Tr rule="bottom" head="plain"><Th weight="normal">Connected to ({rows.length})</Th></Tr></thead>
+          <tbody>
+            {rows.map(({ e, other }) => (
+              <Tr key={`${e.source}>${e.target}>${e.kind}>${e.proposed}`} rule="bottom-last">
+                <Td>
+                  <button type="button" onClick={() => onSelect(other.id)} className="flex w-full min-w-0 items-center gap-1.5 text-left text-foreground hover:underline" title={other.label}>
+                    <span className="inline-block size-2 shrink-0 rounded-full" style={{ background: `var(${NODE_STYLE[other.type].token})` }} />
+                    <span className="truncate">{other.label}</span>
+                  </button>
+                  <div className="truncate pl-3.5 text-[11px] text-muted-foreground" title={(e.evidence ?? []).join('\n') || undefined}>
+                    {describeEdge(e)}{e.weight > 1 && <> · {e.weight}</>}
+                  </div>
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {rows.length === 0 && <p className="py-1 text-[12px] text-muted-foreground">Nothing it connects to is shown with these filters.</p>}
     </aside>
   )
@@ -296,20 +298,22 @@ function NoWebGL({ view, byId, onSelect }: {
         This browser cannot draw 3-D (WebGL is off), so here are the same connections as a table.
         {view.edges.length > rows.length && ` The first ${rows.length} of ${view.edges.length}.`}
       </p>
-      <table className="w-full">
-        <thead><Tr rule="bottom" head="plain">
-          <Th weight="normal">From</Th><Th weight="normal">How</Th><Th weight="normal">To</Th>
-        </Tr></thead>
-        <tbody>
-          {rows.map((e) => (
-            <Tr key={`${e.source}>${e.target}>${e.kind}>${e.proposed}`} rule="bottom-last">
-              <Td density="compact-gutter"><button type="button" className="text-left text-foreground hover:underline" onClick={() => onSelect(e.source)}>{name(e.source)}</button></Td>
-              <Td density="compact-gutter" tone="muted">{describeEdge(e)}</Td>
-              <Td><button type="button" className="text-left text-foreground hover:underline" onClick={() => onSelect(e.target)}>{name(e.target)}</button></Td>
-            </Tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead><Tr rule="bottom" head="plain">
+            <Th weight="normal">From</Th><Th weight="normal">How</Th><Th weight="normal">To</Th>
+          </Tr></thead>
+          <tbody>
+            {rows.map((e) => (
+              <Tr key={`${e.source}>${e.target}>${e.kind}>${e.proposed}`} rule="bottom-last">
+                <Td density="compact-gutter"><button type="button" className="text-left text-foreground hover:underline" onClick={() => onSelect(e.source)}>{name(e.source)}</button></Td>
+                <Td density="compact-gutter" tone="muted">{describeEdge(e)}</Td>
+                <Td><button type="button" className="text-left text-foreground hover:underline" onClick={() => onSelect(e.target)}>{name(e.target)}</button></Td>
+              </Tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

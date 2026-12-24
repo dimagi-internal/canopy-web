@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react'
+import { Loading } from 'canopy-ui/ui'
 
 import { getBrainLevels, type BrainLevel, type BrainLevelRow } from '@/api/brain'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -18,7 +19,7 @@ export function BrainLevels({ ws }: { ws: string }): JSX.Element {
   const [days, setDays] = useState<number>(WINDOWS[0])
   const { data, error } = useLoad(() => getBrainLevels(ws, days), [ws, days], { keepData: true })
   const failed = error && <p className="text-[13px] text-destructive">{error.message}</p>
-  if (!data) return failed || <p className="text-[13px] text-muted-foreground">Loading…</p>
+  if (!data) return failed || <Loading />
   return (
     <div className="space-y-4" data-testid="brain-levels">
       {failed}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { Button, Switch } from 'canopy-ui/ui'
+import { Button, Switch, Loading } from 'canopy-ui/ui'
 import {
   addAccessLine,
   changeAccessLine,
@@ -85,7 +85,7 @@ export function AgentAccessList({
         {loadError}
       </p>
     ) : (
-      <div className="h-24 animate-pulse rounded-lg bg-muted" />
+      <Loading />
     )
   }
 
@@ -110,51 +110,53 @@ export function AgentAccessList({
 
       <div>
         <h4 className="m-0 mb-1 text-[12px] font-medium text-foreground">Who has access</h4>
-        <table className="w-full text-[12px]" data-testid="access-lines">
-          <tbody>
-            {data.implicit.map((i) => (
-              <Tr rule="bottom-soft" key={`${i.role}:${i.who}`} data-testid="access-line-implicit">
-                <Td density="compact-gap" tone="foreground">{i.who}</Td>
-                <Td density="compact-gap" tone="foreground">{roleWord(i.role, data.roles)}</Td>
-                <Td tone="muted">{i.why} · not a line, cannot be removed here</Td>
-              </Tr>
-            ))}
-            {own.map((l) => (
-              <OwnLine
-                key={l.id}
-                line={l}
-                roles={data.roles}
-                editable={data.can_edit && l.can_edit}
-                busy={busy}
-                onPatch={(patch) => void act(() => changeAccessLine(agentSlug, l.id, patch))}
-                onRemove={() => void act(() => removeAccessLine(agentSlug, l.id))}
-              />
-            ))}
-            {inherited.map((l) => (
-              <Tr rule="bottom-soft" key={`ws-${l.id}`} data-testid="access-line-inherited">
-                <Td density="compact-gap" tone="foreground">{l.who}</Td>
-                <Td density="compact-gap" tone="foreground">{lineWhat(l, data.roles)}</Td>
-                <Td tone="muted">
-                  set on {l.scope_workspace}
-                  {l.manual_only ? ' · needs approval before anything goes out' : ''}
-                  {l.scope_workspace && (
-                    <>
-                      {' · '}
-                      <Link to={scopedPath(l.scope_workspace, '/settings/members')} className="text-primary hover:underline">
-                        change there
-                      </Link>
-                    </>
-                  )}
-                </Td>
-              </Tr>
-            ))}
-            {own.length === 0 && inherited.length === 0 && data.implicit.length === 0 && (
-              <tr>
-                <Td tone="muted">Nobody yet.</Td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12px]" data-testid="access-lines">
+            <tbody>
+              {data.implicit.map((i) => (
+                <Tr rule="bottom-soft" key={`${i.role}:${i.who}`} data-testid="access-line-implicit">
+                  <Td density="compact-gap" tone="foreground">{i.who}</Td>
+                  <Td density="compact-gap" tone="foreground">{roleWord(i.role, data.roles)}</Td>
+                  <Td tone="muted">{i.why} · not a line, cannot be removed here</Td>
+                </Tr>
+              ))}
+              {own.map((l) => (
+                <OwnLine
+                  key={l.id}
+                  line={l}
+                  roles={data.roles}
+                  editable={data.can_edit && l.can_edit}
+                  busy={busy}
+                  onPatch={(patch) => void act(() => changeAccessLine(agentSlug, l.id, patch))}
+                  onRemove={() => void act(() => removeAccessLine(agentSlug, l.id))}
+                />
+              ))}
+              {inherited.map((l) => (
+                <Tr rule="bottom-soft" key={`ws-${l.id}`} data-testid="access-line-inherited">
+                  <Td density="compact-gap" tone="foreground">{l.who}</Td>
+                  <Td density="compact-gap" tone="foreground">{lineWhat(l, data.roles)}</Td>
+                  <Td tone="muted">
+                    set on {l.scope_workspace}
+                    {l.manual_only ? ' · needs approval before anything goes out' : ''}
+                    {l.scope_workspace && (
+                      <>
+                        {' · '}
+                        <Link to={scopedPath(l.scope_workspace, '/settings/members')} className="text-primary hover:underline">
+                          change there
+                        </Link>
+                      </>
+                    )}
+                  </Td>
+                </Tr>
+              ))}
+              {own.length === 0 && inherited.length === 0 && data.implicit.length === 0 && (
+                <tr>
+                  <Td tone="muted">Nobody yet.</Td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
         {error && (
           <p role="alert" className="m-0 mt-1 text-[12px] text-destructive">
             {error}

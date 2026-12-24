@@ -62,6 +62,7 @@ One control per job, all from `canopy-ui/ui` unless a path is given. `frontend/s
 | Do something | `Button` |
 | An action that is only an icon | `IconButton`, with a `label` |
 | Ask first, tell, or ask for one line | `confirmAction`, `showNotice`, `askText`, never the browser's own boxes |
+| Wait for the first data of a page, section or panel | `Loading`, with `rows` near the height to come, or `inline` inside a line. A busy button changes its own label |
 | Go back to the list a page is on | `components/BackLink.tsx`, naming where it goes |
 | A page's name, purpose and main action | `components/PageHeader.tsx` |
 
@@ -76,6 +77,7 @@ One control per job, all from `canopy-ui/ui` unless a path is given. `frontend/s
 
 Dense app tables are written with `<Th>`, `<Td>` and `<Tr>` from `frontend/src/components/DataTable.tsx`, not hand-copied `<th className="py-1 font-medium">` / `<td className="py-1.5 pr-3 …">` / `<tr className="border-b …">`. The props (density, tone, alignment, `hideBelow`, rule) and the density table (`PAD_CLASS`) are documented in that file.
 
+- A `<table>` sits directly in a `<div className="overflow-x-auto">`, so a wide one scrolls inside itself on a phone (`frontend/src/sharedControls.test.ts`).
 - A row-dependent class (a status colour, `opacity-60`, a selected background) goes in `className` and is appended after the convention's classes. Semantic tokens only.
 - `frontend/src/dataTableConvention.test.ts` fails on a raw `<th>`/`<td>`/`<tr>` whose `className` carries anything those props own, on any hand-written `<th>`, and on a raw `<td>`/`<tr>` with a computed `className` beyond the counts in `NOT_YET_MIGRATED` / `COMPUTED_CLASS`, which can only shrink. A genuinely different cell (its own padding, a one-off width) keeps its extra classes in `className` on a `Td`. A pattern that repeats across files gets a prop, not a copy. The `canopy-ui` `Table` primitives are a separate, card-bordered style and are not used here.
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useCopy } from 'canopy-ui/lib'
-import { Button, buttonVariants, confirmAction } from 'canopy-ui/ui'
+import { Button, buttonVariants, confirmAction, Loading } from 'canopy-ui/ui'
 import {
   deleteWalkthrough,
   getWalkthrough,
@@ -167,7 +167,7 @@ export function WalkthroughViewerPage() {
     )
   }
   if (!w) {
-    return <div className="max-w-4xl mx-auto p-6 text-muted-foreground">Loading…</div>
+    return <Loading rows={5} className="max-w-4xl mx-auto p-6" />
   }
 
   // Forward a `#scene-N` deep-link (e.g. /w/<id>#scene-3) into the deck

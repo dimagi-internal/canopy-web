@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useNavigate, useParams } from 'react-router-dom'
 import { DddShell } from '@/components/ddd/DddShell'
 import { useAuth } from '@/auth/AuthProvider'
@@ -72,7 +73,7 @@ export function ReviewPage() {
     )
   }
   if (!review) {
-    return withChrome(<div className="max-w-4xl mx-auto p-6 text-muted-foreground">Loading…</div>)
+    return withChrome(<Loading rows={5} className="max-w-4xl mx-auto p-6" />)
   }
   if (review.request_json.gate !== 'product_findings') {
     // A narrative review with no board to forward to (it has no workspace).

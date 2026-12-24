@@ -71,48 +71,50 @@ export function AppMembers({ workspace, app }: { workspace: string; app: Install
           their app role says what they can do here. The agents this app offers reach them by that role.
         </p>
         {error && <div className="text-sm text-destructive">{error}</div>}
-        <table className="w-full text-sm">
-          <tbody>
-            {(members ?? []).map((m) => {
-              const others = Object.keys(appsOf(m.scope)).filter((k) => k !== app.key)
-              return (
-                <Tr rule="bottom-last" key={m.user_id}>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <tbody>
+              {(members ?? []).map((m) => {
+                const others = Object.keys(appsOf(m.scope)).filter((k) => k !== app.key)
+                return (
+                  <Tr rule="bottom-last" key={m.user_id}>
+                    <Td density="cozy">
+                      {m.display_name || m.email}
+                      {m.display_name && <div className="text-xs text-muted-foreground">{m.email}</div>}
+                      {others.length > 0 && <div className="text-xs text-muted-foreground">{m.label.replace(/^App member: /, 'In ')}</div>}
+                    </Td>
+                    <Td density="cozy">
+                      <RoleSelect ariaLabel={`App role for ${m.email}`} value={appsOf(m.scope)[app.key]}
+                        options={roleOptions(roles)}
+                        onChange={(r) => change(() => setAppMemberApp(workspace, m.user_id, app.key, r))} />
+                    </Td>
+                    <Td density="cozy" align="right">
+                      <Button variant="link-danger" size="inline" className="text-xs"
+                        onClick={() => removeFromApp(m)}>Remove from {app.name}</Button>
+                    </Td>
+                  </Tr>
+                )
+              })}
+              {invites.map((i) => (
+                <Tr rule="bottom-last" key={`invite-${i.id}`}>
                   <Td density="cozy">
-                    {m.display_name || m.email}
-                    {m.display_name && <div className="text-xs text-muted-foreground">{m.email}</div>}
-                    {others.length > 0 && <div className="text-xs text-muted-foreground">{m.label.replace(/^App member: /, 'In ')}</div>}
+                    {i.email}
+                    <div className="text-xs text-muted-foreground">Invited · {inviteExpiryLabel(i)}</div>
                   </Td>
-                  <Td density="cozy">
-                    <RoleSelect ariaLabel={`App role for ${m.email}`} value={appsOf(m.scope)[app.key]}
-                      options={roleOptions(roles)}
-                      onChange={(r) => change(() => setAppMemberApp(workspace, m.user_id, app.key, r))} />
-                  </Td>
+                  <Td density="cozy" className="capitalize">{appsOf(i.scope)[app.key]}</Td>
                   <Td density="cozy" align="right">
                     <Button variant="link-danger" size="inline" className="text-xs"
-                      onClick={() => removeFromApp(m)}>Remove from {app.name}</Button>
+                      onClick={async () => (await confirmAction({ title: `Revoke the invite to ${i.email}?`, action: 'Revoke', destructive: true }))
+                        && change(() => revokeInvite(workspace, i.id))}>Revoke</Button>
                   </Td>
                 </Tr>
-              )
-            })}
-            {invites.map((i) => (
-              <Tr rule="bottom-last" key={`invite-${i.id}`}>
-                <Td density="cozy">
-                  {i.email}
-                  <div className="text-xs text-muted-foreground">Invited · {inviteExpiryLabel(i)}</div>
-                </Td>
-                <Td density="cozy" className="capitalize">{appsOf(i.scope)[app.key]}</Td>
-                <Td density="cozy" align="right">
-                  <Button variant="link-danger" size="inline" className="text-xs"
-                    onClick={async () => (await confirmAction({ title: `Revoke the invite to ${i.email}?`, action: 'Revoke', destructive: true }))
-                      && change(() => revokeInvite(workspace, i.id))}>Revoke</Button>
-                </Td>
-              </Tr>
-            ))}
-            {members !== null && members.length === 0 && invites.length === 0 && (
-              <Tr><Td density="cozy" tone="muted" colSpan={3}>No app members yet.</Td></Tr>
-            )}
-          </tbody>
-        </table>
+              ))}
+              {members !== null && members.length === 0 && invites.length === 0 && (
+                <Tr><Td density="cozy" tone="muted" colSpan={3}>No app members yet.</Td></Tr>
+              )}
+            </tbody>
+          </table>
+        </div>
         <InviteAppMemberForm workspace={workspace} apps={[{ key: app.key, name: app.name, roles }]} onInvited={load} />
         <p className="text-xs text-muted-foreground">
           Someone already in the workspace needs no invite: give them a role under <b>Who has which role in this app</b>.

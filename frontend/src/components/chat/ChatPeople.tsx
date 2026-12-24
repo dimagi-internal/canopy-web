@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button } from 'canopy-ui/ui';
+import { Button, Loading } from 'canopy-ui/ui';
 import { canonicalPath } from "@/lib/teamPaths";
 import { addAccessLine } from "@/api/agents";
 import { scopedPath } from "@/lib/scopedLinks";
@@ -198,7 +198,7 @@ export function ChatPeoplePanel({ sessionId, myRole, canAddPeople = false }: {
   return (
     // min-w-0: inside the dialog's grid, a wide table must not widen everything else with it.
     <div className="min-w-0 space-y-3 text-[13px]">
-      {people === null && !error && <p className="text-muted-foreground">Loading…</p>}
+      {people === null && !error && <Loading />}
       {people && people.length === 0 && (
         <p className="text-muted-foreground">Nobody has been given this chat.</p>
       )}

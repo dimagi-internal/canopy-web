@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useOutletContext } from 'react-router-dom'
 import { listAgentSkills, type AgentSkillOut } from '@/api/agents'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { SkillCard } from '@/components/agents/cards'
-import { WorkbenchSkeleton } from 'canopy-ui'
 import { PageHeader } from '@/components/PageHeader'
 
 export function AgentSkillsSection() {
@@ -33,7 +33,7 @@ export function AgentSkillsSection() {
         </p>
       )}
       {skills === null ? (
-        <WorkbenchSkeleton />
+        <Loading rows={5} />
       ) : skills.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">No skills yet.</p>
       ) : (

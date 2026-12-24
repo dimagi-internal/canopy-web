@@ -51,36 +51,38 @@ export function AgentAdmins({
   return (
     <div data-testid="agent-admins">
       <h4 className="m-0 text-[12px] font-medium text-foreground">Owner and agent admins of {agentName}</h4>
-      <table className="mt-1 ml-3 text-[12px]">
-        <tbody>
-          <tr data-testid="agent-admin-row">
-            <Td density="flush" tone="secondary" className="w-24">Owner</Td>
-            <Td density="hair" tone="foreground">{owner ? owner.name : 'No owner'}</Td>
-            <td />
-          </tr>
-          {granted.map((r) => (
-            <tr key={r.user_id} data-testid="agent-admin-row">
-              <Td density="flush" tone="secondary" className="w-24">Agent admin</Td>
-              <Td density="hair" tone="foreground">
-                {r.name}
-                {r.basis && <span className="text-muted-foreground"> · {r.basis}</span>}
-              </Td>
-              <Td density="hair" className="pl-3">
-                {canManage && (
-                  <Button
-                    disabled={busy}
-                    onClick={() => void act(() => revokeAgentAdmin(agentSlug, r.user_id))}
-                    aria-label={`Remove ${r.email} as agent admin`}
-                    variant="destructive" size="xs"
-                  >
-                    Remove
-                  </Button>
-                )}
-              </Td>
+      <div className="overflow-x-auto">
+        <table className="mt-1 ml-3 text-[12px]">
+          <tbody>
+            <tr data-testid="agent-admin-row">
+              <Td density="flush" tone="secondary" className="w-24">Owner</Td>
+              <Td density="hair" tone="foreground">{owner ? owner.name : 'No owner'}</Td>
+              <td />
             </tr>
-          ))}
-        </tbody>
-      </table>
+            {granted.map((r) => (
+              <tr key={r.user_id} data-testid="agent-admin-row">
+                <Td density="flush" tone="secondary" className="w-24">Agent admin</Td>
+                <Td density="hair" tone="foreground">
+                  {r.name}
+                  {r.basis && <span className="text-muted-foreground"> · {r.basis}</span>}
+                </Td>
+                <Td density="hair" className="pl-3">
+                  {canManage && (
+                    <Button
+                      disabled={busy}
+                      onClick={() => void act(() => revokeAgentAdmin(agentSlug, r.user_id))}
+                      aria-label={`Remove ${r.email} as agent admin`}
+                      variant="destructive" size="xs"
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {canManage && grantable.length > 0 && (
         <div className="mt-1 ml-3 flex flex-wrap items-center gap-2">
           <select

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type JSX, } from 'react'
-import { Button } from 'canopy-ui/ui'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { Button, Loading } from 'canopy-ui/ui'
 import {
   getAgentRunnerRules,
   saveAgentRunnerRules,
@@ -137,7 +137,7 @@ export function AgentRouting({
   }
 
   if (rules === null) {
-    return <div className="h-24 w-full animate-pulse rounded-md bg-muted" data-testid="agent-routing-loading" />
+    return <Loading data-testid="agent-routing-loading" />
   }
 
   const grouped = groupRules(rules)

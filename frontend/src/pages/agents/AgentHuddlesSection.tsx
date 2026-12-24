@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
+import { Loading } from 'canopy-ui/ui'
 import { useOutletContext, useParams } from 'react-router-dom'
-import { WorkbenchSkeleton } from 'canopy-ui'
 import { listHuddles, type HuddleSummary } from '@/api/huddles'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { HuddleList } from '@/pages/huddles/HuddleList'
@@ -28,7 +28,7 @@ export function AgentHuddlesSection() {
     <div className="max-w-4xl px-6 py-8">
       <PageHeader title="Huddles" count={rows?.length} />
       {rows === null ? (
-        <WorkbenchSkeleton />
+        <Loading rows={5} />
       ) : rows.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">
           {agent.slug} has not been in a huddle yet. A huddle is a team of agents syncing in rounds — what each is

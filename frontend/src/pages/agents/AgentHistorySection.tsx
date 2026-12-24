@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useOutletContext, useSearchParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
+import { Button, Loading } from 'canopy-ui/ui'
 import { getSkillHistory, syncSkillHistory, type SkillHistoryOut } from '@/api/agents'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
-import { WorkbenchSkeleton } from 'canopy-ui'
 import { PageHeader } from '@/components/PageHeader'
 import { describeSelection } from '@/widget/pageState'
 import { usePageAction } from '@/widget/usePageAction'
@@ -189,7 +188,7 @@ export function AgentHistorySection() {
         </div>
       )
     }
-    return <div className="px-6 py-8"><WorkbenchSkeleton /></div>
+    return <div className="px-6 py-8"><Loading rows={5} /></div>
   }
 
   const totals = totalsAt(model, day)

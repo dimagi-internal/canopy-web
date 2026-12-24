@@ -1,6 +1,6 @@
 import { useState, type JSX } from 'react'
 import clsx from 'clsx'
-import { Button, Chip } from 'canopy-ui/ui'
+import { Button, Chip, Loading } from 'canopy-ui/ui'
 import type { AgentOut } from '@/api/agents'
 import {
   addRunnerProject,
@@ -133,7 +133,7 @@ export function RunnerProjects({
   const [err, setErr] = useState<string | null>(null)
 
   if (error) return <p className="text-[12px] text-destructive">{error}</p>
-  if (!data) return <div className="h-6 w-48 animate-pulse rounded-md bg-muted" />
+  if (!data) return <Loading rows={1} className="w-48" />
 
   const missing = (agents ?? []).filter((a) => !data.projects.includes(a.slug))
   const submit = (ask: { agent?: string; repoUrl?: string; name?: string }) => {
@@ -158,35 +158,37 @@ export function RunnerProjects({
         . A laptop takes an agent&rsquo;s work only with a project named after it.
       </p>
       {data.requests.length > 0 && (
-        <table className="w-full text-[12px]">
-          <tbody>
-            {data.requests.map((r) => (
-              <Tr rule="top" top key={r.id} data-testid={`runner-project-${r.name}`}>
-                <Td density="compact-gutter" tone="foreground" mono>{r.name}</Td>
-                <Td density="compact-gutter"><StatusText request={r} /></Td>
-                <Td density="compact-gutter" tone="muted">
-                  <span className="break-all">{r.detail || r.repo_url}</span>
-                </Td>
-                <Td align="right">
-                  {data.can_add && (
-                    <span className="inline-flex gap-2">
-                      {r.status === 'failed' && (
-                        <Button variant="link" size="inline"
-                          onClick={() => submit(r.agent ? { agent: r.agent } : { repoUrl: r.repo_url, name: r.name })}>
-                          Retry
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12px]">
+            <tbody>
+              {data.requests.map((r) => (
+                <Tr rule="top" top key={r.id} data-testid={`runner-project-${r.name}`}>
+                  <Td density="compact-gutter" tone="foreground" mono>{r.name}</Td>
+                  <Td density="compact-gutter"><StatusText request={r} /></Td>
+                  <Td density="compact-gutter" tone="muted">
+                    <span className="break-all">{r.detail || r.repo_url}</span>
+                  </Td>
+                  <Td align="right">
+                    {data.can_add && (
+                      <span className="inline-flex gap-2">
+                        {r.status === 'failed' && (
+                          <Button variant="link" size="inline"
+                            onClick={() => submit(r.agent ? { agent: r.agent } : { repoUrl: r.repo_url, name: r.name })}>
+                            Retry
+                          </Button>
+                        )}
+                        <Button variant="link-muted" size="inline"
+                          onClick={() => forget(r)}>
+                          {r.status === 'pending' ? 'Withdraw' : 'Clear'}
                         </Button>
-                      )}
-                      <Button variant="link-muted" size="inline"
-                        onClick={() => forget(r)}>
-                        {r.status === 'pending' ? 'Withdraw' : 'Clear'}
-                      </Button>
-                    </span>
-                  )}
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </table>
+                      </span>
+                    )}
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {data.can_add && (
         <div className="flex flex-col gap-1.5 rounded-md border border-border bg-card p-2">
@@ -235,7 +237,7 @@ export function RunnerProjects({
 export function RunnerAgentCodeList({ runnerId }: { runnerId: string }): JSX.Element | null {
   const { data, error, reload } = useRunnerProjects(runnerId)
   if (error) return <p className="text-[12px] text-destructive">{error}</p>
-  if (!data) return <div className="h-6 w-48 animate-pulse rounded-md bg-muted" />
+  if (!data) return <Loading rows={1} className="w-48" />
   const agents = data.agents ?? []
   if (!data.can_add) {
     return (

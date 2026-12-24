@@ -1,15 +1,5 @@
 import type { JSX, ReactNode } from 'react'
 
-/** LoadingSpinner/EmptyState/ErrorState are shipped for consumers (e.g. deferred ace-web); WorkbenchSkeleton is used by the Agent sections today. */
-export function LoadingSpinner({ label = 'Loading…' }: { label?: string }): JSX.Element {
-  return (
-    <div className="flex items-center gap-3 p-6 text-muted-foreground">
-      <div className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground" />
-      <span>{label}</span>
-    </div>
-  )
-}
-
 export function EmptyState({
   title,
   description,
@@ -50,20 +40,6 @@ export function ErrorState({
           Retry
         </button>
       )}
-    </div>
-  )
-}
-
-/** Pulsing card placeholders while a section lazy-loads its data. */
-export function WorkbenchSkeleton({ rows = 3 }: { rows?: number }): JSX.Element {
-  return (
-    <div className="animate-pulse space-y-3">
-      {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="rounded-xl border border-border bg-card p-5">
-          <div className="mb-2 h-4 w-2/3 rounded bg-muted" />
-          <div className="h-3 w-full rounded bg-muted/70" />
-        </div>
-      ))}
     </div>
   )
 }
