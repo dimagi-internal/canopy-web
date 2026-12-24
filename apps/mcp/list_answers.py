@@ -7,8 +7,9 @@ out), then lists and objects inside a row become a count, and only then are rows
 and how to read the rest. An answer that fits is untouched.
 
 A session's default tail (`SESSION_TOOL` with no `view` and not `full`) is shortened too
-(`shorten_session`): it is a window with a cursor already, so it starts later and says so. So are
-a turn's events (`shorten_events`, which stops earlier) and a session's info (`shorten_info`).
+(`shorten_session`): it is a window with a cursor already, so it starts later and says so. So are a
+page of its messages (`shorten_messages`), a turn's events (`shorten_events`, which stops earlier)
+and a session's info (`shorten_info`).
 Any other tool that reads one thing, or the words of a conversation, answers in full.
 """
 from __future__ import annotations
@@ -28,6 +29,8 @@ WHOLE = frozenset({"list_messages", "list_steps"})
 SESSION_TOOL = "canopy_sessions_get_session"
 #: How long a tool call's or result's string may be in a tail that does not fit.
 TOOL_ROW_CHARS = 1000
+#: A page of a session's messages, read backward from `before`.
+MESSAGES_TOOL = "list_messages"
 #: A turn's ledger, read forward from `after`; and everything stored about a session.
 EVENTS_TOOL, INFO_TOOL = "read_turn_events", "get_session_info"
 _TOOL_ROLES = ("tool_use", "tool_result")
@@ -113,6 +116,32 @@ def shorten_session(answer: dict) -> dict | None:
     rows = answer.get("messages")
     if not isinstance(rows, list) or not rows or _size(answer) <= MAX_LIST_CHARS:
         return None
+    kept, cut = _newest_that_fit(answer)
+    oldest = kept[0]["turn_index"]
+    note = (f"This session's tail was too long for one answer: tool calls and results over {TOOL_ROW_CHARS} characters "
+            f"are clipped{f', and the {cut} oldest rows are left out' if cut else ''}. Earlier rows: `list_messages` "
+            f"with `before` {oldest}. Only what people typed: `view` \"userinput\".")
+    return {**answer, "messages": kept, "oldest_loaded_turn_index": oldest,
+            "has_more_before": bool(cut) or bool(answer.get("has_more_before")), "shortened": note}
+
+
+def shorten_messages(answer: dict) -> dict | None:
+    """A page of a session's messages made to fit, or None when it already does: as its tail, tool
+    calls and results are clipped, then the oldest rows wait for the next page."""
+    rows = answer.get("messages")
+    if not isinstance(rows, list) or not rows or _size(answer) <= MAX_LIST_CHARS:
+        return None
+    kept, cut = _newest_that_fit(answer)
+    note = (f"This page was too long for one answer: tool calls and results over {TOOL_ROW_CHARS} characters are clipped"
+            f"{f', and its {cut} oldest rows are left out' if cut else ''}. Earlier rows: `before` "
+            f"{kept[0]['turn_index']}.")
+    return {**answer, "messages": kept, "has_more_before": bool(cut) or bool(answer.get("has_more_before")),
+            "shortened": note}
+
+
+def _newest_that_fit(answer: dict) -> tuple[list, int]:
+    """The newest `messages` that fit, tool rows clipped, and how many older ones do not. The newest always stays."""
+    rows = answer["messages"]
     room = MAX_LIST_CHARS - _size({**answer, "messages": []}) - 500  # the note
     clipped = [_clip(r, TOOL_ROW_CHARS) if r.get("role") in _TOOL_ROLES else r for r in rows]
     kept, used = [], 2
@@ -122,13 +151,7 @@ def shorten_session(answer: dict) -> dict | None:
             break
         kept.append(row)
     kept = kept[::-1] or [_clip(clipped[-1], TOOL_ROW_CHARS)]
-    oldest = kept[0]["turn_index"]
-    cut = len(rows) - len(kept)
-    note = (f"This session's tail was too long for one answer: tool calls and results over {TOOL_ROW_CHARS} characters "
-            f"are clipped{f', and the {cut} oldest rows are left out' if cut else ''}. Earlier rows: `list_messages` "
-            f"with `before` {oldest}. Only what people typed: `view` \"userinput\".")
-    return {**answer, "messages": kept, "oldest_loaded_turn_index": oldest,
-            "has_more_before": bool(cut) or bool(answer.get("has_more_before")), "shortened": note}
+    return kept, len(rows) - len(kept)
 
 
 def _leading(rows: list, room: int) -> list:
@@ -178,4 +201,4 @@ def shorten_info(answer: dict) -> dict | None:
 
 
 #: What reads one thing and is still shortened, by tool.
-ONE_THING = {EVENTS_TOOL: shorten_events, INFO_TOOL: shorten_info}
+ONE_THING = {EVENTS_TOOL: shorten_events, INFO_TOOL: shorten_info, MESSAGES_TOOL: shorten_messages}

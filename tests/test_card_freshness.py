@@ -70,6 +70,20 @@ def test_a_rank_move_is_not_a_report(world):
     assert task.reported_at is not None
 
 
+def test_the_answer_names_whom_an_edit_stopped_waiting_on(world):
+    u, _ws, agent = world
+    from apps.agents.schemas import AgentTaskOut
+
+    def out(task):
+        return AgentTaskOut.model_validate(task).stopped_waiting_on
+
+    task = _waiting(u, agent)
+    assert out(services.patch_task(task, {"notes": "asked again"}, by_agent=agent)) is None
+    task = services.patch_task(task, {"next_action": "Approve both keys"}, by_agent=agent)
+    assert task.waiting_on_user is None and out(task) == u.email
+    assert out(services.get_task(agent, task.ext_id)) is None    # said once, in that answer
+
+
 def test_a_new_next_step_ends_a_wait_nobody_restated(world):
     u, _ws, agent = world
     task = _waiting(u, agent)

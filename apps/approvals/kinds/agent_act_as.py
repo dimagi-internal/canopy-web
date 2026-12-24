@@ -58,6 +58,7 @@ class AgentActAs(Kind):
             "named actions does only those; adding new credentials to the asking agent's own vault is the "
             "one such action that reaches a vault, and it never changes an existing one.")
     step_up = True
+    tells_asker = False
     personal = True
 
     def describe(self, p: Params) -> Described:

@@ -622,6 +622,9 @@ class AgentTaskOut(StrictModel):
     owner: str
     assigned: str
     waiting_on_email: str | None = None
+    #: Only in the answer to an edit: the person this edit stopped the task waiting on, because an agent
+    #: rewrote its next step without naming them again. Still waiting on them? Send `waiting_on_email`.
+    stopped_waiting_on: str | None = None
     # The ask, where the task carries one. Blank `ask_kind` means the task asks
     # nothing and is simply work in flight. Open until an action closes it.
     ask_kind: str = ""
