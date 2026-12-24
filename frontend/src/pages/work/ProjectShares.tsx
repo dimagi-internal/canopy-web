@@ -1,7 +1,7 @@
 // Who else a project is open to: the workspaces of its own tree it is shared with (and the ones below
 // them), and the teams. A workspace's members can read it and its agents can join it; a team's people
-// and agents can only read it. Nobody it is shared with leads it, and it is never shared across
-// organisations (`docs/architecture/work.md` § Sharing a project across its workspace tree).
+// and agents can only read it. Nobody it is shared with leads it, and the project is never shared across
+// organisations, only use of a specialty is, `SpecialtyUse` (`docs/architecture/work.md` § Sharing a project across its workspace tree).
 import { useCallback, useEffect, useState, type JSX } from 'react'
 
 import {

@@ -69,13 +69,14 @@ INSTRUCTIONS = (
 def _openable(user, query: str = "") -> list:
     """Projects `user` may open that carry something, by address."""
     from apps.agents.models import AgentProject  # noqa: PLC0415 — models: imported before apps load
-    from apps.agents import services  # noqa: PLC0415 — models: imported before apps load
+    from apps.agents import services, specialty_sharing  # noqa: PLC0415 — models: imported before apps load
     from apps.workspaces import services as wsvc  # noqa: PLC0415 — models: imported before apps load
 
     if user is None:
         return []
     slugs = wsvc.user_workspace_slugs(user)
-    qs = (AgentProject.objects.filter(Q(workspace_id__in=slugs) | Q(agent__workspace_id__in=slugs) | services.shared_with_q(slugs))
+    qs = (AgentProject.objects.filter(Q(workspace_id__in=slugs) | Q(agent__workspace_id__in=slugs) | services.shared_with_q(slugs)
+                                      | specialty_sharing.usable_q(user))
           .filter(services.project_read_q(user))
           .filter(Q(served__isnull=False) | Q(file_revisions__status="published"))
           .exclude(status=AgentProject.ARCHIVED).distinct()
@@ -239,7 +240,10 @@ def _card(user, project) -> str:
         lines.append("\nPlugins (they load when Claude Code starts; install one for later sessions):")
         lines += [f"- {r['name']}" + (f" — {r['description']}" if r["description"] else "")
                   + f"\n  {r['add_command']}" for r in plugins]
-    lines.append(f"\nIts page: {base_url()}{project.url}")
+    from apps.agents import specialty_sharing  # noqa: PLC0415 — models: imported before apps load
+
+    if specialty_sharing.only_use_of(user, project) is None:  # use does not open its page
+        lines.append(f"\nIts page: {base_url()}{project.url}")
     return "\n".join(lines)
 
 
@@ -269,11 +273,17 @@ def _record_use(user, project, tool: str, what: str = "") -> None:
     is read by its workspace's admins. Never raises."""
     if not project.is_specialty:
         return
+    from apps.agents import specialty_sharing  # noqa: PLC0415 — models: imported before apps load
+
     try:
         token = get_access_token()
         claims = (token.claims if token is not None else None) or {}
+        # Use from another organisation is filed there: its people's names are not the
+        # specialty's admins' to read. The specialty's page counts it in its totals.
+        grant = specialty_sharing.only_use_of(user, project)
+        filed = project.workspace_id if grant is None else specialty_sharing.home_of(grant)
         with transaction.atomic():
-            _write_audit_sync(user_id=user.pk, tool=tool, workspace=project.workspace_id, ok=True, error="",
+            _write_audit_sync(user_id=user.pk, tool=tool, workspace=filed, ok=True, error="",
                               args_summary=f"{project.address} {what}".strip(),
                               acting_agent=str(claims.get("acting_agent") or ""),
                               act_as_grant=str(claims.get("act_as_grant") or ""))
